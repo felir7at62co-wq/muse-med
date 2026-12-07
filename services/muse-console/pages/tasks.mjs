@@ -7,6 +7,7 @@ import {escape,number,tint,initial,seg,icon,ICONS,chip} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
 import {filterBar,FILTER_KEYS} from '../filters.mjs';
 import {walletWords} from '../quota-people.mjs';
+import {DEFAULT_CATEGORIES} from '../categories.mjs';
 
 /** Extra classes for this page. */
 export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6px}.cdh{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}.cdh b{font-weight:600}
@@ -178,9 +179,11 @@ const yuan=fen=>fen===null||fen===undefined?'—':'¥'+big(Math.round(fen/100));
 const plus=value=>value===null||value===undefined?'':value<0?`<small class="dn">-${big(-value)}</small>`:`<small class="up">+${big(value)}</small>`;
 const fact=(label,value,extra='')=>`<span class="cdf"><small>${label}</small><b>${value}</b>${extra}</span>`;
 
-function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can,segments}){
+function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can,segments,state={},categories=DEFAULT_CATEGORIES}){
  const list=candidates??{day:null,days:[],gaps:[],lines:{}};
  const days=seg(list.days.slice(0,7).map(day=>({label:day.slice(5).replace('-','/'),on:day===list.day,href:link({view:'candidates',day})})),'哪天');
+ // 风格 (owner 12-07): the data board's 大类 as a filter; A 线 goes by its 剧种, 线 C by the library script's 风格, 线 B has none.
+ const styled=seg([{label:'全部',on:!state.category,href:link({view:'candidates',category:null})},...categories.map(item=>({label:escape(item.label),on:state.category===item.id,href:link({view:'candidates',category:item.id})})),{label:'没有风格',on:state.category==='unset',href:link({view:'candidates',category:'unset'})}],'风格');
  const rebuild=mayBuild?`<form method="post" action="${escape(base+'/tasks/candidates/build')}">${hidden('csrf',csrf)}${hidden('back',link({view:'candidates',day:null}))}<button class="btn sm" type="submit"${building?' disabled':''}>${building?'在拼':'重拼'}</button></form>`:'';
  const gaps=list.gaps.length?`<p class="note">${list.gaps.map(gap=>escape(GAP_WORDS[gap]??gap)).join(' · ')}</p>`:'';
  const baseLink=item=>item?`<a class="t" href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a>`:'<span class="note">没有</span>';
@@ -218,7 +221,7 @@ ${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.hea
   const parts=[...byGroup].sort(([a],[b])=>byGenre?GENRE_ORDER.indexOf(a)-GENRE_ORDER.indexOf(b):rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(key)}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
   return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?parts:'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
  }).join('');
- return `<div class="bar">${list.day?days:''}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;
+ return `<div class="bar">${list.day?days:''}${styled}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;
 }
 
 function flowStrip(list,{state,link,late,soon}){

@@ -18,6 +18,7 @@
  */
 import {setOrigin,CHOICES,SOURCES,METHOD_CODES,methodName,sourceFor} from './scripts.mjs';
 import {guessSegment} from './segments.mjs';
+import {categoryId} from './categories.mjs';
 
 export {CHOICES};
 
@@ -28,7 +29,7 @@ export const TAG_KIND_LABELS={genre:'题材',audience:'受众',custom:'标签'};
 /** The choice kinds, in the order pages show them. */
 export const CHOICE_KINDS=Object.freeze(Object.keys(CHOICES));
 /** Chinese name of each choice kind. */
-export const CHOICE_LABELS=Object.freeze({release:'上线平台',license:'授权'});
+export const CHOICE_LABELS=Object.freeze({release:'上线平台',license:'授权',category:'风格'});
 /** The 受众分组 ids an earlier build stored; read by `migrateSegments` and shown in old log entries, never written. */
 export const SEGMENT_KIND='segment';
 /** Chinese name of the segment kind in old log entries. */
@@ -267,8 +268,9 @@ function cleanFor(kind,values){
   return [`${parent.scriptId}@${parent.version}`];
  }
  if(!CHOICES[kind])return cleanValues(values);
- const list=one(values);
- if(list.length>1||list.some(value=>!Object.hasOwn(CHOICES[kind],value)))throw fail('invalid_choice');
+ // 风格 is written by its id or by a name Muse and people use (漫剧, AI剧, 真人剧; categories.mjs).
+ const list=one(values).map(value=>kind==='category'?categoryId(value)??value:value);
+ if(list.length>1||list.some(value=>!Object.hasOwn(CHOICES[kind],value)))throw fail(kind==='category'?'invalid_category':'invalid_choice');
  return list;
 }
 // A 上一版 must be a stored version of another script that was not itself made from this one.
@@ -381,6 +383,21 @@ export function systemGuess(db,{id,tags,now}){
   if(writeKind(db,{id,kind,values:clean,actor:SYSTEM,action:'guess',now}))changed=true;
  }
  return changed;
+}
+
+/**
+ * Give a script its 风格 when nobody has: a value a person, Muse's hand-in or a transcription folder wrote, and a kind a person
+ * changed (even to empty), stay as they are. `action` says why it is written: `default` (the configured 默认风格, by the
+ * system), `folder` (a transcription or import description named it, by the Bot or import that wrote it) or `decide`
+ * (the owner's decision, `lock` so that nothing else writes it).
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{id:number,value:string,actor:string,action:'default'|'folder'|'decide',lock?:boolean,now:number}} input Script, the 大类 id, who is named in the record, why, and the time.
+ * @returns {boolean} Whether it was written.
+ */
+export function fillCategory(db,{id,value,actor,action,lock=false,now}){
+ if(!Object.hasOwn(CHOICES.category,value)||!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='script_tags'").get())return false;
+ if(isLocked(db,id,'category')||valuesOf(db,id,'category').length)return false;
+ return writeKind(db,{id,kind:'category',values:[value],actor,action,lock,now})!==null;
 }
 
 /**

@@ -30,7 +30,8 @@ import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
 import {GRAPH_KINDS} from './graph.mjs';
-import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
+import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
+import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
 import {MUSE} from './who.mjs';
 
 /**
@@ -343,8 +344,10 @@ export function abilitiesFor(reach){
    +'A 线还带数据站的主编选题标记 `marks`（旧评估没有，是 null）：`genre` 剧种（真人、漫剧、AI，A 线按剧种分开、每个剧种按 `score` 从高到低排，不跨剧种比分）、'
    +'`isNew` 14 天内新上、`douyinGain` 抖音最近一天日增、`douyinOverLine` 日增过百万、`douyinRising` 连涨三天、`collectionAdjusted` 漫剧打五折后的收藏、'
    +'`modern` 现代题材（年代算现代，null 是判断不出）、`line` 为 B 的是确认的番茄 IP，排在 A 线最后，转 B 线；`dramaGenre` 是这一行归到的剧种。`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
-   +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
-  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给',query:'剧名里的字，包含就算，不分大小写；只回匹配的行，回包的 `filter` 写明匹配几条、共几条',work:'数据站的剧编号（如 hongguo:123），C 线用剧本库编号；整个对上才算。只查一部剧时用 query 或 work，不要读三张榜的全量'}}));
+   +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。'
+   +'风格（`category`，和数据榜、data_station_rank 的大类同一套：漫剧、AI剧、真人剧）可以当筛选：A 线按它的剧种归，C 线看剧本库里那本的风格，B 线没有风格。只读；开工由组长在页面上点。',
+  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给',query:'剧名里的字，包含就算，不分大小写；只回匹配的行，回包的 `filter` 写明匹配几条、共几条',work:'数据站的剧编号（如 hongguo:123），C 线用剧本库编号；整个对上才算。只查一部剧时用 query 或 work，不要读三张榜的全量',
+   category:'风格：漫剧、AI剧、真人剧（也可写 manju、ai、real），只回这一类的行；unset 只回没有风格的行；写别的会回 invalid_category'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
   summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
    +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',
@@ -358,10 +361,12 @@ export function abilitiesFor(reach){
    +'`progress` 出片进度（`done` 出了视频的集数、`total` 总集数，不知道是 null；还没出视频是 null；剧本自己的集数不算进度）；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
    +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
    +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
+   +'风格（`category`：manju 漫剧、ai AI 剧、real 真人剧，null 是未分，是我们按什么风格去做，和数据榜的大类同一套；`category_by` 是谁定的，system 是按默认风格记的，`category_inferred` 为 1 是 Muse 推断的）。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
    who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
+   category:'风格：漫剧、AI剧、真人剧（也可写 manju、ai、real）；unset 只看没分的',
    genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
    kind:'旧的做法字段：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
    source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original、purchase（商务购本）、other（再做的版本按它第一版的来源算）',
@@ -624,17 +629,18 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
 
 // 来源 · 做法 · 上一版 · 原剧 and 受众 · 题材 · 标签 in one change with no card (owner 11-30: Muse fills and corrects them, they
 // cost nothing, and every change is logged and can be taken back). The page's own rule and checks apply.
-const LINEAGE_ARGS=['source','work','method','parent','audience','genre','custom'];
-const LINEAGE_ARG_LABELS={...LINEAGE_LABELS,...TAG_KIND_LABELS};
-add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法、受众、标签',asker:'owner',card:false,
- summary:'补或改一本剧本的来源、原剧、做法、上一版、受众、题材和自定义标签。不花钱，不弹卡；谁能改这本剧本谁就能改，定稿了也能改；每一项改动都进记录，能撤回。'
+const LINEAGE_ARGS=['source','work','method','parent','audience','genre','custom','category'];
+const LINEAGE_ARG_LABELS={...LINEAGE_LABELS,...TAG_KIND_LABELS,category:CHOICE_LABELS.category};
+add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法、风格、受众、标签',asker:'owner',card:false,
+ summary:'补或改一本剧本的来源、原剧、做法、上一版、风格、受众、题材和自定义标签。不花钱，不弹卡；谁能改这本剧本谁就能改，定稿了也能改；每一项改动都进记录，能撤回。'
   +'第一版写 `source`（douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell 剧壳导入、jubian 剧变导入、original 原创）'
   +'和 `work`（数据站作品编号，比如 hongguo:7301928）；再做的版本写 `method`（换梗、改编、精修，或新的做法名，最多 20 字）和 `parent`（{scriptId, version}）。'
+  +'`category` 是风格，也就是我们按什么风格去做这本，不是原片在红果属于哪一类：一个值，漫剧、AI剧、真人剧（也可写 manju、ai、real，和数据榜、data_station_rank 的大类同一套），null 是清空成未分。现在新剧本不写就记默认风格（AI 剧）；做的不是 AI 剧时要写，看不出来的白天问用户。'
   +'`audience`、`genre`、`custom` 各是一组文字，写了就整组换掉（每类最多 12 个、每个最多 20 字、不带逗号）：受众直接写受众，比如 熟龄女性·家庭婚姻；题材可以新建。'
   +'看不准、是推断出来的，带 `infer: true`：记成「Muse 推断」，人改过的那一项不动（结果里 `kept`）。某项传 null 是清空。'
   +'`undo` 填记录编号撤回一条（之后又改过就回 conflict），`restore` 填记录编号恢复到那条改完的样子。现在的值和记录用 scripts.read 看（`madeFrom`、`tags`、`tagLog`）。',
  args:{id:'剧本编号',source:'来源，见上',work:'原剧的数据站作品编号',method:'做法名',parent:'{scriptId, version}：上一版',
-  audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号',restore:'要恢复到的记录编号；undo、restore 和其余几项三选一'},
+  category:'风格：漫剧、AI剧、真人剧（或 manju、ai、real），一个值；null 清空',audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号',restore:'要恢复到的记录编号；undo、restore 和其余几项三选一'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
@@ -663,6 +669,43 @@ add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法�
  commit:async(ctx,plan)=>{
   if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry,restore:plan.restore===true})};
   return {changed:scriptActions.setScriptKinds(ctx,{id:plan.id,set:plan.set,infer:plan.infer})};
+ }});
+
+// 风格 for the scripts that have none (owner 12-07: 「现在管理台里的那些全部都仿真人」): a plan that only reads, then the same plan
+// written as the owner's decision after the person says yes on a card.
+const CATEGORY_NAMES=Object.fromEntries(Object.entries(CHOICES.category));
+const categoryPlanOf=ctx=>{
+ if(!manages(ctx.scope))throw fail('forbidden');
+ return planCategories(ctx.state);
+};
+add({name:'scripts.categories.plan',kind:'read',title:'剧本库：给还没有风格的剧本定风格（清单，只读）',asker:'account',
+ summary:'只读，只有主人和管理员能看：还没有风格的剧本，和这次会给它们什么。主人 12-07 说现在管理台里的全部都是仿真人，所以全部给「AI 剧」（`ai`），依据是 `basis`「主人 12-07：现在管理台里的全部都是仿真人」，不逐本列理由。'
+  +'`counts`：总共几本、已经有风格几本、人清空过不动的几本、这次要写几本。`rows` 是这次要写的（编号、书名、做法）。已经有风格的、人改过（包括清空）的不动。'
+  +'风格是「我们按什么风格去做」，不是原片在红果属于哪一类；这一步什么都不写，写进去用 scripts.categories.apply，要人在卡片上点。',
+ args:{limit:'rows 最多列几条，1–300，默认 200；counts 总是全量'},
+ run:async(ctx,args)=>{
+  const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=300?args.limit:200;
+  const plan=categoryPlanOf(ctx);
+  return {value:PLAN_VALUE,name:CATEGORY_NAMES[PLAN_VALUE],basis:PLAN_BASIS,counts:plan.counts,rows:plan.rows.slice(0,limit).map(row=>({id:row.id,title:row.title,kind:row.kind})),shown:Math.min(limit,plan.rows.length)};
+ }});
+add({name:'scripts.categories.apply',kind:'change',title:'剧本库：把还没有风格的剧本都标成 AI 剧',asker:'owner',card:true,
+ summary:'把 scripts.categories.plan 的清单写进剧本库：还没有风格的剧本都标成 AI 剧，记成「主人定」（主人 12-07：现在管理台里的全部都是仿真人），每一条都进标签记录，能在剧本页撤回。只有主人和管理员能做，要本人在卡片上看一次：卡片写这次写几本。'
+  +'已经有风格的、人改过（包括清空）的不动。写之前先用 scripts.categories.plan 给主人看条数。',
+ args:{},
+ plan:async ctx=>{
+  const plan=categoryPlanOf(ctx);
+  if(!plan.rows.length)throw fail('not_found');
+  const {counts}=plan;
+  return {do:'scripts.categories.apply',rows:plan.rows.map(({id,value})=>({id,value})),card:[`把还没有风格的剧本都标成「${CATEGORY_NAMES[PLAN_VALUE]}」（${PLAN_BASIS}）`,
+   `共 ${counts.total} 本，已有风格 ${counts.has} 本${counts.locked?`，人清空过、不动的 ${counts.locked} 本`:''}，这次写 ${counts.planned} 本`,'每本记成「主人定」，能在剧本页撤回'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  const done=transaction(ctx.state,()=>{
+   const made=applyCategoryPlan(ctx.state,{rows:plan.rows,actor:ctx.me.id,now:ctx.now});
+   recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:'categories',after:{value:PLAN_VALUE,written:made.written,kept:made.kept}});
+   return made;
+  });
+  return {written:done.written,kept:done.kept};
  }});
 
 // ---- 任务表 ----

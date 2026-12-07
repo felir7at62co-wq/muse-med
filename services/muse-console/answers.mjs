@@ -17,6 +17,7 @@ import {manages,canSee} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
+import {categoryId} from './categories.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
@@ -216,18 +217,22 @@ export const answers={
  'tasks/candidates'(ctx){
   const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
   const query=(ctx.params.get('query')??'').trim().slice(0,100),work=(ctx.params.get('work')??'').trim().slice(0,100);
+  // 风格 (owner 12-07): the data board's 大类, by id or by the name Muse writes; `unset` keeps the rows with none.
+  const asked_category=(ctx.params.get('category')??'').trim(),category=asked_category===''?undefined:asked_category==='unset'?'unset':categoryId(asked_category)??undefined;
+  if(asked_category!==''&&category===undefined)throw fail('invalid_category',400);
   const list=candidatesOf(ctx.state,{day,line});
   const folded=text=>String(text).normalize('NFKC').toLowerCase();
   const wanted=row=>(query===''||folded(row.title).includes(folded(query)))
    &&(work===''||[row.workId,row.scriptId,row.key].some(id=>id!==undefined&&id!==null&&String(id)===work));
-  const asked=query!==''||work!=='';
+  const asked=query!==''||work!==''||category!==undefined;
   const all=Object.values(list.lines).reduce((total,rows)=>total+rows.length,0);
-  const kept=Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,asked?rows.filter(wanted):rows]));
+  const styled=category===undefined?list.lines:candidatesOf(ctx.state,{day,line,category}).lines;
+  const kept=Object.fromEntries(Object.entries(styled).map(([id,rows])=>[id,asked?rows.filter(wanted):rows]));
   const matched=Object.values(kept).reduce((total,rows)=>total+rows.length,0);
   // The common 受众 (`groups`, main ones first in the file), so a reader never needs the file: `audience_segment` is the
   // 受众 text, or `undecided`; a list built before 11-30 named groups by id (甲), which reads as its name.
   const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({name,main})=>({name,main}))}:null;
-  return {...list,segments,filter:asked?{query:query||null,work:work||null,matched,of:all}:null,lines:Object.fromEntries(Object.entries(kept).map(([id,rows])=>[id,rows.map(row=>({...row,audience_segment:audienceName(ctx.segments??null,row.audience_segment),taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+  return {...list,segments,filter:asked?{query:query||null,work:work||null,category:category??null,matched,of:all}:null,lines:Object.fromEntries(Object.entries(kept).map(([id,rows])=>[id,rows.map(row=>({...row,audience_segment:audienceName(ctx.segments??null,row.audience_segment),taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).

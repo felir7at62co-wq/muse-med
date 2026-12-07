@@ -1,5 +1,6 @@
 import test from 'node:test';
 import {releaseClaim,assignClaim,claimScript} from './scripts.mjs';
+import {markOf,setTags} from './script-origins.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -30,7 +31,7 @@ function gatewayTable(path){
  return db;
 }
 
-async function serve({scriptsDepartments=null,connectors=false}={}){
+async function serve({scriptsDepartments=null,connectors=false,defaultCategory=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
  const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -46,7 +47,7 @@ async function serve({scriptsDepartments=null,connectors=false}={}){
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
+ const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments,defaultCategory};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -336,6 +337,46 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   const rows=app.state.prepare('SELECT title,group_lead FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead]);
   assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉 精修'&&group==='u2'),'丙\'s 精修 is a row in 组长乙\'s group: '+JSON.stringify(rows));
   assert.ok(!rows.some(([title])=>title==='盛夏芬德拉'),'the transcription made no row: nobody took it yet');
+ }finally{await app.close();}
+});
+
+test('Muse hands in a 风格 by the names it writes; one it does not give is the configured default for a new script; a wrong name stores nothing; a person\'s choice stays',async()=>{
+ const app=await serve({scriptsDepartments:['d1'],defaultCategory:'ai'});
+ const post=(token,body)=>fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json','x-muse-account-token':token},body:JSON.stringify(body)});
+ const episodes=[{order:1,content:'第一集正文'}];
+ try{
+  const first=await post('tok-c',{title:'风格转写',kind:'transcribe',bot:'转写1',drama:{title:'风格转写',workId:'hongguo:88'},tags:{category:'真人剧'},episodes});
+  assert.equal(first.status,201);
+  const base=(await first.json()).script;
+  assert.deepEqual(markOf(app.state,base.id,'category'),{value:'real',by:'u3',inferred:false},'what Muse wrote is stored as the data station\'s id, as Muse\'s own, whatever the default is');
+  const swap=await (await post('tok-c',{title:'风格转写 换梗',kind:'swap',parent:{scriptId:base.id,version:1},episodes})).json();
+  assert.deepEqual(markOf(app.state,swap.script.id,'category'),{value:'ai',by:'system',inferred:false},'none given: the default (AI 剧), not the parent\'s 真人剧: the style we make it in, not the original\'s');
+  const refused=await post('tok-c',{title:'错风格',kind:'original',tags:{category:'推文'},episodes});
+  assert.equal(refused.status,400);assert.equal((await refused.json()).error,'invalid_category');
+  assert.equal(app.state.prepare("SELECT COUNT(*) n FROM scripts WHERE title='错风格'").get().n,0,'a refused hand-in stores nothing');
+  const again=await post('tok-c',{scriptId:base.id,title:'风格转写',kind:'transcribe',tags:{category:'漫剧'},episodes:[{order:1,content:'改过'}]});
+  assert.equal(again.status,201);assert.equal(markOf(app.state,base.id,'category').value,'manju','a new version may say a new 风格');
+  setTags(app.state,{id:base.id,kind:'category',values:'AI剧',actor:'u3',now:Date.now()});
+  assert.equal((await post('tok-c',{scriptId:base.id,title:'风格转写',kind:'transcribe',tags:{category:'漫剧'},episodes:[{order:1,content:'再改'}]})).status,201);
+  assert.equal(markOf(app.state,base.id,'category').value,'ai','what a person set on the web is not changed by a later hand-in');
+  const old=await (await post('tok-c',{title:'老剧本',kind:'original',episodes})).json();
+  app.state.prepare("DELETE FROM script_tags WHERE script_id=? AND kind='category'").run(old.script.id);
+  assert.equal((await post('tok-c',{scriptId:old.script.id,title:'老剧本',kind:'original',episodes:[{order:1,content:'老剧本新一版'}]})).status,201);
+  assert.equal(markOf(app.state,old.script.id,'category'),null,'a new version of a script without one does not take the default: only a new script does');
+  const row=await (await app.api('tok-c','script?id='+base.id)).json();
+  assert.equal(row.choices.category,'ai');
+  const list=await (await app.api('tok-c','scripts?category='+encodeURIComponent('AI 剧'))).json();
+  assert.ok(list.rows.some(item=>item.id===base.id&&item.category==='ai'&&item.category_by==='u3'));
+  const unset=await (await app.api('tok-c','scripts?category=unset')).json();
+  assert.deepEqual(unset.rows.map(item=>item.id),[old.script.id]);
+ }finally{await app.close();}
+});
+
+test('with no default 风格 configured a new script Muse gave none is 未分',async()=>{
+ const app=await serve({scriptsDepartments:['d1']});
+ try{
+  const made=await (await fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json','x-muse-account-token':'tok-c'},body:JSON.stringify({title:'没默认',kind:'original',episodes:[{order:1,content:'正文'}]})})).json();
+  assert.equal(markOf(app.state,made.script.id,'category'),null);
  }finally{await app.close();}
 });
 

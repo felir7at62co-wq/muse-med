@@ -8,6 +8,7 @@ import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'no
 import {join} from 'node:path';
 import {transaction} from './state.mjs';
 import {MUSE as MUSE_BOT} from './who.mjs';
+import {DEFAULT_CATEGORIES,categoryId} from './categories.mjs';
 
 /** Chars per minute of video below which a script counts as thin (the standard is about 600). */
 export const LOW_DENSITY=450;
@@ -25,6 +26,7 @@ const INFO_MAX=16*1024,EPISODE_MAX=200*1024,PAGE_MAX=20;
  * - status: 'transcribing' | 'checking' | 'final' (required)
  * - by: string 1-64, who transcribed
  * - finalizedAt: ISO 8601 time string
+ * - category: 风格 of the drama (owner 12-07): `manju`, `ai`, `real`, or 漫剧 / AI剧 / 真人剧 as Muse writes them (categories.mjs)
  */
 export const INFO_FIELDS=[
  {key:'title',type:'string',max:200,required:true},
@@ -37,6 +39,7 @@ export const INFO_FIELDS=[
  {key:'status',type:'enum',values:['transcribing','checking','final'],required:true},
  {key:'by',type:'string',max:64},
  {key:'finalizedAt',type:'time'},
+ {key:'category',type:'category'},
 ];
 
 const textOk=(value,max)=>typeof value==='string'&&value.length>=1&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
@@ -55,6 +58,8 @@ export function parseInfo(text){
  for(const field of INFO_FIELDS){
   const value=raw[field.key];
   if(value===undefined||value===null){if(field.required)return null;info[field.key]=null;continue;}
+  // A 风格 that is none of the three is left out; it never makes the whole description invalid.
+  if(field.type==='category'){info[field.key]=categoryId(value);continue;}
   const ok=field.type==='string'?textOk(value,field.max)
    :field.type==='int'?Number.isInteger(value)&&value>=0&&value<=field.max
    :field.type==='number'?typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=field.max
@@ -79,7 +84,8 @@ export function charsPerMinute(info){
 /**
  * Read the `README.md` the cloud Muse writes into each delivered drama folder, used when the folder has no `说明.json`.
  * Recognised lines, in any order and with a full-width or ASCII colon: `# <title>`, `<platform> 编号：<platform>:<id>`,
- * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>` and `入库日期：YYYY-MM-DD`.
+ * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>`, `入库日期：YYYY-MM-DD` and
+ * `风格：漫剧 | AI剧 | 真人剧` (a value that is none of them is ignored).
  * Folders in the library are delivered copies, so the status is final.
  * @param {string} text README text.
  * @param {string} folder Folder name, used as the title when the README has no heading.
@@ -96,6 +102,7 @@ export function parseReadme(text,folder){
  info.episodesDone=done===null?null:Number(done);
  if(done!==null&&/完成集数[^\n]*全剧/.test(text))info.episodesTotal=Number(done);
  info.by=textOk(by,64)?by:null;
+ info.category=categoryId(find(/风格[ \t]*[：:][ \t]*([^\s，,（(]{1,20}(?:[ \t]+剧)?)/));
  info.finalizedAt=day&&Number.isFinite(Date.parse(day+'T00:00:00+08:00'))?day+'T00:00:00+08:00':null;
  info.status='final';
  return info;
@@ -200,6 +207,8 @@ export function parseShellInfo(text){
   episodesTotal:optional(raw.episodesTotal,value=>Number.isInteger(value)&&value>=0&&value<=10000),episodesSplit:optional(raw.episodesSplit,value=>typeof value==='boolean'),
   spendYuan:optional(raw.spendYuan,value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<1e12),spendThrough:optional(raw.spendThrough,isoDay),
   importedAt:optional(raw.importedAt,value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value))),
+  // 风格, when the import says it: `manju`, `ai`, `real` or its name; anything else is left out, never invalid.
+  category:raw.category===undefined||raw.category===null?null:categoryId(raw.category),
   files:optional(raw.files,value=>Array.isArray(value)&&value.length<=50&&value.every(file=>file&&textOk(file.name,200)&&/^[0-9a-f]{64}$/.test(file.sha256??'')&&Number.isSafeInteger(file.bytes)&&file.bytes>=0))};
  if(Object.values(info).includes(undefined))return null;
  if(info.files)info.files=info.files.map(({name,sha256,bytes})=>({name,sha256,bytes}));
@@ -663,14 +672,17 @@ export function assignClaim(db,{id,to,group=null,now}){
  * whether the rights to its source are in hand. They share the tag tables, their log, undo and restore with the free
  * kinds, are set only by people or a hand-in, and are never guessed.
  */
-export const CHOICES=Object.freeze({release:Object.freeze({hongguo:'只上红果',all:'全平台'}),license:Object.freeze({none:'未授权',pending:'待授权',granted:'已授权'})});
+export const CHOICES=Object.freeze({release:Object.freeze({hongguo:'只上红果',all:'全平台'}),license:Object.freeze({none:'未授权',pending:'待授权',granted:'已授权'}),
+ // 风格 (owner 12-07): the data station's 大类 ids with its default names (categories.mjs). A person, Muse's hand-in, a transcription folder's
+ // description and the system's 「系统推断」 (category-plan.mjs) write it; the 受众 guess never touches it.
+ category:Object.freeze(Object.fromEntries(DEFAULT_CATEGORIES.map(item=>[item.id,item.label])))});
 /**
  * The library filters of a page or API query: `source` 来源, `method` 做法, `pending` (来源、做法 or 上一版 missing), `kind`,
- * `platform`, `group`, `tag`, `genre`, `audience` (or 'unset'), `base`, `spend`, `release` and `license`; unknown values are
- * dropped. The older 受众分组 `segment` (an id such as 甲, a name, or 'unset') is read as the `audience` it became.
+ * `platform`, `group`, `tag`, `genre`, `audience` (or 'unset'), `base`, `spend`, `release`, `license` and `category` (风格:
+ * `manju`, `ai`, `real` or 'unset'); unknown values are dropped. The older 受众分组 `segment` (an id such as 甲, a name, or 'unset') is read as the `audience` it became.
  * @param {URLSearchParams} params Query.
  * @param {{segments:{id:string,name:string}[]}|null} [segments] Audience groups, to read an older `segment` id.
- * @returns {{source?:string,method?:string,pending?:true,kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
+ * @returns {{source?:string,method?:string,pending?:true,kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,spend?:string,release?:string,license?:string,category?:string}} Filters for `listScripts`.
  */
 export function libraryFilters(params,segments=null){
  const text=name=>{const value=(params.get(name)??'').trim();return value&&value.length<=100&&!/[\x00-\x1f\x7f]/.test(value)?value:undefined;};
@@ -679,7 +691,8 @@ export function libraryFilters(params,segments=null){
  return {source:Object.hasOwn(SOURCES,params.get('source')??'')?params.get('source'):undefined,method:text('method'),pending:['1','true'].includes(params.get('pending'))||undefined,
   kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
   spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience,base:['1','true'].includes(params.get('base'))||undefined,
-  ...Object.fromEntries(Object.keys(CHOICES).map(kind=>[kind,params.get(kind)==='unset'||Object.hasOwn(CHOICES[kind],params.get(kind)??'')?params.get(kind):undefined]))};
+  // A choice is read by its code; 风格 also by the names Muse writes (漫剧, AI剧, 真人剧).
+  ...Object.fromEntries(Object.keys(CHOICES).map(kind=>{const raw=params.get(kind)??'',value=kind==='category'&&raw!=='unset'?categoryId(raw)??'':raw;return [kind,value==='unset'||Object.hasOwn(CHOICES[kind],value)?value:undefined];}))};
 }
 
 /**
@@ -698,7 +711,7 @@ export function libraryFilters(params,segments=null){
  * @param {object} [options] Filters, sort and page.
  * @returns {{rows:object[],next:string|null,offset:number,size:number,total:number}} One page of rows, the next page's cursor, where this page starts, the page size and how many rows match; each row carries `release` and `license` (a value, or null when unset or without `originsSchema`), its tags by kind, its `lineage` (`lineageReader`) and who saved its current version (`submitted_by`, `submitted_account`, `submitted_bot`).
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,only,mine,groups,free=false,sourceClass,pin,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,source,method,pending}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,only,mine,groups,free=false,sourceClass,pin,archived,kind,platform,group,tag,spend,release,license,category,genre,audience,base,source,method,pending}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
@@ -723,15 +736,17 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  for(const [kind,value] of [['genre',genre],['audience',audience==='unset'?undefined:audience]])if(value){clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
  if(base)clauses.push("kind IN ('shell','jubian','transcribe')");
  // 上线平台 and 授权 (choice kinds of the tag tables); 'unset' finds the scripts nobody has set it on.
- for(const [kind,value] of [['release',release],['license',license]]){
+ for(const [kind,value] of [['release',release],['license',license],['category',category]]){
   if(!value)continue;
   if(value==='unset')clauses.push(`id NOT IN (SELECT script_id FROM script_tags WHERE kind='${kind}')`);
   else{clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
  }
  // A database without the tag tables (originsSchema) has no choices to show.
+ // 风格 also says who set it and whether it is an inference (`category_by`, `category_inferred`), for 「系统推断」 and 「Muse 推断」.
  const choiceColumns=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='script_tags'").get()
   ?Object.keys(CHOICES).map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
-  :Object.keys(CHOICES).map(kind=>`NULL ${kind}`).join(',');
+   +",(SELECT by FROM script_tags WHERE script_id=scripts.id AND kind='category') category_by,(SELECT inferred FROM script_tags WHERE script_id=scripts.id AND kind='category') category_inferred"
+  :Object.keys(CHOICES).map(kind=>`NULL ${kind}`).join(',')+',NULL category_by,NULL category_inferred';
  const lineageOf=lineageReader(db),tagsOf=tagReader(db);
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}

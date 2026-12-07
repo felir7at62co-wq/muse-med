@@ -12,7 +12,7 @@ import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript} from './scripts.mjs';
 import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
-import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
+import {setTags,undoTagEntry,restoreTagEntry,fillCategory,SYSTEM} from './script-origins.mjs';
 import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
 import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
 import {clearMovedQuotas,restoreShare} from './quota.mjs';
@@ -242,6 +242,8 @@ export function uploadScriptFor(ctx,{entry,title,text,source,rid,into=null,selec
    mayAddToAny:admin,heldByOthers:claim=>claim.group===null?claim.account!==ctx.me.id:!place.members.get(claim.group)?.has(ctx.me.id),now:ctx.now});
   if(stored.created){
    setTags(ctx.state,{id:stored.id,kind:'source',values:[source],actor:ctx.me.id,now:ctx.now});
+   // 风格 (owner 12-07): a script uploaded new takes the default; the person can change it on the script page.
+   if(ctx.config?.defaultCategory&&stored.version===1)fillCategory(ctx.state,{id:stored.id,value:ctx.config.defaultCategory,actor:SYSTEM,action:'default',now:ctx.now});
    recordScript(ctx,stored.id,{after:{uploaded:{source,entry}}});
   }
   const found=getScript(ctx.state,stored.id);

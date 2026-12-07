@@ -65,7 +65,8 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS} from './script-origins.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
+import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -417,12 +418,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!html){send(res,404,'','text/html; charset=utf-8');return;}
   send(res,200,html);
  }
+ // 风格 (owner 12-07): the names on the library and the candidate list are the data station's own (`/api/rank/options`), read again at
+ // most every ten minutes and whenever the 数据榜 page reads them; until then, and when the station cannot be asked, the station's defaults.
+ let categoryNames=DEFAULT_CATEGORIES,categoryNamesAt=0;
+ function refreshCategoryNames(ctx){
+  if(!sources.data||ctx.now-categoryNamesAt<600_000)return;
+  categoryNamesAt=ctx.now;
+  void Promise.resolve().then(()=>sources.data.rankOptions(dataViewer(ctx))).then(options=>{categoryNames=categoryLabels(options.categories);},()=>{categoryNamesAt=0;});
+ }
  const libraryBackOf=(value,id)=>typeof value==='string'&&value.startsWith(base)&&LIBRARY_BACK.test(value.slice(base.length))?value:base+'/scripts/'+id;
  // One row of the list as the viewer sees it now, for a page script swapping it in place.
  function libraryRowOf(ctx,id,{back,did=null,error=null}){
   const row=listScripts(state,{only:id}).rows[0];
   if(!row)return null;
-  return scriptRow(row,{base,who:whoFor(ctx),nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,csrf:formToken(secret,ctx.viewer.session),back,...libraryFacts(ctx)(row),did,error});
+  return scriptRow(row,{base,who:whoFor(ctx),nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,csrf:formToken(secret,ctx.viewer.session),back,categories:categoryNames,...libraryFacts(ctx)(row),did,error});
  }
  // The library list, with what an action on one row just did or why it did not (`did`, `e`), and the upload panel.
  function libraryPage(res,ctx,params,{upload=null,code=200}={}){
@@ -448,7 +457,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const admin=manages(ctx.scope),mine=groupOfReader(place)(ctx.me.id),entry=params.get('upload')==='tasks'&&rightsOf(ctx,place).create?'tasks':'library';
   const mayUpload=entry==='tasks'||admin||!!mine;
   const panel=mayUpload?{entry,rid:randomBytes(12).toString('hex'),groups:entry==='tasks'&&admin?[...place.groups]:[],...upload??{}}:null;
-  const body=()=>scriptsBody({base,scriptSrc:libraryScript,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,tab,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
+  // 风格 counts under the other choices (全部, each 大类, 未分), so each button's number is what pressing it shows.
+  refreshCategoryNames(ctx);
+  const categoryCounts=Object.fromEntries([['all',undefined],...CATEGORIES.map(id=>[id,id]),['unset','unset']].map(([key,value])=>[key,listScripts(state,{...query,category:value,limit:1}).total]));
+  const body=()=>scriptsBody({base,scriptSrc:libraryScript,categories:categoryNames,categoryCounts,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,tab,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
    csrf:formToken(secret,ctx.viewer.session),back,did,error,upload:panel,exams:admin?base+'/exams':null,title:'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})});
   if(params.has('part')){answerParts(res,ctx,new URL(base+'/scripts?'+params,'http://console.invalid'),body);return;}
   page(res,ctx,{active:'scripts',title:'剧本库',body:body(),code});
@@ -763,6 +775,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // opened Douyin row its topic day by day.
  async function dataBoardPage(ctx,params){
   const viewer=dataViewer(ctx),options=await sources.data.rankOptions(viewer),today=beijingDay(ctx.now);
+  categoryNames=categoryLabels(options.categories);categoryNamesAt=ctx.now;
   const choice=rankChoice(options,params,today),{platform,category,list,range,q,open}=choice,scriptOf=scriptsForData();
   const page={options,choice,today,shown:range,rows:[],total:0,detail:null,updatedAt:null};
   if(choice.problem)return {...page,empty:'选的日期读不了：'+choice.problem};
@@ -987,8 +1000,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
   // 部门, 组 and 人 are the shared filter's (filters.mjs); links carry them like the page's own values.
   const filter=filterOf(ctx,params);
-  return {view,sheet,filter,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
-   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+  // 风格 of the candidate list (owner 12-07): the data board's 大类 by id or name, or `unset` for the rows with none.
+  const category=view==='candidates'?(params.get('category')==='unset'?'unset':categoryId(params.get('category')??'')):null;
+  return {view,sheet,filter,q,stage,alert,rail,rf,set,category,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null,category}};
  }
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
@@ -1012,7 +1027,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
-   quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
+   quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined,category:st.category??undefined}):null,categories:categoryNames,category:st.category,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...st.view==='timeline'?{script:timelineScript}:{}}));
  }
@@ -1143,7 +1158,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const facts=libraryFacts(ctx)({id:found.script.id,claim}),mayRelease=facts.may.release;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
-   body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
+   body:scriptBody({base,category:markOf(state,found.script.id,'category'),categories:categoryNames,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,scriptSrc:libraryScript,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:facts.claim,hold:facts.hold,release:facts.release,mayHoldTask:facts.may.holdTask,did,error,mayClaim:!claim&&!archived&&facts.may.select&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
@@ -1283,12 +1298,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      // The 受众与标签 form sends the tag kinds, the 来源 · 做法 form the lineage kinds; a 上一版 may be typed 「12@3」,
      // 「12 3」 or 「#12 v3」. Each kind whose box was sent is set, and only a changed one is logged.
      const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),lineage=LINEAGE_KINDS.filter(kind=>form.has('lineage_'+kind));
-     if(!kinds.length&&!lineage.length)throw status('invalid_kind',400);
+     // 风格 is one choice; it is set only when it differs from what the script holds, so saving the tags never locks it for the system.
+     const styleKind=form.has('choice_category')&&(form.get('choice_category')||null)!==(choicesOf(state,id).category??null)?[['category',form.get('choice_category')||null]]:[];
+     if(!kinds.length&&!lineage.length&&!form.has('choice_category'))throw status('invalid_kind',400);
      const typed=kind=>{const value=String(form.get('lineage_'+kind)).trim();if(!value)return null;if(kind!=='parent')return value;const match=/^#?(\d{1,9})\D+?(\d{1,6})$/.exec(value);return match?`${match[1]}@${match[2]}`:value;};
-     setScriptKinds(ctx,{id,set:Object.fromEntries([...kinds.map(kind=>[kind,String(form.get('values_'+kind)).split(/[,，、;；\n]/)]),...lineage.map(kind=>[kind,typed(kind)])])});
+     setScriptKinds(ctx,{id,set:Object.fromEntries([...kinds.map(kind=>[kind,String(form.get('values_'+kind)).split(/[,，、;；\n]/)]),...lineage.map(kind=>[kind,typed(kind)]),...styleKind])});
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',invalid_category:'风格只能是漫剧、AI 剧、真人剧。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -1751,7 +1768,7 @@ async function main(){
  const sync=()=>{
   for(const [lib,shell] of [[library,false],[shellLibrary,true]]){
    if(!lib)continue;
-   try{syncFolders({state,library:lib,addVersion,shell});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}
+   try{syncFolders({state,library:lib,addVersion,shell,defaultCategory:config.defaultCategory});}catch(error){console.error(JSON.stringify({level:'error',code:'script_sync_failed',reason:String(error?.message??'').slice(0,60)}));}
   }
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}

@@ -268,10 +268,10 @@ export function startedOf(db){
 /**
  * The newest list on or before a day.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{day?:string,line?:string}} [query] Beijing date (default the newest list) and one line.
+ * @param {{day?:string,line?:string,category?:string}} [query] Beijing date (default the newest list), one line, and one 风格 (`manju`, `ai`, `real`, or `unset` for the rows with none; `categoryOfCandidate`).
  * @returns {{day:string|null,builtAt:number|null,gaps:string[],days:string[],lines:Record<string,{position:number,key:string,title:string,taken:{by:string,at:number,task:number|null}|null,[field:string]:unknown}[]>}} The list.
  */
-export function candidatesOf(db,{day,line}={}){
+export function candidatesOf(db,{day,line,category}={}){
  const days=db.prepare('SELECT day FROM candidate_days ORDER BY day DESC LIMIT 14').all().map(row=>row.day);
  const chosen=day?db.prepare('SELECT day,built_at,gaps_json FROM candidate_days WHERE day<=? ORDER BY day DESC LIMIT 1').get(day):db.prepare('SELECT day,built_at,gaps_json FROM candidate_days ORDER BY day DESC LIMIT 1').get();
  const lines=Object.fromEntries(Object.keys(LINES).filter(id=>!line||id===line).map(id=>[id,[]]));
@@ -280,7 +280,24 @@ export function candidatesOf(db,{day,line}={}){
   if(!lines[row.line])continue;
   lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:takenOf(row)});
  }
+ if(category)for(const id of Object.keys(lines))lines[id]=lines[id].filter(row=>{const own=categoryOfCandidate(db,row,id);return category==='unset'?own===null:own===category;});
  return {day:chosen.day,builtAt:chosen.built_at,gaps:JSON.parse(chosen.gaps_json),days,lines};
+}
+
+// 风格 (owner 12-07) of a candidate row, in the data board's 大类 ids: A 线's 剧种 (the station's mark, else the 形态 its tags say), a library
+// script's own 风格 on C 线, and none for a novel on B 线 or a row nothing places.
+const GENRE_CATEGORY={'真人':'real','漫剧':'manju','AI':'ai'};
+/**
+ * The 风格 of one candidate row.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{dramaGenre?:string|null,scriptId?:number}} row The row.
+ * @param {string} line `A`, `B` or `C`.
+ * @returns {'manju'|'ai'|'real'|null} The 大类, or null.
+ */
+export function categoryOfCandidate(db,row,line){
+ if(line==='A')return GENRE_CATEGORY[row.dramaGenre]??null;
+ if(line!=='C'||!Number.isSafeInteger(row.scriptId))return null;
+ try{return db.prepare("SELECT value FROM script_tags WHERE script_id=? AND kind='category'").get(row.scriptId)?.value??null;}catch{return null;}
 }
 
 /**
