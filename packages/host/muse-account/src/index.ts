@@ -789,7 +789,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     connectors = client
     if (config.jubianConsoleTokenRef !== undefined) {
       jubianConsole = new MuseJubianConsoleSync(ctx, client,
-        { tokenRef: config.jubianConsoleTokenRef, refreshIntervalMs: config.jubianConsoleRefreshMs, now: () => performance.now() })
+        { tokenRef: config.jubianConsoleTokenRef, refreshIntervalMs: config.jubianConsoleRefreshMs,
+          now: () => performance.now(), wall: () => Date.now() })
     }
     if (config.connectorTokenSave === 'own-session') {
       const tokenRef = config.jubianConsoleTokenRef

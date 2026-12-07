@@ -248,6 +248,19 @@ describe('JubianTokenSection — company console copy', () => {
     expect(screen.getByText(en.consoleNote)).toBeDefined()
   })
 
+  it('says the latest Jubian call was refused for the login, with when, beside the copy\'s own line', async () => {
+    const at = Date.UTC(2026, 11, 7, 12, 30)
+    const failed = en.lastUseFailed.replace('{time}', new Date(at).toLocaleString())
+    const consoleSave = vi.fn(async (): Promise<JubianConsoleSave> => ({ state: 'saved', connector: 'ready', lastUseFailed: { at } }))
+    render(<JubianTokenSection {...props({ consoleSave })} />)
+    await screen.findByText(failed)
+    expect(screen.getByText(en.consoleSaved)).toBeTruthy()
+    cleanup()
+    render(<JubianTokenSection {...props({ consoleSave: async () => ({ state: 'idle' }) })} />)
+    await screen.findByText(en.consoleNote)
+    expect(screen.queryByText(failed)).toBeNull()
+  })
+
   it('drops the line while a new copy runs and shows nothing when its answer is unreadable', async () => {
     const consoleSave = vi.fn(async (): Promise<JubianConsoleSave | undefined> => ({ state: 'signed-out' }))
     render(<JubianTokenSection {...props({ consoleSave })} />)

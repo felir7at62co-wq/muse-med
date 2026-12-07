@@ -1,7 +1,7 @@
 /** The desktop 剧变 token copied to the gateway's 剧变 connector, and console refreshes after 剧变 writes. */
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { HarnessError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -29,14 +29,17 @@ async function setup(credentials = true) {
     jubianRefresh: vi.fn(async (_project: number): Promise<MuseJubianRefresh> => ({ started: true })),
     states: vi.fn(async (): Promise<MuseConnectorState[]> => []),
   } satisfies MuseJubianConsoleClient
-  const clock = { now: 0 }
+  const clock = { now: 0, wall: 0 }
   const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
-  const sync = new MuseJubianConsoleSync(ctx, client, { tokenRef: 'JUBIANAI_ADMIN_TOKEN', refreshIntervalMs: INTERVAL, now: () => clock.now })
+  const sync = new MuseJubianConsoleSync(ctx, client, { tokenRef: 'JUBIANAI_ADMIN_TOKEN', refreshIntervalMs: INTERVAL, now: () => clock.now, wall: () => clock.wall })
   for (const name of ['jubian_asset', 'jubian_storyboard', 'image_generate']) {
     ctx.tools.register(defineTool({
       name, description: `Stands in for ${name}.`, parameters: {},
       output: { schema: { type: 'json' }, render: () => [{ type: 'text', text: 'ok' }] },
-      async execute(args: { readonly fail?: boolean }) {
+      async execute(args: { readonly fail?: boolean; readonly login?: boolean; readonly plain?: boolean }) {
+        // The coded form, and the plain error 剧变's own failure is, whose message begins with the code's words.
+        if (args.login === true) throw new HarnessError('剧变 refused the login', 'AUTHENTICATION_REQUIRED')
+        if (args.plain === true) throw new Error('Jubian login is unavailable or expired. The user saves a token under Settings: 401')
         if (args.fail === true) throw new Error('剧变 refused the write')
         return 'ok'
       },
@@ -189,4 +192,46 @@ it('logs one warning without retrying when a refresh request fails', async () =>
     ['Muse could not ask the console to read 剧变 project 8 again: unavailable'],
   ])
   expect(f.client.jubianRefresh).toHaveBeenCalledTimes(2)
+})
+
+it('remembers a 剧变 call its saved login failed and has the gateway test the token again, until a call works or the token changes', async () => {
+  const f = await setup()
+  await f.ctx.credentials.set(REF, 'tok-1')
+  await f.sync.latest()
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  f.clock.wall = 1000
+  f.client.jubianSaveToken.mockResolvedValueOnce({ id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' })
+  await f.call('jubian_asset', { login: true })
+  expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'expired', reason: '对方说 token 无效或已过期', lastUseFailed: { at: 1000 } })
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(2)
+  expect(f.client.jubianSaveToken).toHaveBeenLastCalledWith('tok-1')
+  // Later refusals of the same run only move the time; another kind of failure and a tool that is no 剧变 tool change nothing.
+  f.clock.wall = 2000
+  await f.call('jubian_storyboard', { script_id: 8, login: true })
+  await f.call('jubian_asset', { script_id: 7, fail: true })
+  await f.call('image_generate', { login: true })
+  expect((await f.sync.latest())).toMatchObject({ lastUseFailed: { at: 2000 } })
+  // The plain error 剧变 raises is told by its words.
+  f.clock.wall = 2500
+  await f.call('jubian_asset', { script_id: 7, plain: true })
+  expect((await f.sync.latest())).toMatchObject({ lastUseFailed: { at: 2500 } })
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(2)
+  // A call that works clears it, and a refusal after that has the token tested again.
+  await f.call('jubian_asset', { script_id: 7 })
+  expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'expired', reason: '对方说 token 无效或已过期' })
+  f.clock.wall = 3000
+  await f.call('jubian_asset', { login: true })
+  await f.sync.latest()
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(3)
+  // A new token starts again.
+  await f.ctx.credentials.set(REF, 'tok-2')
+  expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'ready' })
+})
+
+it('copies nothing again for a refusal when no token is saved, and keeps the time', async () => {
+  const f = await setup()
+  f.clock.wall = 5
+  await f.call('jubian_asset', { login: true })
+  expect(await f.sync.latest()).toEqual({ state: 'idle', lastUseFailed: { at: 5 } })
+  expect(f.client.jubianSaveToken).not.toHaveBeenCalled()
 })

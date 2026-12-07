@@ -236,6 +236,7 @@ export const zh = {
   consoleSignedOut: '还没登录 Muse，登录后会把令牌存到服务器上。',
   consoleFailed: '没能存到服务器上：{reason}',
   consoleKept: '管理台里那份不会跟着删，要断开请到管理台 → 连接器。',
+  lastUseFailed: '上次使用失败：剧变登录失效（{time}）。请到剧变重新登录取新的令牌，再在这里保存一次。',
 } satisfies Record<string, string>
 
 /** Jubian token section locale key union. */
@@ -275,6 +276,7 @@ export const en = {
   consoleSignedOut: 'You are not signed in to Muse. The token is stored on the server after you sign in.',
   consoleFailed: 'Could not store it on the server: {reason}',
   consoleKept: 'The console keeps its copy. To disconnect it, go to Console → Connectors.',
+  lastUseFailed: 'Last use failed: the Jubian login expired ({time}). Sign in to Jubian again, get a new token and save it here.',
 } satisfies Record<JubianLocaleKey, string>
 
 /** Japanese interface copy. */
@@ -284,6 +286,7 @@ export const ja = {
   'cleared': '消去しました。',
   'consoleFailed': 'サーバーに保存できませんでした：{reason}',
   'consoleKept': '管理コンソール側のコピーは削除されません。切断するには「管理コンソール → コネクタ」を開いてください。',
+  'lastUseFailed': '前回の使用に失敗：Jubian のログインが失効しました（{time}）。Jubian に再ログインして新しいトークンを取得し、ここに保存してください。',
   'consoleNote': 'トークンはサーバーにも保存され、管理コンソールが Jubian プロジェクトの同期に使います。',
   'consoleSaved': 'サーバーに保存しました。管理コンソールが Jubian プロジェクトの同期に使います。',
   'consoleSignedOut': 'Muse にログインしていません。ログイン後にトークンをサーバーに保存します。',
@@ -320,6 +323,7 @@ export const es = {
   'cleared': 'Borrado.',
   'consoleFailed': 'No se pudo guardar en el servidor: {reason}',
   'consoleKept': 'La copia de la consola no se elimina. Para desconectarla, ve a Consola → Conectores.',
+  'lastUseFailed': 'El último uso falló: el inicio de sesión de Jubian caducó ({time}). Vuelve a iniciar sesión en Jubian, obtén un token nuevo y guárdalo aquí.',
   'consoleNote': 'El token también se guarda en el servidor, donde la consola lo usa para sincronizar tus proyectos de Jubian.',
   'consoleSaved': 'Guardado en el servidor; la consola lo usa para sincronizar tus proyectos de Jubian.',
   'consoleSignedOut': 'No has iniciado sesión en Muse. El token se guardará en el servidor cuando inicies sesión.',
@@ -356,6 +360,7 @@ export const fr = {
   'cleared': 'Effacé.',
   'consoleFailed': 'Impossible de l’enregistrer sur le serveur : {reason}',
   'consoleKept': 'La copie de la console n’est pas supprimée. Pour la déconnecter, ouvrez Console → Connecteurs.',
+  'lastUseFailed': 'Dernière utilisation échouée : la connexion à Jubian a expiré ({time}). Reconnectez-vous à Jubian, obtenez un nouveau jeton et enregistrez-le ici.',
   'consoleNote': 'Le jeton est aussi enregistré sur le serveur, où la console l’utilise pour synchroniser vos projets Jubian.',
   'consoleSaved': 'Enregistré sur le serveur ; la console l’utilise pour synchroniser vos projets Jubian.',
   'consoleSignedOut': 'Vous n’êtes pas connecté à Muse. Le jeton sera enregistré sur le serveur après la connexion.',
@@ -392,6 +397,7 @@ export const de = {
   'cleared': 'Gelöscht.',
   'consoleFailed': 'Konnte nicht auf dem Server gespeichert werden: {reason}',
   'consoleKept': 'Die Kopie in der Konsole bleibt erhalten. Zum Trennen öffnen Sie Konsole → Konnektoren.',
+  'lastUseFailed': 'Letzte Nutzung fehlgeschlagen: Die Jubian-Anmeldung ist abgelaufen ({time}). Melden Sie sich erneut bei Jubian an, holen Sie ein neues Token und speichern Sie es hier.',
   'consoleNote': 'Das Token wird auch auf dem Server gespeichert; die Konsole synchronisiert damit Ihre Jubian-Projekte.',
   'consoleSaved': 'Auf dem Server gespeichert; die Konsole synchronisiert damit Ihre Jubian-Projekte.',
   'consoleSignedOut': 'Sie sind nicht bei Muse angemeldet. Das Token wird nach der Anmeldung auf dem Server gespeichert.',
@@ -428,6 +434,7 @@ export const ru = {
   'cleared': 'Очищено.',
   'consoleFailed': 'Не удалось сохранить на сервере: {reason}',
   'consoleKept': 'Копия в консоли не удаляется. Чтобы отключить её, откройте Консоль → Коннекторы.',
+  'lastUseFailed': 'Последнее использование не удалось: вход в Jubian истёк ({time}). Войдите в Jubian заново, получите новый токен и сохраните его здесь.',
   'consoleNote': 'Токен также сохраняется на сервере, где консоль использует его для синхронизации ваших проектов Jubian.',
   'consoleSaved': 'Сохранено на сервере; консоль использует его для синхронизации ваших проектов Jubian.',
   'consoleSignedOut': 'Вы не вошли в Muse. Токен будет сохранён на сервере после входа.',
@@ -464,6 +471,7 @@ export const pt = {
   'cleared': 'Limpo.',
   'consoleFailed': 'Não foi possível guardar no servidor: {reason}',
   'consoleKept': 'A cópia da consola não é removida. Para a desligar, abra Consola → Conectores.',
+  'lastUseFailed': 'A última utilização falhou: o início de sessão do Jubian expirou ({time}). Inicie sessão no Jubian novamente, obtenha um token novo e guarde-o aqui.',
   'consoleNote': 'O token também é guardado no servidor, onde a consola o usa para sincronizar os seus projetos Jubian.',
   'consoleSaved': 'Guardado no servidor; a consola usa-o para sincronizar os seus projetos Jubian.',
   'consoleSignedOut': 'Não tem sessão iniciada no Muse. O token será guardado no servidor depois de iniciar sessão.',

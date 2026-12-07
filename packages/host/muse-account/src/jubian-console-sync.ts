@@ -1,6 +1,8 @@
 /**
  * The desktop 剧变 token copied to this person's 剧变 connector on the gateway, so the company console reads their 剧变
- * projects with it, and refreshes of one project's console copy after a 剧变 tool changes that project.
+ * projects with it, and refreshes of one project's console copy after a 剧变 tool changes that project. A 剧变 tool call
+ * refused for the saved login is remembered for the Settings card, and the token is copied to the gateway again, which
+ * tests it with 剧变, so the console's connector page turns to 已过期 as well.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -19,6 +21,15 @@ const JUBIAN_WRITES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     'generate', 'submit_video', 'submit_video_batch'])],
 ])
 
+/** The names of the 剧变 tools, whose calls tell whether the saved login works. */
+const JUBIAN_TOOL_PREFIX = 'jubian_'
+/**
+ * How a refused login shows in a tool result: the failure code `AUTHENTICATION_REQUIRED` when the tool failed with a
+ * coded error, and else the words the 剧变 package's error for that code begins with.
+ */
+const LOGIN_REFUSED = 'AUTHENTICATION_REQUIRED'
+const LOGIN_REFUSED_TEXT = 'Jubian login is unavailable or expired'
+
 /** A connector failure's code; any other failure reads as `unavailable`. */
 const codeOf = (error: unknown): string => error instanceof MuseConnectorError ? error.code : 'unavailable'
 
@@ -30,6 +41,8 @@ export interface MuseJubianConsoleSyncOptions {
   readonly refreshIntervalMs: number
   /** Milliseconds of a monotonic clock. */
   readonly now: () => number
+  /** Milliseconds since the epoch, shown to the person as when a call failed. */
+  readonly wall: () => number
 }
 
 /** The connector calls the copy and the refreshes make. */
@@ -43,6 +56,8 @@ export type MuseJubianConsoleClient = Pick<MuseConnectorClient, 'saveToken' | 'j
  */
 export class MuseJubianConsoleSync {
   private status: MuseJubianConsoleSave = { state: 'idle' }
+  // The latest 剧变 tool call refused for the saved login, until a call works or the token is replaced.
+  private lastUseFailed: { readonly at: number } | undefined
   private copies: Promise<void> = Promise.resolve()
   // A copy refused because nobody was signed in runs again at the next sign-in.
   private waitingForSignIn = false
@@ -59,6 +74,7 @@ export class MuseJubianConsoleSync {
     this.ref = credentialRef(options.tokenRef)
     ctx.on('credentials/reference-updated', (ref) => {
       if (ref !== this.ref) return
+      this.lastUseFailed = undefined
       // Read now, so each copy sends the value its own change saved.
       const read = this.read()
       this.enqueue(() => this.copy(read))
@@ -68,6 +84,7 @@ export class MuseJubianConsoleSync {
       this.enqueue(async () => { if (this.waitingForSignIn) await this.copyAtSignIn() })
     })
     ctx.on('tools/result', (exec, result) => {
+      if (exec.name.startsWith(JUBIAN_TOOL_PREFIX)) this.noteUse(result.isError ? result.error : undefined)
       if (!result.isError) this.refreshAfter(exec.name, exec.arguments)
     })
   }
@@ -78,7 +95,24 @@ export class MuseJubianConsoleSync {
    */
   async latest(): Promise<MuseJubianConsoleSave> {
     await this.copies
-    return this.status
+    return this.lastUseFailed === undefined ? this.status : { ...this.status, lastUseFailed: this.lastUseFailed }
+  }
+
+  /**
+   * Remember how the latest 剧变 call went: a call that worked clears the mark, a refused login sets it, and any other
+   * failure changes nothing. The first refusal of a run copies the token to the gateway again: the gateway
+   * tests it with 剧变 and stores the connector as expired when 剧变 refuses it too. Later refusals of the same run copy
+   * nothing.
+   */
+  private noteUse(failure: { readonly message: string; readonly info?: { readonly code: string } | undefined } | undefined): void {
+    if (failure === undefined) { this.lastUseFailed = undefined; return }
+    if (failure.info?.code !== LOGIN_REFUSED && !failure.message.includes(LOGIN_REFUSED_TEXT)) return
+    const first = this.lastUseFailed === undefined
+    this.lastUseFailed = { at: this.options.wall() }
+    if (first) {
+      const read = this.read()
+      this.enqueue(() => this.copy(read))
+    }
   }
 
   private enqueue(copy: () => Promise<void>): void {

@@ -9935,7 +9935,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseJubianConsoleSave',
-    declaration: 'export type MuseJubianConsoleSave = {\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n};',
+    declaration: 'export type MuseJubianConsoleSave = ({\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n}) & {\n    readonly lastUseFailed?: {\n        readonly at: number;\n    };\n};',
   },
   {
     name: 'MuseMarketBindingEntry',

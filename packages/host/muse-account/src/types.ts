@@ -1200,13 +1200,16 @@ export interface MuseConnectorStates {
  * `idle`: no copy since this Host started, or the gateway already held a token at the sign-in a copy waited for;
  * `signed-out`: the token was saved while signed out and is copied at the next sign-in if the gateway holds none;
  * `saved`: the gateway tested and stored it, `connector` being what its test found; `failed`: it was not stored, with the
- * connector failure code and the gateway's short Chinese reason when it gave one.
+ * connector failure code and the gateway's short Chinese reason when it gave one. `lastUseFailed` is set when the latest
+ * 剧变 tool call on this computer was refused for the saved login (`at`, milliseconds since the epoch); a later call that
+ * works, or a new token, clears it.
  */
-export type MuseJubianConsoleSave =
+export type MuseJubianConsoleSave = (
   | { readonly state: 'idle' }
   | { readonly state: 'signed-out' }
   | { readonly state: 'saved'; readonly connector: 'ready' | 'expired' | 'failed'; readonly reason?: string }
   | { readonly state: 'failed'; readonly code: string; readonly reason?: string }
+) & { readonly lastUseFailed?: { readonly at: number } }
 
 /** One connector token fill-in card as the conversation shows it; it never holds the token. */
 export interface MuseConnectorCard {

@@ -37,11 +37,15 @@ export type JubianTokenOutcome =
  * The latest copy of the token to the company console, as muse-account's
  * `jubianConsoleSave` reports it.
  */
-export type JubianConsoleSave =
+export type JubianConsoleSave = (
   | { readonly state: 'idle' }
   | { readonly state: 'signed-out' }
   | { readonly state: 'saved'; readonly connector: 'ready' | 'expired' | 'failed'; readonly reason?: string }
   | { readonly state: 'failed'; readonly code: string; readonly reason?: string }
+) & {
+  /** Set when the latest 剧变 call on this computer was refused for the saved login, with when (milliseconds since the epoch). */
+  readonly lastUseFailed?: { readonly at: number }
+}
 
 /** Registration-side face the page calls; every method reports failures as values. */
 export interface JubianTokenInjected extends Omit<RecoveryInjected, 'hooks'>, Omit<EpisodeInjected, 'hooks'> {
@@ -165,6 +169,7 @@ export function JubianTokenSection(props: JubianTokenSectionProps): ReactNode {
   }
   const afterClear = (): void => { if (copied) setCopy('kept') }
   const copyLine = copy === undefined ? undefined : copy === 'kept' ? t('consoleKept') : consoleLine(t, copy)
+  const failedAt = typeof copy === 'object' ? copy.lastUseFailed?.at : undefined
 
   const writable = status?.writable === true
   const configured = status?.configured === true
@@ -214,6 +219,7 @@ export function JubianTokenSection(props: JubianTokenSectionProps): ReactNode {
       </div>
       {notice === undefined ? null : <p className={css.notice} role="status">{notice}</p>}
       {copyLine === undefined ? null : <p className={css.notice} role="status">{copyLine}</p>}
+      {failedAt === undefined ? null : <p className={css.notice} role="status">{t('lastUseFailed', { time: new Date(failedAt).toLocaleString() })}</p>}
       <VideoRecoverySection {...props} />
       <EpisodeExportSection {...props} />
     </div>
