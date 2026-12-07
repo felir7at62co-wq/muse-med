@@ -114,7 +114,7 @@ test('abilities answer for the viewer, and what only an administrator sees stays
   const names=own.value.abilities.map(item=>item.name);
   assert.ok(names.includes('feedback.list')&&names.includes('feedback.handle'));
   const handle=own.value.abilities.find(item=>item.name==='feedback.handle');
-  assert.equal(handle.confirm,'card');
+  assert.equal(handle.confirm,'none','handling an entry is a daily edit: no card');
   const member=(await app.call('tok-c','muse/abilities')).value.abilities.map(item=>item.name);
   assert.ok(!member.includes('feedback.handle')&&!member.includes('feedback.archive'));
   assert.ok(member.includes('feedback.list'));
@@ -580,6 +580,35 @@ test('a task change says what each field becomes and refuses a version someone e
  } finally{fixture.close();}
 });
 
+test('daily edits ask no card, while deleting, dropping a tag and the data station still do',async()=>{
+ const data={settings:async()=>({}),saveSettings:async()=>({}),collect:async()=>({}),topic:async()=>({})};
+ const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data},buildCandidates:async()=>({day:'2026-12-07',rows:0,gaps:[]})});
+ const confirmOf=name=>shown(admin.get(name)).confirm;
+ const daily=['scripts.claim','scripts.release','scripts.task','scripts.assign','scripts.shelve','scripts.finalize','scripts.unfinal','scripts.save','scripts.lineage',
+  'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive'];
+ for(const name of daily){
+  assert.equal(confirmOf(name),'none',name);
+  assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);
+ }
+ // The two lists are the whole set of changes, so a new change has to be decided here. A knowledge suggestion is only
+ // handed to an administrator to adopt, so it has never asked a card.
+ const changes=[...admin.values()].filter(item=>item.kind==='change'&&item.available!==false);
+ const named=items=>items.map(item=>item.name).sort();
+ assert.deepEqual(named(changes.filter(item=>item.card===true)),['data.collect','data.settings','data.topic','tasks.delete','tasks.tags.drop']);
+ assert.deepEqual(named(changes.filter(item=>item.card!==true)),[...daily,'knowledge.suggest'].sort());
+ for(const name of ['data.collect','data.settings','data.topic','tasks.delete','tasks.tags.drop'])assert.equal(confirmOf(name),'card',name);
+ // 撤回 and 恢复 tell Muse to look for someone else's newer change first.
+ for(const name of ['tasks.undo','tasks.restore'])assert.match(admin.get(name).summary,/恢复前先看有没有别人更新的改动，有就先问/,name);
+ // Dropping a tag is a deletion: tasks.tags refuses it, tasks.tags.drop plans it, and both keep the page's tag checks.
+ await assert.rejects(()=>admin.get('tasks.tags').plan({},{action:'drop',id:3}),error=>error.code==='invalid');
+ const dropped=await admin.get('tasks.tags.drop').plan({},{id:3,to:4,action:'rename'});
+ assert.deepEqual([dropped.do,dropped.action,dropped.id,dropped.to],['tasks.tags.drop','drop',3,4]);
+ assert.match(dropped.card,/删掉标签：3/);
+ await assert.rejects(()=>admin.get('tasks.tags.drop').plan({},{to:4}),error=>error.code==='invalid');
+ const renamed=await admin.get('tasks.tags').plan({},{action:'rename',id:3,name:'古装'});
+ assert.deepEqual([renamed.do,renamed.action],['tasks.tags','rename']);
+});
+
 test('a project is read by the pages\' department rule: its maker\'s department sees it, someone outside sees nothing',async()=>{
  const fixture=await readFixture();
  try{
@@ -788,7 +817,7 @@ test('the table answers through the console context, not through a second permis
    {config:app.config,prices,gateway:null,records:()=>{throw Error('x');},state:app.state,org:app.org,secret:null,sources:{},now:Date.now});
   const manage=shown(abilitiesFor({manage:true,readsScripts:true}).get('feedback.handle'));
   const read=shown(abilitiesFor({manage:false,readsScripts:false}).get('feedback.list'));
-  assert.equal(manage.confirm,'card');
+  assert.equal(manage.confirm,'none');
   assert.equal(manage.asker,'owner');
   assert.equal(read.kind,'read');
   assert.equal(STATUS.conflict,409);
