@@ -2974,6 +2974,9 @@ describe('headless recorded-session snapshots', () => {
           tempDirPrefix: 'dsh-log-snap-',
           ...(fixedBudgetWorkspaceScenarios.has(scenario.name) ? await fixedBudgetWorkspaceOptions() : {}),
           ...(scenario.manifest.workspace?.parent === 'outside-temp' ? { tempDirParent: outsideTempWorkspaceParent() } : {}),
+          // Paths below the OS home display with a tilde. This scenario records card paths with the workspace token.
+          ...(scenario.name === 'muse-generative-cards' && process.platform !== 'win32'
+            ? { tempDirParent: await realpath('/tmp') } : {}),
           binScript: dshBin,
           sourceImport: 'tsx/esm',
           configPath: join(baseComposition.dir, 'cordis.yml'),
