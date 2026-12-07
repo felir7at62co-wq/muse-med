@@ -11,7 +11,7 @@ English | [中文](guide.zh.md)
 
 `muse-skill-evolution` removed the `maxReviewsPerDay` setting. Earlier releases stopped starting reviews after that many per UTC day, and cancelled or failed reviews used the allowance. Reviews are now counted per UTC day in the `muse_skill_evolution` `status` result as `reviewsToday` and never limited. A `cordis.yml` or patch entry that still sets `maxReviewsPerDay` fails plugin activation with an error that names the replacement. Deployments that use the default value are not affected.
 
-The same release reviews a queued turn once its own Bot has been idle for `idleMs` (`idleScope: source`), runs the newest turn first and records turns older than `maxQueueAgeDays` (default 7) as `expired`.
+The same release reviews a queued turn once its own Bot has been idle for `idleMs` (`idleScope: source`), runs the newest turn first and records turns older than `maxQueueAgeDays` (default 7) as `expired`. Two optional settings change the queue: `queueOrder: oldest` runs the oldest ready turn first, and `maxIdleWaitMs` (default 0, off) reviews a turn that has been queued that long without waiting for its Bot to be idle. The defaults keep the behavior above.
 
 ## Migration
 
