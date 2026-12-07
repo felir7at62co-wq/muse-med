@@ -47,7 +47,7 @@ import { readTimeline } from './timeline.ts'
 import { reviewSpeechCoverage, type SpeechCoverageReport } from './speech-coverage.ts'
 import { measureSubtitleLayout } from './subtitle-layout.ts'
 import { fitSubtitleCues } from './subtitle-fit.ts'
-import { formatSrtDocument, normalizeSubtitleDisplay, readSubtitleCues, subtitleDisplayWarnings } from './subtitles.ts'
+import { formatSrtDocument, normalizeSubtitleDisplay, readSubtitleCues, subtitleDisplayWarnings, subtitleCuesMatch } from './subtitles.ts'
 import { StaleSubtitleClockError, subtitleClockPath, writeDerivedSubtitleClock } from './subtitle-clock.ts'
 import type { SourceQaEvidenceBinding, SourceQaVerifier } from './source-qa.ts'
 import { createContentReviewVerifier, unattendedReviewMode, type ContentReviewVerifier } from './content-review.ts'
@@ -572,16 +572,18 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
     } else {
       fitWarnings.push('未提供现有词级转写，长句不会猜测时间自动拆分；请测量宽度并按真实发声核对。')
     }
-    const dir = await mkdtemp(resolve(call.project, 'editing', '.subtitle-display-'))
-    subtitle = resolve(dir, `${call.episode}.srt`)
-    const displayText = formatSrtDocument(cues)
-    const clock = await writeDerivedSubtitleClock(episodePaths(call.project, call.episode).subtitle, subtitle, displayText)
-    await writeFile(subtitle, displayText, 'utf8')
-    displayWritten.push(subtitle)
-    if (clock !== undefined) displayWritten.push(clock)
-    if (displayWarnings.length) {
-      await writeFile(`${subtitle}.review.txt`, displayWarnings.join('\n'), 'utf8')
-      displayWritten.push(`${subtitle}.review.txt`)
+    if (!subtitleCuesMatch(cues, prepared.cues)) {
+      const dir = await mkdtemp(resolve(call.project, 'editing', '.subtitle-display-'))
+      subtitle = resolve(dir, `${call.episode}.srt`)
+      const displayText = formatSrtDocument(cues)
+      const clock = await writeDerivedSubtitleClock(episodePaths(call.project, call.episode).subtitle, subtitle, displayText)
+      await writeFile(subtitle, displayText, 'utf8')
+      displayWritten.push(subtitle)
+      if (clock !== undefined) displayWritten.push(clock)
+      if (displayWarnings.length) {
+        await writeFile(`${subtitle}.review.txt`, displayWarnings.join('\n'), 'utf8')
+        displayWritten.push(`${subtitle}.review.txt`)
+      }
     }
   } else if (call.transcriptsPath !== undefined && overlay !== undefined) {
     fitWarnings.push('已有烧录字幕的覆盖计划未自动重新切分；请核对外加字幕的实际宽度及发声时间。')
