@@ -1,0 +1,3 @@
+#!/bin/sh
+# Muse: the Bot recycle bin's rm (see muse-bot-trash).
+exec "$(dirname -- "$0")/muse-bot-trash" rm "$@"

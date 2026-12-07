@@ -27,7 +27,7 @@ import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
 import {handIn,addVersion,claimOfScript,getScript,getEpisodes} from './scripts.mjs';
-import {backfillOrigins,guessAll} from './script-origins.mjs';
+import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
@@ -51,7 +51,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -89,7 +89,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',signIn,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,
+ const config={basePath:'/console',loginPath:'/account',signIn,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,defaultCategory,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous',reason:value?'session_rejected':'no_cookie'};}};
@@ -597,12 +597,12 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
   const byName=await ask('?query='+encodeURIComponent('新剧'));
   assert.deepEqual(byName.lines.A.map(row=>row.workId),['hongguo:1']);
   assert.deepEqual(byName.lines.B,[]);
-  assert.deepEqual(byName.filter,{query:'新剧',work:null,matched:1,of:2});
+  assert.deepEqual(byName.filter,{query:'新剧',work:null,category:null,matched:1,of:2});
   const byWork=await ask('?work='+encodeURIComponent('fq:1'));
   assert.deepEqual(byWork.lines.A,[]);
   assert.deepEqual(byWork.lines.B.map(row=>row.title),['书一']);
-  assert.deepEqual(byWork.filter,{query:null,work:'fq:1',matched:1,of:2});
-  assert.deepEqual((await ask('?query='+encodeURIComponent('没有这部'))).filter,{query:'没有这部',work:null,matched:0,of:2});
+  assert.deepEqual(byWork.filter,{query:null,work:'fq:1',category:null,matched:1,of:2});
+  assert.deepEqual((await ask('?query='+encodeURIComponent('没有这部'))).filter,{query:'没有这部',work:null,category:null,matched:0,of:2});
   assert.equal((await ask('')).filter,null,'asking for nothing in particular filters nothing and says so');
   const viaMuse=await (await app.get(null,'/console/api/muse/abilities/tasks.candidates?query='+encodeURIComponent('书一'),{headers:{'x-muse-account-token':'c'}})).json();
   assert.deepEqual(viaMuse.result.lines.B.map(row=>row.title),['书一'],'the Muse ability takes the same filter as the page data');
@@ -934,6 +934,9 @@ test('the data station is only read through the site itself or loopback, since r
   for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
   assert.equal(loadConfig(env).dataSocket,null);
   assert.equal(loadConfig(env).candidatesPerLine,50,'50 rows per candidate line unless set (owner 12-04)');
+  assert.equal(loadConfig(env).defaultCategory,null,'no default 风格 unless set: a new script is 未分');
+  for(const [raw,id] of [['ai','ai'],[' AI 剧 ','ai'],['漫剧','manju'],['real','real'],['','null']])assert.equal(loadConfig({...env,MUSE_CONSOLE_DEFAULT_CATEGORY:raw}).defaultCategory,id==='null'?null:id,raw);
+  for(const bad of ['推文','2D 国风','ai,real'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DEFAULT_CATEGORY:bad}),/MUSE_CONSOLE_DEFAULT_CATEGORY must be manju, ai, real or empty/,bad);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_CANDIDATES_PER_LINE:' 80 '}).candidatesPerLine,80);
   for(const bad of ['0','501','12.5','fifty'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_CANDIDATES_PER_LINE:bad}),/MUSE_CONSOLE_CANDIDATES_PER_LINE must be a whole number from 1 to 500/);
   assert.equal(loadConfig(env).connectorWarnDays,0,'no warning before a connector expires unless set (owner 12-05)');
@@ -1861,6 +1864,21 @@ test('剧本库: a member selects a script for their group, the library says whi
  }finally{await app.close();}
 });
 
+test('a script uploaded on the web takes the default 风格 and its person can change it on the script page; with none configured it is 未分',async()=>{
+ const upload=async(app,title,rid)=>{await app.get('c','/console/scripts');const sent=await app.post('c','/console/scripts/upload',{entry:'library',title,text:title+'\n简介\n第1集 开端\n他回来了。',source:'purchase',rid});assert.equal(sent.status,303);return Number(/did=upload\.(\d+)/.exec(sent.headers.get('location'))[1]);};
+ const app=await serve({defaultCategory:'ai'});
+ try{
+  const id=await upload(app,'新上传的剧','a'.repeat(24));
+  assert.deepEqual(markOf(app.state,id,'category'),{value:'ai',by:'system',inferred:false});
+  assert.match(await (await app.get('c','/console/scripts')).text(),/<span class="tg c-blue">AI 剧<\/span><span class="sys" title="[^"]*">默认<\/span>/);
+  assert.equal((await app.post('c','/console/scripts/'+id+'/claim',{})).status,303,'the person takes it, then may change it');
+  assert.equal((await app.post('c','/console/scripts/'+id+'/tags',{values_audience:'',values_genre:'',values_custom:'',choice_category:'real'})).status,303);
+  assert.deepEqual(markOf(app.state,id,'category'),{value:'real',by:'u3',inferred:false},'a person\'s choice replaces the default');
+ }finally{await app.close();}
+ const plain=await serve();
+ try{assert.equal(markOf(plain.state,await upload(plain,'没默认的剧','b'.repeat(24)),'category'),null);}finally{await plain.close();}
+});
+
 test('上传剧本: from 剧本库 a script enters the library unselected and lit; from 任务表 it is held with its row; refusals keep the text',async()=>{
  const app=await serve();
  const json=(who,fields)=>app.get(who,'/console/scripts/upload',{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
@@ -2126,6 +2144,63 @@ test('tags on the web: whoever may change the script sets all three kinds in one
   assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,303);
   assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,409,'an undone change is not undone twice');
   assert.match(await (await app.get('c','/console/scripts?tag=甜宠')).text(),/<option value="甜宠" selected>/);
+ }finally{await app.close();}
+});
+
+test('风格 on the web: the library shows 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with their numbers and filters by them, the script page sets it, and the candidate list takes it as a filter',async()=>{
+ const data={rankOptions:async()=>({...RANK_OPTIONS,categories:[{id:'manju',label:'漫剧',hint:'3D 漫剧'},{id:'ai',label:'AI剧',hint:'AI 真人短剧'},{id:'real',label:'真人剧',hint:null}]})};
+ const app=await serve({data});
+ try{
+  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+key.length+title.length,status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const a=script('folder:甲','甲剧'),b=script('folder:乙乙','乙剧'),c=script('folder:丙丙丙','丙剧'),d=script('folder:丁丁丁丁','丁剧');
+  backfillOrigins(app.state,1);
+  setTags(app.state,{id:a,kind:'category',values:'漫剧',actor:'u3',now:2});
+  assert.equal(fillCategory(app.state,{id:b,value:'ai',actor:'system',action:'default',now:3}),true);
+  setTags(app.state,{id:c,kind:'category',values:'real',actor:'u3',now:4});
+  const bar=html=>[...html.matchAll(/<div class="seg" role="group" aria-label="风格">([^]*?)<\/div>/g)].map(match=>[...match[1].matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]*)<\/a>/g)].map(link=>[link[3],link[2]?'on':'']));
+  const first=await (await app.get('c','/console/scripts')).text();
+  assert.deepEqual(bar(first)[0],[['全部 4','on'],['漫剧 1',''],['AI 剧 1',''],['真人剧 1',''],['未分 1','']],'each button says how many it holds; until the station has been asked the names are its defaults');
+  assert.match(first,/<span class="tg c-gray">风格未分<\/span>/);
+  assert.match(first,/<span class="tg c-blue">AI 剧<\/span><span class="sys" title="[^"]*">默认<\/span>/,'one that took the default says so');
+  assert.match(first,/<span class="tg c-teal">漫剧<\/span>/);
+  await new Promise(resolve=>setTimeout(resolve,80));
+  const second=await (await app.get('c','/console/scripts?category=ai')).text();
+  assert.deepEqual(bar(second)[0],[['全部 4',''],['漫剧 1',''],['AI剧 1','on'],['真人剧 1',''],['未分 1','']],'the names are the station\'s once it has been asked');
+  assert.match(second,/乙剧/);assert.doesNotMatch(second,/甲剧|丙剧|丁剧/,'only that 风格 is listed');
+  assert.match(second,/href="\/console\/data\?category=ai">这类的榜<\/a> · <a href="\/console\/tasks\?view=candidates&amp;category=ai">这类的候选<\/a>/);
+  const unset=await (await app.get('c','/console/scripts?category=unset')).text();
+  assert.match(unset,/丁剧/);assert.doesNotMatch(unset,/甲剧|乙剧|丙剧/);assert.doesNotMatch(unset,/这类的榜/,'未分 has no board to go to');
+  assert.doesNotMatch(await (await app.get('c','/console/scripts?category=bogus')).text(),/aria-current="page">全部 4<\/a>[^]*aria-current="page"/,'an unknown value filters nothing');
+  assert.match(await (await app.get('c','/console/scripts?who=free&category=real')).text(),/who=free&amp;category=ai/,'the buttons keep the other choices');
+  // The script page: whoever may change the script sets it in the tags form; saving the tags alone neither changes nor locks it.
+  assert.equal((await app.post('c','/console/scripts/'+d+'/claim',{})).status,303);
+  const here='/console/scripts/'+d,tags=extra=>app.post('c',here+'/tags',{values_audience:'',values_genre:'甜宠',values_custom:'',...extra});
+  const page=await (await app.get('c',here)).text();
+  assert.match(page,/<h3>受众与标签<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div>/);
+  assert.match(page,/<select name="choice_category" aria-label="风格"><option value="">未分<\/option><option value="manju">漫剧<\/option><option value="ai">AI剧<\/option><option value="real">真人剧<\/option><\/select>/);
+  assert.equal((await tags({choice_category:''})).status,303);
+  assert.equal(app.state.prepare("SELECT COUNT(*) n FROM script_tag_locks WHERE script_id=? AND kind='category'").get(d).n,0,'saving the tags with 未分 unchanged does not lock it for the system');
+  assert.equal(app.state.prepare("SELECT COUNT(*) n FROM script_tag_log WHERE script_id=? AND kind='category'").get(d).n,0);
+  assert.equal((await tags({choice_category:'real'})).status,303);
+  assert.deepEqual(markOf(app.state,d,'category'),{value:'real',by:'u3',inferred:false});
+  assert.match(await (await app.get('c',here)).text(),/<span class="tg c-green">真人剧<\/span><\/div>[^]*<option value="real" selected>真人剧<\/option>/);
+  const logged=app.state.prepare("SELECT COUNT(*) n FROM script_tag_log WHERE script_id=? AND kind='category'").get(d).n;
+  assert.equal((await tags({choice_category:'real'})).status,303);
+  assert.equal(app.state.prepare("SELECT COUNT(*) n FROM script_tag_log WHERE script_id=? AND kind='category'").get(d).n,logged,'the same value again is not a change');
+  const bad=await tags({choice_category:'推文'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/风格只能是漫剧、AI 剧、真人剧/);
+  assert.equal(choicesOf(app.state,d).category,'real','a refused form changes nothing');
+  assert.equal((await app.post('d',here+'/tags',{choice_category:'ai'})).status,403,'someone who may not change the script cannot');
+  // The candidate list: the same three, A 线 by 剧种, and one 风格 at a time.
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  const row=(key,title,genre)=>({line:'A',key,title,data:{workId:key,qualified:true,unmet:[],fanqieIp:'none',collection:1,dramaGenre:genre,marks:{line:'A',genre,isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:false,douyinRising:false,collectionAdjusted:null,modern:null,score:1}}});
+  saveCandidates(app.state,{day,gaps:[],now:Date.now(),rows:[row('A:1','真人候选','真人'),row('A:2','漫剧候选','漫剧'),row('A:3','AI候选','AI')]});
+  const all=await (await app.get('own','/console/tasks?view=candidates')).text();
+  assert.deepEqual(bar(all)[0],[['全部','on'],['漫剧',''],['AI剧',''],['真人剧',''],['没有风格','']]);
+  const manju=await (await app.get('own','/console/tasks?view=candidates&category='+encodeURIComponent('漫剧'))).text();
+  assert.match(manju,/漫剧候选/);assert.doesNotMatch(manju,/真人候选|AI候选/);
+  assert.deepEqual(bar(manju)[0],[['全部',''],['漫剧','on'],['AI剧',''],['真人剧',''],['没有风格','']]);
+  assert.doesNotMatch(await (await app.get('own','/console/tasks?view=candidates&category=bogus')).text(),/漫剧候选[^]*aria-current="page">漫剧/,'an unknown value filters nothing');
  }finally{await app.close();}
 });
 

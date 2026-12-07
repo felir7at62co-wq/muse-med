@@ -18,7 +18,7 @@ import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {exportGenerations} from './generations.mjs';
 import {handIn,lineageReader} from './scripts.mjs';
-import {systemGuess,tagsOf,tagLog} from './script-origins.mjs';
+import {systemGuess,tagsOf,tagLog,choicesOf,markOf,setTags} from './script-origins.mjs';
 import {answers} from './answers.mjs';
 import {candidatesOf,saveCandidates} from './candidates.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
@@ -114,7 +114,7 @@ test('abilities answer for the viewer, and what only an administrator sees stays
   const names=own.value.abilities.map(item=>item.name);
   assert.ok(names.includes('feedback.list')&&names.includes('feedback.handle'));
   const handle=own.value.abilities.find(item=>item.name==='feedback.handle');
-  assert.equal(handle.confirm,'card');
+  assert.equal(handle.confirm,'none','handling an entry is a daily edit: no card');
   const member=(await app.call('tok-c','muse/abilities')).value.abilities.map(item=>item.name);
   assert.ok(!member.includes('feedback.handle')&&!member.includes('feedback.archive'));
   assert.ok(member.includes('feedback.list'));
@@ -467,6 +467,87 @@ test('scripts.lineage fills and corrects 来源, 做法, 上一版, 受众 and �
  }finally{await fixture.close();}
 });
 
+test('scripts.lineage sets 风格 by id or by the names Muse writes, one value, without a card; an inference leaves a person\'s choice, and a wrong name is refused',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'风格剧'});
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const ability=abilities.get('scripts.lineage'),claimer=fixture.contextOfViewer('u3');
+  assert.match(ability.summary,/`category` 是风格/);assert.ok('category' in ability.args);
+  await abilities.get('scripts.claim').commit(claimer,await abilities.get('scripts.claim').plan(claimer,{id}));
+  const plan=await ability.plan(claimer,{id,category:'漫剧'});
+  assert.match(plan.card,/风格：（空） → 漫剧/);
+  await ability.commit(claimer,plan);
+  assert.deepEqual(markOf(state,id,'category'),{value:'manju',by:'u3',inferred:false});
+  const kept=await ability.commit(claimer,await ability.plan(claimer,{id,category:'AI剧',infer:true}));
+  assert.equal(kept.changed.category.kept,true,'a person\'s choice is kept against an inference');
+  assert.equal(choicesOf(state,id).category,'manju');
+  const changed=await ability.commit(claimer,await ability.plan(claimer,{id,category:'real'}));
+  assert.equal(choicesOf(state,id).category,'real');assert.ok(changed.changed.category.entry);
+  const entry=tagLog(state,id).find(row=>row.kind==='category');
+  assert.match((await ability.plan(claimer,{id,undo:entry.id})).card,/风格：真人剧 → 漫剧/,'the log reads the names, and an entry undoes');
+  await ability.commit(claimer,await ability.plan(claimer,{id,category:null}));
+  assert.equal(choicesOf(state,id).category,null,'null clears it to 未分');
+  for(const args of [{category:'推文'},{category:['漫剧','AI剧']},{category:'2D 国风'}])
+   await assert.rejects(()=>ability.plan(claimer,{id,...args}),error=>error.code==='invalid'&&error.reason==='invalid_category',JSON.stringify(args));
+ }finally{await fixture.close();}
+});
+
+test('scripts.categories.plan only reads and only for administrators; apply asks a card, writes the owner\'s decision for every script without a 风格 and records one change',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const a=seedScript(state,{title:'甲剧'}).id,b=seedScript(state,{title:'乙剧'}).id,c=seedScript(state,{title:'丙剧'}).id,d=seedScript(state,{title:'丁剧'}).id;
+  setTags(state,{id:c,kind:'category',values:'漫剧',actor:'u3',now:1});
+  setTags(state,{id:d,kind:'category',values:null,actor:'u3',now:2});
+  const abilities=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{}});
+  const plan=abilities.get('scripts.categories.plan'),apply=abilities.get('scripts.categories.apply');
+  assert.equal(plan.kind,'read');assert.equal(shown(apply).confirm,'card');
+  const owner=fixture.contextOfViewer('u0'),member=fixture.contextOfViewer('u3');
+  await assert.rejects(()=>plan.run(member,{}),error=>error.code==='forbidden');
+  await assert.rejects(()=>apply.plan(member,{}),error=>error.code==='forbidden');
+  const listed=await plan.run(owner,{});
+  assert.deepEqual([listed.value,listed.name,listed.basis],['ai','AI 剧','主人 12-07：现在管理台里的全部都是仿真人']);
+  assert.deepEqual(listed.rows.map(row=>row.id),[a,b]);
+  assert.deepEqual(listed.counts,{total:4,has:1,locked:1,planned:2});
+  assert.deepEqual((await plan.run(owner,{limit:1})).rows.map(row=>row.id),[a]);
+  assert.equal(choicesOf(state,a).category,null,'planning writes nothing');
+  const prepared=await apply.plan(owner,{});
+  assert.match(prepared.card,/还没有风格的剧本都标成「AI 剧」（主人 12-07：现在管理台里的全部都是仿真人）/);assert.match(prepared.card,/共 4 本，已有风格 1 本，人清空过、不动的 1 本，这次写 2 本/);assert.match(prepared.card,/每本记成「主人定」/);
+  const done=await apply.commit(owner,prepared);
+  assert.deepEqual(done,{written:2,kept:0});
+  assert.deepEqual(markOf(state,a,'category'),{value:'ai',by:'u0',inferred:false});
+  assert.equal(tagLog(state,a).find(row=>row.kind==='category').action,'decide');
+  assert.equal(choicesOf(state,c).category,'manju');assert.equal(choicesOf(state,d).category,null);
+  assert.equal(state.prepare("SELECT COUNT(*) n FROM changes WHERE kind='script' AND subject='categories'").get().n,1);
+  await assert.rejects(()=>apply.plan(owner,{}),error=>error.code==='not_found','nothing left to write');
+ }finally{await fixture.close();}
+});
+
+test('tasks.candidates keeps one 风格 by id or by the names Muse writes: A 线 by its 剧种, C 线 by the library script\'s own, and says what it kept',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id:scriptId}=seedScript(state,{title:'底子剧'});
+  setTags(state,{id:scriptId,kind:'category',values:'AI剧',actor:'u3',now:1});
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  saveCandidates(state,{day,gaps:[],now:Date.now(),rows:[
+   {line:'A',key:'A:1',title:'真人甲',data:{workId:'1',dramaGenre:'真人'}},{line:'A',key:'A:2',title:'漫剧乙',data:{workId:'2',dramaGenre:'漫剧'}},{line:'A',key:'A:3',title:'没有剧种',data:{workId:'3'}},
+   {line:'B',key:'B:1',title:'一本书',data:{workId:'fq:1'}},{line:'C',key:'C:'+scriptId,title:'底子剧',data:{scriptId,workId:'x'}}]});
+  const ctx=fixture.contextOfViewer('u0'),ask=async params=>await answers['tasks/candidates']({...ctx,params:new URLSearchParams(params)});
+  const titles=answer=>Object.values(answer.lines).flat().map(row=>row.title).sort();
+  assert.deepEqual(titles(await ask('category=漫剧')),['漫剧乙']);
+  assert.deepEqual(titles(await ask('category=real')),['真人甲']);
+  assert.deepEqual(titles(await ask('category=AI 剧')),['底子剧']);
+  assert.deepEqual(titles(await ask('category=unset')),['一本书','没有剧种']);
+  const all=await ask('');assert.equal(all.filter,null);
+  const asked=await ask('category=manju');assert.deepEqual(asked.filter,{query:null,work:null,category:'manju',matched:1,of:5});
+  await assert.rejects(()=>ask('category=推文'),error=>error.status===400&&error.message==='invalid_category');
+  assert.ok('category' in abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{}}).get('tasks.candidates').args);
+ }finally{await fixture.close();}
+});
+
 test('scripts.lineage changes 受众, 题材 and 标签 through the page\'s own rule, logs each change, keeps the system off, and undoes and restores',async()=>{
  const fixture=await readFixture();
  try{
@@ -578,6 +659,35 @@ test('a task change says what each field becomes and refuses a version someone e
   await list.get('tasks.undo').commit(user,undo);
   assert.equal(fixture.state().prepare('SELECT note FROM tasks WHERE id=?').get(task.id).note,'先做前六集');
  } finally{fixture.close();}
+});
+
+test('daily edits ask no card, while deleting, dropping a tag and the data station still do',async()=>{
+ const data={settings:async()=>({}),saveSettings:async()=>({}),collect:async()=>({}),topic:async()=>({})};
+ const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data},buildCandidates:async()=>({day:'2026-12-07',rows:0,gaps:[]})});
+ const confirmOf=name=>shown(admin.get(name)).confirm;
+ const daily=['scripts.claim','scripts.release','scripts.task','scripts.assign','scripts.shelve','scripts.finalize','scripts.unfinal','scripts.save','scripts.lineage',
+  'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive'];
+ for(const name of daily){
+  assert.equal(confirmOf(name),'none',name);
+  assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);
+ }
+ // The two lists are the whole set of changes, so a new change has to be decided here. A knowledge suggestion is only
+ // handed to an administrator to adopt, so it has never asked a card.
+ const changes=[...admin.values()].filter(item=>item.kind==='change'&&item.available!==false);
+ const named=items=>items.map(item=>item.name).sort();
+ assert.deepEqual(named(changes.filter(item=>item.card===true)),['data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop']);
+ assert.deepEqual(named(changes.filter(item=>item.card!==true)),[...daily,'knowledge.suggest'].sort());
+ for(const name of ['data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop'])assert.equal(confirmOf(name),'card',name);
+ // 撤回 and 恢复 tell Muse to look for someone else's newer change first.
+ for(const name of ['tasks.undo','tasks.restore'])assert.match(admin.get(name).summary,/恢复前先看有没有别人更新的改动，有就先问/,name);
+ // Dropping a tag is a deletion: tasks.tags refuses it, tasks.tags.drop plans it, and both keep the page's tag checks.
+ await assert.rejects(()=>admin.get('tasks.tags').plan({},{action:'drop',id:3}),error=>error.code==='invalid');
+ const dropped=await admin.get('tasks.tags.drop').plan({},{id:3,to:4,action:'rename'});
+ assert.deepEqual([dropped.do,dropped.action,dropped.id,dropped.to],['tasks.tags.drop','drop',3,4]);
+ assert.match(dropped.card,/删掉标签：3/);
+ await assert.rejects(()=>admin.get('tasks.tags.drop').plan({},{to:4}),error=>error.code==='invalid');
+ const renamed=await admin.get('tasks.tags').plan({},{action:'rename',id:3,name:'古装'});
+ assert.deepEqual([renamed.do,renamed.action],['tasks.tags','rename']);
 });
 
 test('a project is read by the pages\' department rule: its maker\'s department sees it, someone outside sees nothing',async()=>{
@@ -788,7 +898,7 @@ test('the table answers through the console context, not through a second permis
    {config:app.config,prices,gateway:null,records:()=>{throw Error('x');},state:app.state,org:app.org,secret:null,sources:{},now:Date.now});
   const manage=shown(abilitiesFor({manage:true,readsScripts:true}).get('feedback.handle'));
   const read=shown(abilitiesFor({manage:false,readsScripts:false}).get('feedback.list'));
-  assert.equal(manage.confirm,'card');
+  assert.equal(manage.confirm,'none');
   assert.equal(manage.asker,'owner');
   assert.equal(read.kind,'read');
   assert.equal(STATUS.conflict,409);
