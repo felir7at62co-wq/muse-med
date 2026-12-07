@@ -334,6 +334,38 @@ test('a new task whose title a live task of the same chat has says which tasks s
   assert.deepEqual(await warn({ name: 'schedule_create', arguments: {}, agent: { id: 'w1' } }, { isError: true, content: [] }, async () => ({ kind: 'accept' })), { kind: 'accept' })
 })
 
+// Feedback 86becc41: two patrol tasks with the same job ran into one Session.
+test('a task made or changed for a Session names the other live tasks that deliver to that same Session', async (t) => {
+  const schedule = hostSchedule()
+  const { ctx, home, rt } = setup({ schedule })
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  await rt.load()
+  const task = (id, title, sessionId, record, status = 'active') => schedule.tasks.set(id, { record: { id, title, prompt: 'x', ...record }, target: { kind: 'session', sessionId }, status })
+  task('patrol', 'Patrol every two hours', 'w1', { kind: 'every', everySeconds: 7200 })
+  task('old', 'Patrol every half hour', 'w1', { kind: 'every', everySeconds: 1800 }, 'paused')
+  task('daily', 'Morning digest', 'w1', { kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' })
+  task('done', 'Finished once', 'w1', { kind: 'at', scheduledAt: '2030-01-01T00:00:00.000Z' }, 'ended')
+  task('elsewhere', 'Another Session', 'w2', { kind: 'every', everySeconds: 60 })
+  task('new', 'New patrol', 'w1', { kind: 'cron', expression: '0 8 * * *', timeZone: 'UTC' })
+  const note = ctx.listeners.get('tools/post-execute').find(listener => listener.name === 'noteSiblingTasks')
+  const run = (name, args, value, isError = false) => note({ name, arguments: args, agent: { id: 'w1' } },
+    { isError, value, content: [{ type: 'text', text: JSON.stringify(value ?? null) }] }, async () => ({ kind: 'accept' }))
+  const created = await run('schedule_create', {}, { id: 'new', title: 'New patrol' })
+  assert.equal(created.content[0].text, '{"id":"new","title":"New patrol"}')
+  // Only tasks of the same Session, live ones, with how often each fires and its status.
+  assert.equal(created.content[1].text, 'Other live tasks deliver to this same Session (3): "Patrol every two hours" (patrol, every 2 h, active); "Patrol every half hour" (old, every 30 min, paused); "Morning digest" (daily, daily at 09:00, active). Two tasks that ask for the same check make the same turn run twice; if one of them overlaps this one, tell the person which to keep.')
+  assert.doesNotMatch(created.content[1].text, /Another Session|Finished once/)
+  // A change to the task says the same; a pause or resume, a delete, a failure and another tool say nothing.
+  assert.match((await run('schedule_edit', { id: 'new', action: 'update', prompt: 'y' }, { id: 'new', title: 'New patrol' })).content[1].text, /^Other live tasks deliver to this same Session \(3\)/)
+  assert.deepEqual(await run('schedule_edit', { id: 'new', action: 'update', active: false }, { id: 'new', title: 'New patrol' }), { kind: 'accept' })
+  assert.deepEqual(await run('schedule_edit', { id: 'new', action: 'delete' }, { id: 'new', title: 'New patrol' }), { kind: 'accept' })
+  assert.deepEqual(await run('schedule_create', {}, undefined, true), { kind: 'accept' })
+  assert.deepEqual(await run('schedule_list', {}, { id: 'new', title: 'New patrol' }), { kind: 'accept' })
+  // A task alone on its Session gets no note.
+  task('alone', 'Alone', 'w3', { kind: 'every', everySeconds: 90 })
+  assert.deepEqual(await run('schedule_create', {}, { id: 'alone', title: 'Alone' }), { kind: 'accept' })
+})
+
 test('a failed task move can resume without losing identical remaining tasks', async (t) => {
   const schedule = scheduleService()
   const { ctx, home, rt } = setup({ schedule })

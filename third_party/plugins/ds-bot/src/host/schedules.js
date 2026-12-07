@@ -73,6 +73,24 @@ const PAUSING = new Set(['id', 'action', 'active', 'expectedUpdatedAt'])
 const STAMPED_TOOLS = new Set(['schedule_create', 'schedule_edit'])
 const OTHER_TASK_REFUSAL = 'This task belongs to another chat. A Bot reads and changes only the tasks of its own chat.'
 const sameOwner = (a, b) => a !== undefined && b !== undefined && a.botId === b.botId && a.roomId === b.roomId
+// How often a stored task fires, in words a note to the model can carry.
+const everyText = (seconds) => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 'repeating'
+  if (seconds % 86400 === 0) return `every ${seconds / 86400} d`
+  if (seconds % 3600 === 0) return `every ${seconds / 3600} h`
+  if (seconds % 60 === 0) return `every ${seconds / 60} min`
+  return `every ${seconds} s`
+}
+const cadenceOf = (entry) => {
+  if (entry.kind === 'every') return everyText(entry.everySeconds)
+  if (entry.kind === 'daily') return `daily at ${entry.time}`
+  if (entry.kind === 'weekly') return `weekly at ${entry.time}`
+  if (entry.kind === 'cron') return `cron ${entry.expression}`
+  if (entry.kind === 'at' || entry.kind === 'after') return `once at ${entry.scheduledAt}`
+  return String(entry.kind ?? 'unknown')
+}
+// Other tasks listed in a note about the tasks of one Session; the rest are counted.
+const SIBLINGS_SHOWN = 8
 const timingOf = (selector) => {
   const [key] = Object.keys(selector)
   return { kind: TIMING_KINDS[key], [key]: selector[key] }
@@ -725,6 +743,29 @@ export function install(rt) {
     const listed = same.map(entry => `${entry.id} (${entry.status})`).join(', ')
     const text = `Created, but ${same.length === 1 ? 'another task' : `${same.length} other tasks`} here already ${same.length === 1 ? 'has' : 'have'} the title "${value.title}": ${listed}. If this one repeats it, delete the extra one with schedule_edit action "delete"; if both are wanted, rename one so they can be told apart.`
     return { kind: 'accept', content: [...result.content, { type: 'text', text }], ...(decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}) }
+  })
+
+  // A task made or changed for a Session says which other live tasks deliver to that same Session, with their timing and
+  // status, so a prompt that overlaps one of them is seen when it is made (feedback 86becc41: two patrol tasks with the
+  // same job ran into one Session and each round had to choose between their formats). It names nothing but data:
+  // tasks of other Sessions are not listed, and the note neither blocks nor deletes anything.
+  ctx.on('tools/post-execute', async function noteSiblingTasks(exec, result, next) {
+    const decision = await next()
+    const args = exec.arguments ?? {}
+    const changes = exec.name === 'schedule_edit' && args.action !== 'delete' && Object.keys(args).some(key => !PAUSING.has(key))
+    if ((exec.name !== 'schedule_create' && !changes) || decision.kind !== 'accept' || result.isError || service === null) return decision
+    const value = result.value
+    if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || 'code' in value) return decision
+    const catalog = await service.catalog()
+    const mine = catalog.find(entry => entry.id === value.id)
+    const session = mine === undefined ? undefined : sessionOf(mine)
+    if (session === undefined) return decision
+    const others = catalog.filter(entry => entry.id !== value.id && entry.status !== 'ended' && sessionOf(entry) === session)
+    if (others.length === 0) return decision
+    const listed = others.slice(0, SIBLINGS_SHOWN).map(entry => `\"${String(entry.title ?? entry.id)}\" (${entry.id}, ${cadenceOf(entry)}, ${entry.status})`).join('; ')
+    const more = others.length > SIBLINGS_SHOWN ? `; and ${others.length - SIBLINGS_SHOWN} more` : ''
+    const text = `Other live tasks deliver to this same Session (${others.length}): ${listed}${more}. Two tasks that ask for the same check make the same turn run twice; if one of them overlaps this one, tell the person which to keep.`
+    return { ...decision, kind: 'accept', content: [...decision.content ?? result.content, { type: 'text', text }] }
   })
 
   // DSH 0.2.2's task ids are Host-wide, so a Bot's schedule tools reach only the tasks
