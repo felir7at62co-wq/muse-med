@@ -18,7 +18,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {zstdDecompressSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {chmodSync,closeSync,existsSync,mkdirSync,mkdtempSync,openSync,readFileSync,readSync,readdirSync,realpathSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {chmodSync,closeSync,existsSync,mkdirSync,mkdtempSync,openSync,readFileSync,readSync,readdirSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -82,14 +82,14 @@ function* events(file,{chunkBytes=READ_BYTES,keep=()=>true}={}){
   if(!compressed&&carry.length)yield* parse(carry.toString('utf8'),keep);
  }finally{closeSync(fd);}
 }
-// The current generation of each session directory under `root/<project>/<session>/`, modified at or after `since`.
-function sessionFiles(root,since){
- const out=[];
+// Every session under `root/<project>/<session id>/` by the SHA-256 of its folder name, which is the session id: `hash → {id, file}`
+// for the folder's current log generation. Only folders are listed; no log is opened.
+function sessionIndex(root){
+ const out=new Map();
  for(const project of safeList(root))for(const session of safeList(join(root,project))){
   const names=safeList(join(root,project,session)).filter(name=>/^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/.test(name));
   const best=names.map(name=>({name,version:Number(/\.v(\d+)\./.exec(name)?.[1]??0)})).sort((a,b)=>b.version-a.version)[0];
-  if(!best)continue;const file=join(root,project,session,best.name);
-  try{if(statSync(file).mtimeMs>=since)out.push(file);}catch(error){void error;/* A session removed while listing is skipped. */}
+  if(best)out.set(createHash('sha256').update(session).digest('hex'),{id:session,file:join(root,project,session,best.name)});
  }
  return out;
 }
@@ -151,13 +151,11 @@ export function auditDay({ledgerFile,genFile,sessionsRoot,day,names:lookup=id=>i
   finally{gen.close();}
  }
  const audited=charges.filter(row=>AUDITED.includes(row.kind));
- // Sessions: only those a charge names, among the logs written to since the day began.
+ // Sessions: a charge's `session_key` finds its folder by name; only the logs a checked charge names are opened, and a log whose
+ // header names another id is left out.
+ const index=sessionsRoot?sessionIndex(sessionsRoot):new Map();
  const wanted=new Set(audited.map(row=>row.session_key).filter(Boolean)),found=new Map();
- let scanned=0;
- if(sessionsRoot&&wanted.size)for(const file of sessionFiles(sessionsRoot,start)){
-  scanned++;const id=sessionId(file);if(!id)continue;
-  const hash=createHash('sha256').update(id).digest('hex');if(wanted.has(hash)&&!found.has(hash))found.set(hash,file);
- }
+ for(const hash of wanted){const entry=index.get(hash);if(entry&&sessionId(entry.file)===entry.id)found.set(hash,entry.file);}
  const steeringOf=new Map();
  for(const [hash,file] of found){try{steeringOf.set(hash,steering(events(file,{keep:STEERING_LINE})));}catch(error){void error;/* An unreadable log leaves its charges unmatched. */}}
  const rows=[];
@@ -199,10 +197,20 @@ export function auditDay({ledgerFile,genFile,sessionsRoot,day,names:lookup=id=>i
  const chat={calls:talk.filter(row=>amount(row)>chatCallMicros).map(row=>({time:row.created_at,account:names(row.account),bot:botOf(row),kind:row.kind,micros:amount(row),model:row.model_answered??row.model_requested??null})),
   bots:[...perBot].filter(([,micros])=>micros>botDayMicros).map(([bot,micros])=>({bot,micros})).sort((a,b)=>b.micros-a.micros),unlabelled,chatCallMicros,botDayMicros};
  const manual=corrections.filter(row=>row.reason!=='剧变 reconciled').map(row=>({time:row.created_at,account:names(row.account),micros:Number(row.micros),reason:row.reason,id:row.correction_id}));
- return {day,totals,piles,rows,chat,corrections:{manual,supplier:corrections.length-manual.length},sessions:{wanted:wanted.size,found:found.size,scanned}};
+ // A check of the folder lookup on real data: how many of the day's labelled chat and search sessions have a log here, per Bot.
+ // Desktop sessions are never here, so a share below 100% is expected; a cloud Bot's sessions should all be found.
+ const talkSessions=new Map();
+ for(const row of talk)if(row.session_key&&!talkSessions.has(row.session_key))talkSessions.set(row.session_key,botOf(row)??'（没有 Bot 标签）');
+ const talkBots=new Map();let talkFound=0;
+ for(const [key,bot] of talkSessions){const hit=index.has(key),seen=talkBots.get(bot)??{bot,sessions:0,found:0};seen.sessions++;if(hit){seen.found++;talkFound++;}talkBots.set(bot,seen);}
+ const check={sessions:talkSessions.size,found:talkFound,bots:[...talkBots.values()].sort((a,b)=>b.sessions-a.sessions||(a.bot<b.bot?-1:1)).slice(0,8)};
+ return {day,totals,piles,rows,chat,corrections:{manual,supplier:corrections.length-manual.length},sessions:{wanted:wanted.size,found:found.size,indexed:index.size,chat:check}};
 }
 
 const yuan=micros=>'¥'+(micros/MICROS).toFixed(2);
+const share=(found,total)=>total?Math.round(found*100/total)+'%':'—';
+const lookupLine=lookup=>`- 找会话的检查：当天带会话标签的聊天和搜索涉及 ${lookup.sessions} 个会话，服务器上找到 ${lookup.found} 个（${share(lookup.found,lookup.sessions)}）。桌面的会话不在服务器上，所以不会是 100%；云上 Bot 的会话应该都找得到。`
+ +(lookup.bots.length?'按 Bot：'+lookup.bots.map(row=>`${cell(row.bot)} ${row.found}/${row.sessions}`).join('，')+'。':'');
 const clock=ms=>new Date(ms+SHANGHAI).toISOString().slice(11,16);
 // Phone and ID numbers in names and reasons, by the feedback inbox's rule (P-Z15): a phone keeps its first 3 and last 4 digits.
 const mask=text=>text.replace(/(?<![0-9A-Za-z_-])(1[3-9]\d)\d{4}(\d{4})(?![0-9A-Za-z_-])/g,'$1****$2')
@@ -251,7 +259,8 @@ export function renderReport(result){
  if(!result.corrections.manual.length)out.push('没有。');
  for(const row of result.corrections.manual)out.push(`- ${clock(row.time)} ${cell(row.account)} ${yuan(row.micros)}：${cell(row.reason)}（${cell(row.id)}）`);
  out.push('',`剧变自己对账的更正 ${result.corrections.supplier} 条，不列。`,'','## 说明','',
-  `- 会话：扣费点到 ${result.sessions.wanted} 个会话，服务器上找到 ${result.sessions.found} 个（当天写过的会话日志共查了 ${result.sessions.scanned} 个）。`,
+  `- 会话：逐笔核对的扣费点到 ${result.sessions.wanted} 个会话，服务器上找到 ${result.sessions.found} 个（服务器上共 ${result.sessions.indexed} 个会话，按文件夹名找，只打开点到的）。`,
+  lookupLine(result.sessions.chat),
   '- 报告不含任何人写的原文，只写命中的词。',`- 账本和生成库是当天复制出来核的${result.copiesDeleted?'，核完已删':''}。`,'- 转写扣费现在不带会话标签，所以都在「对不上」；要核得先让转写带上 Bot 和会话标签。','');
  return out.join('\n');
 }

@@ -14,9 +14,9 @@ const hash=id=>createHash('sha256').update(id).digest('hex');
 const PRIVATE_WORDS=['帮我出图三张，确认','这个视频看起来怎么样','看看再说'];
 
 // A session log as the cloud writes it: one Zstandard frame for the header, then one per event.
-async function session(root,id,events){
+async function session(root,id,events,headerId=id){
  const dir=join(root,'--var-lib-muse-cloud-workspace--',id);await mkdir(dir,{recursive:true});
- const rows=[{type:'header',version:4,id,createdAt:at(0)},...events].map(row=>zstdCompressSync(Buffer.from(JSON.stringify(row)+'\n')));
+ const rows=[{type:'header',version:4,id:headerId,createdAt:at(0)},...events].map(row=>zstdCompressSync(Buffer.from(JSON.stringify(row)+'\n')));
  await writeFile(join(dir,'session.v4.jsonl.zstd'),Buffer.concat(rows));
 }
 const said=(time,kind,text)=>({type:'user/message',seq:1,time,data:{role:'user',id:'m',source:{kind},content:[{type:'text',text}]}});
@@ -37,9 +37,9 @@ async function fixture(t){
  charge('asr:job-1','ann','asr',0.5,at(7));
  charge('gen:ann:desktop','ann','image',0.2,at(8),{bot:'体验测试',session:hash('sess-desktop')});
  charge('gen:ann:yesterday','ann','image',9,start-1000,{bot:'Muse',session:hash('sess-said')});
- charge('chat:big','ann','chat',6,at(9),{bot:'改编5',model:'deepseek-v4.1-flash-1017'});
+ charge('chat:big','ann','chat',6,at(9),{bot:'改编5',model:'deepseek-v4.1-flash-1017',session:hash('sess-elsewhere')});
  for(let i=0;i<20;i++)charge('chat:many-'+i,'bob','chat',6.5,at(10)+i,{bot:'转写13'});
- charge('chat:small','ann','chat',0.1,at(11),{bot:'Muse'});
+ charge('chat:small','ann','chat',0.1,at(11),{bot:'Muse',session:hash('sess-said')});
  for(let i=0;i<21;i++)charge('chat:unlabelled-'+i,'bob','search',5,at(11)+i);
  const transfer=(key,via,actor,yuan,created)=>db.prepare('INSERT INTO transfers(request_key,leg,from_id,to_id,micros,actor,via,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(key,0,'company','p:ann',Math.round(yuan*Y),actor,via,null,created);
  transfer('console:1','console','admin',100,at(12));transfer('opening:ann','opening','system',5000,at(12));transfer('muse:1','muse','ann',10,at(13));
@@ -54,6 +54,8 @@ async function fixture(t){
  await session(sessions,'sess-none',[said(at(4)-60000,'user',PRIVATE_WORDS[1]),said(at(4)-30000,'time-context','现在是下午')]);
  await session(sessions,'sess-dispatch',[said(at(5)-90000,'user','早上好'),{type:'agent/inbox/spliced',seq:3,time:at(5)-60000,data:{target:'x',start:0,inserted:[{role:'user',id:'d',source:{kind:'muse-coordination'},content:[{type:'text',text:'派活：擦第 3 集字幕'}]}]}}]);
  await session(sessions,'sess-approved',[said(at(6)-120000,'user',PRIVATE_WORDS[2]),said(at(6)-30000,'user-approval','approved')]);
+ // A folder named like the desktop session whose log belongs to another session is not that session.
+ await session(sessions,'sess-desktop',[said(at(8)-60000,'user','确认')],'sess-copied');
  return {dir,ledgerFile,genFile,sessions};
 }
 
@@ -85,13 +87,14 @@ test('each spending decision of the day lands in one pile, and the report quotes
  assert.deepEqual(result.chat.bots,[{bot:'转写13',micros:130*Y}],'calls without a Bot label are not one Bot');
  assert.equal(result.chat.unlabelled,105*Y);
  assert.deepEqual(result.corrections.manual.map(row=>row.reason),['主人同意补收']);assert.equal(result.corrections.supplier,1);
- assert.deepEqual(result.sessions,{wanted:6,found:5,scanned:5});
+ assert.deepEqual(result.sessions,{wanted:6,found:5,indexed:6,chat:{sessions:2,found:1,bots:[{bot:'Muse',sessions:1,found:1},{bot:'改编5',sessions:1,found:0}]}});
  const report=renderReport({...result,copiesDeleted:true});
  for(const words of PRIVATE_WORDS)assert.ok(!report.includes(words),'no conversation text: '+words);
  for(const label of Object.values(PILES))assert.ok(report.includes(label),label);
  assert.match(report,/\| 04:00 \| 博 \| 剪辑 \| 转高清 \| ¥0\.26 \| 人最后一句没有明说要花钱，1 分钟前 \|/,'times are Shanghai time');
  assert.match(report,/核完已删/);
  assert.match(report,/没有 Bot 标签的聊天和搜索当天共 ¥105\.00/);
+ assert.match(report,/找会话的检查：当天带会话标签的聊天和搜索涉及 2 个会话，服务器上找到 1 个（50%）。.*按 Bot：Muse 1\/1，改编5 0\/1。/);
  const line=summaryLine({...result,copiesDeleted:true});
  assert.match(line,/^花钱核对 2026-12-06：有确认 6 笔 ¥5100\.94（含自动发放 1 笔 ¥5000\.00）；含糊 1 笔 ¥2\.33；可疑 1 笔 ¥0\.26；对不上 3 笔 ¥10\.70；可疑前几条：04:00 博 剪辑 转高清 ¥0\.26；聊天和搜索 ¥241\.10，异常 22 条；账本和生成库副本已删$/);
 });
