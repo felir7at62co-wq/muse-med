@@ -308,6 +308,15 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assert.equal(sealed.status,201);
   assert.deepEqual(logOf(fresh.script.id),[{b:'checking',a:'final',via:'muse',bot:'主编'}]);
   assert.notEqual(app.state.prepare('SELECT final_by FROM scripts WHERE id=?').get(fresh.script.id).final_by,null);
+  // A hand-in that carries the reviews' reminders and who allowed it keeps both with that version (owner 12-07): cut to length, text only,
+  // and shown on the script page and in the API; a hand-in without reminders keeps nothing, and a name alone is not a record.
+  const reminded=await (await post('tok-c',{title:'带提醒的剧',kind:'original',episodes,reminders:['隔离评审（continuity）核过：没有；没有有效复核：第 1 集（没复核过）',7,'  ','x'.repeat(400)],allowedBy:'番茄主编'})).json();
+  const plain=await (await post('tok-c',{title:'没提醒的剧',kind:'original',episodes,allowedBy:'番茄主编'})).json();
+  const kept=(await (await app.api('tok-c','script?id='+reminded.script.id)).json()).versions[0];
+  assert.equal(kept.allowed_by,'番茄主编');
+  assert.equal(kept.reminders.length,2);assert.equal(kept.reminders[0],'隔离评审（continuity）核过：没有；没有有效复核：第 1 集（没复核过）');assert.equal(kept.reminders[1].length,300);
+  const none=(await (await app.api('tok-c','script?id='+plain.script.id)).json()).versions[0];
+  assert.deepEqual([none.reminders,none.allowed_by],[null,null]);
   assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
   const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
   assert.equal(taken.status,409);

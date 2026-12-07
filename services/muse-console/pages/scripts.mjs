@@ -471,6 +471,8 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,vers
   if(signed)meta.push(escape(signed)+(item.account&&disabledOf(item.account)?' '+STOPPED:''));
   if(VERSION_SOURCES[item.source])meta.push(escape(VERSION_SOURCES[item.source]));
   const changed=changedText(item.changed);if(changed)meta.push(escape(changed));
+  // A version that went in with reminders says so, with what they were and who said it could go in (owner 12-07).
+  if(item.reminders?.length)meta.push(`<details class="rem"><summary>带提醒交的 · ${escape(item.allowed_by?'谁让交的：'+item.allowed_by:'没写谁让交的')}</summary>${item.reminders.map(text=>`<div class="note">${escape(text)}</div>`).join('')}</details>`);
   return `<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${meta.join(' · ')}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`;
  });
  // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.

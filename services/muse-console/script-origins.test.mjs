@@ -180,6 +180,21 @@ test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 
  assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
 
+test('a version that went in with reminders says so on the script page, with who allowed it and what the reminders were',()=>{
+ const episodes=[{order:1,title:'第1集',content:'白清枚：今天这局，我不让。'}];
+ const lineage={source:{value:'original',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'original'},pending:null};
+ const page=versions=>scriptBody({base:'/console',script:{id:1,title:'甲',kind:'original',status:'checking',current_version:2,episodes:1,chars:10,cpm:null,claim:null},versions,version:2,episodes,
+  tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:false,csrf:''});
+ const row=(number,extra)=>({number,chars:10,submitted_by:'丙',account:'u3',bot:null,changed:null,submitted_at:number,source:'muse',episodes:1,reminders:null,allowed_by:null,...extra});
+ const shown=page([row(2,{reminders:['隔离评审（continuity）核过：第 1 集；没有有效复核：第 2 集（没复核过）','<script>x</script>'],allowed_by:'番茄主编'}),row(1,{})]);
+ assert.match(shown,/<summary>带提醒交的 · 谁让交的：番茄主编<\/summary>/);
+ assert.match(shown,/没有有效复核：第 2 集（没复核过）/);
+ assert.doesNotMatch(shown,/<script>x/,'reminders are escaped');
+ assert.equal((shown.match(/带提醒交的/g)??[]).length,1,'only the version that went in with them');
+ assert.match(page([row(2,{reminders:['没有有效复核：第 1 集'],allowed_by:null})]),/带提醒交的 · 没写谁让交的/);
+ assert.doesNotMatch(page([row(1,{})]),/带提醒交的/);
+});
+
 test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only people who may change it see the forms',()=>{
  const db=fresh();originsSchema(db);
  const base=handIn(db,{body:{title:'盛夏',kind:'transcribe',drama:{title:'<盛夏芬德拉>',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});

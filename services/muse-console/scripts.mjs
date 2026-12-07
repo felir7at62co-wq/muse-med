@@ -344,7 +344,7 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // orders that differ from the version before it (JSON array; null for a first version) and the Bot a Muse hand-in came
  // from (who.mjs names it 「人名 · Bot名」).
  const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
- for(const [column,type] of [['account','TEXT'],['changed_json','TEXT'],['bot','TEXT']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['account','TEXT'],['changed_json','TEXT'],['bot','TEXT'],['reminders_json','TEXT'],['allowed_by','TEXT']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
  // Hand-ins saved before the column kept their Bot only on the script, for its current version.
  if(!versionColumns.has('bot'))db.exec("UPDATE script_versions SET bot=(SELECT source_ref FROM scripts s WHERE s.id=script_id AND s.current_version=number) WHERE source='muse'");
  db.exec('CREATE INDEX IF NOT EXISTS script_versions_account ON script_versions(account)');
@@ -839,8 +839,8 @@ export function scriptStats(db){
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
  if(!script)return null;
- const versions=db.prepare(`SELECT number,chars,sha256,submitted_by,account,CASE WHEN number=? AND source='muse' THEN coalesce(bot,?) ELSE bot END bot,changed_json,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC`).all(script.current_version,script.source_ref,script.id)
-  .map(({changed_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null}));
+ const versions=db.prepare(`SELECT number,chars,sha256,submitted_by,account,CASE WHEN number=? AND source='muse' THEN coalesce(bot,?) ELSE bot END bot,changed_json,reminders_json,allowed_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC`).all(script.current_version,script.source_ref,script.id)
+  .map(({changed_json,reminders_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null,reminders:reminders_json?JSON.parse(reminders_json):null}));
  const children=db.prepare('SELECT id,title,kind,parent_version version,coalesce(parent_inferred,0) inferred FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id).map(row=>({...row,inferred:!!row.inferred}));
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
  const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
@@ -949,6 +949,20 @@ const handInFail=code=>Object.assign(Error(code),{status:400});
  * @param {{body:object,account:string,accountName:string,group:string|null,holdGroup?:string|null,canEditAny:boolean,now:number}} input Parsed JSON body and the caller; `group` is the name written as the script's maker's group, `holdGroup` the task-table group a new script's drama is held for (null: the caller is in no group and holds nothing).
  * @returns {{id:number,version:number,created:boolean,kind:string,parent:{scriptId:number,version:number,inferred:boolean}|null}} What was stored.
  */
+/** Most reminders, and characters of each and of the name, a hand-in keeps with its version. */
+const NOTES_MAX=20,NOTE_CHARS=300,ALLOWED_BY_CHARS=100;
+/**
+ * The reminders and the name of who allowed a hand-in, as they are kept: only what is text, cut to length.
+ * @param {object} body The hand-in's body.
+ * @returns {{reminders:string[],allowedBy:string|null}|null} Nothing when the hand-in names no reminder.
+ */
+export function handInNotes(body){
+ const reminders=Array.isArray(body?.reminders)?body.reminders.filter(item=>typeof item==='string'&&item.trim()).slice(0,NOTES_MAX).map(item=>item.trim().slice(0,NOTE_CHARS)):[];
+ if(!reminders.length)return null;
+ const by=typeof body.allowedBy==='string'?body.allowedBy.trim().slice(0,ALLOWED_BY_CHARS):'';
+ return {reminders,allowedBy:by||null};
+}
+
 export function handIn(db,{body,account,accountName,group,holdGroup=null,canEditAny,now,members=new Set()}){
  if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
  // A hand-in is a draft unless it says otherwise: 定稿 is a person's confirmed act (owner 11-29), and a final script takes no more versions.
@@ -1007,6 +1021,10 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,bot:bot??null,submittedAt:now,source:'muse',sourceRef:bot??null});
  // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
  if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
+ // Muse hands in with what the reviews said (reminders) and who in the conversation said it could go in; both stay with the
+ // version, so the editor and people see later what it went in with (owner 12-07). They are notes: a malformed one is left out.
+ const notes=handInNotes(body);
+ if(notes&&stored.created)db.prepare('UPDATE script_versions SET reminders_json=?,allowed_by=? WHERE script_id=? AND number=?').run(JSON.stringify(notes.reminders),notes.allowedBy,stored.id,stored.version);
  // A final hand-in is a 定稿 like the web's (owner 12-07, the Agent hands final scripts in): it records who and when, so the library
  // shows who finalized it and a later folder sync keeps the status, as it keeps a person's 定稿.
  if(status==='final')db.prepare('UPDATE scripts SET final_by=?,final_at=? WHERE id=?').run(account,now,stored.id);
