@@ -194,7 +194,9 @@ const REFUSALS = {
   invalid_source: 'source 只能是原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走它们自己的导入，不用交稿。',
   invalid_method: '做法名最多 20 个字，不能带逗号。',
   work_required: '转写和小说转剧本要写 work：原剧或原著在数据站的编号和名字。' + ASK_PERSON + '原剧是哪部？',
-  parent_required: '换梗、改编、精修要写 parent：在剧本库哪份剧本的哪一版上改的。' + ASK_PERSON + '是在哪份剧本上改的？',
+  parent_required: '换梗、改编、精修要写 parent：在剧本库哪份剧本的哪一版上改的（管理台靠它知道这份稿从哪本来，交接和计入才对得上）。'
+    + '找法：原稿是从剧本库读来的就用读到的那一版；否则用 muse_console_read do:"scripts.list" 按剧名找到编号，再用 scripts.read 看有哪些版本。'
+    + '真的找不到：把「原稿编号没找到，查过哪些地方」照实告诉主编（或派活的人）和用户，问清楚是在哪份剧本上改的，别猜编号。',
 } as const satisfies Record<string, string>
 const FAILURES = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录后再交。',
