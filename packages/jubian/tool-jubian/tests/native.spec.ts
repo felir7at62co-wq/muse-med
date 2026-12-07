@@ -11,7 +11,7 @@ import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { assertPaidVideoIntent, paidVideoIntent, type VideoPaymentTarget } from '../src/video-intent.ts'
 import { bodyHash } from '../src/write.ts'
@@ -240,7 +240,7 @@ async function project(scriptId = 2708, name = 'project'): Promise<string> {
 const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
 
-it('sends only the current serial episode and reconciles an already paid later episode by its original key', async () => {
+it.each(['formal', 'candidate'] as const)('sends only the current %s serial episode and reconciles an already paid later episode by its original key', async (mode) => {
   const canonicalDirectory = await realpath(await project()), ctx = new Context()
   const directory = join(root, 'serial-project-alias')
   await symlink(canonicalDirectory, directory, 'junction')
@@ -282,8 +282,9 @@ it('sends only the current serial episode and reconciles an already paid later e
   instruct('生成第11至15集')
   await expect(submit(oldLater)).resolves.toMatchObject({ put_sent: true })
 
+  const handoff = mode === 'candidate' ? '每集候选完成归档后做下一集' : '按11、12、13、14、15逐集交付'
   instruct('按顺序完成《裴总，你女儿长了乌鸦嘴》第11至15集，使用剧变项目2708。实际付费生成已经授权。'
-    + '走当前隔离工作区的原生制作工具，按11、12、13、14、15逐集交付。现在开始。')
+    + `走当前隔离工作区的原生制作工具，${handoff}。现在开始。`)
   await expect(submit(next)).rejects.toThrow('第11集')
   await expect(submitBatch([first, later])).rejects.toThrow('第11集')
   expect(await ledger.find(first.idempotency_key)).toBeUndefined()
@@ -295,6 +296,20 @@ it('sends only the current serial episode and reconciles an already paid later e
   const file = join(directory, '视频', '第11集', '01_可交付视频', '第11集.mp4')
   const presentation = session.append('deliverables/presented', { turn: 1, callId: ToolCallId('present-11'), files: [{ path: file }] })
   intent = paidVideoIntent.apply(intent, presentation)
+  const draft = join(directory, '视频', '第11集', '02_剪映草稿', '同版草稿')
+  const receipt = join(directory, '视频', '第11集', '成片与草稿回执.json')
+  const sha256 = 'a'.repeat(64)
+  if (mode === 'candidate') {
+    const callId = ToolCallId('stage-11')
+    const args = { method: 'stage_delivery', project: directory, episode: 11 }
+    const call = session.append('tool/call', { callId, name: 'drama_render', arguments: JSON.stringify(args), turn: 1, step: 1 })
+    intent = paidVideoIntent.apply(intent, call)
+    const content = [{ type: 'text' as const, text: JSON.stringify({ ...args, episode: '11', ok: true,
+      delivery_package: { status: 'candidate', video: file, draft, receipt, sha256 } }) }]
+    const result = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false, content }) },
+      { surfaceOp: 'append' })
+    intent = paidVideoIntent.apply(intent, result)
+  }
   await expect(submit(next)).rejects.toThrow('第11集')
   expect(await ledger.find(next.idempotency_key)).toBeUndefined()
   expect(putCalls(provider)).toHaveLength(2)
@@ -302,9 +317,12 @@ it('sends only the current serial episode and reconciles an already paid later e
   session = Session.create(id, session.snapshotEvents(), header)
   intent = session.snapshotEvents().reduce<typeof intent>((current, event) => paidVideoIntent.apply(current, event),
     paidVideoIntent.init(header, SessionLogOffset(0)))
-  ctx.on('jubian/verify-serial-video-delivery', async request =>
-    request.session === session && request.projectDir === canonicalDirectory && request.scriptId === 2708
-      && request.episode === 11 && request.file === file ? true : undefined)
+  ctx.on('jubian/verify-serial-video-delivery', async (request) => {
+    const accepted = mode === 'candidate' ? request.archive?.project === directory && request.archive?.sha256 === sha256
+      && request.archive.draft === draft && request.archive.receipt === receipt : request.archive === undefined
+    return accepted && request.session === session && request.projectDir === canonicalDirectory && request.scriptId === 2708
+      && request.episode === 11 && request.file === file ? true : undefined
+  })
   await expect(submit(next)).resolves.toMatchObject({ put_sent: true })
   await expect(submit(later)).rejects.toThrow('第12集')
   expect(putCalls(provider).map(call => call.body?.id)).toEqual([916954, 916953, 916955])
