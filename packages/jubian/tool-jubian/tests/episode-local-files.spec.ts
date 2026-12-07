@@ -10,7 +10,7 @@ import { readApprovedVideoSourceMetadata, verifyApprovedVideoSource, publishAppr
 import { readApprovedEpisodePlan, assertApprovedEpisodePlan } from '../src/approved-episode-plan.ts'
 import { createVideoRecoveryFixture } from './fixtures/video-recovery-service.ts'
 import { createEpisodeDeliveryFixture } from './fixtures/episode-delivery.ts'
-import { hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
+import { EpisodeJournalReplacementError, hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
@@ -61,6 +61,29 @@ it('rejects a file changed between lstat and open', async () => {
   })
   try { await expect(hashEpisodeFile(f.path, f.signal)).rejects.toThrow('changed while opening') }
   finally { spy.mockRestore() }
+})
+
+it('rejects a journal replacement whose file IDs round to the same number', async () => {
+  const f = await fixture(), lstat = files.lstat, open = files.open
+  const inspectedId = 1n << 54n, openedId = inspectedId + 1n
+  expect(Number(inspectedId)).toBe(Number(openedId))
+  const pathStat = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const stats = await lstat(...args)
+    Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? inspectedId : Number(inspectedId) })
+    return stats
+  })
+  const fileOpen = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args), original = file.stat.bind(file)
+    vi.spyOn(file, 'stat').mockImplementation(async (...options) => {
+      const stats = await original(...options)
+      Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? openedId : Number(openedId) })
+      return stats
+    })
+    return file
+  })
+  try {
+    await expect(readEpisodeBytes(f.path, 100, f.signal)).rejects.toBeInstanceOf(EpisodeJournalReplacementError)
+  } finally { fileOpen.mockRestore(); pathStat.mockRestore() }
 })
 
 it('closes its actual descriptor after a read cancellation', async () => {
