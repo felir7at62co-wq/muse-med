@@ -96,8 +96,13 @@ test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
  assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
  assert.equal(table.image.cooldownMs,900000);
- // GPT image models without measured charges quote the high-quality figure; flare and the Gemini models quote what 剧变 charged per image on 12-05.
- assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[6300,6300,6300,6300]);
+ // GPT image models quote output tokens by size: the medium-quality counts measured on gpt-image-2.6-sunburst (12-07) with a margin, and
+ // gpt-image-2-high the high-quality counts; flare and the Gemini models quote what 剧变 charged per image on 12-05.
+ const MEDIUM={'1:1':1200,'2:3':1800},HIGH={'1:1':4200,'2:3':6300};
+ assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[MEDIUM,MEDIUM,HIGH,MEDIUM]);
+ const withOutput=output=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.6-sunburst'?{...m,quoteTokens:{...m.quoteTokens,output}}:m)}});
+ assert.equal(validateGenModels(withOutput(5000)).image.models.get('gpt-image-2.6-sunburst').quoteTokens.output,5000,'one count for every ratio still loads');
+ for(const bad of [{},{'16:9':1200},{'1:1':-1},{'1:1':1.5},'1200'])assert.throws(()=>validateGenModels(withOutput(bad)),/quoteTokens/,JSON.stringify(bad));
  assert.deepEqual(['gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,40,9]);
  const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
  assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
@@ -200,7 +205,11 @@ test('muse-image walks the chain on supplier failures, sticks to the last good c
  assert.equal(s.jubian.calls[1].input.size,'1024x1536');
  const stored=[...s.tos.objects.entries()].find(([key])=>key.includes(one.body.job_id));assert.equal(stored[1].contentType,'image/png');assert.match(stored[0],/0\.png$/);
  const quote=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT}});
- assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.5-sunburst','the quote names the channel tried first');assert.equal(quote.body.fen,20);assert.equal(quote.body.yuan,'0.20');
+ assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.5-sunburst','the quote names the channel tried first');assert.equal(quote.body.fen,4);assert.equal(quote.body.yuan,'0.04');
+ const tall=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio:'2:3'}});
+ assert.ok(tall.body.fen>quote.body.fen,'a 2:3 image is quoted above a 1:1 one');
+ const listed=(await s.call('GET','/api/muse/gen/models')).body.image.models.find(m=>m.id==='gpt-image-2.5-sunburst').price;
+ assert.equal(listed.yuan_per_unit,0.04,'the list prices one 1:1 image');assert.match(listed.basis,/^按剧变价目估算：1:1 每张约 ¥0\.04，2:3 每张约 ¥0\.\d\d，出图后按实际用量结算$/);
  const models=(await s.call('GET','/api/muse/gen/models')).body;
  assert.equal(models.image.logical.current,'gpt-image-2.5-sunburst');
  assert.deepEqual(models.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').status,'failing');

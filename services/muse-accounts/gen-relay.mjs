@@ -50,9 +50,12 @@ const OLD_EXPLICIT_IMAGE=`这个模型的供应商暂时不可用；用 ${IMAGE_
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
 
 const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8});
-/** Per-image usage a GPT image quote assumes (settlement uses the usage 剧变 reports): the high-quality 1024×1536 figure, kept for models
- * without measured jobs. */
-const GPT_QUOTE=Object.freeze({input:300,output:6300,perRef:1100});
+/** Per-image usage a GPT image quote assumes by aspect ratio (settlement uses the usage 剧变 reports), with about 14% above the measured
+ * output so a quote stays at or above the charge. gpt-image-2.6-sunburst output 1056 tokens at 1024×1024 and 1584 at 1024×1536 (12-07),
+ * OpenAI's medium-quality counts; the other sunburst and flare models are quoted the same. gpt-image-2-high keeps the high-quality counts
+ * (4160 and 6240). */
+const GPT_QUOTE=Object.freeze({input:300,output:Object.freeze({'1:1':1200,'2:3':1800}),perRef:1100});
+const GPT_HIGH_QUOTE=Object.freeze({input:300,output:Object.freeze({'1:1':4200,'2:3':6300}),perRef:1100});
 const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
 /** Aspect ratio of a video submit or estimate item that names none. */
 const VIDEO_DEFAULT_RATIO='9:16';
@@ -70,7 +73,7 @@ export const DEFAULT_GEN_MODELS=Object.freeze({
  quotaPerYuan:500000,
  image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
   models:[{id:'gpt-image-2.6-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
-   {id:'gpt-image-2.5-flare',...GPT,fenPerImage:20,quality:QUALITY.gptImage},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
+   {id:'gpt-image-2.5-flare',...GPT,fenPerImage:20,quality:QUALITY.gptImage},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_HIGH_QUOTE,quality:QUALITY.gptImage},
    {id:'gpt-image-2.6-flare',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
    {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9,quality:QUALITY.otherImage},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18,quality:QUALITY.otherImage},
    {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12,quality:QUALITY.otherImage},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:40,quality:QUALITY.otherImage}]},
@@ -161,7 +164,9 @@ export function validateGenModels(value){
   if(m.imageSize!==undefined&&!['1K','2K','4K'].includes(m.imageSize))bad('imageSize');
   if(m.fenPerImage!==undefined&&(!Number.isSafeInteger(m.fenPerImage)||m.fenPerImage<0))bad('fenPerImage');
   if(m.priceAs!==undefined&&!MODEL_ID.test(m.priceAs))bad('priceAs');
-  if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','output','perRef'].every(k=>m.quoteTokens[k]===undefined||Number.isSafeInteger(m.quoteTokens[k])&&m.quoteTokens[k]>=0)))bad('quoteTokens');
+  const count=n=>Number.isSafeInteger(n)&&n>=0,outputs=m.quoteTokens?.output;
+  if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','perRef'].every(k=>m.quoteTokens[k]===undefined||count(m.quoteTokens[k]))
+   ||!(outputs===undefined||count(outputs)||plain(outputs)&&Object.keys(outputs).length>0&&Object.entries(outputs).every(([r,n])=>m.ratios.includes(r)&&count(n)))))bad('quoteTokens');
   if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
   if(m.note!==undefined&&!validText(m.note))bad('note');
   if(m.quality!==undefined&&!validQuality(m.quality))bad('quality');
@@ -578,7 +583,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(requested===IMAGE_LOGICAL){chain=models.image.chain.filter(id=>!models.image.models.get(id).unavailable&&fits(models.image.models.get(id)));if(!chain.length)throw invalid('没有出图渠道支持这组比例、张数和参考图');}
    else{if(models.image.models.get(requested).unavailable)throw notAvailable('出图',models.image.models.get(requested));if(!fits(models.image.models.get(requested)))throw invalid('这个模型不支持这组比例、张数或参考图');chain=[requested];}
    const first=requested===IMAGE_LOGICAL?imageOrder(chain)[0]:requested,entry=models.image.models.get(first);
-   const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length});
+   const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length,ratio});
    return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,
     units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
@@ -652,9 +657,14 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const rates=models.upscale.resolutions.map(resolution=>`${resolution} 每秒 ¥${upscalePerSecond(resolution)}`).join('，');
   return {unit:'second',yuan_per_unit:upscalePerSecond(upscaleDefault()),basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 分辨率系数，30 帧以内：${rates}；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 ${upscaleDefault()}；${SETTLED_BY_OUTPUT}`};
  }
+ // One image without references at the model's first ratio (1:1 when it has it, as a request without a ratio gets); a quote that
+ // differs by ratio names each ratio's price in the basis.
  function imagePrice(entry){
-  const q=pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0});
-  return {unit:'image',yuan_per_unit:q.fen===null?null:q.fen/100,basis:q.basis};
+  const quote=ratio=>pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0,ratio});
+  const ratio=entry.ratios.includes('1:1')?'1:1':entry.ratios[0],q=quote(ratio),byRatio=entry.quoteTokens?.output;
+  if(q.fen===null||!plain(byRatio)||Object.keys(byRatio).length<2)return {unit:'image',yuan_per_unit:q.fen===null?null:q.fen/100,basis:q.basis};
+  const parts=entry.ratios.map(r=>[r,quote(r).fen]).filter(([,fen])=>fen!==null).map(([r,fen])=>`${r} 每张约 ${money(fen)}`);
+  return {unit:'image',yuan_per_unit:q.fen/100,basis:`按剧变价目估算：${parts.join('，')}，出图后按实际用量结算`};
  }
  const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:heldUntil(entry.id)!==null?{status:'unavailable',reason:heldReason(heldUntil(entry.id)),until:iso(heldUntil(entry.id))}:healthView(entry.id);
  const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
@@ -805,7 +815,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  async function completeImage(row,params,model,entry,result,attempts){
   const outputs=[],received=result.images.length;
   for(let index=0;index<received;index++){const item=result.images[index];result.images[index]=null;try{outputs.push(await storeImage(row,index,item));}catch(error){void error;console.error(`[muse-gen] job ${row.id} image ${index} not stored`);}}
-  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0});
+  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0,ratio:params.ratio});
   const cost=pricing.imageCost({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,usage,images:received,quoteFen:fallback.fen});
   const doubled=attempts.filter(item=>item.possible_double_charge).length;
   let basis=Number.isSafeInteger(entry.fenPerImage)?`剧变 ${model}，按实测每张约 ${money(entry.fenPerImage)} 估算`
