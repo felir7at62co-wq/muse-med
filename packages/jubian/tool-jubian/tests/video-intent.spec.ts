@@ -44,12 +44,58 @@ const ctx = new Context()
 
 const repair = '生成第8集第2镜。用已冻结的修音预览，仅提交分镜卡123这一笔约¥13的返工，核对第8集总额在¥100内。'
   + '受理后复验「指定对白」原声。其他镜头和第9–15集只读，复用原单。'
+const exactRepair = '生成第15集第3镜。\n仅生成当前项目7241的第15集第3镜一次，使用分镜卡3084739已回读的v3返工预览 ea835ad98c6f，本次新增费用上限13元。'
+  + '先查现有原单和受理记录，同版已受理则只续查。按已批准的单镜范围及现行收费上限确认后提交，回传实际任务号，继续等回片并复验。'
+  + '费用上限或任务接收状态不明时先补查，避免重复下单。沿用本会话已确认的独立返工目录和质量要求。'
+const exactBoard: VideoPaymentTarget = { ...board, scriptId: 7241, episode: 15, pack: 3, storyboardId: 3084739,
+  key: 'ea835ad98c6f'.padEnd(64, '0'), estimate: { estimated_cost_cny: '12.50', estimate_basis: '当前目录 ¥0.50 × 25 秒' } }
+
 function repairOperator(parts: string[]) {
   const owner = agentFixture('repair-feedback')
   const event = owner.session.append('user/message', createUserMessage({ source: { kind: 'user' },
     content: parts.map(text => ({ type: 'text', text })) }), { surfaceOp: 'append' })
   return { owner, current: paidVideoIntent.apply(blank(directory), event) }
 }
+
+it('binds a live EP15 repair instruction to one exact preview and the authorized CNY limit', async () => {
+  const { owner, current } = repairOperator([exactRepair]), root = await ledger()
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(current)))
+  const check = (target: VideoPaymentTarget, persist = true) =>
+    assertPaidVideoIntent(ctx, projection(restored), owner, target, root, undefined, persist)
+  const { estimate: _estimate, ...unpriced } = exactBoard
+  const alternate = { ...exactBoard, key: 'ea835ad98c6f'.padEnd(64, '1') }
+  expect(restored).toMatchObject({ grant: null, clarify: false, repair: {
+    scriptId: 7241, episode: 15, pack: 3, storyboardId: 3084739, keyPrefix: 'ea835ad98c6f', capCents: 1300,
+  } })
+  expect(state('继续', restored)).toBe(restored)
+  await expect(check(unpriced, false)).resolves.toBeUndefined()
+  await expect(check(alternate, false)).resolves.toBeUndefined()
+  await expect(check(unpriced)).rejects.toThrow('超过用户指定的新增费用上限')
+  await expect(check({ ...exactBoard, estimate: { ...exactBoard.estimate, estimated_cost_cny: '13.01' } }))
+    .rejects.toThrow('超过用户指定的新增费用上限')
+  for (const target of [{ ...exactBoard, scriptId: 7242 }, { ...exactBoard, pack: 4 },
+    { ...exactBoard, episode: 16 }, { ...exactBoard, storyboardId: 3084740 }, { ...exactBoard, key: 'b'.repeat(64) }]) {
+    await expect(check(target)).rejects.toThrow('没有覆盖')
+  }
+  await expect(check(exactBoard)).resolves.toBeUndefined()
+  await expect(check(exactBoard)).resolves.toBeUndefined()
+  await expect(check(alternate, false)).rejects.toThrow('已经绑定另一份预览键')
+  await expect(check(alternate)).rejects.toThrow('已经绑定另一份预览键')
+})
+
+it.each([
+  exactRepair.replace('生成第15集第3镜。', '用户已明确批准生成第15集第3镜一次。'),
+  '引用示例：' + exactRepair, '“' + exactRepair + '”', exactRepair + '不要付费提交。',
+  exactRepair + '等我再次确认。', exactRepair + '再做第16集。', exactRepair + '切换为其他渠道提交。',
+  exactRepair.replace('当前项目7241的第15集第3镜一次', '当前项目7241的第15集第4镜一次'),
+  exactRepair.replace('ea835ad98c6f', 'ea835ad9'),
+  exactRepair.replace('13元', '13美元'), exactRepair.replace('13元', '13.001元'),
+  exactRepair + '本次新增费用上限100元。',
+])('does not expand an uncertain, conflicting or reported instruction %s', async (text) => {
+  const { owner, current } = repairOperator([text])
+  await expect(assertPaidVideoIntent(ctx, projection(current), owner, exactBoard, await ledger()))
+    .rejects.toThrow('没有覆盖')
+})
 
 it('explains observed repair fields while keeping compound payment and all confirmation evidence ungranted', async () => {
   const { owner, current } = repairOperator([repair])

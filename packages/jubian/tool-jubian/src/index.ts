@@ -681,8 +681,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return () => { intentHandles.delete(handle) }
     })
   })
-  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
-    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed) : undefined
+  const videoIntentFor = (agent?: Agent, confirmed?: ConfirmedVideoPreviews, input?: MethodArgs) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => {
+      const estimate = input?.video_previews === undefined
+        ? input : input.video_previews.find(item => item.idempotency_key === target.key)
+      const pricedTarget = estimate === undefined ? target : { ...target, estimate }
+      return assertPaidVideoIntent(ctx, operatorIntent(), agent, pricedTarget, ledger.root, confirmed)
+    } : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -1492,7 +1497,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
           }
         }
-        const assertVideoIntent = videoIntentFor(agent, confirmed)
+        const assertVideoIntent = videoIntentFor(agent, confirmed, input)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)

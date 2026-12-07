@@ -9,9 +9,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { episodeNumber } from '@deepseek-ai/dsh-jubian-api'
-import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { centsOf, JubianError } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
+import { estimatedCostReservation, type CostEstimate } from './write.ts'
 
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
@@ -20,10 +21,16 @@ const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('storyboard'), id: z.number() }),
   z.object({ kind: z.literal('retry'), id: z.number() }),
 ])
+const exactRepairSchema = z.object({
+  scriptId: z.number().int().positive(), episode: z.number().int().positive(), pack: z.number().int().positive(),
+  storyboardId: z.number().int().positive(), keyPrefix: z.string().regex(/^(?:[a-f0-9]{12}|[a-f0-9]{64})$/u),
+  capCents: z.number().int().positive(),
+})
+type ExactRepair = z.infer<typeof exactRepairSchema>
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.boolean(), startEpisode: z.number().nullable(),
-  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable() })
+  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(), repair: exactRepairSchema.nullable() })
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
@@ -39,7 +46,7 @@ const contextPath = (root: string, sessionId: string, messageId: string) =>
  * @param state - Newly folded operator message with an active grant, episode start or count.
  */
 export function captureEpisodeContext(root: string, sessionId: string, state: State): void {
-  if (!state.cwd || !state.grantId || (!state.grant && state.startEpisode === null && state.episodeCount === null)) return
+  if (!state.cwd || !state.grantId || (!state.grant && !state.repair && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
     const fd = openSync(join(state.cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
@@ -194,14 +201,15 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 4,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 5,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
-    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null }),
+    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null,
+    scopeSourceId: null, repair: null }),
   apply(state, event) {
     if (event.seq < state.inherited) return state
     if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
-      startEpisode: null, episodeCount: null, scopeSourceId: null }
+      startEpisode: null, episodeCount: null, scopeSourceId: null, repair: null }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return state
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
@@ -210,10 +218,10 @@ export const paidVideoIntent = {
       || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) return state
     const exclusion = /^(?:第(\d+)集(?:我|我们)(?:自己|手动)(?:做|制作)|(?:跳过|暂停)第(\d+)集)[。.!！]?$/u.exec(text)
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
-      human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
+      human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null, repair: null }
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
-      grantId: event.data.id, clarify: false }
+      grantId: event.data.id, clarify: false, repair: null }
     const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
@@ -221,7 +229,9 @@ export const paidVideoIntent = {
     const ready = state.messageId && clauses.some(s => readyClause.test(s)) && clauses.every(s =>
       readyClause.test(s) || /^不改\d+[pP]?就用\d+[pP]?$/u.test(s) || (outputClause.test(s) && !/提交|下单|付款|付费|[?？]/u.test(s)))
       ? { kind: 'prepared' as const, round: state.messageId } : undefined
-    return { ...state, human: true, grant: ready ?? brief?.grant ?? command(text), projectId: brief?.projectId ?? null, excluded: [],
+    const direct = ready ?? brief?.grant ?? command(text)
+    return { ...state, human: true, grant: direct, repair: direct ? null : exactRepair(text) ?? null,
+      projectId: brief?.projectId ?? null, excluded: [],
       startEpisode: null, episodeCount: null, scopeSourceId: null,
       messageId: event.data.id, grantId: event.data.id, clarify: /^(?:请|现在|帮我|麻烦你|直接|把|将|开始|生成|提交|制作|重试)/u.test(text)
         && /生成|做成成片|提交视频|重试/u.test(text) && !/[?？]|不|只看|只绑|预览|手动|自己|假设|比如|如果|举例|“|"|[\d零〇一二两三四五六七八九十百千]+集/u.test(text) }
@@ -240,6 +250,48 @@ export interface VideoPaymentTarget {
   storyboardId?: number
   pack?: number
   retryId?: number
+  /** Pricing inputs for the same native submission. Scope-only inspection omits these. */
+  estimate?: CostEstimate
+}
+
+// Only allow clauses whose production effect is specified here. The lead command and narrowed
+// episode/pack must agree. Treat every additional purchase or unexplained condition as a new instruction.
+const repairSteps = [
+  /^(?:先)?(?:查|核对|查看)(?:现有|已受理)?原单(?:和受理记录)?$/u,
+  /^(?:同版|同键|原单)已(?:受理|提交)(?:则|就)?(?:只|仅)(?:续查|继续查询|查询|对账)$/u,
+  /^按已批准的单镜范围及现行收费上限确认后提交$/u,
+  /^(?:回传|返回|记录)(?:实际|已受理的?)?任务号$/u,
+  /^(?:继续)?等回片(?:并|后)复验$|^回片后复验$/u,
+  /^费用上限或任务接收状态不明时先补查$/u,
+  /^(?:避免|不要|禁止)重复(?:下单|提交)$/u,
+  /^沿用本会话已确认的独立返工目录和质量要求$/u,
+]
+
+function exactRepair(text: string): ExactRepair | undefined {
+  const end = text.search(/[。\n]/u)
+  if (end < 0) return
+  const scope = command(text.slice(0, end))
+  if (scope?.kind !== 'episodes' || scope.first !== scope.last || scope.pack === null) return
+  const clauses = text.slice(end + 1).split(/[。！!；;\n，,]/u).map(clause => clause.trim()).filter(Boolean)
+  const identities = /^(?:仅|只)生成(?:当前)?(?:剧变)?项目\s*(\d+)\s*的第\s*(\d+)\s*集第\s*(\d+)\s*(?:镜|包)1次$/u
+  const preview = /^(?:使用|沿用)分镜卡\s*#?(\d+)\s*(?:已回读的|的)?(?:v\d+\s*)?(?:返工)?(?:冻结)?预览(?:键|key)?\s*([a-f0-9]{12}|[a-f0-9]{64})$/iu
+  const budget = /^(?:本次|这次|本轮)新增费用(?:上限(?:为|是)?|不超过)\s*(?:[¥￥]\s*(\d+(?:\.\d{1,2})?)\s*元?|(\d+(?:\.\d{1,2})?)\s*元)$/u
+  const inputs = (pattern: RegExp) => {
+    const matches = clauses.map(clause => pattern.exec(clause)).filter(match => match !== null)
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  const identity = inputs(identities), frozen = inputs(preview), limit = inputs(budget)
+  if (!identity || !frozen || !limit
+    || clauses.some(clause => ![identities, preview, budget, ...repairSteps].some(pattern => pattern.test(clause)))) return
+  const [, script, index, shot] = identity
+  const scriptId = Number(script), episode = Number(index), pack = Number(shot)
+  const [, card, prefix] = frozen
+  const [, amount, alternate] = limit
+  const storyboardId = Number(card), capCents = centsOf(amount ?? alternate)
+  if (scriptId < 1 || !Number.isSafeInteger(scriptId)
+    || episode !== scope.first || pack !== scope.pack || !Number.isSafeInteger(storyboardId) || storyboardId < 1
+    || prefix === undefined || capCents === null || capCents <= 0 || !Number.isSafeInteger(capCents)) return
+  return { scriptId, episode, pack, storyboardId, keyPrefix: prefix.toLowerCase(), capCents }
 }
 
 /**
@@ -275,7 +327,7 @@ export function compoundRepairScopeFeedback(ctx: Context, projection: IntentRead
   if (!agent || !projection || !target.key || !target.storyboardId) return
   for (const actor of operatorScopes(ctx, agent)) {
     const state = projection.stateOf(actor.session)
-    if (state.grant || !state.human || !state.cwd || pendingOperator(actor)
+    if (state.grant || state.repair || !state.human || !state.cwd || pendingOperator(actor)
       || !sameVideoProjectDirectory(state.cwd, target.projectDir)) continue
     const message = actor.session.deriveMessages().find(item => item.role === 'user'
       && item.source.kind === 'user' && item.id === state.messageId)
@@ -410,6 +462,10 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
+    const repair = state.repair
+    if (repair) return target.scriptId === repair.scriptId && target.episode === repair.episode && target.pack === repair.pack
+      && target.storyboardId === repair.storyboardId && typeof target.key === 'string'
+      && /^[a-f0-9]{64}$/u.test(target.key) && target.key.startsWith(repair.keyPrefix)
     if (confirmed && target.key && confirmed.messageId === state.messageId && confirmed.keys.has(target.key)) return true
     const scope = state.grant
     if (!scope) return false
@@ -445,6 +501,13 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const key = createHash('sha256').update(JSON.stringify([identity, state.grantId])).digest('hex')
     const folder = join(ledgerRoot, 'video-intent-projects'), path = join(folder, key + '.json')
+    const repair = state.repair
+    if (repair && persist) {
+      const reservation = target.estimate === undefined ? undefined : estimatedCostReservation(target.estimate)
+      const cents = centsOf(reservation?.amount)
+      if (cents === null || cents > repair.capCents) throw new JubianError('BUDGET_EXCEEDED',
+        '该次单镜返工报价缺失或超过用户指定的新增费用上限，保留原预览，不提交。')
+    }
     const checkBinding = async () => {
       try {
         if (Number(await readFile(path, 'utf8')) !== target.scriptId) {
@@ -453,6 +516,16 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
         if (persist) await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
+      }
+      if (repair && target.key !== undefined) {
+        const previewPath = join(folder, key + '.preview-key')
+        try {
+          if (await readFile(previewPath, 'utf8') !== target.key) throw new JubianError('INVALID_ARGUMENT',
+            '本次单镜授权已经绑定另一份预览键；不能用同一条指令提交第二份。')
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+          if (persist) await writeFileAtomic(previewPath, target.key, { mode: 0o600 })
+        }
       }
     }
     if (!persist) {
@@ -500,7 +573,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   agent: Agent, targets: readonly VideoPaymentTarget[], signal: AbortSignal): Promise<ConfirmedVideoPreviews | undefined> {
   const current = projection?.stateOf(agent.session)
   const cwd = current?.cwd, first = targets[0]
-  if (!current?.clarify || current.grant || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent') return
+  if (!current?.clarify || current.grant || current.repair || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent') return
   const keys = new Set<string>()
   for (const item of targets) {
     if (!item.key || item.scriptId !== first.scriptId || !sameVideoProjectDirectory(cwd, item.projectDir)) return
