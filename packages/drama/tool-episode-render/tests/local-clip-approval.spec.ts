@@ -432,5 +432,8 @@ it('requires the issued frame order when an edited clip is selected for strict d
       ranges: [{ startFrame: 48, endFrame: 72 }, { startFrame: 24, endFrame: 48 }, { startFrame: 0, endFrame: 24 }] }
     await f.save({ ...f.review, local_clip_repair: { ...operation, frame_order: alternate } })
     await expect(check()).rejects.toThrow('SOURCE_LOCAL_CLIP')
+    await f.save({ ...f.review, local_clip_repair: { ...operation,
+      frame_order: { ...binding.frameOrder, audioSampleCount: 144001 } } })
+    await expect(check()).rejects.toThrow('须保留本次工具回执的实际分段顺序')
   } finally { await ctx.fiber.dispose() }
 })

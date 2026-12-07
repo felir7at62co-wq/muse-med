@@ -35,6 +35,7 @@ it('refuses invalid source paths or boundaries, stale authorization and an alias
   const noProcess = { ...toolkit, channel: { run: () => { throw new Error('unexpected media command') } } }
   await writeFile(args.input, 'input identity')
   await expect(repairLocalClip(noProcess, { ...args, episode: 0 })).rejects.toThrow(/正整数集号/u)
+  await expect(repairLocalClip(noProcess, { ...args, startMs: 1500 })).rejects.toThrow(/非负毫秒起点/u)
   await expect(repairLocalClip(noProcess, { ...args, input: '.' })).rejects.toThrow(/项目内 MP4/u)
   await expect(repairLocalClip(noProcess, { ...args, expectedInputSha256: 'a'.repeat(64) })).rejects.toThrow(/已审看的版本/u)
   await writeFile(args.input, '')
