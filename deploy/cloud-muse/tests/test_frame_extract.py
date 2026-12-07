@@ -77,7 +77,7 @@ class FrameExtract(unittest.TestCase):
         import io
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = self.m.verify(str(self.root), 1, kw.get('sample', 12), 5.0, 14.0, kw.get('as_json', False))
+            code = self.m.verify(str(self.root), 1, kw.get('sample', 12), self.m.FOUND, 0.8, kw.get('as_json', False))
         return code, out.getvalue()
 
     def test_extract_every_n_seconds_names_each_frame_by_its_time(self):
@@ -117,29 +117,52 @@ class FrameExtract(unittest.TestCase):
         (self.root / '原片' / '0001.mp4').unlink()
         self.assertEqual(self.m.extract(str(self.root), 1, None, 1.0, 240, False), 2)
 
-    def test_verify_passes_frames_that_are_the_video_at_the_recorded_time(self):
+    def test_verify_passes_frames_that_are_the_video_at_a_recorded_time(self):
         self.cut_frames([0.0, 1.0, 2.0, 3.0])
         self.record([f'| {n:04d} | 00:0{t}.000 | 画面 | — |' for n, t in enumerate((0, 1, 2, 3), 1)])
         code, out = self.run_verify()
         self.assertEqual(code, 0, out)
-        self.assertIn('有问题 0 帧', out)
+        self.assertIn('有问题 0 张', out)
 
-    def test_verify_gives_the_real_time_of_a_frame_whose_recorded_time_is_off(self):
+    def test_verify_does_not_pair_a_row_with_a_file_by_its_frame_number(self):
+        # 帧号 is a row number of a record that merges sweep frames and cut frames by time; the files are F####/c### named
+        folder = self.root / 'frames' / '0001'
+        folder.mkdir()
+        for name, t in (('F0001.jpg', 0.0), ('c001.jpg', 1.0), ('F0002.jpg', 2.0), ('c002.jpg', 3.0)):
+            self.assertTrue(self.m.cut(str(self.root / '原片' / '0001.mp4'), t, str(folder / name), 240))
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:02.000 | 画面 | — |', '| 0004 | 00:03.000 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 0, out)
+
+    def test_verify_lists_a_picture_whose_moment_has_no_row_near_it_and_gives_the_nearest_recorded_time(self):
         self.cut_frames([0.0, 1.0, 2.0, 3.0])
         self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:03.000 | 画面 | — |', '| 0004 | 00:03.000 | 画面 | — |'])
         code, out = self.run_verify()
         self.assertEqual(code, 1)
         self.assertIn('f0003.jpg', out)
-        self.assertIn('应为 2.00 秒', out)
+        self.assertIn('记录里没有 2.0 秒附近的行', out)
+        self.assertIn('只列出来，不自动改记录', out)
+        self.assertNotIn('应为', out)
 
-    def test_verify_says_a_frame_does_not_match_when_no_moment_of_the_video_looks_like_it(self):
-        self.cut_frames([0.0, 1.0])
+    def test_verify_counts_a_picture_found_nowhere_in_the_video_but_does_not_call_it_a_problem(self):
+        self.cut_frames([0.0, 1.0, 2.0])
         ppm(self.work / 'other.ppm', 250, stripes=False)
-        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'other.ppm'), str(self.root / 'frames' / '0001' / 'f0002.jpg')], check=True)
-        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |'])
+        subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'other.ppm'), '-vf', 'scale=240:-2', str(self.root / 'frames' / '0001' / 'f0003.jpg')], check=True)
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:02.000 | 画面 | — |'])
+        code, out = self.run_verify()
+        self.assertEqual(code, 0, out)
+        self.assertIn('没找到 1 张', out)
+
+    def test_verify_says_the_pictures_may_not_be_this_episodes_when_most_are_not_found(self):
+        folder = self.root / 'frames' / '0001'
+        folder.mkdir()
+        ppm(self.work / 'other.ppm', 250, stripes=False)
+        for n in (1, 2, 3):
+            subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / 'other.ppm'), '-vf', 'scale=240:-2', str(folder / f'f{n:04d}.jpg')], check=True)
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:02.000 | 画面 | — |'])
         code, out = self.run_verify()
         self.assertEqual(code, 1)
-        self.assertIn('对不上', out)
+        self.assertIn('可能不是这一集的', out)
 
     def test_verify_lists_a_frame_that_lost_the_subtitle_band_of_the_source(self):
         self.cut_frames([0.0, 0.5, 1.0])
@@ -149,6 +172,32 @@ class FrameExtract(unittest.TestCase):
         code, out = self.run_verify()
         self.assertEqual(code, 1)
         self.assertIn('原片这一刻字幕带里有字，帧图里没有', out)
+
+    def test_verify_picks_the_same_pictures_each_run_and_never_changes_a_file(self):
+        self.cut_frames([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+        self.record([f'| {n:04d} | 00:{int(t):02d}.{int(t % 1 * 1000):03d} | 画面 | — |' for n, t in enumerate((0, 0.5, 1, 1.5, 2, 2.5), 1)])
+        before = {str(p): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        first = self.run_verify(sample=3, as_json=True)[1]
+        self.assertEqual(self.run_verify(sample=3, as_json=True)[1], first)
+        self.assertEqual({str(p): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}, before)
+        self.assertEqual(json.loads(first)['sampled'], 3)
+
+    def test_verify_leaves_out_pictures_that_are_not_whole_frames(self):
+        self.cut_frames([0.0, 1.0, 2.0])
+        bands = self.root / 'frames' / '0001' / 'bands'
+        bands.mkdir()
+        for n in range(1, 6):
+            subprocess.run([FFMPEG, '-v', 'error', '-y', '-i', str(self.work / '03.ppm'), '-vf', 'crop=270:60:0:340,scale=240:-2', str(bands / f'b{n:04d}.jpg')], check=True)
+        self.record(['| 0001 | 00:00.000 | 画面 | — |', '| 0002 | 00:01.000 | 画面 | — |', '| 0003 | 00:02.000 | 画面 | — |'])
+        code, out = self.run_verify(as_json=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out)['sampled'], 3)
+
+    def test_jpeg_size_reads_the_header(self):
+        self.cut_frames([0.0])
+        self.assertEqual(self.m.jpeg_size(str(self.root / 'frames' / '0001' / 'f0001.jpg')), (240, 426))
+        (self.root / 'x.jpg').write_bytes(b'not a jpeg')
+        self.assertIsNone(self.m.jpeg_size(str(self.root / 'x.jpg')))
 
     def test_verify_without_a_video_or_a_record_cannot_check(self):
         (self.root / '原片' / '0001.mp4').unlink()

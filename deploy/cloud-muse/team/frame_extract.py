@@ -2,7 +2,7 @@
 """Frame extraction and frame-against-source check for a transcribed drama (feedback 71095624).
 
   python3 frame_extract.py extract <drama workspace> <episode> (--every SECONDS | --times 12.5,20) [--width 240] [--repair]
-  python3 frame_extract.py verify  <drama workspace> <episode> [--sample 12] [--search 5] [--threshold 14] [--json]
+  python3 frame_extract.py verify  <drama workspace> <episode> [--sample 12] [--tolerance 0.8] [--json]
 
 Both need the source video `原片/<NNNN>.mp4`. After an episode is filed the source video moves to TOS, so these run before an
 episode is handed back (restore the video with media_restore.py when a filed episode must be reworked).
@@ -15,14 +15,16 @@ its real time: `f0012.50.jpg` is 12.50 s (the frame time is the file name's). Ne
 with pictures (in any of the folders frames/<NNNN>, frames/第N集 or frames/N) it stops unless --repair is given; --repair writes into `frames/第N集-返修抽帧/` and `…-抽帧日志-返修.tsv`
 and leaves the old frames and log as they are.
 
-verify compares frames on disk with the source video at the time the frame record gives for each of them, for at most --sample
-frames of the episode (the same frames each run). A frame is told apart from the video frame by the mean absolute difference of
-64-pixel grey copies; a frame that differs by more than --threshold is searched in the video within --search seconds either
-side, in half-second steps: when a moment matches, the report says which time the record should have; when none does, it says
-the frame does not match (another episode's video, a cropped page, or a time that is far off). It also lists frames where the
-source has subtitle text in the band and the picture does not (or the other way round). It only reads: no frame and no record is
-changed. What the record says is checked against the picture, and a conflict between the record and the picture is decided by
-the source video at the same moment.
+verify checks frames on disk against the source video without pairing a frame with a record row: a record's frame number is
+often a plain row number (a drama that mixes sweep frames F0001 and cut frames c001 sorts them by time), so row N is not file N.
+Instead it takes at most --sample frame pictures of the episode that have the video's width-to-height ratio (subtitle-band crops, contact sheets and pages in the frame folder are left out; the same pictures each run), finds each one in the source video (the
+whole video is decoded once at two frames a second, 64-pixel grey copies, and the picture is compared with every moment), and
+then looks in the record for a row whose time is within --tolerance seconds of that moment (a still shot looks alike at many moments, so any moment about as close a match as the best one counts). A picture whose moment has no row
+close by is listed with the nearest recorded time; whether the record or the picture is wrong is for a person to see. A picture that
+is not found in the video at all (a dissolve between two shots, a crop) is counted but is not a problem by itself; when most of the
+sampled pictures are not found the report says the pictures may not be this episode's. It also lists pictures whose subtitle
+band holds text in the source at that moment while the picture's does not (or the other way round). It only reads: no frame and no
+record is changed, and it never proposes a time to write into a record.
 
 Exit code: 0 every checked frame matches, 1 something does not match, 2 nothing could be checked (no video, no record, no frame).
 """
@@ -31,6 +33,7 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -40,6 +43,7 @@ import subtitle_band_check as band  # noqa: E402
 
 BAND = (0.55, 0.9)
 FOUND = 20.0
+SAME_PICTURE = 1.5
 
 
 def video_path(root, ep):
@@ -60,6 +64,48 @@ def duration(mp4):
         return 0.0
 
 
+def video_size(mp4):
+    out = subprocess.run([ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", mp4], capture_output=True, text=True).stdout.strip()
+    try:
+        w, h = out.split(",")[:2]
+        return int(w), int(h)
+    except ValueError:
+        return None
+
+
+def jpeg_size(path):
+    """(width, height) of a JPEG from its header, or None."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(65536)
+    except OSError:
+        return None
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF or data[i + 1] in (0x00, 0xFF):
+            i += 1
+            continue
+        marker = data[i + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack(">HH", data[i + 5:i + 9])
+            return width, height
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+            i += 2
+            continue
+        i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    return None
+
+
+def same_shape(path, size, slack=0.03):
+    """True when the picture has the video's width-to-height ratio (subtitle-band crops, contact sheets and pages do not)."""
+    got = jpeg_size(path)
+    if not got or not size:
+        return True
+    return abs(got[0] / got[1] - size[0] / size[1]) <= slack * size[0] / size[1]
+
+
 def thumb(source, at=None, width=64):
     """Grey bytes of a picture or of the video frame at `at` seconds, `width` pixels wide."""
     cmd = [band.ffmpeg_path(), "-v", "error", "-threads", "1"]
@@ -70,15 +116,6 @@ def thumb(source, at=None, width=64):
         cmd += ["-frames:v", "1"]
     cmd += ["-vf", f"scale={width}:-2", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
     return subprocess.run(cmd, capture_output=True).stdout
-
-
-def window_thumbs(mp4, start, seconds, size, width=64):
-    """[(time, grey bytes)] of the video frames every half second from `start` for `seconds`, cut in one decode; `size` is the byte size of one thumb."""
-    start = max(start, 0)
-    cmd = [band.ffmpeg_path(), "-v", "error", "-threads", "1", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", mp4,
-           "-vf", f"fps=2,scale={width}:-2", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
-    data = subprocess.run(cmd, capture_output=True).stdout
-    return [(start + k * 0.5, data[k * size:(k + 1) * size]) for k in range(len(data) // size)] if size else []
 
 
 def mad(a, b):
@@ -155,75 +192,84 @@ def extract(root, ep, times, every, width, repair):
     return 0 if rows or skipped else 2
 
 
-def pick(rows, n, key):
+def pick(items, n, key):
     rnd = random.Random(key)
-    rows = list(rows)
-    rnd.shuffle(rows)
-    return sorted(rows[:n], key=lambda r: (r["time"], r["line"]))
+    items = sorted(items)
+    rnd.shuffle(items)
+    return sorted(items[:n])
 
 
-def verify(root, ep, sample, search, threshold, as_json):
+def video_thumbs(mp4, size, width=64):
+    """[(time, grey bytes)] of the whole video every half second, decoded once; `size` is the byte size of one thumb."""
+    cmd = [band.ffmpeg_path(), "-v", "error", "-threads", "1", "-i", mp4, "-vf", f"fps=2,scale={width}:-2", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    data = subprocess.run(cmd, capture_output=True).stdout
+    return [(k * 0.5, data[k * size:(k + 1) * size]) for k in range(len(data) // size)] if size else []
+
+
+def verify(root, ep, sample, found_limit, tolerance, as_json):
     mp4 = video_path(root, ep)
     record = os.path.join(root, "frames", f"第{ep}集-逐帧记录.md")
     if not os.path.exists(mp4) or not os.path.exists(record):
         print(f"第{ep}集：{'原片不在' if not os.path.exists(mp4) else '没有逐帧记录'}，没法比", file=sys.stderr)
         return 2
     rows, _ = band.read_record(record)
-    index = band.frame_index(root, ep)
-    usable = []
-    for r in rows:
-        if r["time"] is None:
-            continue
-        path = band.locate(root, ep, r, index)
-        if path:
-            usable.append({**r, "path": path})
-    shared = {}
-    for r in usable:
-        shared[r["path"]] = shared.get(r["path"], 0) + 1
-    usable = [r for r in usable if shared[r["path"]] == 1]
-    if not usable:
-        print(f"第{ep}集：记录里没有能对上帧图又带时刻的行，没法比", file=sys.stderr)
+    times = sorted({r["time"] for r in rows if r["time"] is not None})
+    paths = sorted(set(band.frame_index(root, ep).values()))
+    if not times or not paths:
+        print(f"第{ep}集：{'记录里没有带时刻的行' if not times else '没有这一集的帧图'}，没法比", file=sys.stderr)
         return 2
-    chosen = pick(usable, sample, f"{os.path.basename(os.path.normpath(root))}-{ep}")
-    results = []
-    for r in chosen:
-        t = r["time"]
-        a = thumb(r["path"])
-        d0 = mad(a, thumb(mp4, t))
-        item = {"line": r["line"], "frame": os.path.basename(r["path"]), "time": t, "diff": None if d0 is None else round(d0, 1), "verdict": "一致"}
-        best_time = t
-        if d0 is None:
-            item["verdict"] = "读不出"
-        elif d0 > threshold:
-            best = (d0, t)
-            for moment, candidate in window_thumbs(mp4, t - search, 2 * search + 0.5, len(a)):
-                m = mad(a, candidate)
-                if m is not None and m < best[0]:
-                    best = (m, moment)
-            if best[0] <= FOUND and best[1] != t:
-                item["verdict"] = f"时刻不对：应为 {best[1]:.2f} 秒（记录写 {t:.2f} 秒，差 {best[1] - t:+.1f} 秒，差值 {best[0]:.1f}）"
-                best_time = best[1]
-            else:
-                item["verdict"] = f"对不上：±{search:g} 秒内找不到和这张帧图一样的画面（可能不是这集原片、被裁过，或时刻差得更远）"
-        sf = band_score(r["path"])
-        sv = band_score(mp4, best_time)
+    shape = video_size(mp4)
+    paths = [path for path in paths if same_shape(path, shape)]
+    if not paths:
+        print(f"第{ep}集：帧文件夹里没有和原片同样画幅的帧图，没法比", file=sys.stderr)
+        return 2
+    chosen = pick(paths, sample, f"{os.path.basename(os.path.normpath(root))}-{ep}")
+    pictures = [(path, thumb(path)) for path in chosen]
+    pictures = [(path, data) for path, data in pictures if data]
+    if not pictures:
+        print(f"第{ep}集：帧图读不出画面，没法比", file=sys.stderr)
+        return 2
+    size = len(pictures[0][1])
+    video = video_thumbs(mp4, size)
+    if not video:
+        print(f"第{ep}集：原片解不出画面，没法比", file=sys.stderr)
+        return 2
+    results, lost = [], len(chosen) - len(pictures)
+    for path, a in pictures:
+        scored = [(mad(a, candidate), moment) for moment, candidate in video]
+        scored = [(m, moment) for m, moment in scored if m is not None]
+        if not scored or min(scored)[0] > found_limit:
+            lost += 1
+            continue
+        best = min(scored)
+        # a still shot looks the same at many moments: any moment about as close as the best one may be this picture's own
+        near = [moment for m, moment in scored if m <= min(found_limit, best[0] + SAME_PICTURE)]
+        moment = min(near, key=lambda c: min(abs(c - t) for t in times))
+        nearest = min(times, key=lambda t: abs(t - moment))
+        item = {"frame": os.path.basename(path), "moment": moment, "diff": round(best[0], 1), "nearest_row_time": nearest, "problem": []}
+        if abs(nearest - moment) > tolerance:
+            item["problem"].append(f"记录里没有 {moment:.1f} 秒附近的行，最近的记录时刻是 {nearest:.2f} 秒")
+        sf, sv = band_score(path), band_score(mp4, moment)
         if sf is not None and sv is not None:
             if sv >= 100 and sf < 60:
-                item["band"] = "原片这一刻字幕带里有字，帧图里没有"
+                item["problem"].append("原片这一刻字幕带里有字，帧图里没有")
             elif sf >= 100 and sv < 60:
-                item["band"] = "帧图字幕带里有字，原片这一刻没有"
+                item["problem"].append("帧图字幕带里有字，原片这一刻没有")
         results.append(item)
-    bad = [x for x in results if x["verdict"] != "一致" or x.get("band")]
-    out = {"episode": ep, "checked": len(results), "usable": len(usable), "problems": len(bad), "results": results}
+    bad = [x for x in results if x["problem"]]
+    mostly_lost = lost * 2 > len(chosen)
+    out = {"episode": ep, "sampled": len(chosen), "found_in_video": len(results), "not_found": lost, "problems": len(bad), "results": results}
     if as_json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
-        print(f"第{ep}集 帧图对同刻原片：抽查 {len(results)} 帧（共 {len(usable)} 帧可比），有问题 {len(bad)} 帧")
+        print(f"第{ep}集 帧图对原片：抽查 {len(chosen)} 张，原片里找到 {len(results)} 张（没找到 {lost} 张，多半是转场叠化或被裁），有问题 {len(bad)} 张")
+        if mostly_lost:
+            print("  抽到的帧图一半以上在原片里找不到：这些帧图可能不是这一集的，或原片不对，请人看。")
         for x in bad:
-            print(f"  记录第 {x['line']} 行 {x['frame']}（记 {x['time']:.2f} 秒）：{x['verdict']}" + (f"；{x['band']}" if x.get("band") else ""))
-        if bad:
-            print("改记录只按上面给的真实时刻；正文跟着改的，先看过那一帧再改；「对不上」的原样留给人核，不要猜。")
-    return 1 if bad else 0
+            print(f"  {x['frame']}（原片 {x['moment']:.1f} 秒）：" + "；".join(x["problem"]))
+        if bad or mostly_lost:
+            print("这里只列出来，不自动改记录：先看那张帧图和记录里最近的那一行，确认是记录错了才改；字幕带和找不到的原样留给人核。")
+    return 1 if bad or mostly_lost else 0
 
 
 def main():
@@ -241,15 +287,15 @@ def main():
     v.add_argument("drama")
     v.add_argument("episode", type=int)
     v.add_argument("--sample", type=int, default=12)
-    v.add_argument("--search", type=float, default=5.0)
-    v.add_argument("--threshold", type=float, default=14.0)
+    v.add_argument("--found", type=float, default=FOUND, help="largest mean difference that still counts as the same picture")
+    v.add_argument("--tolerance", type=float, default=0.8, help="seconds a recorded time may be away from the picture's moment")
     v.add_argument("--json", action="store_true")
     a = ap.parse_args()
     root = os.path.abspath(a.drama)
     if a.cmd == "extract":
         times = [float(x) for x in a.times.split(",") if x.strip()] if a.times else None
         return extract(root, a.episode, times, a.every, a.width, a.repair)
-    return verify(root, a.episode, a.sample, a.search, a.threshold, a.json)
+    return verify(root, a.episode, a.sample, a.found, a.tolerance, a.json)
 
 
 if __name__ == "__main__":
