@@ -77,6 +77,10 @@ TOLERATED = {
     'agent/disposed listener read catch of undefined': re.compile(
         r"agent-registry: agent \"[^\"]+\": agent/disposed listener threw: "
         r"TypeError: Cannot read properties of undefined \(reading 'catch'\)$"),
+    # The registry logs where a disposal listener failed once for each distinct failure.
+    'agent/disposed listener failure site': re.compile(
+        r"agent-registry: agent \"[^\"]+\": agent/disposed listener failure site "
+        r"\(first of \"TypeError: Cannot read properties of undefined \(reading 'catch'\)\"\): .*$"),
     # Video preprocessing drops the frame images of its oldest video to stay under its frame cap, as designed (2026-12-05).
     'video preprocessing evicted frames at its cap': re.compile(
         r'^\[warn\] tool-video-inspect: video preprocessing evicted the frame images of [0-9a-f]{64} '

@@ -163,8 +163,30 @@ describe('AgentRegistry', () => {
     expect(ctx.agents.list()).toEqual([])
     expect(warnings).toEqual([
       'agent "contained": agent/disposed listener threw: Error: disposed sync',
+      expect.stringMatching(
+        /^agent "contained": agent\/disposed listener failure site \(first of "Error: disposed sync"\): at .*agent\.spec\.ts/u,
+      ),
       'agent "contained": agent/disposed listener rejected: Error: disposed async',
     ])
+  })
+
+  it('names where a disposal listener failed once for each distinct failure, not for every Agent', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    const warnings: string[] = []
+    ctx.logger.warn = ((message: unknown) => { warnings.push(String(message)) }) as typeof ctx.logger.warn
+    ctx.on('agent/disposed', () => { throw new TypeError("Cannot read properties of undefined (reading 'catch')") })
+    for (const id of ['one', 'two', 'three']) {
+      const detach = ctx.agents.register(stubAgent(id))
+      await detach
+      await detach()
+    }
+    expect(warnings.filter(line => line.includes('listener threw'))).toHaveLength(3)
+    const sites = warnings.filter(line => line.includes('failure site'))
+    expect(sites).toHaveLength(1)
+    expect(sites[0]).toContain('agent "one"')
+    expect(sites[0]).toMatch(/at .*agent\.spec\.ts:\d+:\d+/u)
   })
 
   it('awaits each creation listener before the next listener and registration completion', async () => {
