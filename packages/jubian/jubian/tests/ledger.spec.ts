@@ -69,6 +69,21 @@ describe('JubianLedger', () => {
     await expect(new JubianLedger({ root }).records()).rejects.toThrow('invalid native video episode ID')
     expect(await readFile(path, 'utf8')).toBe(body + '\n')
   })
+  it.each([
+    { method: 'storyboard_save', videoEpisodeId: 20 },
+    { method: 'storyboard_native_submit', videoEpisodeId: 1.5 },
+    { method: 'storyboard_native_submit', videoEpisodeId: 0 },
+  ] as const)('rejects invalid native-video scope before writing a batch: $method $videoEpisodeId', async (scope) => {
+    const ledger = new JubianLedger({ root })
+    const first = { idempotencyKey: 'valid', method: 'storyboard_native_submit' as const,
+      requestSha256: 'sha256:valid', videoEpisodeId: 20 }
+    const second = { idempotencyKey: 'invalid', requestSha256: 'sha256:invalid', ...scope }
+    await expect(ledger.beginManyChecked(['valid', 'invalid'], async () => [first, second]))
+      .rejects.toThrow('invalid native video episode ID')
+    expect(await ledger.records()).toEqual([])
+  })
+
+
   it('claims a key once across distinct ledger instances sharing one resolved root', async () => {
     const ledgers = [new JubianLedger({ root }), new JubianLedger({ root: join(root, '.') })]
     const outcomes = await Promise.all(ledgers.map(ledger => ledger.begin({ idempotencyKey: 'shared',
