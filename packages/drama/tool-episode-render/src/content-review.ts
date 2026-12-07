@@ -7,6 +7,8 @@ import { hasReviewUncertainty, type VideoObservationVerifier } from '@deepseek-a
 import { createVideoObservationVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { fileSha256 } from './cache.ts'
 import { contentListeningQuestion, installContentListeningState, verifyProjectedContentListening } from './content-listening.ts'
+import { verifyIdenticalListeningAudio } from './identical-listening-audio.ts'
+import type { MediaToolkit } from './types.ts'
 export { contentListeningQuestion, verifyContentListeningAnswer } from './content-listening.ts'
 
 /** A current video observation issued by the Host, rather than a model-written pass flag. */
@@ -98,6 +100,8 @@ function coverage(ranges: readonly Row[], dimension: string, duration: number): 
 
 /** Require current source/output content review before staging or sending a final episode.
  * @param input - Current independently verified output and selected pre-concatenation clips.
+ * Without audio.identical_to, listening remains bound to the current MP4.
+ * A referenced earlier MP4 requires its same-Session listening answer and identical full playback.
  * @returns Exact review files to bind to the delivery receipt; no semantic perfection is claimed.
  */
 export async function verifyEpisodeContentReview(input: {
@@ -110,6 +114,7 @@ export async function verifyEpisodeContentReview(input: {
   readonly cuts: readonly number[]
   readonly path?: string
   readonly verifier?: ContentReviewVerifier
+  readonly toolkit?: MediaToolkit
 }): Promise<ContentReviewReceipt> {
   const saved = await localFile(input.project, input.path ?? '_probe/delivery-config/film-reviews.json')
   const films = saved.value.films, film = object(films) ? films[input.episode] ?? films[String(Number(input.episode))] : undefined
@@ -186,9 +191,23 @@ export async function verifyEpisodeContentReview(input: {
   const audioRanges = rows(audio.ranges, '声音审查')
   if (audioRanges.some(row => row.dimension !== 'pronunciation')) fail('声音范围必须明确核对实际发音。')
   coverage(audioRanges, 'pronunciation', input.duration)
-  const question = contentListeningQuestion(input.output, input.outputSha256, input.duration)
+  let prior: { path: string; sha256: string } | undefined
+  if (audio.identical_to !== undefined) {
+    const reference = audio.identical_to
+    if (!object(reference) || !text(reference.path) || !hash(reference.sha256)) fail('试听复用需要已听原片路径和完整 SHA-256。')
+    const path = resolve(input.project, reference.path)
+    if (equalPath(path, input.output)) fail('当前成片直接使用本版的试听回答。')
+    prior = { path, sha256: reference.sha256 }
+  }
+  const question = contentListeningQuestion(prior?.path ?? input.output, prior?.sha256 ?? input.outputSha256, input.duration)
   await input.verifier({ kind: 'listening', sessionId: audio.session_id, callId: audio.question_call_id,
     questionId: question.id, question: question.question })
+  if (prior !== undefined) {
+    if (input.toolkit === undefined) fail('当前入口不能解码核对两版完整音轨。')
+    await verifyIdenticalListeningAudio(input.toolkit, input.project, prior,
+      { path: input.output, sha256: input.outputSha256 }, input.duration)
+    files.push(prior)
+  }
   for (const file of files) if (await fileSha256(file.path) !== file.sha256) fail('核验期间内容证据已变化。')
   return { path: saved.path, sha256: saved.sha256, files }
 }
