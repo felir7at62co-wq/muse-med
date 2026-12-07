@@ -7,6 +7,7 @@
  */
 import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
+import {ADX_REASONS} from './adx-connector.mjs';
 
 /** Extra classes for these pages. */
 export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
@@ -79,9 +80,7 @@ const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['
 
 /** ADX daily board, preserving its source, date and the two heat values as displayed by ADX. */
 export function adxBoardBody({base,admin,board,rows,paging,q}){
- const latest=board.latest,reason={'login-expired':'ADX 登录已过期',network:'网络连接失败','vpn-down':'ADX VPN 未连接','vpn-auth':'VPN 身份认证或配置未通过',
-  'access-denied':'ADX 拒绝访问','risk-control':'ADX 要求检查账号安全','rate-limited':'ADX 限制了访问频率',
-  'site-changed':'ADX 页面发生变化',incomplete:'榜单没有读取完整',unknown:'采集未完成'};
+ const latest=board.latest,reason=ADX_REASONS;
  const attempt=board.lastAttempt,shrunk=attempt?.status==='suspect'?`<p class="notice">最近一次采集疑似不全：只读到 ${number(attempt.detail?.total)} 条，上次完整榜单 ${number(attempt.detail?.previousTotal)} 条，没有替换，仍显示上次完整榜单</p>`:'';
  const state=shrunk||(attempt?.status==='failed'?`<p class="notice">最近一次采集失败：${escape(reason[attempt.reason]??'采集未完成')}，${latest?'显示上次完整数据':'尚无完整数据'}</p>`:'');
  const pending=!board.configured?'<p class="notice">采集端尚未配置；已有数据会保留显示</p>':'';
@@ -360,10 +359,10 @@ const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:[
 /**
  * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
  * 绿泡泡 collector on the Mac.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,adx?:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin and ADX account status, 绿泡泡 status, login request and notice.
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin account status, 绿泡泡 status, login request and notice.
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,adx=null,loginRequested=false}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,loginRequested=false}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
@@ -375,15 +374,13 @@ ${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
 <div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
 ${douyinCard({base,hidden,douyin})}
-${adxCredentialsCard({base,hidden,adx})}
 ${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}`;
 }
 
 const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resumed:'已解除暂停',removed:'已删除',repaired:'记录已修复，请重新登记',
- unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面',
- 'adx-saved':'ADX 凭证已加密保存'};
+ unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面'};
 const FAILED={add:{400:'cookie 不对，或这个号没登录抖音，没有登记',409:'没登记上：号满了或记录坏了'},remove:{404:'没有这个号'},resume:{404:'没有这个号'},
- repair:{409:'记录是好的，不用修'},adx:{400:'ADX Cookie、VPN 账号或 VPN 配置四项填得不全或格式不对，没有保存',422:'VPN 配置或证书没有通过检查（要 TCP、AES-256-CBC 的客户端配置，加三份 PEM 文本），没有保存',503:'ADX 凭证存储尚未配置'}};
+ repair:{409:'记录是好的，不用修'}};
 /**
  * The notice 设置 shows after one of its forms: `done=1|2` for the interval and 「立刻采一次」, `n=<what>` for an
  * account or 绿泡泡 action that went through, `a=<action>&e=<status or code>` for one the station refused.
@@ -405,24 +402,6 @@ export function settingsNotice(params){
 const at=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';};
 const noRow=text=>`<div class="row" style="grid-template-columns:1fr"><span class="note">${escape(text)}</span></div>`;
 
-/** Admin-only, write-only company ADX credential form. */
-function adxCredentialsCard({base,hidden,adx}){
- const head='<h2 class="st2" id="adx">ADX 连接</h2>';
- if(!adx||adx.error)return `${head}<div class="card">${noRow('ADX 连接暂不可用')}</div>`;
- const state=adx.saved?'凭证已保存':'还没有保存凭证';
- const required=adx.saved?'':' required';
- const form=adx.manageable?`<form class="adxcred" method="post" action="${escape(base+'/data/adx')}">${hidden}
-<label>ADX Cookie JSON<textarea name="cookieJson" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="粘贴 Cookie-Editor 导出的 JSON"></textarea></label>
-<label>VPN 账号<input name="vpnUsername" autocomplete="off" maxlength="512"${required}></label>
-<label>VPN 密码<input type="password" name="vpnPassword" autocomplete="new-password" maxlength="512"${required}></label>
-<label>VPN 配置（.ovpn 文本）<textarea name="vpnConfig" autocomplete="off" spellcheck="false" maxlength="32768"${required} placeholder="粘贴 client.ovpn 的全部文字"></textarea></label>
-<label>VPN CA 证书（PEM）<textarea name="vpnCa" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-<label>VPN 客户端证书（PEM）<textarea name="vpnCert" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
-<label>VPN 客户端私钥（PEM）<textarea name="vpnKey" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>
-<p class="note">提交后加密保存，不再显示；私钥、证书和配置不会写成服务器上的文件。Cookie 和证书在粘贴时可见。${adx.saved?'只更新 Cookie 时可留空 VPN；更新 VPN 账号时请同时填账号和密码；更新 VPN 配置时请把配置、CA、客户端证书、私钥四项一起填。':''}</p><button class="btn dark" type="submit">保存凭证</button></form>`
-  :'<div class="bar2"><span class="note">凭证存储或采集端令牌未配置，请联系管理员</span></div>';
- return `${head}<style>.adxcred{display:grid;gap:12px;padding:16px}.adxcred label{display:grid;gap:6px;font-size:13px}.adxcred textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--main);color:var(--ink);font:inherit}.adxcred input{box-sizing:border-box;width:100%;max-width:420px;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.adxcred .btn{justify-self:start}</style><div class="card"><div class="bar2"><span>${escape(state)}</span></div>${form}</div>`;
-}
 const postButton=(action,hidden,fields,label,kind='ghost')=>`<form method="post" action="${escape(action)}">${hidden}${Object.entries(fields).map(([name,value])=>`<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')}<button class="btn ${kind} sm" type="submit">${escape(label)}</button></form>`;
 /**
  * The Douyin accounts the station searches with: each one's state, last login check and actions, and the form that

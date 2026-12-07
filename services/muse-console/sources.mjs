@@ -243,7 +243,8 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    let body;
    try{body=await call('GET','/api/admin/adx/credentials',{headers:who(viewer)});}
    catch(error){if(error.code==='not_found')return null;throw error;}
-   if(!record(body)||typeof body.manageable!=='boolean'||typeof body.saved!=='boolean'||!(body.updatedAt===null||typeof body.updatedAt==='string'))throw new SourceError('bad_response',200);
+   if(!record(body)||typeof body.manageable!=='boolean'||typeof body.saved!=='boolean'||!(body.updatedAt===null||typeof body.updatedAt==='string')
+    ||!(body.cookieExpiresAt===undefined||body.cookieExpiresAt===null||typeof body.cookieExpiresAt==='string'))throw new SourceError('bad_response',200);
    return body;
   },
   /** Forward a write-only ADX credential update (Cookie, VPN account, and the VPN profile with its three PEM files) to the station as the signed-in administrator. */

@@ -46,6 +46,7 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,adxBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {adxNotice} from './pages/adx-connector.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -852,6 +853,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return true;
  }
 
+ // The ADX card on 连接器: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
+ async function adxConnector(ctx,params){
+  const viewer=dataViewer(ctx),apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
+  const [credentials,board]=await Promise.all([typeof sources.data.adxCredentials==='function'?apart(sources.data.adxCredentials(viewer)):null,
+   typeof sources.data.adxBoard==='function'?apart(sources.data.adxBoard(viewer)):null]);
+  const here=params.get('c')==='adx';
+  return {credentials,board,notice:here?adxNotice(params):null,focused:here};
+ }
+
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
  // leaves the pictures as empty frames and the page as it is.
  async function signed(ctx,refs,size){
@@ -1211,20 +1221,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   * @param {import('node:http').IncomingMessage} req Request.
   * @param {import('node:http').ServerResponse} res Response.
   * @param {object} ctx Request context.
-  * @param {string} path `/data/douyin`, `/data/adx` or `/data/lvpaopao/login`.
-  * @returns {Promise<void>} Redirects back to 设置 with a notice.
+  * @param {string} path `/data/douyin`, `/connectors/adx` or `/data/lvpaopao/login`.
+  * @returns {Promise<void>} Redirects back to 设置 (the ADX form: 连接器) with a notice.
   */
  async function stationAdminPost(req,res,ctx,path){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   // A cookie line is up to 16 KB and grows when form-encoded; the ADX form also carries a VPN profile and three PEM files (up to 80 KB).
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(path==='/data/adx'?8:4)*MAX_FORM_BYTES});
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(path==='/connectors/adx'?8:4)*MAX_FORM_BYTES});
   const viewer=dataViewer(ctx),origin={origin:config.publicOrigin},back=(query,anchor)=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',...query})+'#'+anchor);
-  if(path==='/data/adx'){
+  if(path==='/connectors/adx'){
+   const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'adx',...query})+'#adx');
    try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??''),
     vpnConfig:String(form.get('vpnConfig')??''),vpnCa:String(form.get('vpnCa')??''),vpnCert:String(form.get('vpnCert')??''),vpnKey:String(form.get('vpnKey')??'')},origin);}
-   catch(error){if(error?.name!=='SourceError')throw error;back({a:'adx',e:String(error.status||error.code)},'adx');return;}
-   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-adx',subject:'credentials',after:{action:'save'}});
-   back({n:'adx-saved'},'adx');return;
+   catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.status||error.code)});return;}
+   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'adx',after:{action:'save'}});
+   here({n:'adx-saved'});return;
   }
   if(path==='/data/lvpaopao/login'){
    try{await sources.data.lvpaopaoCommand(viewer,'start-login',origin);}
@@ -1335,7 +1346,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
-  if((path==='/data/douyin'||path==='/data/adx'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
+  if((path==='/data/douyin'||path==='/connectors/adx'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -1522,7 +1533,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
-    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adxAdmin:!!sources.data&&manages(ctx.scope),error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
+    // ADX is company-wide and administrators only: its credentials and last collections come from the station, each read on its own.
+    const adx=sources.data&&manages(ctx.scope)?await adxConnector(ctx,params):null;
+    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adx,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){await tasksPage(res,ctx,params);return;}
    // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).
@@ -1647,11 +1660,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      if(!admin)throw status('administrator_required',403);
      // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
      const apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
-     const [settings,collectors,douyin,lvpaopao,adx]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
-      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx))),
-      typeof sources.data.adxCredentials==='function'?apart(sources.data.adxCredentials(dataViewer(ctx))):null]);
+     const [settings,collectors,douyin,lvpaopao]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
+      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx)))]);
      const said=settingsNotice(params);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,adx,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
