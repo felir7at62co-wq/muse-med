@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PassThrough} from 'node:stream';
 import {EventEmitter} from 'node:events';
-import {createWebSearch,resolveWebSearchPolicy,resolveSearchKey} from './web-search.mjs';
+import {createWebSearch,jubianModelWarnings,resolveWebSearchPolicy,resolveSearchKey} from './web-search.mjs';
 
 const KEY='jubian-secret-key-1234';
 // These cases exercise the Jubian sources, so they name them; the default order is DeepSeek's own search.
@@ -27,7 +27,7 @@ test('GPT Responses search maps url citations into the unchanged result format',
  const res=await call(service,{query:'hello',maxResults:1});
  assert.equal(res.statusCode,200);assert.equal(res.body.results.length,1);
  assert.deepEqual(Object.keys(res.body),['results']);assert.equal(res.body.results[0].url,'https://a.example/x');assert.equal(res.body.results[0].title,'Title 0');assert.equal(res.body.results[0].summary,'Answer one. Answer two.');
- assert.equal(seen.length,1);assert.equal(seen[0].body.model,'gpt-5-mini');assert.deepEqual(seen[0].body.tools,[{type:'web_search'}]);assert.deepEqual(seen[0].body.reasoning,{effort:'low'});assert.equal(seen[0].body.max_output_tokens,1500);
+ assert.equal(seen.length,1);assert.equal(seen[0].body.model,'gpt-5.2');assert.deepEqual(seen[0].body.tools,[{type:'web_search'}]);assert.deepEqual(seen[0].body.reasoning,{effort:'low'});assert.equal(seen[0].body.max_output_tokens,1500);
  assert.equal(seen[0].options.headers.authorization,'Bearer '+KEY);assert.equal(seen[0].options.redirect,'error');
  assert.ok(!res.raw.includes(KEY));
 });
@@ -80,4 +80,22 @@ test('a revoked request is not retried on the fallback route',async()=>{
  const seen=[];let service;const first=new Promise(resolve=>{service=createWebSearch({policy:jubian(),globalModels:credential(),fetcher:route({[R]:options=>{resolve();return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(Error('aborted'))));},[M]:()=>json(claudeReply())},seen)});});
  const task=call(service);await first;service.revoke('t');const res=await task;await service.close();
  assert.equal(res.statusCode,401);assert.equal(seen.length,1);
+});
+
+test('a 剧变 search model the jubian route does not list is named at start, once per source in the order',async t=>{
+ const directory=ids=>({...credential(),metadata:()=>({providers:{jubian:{models:ids.map(id=>({id}))}}})});
+ const listed=['deepseek-v4.1-flash','gpt-6.1-sol','gpt-5.2','claude-opus-4-8'];
+ assert.deepEqual(jubianModelWarnings(directory(listed),resolveWebSearchPolicy({})),[],'the default gpt-5.2 is listed');
+ assert.deepEqual(jubianModelWarnings(directory(listed),resolveWebSearchPolicy({MUSE_WEB_SEARCH_GPT_MODEL:'gpt-5-mini'})),
+  ['gpt search model gpt-5-mini is not on the jubian route, so 剧变 will answer model_not_found; the route lists gpt-6.1-sol, gpt-5.2']);
+ assert.deepEqual(jubianModelWarnings(directory(['deepseek-v4.1-flash']),jubian()),[
+  'gpt search model gpt-5.2 is not on the jubian route, so 剧变 will answer model_not_found; the route lists no gpt model',
+  'claude search model claude-haiku-5-5 is not on the jubian route, so 剧变 will answer model_not_found; the route lists no claude model']);
+ assert.deepEqual(jubianModelWarnings(directory([]),resolveWebSearchPolicy({MUSE_WEB_SEARCH_ORDER:'deepseek'})),[],'a source outside the order is not checked');
+ assert.deepEqual(jubianModelWarnings(credential(),jubian()),[],'without a jubian route the 剧变 sources are skipped anyway');
+ const warned=[];t.mock.method(console,'warn',line=>warned.push(line));
+ const service=createWebSearch({policy:resolveWebSearchPolicy({MUSE_WEB_SEARCH_GPT_MODEL:'gpt-5-mini'}),globalModels:directory(listed),fetcher:route({})});await service.close();
+ assert.deepEqual(warned,['[muse-web-search] gpt search model gpt-5-mini is not on the jubian route, so 剧变 will answer model_not_found; the route lists gpt-6.1-sol, gpt-5.2']);
+ createWebSearch({policy:resolveWebSearchPolicy({MUSE_WEB_SEARCH_ENABLED:'false',MUSE_WEB_SEARCH_GPT_MODEL:'gpt-5-mini'}),globalModels:directory(listed),fetcher:route({})});
+ assert.equal(warned.length,1,'disabled search warns about nothing');
 });

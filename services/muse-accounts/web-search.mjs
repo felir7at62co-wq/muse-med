@@ -40,7 +40,7 @@ export function resolveWebSearchPolicy(env=process.env){
   maxResponseBytes:number('MUSE_WEB_SEARCH_MAX_RESPONSE_BYTES',1048576,256,4194304),
   maxResults:number('MUSE_WEB_SEARCH_MAX_RESULTS',50,1,50),
   attemptTimeoutMs:number('MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS',20000,1,60000),
-  gptModel:model('MUSE_WEB_SEARCH_GPT_MODEL','gpt-5-mini'),claudeModel:model('MUSE_WEB_SEARCH_CLAUDE_MODEL','claude-haiku-5-5'),
+  gptModel:model('MUSE_WEB_SEARCH_GPT_MODEL','gpt-5.2'),claudeModel:model('MUSE_WEB_SEARCH_CLAUDE_MODEL','claude-haiku-5-5'),
   order:order('MUSE_WEB_SEARCH_ORDER','deepseek,gpt'),...deepseekCredential()};
 }
 
@@ -67,6 +67,24 @@ export function resolveSearchKey(globalModels){
  let url;try{url=new URL(config.baseURL);}catch{return undefined;}
  if(url.protocol!=='https:'||url.hostname!=='gw.jubianai.net'||url.port||url.username||url.password||url.search||url.hash||!['/','/v1','/v1/'].includes(url.pathname))return undefined;
  return typeof config.apiKey==='string'&&config.apiKey.length>0&&config.apiKey.length<=4096&&!/[^\x21-\x7e]/.test(config.apiKey)?config.apiKey:undefined;
+}
+
+/**
+ * The 剧变 search sources in the policy's order whose model the model directory's `jubian` route does not list. 剧变 answers such a
+ * model 503 `model_not_found` on every search, so the gateway warns about each one at start.
+ * @param {object} globalModels Model directory with `metadata()`; without a `jubian` route the 剧变 sources have no key and are skipped.
+ * @param {object} policy Validated search policy.
+ * @returns {string[]} One warning per source, naming its model and the models of that family the route lists.
+ */
+export function jubianModelWarnings(globalModels,policy){
+ const route=globalModels?.metadata?.()?.providers?.jubian;if(!route||!Array.isArray(route.models))return [];
+ const listed=route.models.map(entry=>entry?.id).filter(id=>typeof id==='string');
+ const out=[];
+ for(const [kind,model,family] of [['gpt',policy.gptModel,/^gpt/i],['claude',policy.claudeModel,/^claude/i]]){
+  if(!policy.order.includes(kind)||listed.includes(model))continue;
+  out.push(`${kind} search model ${model} is not on the jubian route, so 剧变 will answer model_not_found; the route lists ${listed.filter(id=>family.test(id)).join(', ')||'no '+kind+' model'}`);
+ }
+ return out;
 }
 
 function readInput(req,limit,signal){
@@ -218,6 +236,7 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
   MUSE_WEB_SEARCH_CLAUDE_MODEL:policy.claudeModel,MUSE_WEB_SEARCH_ORDER:policy.order,
   MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL:policy.deepseekCredential,
  });
+ if(expected.enabled)for(const warning of jubianModelWarnings(globalModels,expected))console.warn('[muse-web-search] '+warning);
  async function attempt(kind,query,count,key,parent){
   // Each upstream try has its own deadline inside the request deadline; a client abort, revocation or shutdown is never retried.
   const spec=attempts[kind],child=new AbortController();let late=false;
