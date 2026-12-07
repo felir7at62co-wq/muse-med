@@ -21,7 +21,8 @@ import { describe, expect, it } from 'vitest'
 
 const fixtureDir = fileURLToPath(new URL('./expected/subagent-diagnostic', import.meta.url))
 const replayOverride = join(fixtureDir, 'replay.override.json')
-const parentExpected = join(fixtureDir, 'parent.expected.jsonl')
+const platformExpected = process.platform === 'win32' ? join(fixtureDir, 'win32') : fixtureDir
+const parentExpected = join(platformExpected, 'parent.expected.jsonl')
 const configPath = fileURLToPath(new URL('../subagent-diagnostic-snapshot.patch.yml', import.meta.url))
 const binScript = fileURLToPath(new URL('../../../../../../packages/test-support/loader-smoke/tests/fixtures/headless-driver.ts', import.meta.url))
 const tsconfigPath = fileURLToPath(new URL('../../../../../../tsconfig.json', import.meta.url))
