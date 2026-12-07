@@ -34,7 +34,11 @@ function source(shell: string, media: string) {
   const env = { ...Object.fromEntries(inherited), MUSE_MEDIA_RUNTIME: media, PATH: '/usr/bin:/bin' }
   const report = names.map(name => `printf '%s=%s\\n' ${name} "\${${name}-unset}"`).join('; ')
   const result = spawnSync(shell, ['-c', `. "$1"; echo "status=$?"; ${report}; echo "PATH=$PATH"`, 'test-shell', script], { env, encoding: 'utf8' })
-  const values = Object.fromEntries(result.stdout.split('\n').filter(line => line.includes('=')).map(line => line.split(/=(.*)/su, 2)))
+  const pairs = result.stdout.split('\n').filter(line => line.includes('=')).map((line): [string, string | undefined] => {
+    const [name = '', value] = line.split(/=(.*)/su, 2)
+    return [name, value]
+  })
+  const values: Record<string, string | undefined> = Object.fromEntries(pairs)
   return { status: values.status, stderr: result.stderr, values }
 }
 
