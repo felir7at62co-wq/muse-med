@@ -591,6 +591,9 @@ export function checkWorkspaceManifest({ dir, manifest }: WorkspaceManifest): st
   } else if (dir === 'packages/host/muse-market' && manifest.name === '@deepseek-ai/dsh-muse-market') {
     if (manifest.private !== true) errors.push(`${label}: Skill publication package must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: Skill publication package must omit publishConfig`)
+  } else if (dir === 'packages/drama/tool-episode-subtitles' && manifest.name === '@deepseek-ai/dsh-tool-episode-subtitles') {
+    if (manifest.private !== true) errors.push(`${label}: Desktop subtitle tool must set "private": true`)
+    if (manifest.publishConfig !== undefined) errors.push(`${label}: Desktop subtitle tool must omit publishConfig`)
   } else if (dir === marketWebApplicationDirectory && manifest.name === '@deepseek-ai/dsh-market-web') {
     if (manifest.private !== true) errors.push(`${label}: Skill website must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: Skill website must omit publishConfig`)
