@@ -34,7 +34,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L421)
+[Source](../../vendor/cordis/src/fiber.ts#L425)
 
 ### ctx.fiber
 
@@ -152,7 +152,7 @@ get name()
 
 The plugin's display name, inherited from the nearest named ancestor, else `'root'`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L342)
+[Source](../../vendor/cordis/src/fiber.ts#L346)
 
 ### fiber.assertActive()
 
@@ -170,7 +170,7 @@ Throw if the fiber has already been disposed.
 
 **Returns** nothing when the fiber is still active.
 
-[Source](../../vendor/cordis/src/fiber.ts#L357)
+[Source](../../vendor/cordis/src/fiber.ts#L361)
 
 ### fiber.effect(execute, label?)
 
@@ -201,7 +201,7 @@ Register a cleanup-aware effect on this fiber.
 
 **Returns** a disposer that tears the effect down and settles once done.
 
-[Source](../../vendor/cordis/src/fiber.ts#L421)
+[Source](../../vendor/cordis/src/fiber.ts#L425)
 
 ### fiber.getEffects()
 
@@ -218,7 +218,7 @@ Return metadata for currently registered effects.
 
 **Returns** one `EffectMeta` tree per labeled live effect.
 
-[Source](../../vendor/cordis/src/fiber.ts#L574)
+[Source](../../vendor/cordis/src/fiber.ts#L578)
 
 ### fiber.rawConfig
 
@@ -229,7 +229,7 @@ get rawConfig(): unknown
 
 Raw input retained for the next activation, without evaluating expressions or validating it.
 
-[Source](../../vendor/cordis/src/fiber.ts#L649)
+[Source](../../vendor/cordis/src/fiber.ts#L675)
 
 ### fiber.effectiveConfig
 
@@ -244,7 +244,7 @@ get effectiveConfig(): unknown
 
 The object passed to plugin activation or the latest successful update that retained the instance. Candidate resolution does not publish it; volatile updates retain its references. Undefined before activation and readable after unload; callers requiring a live instance check `state`.
 
-[Source](../../vendor/cordis/src/fiber.ts#L664)
+[Source](../../vendor/cordis/src/fiber.ts#L690)
 
 ### fiber.resolveConfig(config)
 
@@ -266,7 +266,7 @@ Evaluate and validate a candidate using this fiber's `internal/config` hooks and
 
 **Returns** The candidate's resolved config, retaining the schema's result identity.
 
-[Source](../../vendor/cordis/src/fiber.ts#L676)
+[Source](../../vendor/cordis/src/fiber.ts#L702)
 
 ### fiber.await()
 
@@ -284,7 +284,7 @@ Wait for current lifecycle work and rethrow startup errors.
 
 **Returns** this fiber, once it has settled into a stable state.
 
-[Source](../../vendor/cordis/src/fiber.ts#L754)
+[Source](../../vendor/cordis/src/fiber.ts#L780)
 
 ### fiber.restart()
 
@@ -302,7 +302,7 @@ Dispose and immediately reload this plugin with its current config.
 
 **Returns** a promise resolving once the reload settled.
 
-[Source](../../vendor/cordis/src/fiber.ts#L768)
+[Source](../../vendor/cordis/src/fiber.ts#L794)
 
 ### fiber.update(config, noSave?)
 
@@ -324,7 +324,7 @@ Resolve a candidate, retain its raw config and apply it through the update water
 
 **Returns** The awaited update/restart result, or undefined when a synchronous listener handles it.
 
-[Source](../../vendor/cordis/src/fiber.ts#L783)
+[Source](../../vendor/cordis/src/fiber.ts#L809)
 
 ## Effect
 

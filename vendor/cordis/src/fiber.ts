@@ -275,6 +275,7 @@ export class Fiber {
           emitPluginDisposed(this.context, this)
           if (this.ctx.registry.has(runtime.callback)) {
             remove()
+            this._untrackInjectors()
             if (!runtime.fibers.length) {
               this.ctx.registry.delete(runtime.callback)
             }
@@ -312,6 +313,9 @@ export class Fiber {
         void Promise.resolve(this.dispose()).catch(reason => this.ctx.logger.error(reason))
         throw error
       }
+
+      // The loader may extend `inject` in that notification, so index the fiber by what it injects only after it.
+      this._trackInjectors()
 
       // Keep the initial notification's historical PENDING view. The loader
       // may also extend `inject` in that notification, so resolve dependencies
@@ -593,10 +597,32 @@ export class Fiber {
 
     // only notify changes between ACTIVE and NON-ACTIVE states
     if (oldState !== FiberState.ACTIVE && this.state !== FiberState.ACTIVE) return
-    for (const key of Reflect.ownKeys(this.ctx.reflect.store)) {
-      const impl = this.ctx.reflect.store[key as symbol]
-      if (impl.ctx.fiber !== this) continue
+    // Only this fiber's own provisions can be affected. Scanning the store of every fiber in the process made each
+    // load and unload cost the number of services alive.
+    for (const impl of [...this.provisions]) {
+      if (this.ctx.reflect.store[impl.isolate] !== impl) continue
       this.ctx.isolate(impl.name, impl.isolate).reflect.notify([impl.name])
+    }
+  }
+
+  /** Index this fiber under every service its `inject` names, in the runtime shared by all fibers of its plugin. */
+  _trackInjectors() {
+    const injectors = this.runtime?.injectors
+    if (!injectors) return
+    for (const name of Object.keys(this.inject)) {
+      let fibers = injectors.get(name)
+      if (!fibers) injectors.set(name, fibers = new Set())
+      fibers.add(this)
+    }
+  }
+
+  /** Remove this fiber from the index {@link _trackInjectors} built. */
+  _untrackInjectors() {
+    const injectors = this.runtime?.injectors
+    if (!injectors) return
+    for (const [name, fibers] of injectors) {
+      if (!fibers.delete(this)) continue
+      if (!fibers.size) injectors.delete(name)
     }
   }
 
