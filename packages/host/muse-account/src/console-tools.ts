@@ -5,7 +5,9 @@
  * `x-muse-account-token`; the console asks the gateway who that is, applies the pages' own role rule, and this package
  * never puts the token in a result. What this package adds is only who is asking: DS Bot tells it, for each turn, whether
  * the message was typed by the person in this Muse, or came from this account's own Bots and schedules, or from a chat app
- * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything. A change is
+ * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything; DS Bot tells the
+ * owner's own private chat in a chat app, which it recognises by the connection's paired owner, as the owner, so that chat reads as
+ * the owner does, and a change there still waits for a card answer that only the owner's typing in Muse can give. A change is
  * the person's own typing, answered on the card. A Bot's turn and a schedule's turn are answered on that same card,
  * except one: on the owner's account, a schedule whose record says the person made it themselves in Muse goes ahead
  * unasked, because nobody is watching to answer. A schedule a Bot or a chat app made or changed, or one nothing recorded

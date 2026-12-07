@@ -113,6 +113,24 @@ test('money moves once, as Muse, only for a message the owner typed in a Main Bo
   }
 })
 
+test('the owner\'s own private chat in a chat app reads the person\'s money and moves none', async (t) => {
+  const { rt, call, ledger, cards, stop } = await start()
+  t.after(stop)
+  const DM = [{ role: 'user', source: { kind: 'user', rpcId: 'im:feishu:om_9' }, content: [] }]
+  const chat = personId => ({ conn: { id: 'c', paired: [{ id: 'owner-1' }] }, chatKey: 'k', chat: { kind: 'direct', personId } })
+  rt.imSharesChat = () => false
+  rt.imOriginOf = id => (id === 'a' ? chat('owner-1') : undefined)
+  assert.equal((await call({ action: 'me' }, 'a', DM)).state, 'done')
+  const args = { action: 'transfer', from: 'g:wang', to: 'p:li', yuan: 5, reason: '剧本组' }
+  assert.equal((await call(args, 'a', DM)).state, 'refused')
+  assert.equal((await call({ ...args, ask_owner: true }, 'a', DM)).state, 'refused')
+  assert.equal(ledger.calls.filter(([name]) => name === 'transfer').length, 0)
+  assert.deepEqual(cards, [])
+  // Another person's chat reads nothing, whatever it is called.
+  rt.imOriginOf = id => (id === 'a' ? chat('someone') : undefined)
+  assert.equal((await call({ action: 'me' }, 'a', DM)).state, 'refused')
+})
+
 test('a lost answer is read back once and never sent again', async (t) => {
   const uncertain = async () => { throw Object.assign(new Error('lost'), { code: 'uncertain' }) }
   const lost = await start({ ledger: fakeLedger({ transfer: uncertain }) })

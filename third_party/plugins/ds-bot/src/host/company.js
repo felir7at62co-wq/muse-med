@@ -4,7 +4,7 @@
 // administrator's Bot read company data out to them.
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { REPLY_KIND, SOURCE_KIND } from './constants.js'
-import { viaOf } from '../shared/im-platforms.js'
+import { viaIsIm, viaOf } from '../shared/im-platforms.js'
 import { output } from './tools.js'
 
 export const COMPANY_TOOL = 'company_status'
@@ -112,6 +112,36 @@ const botChat = (rt, source) => {
   return undefined
 }
 
+// A message from the owner's own chat app, relayed by one of DS Bot's own connections: its id is `im:<platform>:<id>` of a
+// real chat platform, not a local API token's.
+export const fromChatApp = source => source?.kind === 'user' && source.principal === undefined && viaIsIm(viaOf(source))
+
+// Muse (owner decision 2026-12-07): the chat this turn answers is the owner's own private chat in a chat app. The first
+// person paired with a connection is its owner (`conn.paired[0]`), and a direct chat whose person is that one is the owner
+// talking. DS Bot resolves the origin only while that person is still paired and the chat still points at this Bot.
+const ownerDirectChat = (rt, sessionId) => {
+  const origin = typeof sessionId === 'string' ? rt.imOriginOf?.(sessionId) : undefined
+  const ownerId = origin?.conn?.paired?.[0]?.id
+  return ownerId !== undefined && origin.chat?.kind === 'direct' && origin.chat.personId === ownerId
+}
+
+/**
+ * Whether this turn is the owner's own in a chat app: it answers the owner's private chat (`ownerDirectChat`), in a Bot's
+ * own chat that is no group's and no subagent's and that no other person's chat reaches, and every asking message came from
+ * the owner, typed in Muse or relayed from a chat platform. Such a turn reads what the owner may read and does what the owner's
+ * own turn does, except money and cards, which take only what the owner typed or answered in Muse.
+ * @param {object} rt The Bot runtime.
+ * @param {string|undefined} sessionId The Session of the call.
+ * @param {object[]} messages The Session's messages.
+ * @returns {boolean} Whether the owner is the one asking.
+ */
+export function ownerInChatApp(rt, sessionId, messages) {
+  if (!ownerDirectChat(rt, sessionId) || rt.groupOwners?.has(sessionId) === true) return false
+  const botId = rt.selfOf?.(sessionId)
+  if (botId === undefined || rt.chatOwners?.get(sessionId) === undefined || rt.imSharesChat?.(botId) === true) return false
+  return askedBy(messages, source => typedInMuse(source) || fromChatApp(source))
+}
+
 // A turn a schedule started: `account` names it as such. A Bot's turn answers `elsewhere` instead, because a Bot's chat
 // may be one that a chat app answers into.
 const isSchedule = source => source?.kind === 'schedule'
@@ -165,7 +195,9 @@ const madeInMuse = (rt, messages) => {
  * which may read what the account may read but never change anything, because someone other than the owner is on the
  * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
  * whose messages come from a group or whose sender this Muse cannot name, or a turn no message asked for; none of them
- * reads or changes anything. In a Bot's own private chat that no group or chat app shares, the owner's answer to a
+ * reads or changes anything. The owner's own private chat in a chat app, recognised by the connection's paired owner, is
+ * `owner` too (owner decision 2026-12-07), and money and cards still take only what was typed or answered in Muse. In a Bot's own
+ * private chat that no group or chat app shares, the owner's answer to a
  * question card is `owner`, whichever turn put the card; elsewhere a turn answering a question card is decided by the
  * message that asked it.
  *
@@ -188,6 +220,7 @@ export function whoAsked(rt, exec) {
   if (inGroup && ownRoomTurn(rt, rt.groupOwners.get(sessionId)?.roomId, messages)) return 'room'
   const ownChat = sessionId !== undefined && rt.chatOwners?.get(sessionId) !== undefined
   if (!inGroup && !shared && askedBy(messages, ownChat ? ownersWord : typedInMuse)) return 'owner'
+  if (!inGroup && ownerInChatApp(rt, sessionId, messages)) return 'owner'
   const sources = asking(messages)
   // Another person using this Muse, a message from no one this Muse can name, and a Bot message with no sender: none of
   // them may read or change anything, so they are decided first.
@@ -201,6 +234,15 @@ export function whoAsked(rt, exec) {
   if (!askedBy(messages, isSchedule)) return 'elsewhere'
   return madeInMuse(rt, messages) ? 'own-schedule' : 'account'
 }
+
+/**
+ * Whether the owner is the one asking in Muse itself: `whoAsked` says `owner` and the turn is not the owner's private chat in a
+ * chat app. What moves money, opens a card or changes who may release takes this, not `owner` alone.
+ * @param {object} rt The Bot runtime.
+ * @param {object} exec The running tool call.
+ * @returns {boolean} Whether the owner typed or answered a card in Muse.
+ */
+export const ownerInMuse = (rt, exec) => whoAsked(rt, exec) === 'owner' && !ownerDirectChat(rt, exec.agent?.id)
 
 // Whether a member's turn in a group belongs to this account's own room: every member is a Bot of this team, no chat app
 // writes into the group, and every asking message is this group's own relay whose people's lines the owner typed in
@@ -240,12 +282,15 @@ function asking(messages, whole = false) {
 class CallError extends Error {}
 
 // Why this call gets no company data, or undefined: a Main Bot's own chat that no other person's chat app
-// shares, and a message the owner typed there in Muse.
-export function companyRefusal(rt, exec, what) {
+// shares, and a message the owner typed there in Muse; for a read (`reads`), also the owner's own private chat in a chat app.
+export function companyRefusal(rt, exec, what, { reads = false } = {}) {
   const sessionId = exec.agent?.id
   const botId = rt.selfOf(sessionId)
   if (!rt.isMain(botId) || rt.groupOwners.has(sessionId)) return `Only a Main Bot can work with ${what}, from its own chat.`
-  if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) {
+  const messages = exec.agent?.session?.deriveMessages?.() ?? []
+  // A read also answers the owner's own private chat in a chat app; money and limits (`reads` unset) never do.
+  const owners = reads && ownerInChatApp(rt, sessionId, messages)
+  if (!owners && (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(messages))) {
     return `A Main Bot works with ${what} only for a message the owner typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.`
   }
   if (rt.imSharesChat?.(botId) === true) {
@@ -399,7 +444,7 @@ export function install(rt) {
     output,
     async execute(args, exec) {
       await rt.load()
-      const refusal = companyRefusal(rt, exec, 'company data')
+      const refusal = companyRefusal(rt, exec, 'company data', { reads: true })
       if (refusal !== undefined) return refusal
       const service = company()
       if (service === undefined) return FAILURES.unavailable
