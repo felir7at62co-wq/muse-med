@@ -318,6 +318,7 @@
           source_snapshot: [选材快照, 数据采集, 榜单观测, 快照对比, 导入旧数据]
           source_report: [选材日报, 选材报告, 数据报告, 指标缺失, 覆盖率]
           work_mapping: [作品关系, 作品映射, 同名作品, 同IP, 改编关系, 续作核验, 人工确认]
+          muse_console_card: [管理台, 任务表]
           muse_media_data: [抖音数据, 抖音作品数据, 抖音链接数据, 抖音播放量, 抖音点赞, 抖音评论数, 抖音互动数据]
           douyin_download: [抖音下载, 下载视频, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
           hongguo_search: [红果搜索, 搜红果短剧, 按剧名找短剧, 红果剧集编号, 抖音短剧剧名]
@@ -332,7 +333,7 @@
           - id: interaction
             title: 对话交互与反馈
             description: 展示交互卡片、收集选择与表单，提交和查询本人的产品反馈。
-            tools: [ask_user_question, show_view, visualize, muse_feedback_submit, muse_feedback_status]
+            tools: [ask_user_question, show_view, visualize, muse_console_card, muse_feedback_submit, muse_feedback_status]
           - id: workspace
             title: 文件与工作间
             description: 查找、读取、编辑项目文件并交付文档。
