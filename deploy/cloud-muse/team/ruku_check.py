@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """One entry point for the checks before a transcribed drama goes into the script library (feedback ba7a9111, fa31775f, f483fe7e).
 
-  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,body,qa] [--json]
+  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,body,qa] [--lib <library folder>] [--json]
 
 It runs, in this order, and prints one report:
   frames   verify_frames.py: records against pictures, both ways (when that script is beside this one)
-  library  verify_library.py: the library copy against episodes/ (only when 剧本库/<drama> exists)
+  library  verify_library.py: the library copy against episodes/. The library folder is `--lib`, by default `剧本库/<drama name>/`
+           (the workspace folder's name without its trailing -<id>). A folder that is not there is reported as 未入库 with the path
+           that was looked for, never as "0 episodes"; a folder that is there with no 第N集.md in it is reported as empty
   accept   accept_stat.py v1.4: one row per episode
-  band     subtitle_band_check.py --all: rows that say no subtitle although the band has text
-  must     suspect_frames.py --must-check --verify: frames to open for who and what they wear
+  band     subtitle_band_check.py --all: rows that say no subtitle although the band has text (exact totals first and last)
+  must     suspect_frames.py --must-check --verify: frames to open for who and what they wear. Names that the episode's qa note
+           declares as extras ("群演类不进表：…「A／B」…") are listed apart as 已声明豁免 and do not count against the step
   body     ▲ lines against the frame record: names and a short list of main actions that one side has and the other lacks
   qa       qa/第N集-待核.md against the episode text: quoted lines that are not in the text, line references that do not exist,
            and the sentences that count things ("还有 N 处", "全部", "无一处") listed for a person to check
 
-body and qa only list; they never judge and never edit. Nothing here writes a file. The files it reads (episodes, frame
+body and qa only list; they never judge and never edit. Nothing here edits a file (the band and must scripts save their complete
+lists as `work/证据-<script>-<date>.txt`; every step prints exact totals however its list is cut). The files it reads (episodes, frame
 records, qa notes, Word files) are fingerprinted before and after; when one changed meanwhile the run is repeated once and,
 if it still changes, the report says which files were being written by someone else.
 
@@ -124,6 +128,13 @@ def table_names(root):
             for c in (data.get("characters", []) if isinstance(data, dict) else []) if isinstance(c, dict) and c.get("name")}
 
 
+def library_path(root, lib):
+    """The library folder of the drama: `--lib` when given, else `剧本库/<name>/` with the name of the workspace folder minus -<id>."""
+    if lib:
+        return os.path.abspath(lib)
+    return os.path.join(WORKSPACE, "剧本库", re.sub(r"-\d+$", "", os.path.basename(root)))
+
+
 def step_script(name, root, eps, args):
     """Runs one of the sibling scripts; returns (status, summary lines)."""
     if name == "frames":
@@ -134,10 +145,16 @@ def step_script(name, root, eps, args):
         return ("ok" if code == 0 else "fail"), out.strip().splitlines()[-6:]
     if name == "library":
         tool = find_tool("verify_library.py")
-        lib = os.path.join(WORKSPACE, "剧本库")
-        if tool is None or not os.path.isdir(lib) or not any(os.path.basename(root).split("-")[0] in d for d in os.listdir(lib)):
-            return "skip", ["剧本库里还没有这部剧（或本机没有 verify_library.py）"]
-        code, out = run([sys.executable, tool, root])
+        if tool is None:
+            return "skip", ["verify_library.py 不在本机"]
+        lib = library_path(root, args.lib)
+        if not os.path.isdir(lib):
+            near = sorted(d for d in os.listdir(os.path.dirname(lib)) if os.path.basename(lib)[:2] in d)[:5] if os.path.isdir(os.path.dirname(lib)) else []
+            return "skip", [f"未入库（未找到该路径：{lib}）" + (f"；名字相近的有：{'、'.join(near)}，要查哪个用 --lib 指过去" if near else "")]
+        count = len([f for f in os.listdir(lib) if re.match(r"^第\d+集\.md$", f)])
+        if count == 0:
+            return "review", [f"库路径存在，但里面没有 第N集.md：{lib}（不是没入库，是这个目录里一集都没有；路径对不对要人看）"]
+        code, out = run([sys.executable, tool, lib])
         return ("ok" if code == 0 else "fail"), out.strip().splitlines()[-6:]
     if name == "accept":
         tool = find_tool("accept_stat.py")
@@ -158,7 +175,9 @@ def step_script(name, root, eps, args):
         code, out = run([sys.executable, tool, root] + (list(map(str, eps)) if args.eps else ["--all"]) + ["--times", "--max-list", "12"])
         lines = out.strip().splitlines()
         status = {0: "ok", 1: "fail", 2: "review"}.get(code, "fail")
-        return status, [l for l in lines if l.startswith(("注：", "   疑似", "   弱", "   时间对不上", "结论"))][:16]
+        first = [l for l in lines if l.startswith(("本次列出", "合计："))]
+        listed = [l for l in lines if l.startswith(("注：", "   疑似", "   弱", "   时间对不上"))][:16]
+        return status, first[:1] + listed + first[1:] + [l for l in lines if l.startswith("结论")]
     if name == "must":
         tool = find_tool("suspect_frames.py")
         if tool is None:
@@ -169,10 +188,17 @@ def step_script(name, root, eps, args):
         except ValueError:
             return "fail", out.strip().splitlines()[-4:]
         missing = data.get("missing_review", {})
+        t = data.get("totals", {})
         notes = [f"第{e['episode']}集：人物行里有、人物表里没有：{'、'.join(e['not_in_table'])}" for e in data["episodes"] if e["not_in_table"]]
         notes += [f"第{e['episode']}集：人物表里有、记录里一次没写：{'、'.join(e['not_in_record'])}" for e in data["episodes"] if e["not_in_record"]]
-        lines = [f"第{ep}集：回帧核对.md 里还没有 {len(frames)} 帧（如 {frames[0]}）" for ep, frames in sorted(missing.items(), key=lambda kv: int(kv[0]))][:16] + notes[:10]
-        return ("fail" if missing else "review" if notes else "ok"), lines
+        exempt = [f"第{e['episode']}集：{'、'.join(e['exempt'])}（豁免（群演），qa 里写了「群演类不进表」）" for e in data["episodes"] if e.get("exempt")]
+        absent = [f"第{ep}集：回帧核对.md 里还没有 {len(frames)} 帧（如 {frames[0]}）" for ep, frames in sorted(missing.items(), key=lambda kv: int(kv[0]))]
+        lines = [f"合计：共 {t.get('episodes', len(data['episodes']))} 集，要打开 {t.get('frames', 0)} 帧｜回帧核对.md 缺 {sum(len(v) for v in missing.values())} 帧（{len(missing)} 集）"
+                 f"｜人物行表外 {sum(len(e['not_in_table']) for e in data['episodes'])} 个名字｜表里有记录没写 {sum(len(e['not_in_record']) for e in data['episodes'])} 个名字"
+                 f"｜已声明豁免 {sum(len(e.get('exempt', [])) for e in data['episodes'])} 个名字（不计入）"]
+        lines += absent[:16] + ([f"（缺帧的集只列了前 16 集，实际 {len(absent)} 集）"] if len(absent) > 16 else []) + notes[:10]
+        lines += ([f"（表外或漏记的名字只列了前 10 条，实际 {len(notes)} 条）"] if len(notes) > 10 else [])
+        return ("fail" if missing else "review" if notes else "ok"), lines, exempt
     raise ValueError(name)
 
 
@@ -239,16 +265,17 @@ def report(root, eps, args, episodes):
     for step in STEPS:
         if step in args.skip:
             continue
+        rest = []
         try:
             if step == "body":
                 status, lines = step_body(root, eps, episodes)
             elif step == "qa":
                 status, lines = step_qa(root, eps, episodes)
             else:
-                status, lines = step_script(step, root, eps, args)
+                status, lines, *rest = step_script(step, root, eps, args)
         except (subprocess.TimeoutExpired, OSError) as error:
-            status, lines = "fail", [f"没跑成：{error}"]
-        results.append({"step": step, "status": status, "lines": lines})
+            status, lines, rest = "fail", [f"没跑成：{error}"], []
+        results.append({"step": step, "status": status, "lines": lines, **({"exempt": rest[0]} if rest and rest[0] else {})})
     return results
 
 
@@ -257,6 +284,7 @@ def main():
     ap.add_argument("drama")
     ap.add_argument("--eps")
     ap.add_argument("--skip", default="")
+    ap.add_argument("--lib", help="剧本库里这部剧的目录；不给就用 剧本库/<剧目录名去掉 -编号>/")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     args.skip = {s for s in args.skip.split(",") if s}
@@ -297,6 +325,10 @@ def main():
                 print("\n".join("- " + l for l in r["lines"][:30]))
                 if len(r["lines"]) > 30:
                     print(f"- （还有 {len(r['lines']) - 30} 条，用 --json 看全部）")
+        for r in results:
+            if r.get("exempt"):
+                print(f"\n## {r['step']}：已声明豁免（不计入上面的结果）")
+                print("\n".join("- " + l for l in r["exempt"][:30]))
         print("\n「待人核」只列不挡，对不对要人看图、看正文；脚本没改任何文件。能对着原片或逐帧记录确认的才改，确认不了的原样留给人核，不要为了消掉清单去改正文。")
     return 1 if failed else 0
 

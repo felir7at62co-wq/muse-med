@@ -205,5 +205,51 @@ class SubtitleBandCheck(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+def item(n):
+    return {'line': n, 'frame': f'f{n:04d}.jpg', 'time': 1.0 * n, 'score': 120}
+
+
+def episode(number, suspected=0, weak=0, gaps=0):
+    return {'episode': number, 'checked': 10, 'suspected': [item(n) for n in range(suspected)], 'weak': [item(n) for n in range(weak)],
+            'not_checkable': 1, 'sheet_rows': 0, 'undeclared': 0,
+            'time_gaps': [{'line': n, 'frame': f'f{n}.jpg', 'record_time': 1.0, 'name_time': 2.0} for n in range(gaps)]}
+
+
+class Totals(unittest.TestCase):
+    """The list may be cut; the first line and the totals line never are (feedback ebc40804)."""
+
+    REPORT = {'drama': 'd', 'threshold': 100, 'weak': 60, 'notes': [], 'episodes': [episode(1, 3, 2), episode(2, 0, 4, 1), episode(3)]}
+
+    def test_a_cut_list_still_says_how_many_there_are_and_the_totals_are_exact(self):
+        m = load()
+        lines = m.text(self.REPORT, 1, 4, saved=('/d/work/证据-subtitle_band_check-20261207.txt', None)).splitlines()
+        self.assertEqual(lines[0], '本次列出 5 条，完整 10 条，完整清单见 /d/work/证据-subtitle_band_check-20261207.txt')
+        self.assertIn('（还有 5 条没列，加 --max-list 看全部）', lines)
+        total = next(l for l in lines if l.startswith('合计：'))
+        self.assertEqual(total, '合计：共 3 集｜查 30 行｜疑似 3 条（1 集）｜弱 6 条（2 集）｜检不了 3 行｜时间对不上 1 条')
+        self.assertEqual(sum(l.startswith(('   疑似', '   弱')) for l in lines), 4)
+        self.assertTrue(lines[-1].startswith('结论：有疑似') and '以「合计」为准' in lines[-1])
+
+    def test_an_uncut_list_has_the_same_counts_and_a_save_failure_or_no_save_is_said(self):
+        m = load()
+        first = lambda saved: m.text(self.REPORT, 1, 40, saved=saved).splitlines()[0]
+        self.assertEqual(first(('/p', None)), '本次列出 10 条，完整 10 条，完整清单见 /p')
+        self.assertEqual(first((None, 'Read-only file system')), '本次列出 10 条，完整 10 条，完整清单没能落盘：Read-only file system')
+        self.assertEqual(first(None), '本次列出 10 条，完整 10 条，（这次没落盘：加了 --no-save）')
+
+    def test_the_whole_list_is_saved_under_work_and_a_folder_that_cannot_be_made_is_reported(self):
+        m = load()
+        with tempfile.TemporaryDirectory() as tmp:
+            path, reason = m.save_evidence(tmp, 'subtitle_band_check', 'a\nb')
+            self.assertIsNone(reason)
+            self.assertRegex(path, r'work/证据-subtitle_band_check-\d{8}\.txt$')
+            self.assertEqual(pathlib.Path(path).read_text(encoding='utf-8'), 'a\nb\n')
+            blocker = pathlib.Path(tmp) / 'file'
+            blocker.write_text('x', encoding='utf-8')
+            path, reason = m.save_evidence(str(blocker), 'subtitle_band_check', 'a')
+            self.assertIsNone(path)
+            self.assertTrue(reason)
+
+
 if __name__ == '__main__':
     unittest.main()

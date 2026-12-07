@@ -7,7 +7,7 @@ description is built from phrases that recur across many episodes, repeats the p
 cut, says 他/她 without a name, or names a shot size. It only reads files; the checker opens each image and judges.
 
   python3 suspect_frames.py <drama workspace> [--round 1|2] [--random 10] [--suspicious 10] [--json]
-  python3 suspect_frames.py <drama workspace> --must-check [--ep N ...] [--verify] [--json]
+  python3 suspect_frames.py <drama workspace> --must-check [--ep N ...] [--verify] [--json] [--no-save]
 
 Round 2 draws ten new random frames that round 1 did not pick. A frame whose image is gone (moved to TOS after filing)
 is listed with the ffmpeg command that cuts it again from 原片/ at the recorded time.
@@ -20,6 +20,11 @@ does not know and the names of the table that no frame description mentions. The
 the record is right stays with whoever opens the picture. They write one line per listed frame into
 `qa/第N集-回帧核对.md`: frame name, time, the record's words, and 对 or what it was corrected to. --verify checks that file
 and exits 1 when a listed frame has no line there (or the file is missing). Needs `subtitle_band_check.py` beside it.
+
+A name on a 人物 line that the table does not know is not counted when the episode's `qa/第N集-待核.md` declares it as extras
+(a line "群演类不进表：本集人物行里的「A／B／C」…"): it is listed apart as declared. The first line says how many frames this run
+lists and how many there are in all, the last line carries the exact totals, and the whole output is saved to
+`<drama workspace>/work/证据-suspect_frames-<YYYYMMDD>.txt` unless --no-save is given (--json adds the totals to the JSON).
 """
 import argparse
 import collections
@@ -143,6 +148,24 @@ def where(drama, r):
 
 NAME_SPLIT = re.compile(r"[、，,；;\s]+")
 SCENE_CHANGE = re.compile(r"换场|转场|切到|切至|场景")
+EXEMPT_LINE = re.compile(r"群演类不进(?:人物)?表[：:]")
+QUOTED = re.compile(r"「([^」]+)」")
+
+
+def declared_extras(drama, ep):
+    """Names that `qa/第N集-待核.md` declares as extras who stay out of 人物表 (\"群演类不进表：本集人物行里的「A／B」…\")."""
+    path = os.path.join(drama, "qa", f"第{ep}集-待核.md")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+    except OSError:  # no note for this episode: nothing is declared
+        return set()
+    names = set()
+    for line in lines:
+        if EXEMPT_LINE.search(line):
+            for quoted in QUOTED.findall(line):
+                names.update(n.strip() for n in re.split(r"[／/、，,]", quoted) if n.strip())
+    return names
 
 
 def cast_table(drama):
@@ -222,8 +245,11 @@ def must_check(drama, only):
                            "kinds": entry["kinds"], "desc": r["desc"], "image": path})
         mentioned = " ".join(r["desc"] for r in rows)
         unknown = [n for n in cast if table and n not in known]
+        extras = declared_extras(drama, ep)
+        exempt = [n for n in unknown if n in extras]
+        unknown = [n for n in unknown if n not in extras]
         unseen = [n for n in cast if n in known and not any(w in mentioned for w in table[known[n]])]
-        result.append({"episode": ep, "frames": listed, "not_in_table": unknown, "not_in_record": unseen})
+        result.append({"episode": ep, "frames": listed, "not_in_table": unknown, "exempt": exempt, "not_in_record": unseen})
     return result
 
 
@@ -242,36 +268,72 @@ def verify_review(drama, result):
     return missing
 
 
-def print_must_check(drama, result, missing):
-    print(f"# 回帧核对清单：{os.path.basename(os.path.normpath(drama))}")
-    print("每帧打开图，对「谁、穿什么、在做什么」；对的写「对」，不对的写改成什么。写进 qa/第N集-回帧核对.md，一行一帧：帧名｜时间｜记录原文｜对／改成什么。\n")
+def saved_phrase(saved):
+    """The end of the first line: where the complete list is saved, or why it is not."""
+    if saved is None:
+        return "（这次没落盘：加了 --no-save）"
+    path, reason = saved
+    return f"完整清单见 {path}" if path else f"完整清单没能落盘：{reason}"
+
+
+def must_totals(result, missing):
+    """Exact totals of one must-check run, never cut: episodes, frames by kind, name problems, declared extras, missing lines."""
+    kinds = collections.Counter(k.split("：")[0] for e in result for x in e["frames"] for k in x["kinds"])
+    return {"episodes": len(result), "frames": sum(len(e["frames"]) for e in result),
+            "first_seen": kinds["首次出场"], "after_scene_change": kinds["换场后"], "no_name": kinds["没写名字"],
+            "not_in_table": sum(len(e["not_in_table"]) for e in result), "exempt": sum(len(e["exempt"]) for e in result),
+            "not_in_record": sum(len(e["not_in_record"]) for e in result),
+            "missing_frames": sum(len(v) for v in missing.values()), "missing_episodes": len(missing)}
+
+
+def must_check_lines(drama, result, missing, saved):
+    """The printed list: first line how many frames are listed of how many, every episode, and the exact totals last."""
+    t = must_totals(result, missing)
+    out = [f"本次列出 {t['frames']} 帧，完整 {t['frames']} 帧，{saved_phrase(saved)}",
+           f"# 回帧核对清单：{os.path.basename(os.path.normpath(drama))}"]
+    out.append("每帧打开图，对「谁、穿什么、在做什么」；对的写「对」，不对的写改成什么。写进 qa/第N集-回帧核对.md，一行一帧：帧名｜时间｜记录原文｜对／改成什么。")
     for e in result:
-        print(f"## 第{e['episode']}集（{len(e['frames'])} 帧）")
-        print("| 类 | 行 | 帧 | 时间 | 记录写的 | 图 |")
-        print("| --- | --- | --- | --- | --- | --- |")
+        out.append(f"## 第{e['episode']}集（{len(e['frames'])} 帧）")
+        out.append("| 类 | 行 | 帧 | 时间 | 记录写的 | 图 |")
+        out.append("| --- | --- | --- | --- | --- | --- |")
         for x in e["frames"]:
-            t = f"{x['time']:.2f}s" if x["time"] is not None else "-"
-            print(f"| {'；'.join(x['kinds'])} | {x['line']} | {x['frame']} | {t} | {x['desc'].replace('|', '／')[:100]} | {x['image'] or '图已不在盘上'} |")
+            tm = f"{x['time']:.2f}s" if x["time"] is not None else "-"
+            out.append(f"| {'；'.join(x['kinds'])} | {x['line']} | {x['frame']} | {tm} | {x['desc'].replace('|', '／')[:100]} | {x['image'] or '图已不在盘上'} |")
         if e["not_in_table"]:
-            print(f"- 人物行里有、人物表里没有：{'、'.join(e['not_in_table'])}（表外，要补进人物表，或改成表里的名字）")
+            out.append(f"- 人物行里有、人物表里没有：{'、'.join(e['not_in_table'])}（表外，要补进人物表，或改成表里的名字）")
+        if e["exempt"]:
+            out.append(f"- 已声明豁免（群演，不算表外）：{'、'.join(e['exempt'])}（qa/第{e['episode']}集-待核.md 写了「群演类不进表」）")
         if e["not_in_record"]:
-            print(f"- 人物表里有、本集记录里一次没写：{'、'.join(e['not_in_record'])}（漏记？回帧看看）")
+            out.append(f"- 人物表里有、本集记录里一次没写：{'、'.join(e['not_in_record'])}（漏记？回帧看看）")
         if e["episode"] in missing:
-            print(f"- qa/第{e['episode']}集-回帧核对.md 里还没有这几帧：{'、'.join(map(str, missing[e['episode']]))}")
-        print()
+            out.append(f"- qa/第{e['episode']}集-回帧核对.md 里还没有这几帧：{'、'.join(map(str, missing[e['episode']]))}")
+        out.append("")
+    out.append(f"合计：共 {t['episodes']} 集，要打开 {t['frames']} 帧（首次出场 {t['first_seen']}、换场后 {t['after_scene_change']}、没写名字 {t['no_name']}）｜"
+               f"人物行表外 {t['not_in_table']} 个名字｜表里有记录没写 {t['not_in_record']} 个名字｜已声明豁免 {t['exempt']} 个名字（不计）｜"
+               f"回帧核对.md 缺 {t['missing_frames']} 帧（{t['missing_episodes']} 集）")
+    return out
+
+
+def print_must_check(drama, result, missing, saved=None):
+    print("\n".join(must_check_lines(drama, result, missing, saved)))
 
 
 def main_must_check(a):
     drama = os.path.abspath(a.drama)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import subtitle_band_check as band
     result = must_check(drama, set(a.ep))
     if not result:
         sys.exit(f"{drama}/frames 下没有要查的 第N集-逐帧记录.md")
     missing = verify_review(drama, result) if a.verify else {}
     if a.json:
-        print(json.dumps({"episodes": result, "missing_review": missing}, ensure_ascii=False, indent=1))
+        print(json.dumps({"episodes": result, "missing_review": missing, "totals": must_totals(result, missing)}, ensure_ascii=False, indent=1))
     else:
-        print_must_check(drama, result, missing)
+        saved = None
+        if not a.no_save:
+            here = band.evidence_path(drama, "suspect_frames")
+            saved = band.save_evidence(drama, "suspect_frames", "\n".join(must_check_lines(drama, result, missing, (here, None))))
+        print_must_check(drama, result, missing, saved)
     return 1 if missing else 0
 
 
@@ -285,6 +347,7 @@ def main():
     ap.add_argument("--must-check", action="store_true")
     ap.add_argument("--ep", type=int, action="append", default=[])
     ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--no-save", action="store_true")
     a = ap.parse_args()
     if a.must_check:
         return main_must_check(a)
