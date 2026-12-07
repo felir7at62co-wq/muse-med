@@ -593,9 +593,10 @@ export class Fiber {
 
     // only notify changes between ACTIVE and NON-ACTIVE states
     if (oldState !== FiberState.ACTIVE && this.state !== FiberState.ACTIVE) return
-    for (const key of Reflect.ownKeys(this.ctx.reflect.store)) {
-      const impl = this.ctx.reflect.store[key as symbol]
-      if (impl.ctx.fiber !== this) continue
+    // Only this fiber's own provisions can be affected. Scanning the store of every fiber in the process made each
+    // load and unload cost the number of services alive.
+    for (const impl of [...this.provisions]) {
+      if (this.ctx.reflect.store[impl.isolate] !== impl) continue
       this.ctx.isolate(impl.name, impl.isolate).reflect.notify([impl.name])
     }
   }

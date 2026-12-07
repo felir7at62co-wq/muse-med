@@ -232,7 +232,7 @@ get rawConfig(): unknown
 
 保留供下次激活使用的原始输入，不执行表达式求值或验证。
 
-[源码](../../vendor/cordis/src/fiber.ts#L649)
+[源码](../../vendor/cordis/src/fiber.ts#L650)
 
 ### fiber.effectiveConfig
 
@@ -247,7 +247,7 @@ get effectiveConfig(): unknown
 
 传给插件激活过程或最近一次成功保留实例的更新的对象。候选配置求值不发布结果；volatile 更新保留其中的引用。激活前为 undefined，卸载后仍可读取；需要运行中实例的调用方还应检查 `state`。
 
-[源码](../../vendor/cordis/src/fiber.ts#L664)
+[源码](../../vendor/cordis/src/fiber.ts#L665)
 
 ### fiber.resolveConfig(config)
 
@@ -270,7 +270,7 @@ resolveConfig(config: unknown): unknown
 
 **返回**候选配置的解析结果，保留 schema 返回对象的身份。
 
-[源码](../../vendor/cordis/src/fiber.ts#L676)
+[源码](../../vendor/cordis/src/fiber.ts#L677)
 
 ### fiber.await()
 
@@ -288,7 +288,7 @@ async await()
 
 **返回**：进入稳定状态后的此 fiber。
 
-[源码](../../vendor/cordis/src/fiber.ts#L754)
+[源码](../../vendor/cordis/src/fiber.ts#L755)
 
 ### fiber.restart()
 
@@ -306,7 +306,7 @@ dispose 此插件，并立即使用其当前配置重新加载。
 
 **返回**一个在重新加载完成后兑现的 promise。
 
-[源码](../../vendor/cordis/src/fiber.ts#L768)
+[源码](../../vendor/cordis/src/fiber.ts#L769)
 
 ### fiber.update(config, noSave?)
 
@@ -328,7 +328,7 @@ update(config: any, noSave = false): Awaitable<void>
 
 **返回** 可等待的更新或重启结果；同步监听器处理更新时为 undefined。
 
-[源码](../../vendor/cordis/src/fiber.ts#L783)
+[源码](../../vendor/cordis/src/fiber.ts#L784)
 
 ## Effect
 
