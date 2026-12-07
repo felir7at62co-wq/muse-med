@@ -380,6 +380,25 @@ test('transcription and search are checked before and charged after',()=>{
  assert.equal(store.charge('search:s1').micros,5000);assert.equal(store.charge('search:s2').basis,'unpriced');
 });
 
+test('embedding tokens are booked at the list price to the account they are given; an unknown model is unpriced and nothing is booked when the ledger is off',()=>{
+ const {store,credit,state}=setup();
+ credit.embeddingCharge('company-embedding',{requestId:'e1',model:'doubao-embedding-vision-251215',tokens:1_000_000});
+ credit.embeddingCharge('company-embedding',{requestId:'e2',model:'doubao-embedding-vision-251215',tokens:1234});
+ credit.embeddingCharge('company-embedding',{requestId:'e3',model:'some-other-model',tokens:500});
+ assert.equal(store.charge('embed:e1').micros,700000);
+ assert.equal(store.charge('embed:e2').micros,864,'rounded up to the next micro-yuan');
+ assert.equal(store.charge('embed:e3').micros,0);assert.equal(store.charge('embed:e3').basis,'unpriced');
+ assert.equal(store.charge('embed:e1').kind,'embedding');assert.equal(store.charge('embed:e1').account,'company-embedding');
+ assert.equal(store.charge('embed:e1').model_requested,'doubao-embedding-vision-251215');
+ assert.deepEqual(store.charge('embed:e2').units,{tokens:1234});
+ const byKind=store.totals({by:'kind'}).find(row=>row.key==='embedding');
+ assert.deepEqual([byKind.calls,byKind.units],[3,1_001_734],'the units of the embedding kind are tokens');
+ for(const tokens of [-1,1.5,NaN,'5',undefined])credit.embeddingCharge('company-embedding',{requestId:'bad',model:'doubao-embedding-vision-251215',tokens});
+ assert.equal(store.charge('embed:bad'),null);
+ state.mode='off';credit.embeddingCharge('company-embedding',{requestId:'off',model:'doubao-embedding-vision-251215',tokens:10});
+ assert.equal(store.charge('embed:off'),null);
+});
+
 test('a grant from the company is booked through the receiver\'s department; leads and heads move only their own money',()=>{
  const {store,credit}=setup();
  const result=give(credit,'p:ann',100);

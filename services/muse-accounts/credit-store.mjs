@@ -19,7 +19,7 @@ const BUSY_TIMEOUT_MS=5000;
 /** Micro-yuan in one 元. */
 export const MICROS_PER_YUAN=1_000_000;
 /** Charge kinds. */
-export const CHARGE_KINDS=Object.freeze(['chat','image','video','upscale','erase','asr','search']);
+export const CHARGE_KINDS=Object.freeze(['chat','image','video','upscale','erase','asr','search','embedding']);
 /** Charge states: `held` before the call ends, `estimated` priced from list prices or a quote, `exact` matched with the supplier's own charge, `released` nothing charged. */
 export const CHARGE_STATES=Object.freeze(['held','estimated','exact','released']);
 const WALLET=/^(?:company|[dgp]:[A-Za-z0-9_.:-]{1,96})$/;

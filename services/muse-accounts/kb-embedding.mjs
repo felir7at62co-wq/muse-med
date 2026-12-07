@@ -16,15 +16,16 @@ export const DEFAULT_MODEL = 'doubao-embedding-vision-251215';
 
 /**
  * @param options.apiKey - provider credential; when absent the embedder is disabled.
+ * @param options.dimensions - vector size to ask for (the provider's own sizes); absent keeps the model's default.
  * @param options.fetchImpl - injectable for tests.
  */
-export function createEmbedder({apiKey, model = DEFAULT_MODEL, endpoint = DEFAULT_ENDPOINT, fetchImpl = fetch, retries = 1, timeoutMs = 20000} = {}) {
+export function createEmbedder({apiKey, model = DEFAULT_MODEL, endpoint = DEFAULT_ENDPOINT, dimensions, fetchImpl = fetch, retries = 1, timeoutMs = 20000} = {}) {
   const enabled = typeof apiKey === 'string' && apiKey.trim().length > 0;
   async function attempt(text) {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {authorization: 'Bearer ' + apiKey, 'content-type': 'application/json'},
-      body: JSON.stringify({model, input: [{type: 'text', text}]}),
+      body: JSON.stringify({model, input: [{type: 'text', text}], ...Number.isSafeInteger(dimensions) && dimensions > 0 ? {dimensions} : {}}),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const payload = await response.json().catch(() => null);
@@ -36,28 +37,33 @@ export function createEmbedder({apiKey, model = DEFAULT_MODEL, endpoint = DEFAUL
     if (!Array.isArray(vector) || !vector.length || vector.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
       throw Object.assign(new Error('Embedding provider returned no usable embedding'), {status: 200});
     }
-    return vector;
+    const usage = payload?.usage, tokens = [usage?.total_tokens, usage?.prompt_tokens].find(value => Number.isSafeInteger(value) && value >= 0);
+    return {vector, tokens: tokens ?? null};
+  }
+  async function embedWithUsage(text) {
+    if (!enabled) throw new Error('Embedding is not configured');
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Embedding text is required');
+    const body = text.length > 6000 ? text.slice(0, 6000) : text;
+    let last;
+    for (let attemptIndex = 0; attemptIndex <= retries; attemptIndex++) {
+      try { return await attempt(body); }
+      catch (error) {
+        last = error;
+        // Only transient conditions are worth a second call; a 4xx will not change.
+        const transient = error.status === undefined || error.status >= 500 || error.status === 429;
+        if (!transient) throw error;
+      }
+    }
+    throw last;
   }
   return {
     enabled,
     model,
     endpoint,
-    async embed(text) {
-      if (!enabled) throw new Error('Embedding is not configured');
-      if (typeof text !== 'string' || !text.trim()) throw new Error('Embedding text is required');
-      const body = text.length > 6000 ? text.slice(0, 6000) : text;
-      let last;
-      for (let attemptIndex = 0; attemptIndex <= retries; attemptIndex++) {
-        try { return await attempt(body); }
-        catch (error) {
-          last = error;
-          // Only transient conditions are worth a second call; a 4xx will not change.
-          const transient = error.status === undefined || error.status >= 500 || error.status === 429;
-          if (!transient) throw error;
-        }
-      }
-      throw last;
-    },
+    /** @param {string} text Text to embed (cut at 6000 characters). @returns {Promise<number[]>} The vector. */
+    async embed(text) { return (await embedWithUsage(text)).vector; },
+    /** @param {string} text Text to embed (cut at 6000 characters). @returns {Promise<{vector:number[],tokens:number|null}>} The vector and the tokens the provider billed, null when it did not say. */
+    embedWithUsage,
   };
 }
 

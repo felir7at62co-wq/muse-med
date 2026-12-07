@@ -203,6 +203,10 @@ acquire 返回 busy 时还带 blocked_since（卡住回执的 updated_at，毫�
 恢复生成任务之前，网关会核对冻结记录对应任务的最终状态，确认付款人、请求编号和操作类别一致。零费用失败和取消会退回冻结，其余最终任务按记录费用结算，未定价结果保持未定价。缺少任务或仍在排队、运行、结果不明时保留冻结。账本恢复失败时，生成服务保持不可用，待下次启动恢复成功。随后核对尚在排队、运行或结果不明的自有片子，要求它对应同一账号的视频任务。完成的片子恢复任务已登记的视频产出，并成为对应镜头选中的片子。片子写入失败会记日志，下次启动重试。重复恢复保持已结算金额。
 
 <a id="connectors"></a>
+## 知识库向量
+
+公司知识库的按意思搜（主人 12-07）通过网关算向量，所以向量服务商的密钥只在网关里。`POST /api/internal/embed` 收 `{texts, purpose?}`（1 到 16 段，每段 1 到 6000 个字；`purpose` 是 `index` 或 `query`），答 `{model, dimensions, vectors, tokens}`；带 `tokens_estimated: true` 表示服务商对某一段没给出 token 数。每段是对服务商多模态向量接口的一次调用，同时最多两个。这条路径在登录检查之前回答，要在 `x-muse-embed-token` 里带共用的服务令牌：别的请求，不管来自哪个地址（nginx 把公网请求从 127.0.0.1 转进来），一律回 404；没有密钥文件和令牌文件，这条路由就不存在。只有设了 `MUSE_EMBED_KEY_FILE`（服务商密钥，一个值）和 `MUSE_EMBED_TOKEN_FILE`（共用令牌，32 个字符以上）才开，两个都要是私有的普通文件（`$CREDENTIALS_DIRECTORY` 下的 systemd 凭据可以显示组读权限，部署用 `LoadCredential=` 交给网关）；文件有问题就关掉这条路由，日志写明原因。可选：`MUSE_EMBED_MODEL`（默认 `doubao-embedding-vision-251215`）、`MUSE_EMBED_ENDPOINT`（https；默认火山方舟的多模态向量接口）、`MUSE_EMBED_DIMENSIONS`（64 到 4096；默认模型自己的 2048）和 `MUSE_EMBED_BILL_ACCOUNT`（默认 `company-embedding`）。每个请求把它的 token 记成一笔 `embedding`（单位是 token；默认模型每百万 token ¥0.7，别的模型不定价），记到这个共用账号，不记在搜索的人头上；服务商调用失败时只记它已经答出的那几段，账本写入失败只记日志，不让请求失败。服务商回 429 就回 429，其他失败回 502 `provider_failed`，带它的状态码，不带服务商的文字。这条路由每分钟 3000 个请求。
+
 ## 连接器
 
 `/api/muse/connectors*` 为已登录账号（Bearer 会话或 Cookie；写操作需要公开 Origin）保存本人的消耗（`nexus`，短剧投放消耗）和剧壳（`drama-shell`，剧壳剧本库）token，并用它做一组固定的读取。回复里不会有 token 或对方的原文；错误是 `{code, reason}`，`reason` 是中文：409 `connector_not_connected` 或 `connector_expired`，502 `connector_upstream_failed`，429 `rate_limited`，503 `connector_not_configured`，400 `invalid_request`，403 `forbidden` 或 `exam_held`，404 `not_found`。

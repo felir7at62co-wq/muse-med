@@ -47,6 +47,9 @@
 /muse-accounts-gateway/video-projects:
   en: 2c70093fa67d4123
   zh: 2c5f4488e39daa9c
+/muse-accounts-gateway/knowledge-base-embeddings:
+  en: 5973f43942a33a25
+  zh: 233cbf77fcb02b9f
 /muse-accounts-gateway/connectors:
   en: 520bdde612fc7323
   zh: a491a8d30fb6831b

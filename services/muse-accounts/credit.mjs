@@ -23,7 +23,7 @@ export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 /** The one-time opening grant per person (owner, 12-01): ¥5000. */
 export const OPENING_YUAN=5000;
 /** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
-export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{}});
+export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{},embeddingPerMillion:{'doubao-embedding-vision-251215':0.7}});
 /** What a transcription costs at its list price, in micros, as the ledger charges it.
  * @param {number} duration Verified audio seconds.
  * @param {number} yuanPerHour List price per audio hour.
@@ -84,7 +84,7 @@ export function parseMoneyTree(value){
  * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
  * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). `onSupplierQuoted({key, micros})` runs when an
  * image settles at its quote that way. A throw from either is logged once and never undoes the write.
- * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`), 剧变's own charges
+ * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`, `embeddingCharge`), 剧变's own charges
  * (`supplierResume`, `supplierReachMs`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
 export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now}){
@@ -542,6 +542,19 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    store.settle({key:'search:'+searchId,account:id,kind:'search',micros:typeof rate==='number'?Math.ceil(rate*MICROS_PER_YUAN):0,state:'estimated',units:{searches:1},
     labels:{...placeLabels(id),model_requested:source,basis:typeof rate==='number'?'list':'unpriced'}});
    remind(id);
+  },
+  /**
+   * Book the tokens of one embedding request (the knowledge base's meaning search) as an `embedding` charge to a shared company account.
+   * An unknown model is booked at ¥0 as unpriced. No reminder is sent: the account is not a person.
+   * @param {string} id The account the charge is booked to.
+   * @param {{requestId:string,model:string,tokens:number}} input The request, the model that answered and the tokens it billed.
+   * @returns {void}
+   */
+  embeddingCharge(id,{requestId,model,tokens}){
+   if(mode()==='off'||!Number.isSafeInteger(tokens)||tokens<0)return;
+   const rate=prices.embeddingPerMillion?.[model];
+   store.settle({key:'embed:'+requestId,account:id,kind:'embedding',micros:typeof rate==='number'?Math.ceil(tokens/1e6*rate*MICROS_PER_YUAN):0,state:'estimated',units:{tokens},
+    labels:{model_requested:model,basis:typeof rate==='number'?'list':'unpriced'}});
   },
   /** A person's money and reminder line, for their own progress bar and for Muse. @param {string} id Account. @returns {object} Money in fen. */
   me(id){
