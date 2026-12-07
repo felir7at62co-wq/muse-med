@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-# accept_stat.py v1.4 (2026-12-07)
+# accept_stat.py v1.5 (2026-12-07)
 # 统一验收口径：一集一行，口径固定，改口径必须升版本号。
 #
-# v1.4（2026-12-07，意见 32200935、60b8a931、d1b4615e）：
+# v1.5（2026-12-07，意见 d6ff5eb1）：
+#   移除：本机 python 没有 docx 时静默跳过 md↔docx（v1.4 的第 4 条，那样会把没核的当成过）。
+#   新增：1. 没有 docx 的 python 会自动换成云上运行时的 python 重跑；换不了就把 md↔docx 记 FAIL，并给可复制的命令。
+#         2. 首行印版本变更摘要。
+#         3. 新列「整集」＝整集所有汉字（含标题、场次行、人物行、括注），只供趋势，压稿以 episode_check 为准。
+#         4. 末行 ALL OK 只在所有必检项（场次、md↔docx、禁词、▲ 上限、帧对账）都实际跑过且都过时才印；
+#            有跳过的项列在「未检查」里，末行改印「未全部检查」，不算全部通过。
+#   md↔docx 一项从 v1.2 起就是收口必检，本版起不再有任何静默跳过它的路径。
+# v1.4（2026-12-07，意见 32200935、60b8a931、d1b4615e；第 4 条已被 v1.5 取消）：
 #   1. 帧对账改按名字对：记录里写了 *.jpg 名的，对盘上的帧图（本集帧目录任意深度，也认 frames/ 下别处）；
 #      只有「记录里的帧盘上找不到」算 FAIL，盘上多帧、帧图已搬走（入库后搬去 TOS）、版式认不出都报「待人核」，不算 FAIL。
 #      记录只写帧号、不写文件名的版式，才按行数对帧数（行＝首格是数字，或前两格里有时间码）。
@@ -51,6 +59,27 @@ def docx_paras(p):
     except ImportError:
         return None
     return [x.text.rstrip() for x in docx.Document(p).paragraphs if x.text.strip()]
+
+
+def docx_python():
+    """The Python of the cloud's primary runtime, which has python-docx; None when it is not on this machine."""
+    import glob
+    found = sorted(glob.glob('/opt/muse/cloud/runtime/primary-runtime-*/dependencies/python/bin/python3'))
+    return found[-1] if found else None
+
+
+def maybe_reexec():
+    """Runs this script again under the runtime Python when the current one has no python-docx (once, never from stdin)."""
+    try:
+        import docx  # noqa: F401
+        return
+    except ImportError:
+        pass
+    py = docx_python()
+    script = sys.argv[0]
+    if py and os.path.realpath(py) != os.path.realpath(sys.executable) and os.path.exists(script) and not os.environ.get('ACCEPT_STAT_REEXEC'):
+        os.environ['ACCEPT_STAT_REEXEC'] = '1'
+        os.execv(py, [py, script] + sys.argv[1:])
 
 
 def frame_dir(root, ep):
@@ -141,6 +170,7 @@ def stat(root, ep):
     act = [l for l in md if l.startswith('▲')]
     ft = sum(len(HAN.findall(l.split('：', 1)[1])) for l in talk)
     wh = sum(len(HAN.findall(l)) for l in talk)
+    whole_all = len(HAN.findall('\n'.join(md)))
     fa = sum(len(HAN.findall(l)) for l in act)
     sc = [l for l in md if re.match(r'^\d+-\d+ ', l)]
     bad = []
@@ -153,7 +183,7 @@ def stat(root, ep):
     else:
         ps = docx_paras(dx)
         if ps is None:
-            review.append('本机 python 没有 docx，md↔docx 未核')
+            bad.append('md↔docx 没核（本机 python 没有 docx）')
         elif len(md) != len(ps) or any(a != b for a, b in zip(md, ps)):
             bad.append(f'md≠docx({len(md)}/{len(ps)})')
     kind, why = frame_check(root, ep)
@@ -176,12 +206,13 @@ def stat(root, ep):
     relaxed = bool(ft) and fa > ft * 2 and fa <= cap
     if ft and fa > cap:
         bad.append(f'▲{fa}>上限{cap}（规范 7.3 的算式；只供趋势，压稿以 episode_check 为准）')
-    return ep, dict(talk=len(talk), body=ft, whole=wh, act=len(act), act_ch=fa,
+    return ep, dict(talk=len(talk), body=ft, whole=wh, all_han=whole_all, act=len(act), act_ch=fa,
                     ratio=(fa / ft if ft else 0), scenes=len(sc), cap=cap,
                     relaxed=relaxed, review=review), bad
 
 
 def main():
+    maybe_reexec()
     if len(sys.argv) < 2:
         print(__doc__ or 'usage: accept_stat.py <剧目录> [起始集] [结束集]')
         return 2
@@ -190,11 +221,14 @@ def main():
                  if (m := re.match(r'第(\d+)集\.md$', f)))
     lo = int(sys.argv[2]) if len(sys.argv) > 2 else (eps[0] if eps else 1)
     hi = int(sys.argv[3]) if len(sys.argv) > 3 else (eps[-1] if eps else 0)
-    print(f'口径 v1.4  {root}')
-    print('只数台词正文、▲ 字和比值，只读；整集字数和压稿以 episode_check（整集所有汉字）为准，本脚本不判「需压稿」。')
-    print('集  台词行 台词正文 整行  ▲行 ▲字  比   场次  ▲上限  结论')
+    print(f'口径 v1.5  {root}｜v1.5 移除：docx 读不了时的静默跳过；新增：整集列、未检查清单、末行 ALL OK 的条件、没有 docx 时自动换运行时 python'
+          '（v1.4 移除：帧数对帧数、「配乐集」名；新增：按名字对帧、规范 7.3 的 ▲ 上限算式）')
+    print('只数台词正文、▲ 字和比值，只读；整集字数和压稿以 episode_check（整集所有汉字）为准，「整集」列只供趋势，本脚本不判「需压稿」。')
+    print('集  台词行 台词正文 整行  整集  ▲行 ▲字  比   场次  ▲上限  结论')
     fails = 0
     reviews = 0
+    unchecked = []
+    docx_missing = False
     for ep in range(lo, hi + 1):
         n, s, bad = stat(root, ep)
         if s is None:
@@ -208,15 +242,29 @@ def main():
             parts.append(f"口径内·▲上限按规范 7.3 取 max(台词正文×2,150)={s['cap']}")
         if s['review']:
             reviews += 1
+            unchecked.append(f'第{n}集 帧对账：' + '；'.join(s['review']))
             parts.append('待人核：' + '；'.join(s['review']))
         verdict = '；'.join(parts) or 'OK'
         if bad:
             fails += 1
-        print(f'{n:<3} {s["talk"]:>5} {s["body"]:>7} {s["whole"]:>5} {s["act"]:>4} '
+        docx_missing = docx_missing or any('没有 docx' in b for b in bad)
+        print(f'{n:<3} {s["talk"]:>5} {s["body"]:>7} {s["whole"]:>5} {s["all_han"]:>5} {s["act"]:>4} '
               f'{s["act_ch"]:>4} {s["ratio"]:>5.2f} {s["scenes"]:>4} {s["cap"]:>6}  {verdict}')
     print(f'FAIL 集数: {fails}')
-    if reviews:
-        print(f'待人核 集数: {reviews}（不算 FAIL）')
+    if docx_missing:
+        py = docx_python()
+        print('md↔docx 没核：本机 python 没有 docx，也换不了运行时 python；用能 import docx 的 python 重跑：'
+              + (f'{py} {sys.argv[0]} {" ".join(sys.argv[1:])}' if py else 'python3 <含 python-docx 的环境> tools/accept_stat.py <剧目录>'))
+    if unchecked:
+        print(f'未检查：帧对账 {reviews} 集没能逐张对（帧图不在盘上、盘上多帧或写法认不出），要人核；下面列前 5 条：')
+        for line in unchecked[:5]:
+            print('  ' + line)
+    if fails:
+        print('FAIL：有必检项不过。')
+    elif unchecked:
+        print('未全部检查：没有 FAIL，但上面「未检查」的项没跑完，不能当作全部通过。')
+    else:
+        print('ALL OK（场次、md↔docx、禁词、▲ 上限、帧对账都实际跑过，都过）')
     return 0 if fails == 0 else 1
 
 
