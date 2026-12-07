@@ -76,8 +76,7 @@ function correctionFor(cue: SubtitleCue, finding: SpeechCoverageFinding,
     if (word.id !== finding.word_ids[index] || word.clip_index !== firstWord.clip_index || word.start_seconds < endSeconds) return
     endSeconds = word.end_seconds
   }
-  if (words.length !== finding.word_ids.length || endSeconds <= firstWord.start_seconds
-    || start >= Math.round(endSeconds * 1000)
+  if (words.length !== finding.word_ids.length || start >= Math.round(endSeconds * 1000)
     || start < Math.round(clip.startUs / 1000) || Math.round(endSeconds * 1000) > Math.round((clip.startUs + clip.durationUs) / 1000)
     || coverage.matches.some(match => match.cue_index !== cue.index && finding.word_ids.includes(match.word_id))) return
 

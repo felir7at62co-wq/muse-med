@@ -87,6 +87,21 @@ it.each(['identity', 'wardrobe', 'speaker'])('routes a time-bound confirmed %s i
   finding.end_seconds = 0.5
   await f.save()
   await expect(verifyEpisodeContentReview(input)).rejects.toThrow('内容判断的帧与所述时段不符')
+  finding.end_seconds = 0
+  await f.save()
+  await expect(verifyEpisodeContentReview(input)).rejects.toThrow('专项判断的时段、依据或结论无效')
+})
+
+it('requires a reference asset for a native character-mismatch observation', async () => {
+  const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
+  target.inspection.sha256 = await f.saved.json(target.inspection.path, { duration: 5, frames: [
+    { id: 'first', decoded_time: 0.1, observation: { character_checks: [
+      { character: '蒋驰', status: 'mismatch', reason: '画面角色与记录不一致' },
+    ] } },
+    { id: 'last', decoded_time: 4.9 },
+  ] })
+  await f.save()
+  await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('角色参考对照缺少角色、参考资产或依据')
 })
 
 it('keeps intentional wardrobe and non-authoritative wording usable for manual delivery', async () => {

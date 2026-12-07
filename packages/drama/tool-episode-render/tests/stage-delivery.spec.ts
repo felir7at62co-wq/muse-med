@@ -770,6 +770,7 @@ describe('stageEpisodeDelivery', () => {
     const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
     const segments = [{ start, end, words: [{ start, end: boundary, text: '现在' }, { start: boundary, end, text: second }] }]
     if (kind === 'repeated phrase') segments.push({ start: 3, end: 4, words: [{ start: 3, end: 4, text: '现在做饭' }] })
+    if (kind === 'early') segments.push({ start: 3, end: 4, words: [{ start: 3, end: 4, text: '等等' }] })
     await writeFile(raw, JSON.stringify(segments))
     const before = await readFile(f.input.subtitleSrt, 'utf8')
     const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }

@@ -743,10 +743,11 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     }
     const sha256 = record.output.sha256
     const planSha = input.settings.unattendedReview === true ? checked.get(paths.linePlan) : undefined
-    const lines = requireSpeech && digest(planSha)
-      ? parseLinePlan(
-        JSON.parse((await readBoundText(paths.linePlan, planSha)).replace(/^\uFEFF/u, '')) as unknown, paths.linePlan)
-      : undefined
+    let lines: ReturnType<typeof parseLinePlan> | undefined
+    if (requireSpeech && digest(planSha)) {
+      const plan: unknown = JSON.parse((await readBoundText(paths.linePlan, planSha)).replace(/^\uFEFF/u, ''))
+      lines = parseLinePlan(plan, paths.linePlan)
+    }
     const speechEvidence = requireSpeech ? await checkBoundSpeechCoverage(input, render, timeline, prepared, sha256, lines) : undefined
     const draftProof = await checkDraft(input, draft, render, sha256, prepared.separateAudio, requireSpeech,
       { timeline, fps: policy.delivery.fps, endingSeconds: policy.endingSeconds },

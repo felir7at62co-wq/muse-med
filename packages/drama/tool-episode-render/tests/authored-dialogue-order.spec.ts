@@ -27,7 +27,7 @@ function evidence(rows: readonly SpokenWord[], shot = 3, clipIndex = 2): SpeechC
 
 it('locates the answer before the question in the original EP14 shot despite recognition substitutions', () => {
   const words = evidence([
-    ['这这里面有东西', 7.39, 9.49], ...answerWords, ...questionWords, ['那个保险柜里', 14.95, 16.03],
+    ['这这里面有东西', 7.39, 9.49], ...answerWords, ...questionWords, ['？', 14.13, 14.20], ['那个保险柜里', 14.95, 16.03],
   ])
   const report = reviewAuthoredDialogueOrder(plan, words)
   expect(report).toEqual([{
@@ -55,6 +55,11 @@ it('leaves a missing word or competing occurrence for listening review', () => {
   }
   expect(reviewAuthoredDialogueOrder([{ shot: 3, lines: [question, answer, question] }],
     evidence([...answerWords, ...questionWords]))).toEqual([])
+})
+
+it('does not infer a long line from a single literal anchor when only its last word differs', () => {
+  const onlyPrefix = evidence([['这是最高级别地下金库的一枚电子密令', 9.49, 11.95], ...questionWords])
+  expect(reviewAuthoredDialogueOrder(plan, onlyPrefix)).toEqual([])
 })
 
 it('requires both lines within the same selected clip with non-overlapping word times', () => {
