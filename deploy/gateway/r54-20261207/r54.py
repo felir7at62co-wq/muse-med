@@ -4,9 +4,10 @@ status; every finished generation job logs its time; a failed named image model 
 requests are logged; 剧变 project assets sync (two new tables in the 剧变 sync database, created in place); flare and gemini-lite
 images quoted at what 剧变 charged per image; transcription cost and service choice (GET /api/asr/services); generation charges
 name their price version; the owner's 剧变 personal log is read 15 minutes back; 401 answers carry error.reason; upscale and erase
-priced from Muse's own source length (source_seconds, source_fps) checked against the gateway's ffprobe, refused with 422
-source_length_unknown when neither can measure it, longer than MUSE_GEN_MEDIAKIT_MAX_SECONDS (600) refused, and settled at the
-quoted length; and connector-keepalive.mjs, which the repository keepalive units run from the live release. store.mjs,
+quoted from Muse's own source length (source_seconds, source_fps) checked against the gateway's ffprobe, refused with 422
+source_length_unknown when neither can measure it, longer than MUSE_GEN_MEDIAKIT_MAX_SECONDS (600) refused, and settled at what
+MediaKit produced (owner 12-07: its reported output length, and the output's frame-rate and resolution rows read with ffprobe from the
+stored copy; the quote when no length is reported); and connector-keepalive.mjs, which the repository keepalive units run from the live release. store.mjs,
 credit-store.mjs, gen-store.mjs, package.json and the video project file are r53's, so the registration-credit worker's trusted
 list, the ledger, the generation store and the video project file need no change. The drop-in points the unit at r54 and keeps
 r53's settings (MUSE_CREDIT_SUPPLIER_LOG, MUSE_OWNER_ACCOUNT_ID, MUSE_GEN_NOTES, TimeoutStopSec=30) and adds
@@ -56,7 +57,7 @@ ASR limits only when asked), and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '8145edceead1a580154ffea1dd5acf97de0e8397'
+COMMIT = 'b584eca4e36d5baaabae10ecffde5b649ddce01f'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261205-r53'; NEW = f'{R}/20261207-r54'
