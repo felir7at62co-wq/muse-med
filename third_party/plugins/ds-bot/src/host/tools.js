@@ -322,19 +322,22 @@ export function install(rt) {
   // work it is kept as what the Bot said for that work (handoffs.js answerText). That
   // answer goes to whoever asked for the work, also when the target is further up.
   const upstreamRefusal = (exec, sender, target, said, args) => {
-    const plain = `Not sent: ${target.name} is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back.`
+    const waiting = `${target.name} is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back.`
+    const plain = `Not sent: ${waiting}`
+    // Feedback 9c62388a: where the message is not kept either, say so, or "your answer reaches it by itself" reads like success.
+    const dropped = `Not sent: nothing was delivered. ${waiting}`
     const turn = rt.live.get(exec.agent?.id)
     const work = rt.workOf(turn?.info)
     const asker = rt.ownsWork(sender.id, work) ? rt.botOf(state.works[work].from) : undefined
     // A request that joined the turn is answered in a later turn, and a queued or
     // user-facing message is not an answer to this work.
     const answers = asker !== undefined && args.reply_to !== 'user' && args.when !== 'queue' && rt.upstreamOf([work]).has(target.id)
-    if (!answers) return `${plain} Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
+    if (!answers) return `${dropped} This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
     const to = asker.id === target.id ? target.name : `${asker.name} as your answer, and reaches ${target.name} with ${asker.name}'s answer`
     // The turn's reply is all the text it wrote, so text from before this call goes up
     // in place of a kept message.
     if (turn.texts.slice(turn.shown ?? 0).join('').trim() !== '') {
-      return `${plain} Your message was not kept: this turn already wrote text, and that goes up to ${to}. Write the message in your final answer.`
+      return `${dropped} Your message was not kept: this turn already wrote text, and that goes up to ${to}. Write the message in your final answer.`
     }
     // Messages refused in one turn add up, as the turn's texts do; a later turn's
     // replace what an earlier turn kept, as its reply would.
@@ -578,7 +581,7 @@ export function install(rt) {
         const elsewhere = activeSessions(target.id).running.filter(sessionId => sessionId !== chat)
         if (elsewhere.length === 0) return out
         const stop = rt.isMain(sender.id) ? ' If it must not go on there, use stop_bot.' : ''
-        return `${out} Your message does not reach its work in ${elsewhere.map(whereOf).join(' and ')}.${stop}`
+        return `${out} It was delivered to its own chat only: its work in ${elsewhere.map(whereOf).join(' and ')} is a separate turn and does not see this request.${stop}`
       }
       return request === undefined ? await send() : answer(await rt.admitRequest(request, send))
     },

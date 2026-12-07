@@ -221,14 +221,14 @@ test('a Bot busy in a group gets the message in its own chat, and the sender is 
 
   emit('gb', 'turn/start', { turn: 1 })
   const out = await tool('message_bot', { to: 'Writer', message: 'status?' }, 'a')
-  assert.equal(out, 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it. Writer now: working in group "Ops" for less than a minute. Your message does not reach its work in group "Ops". If it must not go on there, use stop_bot.')
+  assert.equal(out, 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it. Writer now: working in group "Ops" for less than a minute. It was delivered to its own chat only: its work in group "Ops" is a separate turn and does not see this request. If it must not go on there, use stop_bot.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['steer'])
   assert.equal(agents.get('gb'), undefined)
 
   // A non-Main sender gets no stop_bot hint.
   emit('ga', 'turn/start', { turn: 1 })
   const back = await tool('message_bot', { to: 'Chief', message: 'done' }, 'b')
-  assert.equal(back, 'Delivered to Chief. Its reply will arrive later as a new message; do not wait for it. Chief now: working in group "Ops" for less than a minute. Your message does not reach its work in group "Ops".')
+  assert.equal(back, 'Delivered to Chief. Its reply will arrive later as a new message; do not wait for it. Chief now: working in group "Ops" for less than a minute. It was delivered to its own chat only: its work in group "Ops" is a separate turn and does not see this request.')
 })
 
 test('a request steered into a running turn is recorded once and answered in a turn of its own', async (t) => {
@@ -502,7 +502,7 @@ test('message_bot names a running background part as another conversation', asyn
   t.after(stop)
   emit('b-bg', 'turn/start', { turn: 1 })
   const out = await tool('message_bot', { to: 'Writer', message: 'hi' }, 'a')
-  assert.match(out, /Your message does not reach its work in another of its conversations\. If it must not go on there, use stop_bot\.$/)
+  assert.match(out, /It was delivered to its own chat only: its work in another of its conversations is a separate turn and does not see this request\. If it must not go on there, use stop_bot\.$/)
 })
 
 test('stop_bot belongs to a Main Bot', async (t) => {
@@ -1000,7 +1000,7 @@ test('a message refused after the turn wrote text is not kept, and the refusal s
   turns.end('a')
   turns.take('b')
   emit('b', 'assistant/message', assistantText('Let me send Chief the summary.'))
-  assert.equal(await tool('message_bot', { to: 'Chief', message: 'The summary.' }, 'b'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was not kept: this turn already wrote text, and that goes up to Chief. Write the message in your final answer.')
+  assert.equal(await tool('message_bot', { to: 'Chief', message: 'The summary.' }, 'b'), 'Not sent: nothing was delivered. Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was not kept: this turn already wrote text, and that goes up to Chief. Write the message in your final answer.')
   assert.equal(Object.values(await worksIn(team)).find(work => work.to === 'b').held, undefined)
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
@@ -1016,7 +1016,7 @@ test('a queued or user-facing message to a Bot that waits for the result is not 
   await tool('message_bot', { to: 'Writer', message: 'write the summary' }, 'a')
   turns.end('a')
   turns.take('b')
-  const plain = 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Finish the work and end your turn; to ask Chief something, end your turn with the question.'
+  const plain = 'Not sent: nothing was delivered. Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask Chief something, end your turn with the question.'
   assert.equal(await tool('message_bot', { to: 'Chief', message: 'Unrelated: review doc Z later?', when: 'queue' }, 'b'), plain)
   assert.equal(await tool('message_bot', { to: 'Chief', message: 'Tell the user hi', reply_to: 'user' }, 'b'), plain)
   assert.equal(Object.values(await worksIn(team)).find(work => work.to === 'b').held, undefined)
