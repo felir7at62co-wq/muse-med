@@ -24,6 +24,23 @@ import { checkShownView, showViewDescription, showViewParameters } from 'deep-vi
 export const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] }
 // Longest message im_send passes to a chat; the platform adapters split long text further.
 const IM_SEND_MAX = 4000
+// Muse: what message_bot takes besides its text, and the obvious names a model puts the text under instead of `message`
+// (12-07: 90 of one Bot's 227 calls, 78 of them under "message_bot", 6 under "command"). Only these string keys are read.
+const MESSAGE_KEYS = new Set(['to', 'message', 'quote', 'reply_to', 'when', 'request_id', 'task_difficulty', 'task_model', 'task_card', 'task_effort', 'routing_reason'])
+const MESSAGE_ALIASES = ['message_bot', 'text', 'content']
+/**
+ * Let a message_bot call whose text came under an obvious alias go on as if it had come in `message`, and say so in the
+ * reply. DSH's schema check cannot do this: it runs before the tool, so `message` is not required in the schema.
+ * @param execute - the tool's own execute.
+ * @returns the execute that reads the alias.
+ */
+const messageFromAlias = execute => async (args, exec) => {
+  if (args.message !== undefined) return execute(args, exec)
+  const key = MESSAGE_ALIASES.find(name => typeof args[name] === 'string' && args[name].trim() !== '')
+  if (key === undefined) return execute(args, exec)
+  const result = await execute({ ...args, message: args[key] }, exec)
+  return typeof result === 'string' ? `${result} (Your text was read from "${key}", not "message". Put it in "message" next time.)` : result
+}
 const IM_SEND_FILES_MAX = 5
 export const GROUP_REF = { type: 'string', required: true, description: 'Exact group chat name from list_bots' }
 const BLOCKING_QUESTION_TOOL = 'ask_user_question'
@@ -364,7 +381,7 @@ export function install(rt) {
     description: 'Send a message to another Bot on the team. If that Bot is working, it reads your message at its next step and can change course, then answers once that work is done; if it is idle, it starts on it right away. Its reply arrives later as a new message to you; with reply_to "user" it answers the user in its own chat instead. Do not message a Bot that is waiting for the result of the work you are doing (the Bot that asked you for it, or one above that): your answer reaches it by itself once you end your turn and everything you handed on is back. In a group chat it reaches only members of that group, as writing "@Name" there does. With request_id you name the request yourself: a repeat of that name with the same message is not sent again, but gives the receipt of the first call back.',
     parameters: {
       to: { type: 'string', required: true, description: 'Exact Bot name from list_bots' },
-      message: { type: 'string', required: true, description: 'Self-contained message; the other Bot cannot see this conversation' },
+      message: { type: 'string', description: 'Required. Self-contained message; the other Bot cannot see this conversation. The text goes in this parameter, named "message".' },
       quote: {
         type: 'object',
         additionalProperties: false,
@@ -408,13 +425,20 @@ export function install(rt) {
       }),
     },
     output,
-    async execute(args, exec) {
+    execute: messageFromAlias(async (args, exec) => {
       await rt.load()
       const sender = callerBot(exec)
       if (sender === undefined) return 'Only Bots on the team can use message_bot.'
       const target = rt.findBot(args.to)
       if (target === undefined) return `No Bot named ${args.to}. Team: ${Object.values(state.bots).map(bot => bot.name).join(', ')}`
       if (target.id === sender.id) return 'You cannot message yourself.'
+      // `message` is not required in the schema (messageFromAlias): a call without it, and without an alias, is refused
+      // with what it had, key names only.
+      if (args.message === undefined) {
+        const strays = Object.keys(args).filter(key => !MESSAGE_KEYS.has(key) && typeof args[key] === 'string')
+        const had = strays.length === 0 ? `. Keys received: ${Object.keys(args).join(', ') || 'none'}` : `, but has ${strays.map(key => `"${key}"`).join(' and ')}`
+        refuse(`Not sent: nothing was delivered. The text to send goes in "message", and this call has none${had}. Put the text in "message" and call again.`)
+      }
       if (String(args.message ?? '').trim() === '') return 'Write a message to send.'
       const name = typeof args.request_id === 'string' ? args.request_id.trim() : ''
       if (name.length > NAME_MAX) return `The request_id is ${name.length} characters long; a request name is at most ${NAME_MAX}.`
@@ -584,7 +608,7 @@ export function install(rt) {
         return `${out} It was delivered to its own chat only: its work in ${elsewhere.map(whereOf).join(' and ')} is a separate turn and does not see this request.${stop}`
       }
       return request === undefined ? await send() : answer(await rt.admitRequest(request, send))
-    },
+    }),
   }))
 
   if (rt.taskRouting !== undefined) rt.teamTools.push(defineTool({

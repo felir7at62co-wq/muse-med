@@ -1567,6 +1567,37 @@ test('message_bot turns down an empty message', async (t) => {
   assert.deepEqual(await exchanges(), [])
 })
 
+// 12-07: one Bot's calls came as { message_bot: text, to } (78 of 90 refused), under "command" (6) or with no text key (6),
+// and the schema check said only "missing property".
+test('message_bot reads the text from an obvious alias and says so, and refuses any other call without "message" with what it had', async (t) => {
+  const { agentOf, tool, exchanges, stop } = await start(team())
+  t.after(stop)
+  const said = 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it.'
+  for (const key of ['message_bot', 'text', 'content']) {
+    const out = await tool('message_bot', { to: 'Writer', [key]: `how are you (${key})` }, 'a')
+    assert.ok(out.startsWith('Delivered to Writer.'), out)
+    assert.ok(out.endsWith(` (Your text was read from "${key}", not "message". Put it in "message" next time.)`), out)
+  }
+  assert.deepEqual(agentOf('b').calls.map(([, message]) => textOf(message.content).split('\n')[1]), ['how are you (message_bot)', 'how are you (text)', 'how are you (content)'])
+  // "message" wins when it comes; a call that used it needs no remark.
+  const plain = await tool('message_bot', { to: 'Writer', message: 'from message', message_bot: 'from the tool name' }, 'a')
+  assert.ok(plain.startsWith(said) && !plain.includes('read from'), plain)
+  assert.match(textOf(agentOf('b').calls[3][1].content), /from message/)
+  const calls = agentOf('b').calls.length
+  const refused = (args, rest) => assert.rejects(tool('message_bot', args, 'a'), (error) => {
+    assert.equal(String(error.message ?? error), `Not sent: nothing was delivered. The text to send goes in "message", and this call has none${rest} Put the text in "message" and call again.`)
+    return true
+  })
+  await refused({ to: 'Writer', command: 'how are you' }, ', but has "command".')
+  await refused({ to: 'Writer', command: 'a', body: 'b' }, ', but has "command" and "body".')
+  await refused({ to: 'Writer', request_id: 'r1' }, '. Keys received: to, request_id.')
+  await refused({ to: 'Writer', message_bot: 7 }, '. Keys received: to, message_bot.')
+  await refused({ to: 'Writer', text: '  ' }, ', but has "text".')
+  await refused({ to: 'Writer' }, '. Keys received: to.')
+  assert.equal(agentOf('b').calls.length, calls)
+  assert.equal((await exchanges()).length, 4)
+})
+
 // A message between Bots is in the book of the pair, whole; state.json does not hold it.
 test('a long message between Bots is kept whole in the book of the pair, not in state.json', async (t) => {
   const { agentOf, tool, call, exchanges, home, stop } = await start(team())
