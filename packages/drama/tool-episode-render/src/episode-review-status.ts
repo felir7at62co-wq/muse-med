@@ -95,7 +95,8 @@ function correctionFor(cue: SubtitleCue, finding: SpeechCoverageFinding,
  * @param clips - Selected timeline clips in playback order.
  * @returns A candidate with the exact findings it needs to resolve, or undefined when all findings need review.
  */
-export function localTimingCorrection(cues: readonly SubtitleCue[], coverage: SpeechCoverageReport, clips: Timeline['clips']) {
+export function localTimingCorrection(cues: readonly SubtitleCue[], coverage: SpeechCoverageReport,
+  clips: Timeline['clips']): { subtitle: string; findings: readonly SpeechCoverageFinding[] } | undefined {
   const corrections = new Map<number, { cue: SubtitleCue; finding: SpeechCoverageFinding }>()
   for (const cue of cues) {
     const [finding, extra] = coverage.findings.filter(item => item.cue_indexes.includes(cue.index))
