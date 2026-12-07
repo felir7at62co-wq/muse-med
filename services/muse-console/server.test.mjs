@@ -2079,28 +2079,29 @@ test('the project list and the page agree on a project\'s first maker when two r
  }finally{await app.close();}
 });
 
-test('the asset library shows 人物参考 read-only, one collection at a time, and a store that is down leaves the rest working',async()=>{
- const item=(id,collection)=>({id,collection,imageKey:'assets/reference/characters/stylized/'+collection+'/'+collection+'/'+id+'/'+id+'.png',style:'写实<风>',category:null,era:['古代'],gender:'女',appearance:['长发'],tags:['侠客']});
+test('the embedded asset library opens reviewed references with its preview script and preserves the frame and image policies',async()=>{
+ const item={id:'a1',collection:'urban',imageKey:'assets/reference/characters/stylized/urban/urban/a1/a1.png',style:'写实<风>',category:null,era:[],gender:'男',appearance:['长发'],tags:['女频']};
  const asked=[];
- const characters={page:async(collection,options)=>{asked.push([collection,options.from]);return {items:[item('a1',collection)],total:50,from:options.from,next:options.from+24,truncated:false};}};
+ const characters={page:async(collection,{from})=>{
+  asked.push([collection,from]);
+  if(collection==='ancient')throw new SourceError('unreachable');
+  return {items:[item],total:1,from,next:null,truncated:false};
+ }};
  const app=await serve({characters});
  try{
-  const projects=await (await app.get('c','/console/assets')).text();
-  assert.match(projects,/href="\/console\/assets\?tab=refs"/);assert.deepEqual(asked,[],'the projects tab does not read the store');
-  const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24');
+  const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24',{headers:{'sec-fetch-dest':'iframe'}});
   const html=await response.text();
-  assert.deepEqual(asked,[['urban',24]]);
-  assert.match(html,/<details class="ad">/);assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
-  assert.match(html,/写实&lt;风&gt;/);assert.match(html,/上一页/);assert.match(html,/下一页/);assert.doesNotMatch(html,/<form/);
+  assert.equal(response.status,200);
   assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
-  await app.get('c','/console/assets?tab=refs&c=nope&from=x');assert.deepEqual(asked.at(-1),['ancient',0],'unknown input falls back');
+  assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'self'/);
+  assert.match(html,/data-asset-category="female"/);
+  assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
+  assert.match(html,/写实&lt;风&gt;/);
+  assert.match(html,/部分资产记录未能读取/);
+  assert.match(html,/src="\/console\/assets\/asset-library\.js"/);
+  assert.doesNotMatch(html,/src="\/console\/assets\/nav\.js/);
+  assert.deepEqual(asked,[['ancient',0],['urban',0]]);
  }finally{await app.close();}
- const down=await serve({characters:{page:async()=>{throw new SourceError('unreachable');}}});
- try{
-  const html=await (await down.get('c','/console/assets?tab=refs')).text();
-  assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
-  assert.equal((await down.get('c','/console/assets')).status,200);
- }finally{await down.close();}
 });
 
 test('tags on the web: whoever may change the script sets all three kinds in one form, and the record undoes; others only read',async()=>{

@@ -38,6 +38,8 @@ The service fixes the logical source to `muse-character-reference-qa` and reads 
 
 
 
+Catalog entries include an opaque image revision derived from the verification metadata, image ETag and byte count. If an image is absent from the listing, the library checks its object header and omits it after a confirmed deletion.
+
 <a id="recommendation-policy"></a>
 ## Recommendation policy
 
