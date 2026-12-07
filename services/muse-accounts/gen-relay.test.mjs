@@ -10,6 +10,9 @@ import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
+// The built-in table prices gpt-image-2.6-sunburst at 剧变's flat ¥0.20; tests of token pricing price the head model by its tokens.
+const TOKEN_PRICED=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id!=='gpt-image-2.6-sunburst'?m:
+ (({fenPerImage:_flat,...rest})=>({...rest,quoteTokens:{input:300,output:{'1:1':1200,'2:3':1800},perRef:1100}}))(m))}});
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createCredit} from './credit.mjs';
 import {createCreditStore, MICROS_PER_YUAN} from './credit-store.mjs';
@@ -99,11 +102,11 @@ test('model table and settings validate strictly',()=>{
  // GPT image models quote output tokens by size: the medium-quality counts measured on gpt-image-2.6-sunburst (12-07) with a margin, and
  // gpt-image-2-high the high-quality counts; flare and the Gemini models quote what 剧变 charged per image on 12-05.
  const MEDIUM={'1:1':1200,'2:3':1800},HIGH={'1:1':4200,'2:3':6300};
- assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[MEDIUM,MEDIUM,HIGH,MEDIUM]);
- const withOutput=output=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.6-sunburst'?{...m,quoteTokens:{...m.quoteTokens,output}}:m)}});
- assert.equal(validateGenModels(withOutput(5000)).image.models.get('gpt-image-2.6-sunburst').quoteTokens.output,5000,'one count for every ratio still loads');
+ assert.deepEqual(['gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[MEDIUM,HIGH,MEDIUM]);
+ const withOutput=output=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.5-sunburst'?{...m,quoteTokens:{...m.quoteTokens,output}}:m)}});
+ assert.equal(validateGenModels(withOutput(5000)).image.models.get('gpt-image-2.5-sunburst').quoteTokens.output,5000,'one count for every ratio still loads');
  for(const bad of [{},{'16:9':1200},{'1:1':-1},{'1:1':1.5},'1200'])assert.throws(()=>validateGenModels(withOutput(bad)),/quoteTokens/,JSON.stringify(bad));
- assert.deepEqual(['gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,40,9]);
+ assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,20,40,9]);
  const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
  assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
  for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
@@ -147,8 +150,17 @@ test('model table and settings validate strictly',()=>{
  for(const bad of ['101','-1','5.5',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT/);
 });
 
-test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
+test('gpt-image-2.6-sunburst is quoted and charged 剧变\'s flat ¥0.20 per image whatever its size and tokens',async t=>{
  const s=await setup(t);
+ for(const ratio of ['1:1','2:3']){const quote=(await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio}})).body;assert.deepEqual([quote.model,quote.fen],['gpt-image-2.6-sunburst',20],ratio);}
+ const done=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'flat-1',prompt:PROMPT,ratio:'2:3',carded:false}})).body.job_id);
+ assert.deepEqual(done.cost,{fen:20,yuan:'0.20',state:'estimated',basis:'剧变 gpt-image-2.6-sunburst，按实测每张约 ¥0.20 估算'},'the reported tokens do not change it');
+ const listed=(await s.call('GET','/api/muse/gen/models')).body.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').price;
+ assert.equal(listed.yuan_per_unit,0.2);
+});
+
+test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
+ const s=await setup(t,{models:TOKEN_PRICED});
  const body={request_id:'batch1-0',project:'剧A',purpose:'shot',episode:3,prompt:PROMPT,carded:false};
  const first=await s.call('POST','/api/muse/gen/image',{body});
  assert.equal(first.status,202);assert.equal(first.body.state,'queued');assert.equal(first.body.request_id,'batch1-0');assert.match(first.body.job_id,/^gj_[0-9a-f]{24}$/);
@@ -745,7 +757,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce',supplierUnmatchedMs:600000,onSupplierSettled:charge=>relay.current.supplierSettled(charge)});
  credit.transfer({actor:'acct',requestId:'fund-supplier',from:'company',to:'p:acct',fen:10000,via:'console'});
- const s=await setup(t,{credit,jubian:fakeJubian({images:success({requestId:upstream})})});relay.current=s.relay;
+ const s=await setup(t,{credit,models:TOKEN_PRICED,jubian:fakeJubian({images:success({requestId:upstream})})});relay.current=s.relay;
  t.after(()=>ledger.close());
  const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'supplier-1',prompt:PROMPT,carded:false}});
  const estimate='剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）';
@@ -781,7 +793,7 @@ test('a hold above the actual cost settles at the actual cost: ledger, wallet an
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
  credit.transfer({actor:'acct',requestId:'fund-hold',from:'company',to:'p:acct',fen:10000,via:'console'});
  const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:12.4};}};
- const s=await setup(t,{credit,mediakit});
+ const s=await setup(t,{credit,mediakit,models:TOKEN_PRICED});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
  s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);

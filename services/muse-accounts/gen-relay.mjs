@@ -52,8 +52,8 @@ const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒
 const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8});
 /** Per-image usage a GPT image quote assumes by aspect ratio (settlement uses the usage 剧变 reports), with about 14% above the measured
  * output so a quote stays at or above the charge. gpt-image-2.6-sunburst output 1056 tokens at 1024×1024 and 1584 at 1024×1536 (12-07),
- * OpenAI's medium-quality counts; the other sunburst and flare models are quoted the same. gpt-image-2-high keeps the high-quality counts
- * (4160 and 6240). */
+ * OpenAI's medium-quality counts; the sunburst and flare models without a measured charge are quoted with these counts. gpt-image-2-high keeps
+ * the high-quality counts (4160 and 6240). */
 const GPT_QUOTE=Object.freeze({input:300,output:Object.freeze({'1:1':1200,'2:3':1800}),perRef:1100});
 const GPT_HIGH_QUOTE=Object.freeze({input:300,output:Object.freeze({'1:1':4200,'2:3':6300}),perRef:1100});
 const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
@@ -65,14 +65,15 @@ const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],du
 /** Default model table (owner decisions 11-27): image chain and optional ids, named video models, MediaKit resolutions. `fenPerImage` is what 剧变
  * charged per image, for models missing from 剧变's price list or charged other than by it: on 12-05 剧变 charged gpt-image-2.5-flare ¥0.20 per
  * image whatever its tokens (four images with 229–515 output tokens), gemini-3.1-flash-lite-image ¥0.3999 (four images) and gemini-3.1-flash-image
- * ¥0.0807–0.0811 (two images). The `quality` sentences are the owner's (12-07); the vertical 2:3-then-crop for 9:16 is done by the client. */
+ * ¥0.0807–0.0811 (two images); on 12-07 剧变 charged gpt-image-2.6-sunburst ¥0.20 per image too (three images, 1:1, 2:3 and an edit, settled
+ * more than an hour after each call). The `quality` sentences are the owner's (12-07); the vertical 2:3-then-crop for 9:16 is done by the client. */
 const QUALITY=Object.freeze({gptImage:'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁',otherImage:'gpt-image 做不了时再用',
  seedance25:'现在效果最好，不管什么画风基本都用它',seedance20:'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好',
  fast:'不稳定',resolutions:'480p 便宜，是常用的'});
 export const DEFAULT_GEN_MODELS=Object.freeze({
  quotaPerYuan:500000,
  image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
-  models:[{id:'gpt-image-2.6-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
+  models:[{id:'gpt-image-2.6-sunburst',...GPT,fenPerImage:20,quality:QUALITY.gptImage},{id:'gpt-image-2.5-sunburst',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
    {id:'gpt-image-2.5-flare',...GPT,fenPerImage:20,quality:QUALITY.gptImage},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2',quoteTokens:GPT_HIGH_QUOTE,quality:QUALITY.gptImage},
    {id:'gpt-image-2.6-flare',...GPT,quoteTokens:GPT_QUOTE,quality:QUALITY.gptImage},
    {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9,quality:QUALITY.otherImage},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18,quality:QUALITY.otherImage},
