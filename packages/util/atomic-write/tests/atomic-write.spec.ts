@@ -5,7 +5,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { withFileLock, writeFileAtomic } from '../src/index.ts'
+import { renameAtomicTemp, withFileLock, writeFileAtomic } from '../src/index.ts'
 
 const state = vi.hoisted(() => ({
   afterClaim: undefined as ((claim: string) => Promise<void>) | undefined,
@@ -195,6 +195,24 @@ describe('writeFileAtomic', () => {
     expect(state.renameAttempts).toBe(9)
     expect(await readFile(target, 'utf8')).toBe('old')
     expect((await readdir(dir)).filter(entry => entry.includes('.tmp'))).toEqual([])
+  })
+
+  it('checks the destination again after a transient rename failure', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const staging = join(dir, 'prepared')
+    await writeFile(target, 'old')
+    await writeFile(staging, 'new')
+    state.renameFailures.push('EPERM')
+    const refused = new Error('Destination validation failed')
+    const beforeAttempt = vi.fn<() => Promise<void>>().mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused)
+
+    await expect(renameAtomicTemp(staging, target, beforeAttempt)).rejects.toBe(refused)
+    expect(beforeAttempt).toHaveBeenCalledTimes(2)
+    expect(state.renameAttempts).toBe(1)
+    expect(await readFile(target, 'utf8')).toBe('old')
+    expect(await readFile(staging, 'utf8')).toBe('new')
   })
 
   it('does not retry a Windows rename failure without a transient code', async () => {

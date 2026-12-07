@@ -16,8 +16,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { renameAtomicTemp } from '@deepseek-ai/dsh-atomic-write'
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const isMissing = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
@@ -112,8 +113,7 @@ export function stagingOf(path: string): string {
  * @param path - Where it goes; a link there is replaced by the file, not followed.
  */
 export async function putInPlace(root: string, staging: string, path: string): Promise<void> {
-  await refuseLinks(root, dirname(path))
-  await rename(staging, path)
+  await renameAtomicTemp(staging, path, () => refuseLinks(root, dirname(path)))
 }
 
 /**
