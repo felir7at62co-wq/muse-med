@@ -62,6 +62,8 @@ export interface CharacterLibraryEntry {
   readonly metadataStatus: MetadataStatusClass
   readonly metadataKey: string
   readonly imageKey: string
+  /** Opaque cache revision supplied by catalog listings for this image and its verification metadata. */
+  readonly imageRevision?: string
   readonly category: string | null
   readonly setting: string | null
   readonly artStyle: string | null
