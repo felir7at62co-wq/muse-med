@@ -20,6 +20,7 @@
 
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { AUDIO_MIX_RESULT_SCHEMA, previewAudio } from './audio.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -572,16 +573,18 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
     } else {
       fitWarnings.push('未提供现有词级转写，长句不会猜测时间自动拆分；请测量宽度并按真实发声核对。')
     }
-    const dir = await mkdtemp(resolve(call.project, 'editing', '.subtitle-display-'))
-    subtitle = resolve(dir, `${call.episode}.srt`)
-    const displayText = formatSrtDocument(cues)
-    const clock = await writeDerivedSubtitleClock(episodePaths(call.project, call.episode).subtitle, subtitle, displayText)
-    await writeFile(subtitle, displayText, 'utf8')
-    displayWritten.push(subtitle)
-    if (clock !== undefined) displayWritten.push(clock)
-    if (displayWarnings.length) {
-      await writeFile(`${subtitle}.review.txt`, displayWarnings.join('\n'), 'utf8')
-      displayWritten.push(`${subtitle}.review.txt`)
+    if (!isDeepStrictEqual(cues, prepared.cues)) {
+      const dir = await mkdtemp(resolve(call.project, 'editing', '.subtitle-display-'))
+      subtitle = resolve(dir, `${call.episode}.srt`)
+      const displayText = formatSrtDocument(cues)
+      const clock = await writeDerivedSubtitleClock(episodePaths(call.project, call.episode).subtitle, subtitle, displayText)
+      await writeFile(subtitle, displayText, 'utf8')
+      displayWritten.push(subtitle)
+      if (clock !== undefined) displayWritten.push(clock)
+      if (displayWarnings.length) {
+        await writeFile(`${subtitle}.review.txt`, displayWarnings.join('\n'), 'utf8')
+        displayWritten.push(`${subtitle}.review.txt`)
+      }
     }
   } else if (call.transcriptsPath !== undefined && overlay !== undefined) {
     fitWarnings.push('已有烧录字幕的覆盖计划未自动重新切分；请核对外加字幕的实际宽度及发声时间。')

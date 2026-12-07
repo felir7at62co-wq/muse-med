@@ -18,6 +18,7 @@
  */
 
 import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { dirname, resolve } from 'node:path'
@@ -367,7 +368,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     return clock
   }
   let displayClock: string | undefined
-  if (settings.normalizeSubtitleText && overlay === undefined) {
+  if (overlay === undefined && !isDeepStrictEqual(cues, originalCues)) {
     await mkdir(paths.cacheDir, { recursive: true })
     const directory = await mkdtemp(resolve(paths.cacheDir, 'subtitle-display-'))
     displaySubtitle = resolve(directory, `${input.episode}.srt`)
@@ -377,6 +378,9 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     displayWritten.push(displaySubtitle)
   } else if (localDialoguePatch && overlay !== undefined) {
     displayClock = await deriveSubtitleClock(displaySubtitle, await readFile(displaySubtitle, 'utf8'))
+  } else if (localDialoguePatch && settings.normalizeSubtitleText) {
+    await verifyPreparedSubtitleClock(input.subtitleSrt, paths, timeline, input.stagedSubtitleAudio,
+      undefined, document, true)
   }
   if (displayClock !== undefined) displayWritten.push(displayClock)
   const renderedSubtitle = displaySubtitle
