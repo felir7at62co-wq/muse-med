@@ -112,13 +112,16 @@ it('identifies the signed source path when a shot registers a byte-identical ren
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).resolves.toHaveProperty('files')
 })
 
-it('does not recommend a same-byte source named by a report outside the episode project', async () => {
+it.each(['outside', 'missing'] as const)('does not recommend a reported source when it is %s', async (kind) => {
   const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
-  const outside = await mkdtemp(join(tmpdir(), 'outside-content-review-')); roots.push(outside)
-  const foreign = join(outside, 'foreign.mp4')
-  await copyFile(f.source, foreign)
+  let candidate = join(f.project, 'missing.mp4')
+  if (kind === 'outside') {
+    const outside = await mkdtemp(join(tmpdir(), 'outside-content-review-')); roots.push(outside)
+    candidate = join(outside, 'foreign.mp4')
+    await copyFile(f.source, candidate)
+  }
   const observations = JSON.parse(await readFile(target.inspection.path, 'utf8'))
-  target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: foreign })
+  target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: candidate })
   await f.save()
   f.verifier.mockRejectedValueOnce(Error('SOURCE_QA_REVIEW: no matching issuance'))
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('no matching issuance')
