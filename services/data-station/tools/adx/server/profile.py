@@ -48,7 +48,7 @@ def read_profile(directory, name):
                 raise ProfileError('VPN 配置包含未支持的指令')
             directives[parts[0]] = parts[1:]
         expected = {'client': [], 'dev': ['tun'], 'proto': ['tcp'], 'nobind': [],
-                    'remote-cert-tls': ['server'], 'auth-user-pass': []}
+                    'remote-cert-tls': ['server'], 'auth-user-pass': [], 'cipher': ['AES-256-CBC']}
         if any(directives.get(key) != value for key, value in expected.items()):
             raise ProfileError('VPN 客户端配置不完整')
         remote = directives.get('remote', [])
@@ -66,7 +66,6 @@ def read_profile(directory, name):
         if len(set(names)) != 3:
             raise ProfileError('VPN 证书文件重复')
         if ('resolv-retry' in directives and directives['resolv-retry'] != ['infinite']
-                or 'cipher' in directives and directives['cipher'] != ['AES-256-CBC']
                 or 'compress' in directives and directives['compress'] != ['lz4-v2']
                 or 'verb' in directives and directives['verb'] not in ([str(n)] for n in range(5))):
             raise ProfileError('VPN 配置参数未受支持')

@@ -83,7 +83,7 @@ ca ca.crt
 cert server.crt
 key server.key
 dh none
-data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC
+data-ciphers AES-256-CBC
 compress lz4-v2
 allow-compression yes
 keepalive 3 10

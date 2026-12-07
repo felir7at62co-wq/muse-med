@@ -28,6 +28,7 @@ def main():
         with os.fdopen(fd, 'w', encoding='utf-8') as output:
             output.write(data['username'] + '\n' + data['password'] + '\n')
         process = subprocess.Popen(['openvpn', '--config', '/vpn/' + data['profile'], '--auth-user-pass', str(auth),
+                                    '--data-ciphers', 'AES-256-GCM:AES-128-GCM:AES-256-CBC',
                                     '--auth-nocache', '--connect-retry-max', '1'], cwd='/vpn', stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         def stop(_number, _frame):

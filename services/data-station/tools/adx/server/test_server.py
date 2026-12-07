@@ -73,6 +73,9 @@ class ServerCollectorTests(unittest.TestCase):
                 self.profile.write_text(PROFILE + change + '\n')
                 with self.assertRaises(ProfileError):
                     read_profile(self.root, 'client.ovpn')
+        self.profile.write_text(PROFILE.replace('cipher AES-256-CBC\n', ''))
+        with self.assertRaises(ProfileError):
+            read_profile(self.root, 'client.ovpn')
 
     def test_profile_rejects_public_and_symlinked_private_files(self):
         key = self.root / 'client.key'
