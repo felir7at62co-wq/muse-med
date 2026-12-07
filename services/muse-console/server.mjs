@@ -69,11 +69,13 @@ import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,ap
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
-import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
-import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
+import {listProjects,projectDetail,projectAssetRecords} from './projects.mjs';
+import {projectsBody,projectBody,projectAssetsBody,projectHref} from './pages/projects.mjs';
+import {assetLibraryBody} from './pages/asset-library.mjs';
+import {openAssetLibraryFile} from './asset-library-file.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
-import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
+import {createCharacterSource,createCharacterLibraryReader} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
@@ -113,6 +115,7 @@ const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=c
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
+const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
@@ -289,6 +292,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
+ const readCharacterLibrary=createCharacterLibraryReader(sources.characters);
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
  const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
@@ -850,8 +854,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return links;
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
+ async function projectLibraryRows(ctx){
+  if(!sources.media)return [];
+  const records=projectAssetRecords(ctx.records(),{scope:ctx.scope,opens:projectOpener(ctx)});
+  const refs=records.flatMap(record=>record.refs);
+  const [originals,thumbs]=await Promise.all([signed(ctx,refs,'full'),signed(ctx,refs,'thumb')]);
+  const rows=[];
+  for(const record of records){
+   const images=[];
+   for(const ref of record.refs){
+    const url=originals.get(ref)?.url;
+    if(url)images.push({url,thumb:thumbs.get(ref)?.url,label:record.text||record.project});
+   }
+   if(images.length)rows.push({id:record.id,tags:[],images,text:[record.project,record.text].filter(Boolean).join(' · '),notes:[]});
+  }
+  return rows;
+ }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 工作台 ----
@@ -1404,6 +1424,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
+   if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
@@ -1414,6 +1435,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // anywhere changes nothing here from that moment on.
    const viewer=await gateway.viewer(req.headers.cookie,{fresh:req.method==='POST'});
    if(viewer.state==='anonymous'){audit.unauthorized({reason:viewer.reason,path:url.pathname,method:req.method});send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
+   if(path.startsWith('/asset-library/media/')){
+    if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
+    const image=await sources.assetLibrary?.media(url.pathname);
+    if(!image){send(res,404,'','text/plain');return;}
+    send(res,200,req.method==='HEAD'?null:image.bytes,image.type,{'content-length':image.bytes.length});return;
+   }
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the
@@ -1554,17 +1581,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
    }
-   if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
-    const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;
-    // A store that cannot be read is one line in the tab; the rest of the page and the other tab keep working.
-    const loaded=await sources.characters.page(collection,{from,limit:size}).catch(error=>{if(error?.name!=='SourceError')throw error;console.error(JSON.stringify({level:'warn',code:'characters_unavailable',reason:error.code}));return null;});
-    picturePage(res,ctx,{active:'assets',title:'人物参考',body:charactersBody({base,collection,page:loaded,size})});return;
-   }
    if(path==='/assets'){
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
-    const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
-    picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected,withCharacters:!!sources.characters})});return;
+    const imported=await sources.assetLibrary?.rows()??[];
+    const [characters,projects]=await Promise.all([readCharacterLibrary(imported),projectLibraryRows(ctx)]);
+    const body=assetLibraryBody({rows:[...characters.rows,...projects],notice:characters.notice,includesProjects:projects.length>0,sync:!!sources.characters});
+    if(params.get('part')==='asset-library'){send(res,200,body);return;}
+    picturePage(res,ctx,{active:'assets',title:'资产库',body,script:base+'/assets/asset-library.js'});return;
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
@@ -1721,6 +1743,7 @@ async function main(){
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   characters:createCharacterSource(),
+  ...config.assetLibraryFile?{assetLibrary:await openAssetLibraryFile(config.assetLibraryFile,config.basePath,{cloudBacked:true})}:{},
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;
