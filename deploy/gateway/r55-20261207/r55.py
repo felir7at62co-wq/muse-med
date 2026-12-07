@@ -3,7 +3,8 @@ services/muse-accounts on a copy of the live r54 release (r55-build.sh). r55 is 
 message, Volcengine's trace id, the attempts and times of the failure streak and its category (provider_arrears for 45000030,
 意见 40aa86c5), and a failure that changes logs one [muse-asr] line with the redacted start of the provider's body; an image that 剧变
 logs at ¥0 waits up to MUSE_CREDIT_SUPPLIER_IMAGE_WAIT_MS (one hour) for its amount and is then charged its quote (owner 12-07),
-with the personal log read back far enough while one waits; supplier-reprice write and undo take --reason. store.mjs,
+with the personal log read back far enough while one waits; supplier-reprice write and undo take --reason; new feedback entries
+have mobile and ID numbers masked as they arrive (P-Z15). store.mjs,
 credit-store.mjs, gen-store.mjs, package.json and the video project file are r54's, so the registration-credit worker's trusted
 list, the ledger, the generation store and the video project file need no change, and the keepalive units r54 installed stay. The
 drop-in points the unit at r55 and repeats r54's settings (MUSE_CREDIT_SUPPLIER_LOG, MUSE_OWNER_ACCOUNT_ID, MUSE_GEN_NOTES,
@@ -25,8 +26,8 @@ Root, on the server, except `local-trial`. Modes:
                  the MediaKit limit, the TOS ffprobe drill (r55's probeVideo with /usr/bin/ffprobe reads the newest uploaded video
                  through a five-minute signed TOS link, as the gateway user with the live generation settings file; prints the
                  length and frame rate only), systemd-analyze verify of the repository keepalive units), plus r55-code: r55's own
-                 modules read in the built release (the 45000030 category, the one-hour image wait, the image reach and supplier-reprice's
-                 --reason in its usage). gen-store drill opens
+                 modules read in the built release (the 45000030 category, the one-hour image wait, the image reach, supplier-reprice's
+                 --reason in its usage and a mobile number masked by feedback.mjs). gen-store drill opens
                  a copy of the live generation store once with r55, then once with r54; lock drill and stop drill run r55's code.
                  The ledger copy and the generation store copy live under /var/tmp and are deleted when their drill ends
   stage-stop     stop the staging units and delete their folders
@@ -52,7 +53,7 @@ ASR limits only when asked), and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '7d2aca265320566d532a7967513a5793f4f97e73'
+COMMIT = 'a9ec614b76f333dc0de44069440a847e6f83daaf'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261207-r54'; NEW = f'{R}/20261207-r55'
@@ -679,16 +680,17 @@ R55_CODE_JS = ("const {DEFAULT_GEN_MODELS,resolveGenConfig}=await import(process
 R55_OWN_JS = ("const dir=process.argv[1];const {providerFailureCategory}=await import(dir+'/asr-service.mjs');"
               "const {resolveSupplierChargeOptions}=await import(dir+'/supplier-charges.mjs');const {createCredit}=await import(dir+'/credit.mjs');"
               "const credit=createCredit({store:{},pricing:{},accounts:{get:()=>undefined,list:()=>[]},supplierUnmatchedMs:600000});"
+              "const {maskPersonalNumbers}=await import(dir+'/feedback.mjs');"
               "const {execFileSync}=await import('node:child_process');let usage='';"
               "try{execFileSync(process.execPath,[dir+'/supplier-reprice.mjs'],{encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(error){usage=String(error.stdout??'');}"
               "console.log(JSON.stringify({arrears:providerFailureCategory({httpStatus:403,providerCode:'45000030'}),"
               "imageWaitMs:resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m'}).imageWaitMs,reach:credit.supplierReachMs(),"
-              "reason:usage.includes('[--reason <text>]')}));")
+              "reason:usage.includes('[--reason <text>]'),masked:maskPersonalNumbers('电话13812345678').text}));")
 
 
 def r55_own():
     """r55's own modules read in the built release: the category of 45000030, the default image wait, an empty image reach and
-    supplier-reprice's usage naming --reason. Returns them or {'error': ...}."""
+    supplier-reprice's usage naming --reason and feedback.mjs masking a mobile number. Returns them or {'error': ...}."""
     r = subprocess.run([NODE, '--no-warnings', '--input-type=module', '-e', R55_OWN_JS, NEW_SUB], capture_output=True, text=True,
                        timeout=60, cwd=NEW_SUB, env={'PATH': '/usr/bin:/bin'})
     try: return json.loads(r.stdout.strip().splitlines()[-1])
@@ -1010,7 +1012,7 @@ def stage_check():
     steps['image-prices'] = all((code.get('fen') or {}).get(model) == fen for model, fen in IMAGE_FEN.items())
     steps['mediakit-limit'] = code.get('maxSeconds') == 600 and code.get('ffprobe') == FFPROBE
     own = r55_own(); notes['r55Own'] = own
-    steps['r55-code'] = own == {'arrears': 'provider_arrears', 'imageWaitMs': 3600000, 'reach': 0, 'reason': True}
+    steps['r55-code'] = own == {'arrears': 'provider_arrears', 'imageWaitMs': 3600000, 'reach': 0, 'reason': True, 'masked': '电话[已打码]'}
     st, services, _ = call(SPORT, 'GET', '/api/asr/services', cookie=cookie) if cookie else (None, None, '')
     notes['asrServices'] = {'status': st, 'count': len(services.get('services', [])) if isinstance(services, dict) and isinstance(services.get('services'), list) else None}
     # r55: P-B31's server reading: a stored video's length through a signed TOS link with /usr/bin/ffprobe.
@@ -1074,7 +1076,7 @@ def opening_cutoff():
 def dropin():
     return '\n'.join([f'# r55 (commit {COMMIT[:10]}, 主脑 2026-12-07, switched on the owner\'s own words): r54 plus transcription failure',
                       '# diagnostics in receipts (40aa86c5), images 剧变 logs at ¥0 waiting an hour for their amount before the quote, and',
-                      '# supplier-reprice --reason. MUSE_CREDIT_SUPPLIER_LOG, MUSE_OWNER_ACCOUNT_ID, MUSE_GEN_NOTES, TimeoutStopSec=30 and',
+                      '# supplier-reprice --reason and feedback numbers masked on arrival. MUSE_CREDIT_SUPPLIER_LOG, MUSE_OWNER_ACCOUNT_ID, MUSE_GEN_NOTES, TimeoutStopSec=30 and',
                       '# MUSE_GEN_FFPROBE repeat r54\'s drop-in. Written by r55.py activate. Every earlier drop-in stays (r54\'s included). Return to',
                       '# r54 with r55.py undo (removing this file is enough: the ledger, the generation store and the video project file are r54\'s).',
                       '[Service]', f'WorkingDirectory={NEW_SUB}', 'ExecStart=', f'ExecStart={NODE} {NEW_SUB}/gateway.mjs',
@@ -1325,7 +1327,8 @@ def undo():
     print(f'plan: move {OURS.name} to {OPS}/; daemon-reload; check the unit points at r54; restart once; health GET /login 200. r54 keeps the '
           'same ledger rows, labels and settings; the generation store and the video project file are untouched by r55; the keepalive units '
           'stay. Transcription receipts lose the new diagnostic fields (the client ignores their absence); an image 剧变 logs at ¥0 settles at '
-          '¥0 again as soon as the entry is read, and images already settled at their quote stay so; supplier-reprice loses --reason. '
+          '¥0 again as soon as the entry is read, and images already settled at their quote stay so; supplier-reprice loses --reason; '
+          'new feedback is stored unmasked again (entries masked meanwhile stay masked). '
           'The registration-credit worker\'s trusted list is unchanged.')
     if P: sys.exit('STOP: ' + '; '.join(P))
     if dry: print('dry run: preconditions hold; nothing changed'); return
