@@ -2489,7 +2489,9 @@ describe('timing pickers', () => {
 
   it('opens the month grid on the stored day, marks today, and stages a picked day', () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-10-14T12:00:00.000Z'))
+    // Noon on the 14th in the runner's own zone: the grid marks today by the device's calendar, and no single UTC instant falls on
+    // the same calendar day in every zone (12:00Z is already the 15th in Auckland).
+    vi.setSystemTime(new Date(2026, 9, 14, 12, 0, 0))
     try {
       const h = mount({ records: [at] })
       openEditor('Review release')
