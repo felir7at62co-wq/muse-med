@@ -63,6 +63,8 @@ export interface JubianLedgerRecord {
   before_task_ids?: string[]
   /** Absolute frozen preview retained for original-key recovery; absent on older intents. */
   video_preview_path?: string
+  /** Verified provider episode of a budgeted native video intent. */
+  video_episode_id?: number
   /** Accepted quote or operator estimate reserved before the request. */
   quoted_amount: string | null
   /** Currency unit of the accepted reservation, when one was available. */
@@ -155,6 +157,8 @@ export interface JubianLedgerBegin {
   beforeTaskIds?: string[]
   /** Absolute frozen preview retained for original-key recovery. */
   videoPreviewPath?: string
+  /** Verified provider episode of a budgeted native video intent. */
+  videoEpisodeId?: number
   scriptId?: number
   quotedAmount?: string
   quoteUnit?: string
@@ -273,7 +277,13 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
       if (previewPath !== undefined && (typeof previewPath !== 'string' || !isAbsolute(previewPath))) {
         throw new Error('Jubian ledger: invalid video preview path')
       }
+      const episodeId = line.video_episode_id
+      if (episodeId !== undefined && (line.method !== 'storyboard_native_submit'
+        || typeof episodeId !== 'number' || !Number.isSafeInteger(episodeId) || episodeId <= 0)) {
+        throw new Error('Jubian ledger: invalid native video episode ID')
+      }
       record = {
+        ...(episodeId === undefined ? {} : { video_episode_id: episodeId }),
         record_id: String(line.record_id), idempotency_key: String(line.idempotency_key),
         method: line.method as JubianLedgerMethod,
         script_id: typeof line.script_id === 'number' ? line.script_id : null,
@@ -454,10 +464,15 @@ export class JubianLedger {
   }
 
   private intentRecord(input: JubianLedgerBegin, now: Date): JubianLedgerRecord {
+    if (input.videoEpisodeId !== undefined && (input.method !== 'storyboard_native_submit'
+      || !Number.isSafeInteger(input.videoEpisodeId) || input.videoEpisodeId <= 0)) {
+      throw new Error('Jubian ledger: invalid native video episode ID')
+    }
     recordCounter += 1
     const record_id = `jub_${now.getTime().toString(36)}_${recordCounter.toString(36)}`
     return { record_id, idempotency_key: input.idempotencyKey, method: input.method,
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
+      ...(input.videoEpisodeId === undefined ? {} : { video_episode_id: input.videoEpisodeId }),
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),
       ...(input.videoPreviewPath === undefined ? {} : { video_preview_path: input.videoPreviewPath }),
       quoted_amount: input.quotedAmount ?? null, quote_unit: input.quoteUnit ?? null,

@@ -11,6 +11,47 @@ const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.map(root => rm(root, { recursive: true, force: true }))) })
 const user = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
 
+it.each([
+  '每集预算100元', '本集预算100元', '单集总预算100元', '第11集预算100元', '第十一集预算100元',
+  '项目2708每集预算100元', '预算100元/集', '预算100元每集', '预算100元用于第11集',
+  '项目2708预算100元用于第11集', '项目2708总预算100元用于第11集', '下一集预算100元',
+  'EP11 budget100 CNY', 'episode 11 budget100 CNY', 'per episode budget100 CNY',
+  'budget100 CNY per episode', 'budget100 CNY/episode', 'budget100 CNY for episode 11',
+])('does not authorize a project ceiling from episode budget wording: %s', (text) => {
+  expect(() => budgetApproval([user(text)], 'session-1', 2708, 10000, true)).toThrow('ask_user_question')
+})
+
+it.each([
+  '项目2708总预算500元，接着制作第11–15集',
+  '制作第11–15集，项目2708总预算500元',
+  '全剧共50集项目2708总预算500元', '按原本50集做，项目2708总预算500元', '全剧共50集预算500元',
+  '项目2708总预算500元用于第11–15集制作',
+  'project2708 total budget500 CNY for episode 11 through 15',
+  '项目2708总预算500元，每集预算100元',
+  '第11集预算100元，第12集预算80元；项目2708总预算500元',
+])('keeps an explicit project total separate from episode budget wording: %s', (text) => {
+  expect(budgetApproval([user(text)], 'session-1', 2708, 50000, true)).toMatchObject({ kind: 'user-message', text })
+  expect(() => budgetApproval([user(text)], 'session-1', 2708, 10000, true)).toThrow('ask_user_question')
+})
+
+it.each(['项目2708每集预算上限是多少？', '项目2708第11集预算上限是多少？', '项目2708本集预算上限是多少？',
+  '项目2708原总预算500元。本次第11集预算上限是多少？', '项目2708预算上限是每集多少元？'])(
+  'does not turn an episode budget question into project authorization: %s', (question) => {
+    const id = 'jubian-budget-2708'
+    const messages = questionAnswer({ questions: [{ id, question, options: [{ label: '100元' }] }] },
+      { answers: [{ id, selected: ['100元'] }] })
+    expect(() => budgetApproval(messages, 'session-1', 2708, 10000)).toThrow('ask_user_question')
+  })
+
+it.each(['项目2708总预算调整到多少？', '项目2708总预算上限是多少？下一集接着制作',
+  '项目2708总预算500元，下一集接着制作，实际调整到多少？'])(
+  'preserves a genuine project-total answer with episode production context: %s', (question) => {
+    const id = 'jubian-budget-2708'
+    const messages = questionAnswer({ questions: [{ id, question, options: [{ label: '100元' }] }] },
+      { answers: [{ id, selected: ['100元'] }] })
+    expect(budgetApproval(messages, 'session-1', 2708, 10000)).toMatchObject({ kind: 'user-answer' })
+  })
+
 it('accepts the real explicit user amount and rejects model text, questions, denials and a different project', () => {
   const approved = user('这部剧预算调整为5000元，继续制作')
   expect(budgetApproval([approved], 'session-1', 2708, 500000, true)).toMatchObject({ kind: 'user-message', text: '这部剧预算调整为5000元，继续制作' })

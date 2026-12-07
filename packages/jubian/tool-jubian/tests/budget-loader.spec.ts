@@ -9,17 +9,18 @@
  */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
-import { JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianLedger, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import Llm, { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { checkBudget } from '@deepseek-ai/dsh-jubian'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -163,6 +164,103 @@ it.each(['current', 'windows', 'posix'])('logs the approved project budget updat
     expect(ctx.tools.get('jubian_budget')).toBeUndefined()
     expect(ctx.get('jubianBudget')).toBeUndefined()
   } finally { noNetwork.mockRestore() }
+})
+
+
+it('asks the human to approve resolved episode IDs and keeps the existing project ceiling', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'jubian-episode-budget-loader-'))
+  onTestFinished(async () => { await rm(project, { recursive: true, force: true }) })
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
+  const ledgerRoot = join(project, 'ledger')
+  let catalogueReads = 0
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    if (init?.method === 'GET' && url.includes('/aigc/episode/list?scriptId=2708&pageNum=1&pageSize=1000')) {
+      return Response.json({ code: 200, data: { total: catalogueReads++ === 0 ? 3 : 2, rows: [
+        { id: 401, episodeCount: 11 }, { id: 402, episodeCount: 12 },
+      ] } })
+    }
+    if (init?.method === 'GET' && url.endsWith('/admin/aigc/video/task/42')) {
+      return Response.json({ code: 200, data: { id: 42, taskStatus: 'failed', realCost: '0' } })
+    }
+    if (init?.method === 'POST' && url.endsWith('/admin/aigc/video/task/sub/list')) {
+      return Response.json({ code: 200, data: { rows: [{ id: 99, taskStatus: 'failed' }] } })
+    }
+    throw new Error('Unexpected fixture request ' + url)
+  })
+  onTestFinished(() => { fetch.mockRestore() })
+  const { ctx } = await configurationFixture({ hmr: false, rows: [
+    { id: 'tool-executor-native', name: 'cordis:native-executor' },
+    { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+    { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'mock-token' } },
+    { id: 'drama-settings', name: 'cordis:drama' },
+    { id: 'tool-jubian', name: 'cordis:jubian', config: { ledgerRoot, workspaceSecrets: false, episodeVideoBudget: true } },
+  ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools,
+    credentials: MemoryCredentials, drama: DramaSettings, jubian: Jubian } })
+  await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
+  await ctx.plugin(AgentRegistry); await ctx.plugin(UserQuestionService); await ctx.plugin(AgentLoop, { agents: [] })
+  const asked: string[] = []
+  ctx.on('user-questions/request', async (request) => {
+    const question = request.questions[0]!
+    expect(request.agent?.session.id).toBe(SessionId('episode-budget-operator'))
+    expect(request.agent?.session.header.cwd).toBe(project)
+    expect(request.wait).toBeUndefined()
+    asked.push(question.question)
+    return { answers: [{ id: question.id, selected: [asked.length === 1 ? '拒绝' : '同意'] }] }
+  })
+
+  await mkdir(ledgerRoot, { recursive: true })
+  await writeFile(join(ledgerRoot, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+    2708: { limit: '4000', unit: 'CNY' },
+  } }))
+  const ledger = new JubianLedger({ root: ledgerRoot, unbudgetedProjects: () => 'uncapped' })
+  const previous = await readProjectBudget(ledger, 2708)
+  const change = { action: 'update_episode_video', script_id: 2708,
+    project_dir: project, limit_cny: '100.00', expected_revision: previous.revision, episode_ids: [401, 402] }
+  const adapter = new MockAdapter([
+    toolCallResponse('missing-episode-scope', 'jubian_budget', { ...change, episode_ids: undefined }),
+    toolCallResponse('duplicate-episode-scope', 'jubian_budget', { ...change, episode_ids: [401, 401] }),
+    toolCallResponse('incomplete-episode-catalogue', 'jubian_budget', change),
+    toolCallResponse('unauthorized-episode', 'jubian_budget', { ...change, episode_ids: [400] }),
+    toolCallResponse('stale-budget-scope', 'jubian_budget', { ...change, expected_revision: 'stale' }),
+    toolCallResponse('refused-episode-budget', 'jubian_budget', change),
+    toolCallResponse('approved-episode-budget', 'jubian_budget', change),
+    toolCallResponse('retry-episode-budget', 'jubian_budget', change),
+    toolCallResponse('retry-without-provider-scope', 'jubian_video', { method: 'retry', task_id: 42, idempotency_key: 'fixture-retry' }),
+    textResponse('核对结束。'),
+  ])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const agent = await ctx.agentLoop.create(SessionId('episode-budget-operator'), { provider: 'mock', model: 'mock' }, { cwd: project })
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请核对第11至12集的基础视频额度。' }] }))
+  await agent.whenIdle()
+
+  expect(asked).toHaveLength(2)
+  for (const question of asked) {
+    expect(question).toMatch(/项目 2708.*第11集（ID 401）.*第12集（ID 402）.*100\.00 CNY/u)
+  }
+  expect(await readProjectBudget(ledger, 2708)).toMatchObject({
+    limit_cents: 400000, source: 'project', settled_cents: 0, reserved_cents: 0,
+    episode_video_limits_cents: { '401': 10000, '402': 10000 },
+  })
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+  expect(results.map(result => result.data.message.isError ?? false)).toEqual([true, true, true, true, true, true, false, false, true])
+  const responses = ['original bound Muse session', 'distinct positive provider episode IDs', 'catalogue is incomplete or ambiguous',
+    'distinct episodes of the bound project', 'Budget revision changed', 'was not approved',
+    'episode_video_limits_cents', 'episode_video_limits_cents', '未发送请求']
+  for (const [index, result] of results.entries()) {
+    expect(JSON.stringify(result.data.message.content)).toContain(responses[index])
+  }
+  expect(fetch.mock.calls.some(([input]) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    return url.includes('/task/retry/')
+  })).toBe(false)
+  const saved: unknown = JSON.parse(await readFile(join(ledgerRoot, 'authorization.json'), 'utf8'))
+  expect(saved).toMatchObject({ episode_video_approval_history: [{
+    kind: 'user-answer', reference: 'episode-budget-operator/approved-episode-budget',
+    script_id: 2708, episode_ids: [401, 402], limit_cents: 10000,
+  }] })
+  expect(await ledger.records()).toEqual([])
 })
 
 it.each(['mixed-currency', 'missing-currency'])

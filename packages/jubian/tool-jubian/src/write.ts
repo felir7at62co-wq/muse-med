@@ -170,7 +170,7 @@ export function acceptedWriteResponse(transport: { http_status: number | null
 /** What one write call states about itself beyond its body. */
 export interface WriteOptions {
   /** Caller check after budget validation and before a fresh reservation. */
-  readonly beforeReserve?: () => Promise<void> | void
+  readonly beforeReserve?: (intent: JubianLedgerBegin) => Promise<void | Pick<JubianLedgerBegin, 'videoEpisodeId'>> | void
   /** Project the charge belongs to; the budget gate refuses a paid call without it. */
   readonly scriptId?: number | undefined
   /** Frozen preview and pre-dispatch task IDs attached only to a new native intent. */
@@ -428,8 +428,7 @@ export async function writeUnderLedger(
         || (intent.quoteStandardId ?? null) !== existing.quote_standard_id)) {
       throw new JubianError('CONTRACT_CHANGED', 'Recovered image request differs from the recorded intent')
     }
-    await options?.beforeReserve?.()
-    return intent
+    return { ...intent, ...await options?.beforeReserve?.(intent) }
   }
   if (existing?.outcome === 'not_sent') {
     const recovery = options?.preDispatchRecovery as NonNullable<WriteOptions['preDispatchRecovery']>

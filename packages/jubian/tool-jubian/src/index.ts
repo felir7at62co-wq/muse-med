@@ -35,10 +35,10 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateEpisodeVideoBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
-import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets } from './budget.ts'
+import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, recordedBudgetEpisode, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -146,6 +146,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   }
   /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
   ledgerRoot?: string
+  /** Expose per-episode base-video budget authorization in this Host. */
+  episodeVideoBudget?: boolean
   /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
   characterReferenceQaAuthorizationDatabasePath?: string
   /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
@@ -885,13 +887,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
       + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
       + 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
+      + (config.episodeVideoBudget === true
+        ? 'update_episode_video=请真人确认每集基础视频上限，精确绑定剧变分集 ID；分别核对分集和项目额度。' : '')
       + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'funds',
+        ...(config.episodeVideoBudget === true ? ['update_episode_video' as const] : [])] },
       script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
-      limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
+      limit_cny: { type: 'string', description: config.episodeVideoBudget === true
+        ? 'For update_episode_video, the CNY ceiling for each selected episode. For update, the CNY ceiling for the whole project. Use up to two decimals.'
+        : 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
+      ...(config.episodeVideoBudget === true ? { episode_ids: { type: 'array' as const, items: { type: 'integer' as const },
+        description: 'update_episode_video only: Exact Jubian episode IDs. The stated CNY ceiling applies separately to each episode. The Host asks the user to confirm.' } } : {}),
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -912,6 +921,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const cwd = exec.agent.session.header.cwd
       const sessionProject = cwd !== undefined && (process.platform === 'win32'
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
+      if (args.action === 'update_episode_video') {
+        const episodeIds = args.episode_ids
+        const questions = ctx.get('userQuestions')
+        if (config.episodeVideoBudget !== true || !sessionProject || !episodeIds || !questions
+          || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          throw new Error('Episode video budgeting needs the original bound Muse session and a live human approval.')
+        }
+        const question = await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+        const before = await readProjectBudget(ledger, args.script_id)
+        if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) return { ...before }
+        if (before.revision !== args.expected_revision) throw new Error('Budget revision changed; read it again before requesting approval.')
+        const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal })
+        if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
+          || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== '同意' || answer.answers[0].custom !== undefined) {
+          throw new Error('Episode video budget was not approved.')
+        }
+        exec.signal.throwIfAborted()
+        await validateProjectBinding(args.project_dir, args.script_id)
+        return { ...await updateEpisodeVideoBudget(ledger, { script_id: args.script_id, episode_ids: episodeIds,
+          limit_cents: cents, expected_revision: args.expected_revision, authorization: {
+            kind: 'user-answer', reference: exec.agent.session.id + '/' + exec.callId, text: question.question,
+          } }, recordedBudgetEpisode(binding.project_root, exec.signal), exec.signal) }
+      }
       const authorization = budgetApproval(exec.agent.session.deriveMessages(), exec.agent.session.id,
         args.script_id, cents, sessionProject)
       exec.signal.throwIfAborted()

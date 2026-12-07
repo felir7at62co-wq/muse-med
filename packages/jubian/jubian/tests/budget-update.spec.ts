@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { JubianLedger } from '../src/ledger.ts'
-import { checkBudget, readProjectBudget, updateProjectBudget } from '../src/budget.ts'
+import { checkBudget, readEpisodeVideoLimits, readEpisodeVideoReservations, readProjectBudget,
+  updateEpisodeVideoBudget, updateProjectBudget } from '../src/budget.ts'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -182,4 +183,84 @@ it('does not remove another budget writer lock or overwrite an unresolved unknow
   await expect(updateProjectBudget(ledger, { script_id: 2708, limit_cents: 500000, expected_revision: before.revision,
     authorization: { kind: 'settings', reference: 'ui', text: 'Budget' } })).rejects.toMatchObject({ code: 'EEXIST' })
   expect(await readFile(lock, 'utf8')).toBe('another writer')
+})
+
+it.each([
+  { limits: [], error: 'Invalid episode video budgets' },
+  { limits: { '02708': { '20': 100 } }, error: 'Invalid episode video budget project' },
+  { limits: { '2708': [] }, error: 'Invalid episode video budget project' },
+  { limits: { '2708': { '020': 100 } }, error: 'Invalid episode video budget entry' },
+  { limits: { '2708': { '20': -1 } }, error: 'Invalid episode video budget entry' },
+])('rejects an invalid persisted episode budget without replacing it: $limits', async ({ limits, error }) => {
+  const ledger = await bench(), path = join(ledger.root, 'authorization.json')
+  const original = JSON.stringify({ version: 1, projects: {}, episode_video_limits: limits })
+  await writeFile(path, original)
+  await expect(readEpisodeVideoLimits(ledger)).rejects.toThrow(error)
+  expect(await readFile(path, 'utf8')).toBe(original)
+})
+
+it('counts the native and reconciled legacy orders for the requested episode only', async () => {
+  const ledger = await bench()
+  await ledger.begin({ idempotencyKey: 'native', method: 'storyboard_native_submit', scriptId: 2708,
+    videoEpisodeId: 20, requestSha256: 'sha256:native', quotedAmount: '8.00', quoteUnit: 'CNY' })
+  await ledger.begin({ idempotencyKey: 'legacy', method: 'storyboard_generate', scriptId: 2708,
+    requestSha256: 'sha256:legacy', quotedAmount: '1.00', quoteUnit: 'CNY' })
+  await ledger.begin({ idempotencyKey: 'other-episode', method: 'storyboard_native_submit', scriptId: 2708,
+    videoEpisodeId: 21, requestSha256: 'sha256:other-episode' })
+  await ledger.begin({ idempotencyKey: 'other-project', method: 'storyboard_generate', scriptId: 2709,
+    requestSha256: 'sha256:other-project' })
+  await ledger.begin({ idempotencyKey: 'other-method', method: 'image_generate', scriptId: 2708,
+    requestSha256: 'sha256:other-method' })
+  const lookedUp: string[] = []
+  await expect(readEpisodeVideoReservations(ledger, 2708, [20], async (record) => {
+    lookedUp.push(record.idempotency_key)
+    return 20
+  })).resolves.toEqual(new Map([[20, 900]]))
+  expect(lookedUp).toEqual(['legacy'])
+})
+
+it('counts verified actual charges before estimates when reloading an episode budget', async () => {
+  const ledger = await bench()
+  await ledger.begin({ idempotencyKey: 'billed', method: 'storyboard_native_submit', scriptId: 2708,
+    videoEpisodeId: 20, requestSha256: 'sha256:billed', quotedAmount: '8.00', quoteUnit: 'CNY' })
+  await ledger.linkTasks('billed', [41])
+  await ledger.recordTaskCharges([{ task_id: 41, amount: '12.34' }])
+  const restarted = new JubianLedger({ root: ledger.root })
+  await expect(readEpisodeVideoReservations(restarted, 2708, [20])).resolves.toEqual(new Map([[20, 1234]]))
+})
+
+it('refuses an unmatched old video order until reconciled', async () => {
+  const ledger = await bench()
+  await ledger.begin({ idempotencyKey: 'legacy', method: 'storyboard_generate',
+    requestSha256: 'sha256:legacy', quotedAmount: '8.00', quoteUnit: 'CNY' })
+  await expect(readEpisodeVideoReservations(ledger, 2708, [20], async () => 20)).rejects.toThrow('未核实分集归属')
+})
+
+it.each([['USD', '8.00'], ['CNY', String(Number.MAX_SAFE_INTEGER)], ['CNY', undefined]] as const)(
+  'refuses a same-episode reservation that is %s %s and cannot be used as CNY cents', async (quoteUnit, quotedAmount) => {
+    const ledger = await bench()
+    await ledger.begin({ idempotencyKey: 'unusable-quote', method: 'storyboard_native_submit', scriptId: 2708,
+      videoEpisodeId: 20, requestSha256: 'sha256:unusable-quote', quoteUnit,
+      ...(quotedAmount === undefined ? {} : { quotedAmount }) })
+    await expect(readEpisodeVideoReservations(ledger, 2708, [20])).rejects.toThrow('缺少可核实的人民币预留金额')
+  })
+
+it('rejects non-exact episode budget requests and preserves unusable approval history', async () => {
+  const ledger = await bench(), path = join(ledger.root, 'authorization.json')
+  const original = JSON.stringify({ version: 1, projects: {}, episode_video_approval_history: {} })
+  await writeFile(path, original)
+  const { revision } = await readProjectBudget(ledger, 2708)
+  const input = { script_id: 2708, episode_ids: [20], limit_cents: 100, expected_revision: revision,
+    authorization: { kind: 'user-answer' as const, reference: 'session/answer', text: '第20集基础视频1元' } }
+  for (const invalid of [
+    { ...input, authorization: { ...input.authorization, kind: 'user-message' as const } },
+    { ...input, episode_ids: [] },
+    { ...input, episode_ids: [20, 20] },
+    { ...input, episode_ids: [0] },
+    { ...input, limit_cents: -1 },
+  ]) {
+    await expect(updateEpisodeVideoBudget(ledger, invalid)).rejects.toThrow('requires a verified human answer')
+  }
+  await expect(updateEpisodeVideoBudget(ledger, input)).rejects.toThrow('Invalid episode video budget approval history')
+  expect(await readFile(path, 'utf8')).toBe(original)
 })

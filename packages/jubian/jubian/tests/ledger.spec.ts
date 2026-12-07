@@ -55,6 +55,20 @@ describe('JubianLedger', () => {
       quote_standard_id: null, quote_observed_at: null, outcome: null })
     expect(await ledger.records()).toHaveLength(1)
   })
+
+  it.each([
+    { method: 'storyboard_save', episode: 20 },
+    { method: 'storyboard_native_submit', episode: '20' },
+    { method: 'storyboard_native_submit', episode: 1.5 },
+    { method: 'storyboard_native_submit', episode: 0 },
+  ])('rejects malformed durable native-video scope: $method $episode', async ({ method, episode }) => {
+    const path = join(root, '2026-09-01.ndjson')
+    const body = JSON.stringify({ phase: 'begin', record_id: 'old-1', idempotency_key: 'old', method,
+      at: '2026-09-01T00:00:00.000Z', request_sha256: 'sha256:old', video_episode_id: episode })
+    await writeFile(path, body + '\n')
+    await expect(new JubianLedger({ root }).records()).rejects.toThrow('invalid native video episode ID')
+    expect(await readFile(path, 'utf8')).toBe(body + '\n')
+  })
   it('claims a key once across distinct ledger instances sharing one resolved root', async () => {
     const ledgers = [new JubianLedger({ root }), new JubianLedger({ root: join(root, '.') })]
     const outcomes = await Promise.all(ledgers.map(ledger => ledger.begin({ idempotencyKey: 'shared',

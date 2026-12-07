@@ -201,6 +201,7 @@
     - id: tool-jubian
       name: '@deepseek-ai/dsh-tool-jubian'
       config:
+        episodeVideoBudget: !!js process.env.MUSE_EPISODE_VIDEO_BUDGET === '1'
         videoRecoverySettings: true
         imagePlatformId: KU_AI
         imageAllowedStandardIds: [76, 66, 86]

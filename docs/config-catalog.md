@@ -5886,6 +5886,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   }
   /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
   ledgerRoot?: string
+  /** Expose per-episode base-video budget authorization in this Host. */
+  episodeVideoBudget?: boolean
   /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
   characterReferenceQaAuthorizationDatabasePath?: string
   /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
