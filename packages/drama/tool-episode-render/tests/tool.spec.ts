@@ -1244,6 +1244,23 @@ describe('runDramaRender', () => {
     expect(report.tail_frame.matches_sequential_tail).toBe(false)
     expect(report.log_path).toBe('')
     expect(report.written).toContain(join(files.project, 'audio', '02.wav'))
+    expect(report.checks).toEqual([])
+  })
+
+  it.each([1080, 1600])('reports the explicit source-size target %s without blocking prepare', async (minimum) => {
+    const files = await preparedProject()
+    await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({ project_bible: {
+      delivery: { width: 1440, height: 2560, min_source_short_edge_px: minimum },
+    } }))
+    const report = await run({ method: 'prepare', project: files.project, episode: 2,
+      shots: files.shots, subtitleSrt: files.subtitle }, settingsWith(callChannel(files.project).channel))
+    expect(report.ok).toBe(true)
+    expect(report.checks).toMatchObject([{
+      id: 'source_picture_resolution', severity: 'warning', ok: minimum === 1080,
+    }])
+    expect(report.checks[0]?.detail).toContain('1440×2560')
+    if (minimum === 1080) expect(report.checks[0]?.fix).toBe('')
+    else expect(report.checks[0]?.fix).toContain('核对当前镜头')
   })
 
   it('returns a separate normalized subtitle candidate for both delivery consumers without changing the source', async () => {

@@ -626,7 +626,10 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
     reusedShots: [],
     tailFrame: NO_TAIL_FRAME,
     media: NO_MEDIA,
-    checks: [],
+    checks: prepared.sourcePictureResolution === undefined ? [] : [{
+      id: 'source_picture_resolution', severity: 'warning', ...prepared.sourcePictureResolution,
+      fix: prepared.sourcePictureResolution.ok ? '' : '核对当前镜头的入剪原片和已有高清结果，并按项目约定处理。',
+    }],
     warnings,
     logPath: '',
   }
