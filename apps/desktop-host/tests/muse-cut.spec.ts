@@ -4,11 +4,39 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
 import { loadCut, type CutState } from '../src/muse-cut-state.ts'
 import { linkedVideoProject } from '../src/muse-cut-video-project.ts'
+
+const FIXTURE_PROBE = 'muse-cut-fixture-ffprobe'
+const FIXTURE_PROBE_WITHOUT_DURATION = 'muse-cut-fixture-ffprobe-without-duration'
+const FIXTURE_CONCAT = 'muse-cut-fixture-concat'
+const joinedSourceTools = { ffmpegPath: FIXTURE_CONCAT, ffprobePath: FIXTURE_PROBE }
+
+vi.mock(import('../src/muse-cut-run.ts'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    async runMedia(...args: Parameters<typeof actual.runMedia>) {
+      const [program, argv] = args
+      if (program === FIXTURE_PROBE) {
+        return Buffer.from(JSON.stringify({ format: { duration: '10.0' }, streams: [{ codec_type: 'video', width: 1080, height: 1920 }] }))
+      }
+      if (program === FIXTURE_PROBE_WITHOUT_DURATION) {
+        return Buffer.from(JSON.stringify({ format: { duration: 'abc' }, streams: [] }))
+      }
+      if (program === FIXTURE_CONCAT) {
+        const output = argv.at(-1)
+        if (output === undefined || !argv.includes('concat')) throw new Error('Unexpected fixture concat arguments')
+        await writeFile(output, 'joined source fixture', { flag: 'wx' })
+        return Buffer.alloc(0)
+      }
+      return await actual.runMedia(...args)
+    },
+  }
+})
 
 type Handler = (request: Request) => Promise<Response>
 
@@ -476,15 +504,12 @@ it('shows the card for the workspace project and tells which episodes are ready'
 it('exports on request only an episode that was cut in the card, and registers a new segment video', async () => {
   const { root, project } = await workspace()
   const real = await realpath(project)
-  const noLength = join(await mkdtemp(join(tmpdir(), 'fake-ffprobe-')), 'ffprobe')
-  await writeFile(noLength, '#!/bin/sh\necho \'{"format":{"duration":"abc"},"streams":[]}\'\n')
-  await chmod(noLength, 0o755)
-  const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: FIXTURE_PROBE }, root)
   await expect(exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).rejects.toThrow(/还没有在剪辑卡片里保存过/)
   await mkdir(cutDirectory(real, 1), { recursive: true })
   await writeFile(cutFilePath(real, 1), JSON.stringify(cutOf(1, join(real, 'e1.mp4'))))
   if (process.platform !== 'win32') expect(await exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).toMatchObject({ output: join(cutDirectory(real, 1), 'ep01-cut.mp4') })
-  const { run } = await mounted({ ffprobePath: process.platform === 'win32' ? 'ffprobe' : noLength }, root)
+  const { run } = await mounted({ ffprobePath: FIXTURE_PROBE_WITHOUT_DURATION }, root)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'bad id', file: 'x.mp4' })).rejects.toThrow(/片段编号/)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'seg:s1', file: 'missing.mp4' })).rejects.toThrow(/找不到文件/)
   await writeFile(join(project, 'new.mp4'), 'v')
@@ -659,7 +684,7 @@ it('an edit keeps the mark of a changed video: only an export, which reads the v
   await writeFile(join(real, 'exports', '01.mp4'), 'finished')
   await mkdir(join(real, 'video', '01'), { recursive: true })
   await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
-  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path, ffprobePath: process.platform === 'win32' ? 'ffprobe' : await fakeProbe() }, root)
+  const { routes } = await mounted(joinedSourceTools, root)
   const listed = async () => (await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json()) as { episodes: { video: string; stale?: string[] }[] }
   const video = ((await listed()).episodes[0] as { video: string }).video
   const save = routes.get('/api/muse-cut/save') as Handler
@@ -745,29 +770,30 @@ it('never looks at a file outside the project for a cut: no size or time of it i
   const { root, project } = await workspace()
   const real = await realpath(project)
   const outside = await mkdtemp(join(tmpdir(), 'muse-cut-outside-'))
-  await writeFile(join(outside, 'secret.mp4'), 'twelve bytes')
-  await symlink(join(outside, 'secret.mp4'), join(real, 'link.mp4'))
+  const outsideVideo = join(outside, 'outside.mp4')
+  await writeFile(outsideVideo, 'twelve bytes')
+  await symlink(outsideVideo, join(real, 'link.mp4'))
   await mkdir(join(real, 'editing'), { recursive: true })
   await mkdir(join(real, 'exports'), { recursive: true })
   await writeFile(join(real, 'editing', '01-timeline.json'), JSON.stringify({ clips: [{ shot: 1, start_us: 0, duration_us: 4_000_000 }] }))
   await writeFile(join(real, 'exports', '01.mp4'), 'finished')
   await mkdir(join(real, 'video', '01'), { recursive: true })
   await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
-  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path }, root)
+  const { routes } = await mounted(joinedSourceTools, root)
   const segment = (id: string, src: string) => ({
     id, segment: id, src, srcInMs: 0, srcOutMs: 1000, episodeFromMs: 0, startMs: 0, ms: 1000, volume: 1,
   })
   const cut = { ...cutOf(1), totalMs: 3000, segments: [
     segment('seg:s1', join(real, 'e1.mp4')),
-    { ...segment('seg:s2', '/etc/hosts'), startMs: 1000 },
+    { ...segment('seg:s2', outsideVideo), startMs: 1000 },
     { ...segment('seg:s3', join(real, 'link.mp4')), startMs: 2000 },
   ] }
   expect((await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut }))).status).toBe(200)
-  // Only the project's own file has a mark in cut.json; /etc/hosts and the link out of the project have none.
+  // Only the project's own file has a mark in cut.json.
   const saved = JSON.parse(await readFile(cutFilePath(real, 1), 'utf8')) as CutState
   expect(Object.keys(saved.sources ?? {})).toEqual([join(real, 'e1.mp4')])
   // A cut.json written by hand with marks for outside files: they are not compared, so the card learns nothing of them.
-  await writeFile(cutFilePath(real, 1), JSON.stringify({ ...saved, sources: { '/etc/hosts': '1:1', [join(real, 'link.mp4')]: '1:1', [join(real, 'gone.mp4')]: '1:1' } }))
+  await writeFile(cutFilePath(real, 1), JSON.stringify({ ...saved, sources: { [outsideVideo]: '1:1', [join(real, 'link.mp4')]: '1:1', [join(real, 'gone.mp4')]: '1:1' } }))
   const listed = await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json() as { episodes: { stale?: string[] }[] }
   expect(listed.episodes[0]?.stale).toEqual([join(real, 'gone.mp4')])
 })
@@ -781,7 +807,7 @@ it('lists a cut as stale when a video it reads changed after it was saved, and a
   await writeFile(join(real, 'exports', '01.mp4'), 'finished')
   await mkdir(join(real, 'video', '01'), { recursive: true })
   await writeFile(join(real, 'video', '01', 'shot_001.mp4'), 'shot')
-  const { routes } = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. xfade  V->V\n')).path }, root)
+  const { routes } = await mounted(joinedSourceTools, root)
   const episodes = async () => (await (await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).json()) as { episodes: { stale?: string[]; cut?: { revision: number } }[] }
   const source = (await episodes()).episodes[0] as { video: string } & Awaited<ReturnType<typeof episodes>>['episodes'][0]
   await (routes.get('/api/muse-cut/save') as Handler)(post('/api/muse-cut/save', { sessionId: 'S1', project: 'drama', cut: cutOf(1, source.video), base: 0 }))
