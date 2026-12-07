@@ -12,7 +12,7 @@ its own time (`-ss` before `-i`, one frame per call, no fps base frames), scales
 its real time: `f0012.50.jpg` is 12.50 s (the frame time is the file name's). Next to the frames it writes
 `frames/第N集-抽帧日志.tsv`: time, file, subtitle-band score, and whether the band holds text (有 at 100 or more, 弱 from 60,
 无 below; the same measure as subtitle_band_check.py). It never overwrites a file. When the episode already has a frame folder
-with pictures it stops unless --repair is given; --repair writes into `frames/第N集-返修抽帧/` and `…-抽帧日志-返修.tsv`
+with pictures (in any of the folders frames/<NNNN>, frames/第N集 or frames/N) it stops unless --repair is given; --repair writes into `frames/第N集-返修抽帧/` and `…-抽帧日志-返修.tsv`
 and leaves the old frames and log as they are.
 
 verify compares frames on disk with the source video at the time the frame record gives for each of them, for at most --sample
@@ -113,9 +113,10 @@ def extract(root, ep, times, every, width, repair):
         return 2
     folder = os.path.join(root, "frames", f"第{ep}集")
     log = os.path.join(root, "frames", f"第{ep}集-抽帧日志.tsv")
-    existing = os.path.isdir(folder) and any(f.lower().endswith(".jpg") for f in os.listdir(folder))
-    if existing and not repair:
-        print(f"{folder} 里已经有帧图：这个脚本只用在新集和返修上，不动已经有的帧。返修请加 --repair（写进 第{ep}集-返修抽帧/，旧帧和旧日志不动）。", file=sys.stderr)
+    held = band.frame_index(root, ep)
+    if held and not repair:
+        where = os.path.dirname(next(iter(held.values())))
+        print(f"{where} 里已经有这一集的帧图（{len(held)} 张）：这个脚本只用在新集和返修上，不动已经有的帧。返修请加 --repair（写进 第{ep}集-返修抽帧/，旧帧和旧日志不动）。", file=sys.stderr)
         return 2
     if repair:
         folder = os.path.join(root, "frames", f"第{ep}集-返修抽帧")

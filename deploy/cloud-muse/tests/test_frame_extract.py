@@ -104,6 +104,15 @@ class FrameExtract(unittest.TestCase):
         self.assertTrue((self.root / 'frames' / '第1集-返修抽帧' / 'f0001.50.jpg').exists())
         self.assertTrue((self.root / 'frames' / '第1集-抽帧日志-返修.tsv').exists())
 
+    def test_extract_refuses_an_episode_whose_frames_are_in_another_folder_naming(self):
+        self.cut_frames([0.0, 1.0])
+        before = sorted(str(p.relative_to(self.root)) for p in (self.root / 'frames').rglob('*'))
+        self.assertEqual(self.m.extract(str(self.root), 1, None, 1.0, 240, False), 2)
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in (self.root / 'frames').rglob('*')), before)
+        self.assertEqual(self.m.extract(str(self.root), 1, [1.5], None, 240, True), 0)
+        self.assertTrue((self.root / 'frames' / '第1集-返修抽帧' / 'f0001.50.jpg').exists())
+        self.assertEqual(sorted(p.name for p in (self.root / 'frames' / '0001').iterdir()), ['f0001.jpg', 'f0002.jpg'])
+
     def test_extract_without_the_source_video_says_where_to_get_it(self):
         (self.root / '原片' / '0001.mp4').unlink()
         self.assertEqual(self.m.extract(str(self.root), 1, None, 1.0, 240, False), 2)
