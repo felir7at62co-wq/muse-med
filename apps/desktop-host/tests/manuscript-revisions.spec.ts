@@ -514,6 +514,45 @@ it('names only persisted baselines when a delivery would exceed the limit', asyn
   await expect(limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
 })
 
+it('names every Session holding baselines, with counts and the earliest paths, when the limit is reached', async () => {
+  const f = await fixture()
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 3 }))
+  const other = await f.ctx.agentLoop.create(SessionId('holder-other-session'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  await writeFile(join(f.root, 'episode.md'), baseline)
+  await writeFile(join(f.root, 'extra.md'), baseline)
+  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await limited.delivered(f.root, other.id, ['returned.md', 'episode.md'], signal)
+  const ledgerPath = join(f.root, '.muse', 'manuscript-revisions', 'ledger.json')
+  const stored = z.object({ baselines: z.array(z.record(z.string(), z.unknown())) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8')))
+  // The ledger is compared byte for byte by workspace snapshots, so an entry carries no clock reading.
+  for (const entry of stored.baselines) expect(Object.keys(entry).toSorted()).toEqual(['path', 'session', 'sha256', 'text'])
+  const error: unknown = await limited.delivered(f.root, f.agent.id, ['extra.md'], signal).catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  const message = (error as Error).message
+  const root = await realpath(f.root)
+  expect(message).toContain(`占位按会话：会话 manuscri（本会话） 1 条，最早存的是 ${join(root, 'baseline.md')}；`)
+  expect(message).toContain(`会话 holder-o 2 条，最早存的是 ${join(root, 'returned.md')}、${join(root, 'episode.md')}`)
+  expect(message.indexOf('会话 manuscri')).toBeLessThan(message.indexOf('会话 holder-o'))
+  expect(message).toContain('释放前请让用户看上面的清单点名')
+  expect(message).not.toContain('extra.md')
+})
+
+it('summarises holders beyond the sixth by count', async () => {
+  const f = await fixture()
+  const directory = join(f.root, '.muse', 'manuscript-revisions')
+  await mkdir(directory, { recursive: true })
+  const baselines = Array.from({ length: 8 }, (_, index) =>
+    ({ path: join(f.root, `ep${index}.md`), sha256: 'b'.repeat(64), text: '稿', session: `holder-${index}-session` }))
+  await writeFile(join(directory, 'ledger.json'), JSON.stringify({ version: 1, baselines, reviews: {} }))
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 8 }))
+  const error: unknown = await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal).catch((reason: unknown) => reason)
+  expect(error).toBeInstanceOf(Error)
+  const message = (error as Error).message
+  expect(message).toContain('已保留 8 条交付基线，本次新增 1 条，上限 8')
+  expect(message.match(/会话 holder-/gu)).toHaveLength(6)
+  expect(message).toContain('；另有 2 个会话共 2 条。')
+})
+
 it.skipIf(process.platform === 'win32')('releases a deleted episode through a differently canonicalized workspace', async () => {
   const f = await fixture()
   const limited = new ManuscriptRevisions(Config({ maxDocuments: 8 }))

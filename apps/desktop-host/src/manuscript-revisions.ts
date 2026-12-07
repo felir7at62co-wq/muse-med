@@ -221,6 +221,30 @@ const ledgerSchema = z.object({ version: z.literal(1),
 type Ledger = z.infer<typeof ledgerSchema>
 type Review = z.infer<typeof reviewSchema>
 
+/** Sessions and example paths a full-pool notice lists per holder; the rest are counted. */
+const HOLDER_SESSIONS = 6, HOLDER_EXAMPLES = 3
+
+/** A session id as people see it elsewhere in the notice: without the `session-` prefix, first eight characters. */
+const sessionLabel = (session: string): string => session.replace(/^session-/u, '').slice(0, 8)
+
+/**
+ * Say who holds the delivery baselines so a person can name which to release: one clause per Session — this
+ * Session first, then the largest holders — with how many it holds and the paths saved earliest. The ledger
+ * keeps no clock readings, so a snapshot of the workspace stays byte-stable; array order is save order.
+ */
+function holdersNote(baselines: Ledger['baselines'], own: string): string {
+  const bySession = new Map<string, Ledger['baselines']>()
+  for (const entry of baselines) bySession.set(entry.session, [...bySession.get(entry.session) ?? [], entry])
+  const holders = [...bySession].toSorted(([a, x], [b, y]) => Number(b === own) - Number(a === own) || y.length - x.length)
+  const clause = ([session, entries]: [string, Ledger['baselines']]): string => {
+    const examples = entries.slice(0, HOLDER_EXAMPLES).map(entry => entry.path).join('、')
+    return `会话 ${sessionLabel(session)}${session === own ? '（本会话）' : ''} ${entries.length} 条，最早存的是 ${examples}`
+  }
+  const rest = holders.slice(HOLDER_SESSIONS)
+  const more = rest.length ? `；另有 ${rest.length} 个会话共 ${rest.reduce((sum, [, entries]) => sum + entries.length, 0)} 条` : ''
+  return `占位按会话：${holders.slice(0, HOLDER_SESSIONS).map(clause).join('；')}${more}。`
+}
+
 const argumentsSchema = z.strictObject({
   action: z.enum(['compare', 'status', 'review', 'authorize', 'measure', 'episode_check', 'materials', 'snapshot', 'history', 'notes',
     'repeat_scan', 'transcript_coverage', 'release']),
@@ -402,10 +426,11 @@ export class ManuscriptRevisions {
         const own = ledger.baselines.filter(entry => entry.session === session)
         const foreign = ledger.baselines.length - own.length
         const listed = (own.length ? own : ledger.baselines).slice(0, 10)
-          .map(entry => `${entry.path}（${entry.session.slice(0, 8)}）`).join('、')
+          .map(entry => `${entry.path}（${sessionLabel(entry.session)}）`).join('、')
         throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 已保留 ${ledger.baselines.length} 条交付基线，本次新增 ${additions.size} 条，上限 ${this.config.maxDocuments}。`
+          + holdersNote(ledger.baselines, session)
           + `先用 manuscript_revision release 释放不再需要的基线，例如：${listed}${ledger.baselines.length > 10 ? ' 等' : ''}。`
-          + (foreign ? `其中 ${foreign} 条属于其他会话，release 默认不动它们；确需释放须显式设 all_sessions: true。` : '')
+          + (foreign ? `其中 ${foreign} 条属于其他会话，release 默认不动它们；确需释放须显式设 all_sessions: true，释放前请让用户看上面的清单点名。` : '')
           + '未丢弃任何基线。')
       }
       for (const document of documents) this.remember(ledger, document, session)

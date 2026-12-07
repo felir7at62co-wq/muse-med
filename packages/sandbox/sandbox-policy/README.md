@@ -58,6 +58,10 @@ A plugin calls `ctx.sandboxPolicy.registerWritableRoot(session, directory)` thro
 
 Registration and disposal affect subsequent policy resolutions and the next model request's logged context. Other Sessions, including subagent Sessions, and agentless calls receive no such grant. Grants are not saved or inherited through Session history; a resumed or forked Session needs its own registration. Already-resolved operations and persistent processes keep their original permissions, including directories whose registration has been removed. Start a new process to use the current grants. `read-only` remains read-only. On Windows, `write` and `edit` honor extra directories, while sandboxed processes ignore them and keep workspace and private-temp access; see [sandbox-local](../sandbox-local/README.md#known-limitations-and-deferred-work).
 
+### Registering a protected directory
+
+A plugin calls `ctx.sandboxPolicy.registerProtectedWriteRoot(directory)` with an absolute local directory path. Tools can read a snapshot with `ctx.sandboxPolicy.getProtectedWriteRoots()` and apply their own checks, including in `danger-full-access` mode. The sandbox mode and writable grants are resolved independently. Each path appears once in the snapshot. Calling the returned disposer or unloading the owning plugin removes its registration. The path disappears after its last registration ends.
+
 ### Switching a session's mode
 
 A session's mode can be switched at runtime through a UI policy control or an explicit switch; the switch is recorded in the session log and takes effect on the session's next confined call. The switch survives restart through replay, and each session keeps its own mode — two sessions never see each other's state. A switched session keeps its immutable workspace cwd as the writable boundary.
