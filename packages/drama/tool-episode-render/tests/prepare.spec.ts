@@ -504,7 +504,7 @@ describe('prepareEpisode', () => {
     const expected = await fileSha256(audio)
     await writeFile(shotsPath, JSON.stringify({ shots: [{ shot: 1, video, audio, expected_audio_sha256: expected }] }))
     const channel = stubChannel([probeHandler({
-      [video]: { durationSeconds: 1, video: {}, audio: {} }, [audio]: { durationSeconds: 1, video: false, audio: {} },
+      [video]: { durationSeconds: 1, video: {}, audio: {} }, [audio]: { durationSeconds: 1, audio: {} },
     }), call => call.command === 'ffmpeg' && call.args.at(-1) === paths.masterAudio ? {
       after: async () => {
         await writeFile(paths.masterAudio, 'master generated from the original audio')
