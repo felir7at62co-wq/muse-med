@@ -23,7 +23,9 @@ local git repository; a `git_commits` entry writes and removes files inside such
 paths as muse-cloud under its `author`; a path to remove that git does not track is moved aside into the operation
 folder instead. Restore reverts that commit and moves those paths back. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while the latest switched release
-still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
+still waits for its check; `plan` prints whether that gate would stop an apply. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase. The monitoring mark is kept per task id,
+so a recreated task loses it and only its Bot's own schedule_monitor tool can set it again: after an apply (or a restore) the tool
+asks the owning Bot to mark each recreated task that was marked, or is listed under `monitor`, and reads the mark back.
 """
 import datetime
 import fcntl
@@ -283,6 +285,70 @@ def monitor_lines(payload, sch):
     return out
 
 
+def monitor_plan_lines(steps, bots):
+    """Plan lines for recreated schedules that are marked as monitoring now: the mark is kept per task id, so it is lost."""
+    out = []
+    for s in steps:
+        old = s.get("old") or {}
+        if s["op"] == "schedule-recreate" and old.get("monitor"):
+            out.append(f"巡检标记  {old['title']}：现在已标巡检，重建后标记会丢；apply 后会叫 {_owner(bots, old)} 用 schedule_monitor 重标，并读回有没有标上")
+    return out
+
+
+def marks_to_restore(steps, payload):
+    """Titles of recreated or new schedules to mark as monitoring again: the old task was marked, or the payload lists the title under `monitor`."""
+    wanted = set(payload.get("monitor", []))
+    out = []
+    for s in steps:
+        if s["op"] in ("schedule-recreate", "schedule-create"):
+            title = s["new"]["title"]
+            if (title in wanted or (s.get("old") or {}).get("monitor")) and title not in out:
+                out.append(title)
+    return out
+
+
+def remark_monitor(titles, since, live_fn=None, send=None, wait=120, poll=10, sleep=None):
+    """Asks the Bot that owns each schedule made since `since` (a UTC ISO time) under one of `titles` to mark it as monitoring.
+
+    Only the Bot's own schedule_monitor tool sets the mark and a recreated task has a new id, so the old mark is gone. The mark is then
+    read back for up to `wait` seconds. Returns {title: True when the mark is set}.
+    """
+    live_fn, send, sleep = live_fn or live, send or call, sleep or time.sleep
+    _, sch, bots = live_fn()
+    result, pending = {}, {}
+    for title in titles:
+        made = [t for t in sch["tasks"] if t["title"] == title and t["status"] == "active" and (t.get("createdAt") or "") >= since]
+        if not made:
+            print(f"巡检标记  {title}：找不到这次新建的任务，没法叫它的 Bot 重标")
+            result[title] = False
+            continue
+        task = max(made, key=lambda t: t.get("createdAt") or "")
+        if task.get("monitor"):
+            print(f"巡检标记  {title}：已标巡检")
+            result[title] = True
+            continue
+        owner = bots[_owner(bots, task)]
+        send("send", {"sessionId": owner["sessionId"], "text": (
+            f"请用 schedule_monitor 把定时任务「{title}」（新 id 以 {task['id'][-8:]} 结尾）标成巡检任务（monitor: true）。"
+            "这个任务刚重建过，原来的巡检标记丢了，不标的话空转会被自动暂停。标好后回一句「已标巡检」；不用等别的活，现在就做。")})
+        print(f"巡检标记  {title}：重建后标记丢了，已叫 {owner['name']} 用 schedule_monitor 重标")
+        pending[title] = task["id"]
+    waited = 0
+    while pending and waited < wait:
+        sleep(poll)
+        waited += poll
+        _, sch, _ = live_fn()
+        for title, task_id in list(pending.items()):
+            if any(t["id"] == task_id and t.get("monitor") for t in sch["tasks"]):
+                print(f"巡检标记  {title}：已标上（等了约 {waited} 秒）")
+                result[title] = True
+                del pending[title]
+    for title in pending:
+        print(f"巡检标记  {title}：{wait} 秒内没标上；它的 Bot 忙完会标，之后用 plan 再读一次，没标上就再叫一次")
+        result[title] = False
+    return result
+
+
 def describe(steps, out, extra=()):
     lines = list(extra)
     for s in steps:
@@ -415,6 +481,9 @@ def apply(steps, payload_path):
         save()
         print("done:", record["done"][-1])
     readback(steps)
+    titles = marks_to_restore(steps, json.load(open(payload_path)))
+    if titles:
+        remark_monitor(titles, _iso(stamp))
 
 
 def step_label(s):
@@ -544,6 +613,8 @@ def readback(steps):
 def restore(path, really):
     rec = json.load(open(path))
     st, sch, bots = live()
+    began = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    remark = []
     for s in reversed(rec["steps"]):
         op = s["op"]
         if op == "update-bot":
@@ -573,6 +644,8 @@ def restore(path, really):
                         continue
                     target = old.get("roomId") or bots[_owner(bots, old)]["id"]
                     call("schedule-create", {"target": target, "title": old["title"], "prompt": old["prompt"], "when": when})
+                    if old.get("monitor") and old["status"] != "paused":
+                        remark.append(old["title"])
                     if old["status"] == "paused":
                         _, sch2, _ = live()
                         made = [t for t in sch2["tasks"] if t["title"] == old["title"] and t["status"] == "active"][-1]
@@ -619,6 +692,8 @@ def restore(path, really):
             print(("detach" if really else "would detach"), s["name"], "from", s["bot"])
             if really and b:
                 call("bot-capability", {"botId": b["id"], "name": s["name"], "attached": False})
+    if really and remark:
+        remark_monitor(remark, began)
 
 
 def _iso(stamp):
@@ -642,7 +717,7 @@ def main():
         planned |= overlay(bots, earlier)
     steps = build(payload, st, sch, bots, planned)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"),
-             monitor_lines(payload, sch))
+             monitor_lines(payload, sch) + monitor_plan_lines(steps, bots))
     for line in payload.get("manual", []):
         print("手动  " + line)
     print(release_line())
