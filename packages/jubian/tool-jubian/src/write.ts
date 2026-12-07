@@ -177,6 +177,8 @@ export interface WriteOptions {
   readonly videoRecovery?: Pick<JubianLedgerBegin, 'beforeTaskIds' | 'videoPreviewPath'>
   /** Authorization file to read instead of the ledger's own; tests set this. */
   readonly authorizationPath?: string | undefined
+  /** Record number taken with `reserveRecordNumbers`, for writes that run concurrently in a fixed order. */
+  readonly recordNumber?: number | undefined
   /** Rebuild a recorded request and refuse replay when its body or project differs. */
   readonly verifyReplayBody?: boolean | undefined
   /** Host-only proof that this exact prior image request stopped before dispatch. */
@@ -414,6 +416,7 @@ export async function writeUnderLedger(
     if (budget.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', budget.reason)
     const intent: JubianLedgerBegin = { idempotencyKey: key, method, requestSha256: bodyHash(payload),
       ...options?.videoRecovery,
+      ...(options?.recordNumber === undefined ? {} : { recordNumber: options.recordNumber }),
       ...(scriptId === undefined ? {} : { scriptId }),
       ...(budget.chargedAmount === undefined ? {} : { quotedAmount: budget.chargedAmount }),
       ...(budget.chargedUnit === undefined ? {} : { quoteUnit: budget.chargedUnit }),

@@ -160,6 +160,8 @@ export interface JubianLedgerBegin {
   quoteUnit?: string
   quoteStandardId?: number
   quoteObservedAt?: string
+  /** Number taken beforehand with `reserveRecordNumbers`, so the record id follows submission order. */
+  recordNumber?: number
 }
 
 /** What one `settle` call records. */
@@ -453,9 +455,22 @@ export class JubianLedger {
     })
   }
 
+  /**
+   * Take consecutive record numbers before concurrent writes start. A write that passes its number as
+   * `recordNumber` gets the record id of its place in the batch, not of the order in which its earlier reads
+   * happened to finish.
+   * @param count - How many writes will begin.
+   * @returns The numbers, in submission order.
+   */
+  reserveRecordNumbers(count: number): number[] {
+    const first = recordCounter + 1
+    recordCounter += count
+    return Array.from({ length: count }, (_, index) => first + index)
+  }
+
   private intentRecord(input: JubianLedgerBegin, now: Date): JubianLedgerRecord {
-    recordCounter += 1
-    const record_id = `jub_${now.getTime().toString(36)}_${recordCounter.toString(36)}`
+    const recordNumber = input.recordNumber ?? ++recordCounter
+    const record_id = `jub_${now.getTime().toString(36)}_${recordNumber.toString(36)}`
     return { record_id, idempotency_key: input.idempotencyKey, method: input.method,
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),

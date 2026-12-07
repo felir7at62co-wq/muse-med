@@ -296,7 +296,7 @@ inherited process environment (read-only, highest)
 
 生成历史仅返回一条记录时仍按列表读取。历史响应为空或无法解析，并不证明没有任务：删除检查会读取完整项目任务清单和候选详情，并要求第二次完整清单保持一致。父记录没有明确分镜 ID 时，还须独立读取完整且不变的子结果清单，核验子结果、父任务、项目和分镜身份。完整批次的子结果可以属于多张卡；关联任务的全部子结果均保留在冻结证据中。父任务已完成不能覆盖子结果仍活动或状态未知的事实。仅排除明确的生图任务；归属缺失、分页不完整、总数或快照变化、扫描超限均拒绝预览，并指出卡号和核验失败原因。`storyboardDeleteTaskPageSize` 默认 100，`storyboardDeleteTaskPageLimit` 默认 20，均为 1–100 的整数，约束每次项目或子结果清单读取。子结果通过只读 POST 查询；这条补充核验路径不提交或删除任何内容。
 
-`create_batch` 接收一个项目的 `script_id` 和 `storyboards` 数组，每项独立 key，并提供 `body` 或 `body_path`。工具先读取并检查所有项。账本里没有记录的项还要对照项目的分镜卡清单：同一集里已经有同名卡时整批拒绝，返回 `INVALID_ARGUMENT`，逐个列出撞名的卡，`…-P{n}` 这样的名字还给出下一个可用编号；已记录 key 的重放不读这份清单。之后再以 `isGenerate=0` 并发 POST；`storyboardBatchConcurrency` 默认 4，范围 1–8；`storyboardBatchMaxItems` 默认 1000，范围 1–1000。结果逐项保留序号、名称、key 与账本结果：`outcome: "not_sent"` 表示账本中没有该 key 的发送意图，`outcome: "unknown"` 则带上可能已发送那次写入的 `record_id` 与 `response_sha256`，账本无法读取时另加 `ledger_error`。部分失败或结果不明时沿用原 key 对账，已成功项不重建。每条创建后回读，再选材和准备整批视频。
+`create_batch` 接收一个项目的 `script_id` 和 `storyboards` 数组，每项独立 key，并提供 `body` 或 `body_path`。工具先读取并检查所有项。账本里没有记录的项还要对照项目的分镜卡清单：同一集里已经有同名卡时整批拒绝，返回 `INVALID_ARGUMENT`，逐个列出撞名的卡，`…-P{n}` 这样的名字还给出下一个可用编号；已记录 key 的重放不读这份清单。之后再以 `isGenerate=0` 并发 POST；`storyboardBatchConcurrency` 默认 4，范围 1–8；`storyboardBatchMaxItems` 默认 1000，范围 1–1000。结果逐项保留序号、名称、key 与账本结果：`outcome: "not_sent"` 表示账本中没有该 key 的发送意图，`outcome: "unknown"` 则带上可能已发送那次写入的 `record_id`（按条目顺序编号，与并发读取谁先完成无关）与 `response_sha256`，账本无法读取时另加 `ledger_error`。部分失败或结果不明时沿用原 key 对账，已成功项不重建。每条创建后回读，再选材和准备整批视频。
 
 `create` 和 `create_batch` 在记账或发送前核对目标项目。优先读取显式 `project_dir` 的 `project_config.json`，否则在当前会话目录存在该文件时读取。每个请求体的项目 ID 须和传入的 `script_id` 一致。本地绑定无效或与目标项目不一致时，在写入前返回 `PROJECT_BINDING_INVALID`。会话没有本地绑定时，可直接指定远端项目 ID。
 
