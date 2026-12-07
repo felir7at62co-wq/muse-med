@@ -124,12 +124,62 @@ it('replays the EP12–15 instruction and advances only through correlated curre
     await expect(check(episode + 1, agentFixture(`restore-${episode}`))).resolves.toBeUndefined()
     if (episode < 14) await expect(check(15)).rejects.toThrow(`第${episode + 1}集`)
   }
+  stage(12)
+  await expect(check(15)).resolves.toBeUndefined()
+  const projected = replay(), original = projected.serialPresentations['12']
+  if (!original?.archive) throw Error('Expected the first work product to have native archive evidence')
+  const archive = original.archive
+  const checkChangedProof = (item: State['serialPresentations'][string]) => assertPaidVideoIntent(
+    context, projection({ ...projected, serialPresentations: { ...projected.serialPresentations, '12': item } }),
+    run, { ...board, episode: 15 }, root)
+  await expect(checkChangedProof({ file: original.file, seq: original.seq })).rejects.toThrow('第12集')
+  for (const difference of [{ sha256: 'b'.repeat(64) }, { draft: join(directory, 'other-draft') },
+    { receipt: join(directory, 'other-receipt.json') }, { project: join(directory, 'other-project') }]) {
+    await expect(checkChangedProof({ ...original, archive: { ...archive, ...difference } })).rejects.toThrow('第12集')
+  }
   damaged = 12
   await expect(check(15)).rejects.toThrow(/第12集.*核对本集已归档成片.*stage_delivery/u)
   damaged = undefined
   await expect(check(15, agentFixture('candidate-new-unread', undefined, undefined, 'user'))).rejects.toThrow('没有覆盖')
   stage(15)
   await expect(check(15)).rejects.toThrow('候选已全部归档')
+})
+
+it('rejects malformed and mismatched archive events without producing candidate evidence', () => {
+  const initial = state('按顺序完成《测试剧》第12至15集，剧变项目900000123。实际付费生成已经授权。每集候选完成归档后做下一集。现在开始。')
+  expect(initial.grant).toMatchObject({ serialDelivery: 'candidate' })
+  const callId = ToolCallId('stage-candidate')
+  const args = { method: 'stage_delivery', project: directory, episode: 12 }
+  const proof = { method: 'stage_delivery', ok: true, project: directory, episode: '12',
+    delivery_package: { status: 'candidate', video: 'clip.mp4', draft: 'draft', receipt: 'receipt.json', sha256: 'a'.repeat(64) } }
+  const start = (text: string): SessionEvent => ({ type: 'tool/call', seq: SessionSeq(1), time: 1,
+    data: { callId, name: 'drama_render', arguments: text, turn: 1, step: 1 } })
+  const text = (value: string) => ({ type: 'text' as const, text: value })
+  type Content = ReturnType<typeof createToolResultMessage>['content']
+  const result = (content: Content): SessionEvent => ({ type: 'tool/result', seq: SessionSeq(2), time: 2,
+    surfaceOp: 'append', data: { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false, content }) } })
+  for (const malformed of ['{broken-json', ' '.repeat(256 * 1024 + 1), JSON.stringify({ ...args, method: 'verify' }),
+    JSON.stringify({ ...args, episode: 11 }), JSON.stringify({ ...args, episode: 16 })]) {
+    expect(paidVideoIntent.apply(initial, start(malformed))).toBe(initial)
+  }
+  const active = paidVideoIntent.apply(initial, start(JSON.stringify(args)))
+  for (const content of [[], [text('{not-json')], [text(JSON.stringify({ ...proof, ok: false }))],
+    [text(JSON.stringify({ ...proof, episode: '13' }))], [text(JSON.stringify(proof)), text('unexpected addition')]]) {
+    const settled = paidVideoIntent.apply(active, result(content))
+    expect(settled.serialPresentations).toEqual({})
+    expect(settled.candidateStageCalls).toEqual({})
+  }
+
+  const parentCallId = ToolCallId('run-code')
+  const dispatch = { rootCallId: parentCallId, parentCallId, subCallId: callId, name: 'drama_render', arguments: args }
+  const nestedStart: SessionEvent = { type: 'tool/ptc-dispatch-start', seq: SessionSeq(1), time: 1, data: dispatch }
+  const nestedActive = paidVideoIntent.apply(initial, nestedStart)
+  for (const patch of [{ isError: true }, { arguments: { ...args, method: 'verify' } }, { arguments: { ...args, episode: 13 } },
+    { arguments: { ...args, project: join(directory, 'other-project') } }, { subCallId: ToolCallId('another-subcall') }]) {
+    const settled = paidVideoIntent.apply(nestedActive, { type: 'tool/ptc-dispatch', seq: SessionSeq(2), time: 2,
+      data: { ...dispatch, isError: false, content: [text(JSON.stringify(proof))], ...patch } })
+    expect(settled.serialPresentations).toEqual({})
+  }
 })
 
 it('holds a live serial brief at the first episode without a verified in-order delivery', async () => {
