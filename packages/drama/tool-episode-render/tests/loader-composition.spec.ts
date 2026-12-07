@@ -4,6 +4,7 @@ import { copyFile, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } 
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -159,7 +160,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
       owner.session.append('tool/call', { turn: 1, step, callId, name: 'drama_repair_clip', arguments: '{}' })
       owner.session.append('tool/result', { turn: 1, step,
         message: createToolResultMessage({ callId, isError: false, content: [] }),
-        meta: { [TOOL_BODY_META_KEY]: receipt } }, { surfaceOp: 'append' })
+        meta: { [TOOL_BODY_META_KEY]: z.json().parse(receipt) } }, { surfaceOp: 'append' })
     }
     recordClip(1, { ...reordered, pictureClock: { status: 'unverified', matchingSamples: 0 } })
     await denied('drama_trial_same_source_dialogue', trialArgs, '已回读匹配的真实换序')
