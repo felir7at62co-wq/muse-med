@@ -450,7 +450,13 @@ it('names one gpt-image model per item for its quote, the money card and its sub
   const [first, second] = MODELS.image.models
   f.client.models.mockResolvedValue({ ...MODELS, image: { ...MODELS.image,
     models: [{ ...first!, status: 'failing' }, second!, { id: 'gemini-3.1-flash-image', ratios: ['1:1'], counts: [1] }] } })
-  await f.call('image_generate', { request_id: 'pick', items: [{ prompt: 'a', ratio: '3:4', count: 2 }] })
+  const rule = '没点名模型：每一项用网关出图通道顺序里第一个能用、最近一次没出错、支持这一项比例和张数的 gpt-image 模型（就是各项的 model）；'
+    + '用 gpt-image 以外的模型前先问对方。'
+  expect(await f.call('image_generate', { quote: true, items: [{ prompt: 'a', ratio: '3:4', count: 2 }] }))
+    .toMatchObject({ state: 'quote', items: [{ model: 'gpt-image-2.5-sunburst' }], model_rule: rule })
+  f.client.quote.mockClear()
+  expect(await f.call('image_generate', { request_id: 'pick', items: [{ prompt: 'a', ratio: '3:4', count: 2 }] }))
+    .toMatchObject({ state: 'submitted', model_rule: rule })
   expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
   expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: '生图（gpt-image-2.5-sunburst），共 1 条，报价 ¥0.60。计价：按张。' })
@@ -475,7 +481,8 @@ it('names one gpt-image model per item for its quote, the money card and its sub
   expect(bare).not.toHaveProperty('alternatives')
   // A named model is sent as named, without reading the model list.
   f.client.models.mockClear()
-  await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: 'd' }] })
+  expect(await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: 'd' }] }))
+    .not.toHaveProperty('model_rule')
   expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gemini-3.1-flash-image' })
   expect(f.client.models).not.toHaveBeenCalled()
 })

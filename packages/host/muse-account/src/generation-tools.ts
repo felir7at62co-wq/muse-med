@@ -187,6 +187,16 @@ const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted and charged: 
 const NO_BRAND_NO_TEXT = '\n\n画面要求：不要出现真实品牌、商标或 logo，也不要出现任何可读文字，招牌、工牌、挂绳、衣服、包装、屏幕和背景上都不要。'
 /** Added instead when the person asked for words in the image: still no real brands, and only the words the prompt gives. */
 const NO_BRAND = '\n\n画面要求：不要出现真实品牌、商标或 logo；画面里的文字只写提示词里给出的原文。'
+/**
+ * How each item of an image call without a named model got its model, in the result of the quote and of the submission.
+ * @param family - The configured image model family.
+ * @returns The rule {@link defaultImageModel} applies, and to ask before any other model.
+ */
+function defaultModelRule(family: string): string {
+  return `没点名模型：每一项用网关出图通道顺序里第一个能用、最近一次没出错、支持这一项比例和张数的 ${family} 模型（就是各项的 model）；`
+    + `用 ${family} 以外的模型前先问对方。`
+}
+
 /** How the agent checks a generated image for real brands and unasked text before it shows or uses the image. */
 export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and offer to make it again on an ask_user_question card (image_generate with based_on, or a changed prompt) before using it.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get and wait_seconds, which keeps reading them until they end, instead of spacing the reads out yourself. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
@@ -1030,15 +1040,17 @@ export function mountMuseGenerationTools(ctx: Context,
 
   /**
    * Upload local files, quote, confirm once for the whole call, then submit each item under its own key; images are waited for,
-   * and with `dir` each one done within the wait is saved there.
+   * and with `dir` each one done within the wait is saved there. `modelRule`, given when the call named no model, says in the
+   * quote and the submission result how each item's model was chosen.
    */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
-    planned: readonly Planned<K>[], quoteOnly: boolean, dir?: string): Promise<JsonValue> {
+    planned: readonly Planned<K>[], quoteOnly: boolean, dir?: string, modelRule?: string): Promise<JsonValue> {
+    const rule = modelRule === undefined ? {} : { model_rule: modelRule }
     if (quoteOnly) {
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
       const { total, most, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
       return generationResult({ state: 'quote', submitted: false, fen: total, yuan: total === null ? null : (total / 100).toFixed(2),
-        ...(total === null && most !== null ? { cap_fen: most } : {}), items: priced,
+        ...(total === null && most !== null ? { cap_fen: most } : {}), items: priced, ...rule,
         ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total ?? most), ...quotaAfter(await readQuota(exec.signal), total) })
     }
     const submitted = await submitPlanned(exec, operation, label, requestId, planned)
@@ -1051,7 +1063,7 @@ export function mountMuseGenerationTools(ctx: Context,
       catch (error) { if (!stopped()) throw error }
     }
     if (finished !== undefined && dir !== undefined && !stopped()) finished = await saveFinished(exec, finished, dir)
-    const result = submission(outcomes, priced, total, carded, finished, options.imageWaitMs, operation === 'image')
+    const result = { ...submission(outcomes, priced, total, carded, finished, options.imageWaitMs, operation === 'image'), ...rule }
     // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
     if (stopped()) throw new GenerationStopped(result)
     return generationResult(result)
@@ -1326,7 +1338,8 @@ export function mountMuseGenerationTools(ctx: Context,
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
         const planned = await imagePlans(exec, { items: args.items, model: args.model, project: args.project })
-        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir)
+        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir,
+          args.model === undefined ? defaultModelRule(options.imageFamily) : undefined)
       })
     },
   }))
