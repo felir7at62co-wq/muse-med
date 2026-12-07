@@ -1,6 +1,7 @@
 /** Read-only binding of video observations and OCR to real current-Session tool evidence. */
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
@@ -143,7 +144,12 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   }
   const ocr = ocrBinding === undefined ? undefined : await read(ocrBinding.ocrPath, ocrBinding.ocrSha256)
   const inspection = await read(binding.inspectionPath, binding.inspectionSha256)
-  if (new TextDecoder('utf-8', { fatal: true }).decode(inspection.bytes) !== reviewEvidenceJson(review)) throw Error('SOURCE_QA_REVIEW: 报告不是当前会话的准确完整观察记录。')
+  const invalidReport = 'SOURCE_QA_REVIEW: 报告不是当前会话的准确完整观察记录。'
+  let report: unknown
+  try { report = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(inspection.bytes)) }
+  catch { throw Error(invalidReport) }
+  // Restoring a checkpoint may reorder JSON object keys. The issued digest still binds the exact file bytes.
+  if (!isDeepStrictEqual(report, JSON.parse(reviewEvidenceJson(review)))) throw Error(invalidReport)
   const issuance = owner.issuance
   const pending = (names: readonly string[]) => [...Object.values(issuance.native), ...Object.values(issuance.nested)]
     .some(name => names.includes(name))
