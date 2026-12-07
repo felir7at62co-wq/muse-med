@@ -92,9 +92,10 @@ test('an asset version comes from the card: the one the shot names when made, el
 });
 
 test('the job for a shot takes its parameters over the project defaults and names its place',()=>{
- const job=videoJob({project:{id:PJ,name:'新婚夜替嫁',ratio:'9:16',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',audio:true}},episode:{id:EP,number:3},
+ // A sound choice saved before sound was left to the model is not sent.
+ const job=videoJob({project:{id:PJ,name:'新婚夜替嫁',ratio:'9:16',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',audio:false}},episode:{id:EP,number:3},
   shot:{id:S(1),prompt:'新婚夜',seconds:5.2,params:{resolution:'480p'}},refs:['go_a'],replaces:C(1)});
- assert.deepEqual(job,{model:'doubao-seedance-2-0-260128',prompt:'新婚夜',duration_sec:6,resolution:'480p',ratio:'9:16',audio:true,refs:['go_a'],project:'新婚夜替嫁',episode:3,carded:true,
+ assert.deepEqual(job,{model:'doubao-seedance-2-0-260128',prompt:'新婚夜',duration_sec:6,resolution:'480p',ratio:'9:16',refs:['go_a'],project:'新婚夜替嫁',episode:3,carded:true,
   clip:{project_id:PJ,episode_id:EP,shot_ids:[S(1)],replaces:C(1),via:'console'}});
  assert.equal(videoJob({project:{id:PJ,name:'x',defaults:{}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'p',seconds:2},refs:[]}).duration_sec,4,'the models make at least 4 seconds');
 });
@@ -293,7 +294,7 @@ async function confirmation(app,n=4){
 }
 
 test('changed video specifications require a fresh confirmation before any submit',async t=>{
- for(const defaults of [{resolution:'1080p'},{model:'doubao-seedance-2-5-260628'},{ratio:'16:9'},{audio:false},{seconds:8}]){
+ for(const defaults of [{resolution:'1080p'},{model:'doubao-seedance-2-5-260628'},{ratio:'16:9'},{seconds:8}]){
   await t.test(JSON.stringify(defaults),async()=>{
    const app=await serve();
    try{

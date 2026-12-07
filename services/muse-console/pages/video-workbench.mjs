@@ -128,7 +128,7 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
  const middle=`<div class="vm vv">${videoBox(base,shown,now)}${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
-  ['声音',params.audio===false?'无声':'带原声'],['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
+  ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
   const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没在资产卡'}</div>`;
@@ -197,7 +197,7 @@ function confirmVeil(data){
  const why=confirm.why??data.why;
  const quote=confirm.quote;
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
-<dt>时长</dt><dd>${escape(sec(confirm.seconds))} · ${params.audio===false?'无声':'带原声'}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
  const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
   ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
  return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
@@ -230,7 +230,7 @@ function traceDrawer(data,clip,place){
  const board=clip.jubian?.storyboard_id?`剧变分镜卡 ${clip.jubian.storyboard_id}`:'';
  const where=!clip.shots?.length?board:place??(data.episode?`第 ${data.episode.number} 集 · 镜头 ${shotSpan(clip.shots,data.episode.shots)}`:'');
  const task=jb?`剧变任务 <span class="mono">${escape(clip.jubian?.task_id??'—')}</span>${clip.jubian?.storyboard_id?` · 分镜卡 <span class="mono">${escape(clip.jubian.storyboard_id)}</span>`:''}`:`<span class="mono">${escape(clip.job_id??'—')}</span>`;
- const model=[jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):'',m.ratio??'',Number.isFinite(m.seconds??clip.seconds)?sec(m.seconds??clip.seconds):'',m.audio===false?'无声':m.audio===true?'带原声':''].filter(Boolean).join(' · ');
+ const model=[jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):'',m.ratio??'',Number.isFinite(m.seconds??clip.seconds)?sec(m.seconds??clip.seconds):''].filter(Boolean).join(' · ');
  const cost=jb?`${jubianCost(clip)} · 不占我们的额度`:
   [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
  const old=clip.replaces?clipsById?.get(clip.replaces):null;
