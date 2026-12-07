@@ -64,6 +64,45 @@ test('a refused 剧变 token is saved as expired and starts no sync', async t=>{
  assert.equal((await f.call('/api/muse/connectors/jubian/refresh',{method:'POST'})).body.code,'connector_expired');
 });
 
+const put=(f,token)=>f.call('/api/muse/connectors/jubian/token',{method:'PUT',body:JSON.stringify({token})});
+
+test('a 剧变 token that 剧变 refuses does not replace a different saved one that works', async t=>{
+ const f=await gateway(t,{withSync:false});
+ f.store.save(ACCOUNT,'jubian','tok-good',{state:'ready'});
+ const revision=f.store.revision(ACCOUNT,'jubian');
+ const kept=await put(f,'tok-bad');
+ assert.equal(kept.status,409);assert.equal(kept.body.code,'token_not_replaced');assert.equal(kept.body.reason,'剧变不认这个令牌，原来的还能用');
+ assert.doesNotMatch(kept.text,/tok-bad|tok-good/);
+ assert.equal(f.store.token(ACCOUNT,'jubian'),'tok-good');
+ assert.equal(f.store.state(ACCOUNT,'jubian').state,'ready');
+ assert.equal(f.store.revision(ACCOUNT,'jubian'),revision,'the saved credential is untouched');
+ assert.equal(f.sent.length,1,'the refused token was tested once and nothing else was sent');
+ assert.ok(f.store.recent(50).some(row=>row.connector==='jubian'&&row.endpoint==='token-test'&&row.result==='unauthorized'));
+});
+
+test('the same 剧变 token that 剧变 now refuses is saved as expired', async t=>{
+ const f=await gateway(t,{withSync:false});
+ f.store.save(ACCOUNT,'jubian','tok-gone',{state:'ready'});
+ const same=await put(f,'tok-gone');
+ assert.equal(same.status,200);assert.equal(same.body.state,'expired');
+ assert.equal(f.store.token(ACCOUNT,'jubian'),'tok-gone');
+ assert.equal(f.store.state(ACCOUNT,'jubian').state,'expired');
+});
+
+test('a 剧变 token replaces a saved one that is not working, and one that passes replaces a working one', async t=>{
+ const f=await gateway(t,{withSync:false});
+ for(const state of ['expired','failed']){
+  f.store.save(ACCOUNT,'jubian','tok-old',{state,reason:'x'});
+  const replaced=await put(f,'tok-bad');
+  assert.equal(replaced.status,200,state);assert.equal(replaced.body.state,'expired',state);
+  assert.equal(f.store.token(ACCOUNT,'jubian'),'tok-bad',state);
+ }
+ f.store.save(ACCOUNT,'jubian','tok-old',{state:'ready'});
+ const better=await put(f,'tok-good');
+ assert.equal(better.status,200);assert.equal(better.body.state,'ready');
+ assert.equal(f.store.token(ACCOUNT,'jubian'),'tok-good');
+});
+
 test('refresh is POST only, takes an optional project id, and is limited per person', async t=>{
  const f=await gateway(t);
  assert.equal((await f.call('/api/muse/connectors/jubian/refresh',{method:'POST'})).body.code,'connector_not_connected');
