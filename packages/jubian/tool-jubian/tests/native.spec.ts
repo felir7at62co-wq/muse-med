@@ -241,7 +241,9 @@ const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
 
 it('sends only the current serial episode and reconciles an already paid later episode by its original key', async () => {
-  const directory = await project(), ctx = new Context()
+  const canonicalDirectory = await realpath(await project()), ctx = new Context()
+  const directory = join(root, 'serial-project-alias')
+  await symlink(canonicalDirectory, directory, 'junction')
   const id = SessionId('serial-video-owner')
   const header = { ...Session.create(id).header, cwd: directory }
   let session = Session.create(id, [], header)
@@ -301,7 +303,7 @@ it('sends only the current serial episode and reconciles an already paid later e
   intent = session.snapshotEvents().reduce<typeof intent>((current, event) => paidVideoIntent.apply(current, event),
     paidVideoIntent.init(header, SessionLogOffset(0)))
   ctx.on('jubian/verify-serial-video-delivery', async request =>
-    request.session === session && request.projectDir === directory && request.scriptId === 2708
+    request.session === session && request.projectDir === canonicalDirectory && request.scriptId === 2708
       && request.episode === 11 && request.file === file ? true : undefined)
   await expect(submit(next)).resolves.toMatchObject({ put_sent: true })
   await expect(submit(later)).rejects.toThrow('第12集')
