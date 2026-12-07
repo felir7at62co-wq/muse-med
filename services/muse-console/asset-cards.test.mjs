@@ -117,8 +117,11 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.match(html,/<a href="\/console\/asset-card\?p=[^"]+" aria-current="page">资产版本<\/a>/u);
   assert.match(html,/data-live-part="cards" data-live="assets"/);
   assert.match(html,/assets\/live\.js/);
+  assert.match(html,/assets\/project-gallery\.js\?v=[0-9a-f]+/u);
+  assert.match(html,/<dialog class="project-gallery" data-project-gallery/u);
+  assert.match(html,/data-gallery-image="陈山"/u);
   assert.match(html,/https:\/\/cdn\.example\/thumb\/go_bbbb_1\.png/,'the version in use is the picture');
-  assert.match(html,/<span class="on">v2 ¥0\.56<\/span>/);
+  assert.match(html,/<span class="on" id="asset-[0-9a-f]{24}-v2" tabindex="-1">v2 ¥0\.56<\/span>/u);
   assert.match(html,/参考图被判违规/);
   assert.match(html,/出图中/);
   assert.match(html,/>剧变</);
@@ -126,9 +129,16 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.ok(!signedRefs.includes('go_aaaa_1'),'only the version in use is signed');
   const part=await app.page('own','/console/asset-card?part=cards&p='+encodeURIComponent('春山回眸见仙君'));
   assert.equal(part.status,200);
-  assert.match(await part.text(),/陈山/);
+  const region=await part.text();
+  assert.match(region,/陈山/);
+  assert.doesNotMatch(region,/<dialog/u);
   const empty=await (await app.page('d','/console/asset-card?p='+encodeURIComponent('春山回眸见仙君'))).text();
   assert.match(empty,/暂无资产版本/u);
+  assert.equal((await app.post('d',card())).status,200);
+  const both=await (await app.page('own','/console/asset-card?p='+encodeURIComponent('春山回眸见仙君'))).text();
+  const ids=[...both.matchAll(/class="on" id="(asset-[0-9a-f]{24}-v2)"/gu)].map(match=>match[1]);
+  assert.equal(ids.length,2);
+  assert.equal(new Set(ids).size,2,'identical item and version numbers in different cards have distinct targets');
   assert.equal((await app.page('own','/console/asset-card')).status,404);
  }finally{await app.close();}
 });

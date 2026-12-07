@@ -83,8 +83,8 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
-import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
-import {workbenchBody,workbenchHref,workbenchVideoNavigation,WORKBENCH_TABS,WORKBENCH_JOB_STATES,WORKBENCH_JOB_SOURCES} from './pages/video-workbench.mjs';
+import {createVideoProjectsSource,workbenchData,workbenchAttentionSummary,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
+import {workbenchBody,workbenchHref,workbenchVideoNavigation,workbenchAttentionQuery,WORKBENCH_TABS,WORKBENCH_JOB_STATES,WORKBENCH_JOB_SOURCES} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
@@ -108,6 +108,9 @@ const GRAPH_VERSION=createHash('sha256').update(GRAPH_JS).digest('hex').slice(0,
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 const PROJECT_NAV=readFileSync(new URL('./assets/project-navigation.js',import.meta.url)),PROJECT_NAV_VERSION=createHash('sha256').update(PROJECT_NAV).digest('hex').slice(0,10);
+const PROJECT_GALLERY=readFileSync(new URL('./assets/project-gallery.js',import.meta.url)),PROJECT_GALLERY_VERSION=createHash('sha256').update(PROJECT_GALLERY).digest('hex').slice(0,10);
+const WORKBENCH_EDITOR=readFileSync(new URL('./assets/workbench-editor.js',import.meta.url)),WORKBENCH_EDITOR_VERSION=createHash('sha256').update(WORKBENCH_EDITOR).digest('hex').slice(0,10);
+const MAX_WORKBENCH_FORM_BYTES=96*1024; // The prompt and dialogue limits fit after UTF-8 form encoding.
 // The shell's phone menu and the task table's timeline, addressed by content for the same reason.
 const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=createHash('sha256').update(NAV).digest('hex').slice(0,10);
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
@@ -289,7 +292,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
  const base=config.basePath;
  const projectNavScript=base+'/assets/project-navigation.js?v='+PROJECT_NAV_VERSION;
+ const workbenchEditorScript=base+'/assets/workbench-editor.js?v='+WORKBENCH_EDITOR_VERSION;
  const projectNavTag=`<script src="${escape(projectNavScript)}" defer></script>`;
+ const galleryScript=base+'/assets/project-gallery.js?v='+PROJECT_GALLERY_VERSION;
+ const galleryTag=`<script src="${escape(galleryScript)}" defer></script>`;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
@@ -856,13 +862,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // ---- 工作台 ----
  // The gateway's video projects of one drama, read and changed with the viewer's own sign-in (video-workbench.mjs). Videos
- // play from the gateway's signed links, so this page also allows https media. A refusal after a form is kept here for ten
- // minutes for the account that met it and shown once by its key, so no text travels in the address.
+ // play from the gateway's signed links, so this page also allows https media. Form outcomes are kept here for ten
+ // minutes and read by the account that submitted the form. The address carries only the note key.
  const workbenchNotes=new Map();
- function keepNote(ctx,text,{confirmAgain=false,receiptId=null}={}){
+ function keepNote(ctx,text,{confirmAgain=false,receiptId=null,edit=null}={}){
   for(const [key,note] of workbenchNotes)if(ctx.now-note.at>600_000)workbenchNotes.delete(key);
   if(workbenchNotes.size>2000)workbenchNotes.delete(workbenchNotes.keys().next().value);
-  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now,confirmAgain,receiptId});return key;
+  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now,confirmAgain,receiptId,edit});return key;
  }
  const noteOf=(ctx,key)=>{const note=typeof key==='string'?workbenchNotes.get(key):undefined;return note&&note.account===ctx.me.id&&ctx.now-note.at<=600_000?note:null;};
  const videoConfirmations=new Map();
@@ -893,20 +899,28 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
   const taskState=params.get('state'),taskSource=params.get('source');
   const jobState=WORKBENCH_JOB_STATES.includes(taskState)?taskState:'',jobSource=Object.hasOwn(WORKBENCH_JOB_SOURCES,taskSource)?taskSource:'';
-  const {shots:shotFilter,jobReturn}=tab==='video'?workbenchVideoNavigation(params):{shots:'',jobReturn:null};
+  const {shots:shotFilter,jobReturn,attentionVisit}=tab==='video'?workbenchVideoNavigation(params):{shots:'',jobReturn:null,attentionVisit:null};
+  const attention=tab==='attention'&&!partial?workbenchAttentionQuery(params):{};
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,jobState,jobSource,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
-   sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,jobState,jobSource,confirm,...attention,
+   cards:tab==='attention'?[]:assetCardsOf(state,{project:name,scope:ctx.scope}),sign:(refs,size)=>workbenchSign(ctx,refs,size),
+   origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial&&!attention.attentionAfter});
+  if(data.attention?.next){
+   const next=data.attention.next;
+   redirect(res,workbenchHref(base,name,{ep:next.episode,attentionVisit:next})+'#'+next.shot);return;
+  }
   const saved=videoConfirmations.get(receiptId);
   const receipt=!partial&&receiptId?{
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
-  const body=()=>workbenchBody({...data,base,kind,shotFilter,jobReturn,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
+  const edit=!partial&&tab==='video'&&note?.edit?.name===name&&note.edit.episode===episode
+   &&data.episode?.shots.some(shot=>shot.id===note.edit.shot)?{...note.edit,text:note.text}:null;
+  const body=()=>workbenchBody({...data,base,kind,shotFilter,jobReturn,attentionVisit,csrf:formToken(secret,ctx.viewer.session),why:note?.edit||partial&&receiptId?null:note?.text,receipt,edit,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
   if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:[base+'/assets/live.js?v='+LIVE_VERSION,projectNavScript],navScript}),
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:[base+'/assets/live.js?v='+LIVE_VERSION,projectNavScript,...tab==='video'?[workbenchEditorScript]:[],...tab==='assets'?[galleryScript]:[]],navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -929,7 +943,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
  async function workbenchPost(req,res,ctx,params){
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:MAX_WORKBENCH_FORM_BYTES});
   const source=sources.videoProjects,op=form.get('op'),name=(form.get('p')??'').trim().slice(0,100),ep=/^\d{1,4}$/.test(form.get('ep')??'')?Number(form.get('ep')):undefined,shot=form.get('shot')??'';
   if(!source||!name||!/^sh_[0-9a-f]{16}$/.test(shot)||!['choose','edit','generate'].includes(op))throw status('invalid_workbench',400);
   const navigation=workbenchVideoNavigation(params);
@@ -937,14 +951,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
   const confirmAgain=text=>redirect(res,back({confirm:shot,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
+  if(op==='edit'){
+   const draftRequest=form.get('draft_request')??'';
+   const request=/^[0-9a-f]{24}$/.test(draftRequest)?draftRequest:'';
+   const finish=(outcome,text)=>{
+    const note=keepNote(ctx,text,{edit:{name,episode:ep,shot,request,outcome}});
+    const location=back({note})+'#'+shot;
+    if(req.headers.accept==='application/json')send(res,200,JSON.stringify({location,outcome,message:text}),'application/json; charset=utf-8');
+    else redirect(res,location);
+   };
+   const seconds=Number(form.get('seconds')),line=(form.get('line')??'').trim();
+   if(!Number.isFinite(seconds)||seconds<0.1||seconds>600){finish('failed','分镜时长需在 0.1 至 600 秒之间。');return;}
+   try{await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',line:line||null,seconds},origin);}
+   catch(error){finish(error.code==='conflict'||error.upstream===409?'conflict':'failed',refused(error,'提示词未保存，请稍后再试。'));return;}
+   finish('saved','提示词已保存。');return;
+  }
   let attempted=null;
   try{
    if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
-   else if(op==='edit'){
-    const seconds=Number(form.get('seconds')),line=(form.get('line')??'').trim();
-    if(!Number.isFinite(seconds)||seconds<=0||seconds>600)throw status('invalid_seconds',400);
-    await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',line:line||null,seconds},origin);
-   }else{
+   else{
     const requestId=form.get('request_id')??'';
     if(!/^wb-[0-9a-f]{24}$/.test(requestId))throw status('invalid_request',400);
     const saved=videoConfirmations.get(requestId);
@@ -1403,6 +1428,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/project-navigation.js'&&req.method==='GET'){send(res,200,PROJECT_NAV,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/workbench-editor.js'&&req.method==='GET'){send(res,200,WORKBENCH_EDITOR,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===WORKBENCH_EDITOR_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/project-gallery.js'&&req.method==='GET'){send(res,200,PROJECT_GALLERY,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_GALLERY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
@@ -1537,15 +1564,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
      const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'projects',title:project.name+' · 历史出图',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})+projectNavTag});return;
+     picturePage(res,ctx,{active:'projects',title:project.name+' · 历史出图',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})+projectNavTag+galleryTag});return;
     }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const recordRefs=project.records.flatMap(row=>row.refs??[]);
-    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
-    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
-     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)+projectNavTag});return;
+    const [thumbs,fulls,attention]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full'),
+     workbenchAttentionSummary({source:sources.videoProjects??null,cookie:ctx.viewer.session,name:project.name,viewer:ctx.me.id})]);
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,attention})+
+     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)+projectNavTag+galleryTag});return;
    }
    if(path==='/asset-card'){
     // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
@@ -1556,7 +1584,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
     const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
-    picturePage(res,ctx,{active:'projects',title:project+' · 资产版本',body:body()+projectNavTag,live:true});return;
+    picturePage(res,ctx,{active:'projects',title:project+' · 资产版本',body:body()+projectNavTag+galleryTag,live:true});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;

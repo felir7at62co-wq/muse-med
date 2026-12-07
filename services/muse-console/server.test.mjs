@@ -2969,3 +2969,31 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
   assert.doesNotMatch(recordOf('丁'),/已停用/);
  }finally{await app.close();}
 });
+
+test('project overview links to pending failures using only the viewer-scoped episode summaries',async()=>{
+ const name='山边来信',id='pj_0000000000000042',calls=[];
+ const videoProjects={
+  async projects(cookie){
+   calls.push(['projects',cookie]);
+   if(cookie==='own')throw new SourceError('unreachable');
+   return [{id,owner:'u3',name}];
+  },
+  async project(cookie,project){
+   calls.push(['project',cookie,project]);
+   return {episodes:[{number:1,failed:2},{number:2,failed:0},{number:3,failed:1}]};
+  },
+ };
+ const app=await serve({jobs:[{id:'attention-overview',account:'u3',project:name,ago:1000}],videoProjects});
+ try{
+  const path='/console/project?p='+encodeURIComponent(name);
+  const overview=await app.get('c',path);
+  assert.equal(overview.status,200);
+  const html=await overview.text();
+  assert.match(html,/<strong>失败待处理<\/strong><span class="note">3 镜 · 2 集<\/span>/);
+  assert.match(html,/href="\/console\/workbench\?p=[^"]+&amp;w=attention">查看待处理镜头/);
+  const down=await app.get('own',path);
+  assert.equal(down.status,200);
+  assert.doesNotMatch(await down.text(),/<strong>失败待处理<\/strong>/);
+  assert.deepEqual(calls,[['projects','c'],['project','c',id],['projects','own']]);
+ }finally{await app.close();}
+});

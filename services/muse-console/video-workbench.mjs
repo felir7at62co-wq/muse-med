@@ -13,6 +13,7 @@ import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/,job:/^gj_[0-9a-f]{8,64}$/};
 const REQUEST=/^[A-Za-z0-9_-]{1,64}$/;
 const MAX_EPISODE_SHOTS=500;
+const ATTENTION_PAGE_SIZE=4;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const need=(value,kind)=>{if(typeof value!=='string'||!ID[kind].test(value))throw new SourceError('invalid');return value;};
 /** Clip states that are still being made. */
@@ -180,6 +181,55 @@ export function pickProject(projects,{name,viewer,jubianScriptId=null}){
  return named.find(project=>project.owner===viewer)??named[0]??(Number.isSafeInteger(jubianScriptId)?projects.find(project=>project.jubian_script_id===jubianScriptId):null)??null;
 }
 
+async function readWorkbenchProject({source,cookie,name,viewer}){
+ const found=pickProject(await source.projects(cookie),{name,viewer});
+ return found?source.project(cookie,found.id):null;
+}
+
+const pendingEpisodes=project=>(project.episodes??[]).filter(episode=>episode.failed>0).sort((a,b)=>a.number-b.number);
+
+/**
+ * Count shots whose latest task failed and have no chosen finished clip, from the gateway episode summaries.
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>|null,cookie:string,name:string,viewer:string}} input Viewer-scoped source and console project.
+ * @returns {Promise<{shots:number,episodes:number}|null>} Pending totals, or null if the video project is unavailable.
+ */
+export async function workbenchAttentionSummary(input){
+ const project=input.source?await quiet(readWorkbenchProject(input)):null;
+ if(!project)return null;
+ const episodes=pendingEpisodes(project);
+ return {shots:episodes.reduce((sum,episode)=>sum+episode.failed,0),episodes:episodes.length};
+}
+
+const pendingShots=episode=>episode.shots.flatMap((shot,index)=>
+ shot.latest?.state==='failed'&&shot.chosen?.state!=='done'&&ID.shot.test(shot.id)
+  ?[{id:shot.id,number:index+1,reason:shot.latest.reason}]:[]);
+
+async function attentionData({source,cookie,project,page,after}){
+ const episodes=pendingEpisodes(project);
+ const pages=Math.max(1,Math.ceil(episodes.length/ATTENTION_PAGE_SIZE));
+ const current=Math.min(page,pages);
+ if(after){
+  const remaining=episodes.filter(episode=>episode.number>=after.episode);
+  for(const summary of remaining.slice(0,ATTENTION_PAGE_SIZE)){
+   const detail=await quiet(source.episode(cookie,summary.id));
+   if(!detail)return {page:current,unavailable:summary.number};
+   const position=summary.number===after.episode?detail.shots.findIndex(shot=>shot.id===after.shot)+1:0;
+   const next=pendingShots(detail).find(shot=>shot.number>position);
+   if(next){
+    const page=Math.floor(episodes.indexOf(summary)/ATTENTION_PAGE_SIZE)+1;
+    return {next:{episode:summary.number,shot:next.id,page}};
+   }
+  }
+  return {page:current,continueAt:remaining[ATTENTION_PAGE_SIZE]?.number??null};
+ }
+ const shown=episodes.slice((current-1)*ATTENTION_PAGE_SIZE,current*ATTENTION_PAGE_SIZE);
+ const groups=await Promise.all(shown.map(async summary=>{
+  const detail=await quiet(source.episode(cookie,summary.id));
+  return {episode:summary.number,shots:detail?pendingShots(detail):null};
+ }));
+ return {page:current,pages,groups};
+}
+
 /**
  * Versions of each shot: the clips that cover it, oldest first, numbered from 1.
  * @param {object[]} clips Clips of one episode, any order.
@@ -197,11 +247,11 @@ export function versionsByShot(clips){
  * newest card the viewer may see.
  * @param {Array<{account:string,items:object[]}>} cards Asset cards of the drama, newest first (`assetCardsOf`).
  * @param {string|null} owner The video project's owner.
- * @returns {Map<string,{id:string,name:string,category:string,picked:number|null,versions:object[]}>} Asset name → card item.
+ * @returns {Map<string,{id:string,name:string,category:string,picked:number|null,versions:object[],account:string}>} Asset name → card item and the account whose card supplied it.
  */
 export function assetsByName(cards,owner){
  const ordered=[...cards.filter(card=>card.account===owner),...cards.filter(card=>card.account!==owner)],out=new Map();
- for(const card of ordered)for(const item of card.items??[])if(!out.has(item.name))out.set(item.name,item);
+ for(const card of ordered)for(const item of card.items??[])if(!out.has(item.name))out.set(item.name,{...item,account:card.account});
  return out;
 }
 
@@ -251,11 +301,11 @@ const unreadable=error=>{
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs',episode?:number|null,jobState?:string,jobSource?:string,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
- *  Gateway source, viewer identity, current view, task filters, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs'|'attention',episode?:number|null,jobState?:string,jobSource?:string,attentionPage?:number,attentionAfter?:{episode:number,shot:string|null}|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
+ *  Gateway source, viewer identity, current view and filters, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `csrf`, `why`, `kind`, `nameOf` and `now`.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,jobState='',jobSource='',confirm=null,cards,sign,origin,saveConfirmation,money=true}){
+export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,jobState='',jobSource='',attentionPage=1,attentionAfter=null,confirm=null,cards,sign,origin,saveConfirmation,money=true}){
  const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,confirm:null,error:null,cards:[],jobs:{clips:[],places:new Map(),byId:new Map(),total:0,filters:{episode:number,state:jobState,source:jobSource}}};
  const items=cards.flatMap(card=>card.items??[]);
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
@@ -268,11 +318,14 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  if(!source){out.error='视频项目还没开';return out;}
  let full;
  try{
-  const found=pickProject(await source.projects(cookie),{name,viewer});
-  if(!found)return out;
-  full=await source.project(cookie,found.id);
+  full=await readWorkbenchProject({source,cookie,name,viewer});
+  if(!full)return out;
  }catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
  out.project=full;out.assets=assetsByName(cards,full.owner);
+ if(tab==='attention'){
+  out.attention=await attentionData({source,cookie,project:full,page:attentionPage,after:attentionAfter});
+  return out;
+ }
  const episodes=full.episodes??[];
  if(tab==='jobs'){
   const selected=episodes.find(item=>item.number===number);
@@ -287,16 +340,17 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    (!jobState||clip.state===jobState)&&(!jobSource||clip.entrance===jobSource));
   const wanted=[...new Set(out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id))].filter(id=>numbers.has(id)).slice(0,12);
   const read=new Map((await Promise.all(wanted.map(async id=>[id,await quiet(source.episode(cookie,id))]))).filter(([,value])=>value));
-  const shotIndexes=new Map([...read].map(([id,episode])=>[id,new Map(episode.shots.map((shot,index)=>[shot.id,index+1]))]));
+  const shotIndexes=new Map([...read].map(([id,episode])=>[id,new Map(episode.shots.map((shot,index)=>[shot.id,{id:shot.id,number:index+1,latest:shot.latest}]))]));
   const versions=versionsByShot(all);
   for(const list of versions.values())for(const clip of list)if(!out.jobs.byId.has(clip.id))out.jobs.byId.set(clip.id,clip);
   for(const clip of out.jobs.clips){
    const indexes=shotIndexes.get(clip.episode_id);
-   const places=(clip.shots??[]).map(id=>({id,number:indexes?.get(id)})).filter(place=>place.number!==undefined).sort((a,b)=>a.number-b.number);
+   const places=(clip.shots??[]).map(id=>indexes?.get(id)).filter(Boolean).sort((a,b)=>a.number-b.number);
    const first=places[0],last=places.at(-1);
    out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,shot:first?.id??null,
     span:first?(first===last?String(first.number):first.number+'–'+last.number):null,
-    unmatched:!clip.shots?.length||!!indexes&&!first,n:out.jobs.byId.get(clip.id)?.n??null});
+    unmatched:!clip.shots?.length||!!indexes&&!first,n:out.jobs.byId.get(clip.id)?.n??null,
+    canRetry:clip.shots?.length===1&&first?.latest?.id===clip.id&&first.latest.state==='failed'});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);
