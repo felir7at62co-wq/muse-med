@@ -28,11 +28,21 @@ async function fixture(channels: 1 | 2 = 2, volume = 1) {
     donor: { startSample: 120_000, endSample: 128_640 }, ambience: { startSample: 168_000, endSample: 168_960 },
     gain: .72, fadeSamples: 264 }
   const args = { project, episode: 14, reordered, recipe }
-  const decode = async (path: string, name: string) => {
+  const decode = async (path: string, name: string, playbackSamples: number) => {
+    const clock = await runner.runCommand(ffprobe, ['-v', 'error', '-select_streams', 'a:0',
+      '-show_entries', 'stream=sample_rate,channels,time_base,start_pts,duration_ts', '-of', 'json', path])
+    expect(clock.code, clock.stderr).toBe(0)
+    expect(JSON.parse(clock.stdout).streams).toEqual([
+      { sample_rate: '48000', channels, time_base: '1/48000', start_pts: 0, duration_ts: playbackSamples },
+    ])
     const output = join(project, name)
-    const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', '-i', path, '-map', '0:a:0', '-c:a', 'pcm_s16le', '-f', 's16le', output])
+    // Raw AAC decoding can include encoder padding beyond the stream's playback duration.
+    const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', '-i', path, '-map', '0:a:0',
+      '-af', `atrim=end_sample=${playbackSamples}`, '-c:a', 'pcm_s16le', '-f', 's16le', output])
     expect(result.code, result.stderr).toBe(0)
-    return await readFile(output)
+    const pcm = await readFile(output)
+    expect(pcm.length).toBe(playbackSamples * channels * 2)
+    return pcm
   }
   const video = async (path: string) => {
     const result = await runner.runCommand(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_packets',
@@ -56,10 +66,9 @@ it.skipIf(!hasFfmpeg).each([1, 2] as const)('preserves video packets and outside
   expect(await fileSha256(result.output.path)).toBe(result.output.sha256)
   expect(await fileSha256(args.reordered.output.path)).toBe(args.reordered.output.sha256)
   expect(await f.video(result.output.path)).toBe(await f.video(args.reordered.output.path))
-  const before = await f.decode(args.reordered.output.path, 'before-test.pcm')
-  const after = await f.decode(result.output.path, 'after-test.pcm')
+  const before = await f.decode(args.reordered.output.path, 'before-test.pcm', 192_000)
+  const after = await f.decode(result.output.path, 'after-test.pcm', 192_000)
   const stride = channels * 2, start = args.recipe.target.startSample * stride, end = args.recipe.target.endSample * stride
-  expect(after.length).toBe(before.length)
   expect(after.subarray(0, start)).toEqual(before.subarray(0, start))
   expect(after.subarray(end)).toEqual(before.subarray(end))
   expect(after.subarray(start, start + stride)).toEqual(before.subarray(start, start + stride))
