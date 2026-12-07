@@ -32,7 +32,7 @@ inject(deps: Inject, callback: Plugin.Function<void>): Fiber & PromiseLike<Fiber
 
 **返回** fiber；对其执行 await 会在加载完成后结束等待。
 
-[源码](../../vendor/cordis/src/registry.ts#L176)
+[源码](../../vendor/cordis/src/registry.ts#L178)
 
 ### ctx.plugin(plugin, ...args)
 
@@ -55,7 +55,7 @@ plugin<P extends Plugin>(plugin: P, ...args: Spread<GetPluginConfig<P>>): Fiber 
 
 **返回** fiber；对其执行 await 会在加载完成后结束等待（如果发生配置错误或启动错误，则会被拒绝）。
 
-[源码](../../vendor/cordis/src/registry.ts#L185)
+[源码](../../vendor/cordis/src/registry.ts#L187)
 
 ## Plugin
 
@@ -112,6 +112,8 @@ namespace Plugin {
     name?: string
     /** Every live fiber of this plugin (one per `ctx.plugin()` call). */
     fibers: DisposableList<Fiber>
+    /** The live fibers of this plugin that declare each service name in `inject`, so a service change visits only them. */
+    injectors: Map<string, Set<Fiber>>
     /** The executable entrypoint all fibers share (registry identity key). */
     callback: globalThis.Function
     /** Standard-schema validator applied to each fiber's config. */

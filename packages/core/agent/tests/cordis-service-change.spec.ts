@@ -36,6 +36,15 @@ const provider = (name: 'greeter' | 'clock', value: object) => ({
   },
 })
 
+/** Count every `name in fiber.inject` question put to these fibers. */
+function countQuestions(fibers: readonly Fiber[]): () => number {
+  let asked = 0
+  for (const fiber of fibers) {
+    fiber.inject = new Proxy(fiber.inject, { has(target, name) { asked++; return Reflect.has(target, name) } })
+  }
+  return () => asked
+}
+
 describe('a service change reaches the fibers that inject it', () => {
   it('activates a dependent when the service appears and deactivates it when the service is withdrawn', async () => {
     const { root } = rootContext()
@@ -96,6 +105,17 @@ describe('a service change reaches the fibers that inject it', () => {
     await root.plugin(provider('greeter', { hello: 'world' })).await()
     expect(runs).toBe(0)
   })
+
+  it('does not ask a fiber that injects nothing about a changed service, however many such fibers there are', async () => {
+    const { root, fibers } = rootContext()
+    const bystander = { name: 'bystander', apply() { /* provides and injects nothing */ } }
+    await Promise.all(Array.from({ length: 120 }, () => root.plugin(bystander).await()))
+    const asked = countQuestions(fibers)
+    const source = root.plugin(provider('greeter', { hello: 'world' }))
+    await source.await()
+    await source.dispose()
+    expect(asked()).toBe(0)
+  })
 })
 
 describe('unloading a fiber that provides a service', () => {
@@ -124,5 +144,20 @@ describe('unloading a fiber that provides a service', () => {
     expect(dependent.state).toBe(FiberState.ACTIVE)
     await source.dispose()
     expect(dependent.state).not.toBe(FiberState.ACTIVE)
+  })
+
+  it('does not ask the fibers that inject nothing about what it provided', async () => {
+    const { root, fibers } = rootContext()
+    const bystander = { name: 'bystander', apply() { /* nothing */ } }
+    await Promise.all(Array.from({ length: 80 }, () => root.plugin(bystander).await()))
+    const dependent = root.plugin({ name: 'needs-clock', inject: ['clock'], apply() { /* runs while the clock exists */ } })
+    const source = root.plugin(provider('clock', { now: 1 }))
+    await source.await()
+    await dependent.await()
+    const asked = countQuestions(fibers.filter(fiber => fiber.name === 'bystander'))
+
+    await source.dispose()
+    expect(dependent.state).not.toBe(FiberState.ACTIVE)
+    expect(asked()).toBe(0)
   })
 })

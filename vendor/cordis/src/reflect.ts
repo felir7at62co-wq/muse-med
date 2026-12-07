@@ -334,7 +334,19 @@ export class ReflectService {
    */
   notify(names: string[], filter = (ctx: Context, name: string) => ctx[symbols.isolate][name] === this.ctx[symbols.isolate][name]) {
     for (const runtime of this.ctx.registry.values()) {
-      for (const fiber of runtime.fibers) {
+      // Only the fibers that inject one of the names can be affected; they are visited in the order they were created.
+      let candidates: Fiber[] | undefined
+      for (const name of names) {
+        const injectors = runtime.injectors.get(name)
+        if (!injectors) continue
+        candidates ??= []
+        for (const fiber of injectors) if (!candidates.includes(fiber)) candidates.push(fiber)
+      }
+      if (!candidates) continue
+      if (candidates.length > 1) candidates.sort((left, right) => (left.uid ?? 0) - (right.uid ?? 0))
+      for (const fiber of candidates) {
+        // A fiber that left the runtime while an earlier one was refreshed is not visited, as when iterating `runtime.fibers`.
+        if (!names.some(name => runtime.injectors.get(name)?.has(fiber))) continue
         let hasUpdate = false
         for (const name of names) {
           if (!(name in fiber.inject)) continue
