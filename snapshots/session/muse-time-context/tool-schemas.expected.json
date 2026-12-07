@@ -531,7 +531,7 @@
     },
     {
       "name": "drama_prep",
-      "description": "把一部剧的原片目录交给后台预先处理字幕识别，供转写 Bot 的 video_ocr 直接取用；不调用模型、不花钱。只列这一层目录里的视频文件（不进子目录），按文件名里的集号排序：第 1 集先做，其余按集号排在 Bot 前面，最多比 Bot 正在看的集多 12 集。派剧给转写 Bot 时调用一次；再次调用同一目录只返回每集的处理进度。paused_for_disk 或 paused_for_capacity 为 true 表示预取已暂停，已准备好的字幕照常可用，其余部分由 video_ocr 当场识别。",
+      "description": "把一部剧的原片目录交给后台预先处理字幕识别，供转写 Bot 的 video_ocr 直接取用；不调用模型、不花钱。只列这一层目录里的视频文件（不进子目录），按文件名里的集号排序：第 1 集先做，其余按集号排在 Bot 前面，最多比 Bot 正在看的集多 12 集。派剧给转写 Bot 时调用一次；再次调用同一目录只返回每集的处理进度。paused_for_disk 或 paused_for_capacity 为 true 表示预取已暂停，已准备好的字幕照常可用，其余部分由 video_ocr 当场识别。running 和 queued 是正在处理和排队的集数；排队的集写出前面还有几个（ahead）和预计要等多久（estimated_wait_seconds），处理到一半的集写出已处理的时间段（ready_ranges）；queued 有数而 running 为 0 时 note 会说明，这时不要干等预处理。",
       "parameters": {
         "type": "object",
         "properties": {
