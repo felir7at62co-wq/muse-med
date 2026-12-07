@@ -38,6 +38,8 @@ kind: "package-reference"
 
 
 
+目录记录携带图片版本标识，由核验元数据、图片 ETag 和字节数计算。对于列表中缺失的图片，人物库检查对象头，确认图片已删除后将其移出目录。
+
 <a id="recommendation-policy"></a>
 ## 推荐策略
 

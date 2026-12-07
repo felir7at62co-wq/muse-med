@@ -29,6 +29,8 @@ Images are provided through the framework resource model. Thumbnail and full-ima
 
 The Host projects its volatile `syncIntervalMs` through the `ui-character-library` configuration form. Only catalog loading waits for that projection and validates its value; application startup remains available while settings are pending. Missing or invalid settings appear as a catalog failure with the page's retry action. Later completed reads use the latest interval. The delay defaults to 30000 and accepts whole milliseconds from 1000 to 300000. An open catalog reads again after each completed request and this delay, so new and removed cloud references appear without reopening or manually refreshing the page. Subscribers to the same catalog address share one read stream; leaving the page or disposing the plugin cancels its request or waiting interval. A failed catalog read retains the last result and retries at the next interval.
 
+When an image revision changes, the thumbnail and any open preview reload the verified image. Removing the selected reference from the catalog closes its preview.
+
 <a id="model-experience"></a>
 ## Model Experience
 

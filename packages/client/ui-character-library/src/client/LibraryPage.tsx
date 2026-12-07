@@ -1,5 +1,5 @@
 /** Read-only catalog cards and verified image previews. */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, IconLoadingOutlineRegular, IconSearchOutlineRegular, IconWarningOutlineRegular, Input, Modal, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CharacterLibraryEntry } from '@deepseek-ai/dsh-api-character-library/types'
@@ -14,12 +14,14 @@ type CardProps = Pick<PageProps, 'useResource' | 't'> & {
   readonly onOpen: () => void
 }
 
-function imageAddress(id: string, revision: number): string {
-  return `dsh-resource://character-library-image/${encodeURIComponent(id)}?revision=${revision}`
+function imageAddress(entry: CharacterLibraryEntry, revision: number): string {
+  const params = new URLSearchParams({ revision: String(revision) })
+  if (entry.imageRevision !== undefined) params.set('imageRevision', entry.imageRevision)
+  return `dsh-resource://character-library-image/${encodeURIComponent(entry.catalogAssetId)}?${params}`
 }
 
 function CharacterCard({ entry, revision, onOpen, useResource, t }: CardProps): ReactNode {
-  const image = useResource<'character-library-image'>(imageAddress(entry.catalogAssetId, revision))
+  const image = useResource<'character-library-image'>(imageAddress(entry, revision))
   return <button type="button" className={s.card} onClick={onOpen} aria-label={`${t('preview')}: ${entry.originalAssetId}`}>
     <div className={s.thumbnail} aria-busy={image.status === 'loading'}>
       {image.value === undefined
@@ -44,19 +46,23 @@ export function LibraryPage({ useResource, t }: PageProps): ReactNode {
   const [query, setQuery] = useState('')
   const [cursors, setCursors] = useState<readonly string[]>([])
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState<CharacterLibraryEntry | null>(null)
+  const [selectedId, setSelectedId] = useState<CharacterLibraryEntry['catalogAssetId'] | null>(null)
   const status = useResource<'character-library-status'>(`dsh-resource://character-library-status/current?revision=${revision}`)
   const parameters = new URLSearchParams({ collection, query, revision: String(revision) })
   const cursor = cursors.at(-1)
   if (cursor !== undefined) parameters.set('cursor', cursor)
   const catalog = useResource<'character-library-catalog'>(status.value?.configured === true
     ? `dsh-resource://character-library-catalog/current?${parameters}` : 'library://inactive')
-  const preview = useResource<'character-library-image'>(selected === null ? 'library://inactive' : imageAddress(selected.catalogAssetId, revision))
   const entries = catalog.value?.entries ?? []
+  const selected = entries.find(entry => entry.catalogAssetId === selectedId) ?? null
+  const preview = useResource<'character-library-image'>(selected === null ? 'library://inactive' : imageAddress(selected, revision))
+  useEffect(() => {
+    if (catalog.status === 'live' && selectedId !== null && selected === null) setSelectedId(null)
+  }, [catalog.status, selected, selectedId])
   const nextCursor = catalog.value?.nextCursor
   const refresh = (): void => { setCursors([]); setRevision(value => value + 1) }
-  const chooseCollection = (value: Collection): void => { setCollection(value); setCursors([]); setSelected(null) }
-  const search = (): void => { setQuery(draft.trim()); setCursors([]); setSelected(null) }
+  const chooseCollection = (value: Collection): void => { setCollection(value); setCursors([]); setSelectedId(null) }
+  const search = (): void => { setQuery(draft.trim()); setCursors([]); setSelectedId(null) }
   const loading = status.status === 'loading' || catalog.status === 'loading'
   const failed = status.status === 'failed' || catalog.status === 'failed'
   const previewTitle = selected === null ? t('preview') : selected.originalAssetId
@@ -86,7 +92,7 @@ export function LibraryPage({ useResource, t }: PageProps): ReactNode {
         {!loading && !failed && status.value?.configured === true && entries.length === 0 && <div className={s.empty}>{t('empty')}</div>}
         {entries.length > 0 && <div className={s.grid}>{entries.map(entry => <CharacterCard
           key={entry.catalogAssetId} entry={entry} revision={revision} useResource={useResource} t={t}
-          onOpen={() => { setSelected(entry) }}
+          onOpen={() => { setSelectedId(entry.catalogAssetId) }}
         />)}</div>}
       </div>
       {(entries.length > 0 || cursors.length > 0) && <footer className={s.footer}>
@@ -98,7 +104,7 @@ export function LibraryPage({ useResource, t }: PageProps): ReactNode {
         </div>
       </footer>}
     </section>
-    <Modal open={selected !== null} onClose={() => { setSelected(null) }} title={previewTitle} closeLabel={t('close')} description={t('referenceOnly')} className={s.modal as string}>
+    <Modal open={selected !== null} onClose={() => { setSelectedId(null) }} title={previewTitle} closeLabel={t('close')} description={t('referenceOnly')} className={s.modal as string}>
       {preview.status === 'loading' && <div className={s.previewState} aria-label={t('loading')}><IconLoadingOutlineRegular size={24} /></div>}
       {preview.status === 'failed' && <div role="alert" className={s.notice}>{t('previewFailed')}<Button onClick={refresh}>{t('retry')}</Button></div>}
       {preview.value !== undefined && <img className={s.preview} src={preview.value.dataUrl} alt={previewTitle} />}

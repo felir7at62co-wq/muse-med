@@ -290,6 +290,26 @@ describe('read-only character library', () => {
     expect(store.calls.filter(call => call.startsWith('list:'))).toContain('list:' + URBAN_PREFIX)
   })
 
+  it('refreshes the browse image revision for same-key, same-size replacements without reading the image', async () => {
+    const { store, library } = setup()
+    const fixture = v2('replace-image', jpeg)
+    seed(store, fixture)
+    const readRevision = async (): Promise<string | undefined> => (await library.browse()).entries[0]?.imageRevision
+    const first = await readRevision()
+    expect(first).toMatch(/^[0-9a-f]{64}$/)
+    expect(await readRevision()).toBe(first)
+    expect(jpegChanged.byteLength).toBe(jpeg.byteLength)
+    store.seed(fixture.imageKey, jpegChanged, 'image/jpeg')
+    const updated = await readRevision()
+    expect(updated).toMatch(/^[0-9a-f]{64}$/)
+    expect(updated).not.toBe(first)
+    expect(store.calls).not.toContain('get:' + fixture.imageKey)
+    expect(store.calls).not.toContain('head:' + fixture.imageKey)
+    store.objects.delete(fixture.imageKey)
+    expect((await library.browse()).entries).toEqual([])
+    expect(store.calls).toContain('head:' + fixture.imageKey)
+  })
+
   it('sanitizes untrusted tags and projects absent optional claims as empty lists', async () => {
     const { store, library } = setup()
     const absent = v2('absent-claims', jpeg)
