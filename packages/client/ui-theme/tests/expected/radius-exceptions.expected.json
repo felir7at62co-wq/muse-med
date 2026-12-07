@@ -25,9 +25,6 @@
     ".openButton::after: border-radius: 10px",
     ".deleteButton: border-radius: 6px"
   ],
-  "ui-schedule/src/client/ScheduleCreateCard.module.css": [
-    ".leading: border-radius: 10px"
-  ],
   "ui-schedule/src/client/TaskManagerPage.module.css": [
     ".headerAction: border-radius: 16px",
     ".filterTab: border-radius: 14px",
