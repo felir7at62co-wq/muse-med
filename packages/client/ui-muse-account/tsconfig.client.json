@@ -19,6 +19,15 @@
       "path": "../../client/locale/tsconfig.client.json"
     },
     {
+      "path": "../store"
+    },
+    {
+      "path": "../ui-chat/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
       "path": "../../client/ui-primitives"
     },
     {
@@ -34,6 +43,12 @@
       "path": "../../host/muse-account/tsconfig.host.json"
     },
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../core/tool-executor-ptc"
+    },
+    {
       "path": "../ui-message-feedback"
     }
   ],
@@ -43,6 +58,8 @@
     "src/client/index.ts",
     "src/client/mount.ts",
     "src/client/locales.ts",
+    "src/client/console-card-definition.ts",
+    "src/client/MuseConsoleCard.tsx",
     "src/client/MuseAccountLauncher.tsx",
     "src/client/MuseAccountOnboarding.tsx",
     "src/client/MuseAccountDetails.tsx",

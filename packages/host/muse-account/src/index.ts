@@ -24,6 +24,8 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
+import { MuseConsoleCards } from './console-cards.ts'
+import { mountMuseConsoleCardTool } from './console-card-tool.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -107,6 +109,8 @@ export interface Config {
   readonly feedbackExcerptChars: number
   /** Register explicit feedback submission and owner-scoped status tools. */
   readonly feedbackTools: boolean
+  /** Show account-scoped Console cards and user-confirmed task edits. */
+  readonly consoleCards: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /** Deadline for a company media metadata or receipt request. */
@@ -196,6 +200,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   asrQueryTimeoutMs: Schema.number().step(1).min(1_000).max(30_000).default(10_000),
   feedbackExcerptChars: Schema.number().step(1).min(100).max(1_200).default(1_000),
   feedbackTools: Schema.boolean().default(false),
+  consoleCards: Schema.boolean().default(false),
   mediaTools: Schema.boolean().default(false),
   mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -327,6 +332,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     readMessages: request => ctx.sessions.get(request.sessionId)?.deriveMessages(),
     secrets: () => feedbackSecrets(ctx) })
   if (config.feedbackTools) mountMuseFeedbackTools(ctx, feedback)
+  if (config.consoleCards) {
+    await ctx.plugin(MuseConsoleCards, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
+    mountMuseConsoleCardTool(ctx)
+  }
   const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
   const mediaPostprocess = new MuseMediaPostprocessClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
