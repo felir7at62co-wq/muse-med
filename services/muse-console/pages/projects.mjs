@@ -106,10 +106,10 @@ ${stageBar(project.stage)}
  const results=lines.length?`<div class="tw"><div class="row pj th"><span>剧名</span><span>阶段</span><span>成员</span><span>出片</span><span>最近</span><span style="text-align:right">${escape(costWord)}</span><span></span></div>${lines.join('')}</div>`:`<p class="note project-empty">${connected?(filtered?'没有符合条件的项目':'没有项目'):'生成记录还没接上'}</p>`;
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1>${tabs}</div>
 <div class="stats"><div class="stat"><span class="sl">${filtered?'匹配项目':'项目'}</span><span class="sv big">${number(shown.length)}</span></div><div class="stat"><span class="sl">已出片</span><span class="sv">${number(videos)} 集</span></div><div class="stat"><span class="sl">出图</span><span class="sv">${number(images)} 张</span></div><div class="stat"><span class="sl">${escape(costWord)}</span><span class="sv">${fen(money)}</span></div></div>
-${filters}<div class="card">${results}</div>`;
+${filters}<div class="card" data-project-list>${results}</div>`;
 }
 
-const projectHeading=(base,name,view,extra='')=>`<div class="head"><span class="project-crumb"><a class="project-back" href="${escape(base+'/projects')}" aria-label="返回项目列表">${icon(CHEVRON)}项目</a><span aria-hidden="true">/</span></span><h1>${escape(name)}</h1>${seg([{label:'总览',on:view==='overview',href:projectHref(base,name)},{label:'工作台',on:false,href:projectHref(base,name,'workbench')},{label:'历史出图',on:view==='assets',href:projectHref(base,name,'assets')},{label:'资产版本',on:false,href:assetCardHref(base,name)}],'项目视图')}${extra}</div>`;
+const projectHeading=(base,name,view,extra='')=>`<div class="head"><span class="project-crumb" data-project-return><a class="project-back" href="${escape(base+'/projects')}" aria-label="返回项目列表">${icon(CHEVRON)}项目</a><span aria-hidden="true">/</span></span><h1>${escape(name)}</h1>${seg([{label:'总览',on:view==='overview',href:projectHref(base,name)},{label:'工作台',on:false,href:projectHref(base,name,'workbench')},{label:'历史出图',on:view==='assets',href:projectHref(base,name,'assets')},{label:'资产版本',on:false,href:assetCardHref(base,name)}],'项目视图')}${extra}</div>`;
 
 const KIND_WORD={image:'图',video:'视频',upscale:'超分',erase:'擦字幕'};
 const RESULT={done:['ok','成功'],failed:['bad','失败'],canceled:['off','取消'],uncertain:['warn','不确定'],queued:['run','排队'],running:['run','进行中']};

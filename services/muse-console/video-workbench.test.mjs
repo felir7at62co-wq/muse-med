@@ -152,7 +152,7 @@ async function serve({now=Date.now}={}){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const page=(who,path)=>fetch(origin+path,{headers:{cookie:'__Host-muse='+who},redirect:'manual'});
- const post=(who,fields)=>fetch(origin+'/console/workbench',{method:'POST',redirect:'manual',headers:{cookie:'__Host-muse='+who,origin:'https://muse.test','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf:formToken(secret,who),...fields}).toString()});
+ const post=(who,fields,path='/console/workbench')=>fetch(origin+path,{method:'POST',redirect:'manual',headers:{cookie:'__Host-muse='+who,origin:'https://muse.test','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf:formToken(secret,who),...fields}).toString()});
  return {videoProjects,state,page,post,signs:()=>signs,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 const HREF='/console/workbench?p='+encodeURIComponent(NAME);
@@ -202,6 +202,44 @@ test('视频 shows a finished preview or compact generation status alongside the
  }finally{await app.close();}
 });
 
+test('shot status counts match the latest attempt and filter cards without renumbering them',async()=>{
+ const app=await serve();
+ try{
+  const readEpisode=app.videoProjects.episode,readClips=app.videoProjects.clips;
+  app.videoProjects.episode=async(cookie,id)=>{
+   const episode=await readEpisode(cookie,id);
+   return id===EP2?{...episode,id:EP2,number:2,shots:[shot(9,{episode_id:EP2})]}:
+    {...episode,shots:[...episode.shots,shot(5),shot(6),shot(7),shot(8,{latest:{id:C(10),state:'failed'}})]};
+  };
+  app.videoProjects.clips=async(cookie,where)=>where.episode===EP2?[]:[
+   ...await readClips(cookie,where),clip(6,{state:'failed',media:null}),
+   clip(7,{shots:[S(5)],state:'queued',media:null}),clip(8,{shots:[S(6)],state:'uncertain',media:null}),clip(9,{shots:[S(7)]}),
+  ];
+  const expected=[['unstarted','未生成',1,[4]],['running','生成中',3,[2,5,6]],['failed','失败',3,[1,3,8]],['done','已生成',1,[7]]];
+  for(const [key,label,count,shots] of expected){
+   const response=await app.page('c',HREF+'&ep=1&shots='+key+(key==='failed'?'&part=wb':''));
+   assert.equal(response.status,200);
+   const html=await response.text();
+   assert.match(html,/aria-label="镜头状态"[\s\S]*?>全部 <b>8<\/b>/);
+   assert.match(html,new RegExp('shots='+key+'" aria-current="page"[^>]*>'+label+' <b>'+count+'</b>'));
+   assert.deepEqual([...html.matchAll(/<article[^>]* id="([^"]+)"[^>]*>[\s\S]*?<h2>镜头 (\d+)<\/h2>/g)].map(match=>match.slice(1)),
+    shots.map(number=>[S(number),String(number)]));
+   if(key==='unstarted'){
+    assert.match(html,/data-live-every="4"/);
+    assert.match(html,/class="wep" href="[^"]+&amp;ep=2&amp;shots=unstarted"/);
+   }
+   if(key==='running')assert.match(html,/aria-label="生成中 3 镜，包含排队、生成中和结果不明"/);
+   if(key==='failed'){
+    assert.match(html,/<div class="vbox"><video src="\/console\/workbench\/clip\?id=cl_0000000000000002"/);
+    assert.match(html,/id="sh_0000000000000008"[\s\S]*?<b>没出来<\/b>[\s\S]*?<small>仅显示镜头状态<\/small>/);
+   }
+  }
+  const empty=await (await app.page('c',HREF+'&ep=2&shots=failed')).text();
+  assert.match(empty,/没有符合条件的镜头。 <a class="t" href="[^"]+&amp;ep=2">查看全部镜头<\/a>/);
+  assert.doesNotMatch(empty,/<article class="vc/);
+ }finally{await app.close();}
+});
+
 test('a chosen preview stays playable while a newer attempt is running or has failed',()=>{
  const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:2,done:2,making:1,failed:1,seconds:10}]};
  const shots=[shot(1,{chosen_clip:C(1)}),shot(2,{chosen_clip:C(3)})];
@@ -225,7 +263,7 @@ test('生成任务 lists every clip with its place, and a 剧变 clip that match
  try{
   const html=await (await app.page('c',HREF+'&w=jobs')).text();
   assert.equal((html.match(/<tr data-key=/g)??[]).length,5);
-  assert.match(html,/<td>林晓 · Muse<\/td><td><span class="wtag us">Muse<\/span><\/td><td>第 1 集 · 镜头 1 <a class="wjump" href="\/console\/workbench\?p=[^"]+&amp;ep=1#sh_0000000000000001"[^>]*>查看镜头/);
+  assert.match(html,/<td>林晓 · Muse<\/td><td><span class="wtag us">Muse<\/span><\/td><td>第 1 集 · 镜头 1 <a class="wjump" href="\/console\/workbench\?p=[^"]+&amp;ep=1&amp;fromJobs=1[^"]*#sh_0000000000000001"[^>]*>查看镜头/);
   assert.match(html,/<dt>来源<\/dt><dd><span class="wtag us">Muse<\/span><\/dd>/);
   assert.match(html,/<span class="wmiss">没对上镜头<\/span> · 分镜卡 13/);
   assert.match(html,/href="\/console\/jubian\/project\?id=42">剧变项目<\/a>/);
@@ -249,7 +287,8 @@ test('生成任务 combines source, state and episode on GET and live refresh',a
   assert.match(html,/href="\/console\/workbench\?p=[^"]+&amp;w=jobs">清除筛选<\/a>/);
   assert.deepEqual([...html.matchAll(/<tr data-key="([^"]+)"/g)].map(match=>match[1]),[C(3)]);
   const jump=html.match(/class="wjump" href="([^"]+)"/)?.[1]?.replaceAll('&amp;','&');
-  assert.ok(jump?.endsWith('&ep=1#'+S(2)));
+  assert.match(jump,/&ep=1&fromJobs=1/);
+  assert.ok(jump.endsWith('#'+S(2)));
   const video=await (await app.page('c',jump.split('#')[0])).text();
   assert.match(video,new RegExp(`<article[^>]+id="${S(2)}"`));
   assert.doesNotMatch(jump,/[?&](?:confirm|note|w)=/);
@@ -271,6 +310,52 @@ test('生成任务 combines source, state and episode on GET and live refresh',a
   assert.match(noTasks,/还没有生成任务/);
   assert.doesNotMatch(noTasks,/没有符合筛选条件的生成任务/);
   assert.ok(!app.videoProjects.calls.some(([op])=>['choose','edit','quote','submit'].includes(op)));
+ }finally{await app.close();}
+});
+
+test('a job jump returns to the same filters and row after navigating or editing the shot',async()=>{
+ const app=await serve();
+ const origin='https://muse.test';
+ const path=url=>url.pathname+url.search;
+ const href=(html,label)=>{
+  const value=html.match(new RegExp(`href="([^"]+)"[^>]*>${label}<`))?.[1];
+  assert.ok(value,label);
+  return new URL(value.replaceAll('&amp;','&'),origin);
+ };
+ const get=async url=>(await app.page('c',path(url))).text();
+ try{
+  const jobs=new URL(HREF+'&w=jobs&ep=1&state=failed&source=ours',origin);
+  const jump=href(await get(jobs),'查看镜头');
+  assert.equal(jump.hash,'#'+S(3));
+  assert.deepEqual(Object.fromEntries(jump.searchParams),{p:NAME,ep:'1',fromJobs:'1',jobEp:'1',jobState:'failed',jobSource:'ours',jobClip:C(4)});
+  jump.searchParams.set('shots','failed');
+  const video=await get(jump);
+  const back=href(video,'返回生成任务');
+  assert.equal(path(back),path(jobs));
+  assert.equal(back.hash,'#job-'+C(4));
+  const restored=await get(back);
+  assert.match(restored,new RegExp(`<tr data-key="${C(4)}" id="job-${C(4)}"`));
+  assert.deepEqual([...restored.matchAll(/<tr data-key="([^"]+)"/g)].map(match=>match[1]),[C(4)]);
+  const retry=href(video,'再试');
+  assert.equal(retry.searchParams.get('shots'),'failed');
+  assert.equal(retry.searchParams.get('jobClip'),C(4));
+  const cancel=href(await get(retry),'取消');
+  assert.equal(cancel.pathname,jump.pathname);
+  assert.equal(cancel.hash,jump.hash);
+  assert.deepEqual(Object.fromEntries(cancel.searchParams),Object.fromEntries(jump.searchParams));
+  const editAction=video.match(new RegExp(`<form class="ved" id="ed-${S(3)}"[^>]*action="([^"]+)"`))?.[1];
+  assert.ok(editAction);
+  const updated=await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(3),rev:'4',prompt:'重写',seconds:'5'},editAction.replaceAll('&amp;','&'));
+  assert.equal(updated.status,303);
+  assert.equal(new URL(updated.headers.get('location'),origin).href,cancel.href);
+  const direct=await (await app.page('c',HREF+'&ep=1&shots=failed')).text();
+  assert.doesNotMatch(direct,/返回生成任务/);
+  const malformed=await (await app.page('c',HREF+'&ep=1&fromJobs=1&jobEp=12345&jobState=constructor&jobSource=constructor&jobClip=%2F%2Fother.invalid')).text();
+  const safe=href(malformed,'返回生成任务');
+  assert.equal(safe.origin,origin);
+  assert.equal(safe.pathname,'/console/workbench');
+  assert.deepEqual(Object.fromEntries(safe.searchParams),{p:NAME,w:'jobs'});
+  assert.equal(safe.hash,'');
  }finally{await app.close();}
 });
 
@@ -521,7 +606,7 @@ test('an unpriced failed video remains pending reconciliation in its card, trace
   const trace=/<aside class="wdr" id="tr-cl_0000000000000004"[\s\S]*?<\/aside>/.exec(html)[0];
   assert.match(trace,/费用待核对/);assert.doesNotMatch(trace,/已退回/);
   const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
-  assert.match(/<tr data-key="cl_0000000000000004">[\s\S]*?<\/tr>/.exec(jobs)[0],/费用待核对/);
+  assert.match(/<tr data-key="cl_0000000000000004"[^>]*>[\s\S]*?<\/tr>/.exec(jobs)[0],/费用待核对/);
  }finally{await app.close();}
 });
 

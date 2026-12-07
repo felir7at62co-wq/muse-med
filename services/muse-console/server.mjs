@@ -84,7 +84,7 @@ import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
 import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
-import {workbenchBody,workbenchHref,WORKBENCH_TABS,WORKBENCH_JOB_STATES,WORKBENCH_JOB_SOURCES} from './pages/video-workbench.mjs';
+import {workbenchBody,workbenchHref,workbenchVideoNavigation,WORKBENCH_TABS,WORKBENCH_JOB_STATES,WORKBENCH_JOB_SOURCES} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
@@ -107,6 +107,7 @@ const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRA
 const GRAPH_VERSION=createHash('sha256').update(GRAPH_JS).digest('hex').slice(0,10);
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
+const PROJECT_NAV=readFileSync(new URL('./assets/project-navigation.js',import.meta.url)),PROJECT_NAV_VERSION=createHash('sha256').update(PROJECT_NAV).digest('hex').slice(0,10);
 // The shell's phone menu and the task table's timeline, addressed by content for the same reason.
 const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=createHash('sha256').update(NAV).digest('hex').slice(0,10);
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
@@ -287,6 +288,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  gateway=timing.gateway;
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
  const base=config.basePath;
+ const projectNavScript=base+'/assets/project-navigation.js?v='+PROJECT_NAV_VERSION;
+ const projectNavTag=`<script src="${escape(projectNavScript)}" defer></script>`;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
@@ -890,6 +893,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
   const taskState=params.get('state'),taskSource=params.get('source');
   const jobState=WORKBENCH_JOB_STATES.includes(taskState)?taskState:'',jobSource=Object.hasOwn(WORKBENCH_JOB_SOURCES,taskSource)?taskSource:'';
+  const {shots:shotFilter,jobReturn}=tab==='video'?workbenchVideoNavigation(params):{shots:'',jobReturn:null};
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
   const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,jobState,jobSource,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
@@ -899,10 +903,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
-  const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
+  const body=()=>workbenchBody({...data,base,kind,shotFilter,jobReturn,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
   if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:[base+'/assets/live.js?v='+LIVE_VERSION,projectNavScript],navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -924,11 +928,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,base+'/jubian/project?id='+script);
  }
  // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
- async function workbenchPost(req,res,ctx){
+ async function workbenchPost(req,res,ctx,params){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const source=sources.videoProjects,op=form.get('op'),name=(form.get('p')??'').trim().slice(0,100),ep=/^\d{1,4}$/.test(form.get('ep')??'')?Number(form.get('ep')):undefined,shot=form.get('shot')??'';
   if(!source||!name||!/^sh_[0-9a-f]{16}$/.test(shot)||!['choose','edit','generate'].includes(op))throw status('invalid_workbench',400);
-  const back=(view={})=>workbenchHref(base,name,{ep,...view});
+  const navigation=workbenchVideoNavigation(params);
+  const back=(view={})=>workbenchHref(base,name,{ep,...navigation,...view});
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
   const confirmAgain=text=>redirect(res,back({confirm:shot,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
@@ -1224,10 +1229,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   else back({n:action==='remove'&&answer?.removed?.dtk!=='deleted'?'unconfirmed':{resume:'resumed',remove:'removed',repair:'repaired'}[action]},'douyin');
  }
 
- async function handlePost(req,res,ctx,path){
+ async function handlePost(req,res,ctx,path,params){
   if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
-  if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
+  if(path==='/workbench'){await workbenchPost(req,res,ctx,params);return;}
   // 选中, 放回, 进任务 and the rest of a drama's hold (owner 12-03). A plain form comes back to the page it was sent from
   // with what happened (`did`, or `e` with why not) and the row's anchor; a page script asking for JSON gets the same
   // answer with the row as it is now, rendered as the list renders it, to swap in place.
@@ -1397,6 +1402,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/lvpaopao.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(LVPAOPAO);return;}
    if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
+   if(url.pathname===base+'/assets/project-navigation.js'&&req.method==='GET'){send(res,200,PROJECT_NAV,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
@@ -1425,7 +1431,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(!await knowledge(req,res,ctx,path,params))throw status('not_found',404);
     return;
    }
-   if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
+   if(req.method==='POST'){await handlePost(req,res,ctx,path,params);return;}
    // The push stream (an EventSource asks for text/event-stream) or, for a page that cannot hold one, what changed since `since`.
    if(path==='/live'){
     const topics=new Set((params.get('topics')??'').split(',').filter(topic=>Object.hasOwn(TOPICS,topic)));
@@ -1512,7 +1518,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
     const q=(params.get('q')??'').trim();
     const db=ctx.records(),data=listProjects(db,{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,q,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
+    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,q,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})+projectNavTag});return;
    }
    if(path==='/jubian/project'){
     const id=JUBIAN_PROJECT_ID.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
@@ -1531,7 +1537,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
      const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'projects',title:project.name+' · 历史出图',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})});return;
+     picturePage(res,ctx,{active:'projects',title:project.name+' · 历史出图',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})+projectNavTag});return;
     }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
@@ -1539,7 +1545,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const recordRefs=project.records.flatMap(row=>row.refs??[]);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
-     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
+     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)+projectNavTag});return;
    }
    if(path==='/asset-card'){
     // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
@@ -1550,7 +1556,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
     const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
-    picturePage(res,ctx,{active:'projects',title:project+' · 资产版本',body:body(),live:true});return;
+    picturePage(res,ctx,{active:'projects',title:project+' · 资产版本',body:body()+projectNavTag,live:true});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;

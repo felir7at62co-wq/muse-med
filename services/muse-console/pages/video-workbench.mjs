@@ -25,6 +25,39 @@ export const WORKBENCH_TABS=Object.freeze(['assets','video','jobs']);
 export const WORKBENCH_JOB_STATES=Object.freeze(Object.keys(STATE_WORDS));
 /** Source filters and their labels. */
 export const WORKBENCH_JOB_SOURCES=Object.freeze({ours:'Muse',jubian:'剧变'});
+const SHOT_FILTERS=Object.freeze(['unstarted','running','failed','done']);
+const JOB_CLIP_ID=/^cl_[0-9a-f]{16}$/;
+
+/** @typedef {{episode:number|null,state:string,source:string,clip:string|null}} JobReturn */
+
+/**
+ * Read video navigation from the URL. The job return can only name filters and a clip in the current project's job list.
+ * @param {URLSearchParams} query Workbench address parameters.
+ * @returns {{shots:string,jobReturn:JobReturn|null}} Validated shot filter and job return.
+ */
+export function workbenchVideoNavigation(query){
+ const filter=query.get('shots');
+ const shots=SHOT_FILTERS.includes(filter)?filter:'';
+ if(query.get('fromJobs')!=='1')return {shots,jobReturn:null};
+ const episode=query.get('jobEp')??'',state=query.get('jobState')??'',source=query.get('jobSource')??'',clip=query.get('jobClip')??'';
+ return {shots,jobReturn:{
+  episode:/^\d{1,4}$/.test(episode)?Number(episode):null,
+  state:WORKBENCH_JOB_STATES.includes(state)?state:'',
+  source:Object.hasOwn(WORKBENCH_JOB_SOURCES,source)?source:'',
+  clip:JOB_CLIP_ID.test(clip)?clip:null,
+ }};
+}
+
+function addVideoNavigation(params,{shots,jobReturn}){
+ if(shots)params.set('shots',shots);
+ if(!jobReturn)return;
+ const {episode,state,source,clip}=jobReturn;
+ params.set('fromJobs','1');
+ if(Number.isSafeInteger(episode))params.set('jobEp',String(episode));
+ if(state)params.set('jobState',state);
+ if(source)params.set('jobSource',source);
+ if(JOB_CLIP_ID.test(clip??''))params.set('jobClip',clip);
+}
 
 const modelName=id=>MODEL_NAMES[id]??(typeof id==='string'&&id?id:'—');
 const fen=value=>Number.isFinite(value)?'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -39,7 +72,7 @@ const clipSourceTag=jubian=>`<span class="wtag ${jubian?'jb':'us'}">${WORKBENCH_
  * Address of a workbench view.
  * @param {string} base Console path prefix.
  * @param {string} name Drama title.
- * @param {{w?:string,ep?:number,kind?:string,state?:string,source?:string,confirm?:string,note?:string}} [view] Tab, episode number, asset or task filters, shot to confirm, and the key of a refusal to show once.
+ * @param {{w?:string,ep?:number,kind?:string,state?:string,source?:string,shots?:string,jobReturn?:JobReturn|null,confirm?:string,note?:string}} [view] Tab, episode, filters, job return, confirmation shot and refusal key.
  * @returns {string} Page address.
  */
 export function workbenchHref(base,name,view={}){
@@ -47,7 +80,14 @@ export function workbenchHref(base,name,view={}){
  if(view.w&&view.w!=='video')params.set('w',view.w);
  if(Number.isSafeInteger(view.ep))params.set('ep',String(view.ep));
  for(const key of ['kind','state','source','confirm','note'])if(view[key])params.set(key,view[key]);
+ addVideoNavigation(params,view);
  return base+'/workbench?'+params;
+}
+
+function videoFormAction({base,shotFilter,jobReturn}){
+ const params=new URLSearchParams();
+ addVideoNavigation(params,{shots:shotFilter,jobReturn});
+ return base+'/workbench'+(params.size?'?'+params:'');
 }
 
 /**
@@ -64,42 +104,62 @@ const noProject=(base,name)=>`<p class="wnote">这部剧还没有工作台视频
 
 /**
  * The workbench page body.
- * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, kind, cards, jobs, error, nameOf, now}`:
+ * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, kind, cards, jobs, shotFilter, jobReturn, error, nameOf, now}`:
  *  console path prefix, drama title, tab (`assets|video|jobs`), the viewer's form token and account, the video project
  *  (null when the drama has none), the shown episode with its shots, its clips with their trace, card items by asset name,
  *  signed picture links by result reference, the viewer's own money (`{left_fen,total_fen}` or null), the confirmation of
  *  one shot (`{shot, job, quote?, why?, requestId}` or null), a refusal to show, an unresolved submit with its original retry,
  *  whether a refusal permits a new confirmation, the asset kind filter, asset card items for the
- *  当前资产 tab, the 生成任务 rows with their selected filters and shot locations, a sentence when the gateway could not be read, names and the clock.
+ *  当前资产 tab, the 生成任务 rows and filters, the shot status filter, an optional return to the tasks, a gateway error, names and the clock.
  * @returns {string} Body HTML.
  */
 export function workbenchBody(data){
  const {base,name,tab,me}=data;
+ const back=tab==='video'?data.jobReturn:null;
+ const returnAction=back?`<a class="btn sm" href="${escape(workbenchHref(base,name,{w:'jobs',ep:back.episode,state:back.state,source:back.source})+(back.clip?'#job-'+back.clip:''))}">返回生成任务</a>`:'';
  const meter=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="wmeter">额度剩 <b>${fen(me.left_fen)}</b> / ${fen(me.total_fen)}<span class="wtrack"><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
- const tabs=seg([{label:'当前资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
+ const tabs=seg([{label:'当前资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number,shots:data.shotFilter,jobReturn:data.jobReturn})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'工作台');
  const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name):tab==='jobs'?jobsTab(data):videoTab(data);
- return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects">项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}<span class="sp"></span>${meter}</div>
+ return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects" aria-label="返回项目列表" data-project-return>项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}${returnAction}<span class="sp"></span>${meter}</div>
 ${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
 }
 
 // ---- 视频 ----
 
 function videoTab(data){
- const {base,name,project,episode,clips,now}=data;
+ const {base,name,project,episode,clips,shotFilter='',jobReturn}=data;
  const episodes=project.episodes??[];
  if(!episodes.length)return `<div class="wbar"><!--tabs--></div><p class="wnote">还没有分集</p>`;
  const summary=episodes.find(item=>item.id===episode?.id);
  const spent=clips.filter(clip=>clip.entrance==='ours').reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
- const making=(episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state));
- const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>本集 <b>${fen(spent)}</b></span></span>`:'';
+ const shotHref=(ep,shots=shotFilter)=>workbenchHref(base,name,{ep,shots,jobReturn});
+ const allHref=shotHref(episode?.number,'');
+ const byShot=versionsByShot(clips),may=mayWrite(project,data.viewer),numbered=new Map();
+ for(const list of byShot.values())for(const clip of list)if(!numbered.has(clip.id))numbered.set(clip.id,clip);
+ const counts={unstarted:0,running:0,failed:0,done:0};
+ const shots=(episode?.shots??[]).map((shot,index)=>{
+  const versions=byShot.get(shot.id)??[],latest=versions.at(-1)??null;
+  const latestSummary=latest?null:shot.latest;
+  const state=(latest??latestSummary)?.state;
+  const filter=MAKING.includes(state)?'running':state==='done'||state==='failed'?state:'unstarted';
+  counts[filter]++;
+  return {shot,index,versions,latest,latestSummary,filter,may};
+ });
+ const making=counts.running>0;
+ const filters=[['','全部',shots.length],['unstarted','未生成',counts.unstarted],['running','生成中',counts.running],
+  ['failed','失败',counts.failed],['done','已生成',counts.done]].map(([key,label,count])=>{
+  const total=number(count);
+  const hint=key==='running'?` title="包含排队、生成中和结果不明" aria-label="生成中 ${total} 镜，包含排队、生成中和结果不明"`:'';
+  return `<a href="${escape(shotHref(episode?.number,key))}"${key===shotFilter?' aria-current="page"':''}${hint}>${label} <b>${total}</b></a>`;
+ }).join('');
+ const sum=summary?`<div class="wsum"><span>第 <b>${summary.number}</b> 集 · <b>${summary.seconds}</b> 秒</span><div class="seg wshotfilters" role="group" aria-label="镜头状态">${filters}</div><span>本集花费 <b>${fen(spent)}</b></span></div>`:'';
  const eps=episodes.map(item=>{
   const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
-  return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
+  return `<a class="wep" href="${escape(shotHref(item.number))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
  }).join('');
- const versions=versionsByShot(clips),may=mayWrite(project,data.viewer),numbered=new Map();
- for(const list of versions.values())for(const clip of list)if(!numbered.has(clip.id))numbered.set(clip.id,clip);
- const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
+ const empty=shots.length?`<p class="wnote">没有符合条件的镜头。 <a class="t" href="${escape(allHref)}">查看全部镜头</a></p>`:'<p class="wnote">这一集还没有镜头</p>';
+ const cards=shots.filter(({filter})=>!shotFilter||shotFilter===filter).map(item=>videoCard(data,item)).join('')||empty;
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
  return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${sum}</div>
 <div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
@@ -121,9 +181,9 @@ function promptHtml(text,assets,{items,thumbs}){
  return out+escape(text.slice(at));
 }
 
-function videoCard(data,{shot,index,versions,may}){
+function videoCard(data,{shot,index,versions,latest,latestSummary,may}){
  const {base,project,assets:items,thumbs,now}=data;
- const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??null,latest=versions.at(-1)??null;
+ const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??null;
  const preview=chosen??(latest?.state==='done'?latest:null);
  const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed')?latest:preview;
  const params={...project.defaults??{},...shot.params??{}};
@@ -132,7 +192,7 @@ function videoCard(data,{shot,index,versions,may}){
 ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}" aria-labelledby="edit-${shot.id}" aria-describedby="prompt-${shot.id}"><span class="vp-content"><span class="vpedit" id="edit-${shot.id}">编辑提示词</span><span id="prompt-${shot.id}">${prompt}</span></span></button>`:`<div class="vp">${prompt}</div>`}
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
- const status=shown!==preview||!preview?videoStatus(shown,now):'';
+ const status=shown!==preview||!preview?videoStatus(shown??latestSummary,now,!!latestSummary):'';
  const middle=`<div class="vm vv">${preview?videoPreview(base,preview):status}${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['生成时长',sec(videoDuration(params.seconds,shot.seconds))],
   ['声音',params.audio===false?'无声':'带原声'],['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
@@ -140,9 +200,9 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}" aria-label
   const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没有对应资产版本'}</div>`;
  }).join('');
- const action=actions(data,{shot,shown,versions,may});
+ const action=latestSummary?'':actions(data,{shot,shown,versions,may});
  const right=`<div class="vm vr"><div class="pg">${grid}</div>${preview?status:''}${mats?`<div class="mats">${mats}</div>`:''}${action?`<div class="acts">${action}</div>`:''}</div>`;
- return `<article class="vc${preview?' vc-preview':''}${shown?.state==='failed'?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
+ return `<article class="vc${preview?' vc-preview':''}${(shown??latestSummary)?.state==='failed'?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
 }
 
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
@@ -154,10 +214,11 @@ function videoPreview(base,clip){
  return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
 }
 
-function videoStatus(clip,now){
+function videoStatus(clip,now,summaryOnly){
  if(!clip)return '<div class="vstatus"><div class="vstatus-head"><b>未生成</b></div></div>';
  const {state}=clip;
- const detail=state==='failed'?clip.reason??'暂无失败原因':state==='uncertain'?clip.reason??'正在核对结果，额度暂时保留':`已等 ${waited(now-clip.created_at)}`;
+ const detail=summaryOnly?clip.reason??'仅显示镜头状态':state==='failed'?clip.reason??'暂无失败原因':
+  state==='uncertain'?clip.reason??'正在核对结果，额度暂时保留':`已等 ${waited(now-clip.created_at)}`;
  const progress=Number.isFinite(clip.progress)?Math.round(clip.progress):null;
  return `<div class="vstatus ${STATE_CLASS[state]}"><div class="vstatus-head"><b>${STATE_WORDS[state]}</b>${progress===null?'':`<span>${progress}%</span>`}</div>${progress===null?'':`<progress value="${progress}" max="100" aria-label="生成进度"></progress>`}<small>${escape(detail)}</small></div>`;
 }
@@ -167,7 +228,7 @@ function versionTile(data,shot,clip,{chosen,may}){
  const face=clip.state==='done'&&clip.entrance==='ours'?`<video src="${escape(mediaHref(data.base,clip))}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>`:'';
  const mark=clip.state==='done'?'':`<i class="vmark ${STATE_CLASS[clip.state]}"></i>`;
  if(!may||clip.state!=='done'||on)return `<span class="vtake" role="img" aria-label="${label}${on?'，在用':''}"${on?' aria-current="true"':''}>${face}${mark}<span>${clip.n}</span></span>`;
- return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="用${label}">${face}${mark}<span>${clip.n}</span></button></form>`;
+ return `<form method="post" action="${escape(videoFormAction(data))}"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="用${label}">${face}${mark}<span>${clip.n}</span></button></form>`;
 }
 
 function jubianCost(clip){
@@ -180,7 +241,7 @@ function jubianCost(clip){
 function actions(data,{shot,shown,versions,may}){
  if(!shown&&!may)return '';
  let cost='',go='';
- const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
+ const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id,shots:data.shotFilter,jobReturn:data.jobReturn}))}#${shot.id}">${label}</a>`:'';
  if(!shown)go=confirm('出这一镜');
  else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
  else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):shown.cost_state==='unpriced'?'费用待核对':Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
@@ -195,7 +256,7 @@ function actions(data,{shot,shown,versions,may}){
 
 // The editor opens in the top layer, over the card's prompt part where the browser can anchor it, else in the middle of the window.
 function editor(data,shot,index){
- return `<form class="ved" id="ed-${shot.id}" popover style="position-anchor:--vl${index}" method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="edit"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}">
+ return `<form class="ved" id="ed-${shot.id}" popover style="position-anchor:--vl${index}" method="post" action="${escape(videoFormAction(data))}"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="edit"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}">
 <textarea name="prompt" maxlength="8000" required aria-label="提示词">${escape(shot.prompt??'')}</textarea><div class="vedrow"><input name="line" maxlength="2000" value="${escape(shot.line??'')}" placeholder="台词" aria-label="台词"><input name="seconds" type="number" min="0.1" max="600" step="0.1" value="${escape(String(shot.seconds??''))}" aria-label="分镜时长（秒）"><button type="button" class="btn sm" popovertarget="ed-${shot.id}" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>`;
 }
 
@@ -205,7 +266,7 @@ function confirmVeil(data){
  const shot=episode?.shots.find(item=>item.id===confirm.shot);
  if(!shot)return '';
  const index=episode.shots.indexOf(shot),params=confirm.job;
- const back=workbenchHref(base,name,{ep:episode.number})+'#'+shot.id;
+ const back=workbenchHref(base,name,{ep:episode.number,shots:data.shotFilter,jobReturn:data.jobReturn})+'#'+shot.id;
  const why=confirm.why??data.why;
  const quote=confirm.quote;
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
@@ -216,7 +277,7 @@ function confirmVeil(data){
 }
 
 function generateForm(data,{episode,shot,rev,requestId},label){
- return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode}"><input type="hidden" name="shot" value="${shot}"><input type="hidden" name="rev" value="${rev}"><input type="hidden" name="request_id" value="${escape(requestId)}"><button class="btn go">${label}</button></form>`;
+ return `<form method="post" action="${escape(videoFormAction(data))}"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode}"><input type="hidden" name="shot" value="${shot}"><input type="hidden" name="rev" value="${rev}"><input type="hidden" name="request_id" value="${escape(requestId)}"><button class="btn go">${label}</button></form>`;
 }
 
 function receiptVeil(data){
@@ -290,7 +351,7 @@ function jobLocation({base,name,jobs},clip,place){
  const episode=place.episode==null?'':`第 ${place.episode} 集`;
  if(place.shot&&episode){
   const where=`${episode} · 镜头 ${place.span}`;
-  const href=workbenchHref(base,name,{ep:place.episode})+'#'+encodeURIComponent(place.shot);
+  const href=workbenchHref(base,name,{ep:place.episode,jobReturn:{...jobs.filters,clip:clip.id}})+'#'+encodeURIComponent(place.shot);
   return `${escape(where)} <a class="wjump" href="${escape(href)}" aria-label="查看${escape(where)}">查看镜头<span aria-hidden="true">›</span></a>`;
  }
  if(place.unmatched){
@@ -314,7 +375,7 @@ function jobsTab(data){
   const state=`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
   const cost=jb?jubianCost(clip):clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';
   const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
-  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${clipSourceTag(jb)}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
+  return `<tr data-key="${escape(clip.id)}" id="job-${escape(clip.id)}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${clipSourceTag(jb)}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
  }).join('');
  const making=jobs.clips.some(clip=>MAKING.includes(clip.state));
  const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined);}).join('');
@@ -349,6 +410,7 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wtrack{width:90px;height:4px;border-radius:999px;background:var(--hover);overflow:hidden}.wtrack i{display:block;height:100%;background:var(--accent);border-radius:999px}
 .wbar{display:flex;align-items:center;gap:12px;margin:12px 0;min-height:36px;flex-wrap:wrap}
 .wsum{display:flex;gap:6px 14px;align-items:center;color:var(--ink2);font-size:12px;white-space:nowrap;flex-wrap:wrap}.wsum b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;margin:0 2px}
+.wshotfilters{max-width:100%}
 .wdot{display:inline-block;width:7px;height:7px;border-radius:50%;vertical-align:1px;margin-right:5px}.wdot.ok{background:var(--green)}.wdot.run{background:var(--accent)}.wdot.bad{background:var(--danger)}
 .wbody{display:flex;gap:16px;align-items:flex-start}
 .weps{position:sticky;top:12px;flex:none;width:48px;display:flex;flex-direction:column;gap:4px;max-height:calc(100vh - 24px);overflow:auto}
@@ -427,6 +489,7 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wtable{width:100%;border-collapse:separate;border-spacing:0;border:.5px solid var(--rim);border-radius:12px;overflow:hidden;background:var(--card)}
 .wtable th,.wtable td{text-align:left;padding:9px 12px;border-bottom:.5px solid var(--line);white-space:nowrap}
 .wtable th{font-weight:500;color:var(--ink2);font-size:12px;background:var(--hover)}.wtable tr:last-child td{border-bottom:0}
+.wtable tr:target td{background:var(--soft)}
 .wtable .num{text-align:right;font-variant-numeric:tabular-nums}.wtable a{color:var(--accent);text-decoration:none}.wtable a.wjb{color:var(--jb)}
 .wkinds{margin:0 0 14px}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}

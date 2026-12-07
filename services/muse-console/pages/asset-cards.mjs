@@ -45,7 +45,7 @@ const av=(id,name)=>`<span class="av" style="background:${tint(id)}" aria-hidden
 export function assetCardsBody({base,project,cards,thumbs,fulls,nameOf,projectHref}){
  const tabs=seg([{label:'总览',on:false,href:projectHref(project)},{label:'工作台',on:false,href:projectHref(project,'workbench')},{label:'历史出图',on:false,href:projectHref(project,'assets')},{label:'资产版本',on:true,href:assetCardHref(base,project)}],'项目');
  const body=cards.length?cards.map(card=>cardHtml(card,{thumbs,fulls,nameOf})).join(''):'<div class="card ac"><p class="note">暂无资产版本。在 Muse 里列出这部剧的资产后，可在这里查看。</p></div>';
- return `<style>${ASSET_CARDS_CSS}</style><div class="head"><h1>${escape(project)}</h1>${tabs}</div>
+ return `<style>${ASSET_CARDS_CSS}</style><div class="head"><a class="t" href="${escape(base+'/projects')}" aria-label="返回项目列表" data-project-return>项目 /</a><h1>${escape(project)}</h1>${tabs}</div>
 <div data-live-part="cards" data-live="assets" data-live-every="10">${body}</div>`;
 }
 
