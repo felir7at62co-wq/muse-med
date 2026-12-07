@@ -18,7 +18,6 @@
  */
 
 import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { isDeepStrictEqual } from 'node:util'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { dirname, resolve } from 'node:path'
@@ -56,7 +55,7 @@ import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from './appr
 import { isLocalDialoguePatchOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
-import { subtitleReviewWarnings, subtitleTextWarnings, readSubtitleCues, buildAssDocument, formatSrtDocument, normalizeSubtitleDisplay, subtitleDisplayWarnings } from './subtitles.ts'
+import { subtitleReviewWarnings, subtitleTextWarnings, readSubtitleCues, buildAssDocument, formatSrtDocument, normalizeSubtitleDisplay, subtitleDisplayWarnings, subtitleCuesMatch } from './subtitles.ts'
 import { bodyEndSecondsOf, readTimeline, selectBodyClips } from './timeline.ts'
 import type { DramaRenderReport, MediaFacts, MediaToolkit, RenderCheck, RenderSettings } from './types.ts'
 import { deliveryChecks } from './verify.ts'
@@ -368,7 +367,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     return clock
   }
   let displayClock: string | undefined
-  if (overlay === undefined && !isDeepStrictEqual(cues, originalCues)) {
+  if (overlay === undefined && !subtitleCuesMatch(cues, originalCues)) {
     await mkdir(paths.cacheDir, { recursive: true })
     const directory = await mkdtemp(resolve(paths.cacheDir, 'subtitle-display-'))
     displaySubtitle = resolve(directory, `${input.episode}.srt`)

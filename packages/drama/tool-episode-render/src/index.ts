@@ -20,7 +20,6 @@
 
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
 import { AUDIO_MIX_RESULT_SCHEMA, previewAudio } from './audio.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -48,7 +47,7 @@ import { readTimeline } from './timeline.ts'
 import { reviewSpeechCoverage, type SpeechCoverageReport } from './speech-coverage.ts'
 import { measureSubtitleLayout } from './subtitle-layout.ts'
 import { fitSubtitleCues } from './subtitle-fit.ts'
-import { formatSrtDocument, normalizeSubtitleDisplay, readSubtitleCues, subtitleDisplayWarnings } from './subtitles.ts'
+import { formatSrtDocument, normalizeSubtitleDisplay, readSubtitleCues, subtitleDisplayWarnings, subtitleCuesMatch } from './subtitles.ts'
 import { StaleSubtitleClockError, subtitleClockPath, writeDerivedSubtitleClock } from './subtitle-clock.ts'
 import type { SourceQaEvidenceBinding, SourceQaVerifier } from './source-qa.ts'
 import { createContentReviewVerifier, unattendedReviewMode, type ContentReviewVerifier } from './content-review.ts'
@@ -573,7 +572,7 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
     } else {
       fitWarnings.push('未提供现有词级转写，长句不会猜测时间自动拆分；请测量宽度并按真实发声核对。')
     }
-    if (!isDeepStrictEqual(cues, prepared.cues)) {
+    if (!subtitleCuesMatch(cues, prepared.cues)) {
       const dir = await mkdtemp(resolve(call.project, 'editing', '.subtitle-display-'))
       subtitle = resolve(dir, `${call.episode}.srt`)
       const displayText = formatSrtDocument(cues)
