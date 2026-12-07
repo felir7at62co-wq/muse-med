@@ -353,6 +353,11 @@ export interface Config {
   /** Positive integral milliseconds between idle Agent sweeps. */
   readonly idleSweepIntervalMs?: number
   /**
+   * Positive integral count of Agents one sweep disposes for idleness; the rest wait for the next sweep, oldest first.
+   * Agents above `maxResidentAgents` are disposed regardless.
+   */
+  readonly maxIdleEvictionsPerSweep?: number
+  /**
    * Positive integral count of Web Agents kept resident; idle Agents above it
    * are disposed least recently used first. Unbounded when omitted.
    */

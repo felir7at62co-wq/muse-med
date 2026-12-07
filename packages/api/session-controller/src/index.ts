@@ -126,6 +126,11 @@ export interface Config {
   /** Positive integral milliseconds between idle Agent sweeps. */
   readonly idleSweepIntervalMs?: number
   /**
+   * Positive integral count of Agents one sweep disposes for idleness; the rest wait for the next sweep, oldest first.
+   * Agents above `maxResidentAgents` are disposed regardless.
+   */
+  readonly maxIdleEvictionsPerSweep?: number
+  /**
    * Positive integral count of Web Agents kept resident; idle Agents above it
    * are disposed least recently used first. Unbounded when omitted.
    */
@@ -137,6 +142,7 @@ type ResolvedConfig = Config & {
   readonly listWorkSliceMs: number
   readonly idleAgentTtlMs: number
   readonly idleSweepIntervalMs: number
+  readonly maxIdleEvictionsPerSweep: number
 }
 
 /** Host integrations replaceable by direct unit tests. */
@@ -177,6 +183,7 @@ export class SessionController extends TypertRemoteService {
     listWorkSliceMs: z.natural().min(1).default(16),
     idleAgentTtlMs: z.natural().default(1_800_000),
     idleSweepIntervalMs: z.natural().min(1).default(60_000),
+    maxIdleEvictionsPerSweep: z.natural().min(1).default(8),
     maxResidentAgents: z.natural().min(1),
   })
 
@@ -232,6 +239,7 @@ export class SessionController extends TypertRemoteService {
     this.residency = {
       idleTtlMs: resolved.idleAgentTtlMs,
       sweepIntervalMs: resolved.idleSweepIntervalMs,
+      maxIdleEvictions: resolved.maxIdleEvictionsPerSweep,
       ...resolved.maxResidentAgents === undefined ? {} : { maxResident: resolved.maxResidentAgents },
     }
     this.videoConfig = resolved.video

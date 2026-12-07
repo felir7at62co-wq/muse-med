@@ -329,6 +329,14 @@ async function stubAgent(ctx: Context, id: string): Promise<Agent> {
   return stub
 }
 
+/** Poll with real timers until `check` stops throwing; `vi.waitFor` would advance the fake sweep clock on each poll. */
+async function until(check: () => void): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    try { check(); return } catch (_error) { await sleep(5) }
+  }
+  check()
+}
+
 describe('a sweep that evicts several Agents', () => {
   it('gives the event loop a turn after each disposal and evicts the least recently used first', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -348,17 +356,58 @@ describe('a sweep that evicts several Agents', () => {
     clock.mockReturnValue(2_000)
 
     vi.advanceTimersByTime(50)
-    await vi.waitFor(() => { expect(disposed).toHaveLength(4) })
+    await until(() => { expect(disposed).toHaveLength(4) })
     turns.stop = true
     expect(disposed.map(entry => entry.id)).toEqual(['oldest', 'middle', 'newest', 'latest'])
     // The event loop ran between every two disposals, not only after the last.
     for (let index = 1; index < disposed.length; index++) expect(disposed[index]!.turn).toBeGreaterThan(disposed[index - 1]!.turn)
   })
+
+  it('disposes at most the configured number for idleness per sweep, oldest first, and all of them over the sweeps', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx } = await host()
+    const residency = new AgentResidency(ctx, { idleTtlMs: 1, sweepIntervalMs: 50, maxIdleEvictions: 2 }, () => false)
+    residency.install()
+    const disposed: string[] = []
+    const clock = vi.spyOn(Date, 'now')
+    const ids = ['a', 'b', 'c', 'd', 'e']
+    for (const [index, id] of ids.entries()) {
+      const agent = await stubAgent(ctx, id)
+      clock.mockReturnValue(1_000 + index)
+      residency.adopt({ agent, dispose: () => { disposed.push(id); return Promise.resolve() } })
+    }
+    clock.mockReturnValue(2_000)
+
+    for (const expected of [['a', 'b'], ['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd', 'e']]) {
+      vi.advanceTimersByTime(50)
+      await until(() => { expect(disposed).toEqual(expected) })
+      // Nothing more arrives until the next sweep.
+      await sleep(20)
+      expect(disposed).toEqual(expected)
+    }
+  })
+
+  it('does not cap the evictions the resident limit asks for', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx } = await host()
+    const residency = new AgentResidency(ctx, { idleTtlMs: 0, sweepIntervalMs: 50, maxResident: 1, maxIdleEvictions: 1 }, () => false)
+    residency.install()
+    const disposed: string[] = []
+    const clock = vi.spyOn(Date, 'now')
+    for (const [index, id] of ['a', 'b', 'c', 'd'].entries()) {
+      const agent = await stubAgent(ctx, id)
+      clock.mockReturnValue(1_000 + index)
+      residency.adopt({ agent, dispose: () => { disposed.push(id); return Promise.resolve() } })
+    }
+    vi.advanceTimersByTime(50)
+    await until(() => { expect(disposed).toEqual(['a', 'b', 'c']) })
+  })
 })
 
 describe('Session Controller idle eviction configuration', () => {
   it('applies validated defaults and rejects invalid values', () => {
-    expect(SessionController.Config({})).toMatchObject({ idleAgentTtlMs: 1_800_000, idleSweepIntervalMs: 60_000 })
+    expect(SessionController.Config({}))
+      .toMatchObject({ idleAgentTtlMs: 1_800_000, idleSweepIntervalMs: 60_000, maxIdleEvictionsPerSweep: 8 })
     expect(SessionController.Config({}).maxResidentAgents).toBeUndefined()
     expect(SessionController.Config({ idleAgentTtlMs: 0, idleSweepIntervalMs: 1, maxResidentAgents: 8 }))
       .toMatchObject({ idleAgentTtlMs: 0, idleSweepIntervalMs: 1, maxResidentAgents: 8 })
@@ -370,6 +419,9 @@ describe('Session Controller idle eviction configuration', () => {
     }
     for (const maxResidentAgents of [0, -1, 0.5]) {
       expect(() => SessionController.Config({ maxResidentAgents })).toThrow()
+    }
+    for (const maxIdleEvictionsPerSweep of [0, -1, 0.5]) {
+      expect(() => SessionController.Config({ maxIdleEvictionsPerSweep })).toThrow()
     }
   })
 
