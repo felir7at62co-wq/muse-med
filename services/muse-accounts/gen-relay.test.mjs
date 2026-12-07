@@ -769,7 +769,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
  assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
  const quoted=s.store.get(second.body.job_id);
- assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按报价结算']);
+ assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按出图时的估价结算']);
  assert.equal(s.relay.supplierQuoted({key:'chat:supplier-2',micros:1}),false);assert.equal(s.relay.supplierQuoted({key:'gen:acct:unknown',micros:1}),false);
  await s.relay.close();
  assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');

@@ -277,7 +277,7 @@ const MICROS_PER_FEN=MICROS_PER_YUAN/100;
 // A cost basis ends with the exact amount once 剧变's own charge settled the job; a later correction replaces that ending.
 const SUPPLIER_BASIS=/(?:^|；)按剧变实际扣费 ¥\d+\.\d{4} 结算$/u;
 const supplierBasis=(basis,micros)=>[(basis??'').replace(SUPPLIER_BASIS,''),`按剧变实际扣费 ¥${(micros/MICROS_PER_YUAN).toFixed(4)} 结算`].filter(Boolean).join('；');
-const QUOTED_BASIS='剧变一直没回实扣，按报价结算';
+const QUOTED_BASIS='剧变一直没回实扣，按出图时的估价结算';
 const quotedBasis=basis=>[(basis??'').replace(SUPPLIER_BASIS,'').replace('；'+QUOTED_BASIS,''),QUOTED_BASIS].filter(Boolean).join('；');
 const money=fen=>'¥'+(fen/100).toFixed(2);
 const month=ms=>{const d=new Date(ms+8*3600000);return String(d.getUTCFullYear())+String(d.getUTCMonth()+1).padStart(2,'0');};
