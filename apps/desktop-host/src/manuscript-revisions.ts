@@ -10,6 +10,7 @@ import { createUserMessage, HarnessError, type ContextFormed } from '@deepseek-a
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ScriptReviewEvidence } from '@deepseek-ai/dsh-muse-account'
 import { diffManuscript, validateManuscriptCandidate, type ManuscriptDiff } from './manuscript-diff.ts'
 import { isManuscript, ManuscriptReadError, readManuscript, type ManuscriptDocument } from './manuscript-document.ts'
 import { ManuscriptVersions, snapshotManuscripts } from './manuscript-versions.ts'
@@ -34,6 +35,13 @@ declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /** Logged returned-manuscript differences and preservation instructions. */
     'muse-manuscript': { kind: 'muse-manuscript' } & ContextFormed
+  }
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Whether manuscript files carry a review in the calling Session; read by Muse's script hand-in. */
+    museScriptReview: ScriptReviewEvidence
   }
 }
 
@@ -678,6 +686,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   })
   ctx.effect(() => () => delivery.dispose())
+  // `muse_script_hand_in` hands in without a card only what a review in this Session backs.
+  ctx.effect(() => ctx.provide('museScriptReview', Object.freeze<ScriptReviewEvidence>({
+    reviewedFiles: (exec, paths) => exec.agent === undefined
+      ? Promise.resolve(paths.map(path => ({ path, reviewed: false, gap: 'missing' as const })))
+      : delivery.reviewedFiles(paths, exec.agent, exec.signal),
+  })), 'muse-manuscript-revisions: review records for muse_script_hand_in')
   let continuity: ManuscriptContinuity | undefined
   ctx.inject(['agentPresets', 'subagents', 'agents'], async (scope) => {
     const dispose = await installManuscriptContinuityPreset(scope, config)
