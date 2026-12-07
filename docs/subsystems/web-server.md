@@ -266,7 +266,8 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('dataCollector') async dataCollector(): Promise<MuseDataCollector>
 
 /**
- * Whether this person's gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.
+ * Whether this person's gateway connectors hold a working token, for Settings → Connections → Connectors: 消耗, 剧壳 and the 剧变
+ * account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.
  * @returns One state per connector, each with the web page where its token is saved.
  */
 @Remote('connectorStates') async connectorStates(): Promise<MuseConnectorStates>
@@ -277,6 +278,18 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
  * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
  */
 @Remote('jubianConsoleSave') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>
+
+/**
+ * Save the token the person typed into a connector fill-in card, the way a token sent in the conversation is saved, and
+ * record what the gateway's test found in the card's Session. The token is neither returned nor recorded. A save from
+ * another person's Peer answers `not-owner`, because it would use the signed-in person's login.
+ * @param agent - The Session that shows the card.
+ * @param callId - The `muse_connector_token` call that showed the card.
+ * @param token - What the person typed.
+ * @param user - The 剧变 user id; read only for a `jubian-billing` card.
+ * @returns The card as it now reads, or why nothing was saved.
+ */
+@Remote('connectorCardSave') async connectorCardSave(agent: Agent, callId: string, token: string, user?: number): Promise<MuseConnectorCardResult>
 
 /**
  * Company services and model routes, as the signed-in administrator.
@@ -422,9 +435,17 @@ async saveVideoSettings(sessionId: string, choice: MuseVideoSettingsChoice): Pro
  * @param language - Recognition language.
  * @param purpose - Receipt-bound use; omit only for a legacy receipt without a purpose.
  * @param signal - Cancellation of the local upload, without cancelling an accepted gateway task.
+ * @param service - Recognition service to run instead of the purpose's route; the persisted choice of the receipt.
  * @returns Account-scoped task status without session or provider credentials.
  */
-async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal): Promise<MuseAsrJob>
+async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion): Promise<MuseAsrJob>
+
+/**
+ * List the transcription services this account's gateway can run and what each costs per audio hour.
+ * @param signal - Cancellation of this request.
+ * @returns The services, the default service and the service each purpose routes to.
+ */
+async audioServices(signal?: AbortSignal): Promise<MuseAsrServiceListing>
 
 /**
  * Query a previously submitted transcription without making another paid submission.
@@ -541,7 +562,7 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
 @Remote('cancelBrowserLogin') async cancelBrowserLogin(id: MuseBrowserLoginId): Promise<MuseAccountStatus>
 ```
 
-Types: [SessionId](core.md)
+Types: [Agent](core.md) · [SessionId](core.md)
 
 Source: [`packages/host/muse-account/src/service.ts`](../../packages/host/muse-account/src/service.ts)
 

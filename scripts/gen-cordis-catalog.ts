@@ -1220,6 +1220,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MuseFeedbackReceipt: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   MuseAsrJob: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   MuseAsrPurpose: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
+  MuseAsrServiceVersion: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
+  MuseAsrServiceListing: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   ActionCardDecision: 'packages/experimental/action-cards/README.md',
   ActionCardKind: 'packages/experimental/action-cards/README.md',
   ActionCardResult: 'packages/experimental/action-cards/README.md',

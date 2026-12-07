@@ -2847,7 +2847,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'connectorStates\') async connectorStates(): Promise<MuseConnectorStates>',
-        description: 'Whether this person\'s gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.',
+        description: 'Whether this person\'s gateway connectors hold a working token, for Settings → Connections → Connectors: 消耗, 剧壳 and the 剧变 account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.',
         parameters: [],
         returns: 'One state per connector, each with the web page where its token is saved.',
       },
@@ -2856,6 +2856,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The latest copy of the desktop 剧变 token to this person\'s 剧变 connector on the gateway, after every copy already started has finished. The token itself is never returned.',
         parameters: [],
         returns: '`idle`, `signed-out`, `saved` with what the gateway\'s test found, or `failed` with the reason.',
+      },
+      {
+        signature: '@Remote(\'connectorCardSave\') async connectorCardSave(agent: Agent, callId: string, token: string, user?: number): Promise<MuseConnectorCardResult>',
+        description: 'Save the token the person typed into a connector fill-in card, the way a token sent in the conversation is saved, and record what the gateway\'s test found in the card\'s Session. The token is neither returned nor recorded. A save from another person\'s Peer answers `not-owner`, because it would use the signed-in person\'s login.',
+        parameters: [{ name: 'agent', description: 'The Session that shows the card.' }, { name: 'callId', description: 'The `muse_connector_token` call that showed the card.' }, { name: 'token', description: 'What the person typed.' }, { name: 'user', description: 'The 剧变 user id; read only for a `jubian-billing` card.' }],
+        returns: 'The card as it now reads, or why nothing was saved.',
       },
       {
         signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
@@ -2967,10 +2973,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'A confirmed durable inbox receipt, without a cookie or transcript.',
       },
       {
-        signature: 'async submitAudio(file: string, id: string, sha256: string, language: \'zh\' | \'auto\', purpose?: MuseAsrPurpose, signal?: AbortSignal): Promise<MuseAsrJob>',
+        signature: 'async submitAudio(file: string, id: string, sha256: string, language: \'zh\' | \'auto\', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion): Promise<MuseAsrJob>',
         description: 'Submit audio through the current MUSE account; Host callers retain the job ID.',
-        parameters: [{ name: 'file', description: 'Local audio created from the authorized media.' }, { name: 'id', description: 'Persisted idempotency UUID.' }, { name: 'sha256', description: 'SHA-256 digest of the audio.' }, { name: 'language', description: 'Recognition language.' }, { name: 'purpose', description: 'Receipt-bound use; omit only for a legacy receipt without a purpose.' }, { name: 'signal', description: 'Cancellation of the local upload, without cancelling an accepted gateway task.' }],
+        parameters: [{ name: 'file', description: 'Local audio created from the authorized media.' }, { name: 'id', description: 'Persisted idempotency UUID.' }, { name: 'sha256', description: 'SHA-256 digest of the audio.' }, { name: 'language', description: 'Recognition language.' }, { name: 'purpose', description: 'Receipt-bound use; omit only for a legacy receipt without a purpose.' }, { name: 'signal', description: 'Cancellation of the local upload, without cancelling an accepted gateway task.' }, { name: 'service', description: 'Recognition service to run instead of the purpose\'s route; the persisted choice of the receipt.' }],
         returns: 'Account-scoped task status without session or provider credentials.',
+      },
+      {
+        signature: 'async audioServices(signal?: AbortSignal): Promise<MuseAsrServiceListing>',
+        description: 'List the transcription services this account\'s gateway can run and what each costs per audio hour.',
+        parameters: [{ name: 'signal', description: 'Cancellation of this request.' }],
+        returns: 'The services, the default service and the service each purpose routes to.',
       },
       {
         signature: 'async audioStatus(id: string, signal?: AbortSignal): Promise<MuseAsrJob>',
@@ -9690,12 +9702,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseAdminUsageRequest {\n    readonly range: \'today\' | \'7d\' | \'month\' | \'last\';\n}',
   },
   {
+    name: 'MuseAsrCost',
+    declaration: 'export interface MuseAsrCost {\n    readonly yuan_per_hour: number;\n    readonly fen: number;\n    readonly yuan: string;\n    readonly state: \'quoted\' | \'charged\' | \'not_charged\';\n}',
+  },
+  {
     name: 'MuseAsrJob',
-    declaration: 'export type MuseAsrJob = MuseAsrMetadata & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n    readonly account_inflight?: number;\n};',
+    declaration: 'export type MuseAsrJob = MuseAsrMetadata & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n    readonly account_inflight?: number;\n    readonly cost?: MuseAsrCost;\n};',
   },
   {
     name: 'MuseAsrMetadata',
-    declaration: 'export interface MuseAsrMetadata {\n    readonly service_version?: \'flash\' | \'standard-v1\' | \'standard-v2\';\n    readonly queued?: boolean;\n    readonly error_code?: \'provider_rejected\' | \'provider_unavailable\' | \'storage_unavailable\';\n    readonly provider_diagnostic?: {\n        readonly reason?: \'timeout\' | \'transport\' | \'http\' | \'response\' | \'json\' | \'result\' | \'audio\';\n        readonly operation?: \'submit\' | \'query\' | \'flash\';\n        readonly http_status?: number;\n        readonly provider_code?: string;\n        readonly quota_type?: \'qps\' | \'concurrency\' | \'audio_duration\' | \'audio_duration_saas\' | \'audio_duration_lifetime\' | \'text_words_lifetime\' | \'tokens_lifetime\';\n    };\n    readonly recovery?: {\n        readonly capability: \'query_original_task\' | \'no_query\' | \'none\';\n        readonly next_action: \'poll_original\' | \'wait\' | \'inspect_receipt\' | \'use_result\' | \'resume_upload\';\n        readonly automatic_resubmit: false;\n        readonly retry_after?: number;\n    };\n}',
+    declaration: 'export interface MuseAsrMetadata {\n    readonly service_version?: MuseAsrServiceVersion;\n    readonly queued?: boolean;\n    readonly error_code?: \'provider_rejected\' | \'provider_unavailable\' | \'storage_unavailable\';\n    readonly provider_diagnostic?: {\n        readonly reason?: \'timeout\' | \'transport\' | \'http\' | \'response\' | \'json\' | \'result\' | \'audio\';\n        readonly operation?: \'submit\' | \'query\' | \'flash\';\n        readonly http_status?: number;\n        readonly provider_code?: string;\n        readonly quota_type?: \'qps\' | \'concurrency\' | \'audio_duration\' | \'audio_duration_saas\' | \'audio_duration_lifetime\' | \'text_words_lifetime\' | \'tokens_lifetime\';\n    };\n    readonly recovery?: {\n        readonly capability: \'query_original_task\' | \'no_query\' | \'none\';\n        readonly next_action: \'poll_original\' | \'wait\' | \'inspect_receipt\' | \'use_result\' | \'resume_upload\';\n        readonly automatic_resubmit: false;\n        readonly retry_after?: number;\n    };\n}',
   },
   {
     name: 'MuseAsrPurpose',
@@ -9704,6 +9720,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseAsrSegment',
     declaration: 'export interface MuseAsrSegment {\n    readonly start: number;\n    readonly end: number;\n    readonly text: string;\n    readonly speaker_id?: string;\n    readonly words?: readonly {\n        readonly start: number;\n        readonly end: number;\n        readonly text: string;\n    }[];\n}',
+  },
+  {
+    name: 'MuseAsrServiceListing',
+    declaration: 'export interface MuseAsrServiceListing {\n    readonly services: readonly {\n        readonly service_version: MuseAsrServiceVersion;\n        readonly yuan_per_hour: number | null;\n    }[];\n    readonly default: MuseAsrServiceVersion;\n    readonly routes: {\n        readonly subtitles: MuseAsrServiceVersion;\n        readonly screenplay: MuseAsrServiceVersion;\n    };\n}',
+  },
+  {
+    name: 'MuseAsrServiceVersion',
+    declaration: 'export type MuseAsrServiceVersion = typeof MUSE_ASR_SERVICES[number];',
   },
   {
     name: 'MuseBrowserLoginAttempt',
@@ -9718,8 +9742,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseBrowserLoginResult = {\n    readonly state: \'pending\' | \'expired\' | \'cancelled\';\n} | {\n    readonly state: \'signed-in\';\n    readonly status: Extract<MuseAccountStatus, {\n        readonly state: \'signed-in\';\n    }>;\n};',
   },
   {
+    name: 'MuseConnectorCard',
+    declaration: 'export interface MuseConnectorCard {\n    readonly connector: \'nexus\' | \'drama-shell\' | \'jubian\' | \'jubian-billing\';\n    readonly status: \'open\' | \'ready\' | \'expired\' | \'failed\' | \'saved-here\';\n    readonly reason?: string | undefined;\n    readonly tail?: string | undefined;\n}',
+  },
+  {
+    name: 'MuseConnectorCardFailure',
+    declaration: 'export type MuseConnectorCardFailure = \'unknown-card\' | \'not-owner\' | \'invalid-token\' | \'invalid-user\' | \'owner-only\' | \'local-store-failed\' | \'sign-in-required\' | \'rate-limited\' | \'not-configured\' | \'uncertain\' | \'unavailable\';',
+  },
+  {
+    name: 'MuseConnectorCardResult',
+    declaration: 'export type MuseConnectorCardResult = {\n    readonly status: \'saved\';\n    readonly card: MuseConnectorCard;\n} | {\n    readonly status: \'not-saved\';\n    readonly code: MuseConnectorCardFailure;\n    readonly reason?: string | undefined;\n};',
+  },
+  {
     name: 'MuseConnectorStates',
-    declaration: 'export interface MuseConnectorStates {\n    readonly connectors: ReadonlyArray<{\n        readonly id: \'nexus\' | \'drama-shell\';\n        readonly state: \'none\' | \'ready\' | \'expired\' | \'failed\';\n        readonly page: string;\n        readonly reason?: string;\n    }>;\n}',
+    declaration: 'export interface MuseConnectorStates {\n    readonly connectors: ReadonlyArray<{\n        readonly id: \'nexus\' | \'drama-shell\' | \'jubian\' | \'jubian-billing\';\n        readonly state: \'none\' | \'ready\' | \'expired\' | \'failed\';\n        readonly page: string;\n        readonly reason?: string;\n    }>;\n}',
   },
   {
     name: 'MuseCreditMe',
