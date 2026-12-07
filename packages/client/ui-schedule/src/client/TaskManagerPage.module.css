@@ -301,19 +301,16 @@
   list-style: none;
 }
 
-/* The row's hover surface spans the page column, flush with the search
+/* A task is a text row, as a Bot's own task rows are: the name over one line of state, rule and next time, with
+   the pause and delete controls at its end. Its hover surface spans the page column, flush with the search
    field's edges; the 8px inset keeps the content inside it. */
 .row {
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 4px;
   width: 100%;
-  height: auto;
-  padding: 8px;
   border-radius: 12px;
-  text-align: left;
-  white-space: normal;
 }
 
 @media (hover: hover) {
@@ -322,12 +319,61 @@
   }
 }
 
-.rowGlyph {
+/* The row's own button opens the detail; the row draws the hover and selection surface behind it. */
+.rowMain {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-width: 0;
+  height: auto;
+  padding: 8px 0 8px 8px;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+@media (hover: hover) {
+  .rowMain:hover {
+    background: transparent;
+  }
+}
+
+/* The controls sit beside the name's first line. */
+.rowActions {
+  display: flex;
   flex: none;
-  width: 16px;
-  height: 20px;
-  margin-top: 2px;
+  align-items: center;
+  gap: 2px;
+  margin: 6px 6px 0 0;
+}
+
+.rowAction {
+  flex: none;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
   color: var(--dsw-alias-label-tertiary);
+}
+
+.rowAction[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+/* The first press of Delete turns the icon into the word, in the danger colour, and asks below the row. */
+.rowActionDanger {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* What a row is stating under itself: the question Delete asks, or why a pause was refused. */
+.rowQuestion,
+.rowFailure {
+  margin: 0 8px 6px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .rowContent {

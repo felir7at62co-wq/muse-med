@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconClockOutlineRegular, IconCloseOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular,
+  Button, IconCloseOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular,
   IconSearchOutlineRegular, IconTrashOutlineRegular, IconChevronDownOutlineRegular, IconEditOutlineRegular,
   Input, Menu, MenuItemButton, Modal, ReferenceIconRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -16,9 +16,10 @@ import type { CatalogSnapshot } from './catalog-source.ts'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { TaskDetail, useTaskDetail, type TaskDetailInjected } from './TaskDetail.tsx'
 import { useRelativeClock } from './relative-clock.ts'
-import { formatScheduleFrequency, nextRunParts, taskName, zoneLabel } from './schedule-format.ts'
+import { taskName, zoneLabel } from './schedule-format.ts'
 import type { FrequencyZone } from './schedule-format.ts'
 import { ScheduleEmptyIllustration } from './ScheduleEmptyIllustration.tsx'
+import { TaskRow } from './TaskRow.tsx'
 import css from './TaskManagerPage.module.css'
 
 /** Injected catalog and task actions for the management page. */
@@ -289,46 +290,35 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
                 </Button>
               </div>}
               <ul className={css.listRows} aria-label={t('list.label')} aria-busy={status === 'loading'}>
-                {rows.map((record) => {
-                  // One pair per row: the same absolute stamp and distance reach
-                  // both halves, from one formatting call.
-                  const nextRunAt = taskNextRunAt(record)
-                  const nextRun = nextRunParts(nextRunAt, t('time.locale'), now, t)
-                  return (
-                    <li key={record.id}>
-                      <Button
-                        className={clsx(css.row, selectedId === record.id && css.selectedRow,
-                          record.status !== 'active' && css.endedRow)}
-                        aria-label={taskName(record)}
-                        aria-describedby={`${detailId}-metadata-${record.id}`}
-                        aria-expanded={selectedId === record.id}
-                        aria-controls={selectedId === record.id ? detailId : undefined}
-                        onClick={(event) => {
-                          rowRef.current = event.currentTarget
-                          setManualOpen(false)
-                          setSelectedId(record.id)
-                          setTab('rule')
-                        }}
-                      >
-                        <IconClockOutlineRegular className={css.rowGlyph} />
-                        <span className={css.rowContent}>
-                          <span className={css.rowTitle}>{taskName(record)}</span>
-                          <span className={css.rowSummary} id={`${detailId}-metadata-${record.id}`}>
-                            {record.status !== 'active'
-                              && <span className={css.metadata}>{t(`status.${record.status}`)}</span>}
-                            <span className={css.metadata}>{formatScheduleFrequency(record, t, frequencyZone)}</span>
-                            {record.status === 'active' && <span className={css.metadata}>
-                              {t('list.nextPrefix')}<time dateTime={nextRunAt}>
-                                {nextRun.absolute}
-                              </time>
-                              {' '}<span className={css.nextRunRelative}>{nextRun.relative}</span>
-                            </span>}
-                          </span>
-                        </span>
-                      </Button>
-                    </li>
-                  )
-                })}
+                {rows.map(record => (
+                  <li key={record.id}>
+                    <TaskRow
+                      record={record}
+                      detailId={detailId}
+                      selected={selectedId === record.id}
+                      now={now}
+                      zone={frequencyZone}
+                      ready={status === 'ready'}
+                      deleting={catalog.deleting.includes(record.id)}
+                      t={t}
+                      onOpen={(trigger) => {
+                        rowRef.current = trigger
+                        setManualOpen(false)
+                        setSelectedId(record.id)
+                        setTab('rule')
+                      }}
+                      onToggle={task => props.hostActions.edit({
+                        id: task.id, action: 'update', patch: { active: task.status !== 'active' },
+                        expectedUpdatedAt: task.updatedAt ?? null,
+                      })}
+                      onDelete={task => props.onDelete(task.id).then((outcome) => {
+                        // The row is gone with its focus; the heading takes it so the next Tab starts from the page's top.
+                        if (outcome === 'deleted') headingRef.current?.focus()
+                        return outcome
+                      })}
+                    />
+                  </li>
+                ))}
               </ul>
             </div>
           </div>
