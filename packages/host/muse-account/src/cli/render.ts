@@ -169,7 +169,7 @@ const ROLES: Readonly<Record<string, string>> = { owner: '主人', admin: '管�
 
 /**
  * `muse abilities` for a person.
- * @param list - The ability list; without `me` it is a turn this account did not ask, which sees only the selection reads.
+ * @param list - The ability list; without `me` it is a turn this account did not ask, which sees only the outside reads.
  * @returns The text, ending in a newline.
  */
 export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { readonly me?: MuseConsoleAbilities['me'] | undefined }): string {
@@ -179,7 +179,7 @@ export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { 
   const widths = labels.map((label, index) => Math.max(widthOf(label), ...rows.map(row => widthOf(row[index] ?? ''))))
   const line = (values: readonly string[]): string => values.map((value, index) => padTo(value, widths[index] ?? 0, false)).join('  ').trimEnd()
   const head = list.me === undefined
-    ? '这一轮不是用户本人在 Muse 里亲手发起的，只能读选题用的只读数据，下面只列这几项。'
+    ? '这一轮不是用户本人在 Muse 里亲手发起的，只能读选题和剧本库的只读数据（不带人名），下面只列这几项。'
     : `${cellText(list.me.name)}（${ROLES[list.me.role] ?? list.me.role}）能用的能力。第一版命令行只读；改的能力列出来，要等第二版。`
   return `${[head, line(labels), ...rows.map(line)].join('\n')}\n`
 }

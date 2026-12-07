@@ -158,6 +158,9 @@ const approvalServices = (outcome, { policy = 'on-request', mode = 'workspace-wr
     services: {
       sandboxPolicy: { resolve: ({ session } = {}) => ({ mode: modes[session?.id] ?? mode }) },
       approval: {
+        // The full-permission policy is what DSH's service reports for the session (see approvals.js).
+        overrideOf: () => (policy === 'never' ? 'never' : undefined),
+        config: { policy: policy === 'never' ? 'never' : 'ask' },
         request: async (request) => {
           requests.push(request)
           return policy === 'never' ? 'rejected' : outcome
@@ -295,10 +298,13 @@ test('a folder outside the team workspace needs the user\'s approval', async (t)
   assert.deepEqual(rejected.requests[1].displayReason, { en: `Let the new Bot Builder work in ${first.project}? Files there can then be changed.`, zh: `允许新 Bot Builder 在 ${first.project} 中工作吗？之后可以修改这个文件夹里的文件。` })
   await first.workingIn('b', join(first.team, 'site'))
 
-  const never = await start(approvalServices('allowed-once', { policy: 'never' }))
-  t.after(never.stop)
-  assert.equal(await never.tool('update_bot', { work_dir: never.project }, 'b'), `Could not update the Bot: ${notAllowed(never.project)}`)
-  assert.equal(never.state().bots.b.workDir, undefined)
+  // Under the full-permission policy the grant is allowed at once, with nobody asked (the owner's 12-07 choice).
+  const never = approvalServices('allowed-once', { policy: 'never' })
+  const full = await start({ services: never.services })
+  t.after(full.stop)
+  assert.equal(await full.tool('update_bot', { work_dir: full.project }, 'b'), `Updated Writer. From your next step on, you work in ${full.project}.`)
+  assert.equal(full.state().bots.b.workDir, full.project)
+  assert.deepEqual(never.requests, [])
 
   const allowed = approvalServices('allowed-once')
   const third = await start({ services: allowed.services })

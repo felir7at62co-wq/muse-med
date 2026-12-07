@@ -28,10 +28,11 @@ const TEAM = {
 }
 
 let rt
-function start(config, { services = {}, team = TEAM } = {}) {
+function start(config, { services = {}, team = TEAM, inject } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-browser-plugin-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify(team))
   const ctx = fakeContext({ services })
+  if (inject !== undefined) ctx.inject = inject
   let route
   const register = ctx.connection.fetch.register
   ctx.connection.fetch.register = options => {
@@ -696,6 +697,44 @@ test('a rejected approval prevents the write', async (t) => {
 
   await assert.rejects(rt.teamTools.find(d => d.name === 'browser_write').execute({}, browserExec()), /Do not try this action again unless the user asks\..*Nothing was done\./)
   assert.equal(writer.runs(), 0)
+})
+
+test('the browser tools are named to the approval service, so a deletion can ask under every policy', (t) => {
+  const named = []
+  const approval = { ...fakeApproval('rejected'), allowAsks: (name) => { named.push(name); return () => {} }, allowMoneyAsks: () => () => {} }
+  const writer = browserWriter()
+  const { stop } = start({
+    browserPlugin: 'refs',
+    browserPluginApi: writer.plugin,
+  }, {
+    services: { approval, permissionPresets: permissionService('workspace-write') },
+    // Only the approval injection is run; other injections of the browser mount are left alone.
+    inject: (names, make) => { if (names.length === 1 && names[0] === 'approval') make({ approval, effect: run => run() }) },
+  })
+  t.after(stop)
+  assert.deepEqual(named, writer.plugin.tools.map(tool => tool.name))
+  assert.ok(named.includes('browser_write'))
+})
+
+test('under the full-permission policy a post goes ahead without asking, and a deletion is asked through requestAsk', async (t) => {
+  const asked = []
+  const approval = { ...fakeApproval('rejected'), overrideOf: () => 'never', config: { policy: 'never' }, requestAsk: async (request) => { asked.push(request); return 'rejected' } }
+  const writer = browserWriter()
+  const { stop } = start({
+    browserPlugin: 'refs',
+    browserPluginApi: writer.plugin,
+  }, { services: { approval, permissionPresets: permissionService('workspace-write') } })
+  t.after(stop)
+  const tool = rt.teamTools.find(d => d.name === 'browser_write')
+
+  assert.equal(await tool.execute({}, browserExec()), 'written')
+  assert.equal(approval.requests.length, 0)
+  writer.setAction({ ...WRITE_ACTION, kind: 'delete' })
+  await assert.rejects(tool.execute({}, browserExec()), /Do not try this action again unless the user asks/)
+  assert.equal(approval.requests.length, 0)
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].toolName, 'browser_write')
+  assert.equal(writer.runs(), 1)
 })
 
 test('browser grants match exact hosts, subdomains, and wildcard sites and kinds', async (t) => {

@@ -1558,6 +1558,7 @@ test('a data station that does not answer turns the 数据榜 pages into one not
 
 test('全部收录 pages every collected work with its first-collected day, and Douyin\'s two lists come from the topic readings',async()=>{
  const seen=[],work=(id,title,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[],metrics:[{key:'heat',label:'热度',value:2_000_000}],rank:null,rankChange:null,...extra});
+ let latestReadingDay='2026-12-05';
  const data={
   rankOptions:async()=>RANK_OPTIONS,
   collected:async(viewer,query)=>{seen.push(['collected',query]);return {items:[work('hongguo:1','<盛夏>',{firstCollectedAt:'2026-12-01T17:00:00Z'})],total:120,page:query.page,limit:50};},
@@ -1567,7 +1568,7 @@ test('全部收录 pages every collected work with its first-collected day, and 
   douyinCollection:async(viewer,query)=>{seen.push(['collection',query]);return {items:[
    {id:'hongguo:1',title:'<盛夏>',category:'real',firstCollectedAt:'2026-11-20T02:00:00Z',lastSeenDate:'2026-12-03',sources:['topic','search'],work:work('hongguo:1','<盛夏>'),
     topic:{hashtagId:'7',name:'盛夏话题',views:90_000_000,day:'2026-12-03',gain:3_000_000,rising:true},mixes:[],search:{day:'2026-12-02',posts:4,likes:12_000}},
-   {id:'douyin-mix:9',title:'合集剧',category:null,firstCollectedAt:'2026-12-02T02:00:00Z',lastSeenDate:'2026-12-02',sources:['search'],work:null,topic:null,mixes:[{id:'9',name:'合集剧全集',episodes:60,author:'某号'}],search:{day:'2026-12-02',posts:1,likes:null}}],total:2,page:1,limit:50};},
+   {id:'douyin-mix:9',title:'合集剧',category:null,firstCollectedAt:'2026-12-02T02:00:00Z',lastSeenDate:'2026-12-02',sources:['search'],work:null,topic:null,mixes:[{id:'9',name:'合集剧全集',episodes:60,author:'某号'}],search:{day:'2026-12-02',posts:1,likes:null}}],total:2,page:1,limit:50,latestReadingDay};},
   douyinDays:async(viewer,{id})=>{seen.push(['days',id]);return {id,days:[{day:'2026-12-02',views:87_000_000,gain:null,posts:4,likes:12_000,episodes:null},{day:'2026-12-03',views:90_000_000,gain:3_000_000,posts:null,likes:null,episodes:null}]};},
  };
  const app=await serve({data});
@@ -1595,6 +1596,10 @@ test('全部收录 pages every collected work with its first-collected day, and 
   assert.match(collection,/#盛夏话题 · 话题、搜索/);assert.match(collection,/合集 合集剧全集 · 搜索/);
   assert.match(collection,/id="w-douyin-mix:9"[^]*?<span class="note">—<\/span>/,'a 合集 that matches no 红果 drama has no script column');
   assert.match(collection,/来自每天的抖音话题读数和成员搜索过的抖音页面/);
+  assert.match(collection,/<span class="num rd"><span>9,000万<\/span><small class="stale">读数 12-03 · 早 2 天<\/small><\/span>/,'topics are read by turns: an older play count says which day it is from');
+  assert.match(collection,/id="w-douyin-mix:9"[^]*?<span class="num rd"><span>—<\/span><\/span>/,'nothing read, no day');
+  latestReadingDay='2026-12-03';
+  assert.match(await (await app.get('c','/console/data?platform=douyin')).text(),/<span>9,000万<\/span><small>读数 12-03<\/small>/,'a play count from the newest reading day is not marked older');
  }finally{await app.close();}
 });
 

@@ -26,6 +26,12 @@ export interface VoiceCoordinationState {
   readonly owner_operation?: boolean
   readonly started_now?: boolean
   readonly blocking_state?: 'reserved' | 'submitted'
+  /** When the blocking registration last changed, in milliseconds since the epoch; busy only, from a gateway that reports it. */
+  readonly blocked_since?: number
+  /** From when a retry has the gateway check 剧变 and settle or release the blocking registration; busy only, when reported. */
+  readonly reconcile_after?: number
+  /** Whether the blocking registration belongs to the caller's own account; busy only, when reported. */
+  readonly same_account?: boolean
   /** Deleted ready asset retired by this operation; only its owner receives this permission. */
   readonly replaces_asset_id?: number
   readonly asset?: CoordinatedVoiceAsset
@@ -85,6 +91,9 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
   if (state === 'reserved' && (source.owner_operation !== true || typeof source.lease_id !== 'string')) invalid()
   if (state === 'busy' && (source.blocking_state !== 'reserved' && source.blocking_state !== 'submitted')) invalid()
   if (state === 'busy' && (source.lease_id !== undefined || source.owner_operation === true)) invalid()
+  const stamp = (value: unknown): boolean => value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+  if (state === 'busy' && (!stamp(source.blocked_since) || !stamp(source.reconcile_after)
+    || (source.same_account !== undefined && typeof source.same_account !== 'boolean'))) invalid()
   if (source.replaces_asset_id !== undefined && (typeof source.replaces_asset_id !== 'number'
     || !Number.isSafeInteger(source.replaces_asset_id) || source.replaces_asset_id < 1
     || source.owner_operation !== true || (state !== 'reserved' && state !== 'submitted' && state !== 'ready'))) invalid()
@@ -108,7 +117,10 @@ export function readVoiceCoordination(value: unknown, request: MuseVoiceSlotRequ
     ...(typeof source.lease_id === 'string' ? { lease_id: source.lease_id as MuseVoiceLeaseId } : {}),
     ...(typeof source.owner_operation === 'boolean' ? { owner_operation: source.owner_operation } : {}),
     ...(typeof source.started_now === 'boolean' ? { started_now: source.started_now } : {}),
-    ...(state === 'busy' ? { blocking_state: source.blocking_state as 'reserved' | 'submitted' } : {}),
+    ...(state === 'busy' ? { blocking_state: source.blocking_state as 'reserved' | 'submitted',
+      ...(typeof source.blocked_since === 'number' ? { blocked_since: source.blocked_since } : {}),
+      ...(typeof source.reconcile_after === 'number' ? { reconcile_after: source.reconcile_after } : {}),
+      ...(typeof source.same_account === 'boolean' ? { same_account: source.same_account } : {}) } : {}),
     ...(typeof source.replaces_asset_id === 'number' ? { replaces_asset_id: source.replaces_asset_id } : {}),
     ...(asset === undefined ? {} : { asset }) }
 }

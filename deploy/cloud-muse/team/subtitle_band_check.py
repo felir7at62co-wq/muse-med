@@ -9,7 +9,11 @@ the row or confirms there is none in `qa/第N集-字幕带复看.md` (one line p
 
   python3 subtitle_band_check.py <drama workspace> <episode> [<episode> ...]
   python3 subtitle_band_check.py <drama workspace> --all
-  options: --threshold 100  --weak 60  --json  --times  --max-list 40
+  options: --threshold 100  --weak 60  --json  --times  --max-list 40  --no-save
+
+The first line says how many entries this run lists and how many there are in all; the last lines before the verdict always carry
+the exact totals (episodes, rows, suspected, weak, not checkable, time gaps), however the list is cut. The complete list is saved
+to `<drama workspace>/work/证据-subtitle_band_check-<YYYYMMDD>.txt` unless --no-save is given.
 
 Which rows say "none": the subtitle column (any column whose header has 字幕) holds an empty mark (— - 无 无字幕 or empty);
 a record without a subtitle column counts a row when a remark column says 无字幕 / 无烧录字幕. Other rows are not checked.
@@ -32,6 +36,7 @@ carry a time; a gap over 0.5 s is listed (feedback b8690662: the frame time is t
 Exit code: 0 nothing suspected, 1 something suspected (or a time gap), 2 nothing could be read (no record, no table, no row).
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -347,7 +352,32 @@ def check(root, eps, threshold, weak, with_times):
     return report, code
 
 
-def text(report, code, max_list):
+def evidence_path(root, tool):
+    """Where a run of `tool` saves its complete list: `<drama>/work/证据-<tool>-<YYYYMMDD>.txt`."""
+    return os.path.join(root, "work", f"证据-{tool}-{datetime.date.today():%Y%m%d}.txt")
+
+
+def save_evidence(root, tool, body):
+    """Write `body` to the evidence file of `tool`; returns (path, None), or (None, reason) when it cannot be written."""
+    path = evidence_path(root, tool)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(body.rstrip("\n") + "\n")
+    except OSError as error:
+        return None, error.strerror or str(error)
+    return path, None
+
+
+def saved_phrase(saved):
+    """The end of the first line: where the complete list is, or why it is not saved."""
+    if saved is None:
+        return "（这次没落盘：加了 --no-save）"
+    path, reason = saved
+    return f"完整清单见 {path}" if path else f"完整清单没能落盘：{reason}"
+
+
+def text(report, code, max_list, saved=None):
     out = [f"字幕带自检  {report['drama']}  阈值 {report['threshold']}（弱 {report['weak']}）"]
     if "band" in report:
         out.append(f"字幕带位置：画面高度 {report['band'][0]:.0%}–{report['band'][1]:.0%}"
@@ -371,8 +401,13 @@ def text(report, code, max_list):
             out.append(f"   时间对不上  第{e['episode']}集 记录第 {g['line']} 行  {g['frame']}  记录 {g['record_time']:.2f}s，帧名 {g['name_time']:.2f}s")
     if listed > max_list:
         out.append(f"（还有 {listed - max_list} 条没列，加 --max-list 看全部）")
-    out.append({0: "结论：没有查出疑似。淡字幕会漏：查出来的要看，没查出来的不保证没有字幕，qa 和汇报里不写「已查过无字幕」。", 1: "结论：有疑似。逐帧打开列出的图：画面有字就把字写进这一行；确认没有字，就在 qa/第N集-字幕带复看.md 写一行「<帧名> 确认无字幕：<理由>」。",
-                2: "结论：读不了，不算通过。"}[code])
+    rows = [e for e in report["episodes"] if not e.get("error")]
+    suspected, weak = sum(len(e["suspected"]) for e in rows), sum(len(e["weak"]) for e in rows)
+    gaps = sum(len(e["time_gaps"]) for e in rows)
+    out.append(f"合计：共 {len(rows)} 集｜查 {sum(e['checked'] for e in rows)} 行｜疑似 {suspected} 条（{sum(1 for e in rows if e['suspected'])} 集）"
+               f"｜弱 {weak} 条（{sum(1 for e in rows if e['weak'])} 集）｜检不了 {sum(e['not_checkable'] for e in rows)} 行｜时间对不上 {gaps} 条")
+    out.insert(0, f"本次列出 {min(listed, max_list) + gaps} 条，完整 {listed + gaps} 条，{saved_phrase(saved)}")
+    out.append({0: "结论：没有查出疑似。淡字幕会漏：查出来的要看，没查出来的不保证没有字幕，qa 和汇报里不写「已查过无字幕」。", 1: "结论：有疑似。逐帧打开列出的图：画面有字就把字写进这一行；确认没有字，就在 qa/第N集-字幕带复看.md 写一行「<帧名> 确认无字幕：<理由>」。条数以「合计」为准，不以列出的行数为准。", 2: "结论：读不了，不算通过。"}[code])
     return "\n".join(out)
 
 
@@ -386,12 +421,17 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--times", action="store_true")
     ap.add_argument("--max-list", type=int, default=40)
+    ap.add_argument("--no-save", action="store_true")
     a = ap.parse_args()
     root = os.path.abspath(a.drama)
     if not a.all and not a.episodes:
         ap.error("给集号，或加 --all")
     report, code = check(root, None if a.all else a.episodes, a.threshold, a.weak, a.times)
-    print(json.dumps(report, ensure_ascii=False, indent=1) if a.json else text(report, code, a.max_list))
+    if a.json:
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+        return code
+    saved = None if a.no_save else save_evidence(root, "subtitle_band_check", text(report, code, 10 ** 9, saved=(evidence_path(root, "subtitle_band_check"), None)))
+    print(text(report, code, a.max_list, saved=saved))
     return code
 
 

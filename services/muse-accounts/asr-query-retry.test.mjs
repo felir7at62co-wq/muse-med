@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {Readable} from 'node:stream';
 import {setImmediate as immediate} from 'node:timers/promises';
 import {AsrProviderError,queryAsr} from './asr-provider.mjs';
-import {createAsrService,resolveAsrConfig} from './asr-service.mjs';
+import {createAsrService,providerFailureCategory,resolveAsrConfig} from './asr-service.mjs';
 import {createAccountServer} from './gateway.mjs';
 import {openStore} from './store.mjs';
 
@@ -36,10 +36,11 @@ test('receipt helper ignores transient atomic-write files',async t=>{
 test('query quota diagnostics retain only known types and numeric Retry-After seconds',async()=>{
  for(const quota of ['qps','concurrency','audio_duration_lifetime','text_words_lifetime','tokens_lifetime']){
   const error=limited(quota,'60');assert.equal(error.quotaType,quota);assert.equal(error.retryAfterSeconds,60);
-  assert.doesNotMatch(JSON.stringify(error),/private-body|quota exceeded/);
+  assert.equal(error.providerMessage,'quota exceeded for types: '+quota);assert.doesNotMatch(JSON.stringify(error),/private-body/);
  }
- for(const quota of ['private-token','qps private-token','qps\nprivate-token']){
-  const error=new AsrProviderError('query','http',{status:429,headers:new Map([['X-Api-Message','quota exceeded for types: '+quota]])});assert.equal(error.quotaType,undefined);assert.doesNotMatch(JSON.stringify(error),/private-token/);
+ const token='PrivateToken'.repeat(3);
+ for(const quota of [token,'qps '+token,'qps\n'+token]){
+  const error=new AsrProviderError('query','http',{status:429,headers:new Map([['X-Api-Message','quota exceeded for types: '+quota]])});assert.equal(error.quotaType,undefined);assert.doesNotMatch(JSON.stringify(error),/PrivateToken/);
  }
  for(const retry of ['0','-1','1.5','86401','private-token','Mon, 26 Oct 2026 00:00:00 GMT'])assert.equal(limited('qps',retry).retryAfterSeconds,undefined);
  const response=new Response('{}',{status:429,headers:{'X-Api-Status-Code':'45000292'}});
@@ -102,7 +103,9 @@ test('HTTP cached status exposes safe quota and remaining query delay without an
  const login=await fetch(base+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'fixture-editor',password:'fixture-password'}),redirect:'manual'}),cookie=login.headers.get('set-cookie').split(';')[0];
  const response=await fetch(base+'/api/asr/jobs/'+first.id,{headers:{cookie}});assert.equal(response.status,200);
  const body=await response.json();assert.equal(body.status,'uncertain');assert.equal(body.provider_diagnostic.quota_type,'audio_duration_lifetime');assert.equal(body.provider_diagnostic.provider_code,'45000292');assert.equal(body.provider_diagnostic.http_status,429);assert.equal(body.recovery.retry_after,1);assert.equal(body.recovery.next_action,'inspect_receipt');assert.equal(body.recovery.automatic_resubmit,false);assert.equal(queries,1);
- assert.doesNotMatch(JSON.stringify(body),/private-body|quota exceeded|accessToken|taskId|poolId/);
+ assert.equal(body.provider_diagnostic.provider_message,'quota exceeded for types: audio_duration_lifetime');assert.equal(body.provider_diagnostic.category,'quota_exhausted');
+ assert.ok(body.provider_diagnostic.attempts>=1);assert.match(body.provider_diagnostic.first_failed_at,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+ assert.doesNotMatch(JSON.stringify(body),/private-body|accessToken|taskId|poolId/);
 });
 
 test('repeated unavailable queries back off to the configured cap and preserve the paid task',async t=>{
@@ -134,4 +137,38 @@ test('query retry timings are validated deployment settings',()=>{
  assert.equal(resolveAsrConfig(config).queryBackoffMaxMs,60000);assert.equal(resolveAsrConfig(config).queryBlockedRetryMs,300000);
  for(const queryBackoffMaxMs of [0,4999,86400001,'60000'])assert.throws(()=>resolveAsrConfig({...config,queryBackoffMaxMs}),/query retry configuration/);
  for(const queryBlockedRetryMs of [0,59999,86400001,'300000'])assert.throws(()=>resolveAsrConfig({...config,queryBlockedRetryMs}),/query retry configuration/);
+});
+
+test('a failing query streak counts its attempts in the receipt, names its kind and logs once until the failure changes',async t=>{
+ const logged=[],original=console.error;
+ console.error=(...items)=>{if(String(items[0]).startsWith('[muse-asr]'))logged.push(String(items[0]));else original(...items);};t.after(()=>{console.error=original;});
+ let queries=0;const release=Promise.withResolvers();
+ const arrears=()=>new AsrProviderError('query','http',new Response('',{status:403,headers:{'X-Api-Status-Code':'45000030','X-Api-Message':'access denied','X-Tt-Logid':'20261207abcDEF-123'}}));
+ const env=await fixture(t,async()=>{if(++queries<=2)throw arrears();if(queries===3)throw new AsrProviderError('query','http',new Response('',{status:503}));await release.promise;return {status:'silent'};});
+ t.after(release.resolve);
+ const first=await env.submit('alice'),diagnostic=async()=>(await env.service.get('alice',first.id)).provider_diagnostic;
+ const twice=await until(async()=>{const d=await diagnostic();return d?.attempts===2&&d;});
+ assert.deepEqual({...twice,first_failed_at:undefined,last_failed_at:undefined},{reason:'http',operation:'query',http_status:403,provider_code:'45000030',provider_message:'access denied',
+  provider_request_id:'20261207abcDEF-123',attempts:2,category:'provider_arrears',first_failed_at:undefined,last_failed_at:undefined});
+ assert.ok(Date.parse(twice.first_failed_at)<Date.parse(twice.last_failed_at),'the second failure moves only the latest time');
+ const third=await until(async()=>{const d=await diagnostic();return d?.attempts===3&&d;});
+ assert.deepEqual([third.http_status,third.category,third.provider_message,third.first_failed_at],[503,'unavailable',undefined,twice.first_failed_at],'the streak keeps its first failure');
+ assert.equal(logged.length,2,'the repeated 403 logs nothing new');
+ assert.equal(logged[0],`[muse-asr] job ${first.id} pool default query failed (http) http 403 code 45000030 logid 20261207abcDEF-123 message "access denied"`);
+ assert.equal(logged[1],`[muse-asr] job ${first.id} pool default query failed (http) http 503`);
+ release.resolve();await env.service.idle();
+ assert.equal((await receipt(env.root,first.id)).job.providerFailure,undefined,'a normal answer ends the streak');
+});
+
+test('a provider failure is classified by its code, quota type, status and message, and none is named when nothing fits',()=>{
+ for(const [failure,category] of [
+  [{httpStatus:403,providerCode:'45000030'},'provider_arrears'],[{httpStatus:403,providerMessage:'账户已欠费'},'provider_arrears'],
+  [{httpStatus:429,quotaType:'qps',providerMessage:'quota exceeded for types: qps'},'rate_limited'],[{httpStatus:429},'rate_limited'],
+  [{httpStatus:429,quotaType:'audio_duration_lifetime',providerMessage:'quota exceeded for types: audio_duration_lifetime'},'quota_exhausted'],
+  [{httpStatus:403,providerMessage:'resource package used up'},'quota_exhausted'],
+  [{httpStatus:401},'auth_failed'],[{httpStatus:403,providerMessage:'invalid access key'},'auth_failed'],
+  [{providerCode:'45000092'},'task_not_found'],[{httpStatus:403,providerMessage:'task not found'},'task_not_found'],
+  [{httpStatus:403},'forbidden_unclassified'],[{httpStatus:503},'unavailable'],[{reason:'timeout'},'unavailable'],[{reason:'transport'},'unavailable'],
+  [{reason:'json',httpStatus:200,providerCode:'20000000'},undefined],[{providerCode:'45000006'},undefined],
+ ])assert.equal(providerFailureCategory(failure),category,JSON.stringify(failure));
 });

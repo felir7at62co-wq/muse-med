@@ -69,6 +69,18 @@ test('a revoked or expired login cannot be renewed back',async()=>{
  const signedOut=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:5000});await sessions.revokeAccount('0123456789abcdef');assert.equal(await sessions.extend(signedOut,9000),false);
 });
 
+test('an ended login keeps the reason it ended with, for at most as many tokens as the session capacity (P-C31)',async()=>{
+ let clock=1000;const sessions=createMemorySessionStore({now:()=>clock,maxSessions:3}),alice='0123456789abcdef',bob='fedcba9876543210';
+ const signedOut=await sessions.issue({id:alice,revision:1,expiry:9000}),first=await sessions.issue({id:bob,revision:1,expiry:9000}),second=await sessions.issue({id:bob,revision:1,expiry:9000});
+ assert.equal(sessions.ended(signedOut),undefined,'a live login has not ended');
+ const pending=sessions.revoke(signedOut,'session_signed_out');assert.equal(sessions.ended(signedOut),'session_signed_out','the reason is readable before the revocation is saved');await pending;
+ assert.equal(await sessions.revokeAccount(bob,'account_disabled'),2);assert.equal(sessions.ended(first),'account_disabled');assert.equal(sessions.ended(second),'account_disabled');
+ const lapsed=await sessions.issue({id:alice,revision:1,expiry:2000});clock=2000;
+ assert.equal(sessions.get(lapsed),undefined);assert.equal(sessions.ended(lapsed),'session_expired','a record past its expiry reads as expired');
+ await sessions.issue({id:alice,revision:1,expiry:9000});assert.equal(sessions.ended(lapsed),'session_expired','cleaning the expired record keeps its reason');
+ assert.equal(sessions.ended(signedOut),undefined,'the oldest reason makes room at capacity');assert.equal(sessions.ended('never-issued'),undefined);
+});
+
 test('at capacity the login used longest ago makes room',async()=>{
  const sessions=createMemorySessionStore({now:()=>1000,maxSessions:2});
  const kept=await sessions.issue({id:'0123456789abcdef',revision:1,expiry:5000}),idle=await sessions.issue({id:'fedcba9876543210',revision:1,expiry:6000});

@@ -60,7 +60,7 @@ export function apply(ctx) {
   })
   mountMuseConsoleTools(ctx, client)
   // The hand-in and fetch tools ship with the same option; the recording pins what the model is offered.
-  mountMuseScriptHandIn(ctx, client)
+  mountMuseScriptHandIn(ctx, client, { roots: [] })
   mountMuseScriptFetch(ctx, client)
 
   // One driver per tool: the recording then holds what the shipped definitions answer a person, not what a stand-in does.

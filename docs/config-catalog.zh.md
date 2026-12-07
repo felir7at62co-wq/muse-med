@@ -3054,7 +3054,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:84`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:86`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3206,7 +3206,10 @@ export interface Config {
   readonly mediaNodePath: string
   /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
   readonly mediaFfmpegPath: string
-  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
+  /**
+   * FFprobe executable used to verify local media dimensions and duration, to read the length and frame rate of an upscale or
+   * subtitle-erase source file, and to find a sound source's audio stream.
+   */
   readonly mediaFfprobePath: string
   /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
   readonly mediaCommandGraceMs: number
@@ -3265,10 +3268,21 @@ export interface Config {
    */
   readonly consoleTools: boolean
   /**
+   * Absolute folders whose files `muse_script_hand_in` also hands in, besides the calling Session's working folder; a
+   * symbolic link that leads out of every allowed folder is refused. Cloud Muse lists its shared workspace and the Main
+   * Bot's own; Muse Desktop lists none.
+   */
+  readonly scriptHandInRoots: string[]
+  /**
    * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
    * account's rights for its own turns and only company-wide pages for every other turn.
    */
   readonly knowledgeTool: boolean
+  /**
+   * Refuse `write`, `edit` and `apply_patch` into a knowledge base folder when the lines they add repeat a held exam
+   * original or name a held exam drama, by the console's 考题 fingerprint file (knowledge-guard.ts). Off when absent.
+   */
+  readonly knowledgeGuard?: KnowledgeGuardConfig
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -3329,6 +3343,14 @@ export interface Config {
    * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
+}
+
+/** Where the guard applies and which fingerprint file it reads; both absolute. */
+export interface KnowledgeGuardConfig {
+  /** The knowledge base folder; writes below it are checked. */
+  readonly root: string
+  /** The console's `MUSE_CONSOLE_EXAM_GUARD_FILE`. */
+  readonly fingerprints: string
 }
 
 /** Failure trace bounds and retention. */

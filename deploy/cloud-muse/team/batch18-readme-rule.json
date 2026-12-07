@@ -1,0 +1,134 @@
+{
+ "batch": 18,
+ "title": "核入库状态不读剧目录里的 README.md：两个任务改写法，其余加一句（主脑 12-07，作弊核查把读 README 算成读原稿）",
+ "requires": {
+  "bots": [
+   "番茄小说转剧本主编"
+  ],
+  "schedules": [
+   "今日计划卡",
+   "晨报",
+   "检查转写进度与产出",
+   "剧本库每日自查"
+  ]
+ },
+ "schedules": [
+  {
+   "op": "recreate",
+   "title": "今日计划卡",
+   "id_tail": "c2d13093",
+   "when": {
+    "kind": "daily",
+    "time": "08:45",
+    "timeZone": "Asia/Shanghai"
+   },
+   "replace": [
+    [
+     "剧本库 README 还没写收口日期的剧算在转",
+     "剧本库里还没有 SHA256SUMS 的剧算在转"
+    ],
+    [
+     "每部的集数以 tasks.candidates 为准。",
+     "每部的集数以 tasks.candidates 为准。核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。"
+    ]
+   ]
+  },
+  {
+   "op": "recreate",
+   "title": "晨报",
+   "id_tail": "16baa34e",
+   "when": {
+    "kind": "daily",
+    "time": "08:30",
+    "timeZone": "Asia/Shanghai"
+   },
+   "replace": [
+    [
+     "（剧本库里 README 收口日期是昨天的剧，列剧名，超过 5 部写前 5 部加「等」）",
+     "（剧本库里 SHA256SUMS 的修改日期是昨天的剧，用 ls -l 看日期，列剧名，超过 5 部写前 5 部加「等」；核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md）"
+    ],
+    [
+     "（已放行、剧本库 README 还没写收口日期的剧）",
+     "（已放行、剧本库里还没有 SHA256SUMS 的剧）"
+    ]
+   ]
+  },
+  {
+   "op": "recreate",
+   "title": "检查转写进度与产出",
+   "id_tail": "057327e4",
+   "when": {
+    "kind": "every",
+    "minutes": 30
+   },
+   "replace": [
+    [
+     "并用 `sha256sum -c` 验一遍。",
+     "并用 `sha256sum -c` 验一遍。README 只在入库这一步写；核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。"
+    ]
+   ]
+  },
+  {
+   "op": "recreate",
+   "title": "剧本库每日自查",
+   "id_tail": "1575c9db",
+   "when": {
+    "kind": "daily",
+    "time": "09:30",
+    "timeZone": "Asia/Shanghai"
+   },
+   "replace": [
+    [
+     "一次最多补 50 本，剩下的留给明天。",
+     "一次最多补 50 本，剩下的留给明天。\n核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。"
+    ]
+   ]
+  }
+ ],
+ "skill_edits": [
+  {
+   "name": "drama-delivery-verification",
+   "replace": [
+    [
+     "**入库前跑一次入库检查**",
+     "**入库状态**\n- 核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。\n\n**入库前跑一次入库检查**"
+    ]
+   ]
+  },
+  {
+   "name": "delivery-reconciliation",
+   "replace": [
+    [
+     "## 入库\n- 入库不是终点。",
+     "## 入库\n- 核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。\n- 入库不是终点。"
+    ]
+   ]
+  },
+  {
+   "name": "transcription-line-oversight",
+   "replace": [
+    [
+     "- 终检等整剧齐了一次做，不要先入库再发现记录是假的。",
+     "- 终检等整剧齐了一次做，不要先入库再发现记录是假的。\n- 核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。"
+    ]
+   ]
+  }
+ ],
+ "bot_edits": [
+  {
+   "bot": "番茄小说转剧本主编",
+   "replace": [
+    [
+     "在 `去重清单-已转写剧目.md` 加一行。",
+     "在 `去重清单-已转写剧目.md` 加一行。README 只在入库这一步写；核入库状态看 SHA256SUMS、剧本库工具或学习单，不读剧目录里的 README.md。"
+    ]
+   ]
+  }
+ ],
+ "monitor": [
+  "检查转写进度与产出"
+ ],
+ "manual": [
+  "重建后「检查转写进度与产出」的节拍从重建那刻重新数（30 分钟一次），提示词里已写第一轮先标巡检，装后读一遍它有没有标上；三个每天一次的任务（今日计划卡 08:45、晨报 08:30、剧本库每日自查 09:30）保持原时刻，明天按新写法跑第一次，读它们明天的输出里入库数和在转数是不是还能出来。暂停的「每30分钟巡检在产转写进度与卡点」不碰；晨报里读 知识库/考后/<题号>-<剧名>/README.md 取成绩的那句不动。"
+ ]
+}

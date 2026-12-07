@@ -115,7 +115,7 @@ const readAnswer = z.object({ version: z.literal(2), at: z.number(), do: z.strin
 type SourceAbilities = Pick<MuseConsoleAbilities, 'at' | 'moneyUnit' | 'abilities'> & {
   /** Who is signed in; absent in a turn this account did not ask. */
   readonly me?: MuseConsoleAbilities['me'] | undefined
-  /** A turn this account did not ask, which sees only the selection reads. */
+  /** A turn this account did not ask, which sees only the outside reads. */
   readonly outside: boolean
 }
 
@@ -226,7 +226,7 @@ async function read(source: Source, name: string, args: Readonly<Record<string, 
 }
 
 /**
- * The entry of the ability a request reads. A turn this account did not ask sees only the selection reads, so a name
+ * The entry of the ability a request reads. A turn this account did not ask sees only the outside reads, so a name
  * missing there is left to the Host, which says why that turn may not read it.
  * @param list - The list as this caller sees it.
  * @param name - The ability.

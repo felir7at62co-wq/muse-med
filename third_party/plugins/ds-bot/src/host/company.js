@@ -4,7 +4,7 @@
 // administrator's Bot read company data out to them.
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { REPLY_KIND, SOURCE_KIND } from './constants.js'
-import { viaOf } from '../shared/im-platforms.js'
+import { viaIsIm, viaOf } from '../shared/im-platforms.js'
 import { output } from './tools.js'
 
 export const COMPANY_TOOL = 'company_status'
@@ -36,13 +36,31 @@ const MUSE_PROMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const typedInMuse = source => source?.kind === 'user' && viaOf(source) === undefined && source.principal === undefined
   && typeof source.rpcId === 'string' && MUSE_PROMPT_ID.test(source.rpcId)
 
+// An answer to a question card given in Muse (its page, its app or a paired phone): a chat app's answer carries the
+// chat's request id, and an answer that names a `principal` is another person's.
+const answeredInMuse = source => source?.kind === REPLY_KIND && source.principal === undefined && source.rpcId === undefined
+
+// What the owner says in their Bot's own private chat: a message typed there, or an answer to a question card given
+// there, which counts as typing 「好」 (owner decision 2026-12-06), whichever turn put the card.
+const ownersWord = source => typedInMuse(source) || answeredInMuse(source)
+
 const endsTurn = message => message?.role === 'assistant' && !(Array.isArray(message.content) && message.content.some(block => block?.type === 'tool-call'))
+
+// How one message counts in `askedBy`: undefined when it asks nothing of its own, else whether `accepts` takes it. An
+// answer to a question card continues the turn that asked it unless `accepts` takes the answer itself; an answer that
+// names a `principal` is that person's own word.
+function weigh(message, accepts) {
+  const { role, source } = message ?? {}
+  if (role !== 'user' || !ASKING.has(source?.kind)) return undefined
+  if (source.kind === REPLY_KIND && source.principal === undefined && !accepts(source)) return undefined
+  return accepts(source)
+}
 
 // Whether the turn answers messages that `accepts` takes. The turn is what follows the last assistant message
 // that made no tool call, and every message in it that asks (the owner's, another Bot's, a schedule's, a chat
 // app's) must be accepted: a request that came through another Bot does not become the owner's by their typing
 // while it runs, because the answer still goes back to that Bot. An answer to a question card continues the turn
-// that asked, so a turn holding only such answers is decided by the message before it.
+// that asked unless `accepts` takes it, so a turn holding only such answers is decided by the message before it.
 export function askedBy(messages, accepts) {
   let start = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -53,22 +71,24 @@ export function askedBy(messages, accepts) {
   }
   let asked = false
   for (let index = start; index < messages.length; index += 1) {
-    const { role, source } = messages[index] ?? {}
-    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
-    if (!accepts(source)) return false
+    const accepted = weigh(messages[index], accepts)
+    if (accepted === undefined) continue
+    if (!accepted) return false
     asked = true
   }
   if (asked) return true
   for (let index = start - 1; index >= 0; index -= 1) {
-    const { role, source } = messages[index] ?? {}
-    if (role !== 'user' || !ASKING.has(source?.kind) || source.kind === REPLY_KIND) continue
-    return accepts(source)
+    const accepted = weigh(messages[index], accepts)
+    if (accepted !== undefined) return accepted
   }
   return false
 }
 
-// Whether the turn answers messages the owner typed in Muse.
+// Whether the turn answers messages the owner typed in Muse. Company data and moving money take this, not a card answer.
 export const askedInMuse = messages => askedBy(messages, typedInMuse)
+
+// Whether the turn answers what the owner typed or answered on a card in Muse; only for a Bot's own private chat.
+const saidInMuse = messages => askedBy(messages, ownersWord)
 
 // A chat app's relay through DS Bot's own connections (`im:<platform>:<id>`).
 const relayed = source => viaOf(source) !== undefined
@@ -90,6 +110,36 @@ const botChat = (rt, source) => {
   if (typeof sender !== 'string') return 'unnamed'
   if (rt.imSharesChat?.(sender) === true || rt.imOriginOf?.(sender) !== undefined) return 'chat'
   return undefined
+}
+
+// A message from the owner's own chat app, relayed by one of DS Bot's own connections: its id is `im:<platform>:<id>` of a
+// real chat platform, not a local API token's.
+export const fromChatApp = source => source?.kind === 'user' && source.principal === undefined && viaIsIm(viaOf(source))
+
+// Muse (owner decision 2026-12-07): the chat this turn answers is the owner's own private chat in a chat app. The first
+// person paired with a connection is its owner (`conn.paired[0]`), and a direct chat whose person is that one is the owner
+// talking. DS Bot resolves the origin only while that person is still paired and the chat still points at this Bot.
+const ownerDirectChat = (rt, sessionId) => {
+  const origin = typeof sessionId === 'string' ? rt.imOriginOf?.(sessionId) : undefined
+  const ownerId = origin?.conn?.paired?.[0]?.id
+  return ownerId !== undefined && origin.chat?.kind === 'direct' && origin.chat.personId === ownerId
+}
+
+/**
+ * Whether this turn is the owner's own in a chat app: it answers the owner's private chat (`ownerDirectChat`), in a Bot's
+ * own chat that is no group's and no subagent's and that no other person's chat reaches, and every asking message came from
+ * the owner, typed in Muse or relayed from a chat platform. Such a turn reads what the owner may read and does what the owner's
+ * own turn does, except money and cards, which take only what the owner typed or answered in Muse.
+ * @param {object} rt The Bot runtime.
+ * @param {string|undefined} sessionId The Session of the call.
+ * @param {object[]} messages The Session's messages.
+ * @returns {boolean} Whether the owner is the one asking.
+ */
+export function ownerInChatApp(rt, sessionId, messages) {
+  if (!ownerDirectChat(rt, sessionId) || rt.groupOwners?.has(sessionId) === true) return false
+  const botId = rt.selfOf?.(sessionId)
+  if (botId === undefined || rt.chatOwners?.get(sessionId) === undefined || rt.imSharesChat?.(botId) === true) return false
+  return askedBy(messages, source => typedInMuse(source) || fromChatApp(source))
 }
 
 // A turn a schedule started: `account` names it as such. A Bot's turn answers `elsewhere` instead, because a Bot's chat
@@ -145,10 +195,15 @@ const madeInMuse = (rt, messages) => {
  * which may read what the account may read but never change anything, because someone other than the owner is on the
  * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
  * whose messages come from a group or whose sender this Muse cannot name, or a turn no message asked for; none of them
- * reads or changes anything. A turn answering a question card is decided by the message that asked it.
+ * reads or changes anything. The owner's own private chat in a chat app, recognised by the connection's paired owner, is
+ * `owner` too (owner decision 2026-12-07), and money and cards still take only what was typed or answered in Muse. In a Bot's own
+ * private chat that no group or chat app shares, the owner's answer to a
+ * question card is `owner`, whichever turn put the card; elsewhere a turn answering a question card is decided by the
+ * message that asked it.
  *
  * Every asking message in the turn decides: one that came from elsewhere makes the whole turn `elsewhere`, one from a
- * chat app makes it `chat`, however the others arrived.
+ * chat app makes it `chat`, however the others arrived. A message that arrives after the owner's card answer counts by
+ * its own source, and an answer that names a `principal` is that person's.
  * @param {object} rt The Bot runtime.
  * @param {object} exec The running tool call.
  * @returns {'owner'|'own-schedule'|'account'|'room'|'chat'|'elsewhere'} Who this turn belongs to.
@@ -163,7 +218,9 @@ export function whoAsked(rt, exec) {
   const shared = sessionId !== undefined && (rt.imSharesChat?.(sessionId) === true || rt.imOriginOf?.(sessionId) !== undefined)
   const messages = exec.agent?.session?.deriveMessages?.() ?? []
   if (inGroup && ownRoomTurn(rt, rt.groupOwners.get(sessionId)?.roomId, messages)) return 'room'
-  if (!inGroup && !shared && askedBy(messages, typedInMuse)) return 'owner'
+  const ownChat = sessionId !== undefined && rt.chatOwners?.get(sessionId) !== undefined
+  if (!inGroup && !shared && askedBy(messages, ownChat ? ownersWord : typedInMuse)) return 'owner'
+  if (!inGroup && ownerInChatApp(rt, sessionId, messages)) return 'owner'
   const sources = asking(messages)
   // Another person using this Muse, a message from no one this Muse can name, and a Bot message with no sender: none of
   // them may read or change anything, so they are decided first.
@@ -177,6 +234,15 @@ export function whoAsked(rt, exec) {
   if (!askedBy(messages, isSchedule)) return 'elsewhere'
   return madeInMuse(rt, messages) ? 'own-schedule' : 'account'
 }
+
+/**
+ * Whether the owner is the one asking in Muse itself: `whoAsked` says `owner` and the turn is not the owner's private chat in a
+ * chat app. What moves money, opens a card or changes who may release takes this, not `owner` alone.
+ * @param {object} rt The Bot runtime.
+ * @param {object} exec The running tool call.
+ * @returns {boolean} Whether the owner typed or answered a card in Muse.
+ */
+export const ownerInMuse = (rt, exec) => whoAsked(rt, exec) === 'owner' && !ownerDirectChat(rt, exec.agent?.id)
 
 // Whether a member's turn in a group belongs to this account's own room: every member is a Bot of this team, no chat app
 // writes into the group, and every asking message is this group's own relay whose people's lines the owner typed in
@@ -197,9 +263,9 @@ function ownRoomTurn(rt, roomId, messages) {
 const isElsewhere = source => source?.principal !== undefined
   || source?.kind === 'user' && !typedInMuse(source) && !relayed(source) && !otherApp(source) && !notice(source)
 
-// The messages of this turn that ask (the same ones `askedBy` weighs): everything from the last answer that made no tool
-// call, except the answers to question cards, which belong to the message before them. `whole` keeps each message, for
-// what its content says, instead of only its source.
+// The messages of this turn that ask: everything from the last answer that made no tool call, except the answers to
+// question cards, which belong to the message before them unless they name a `principal`. `whole` keeps each message,
+// for what its content says, instead of only its source.
 function asking(messages, whole = false) {
   let start = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -209,19 +275,22 @@ function asking(messages, whole = false) {
     }
   }
   return messages.slice(start).filter(message => message?.role === 'user' && ASKING.has(message.source?.kind)
-    && message.source.kind !== REPLY_KIND).map(message => (whole ? message : message.source))
+    && (message.source.kind !== REPLY_KIND || message.source.principal !== undefined)).map(message => (whole ? message : message.source))
 }
 
 // A name that fits nobody or more than one, or a range the view does not cover.
 class CallError extends Error {}
 
 // Why this call gets no company data, or undefined: a Main Bot's own chat that no other person's chat app
-// shares, and a message the owner typed there in Muse.
-export function companyRefusal(rt, exec, what) {
+// shares, and a message the owner typed there in Muse; for a read (`reads`), also the owner's own private chat in a chat app.
+export function companyRefusal(rt, exec, what, { reads = false } = {}) {
   const sessionId = exec.agent?.id
   const botId = rt.selfOf(sessionId)
   if (!rt.isMain(botId) || rt.groupOwners.has(sessionId)) return `Only a Main Bot can work with ${what}, from its own chat.`
-  if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) {
+  const messages = exec.agent?.session?.deriveMessages?.() ?? []
+  // A read also answers the owner's own private chat in a chat app; money and limits (`reads` unset) never do.
+  const owners = reads && ownerInChatApp(rt, sessionId, messages)
+  if (!owners && (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(messages))) {
     return `A Main Bot works with ${what} only for a message the owner typed in this chat in Muse, and this turn came from elsewhere. Tell whoever asked to ask in Muse.`
   }
   if (rt.imSharesChat?.(botId) === true) {
@@ -231,12 +300,12 @@ export function companyRefusal(rt, exec, what) {
 }
 
 // Why a question for the owner cannot be put in this call, or undefined: only a Bot's own chat in Muse has an
-// owner at a window, and only a turn the owner typed there is one they are watching. Where nobody is, a
-// question would wait unseen, so the caller refuses instead.
+// owner at a window, and only a turn the owner typed or answered a card in there is one they are watching. Where
+// nobody is, a question would wait unseen, so the caller refuses instead.
 export function ownerChatRefusal(rt, exec) {
   const sessionId = exec.agent?.id
   if (sessionId === undefined || rt.chatOwners?.get(sessionId) === undefined || rt.groupOwners?.has(sessionId)) return '这不是 Bot 自己的对话（子任务、小组或隐藏对话）'
-  if (rt.imOriginOf?.(sessionId) !== undefined || !askedInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) return '这一轮不是你在 Muse 里亲手打的字（来自飞书等聊天、定时、别的 Bot 或数据站）'
+  if (rt.imOriginOf?.(sessionId) !== undefined || !saidInMuse(exec.agent?.session?.deriveMessages?.() ?? [])) return '这一轮不是你在 Muse 里亲手打的字或点卡答的（来自飞书等聊天、定时、别的 Bot 或数据站）'
   return undefined
 }
 
@@ -375,7 +444,7 @@ export function install(rt) {
     output,
     async execute(args, exec) {
       await rt.load()
-      const refusal = companyRefusal(rt, exec, 'company data')
+      const refusal = companyRefusal(rt, exec, 'company data', { reads: true })
       if (refusal !== undefined) return refusal
       const service = company()
       if (service === undefined) return FAILURES.unavailable

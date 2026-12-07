@@ -36,6 +36,8 @@ def load(tmp):
     m.CONSOLE_DB = str(tmp / 'state.sqlite')
     m.SCORE_LOG = str(tmp / 'score-log.jsonl')
     m.OWNER = None
+    m.muse_cloud_property = lambda name: ''  # no systemd here: the launch token lookup finds nothing
+    m.journal_launch_token = lambda since: None
     m.checks = []
     m.reports = {}
     m.listings = []
@@ -621,7 +623,7 @@ def score(m, folder, total):
         f.write(json.dumps({'folder': folder, 'source': 'production', 'status': 'scored', 'total': total}) + '\n')
 
 
-def play_round(m, tmp, new_wins):
+def play_round(m, tmp, new_wins, tie=False):
     """Run the open round to its reveal: hand in and score X and Y, then a blind review that picks the new pass or the old."""
     rnd = [r for r in ab_state(m)['rounds'] if r['stage'] != 'done'][-1]
     for side, total in (('X', 70), ('Y', 80)):
@@ -639,7 +641,7 @@ def play_round(m, tmp, new_wins):
     assert 'X 70，Y 80' in waiting and '新技能是' not in waiting and '丁剧' not in waiting
     assert (review / 'X' / '第1集.md').read_text(encoding='utf-8') == 'X 遍第 1 集\n'
     new_side = next(k for k, v in rnd['map'].items() if v == 'B')
-    better = new_side if new_wins else ('Y' if new_side == 'X' else 'X')
+    better = '平' if tie else new_side if new_wins else ('Y' if new_side == 'X' else 'X')
     (review / '盲评.md').write_text(f"---\nnumber: {rnd['number']}\nbetter: {better}   # 盲评\nfewer: [台词]\nmore: []\n"
                                     "scores_agree: true\n---\n\n第 1 集好一些。\n", encoding='utf-8')
     assert m.main(['ab']) == 0
@@ -809,3 +811,126 @@ def test_the_tool_hands_in_a_skill_candidate_against_the_published_copy(tmp_path
     (tmp_path / 'old.md').write_text('没有这句\n', encoding='utf-8')
     assert tool.main(args) == 2 and '出现 0 次' in capsys.readouterr().err
     assert len(list(inbox.iterdir())) == 1
+
+
+def launch_world(m, tmp, run='run-A', journal=None, reads=None):
+    m.LAUNCH_TOKEN = str(tmp / 'exam' / 'launch-token')
+    m.muse_cloud_property = lambda name: run if name == 'InvocationID' else 'Sat 2026-12-05 14:15:17 CST'
+
+    def read(since):
+        if reads is not None:
+            reads.append(since)
+        return journal
+
+    m.journal_launch_token = read
+    return m
+
+
+def test_the_launch_token_kept_for_this_run_is_used_without_the_journal(tmp_path):
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal=None)
+    pathlib.Path(m.LAUNCH_TOKEN).write_text('run-A kept-token\n', encoding='utf-8')
+    assert m.launch_token() == 'kept-token'
+
+
+def test_the_journals_launch_token_is_kept_for_the_run_and_an_earlier_runs_is_not_used(tmp_path):
+    reads = []
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal='from-journal', reads=reads)
+    assert m.launch_token() == 'from-journal' and reads == ['2026-12-05 14:15:17']
+    cache = pathlib.Path(m.LAUNCH_TOKEN)
+    assert cache.read_text(encoding='utf-8') == 'run-A from-journal\n' and oct(cache.stat().st_mode & 0o777) == '0o600'
+    assert [p.name for p in cache.parent.glob('launch-token*')] == ['launch-token']
+    reads.clear()
+    assert m.launch_token() == 'from-journal' and reads == []
+    m.muse_cloud_property = lambda name: 'run-B' if name == 'InvocationID' else 'Mon 2026-12-07 20:00:00 CST'
+    m.journal_launch_token = lambda since: None
+    try:
+        m.launch_token()
+    except m.Stop as stop:
+        assert '也没有留下这次启动的' in str(stop)
+    else:
+        raise AssertionError("run-A's token was used for run-B")
+
+
+def test_the_ab_job_keeps_the_launch_token_and_a_missing_one_is_only_reported(tmp_path, capsys):
+    m = launch_world(load(tmp_path), tmp_path, run='run-A', journal=None)
+    kept = []
+    m.keep_launch_token = lambda: kept.append(1)
+    ran = []
+    m.cmd_ab = lambda args: ran.append('ab')
+    m.cmd_hold = lambda args: ran.append('hold')
+    assert m.main(['ab']) == 0 and m.main(['hold']) == 0
+    assert kept == [1] and ran == ['ab', 'hold']
+    m2 = launch_world(load(tmp_path / 'other'), tmp_path / 'other', run='run-A', journal=None)
+    m2.keep_launch_token()
+    assert '没有留下云上 Muse 的登录令牌' in capsys.readouterr().err
+
+
+def test_a_shrink_candidate_must_be_shorter_and_a_tie_counts_as_a_win_for_it_only(tmp_path):
+    m = ab_setup(tmp_path)
+    longer = hand_in_candidate(tmp_path, shrink=True)
+    wrong_type = hand_in_candidate(tmp_path, shrink='yes')
+    assert m.main(['ab']) == 0
+    assert receipt_of(tmp_path, longer)['reason'] == '瘦身候选的 new 要比 old 短'
+    assert receipt_of(tmp_path, wrong_type)['reason'] == 'shrink 要是 true 或 false'
+    hand_in_candidate(tmp_path, old='二、台词照原声。', new='二、照原声。', shrink=True)
+    assert m.main(['ab']) == 0
+    [cand] = ab_state(m)['candidates']
+    assert cand['shrink'] is True
+    _, result = play_round(m, tmp_path, new_wins=False, tie=True)
+    assert '这一部算赢（瘦身候选：不输就算赢）' in result and '赢过 1 部' in result
+    _, result = play_round(m, tmp_path, new_wins=False, tie=True)
+    live = json.loads(pathlib.Path(m.BOTS).read_text(encoding='utf-8'))['capabilities']['items'][0]['content']
+    assert '二、照原声。' in live and '已上线' in result
+    assert [e['result'] for e in ab_events(m) if e['event'] == 'outcome'] == ['win', 'win']
+    assert all(e.get('shrink') for e in ab_events(m) if e['event'] == 'outcome')
+
+
+def test_a_candidate_that_is_not_a_shrink_still_gets_nothing_from_a_tie_and_a_shrink_loses_when_the_new_pass_is_worse(tmp_path):
+    m = ab_setup(tmp_path)
+    hand_in_candidate(tmp_path)
+    assert m.main(['ab']) == 0
+    _, result = play_round(m, tmp_path, new_wins=False, tie=True)
+    [cand] = ab_state(m)['candidates']
+    assert cand['wins'] == [] and cand['ties'] == 1 and '这一部算平' in result and 'shrink' not in cand
+    s = ab_setup(tmp_path / 'other')
+    hand_in_candidate(tmp_path / 'other', old='二、台词照原声。', new='二、照原声。', shrink=True)
+    assert s.main(['ab']) == 0
+    play_round(s, tmp_path / 'other', new_wins=False)
+    [shrunk] = ab_state(s)['candidates']
+    assert shrunk['wins'] == [] and shrunk['losses'] == 1
+
+
+def test_a_shrink_candidate_wins_the_sunday_exam_when_neither_new_pass_scores_lower(tmp_path):
+    for shrink, totals, expected in ((True, (60, 62, 60, 62), ['11']), (False, (60, 62, 60, 62), []),
+                                     (True, (60, 62, 61, 61), []), (True, (60, 62, 59, 70), [])):
+        m = ab_setup(tmp_path / f'{shrink}-{totals}')
+        home = tmp_path / f'{shrink}-{totals}'
+        hand_in_candidate(home, **({'old': '二、台词照原声。', 'new': '二、照原声。', 'shrink': True} if shrink else {}))
+        assert m.main(['ab']) == 0
+        assert m.main(['slip', '--date', datetime.date(2026, 12, 6).isoformat()]) == 0
+        slip = json.loads(pathlib.Path(m.STATE).read_text(encoding='utf-8'))['slips'][-1]
+        for n, total in enumerate(totals, 1):
+            score(m, f"{slip['passes']}-第{n}遍", total)
+        assert m.main(['ab']) == 0 and m.main(['ab']) == 0
+        assert ab_state(m)['candidates'][0]['wins'] == expected, (shrink, totals)
+
+
+def test_the_tool_hands_in_a_shrink_candidate_only_when_the_new_text_is_shorter(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location('exam_propose_under_test', SOURCE.parent / 'exam_propose.py')
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    inbox, done, mirror = tmp_path / 'drop', tmp_path / 'done', tmp_path / 'ab-skills'
+    for d in (inbox, done, mirror):
+        d.mkdir()
+    inbox.chmod(0o1733)
+    tool.INBOX, tool.DONE, tool.MIRROR, tool.ROOT_UID = str(inbox), str(done), str(mirror), os.getuid()
+    (mirror / 'drama-transcribing.md').write_text(SKILL_TEXT, encoding='utf-8')
+    (tmp_path / 'old.md').write_text('二、台词照原声。\n', encoding='utf-8')
+    (tmp_path / 'new.md').write_text('二、台词照原声，一个字不改。\n', encoding='utf-8')
+    args = ['skill', '--skill', 'drama-transcribing', '--old-file', str(tmp_path / 'old.md'), '--new-file', str(tmp_path / 'new.md'),
+            '--why', '整理', '--expect', '更短不更差', '--evidence', '知识库/考后/转写/复盘-1.md', '--by', '技术管理', '--shrink']
+    assert tool.main(args) == 2 and '瘦身候选的 new 要比 old 短' in capsys.readouterr().err and not list(inbox.iterdir())
+    (tmp_path / 'new.md').write_text('二、照原声。\n', encoding='utf-8')
+    assert tool.main(args) == 0
+    [kept] = inbox.iterdir()
+    assert json.loads(kept.read_text(encoding='utf-8'))['shrink'] is True

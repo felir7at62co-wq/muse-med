@@ -5,7 +5,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { mountMuseConsoleTools, SELECTION_READS, type ConsoleAsker } from '../src/console-tools.ts'
+import { mountMuseConsoleTools, OUTSIDE_READS, type ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError } from '../src/console.ts'
 import type { MuseConsoleAbility, MuseConsoleAbilities } from '../src/console.ts'
 
@@ -82,6 +82,12 @@ it('registers both tools and removes them on unload', async () => {
   expect(ctx.tools.schemas().map(tool => tool.name).sort()).toEqual(['muse_console_change', 'muse_console_read'])
   await fiber.dispose()
   expect(ctx.tools.schemas()).toEqual([])
+})
+
+it('sends a page the person wants to see to the console card instead of a table drawn from the read', async () => {
+  const { ctx } = await setup()
+  const read = ctx.tools.schemas().find(tool => tool.name === 'muse_console_read')
+  expect(read?.description).toContain('用 muse_console_card 把那一页作为卡片打开，不要读出来再画成表格')
 })
 
 it('lists what the account may do and says what to do next', async () => {
@@ -325,8 +331,8 @@ it('makes a change the console lists without a card straight away for every turn
   expect(chat.client.commit).not.toHaveBeenCalled()
 })
 
-// The console's answers to the selection reads, as `muse/abilities/<name>` sends them, with the people a real answer
-// carries: who started a candidate, who asked for a transcription, and the worker holding it.
+// The console's answers to the outside reads, as `muse/abilities/<name>` sends them, with the people a real answer
+// carries: who started a candidate, who asked for a transcription, the worker holding it, and who saved, holds and tagged a script.
 const selection: Record<string, unknown> = {
   'tasks.candidates': { version: 2, at: 1, do: 'tasks.candidates', result: { day: '2026-12-03', gaps: [], segments: null, lines: {
     A: [{ position: 1, key: 'hongguo:1', title: '出走的夏天', taken: { by: 'u7', name: '丙', at: 5, task: 41 } },
@@ -340,18 +346,34 @@ const selection: Record<string, unknown> = {
       scriptId: null, checks: null, progress: { episode: 20, totalEpisodes: 80, message: '/Users/丙/桌面 正在读' },
       lastError: { message: '丙 的电脑断网' }, review: { rejectedAt: 'r', reason: '受众偏年轻', workerId: 'studio-mac-丙' } } }] } },
   'data.douyin': { version: 2, at: 1, do: 'data.douyin', result: { total: 1, items: [{ workId: 'hongguo:1', gain: 10 }], status: { stoppedBecause: null } } },
+  'scripts.list': { version: 2, at: 1, do: 'scripts.list', result: { stats: { total: 1, mine: 1 }, next: '50', rows: [{
+    id: 41, title: '回来', platform: 'hongguo', work_id: 'hongguo:1', kind: 'transcribe', episodes: 80, chars: 64000, status: 'final', state: 'final',
+    current_version: 2, updated_at: 9, submitted_by: 'u7', who: '丙 · 转写1', officialId: null,
+    hold: { group: 'u7', groupName: '丙组', account: 'u7', name: '丙', bot: '转写1', who: '丙 · 转写1', at: 5, tasks: [41], started: true,
+      nextStep: { key: 'check', label: '查稿定稿', task: 41 }, progress: null },
+    tags: { genre: [{ value: '都市', by: 'u7' }], audience: [{ value: '熟龄女性·家庭婚姻', by: 'u7' }], custom: [] },
+    lineage: { source: { value: 'hongguo_video', by: 'u7', inferred: false }, method: null, parent: null, root: null,
+      origin: { source: 'hongguo_video', drama: { title: '出走的夏天', workId: 'hongguo:1', platform: 'hongguo' } }, pending: null } }] } },
+  'scripts.read': { version: 2, at: 1, do: 'scripts.read', result: {
+    script: { id: 41, title: '回来', episodes: 80, chars: 64000, status: 'final', current_version: 2, final_by: 'u7', hold: { name: '丙', account: 'u7' } },
+    versions: [{ number: 2, who: '丙 · 转写1' }], related: [], children: [], originRecord: { made_by_account: 'u7', group_name: '丙组' },
+    lineage: { root: 41, nodes: [{ id: 41, submitted_by: 'u7' }] },
+    episodes: { version: 2, total: 80, episodes: [{ order: 1, title: '第1集', content: '场1 日 内 客厅', han: 6, by: 'u7' }] },
+    madeFrom: { source: { value: 'hongguo_video', by: 'u7', inferred: true }, method: null, parent: { id: 7, title: '原稿', version: 2, inferred: false, by: 'u7' },
+      root: null, origin: { source: 'hongguo_video', drama: null }, pending: null },
+    tags: { genre: [{ value: '都市', by: 'u7' }], audience: [], custom: [] }, choices: { release: 'hongguo' }, tagLog: [{ by: 'u7', name: '丙' }] } },
 }
 const answeringSelection = (client: Awaited<ReturnType<typeof setup>>['client']) => {
-  client.abilities.mockResolvedValue({ ...list, abilities: [...list.abilities, ...SELECTION_READS].map(entry =>
+  client.abilities.mockResolvedValue({ ...list, abilities: [...list.abilities, ...OUTSIDE_READS].map(entry =>
     typeof entry === 'string' ? ability({ name: entry, kind: 'read' }) : entry) })
   client.ability.mockImplementation(async (name: string) => selection[name] as never)
 }
 
-it('reads the selection data in a turn another Bot forwarded, without the people in it, and nothing else there', async () => {
+it('reads the selection data and the script library in a turn another Bot forwarded, without the people in them, and nothing else there', async () => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
   answeringSelection(client)
   const read = async (name: string) => text(await run(ctx, 'muse_console_read', { do: name }))
-  for (const name of SELECTION_READS) expect(await read(name), name).toContain('"state":"done"')
+  for (const name of OUTSIDE_READS) expect(await read(name), name).toContain('"state":"done"')
   // A candidate says when it was started, not who started it or the task row it became.
   const candidates = await read('tasks.candidates')
   expect(candidates).toContain('"taken":{"at":5}')
@@ -366,6 +388,25 @@ it('reads the selection data in a turn another Bot forwarded, without the people
   // Rankings and daily views name no one and pass as they are.
   expect(await read('data.boards')).toContain('出走的夏天')
   expect(await read('data.douyin')).toContain('"gain":10')
+  // A script keeps its own facts, tags and where it came from, not who saved, holds or tagged it.
+  const scripts = await read('scripts.list')
+  expect(scripts).toContain('"rows":[{"id":41,"title":"回来","platform":"hongguo","work_id":"hongguo:1","kind":"transcribe","episodes":80')
+  expect(scripts).toContain('"tags":{"audience":["熟龄女性·家庭婚姻"],"genre":["都市"],"custom":[]}')
+  expect(scripts).toContain('"source":{"value":"hongguo_video","inferred":false}')
+  expect(scripts).toContain('"next":"50"')
+  for (const leak of ['u7', '丙', '"hold"', 'submitted_by', '"who"', 'stats']) expect(scripts, leak).not.toContain(leak)
+  // One script keeps the episodes asked for with their text, and none of its versions, origin record or tag log.
+  const script = await read('scripts.read')
+  expect(script).toContain('"script":{"id":41,"title":"回来","episodes":80,"chars":64000,"status":"final","current_version":2}')
+  expect(script).toContain('"episodes":{"version":2,"total":80,"episodes":[{"order":1,"title":"第1集","content":"场1 日 内 客厅","han":6}]}')
+  expect(script).toContain('"parent":{"id":7,"title":"原稿","version":2,"inferred":false}')
+  for (const leak of ['u7', '丙', 'final_by', 'versions', 'originRecord', 'tagLog', 'choices', 'nodes']) expect(script, leak).not.toContain(leak)
+  // A script under exam comes without episodes, and says so.
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read',
+    result: { script: { id: 42, title: '考题', hold: { name: '丙' } }, exam: '这本在对照考试里，正文不给。', episodes: null } } as never)
+  const held = await read('scripts.read')
+  expect(held).toContain('"exam":"这本在对照考试里，正文不给。","episodes":null')
+  expect(held).not.toContain('丙')
   // Everything else, the account's usage and money included, keeps the turn rule.
   client.ability.mockClear()
   expect(await read('usage.overview')).toContain('refused')
@@ -414,7 +455,7 @@ it('answers every name alike in a turn the account did not ask, so which names e
   expect(client.prepare).not.toHaveBeenCalled()
 })
 
-it('refuses a selection read it cannot reduce, in a turn the account did not ask', async () => {
+it('refuses an outside read it cannot reduce, in a turn the account did not ask', async () => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
   answeringSelection(client)
   // A candidate list in a form the reduction does not know: a person in it could otherwise pass through.
@@ -422,6 +463,11 @@ it('refuses a selection read it cannot reduce, in a turn the account did not ask
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.candidates' }))
   expect(outcome).toContain('"state":"refused"')
   expect(outcome).not.toContain('丙')
+  // A script list whose rows are not objects, and one script whose episodes are not a list.
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.list', result: { rows: ['丙'] } } as never)
+  expect(text(await run(ctx, 'muse_console_read', { do: 'scripts.list' }))).toContain('"state":"refused"')
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read', result: { script: { id: 1 }, episodes: { episodes: '丙' } } } as never)
+  expect(text(await run(ctx, 'muse_console_read', { do: 'scripts.read' }))).toContain('"state":"refused"')
 })
 
 it('words a refused read or change as a turn the person did not start, so a Bot knows to retry after they speak', async () => {
@@ -434,8 +480,12 @@ it('words a refused read or change as a turn the person did not start, so a Bot 
     expect(outcome).toContain('"retry":"after_user_message"')
     expect(outcome).toContain('账号和权限没有问题')
     expect(outcome).not.toContain('不是这个账号本人')
+    // Feedback 80c5b1ce: the same call is refused in one turn and goes through in another, so the refusal says the turn decides.
+    expect(outcome).toContain('看的是这一轮由谁发起')
+    expect(outcome).toContain('在 Bot 自己的私聊里点卡答复的那一轮可以')
   }
   expect(read).toContain('管理台的数据没有给出')
+  expect(read).toContain('scripts.list、scripts.read')
   expect(change).toContain('什么都没改')
   expect(client.ability).not.toHaveBeenCalled()
   expect(client.prepare).not.toHaveBeenCalled()

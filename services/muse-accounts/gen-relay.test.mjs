@@ -1,21 +1,21 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {chmod,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {realpathSync} from 'node:fs';
+import {readFileSync,realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
-import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes} from './gen-relay.mjs';
+import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createCredit} from './credit.mjs';
 import {createCreditStore, MICROS_PER_YUAN} from './credit-store.mjs';
 
 const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
-const PRICES={success:true,group_ratio:{default:1},data:[
+const PRICES={success:true,pricing_version:'relay-test',group_ratio:{default:1},data:[
  {model_name:'gpt-image-2.5-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2,billing_expr:GPT},
  {model_name:'gpt-image-2.6-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2},
  {model_name:'doubao-seedance-2-0-260128',quota_type:0,billing_expr:'u("resolution") == "1080p" ? tier("1080p", u("tokens") * 51 / 1000000) : tier("480p_720p", u("tokens") * 46 / 1000000)'},
@@ -48,12 +48,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,probe,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -70,10 +70,35 @@ async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),medi
  return {root,store,relay,tos,jubian,mediakit,call,job,settled,logs,offset,recovered};
 }
 
+test('ffprobe reads a source over HTTPS with the MOV demuxer only; every failure names a reason and never the link',{skip:process.platform==='win32'&&'uses a shell script as ffprobe'},async t=>{
+ const dir=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-probe-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const script=async(name,body)=>{const file=join(dir,name);await writeFile(file,'#!/bin/sh\n'+body+'\n');await chmod(file,0o755);return file;};
+ const args=join(dir,'args.txt');
+ const good=await script('good',`printf '%s\\n' "$@" > '${args}'; echo '{"streams":[{"avg_frame_rate":"30000/1001","r_frame_rate":"30/1"}],"format":{"duration":"12.480000"}}'`);
+ const url='https://muse.tos-cn-beijing.volces.com/muse-gen/in/a.mp4?X-Tos-Signature=s';
+ assert.deepEqual(await probeVideo(url,good),{seconds:12.48,fps:30000/1001});
+ const passed=readFileSync(args,'utf8').trim().split('\n');
+ assert.deepEqual(passed.slice(0,6),['-v','error','-protocol_whitelist','https,tls,tcp','-f','mov']);assert.equal(passed.at(-1),url);
+ assert.deepEqual(await probeVideo(url,await script('exit','exit 1')),{failed:'exit 1'});
+ assert.deepEqual(await probeVideo(url,await script('text','echo not json')),{failed:'unreadable output'});
+ assert.deepEqual(await probeVideo(url,await script('empty',`echo '{"format":{}}'`)),{failed:'no duration'});
+ assert.deepEqual(await probeVideo(url,await script('slow','sleep 5'),{timeoutMs:100}),{failed:'timed out'});
+ assert.deepEqual(await probeVideo(url,join(dir,'missing')),{failed:'ffprobe unavailable'});
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'0/0',r_frame_rate:'25/1'}],format:{duration:'3'}}),{seconds:3,fps:25},'an empty average falls back to the base rate');
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'90000/1'}],format:{duration:'3'}}),{seconds:3,fps:null},'an implausible rate is unknown');
+ assert.ok(passed.includes('format=duration:stream=avg_frame_rate,r_frame_rate,width,height'),'the frame size is asked for');
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'25/1',width:1080,height:1920}],format:{duration:'3'}}),{seconds:3,fps:25,width:1080,height:1920});
+ assert.deepEqual(parseVideoProbe({streams:[{avg_frame_rate:'25/1',width:1080,height:0}],format:{duration:'3'}}),{seconds:3,fps:25},'a size with an unusable side is left out');
+ assert.equal(parseVideoProbe({format:{duration:'0'}}),null);
+});
+
 test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
  assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
  assert.equal(table.image.cooldownMs,900000);
+ // GPT image models without measured charges quote the high-quality figure; flare and the Gemini models quote what 剧变 charged per image on 12-05.
+ assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[6300,6300,6300,6300]);
+ assert.deepEqual(['gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,40,9]);
  const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
  assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
  for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
@@ -100,12 +125,17 @@ test('model table and settings validate strictly',()=>{
  for(const [name,bad] of [['MUSE_GEN_PORTRAIT_MAX_MB','0'],['MUSE_GEN_PORTRAIT_MAX_MB','31'],['MUSE_GEN_PORTRAIT_CHECK_SECONDS','4'],['MUSE_GEN_PORTRAIT_CHECK_TRIES','121'],['MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','59'],['MUSE_GEN_PORTRAIT_SUBMIT_SECONDS','1.5']])
   assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp('Invalid '+name),name+'='+bad);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
+ const mediakit=config=>(({ffprobe,mediakitMaxSeconds})=>({ffprobe,mediakitMaxSeconds}))(config);
+ assert.deepEqual(mediakit(resolveGenConfig({},{accountFile:'/a/b.json'})),{ffprobe:'ffprobe',mediakitMaxSeconds:600});
+ assert.deepEqual(mediakit(resolveGenConfig({MUSE_GEN_FFPROBE:'/usr/bin/ffprobe',MUSE_GEN_MEDIAKIT_MAX_SECONDS:'7200'},{accountFile:'/a/b.json'})),{ffprobe:'/usr/bin/ffprobe',mediakitMaxSeconds:7200});
+ for(const [name,bad] of [['MUSE_GEN_FFPROBE','bin/ffprobe'],['MUSE_GEN_MEDIAKIT_MAX_SECONDS','9'],['MUSE_GEN_MEDIAKIT_MAX_SECONDS','7201']])
+  assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp('Invalid '+name),name+'='+bad);
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
  assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
-  portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000});
+  portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
  for(const bad of ['0','10081','1.5','soon',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_REFUSED_HOLD_MINUTES/);
@@ -206,7 +236,11 @@ test('image timeouts move on with a possible double charge; refusals, explicit m
  mode='down';before=s.jubian.calls.length;
  const c=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t3',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(c.state,'failed');assert.equal(s.jubian.calls.length-before,1,'a named model is never switched');
- assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',hint:'muse-image'});
+ assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'出图模型 gpt-image-2.5-flare 现在不能用（请求太多）'},'names the model and why, and points at no other channel');
+ // A job stored before 12-06 kept a sentence that pointed at muse-image and no reason; it reads back as the plain sentence.
+ const stored=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{stored.exec('PRAGMA busy_timeout=5000');stored.prepare('UPDATE generations SET error_text=? WHERE id=?').run('这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',c.job_id);}finally{stored.close();}
+ assert.deepEqual((await s.job(c.job_id)).error,{kind:'upstream_unavailable',text:'这个模型现在不能用'});
  before=s.jubian.calls.length;
  const d=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t4',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(s.jubian.calls.length-before,5);assert.equal(d.error.text,'所有出图渠道暂时都不可用，请稍后再试');assert.equal(d.error.hint,undefined);
@@ -350,25 +384,162 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  assert.equal(s.jubian.calls.filter(call=>call.op==='submit').length,3);
 });
 
-test('MediaKit upscale and erase price the reported duration at Volcengine list prices, both name our signed source',async t=>{
+test('MediaKit upscale and erase quote Muse\'s source length at Volcengine list prices and settle at MediaKit\'s output; both name our signed source',async t=>{
  const calls=[];
  const mediakit={async submitUpscale(input){calls.push(['upscale',input]);return {taskId:'mk-1'};},async submitErase(input){calls.push(['erase',input]);return {taskId:'mk-2'};},
   async status(kind){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:kind==='upscale'?12.4:8};}};
  const s=await setup(t,{mediakit});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
  s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
- const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref}});
- assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 2；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
- const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
- assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
+ const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref,source_seconds:12.4}});
+ assert.deepEqual(quote.body,{fen:31,yuan:'0.31',source_seconds:12.4,basis:'MediaKit 画质提升，标准版 12.4 秒 × 每分钟 ¥0.75 × 系数 2（1080p）；按实际输出结算',model:'mediakit-upscale'});
+ assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (no probe configured); using the length Muse read`));
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);
+ assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按火山输出 12.4 秒、1080p'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${up.job_id} output frame rate and size unreadable (no probe configured); charged at the quoted frame rate and 1080p`));
+ assert.ok(s.logs.some(line=>new RegExp(`^\\[muse-gen\\] job ${up.job_id} upscale done at \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$`).test(line)),'a finished job logs when it finished and how long it took');
  assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
- const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
- assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按 8 秒'});
+ const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,source_seconds:8,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
+ assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按火山输出 8 秒'});
  assert.deepEqual(calls[1][1].region,{x:0,y:0.7,w:1,h:0.2});
- assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,source_seconds:8,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
  const again=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u2',source:up.outputs[0].ref,carded:false}});
- assert.equal(again.status,202,'a generated clip can be upscaled');
- assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
+ assert.equal(again.status,202,'a generated clip can be upscaled without Muse\'s reading');
+ const stored=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}});
+ assert.deepEqual([stored.body.fen,stored.body.source_seconds],[31,12.4],'its stored length prices the quote');
+ const checked=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref,source_seconds:20}});
+ assert.equal(checked.body.source_seconds,12.4,'Muse\'s reading of a generated clip is only compared');
+ assert.ok(s.logs.includes(`[muse-gen] source ${up.outputs[0].ref} length differs: Muse read 20 s, gateway read 12.4 s`));
+});
+
+test('a source neither Muse nor the gateway can measure is refused with 422 before anything is held or recorded',async t=>{
+ const probe=async()=>({failed:'exit 1'});
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ for(const [path,body] of [['upscale/quote',{}],['erase/quote',{}],['upscale',{request_id:'x1',carded:false}],['erase',{request_id:'x2',carded:false}]]){
+  const answer=await s.call('POST','/api/muse/gen/'+path,{body:{source:upload.body.ref,...body}});
+  assert.deepEqual([answer.status,answer.body],[422,{code:'source_length_unknown',reason:'量不出这段视频的时长，换个文件试试'}],path);
+ }
+ assert.ok(s.logs.includes(`[muse-gen] source ${upload.body.ref} length unreadable (exit 1); refused`));
+ assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0,'no job is recorded, so nothing is held');
+ assert.ok(!s.store.byRequest('acct','x1'));
+});
+
+test('an upscale or erase is charged at MediaKit\'s output length and the output\'s frame-rate and resolution rows; without a reported length its quote stands',async t=>{
+ let phase='done',output={seconds:30,fps:50,width:1080,height:1920};const reported={upscale:30,erase:8};
+ const probes=[];
+ const probe=async url=>{probes.push(url);return url.includes('/muse-gen/out/')?output:{seconds:12.4,fps:25};};
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},
+  async status(kind){return phase==='running'?{state:'running'}:{state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',...Number.isFinite(reported[kind])?{durationSec:reported[kind]}:{}};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'d'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const upscale=async requestId=>s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:requestId,source:upload.body.ref,carded:false}})).body.job_id);
+ // Quoted at 12.4 s, 25 fps, 1080p (31 fen); MediaKit made 30 s at 50 fps, so the 1080p row's 31–60 fps column applies: 30/60 × 4 × ¥0.75.
+ const up=await upscale('m1');
+ assert.equal(s.store.get(up.job_id).quote_fen,31);
+ assert.deepEqual(up.cost,{fen:150,yuan:'1.50',state:'exact',basis:'MediaKit 画质提升标准版，按火山输出 30 秒、1080p 50fps'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${up.job_id} output length differs: quoted 12.4 s, MediaKit reported 30 s`));
+ assert.ok(s.logs.includes(`[muse-gen] job ${up.job_id} output frame rate differs: quoted 25 fps, output 50 fps`));
+ assert.match(probes.at(-1),new RegExp(`/muse-gen/out/\\d{6}/${up.job_id}/0\\.mp4\\?X-Tos-Signature`),'the stored copy is read, never MediaKit\'s link');
+ assert.equal(s.tos.signed.at(-1).expiresSec,300);
+ const units=JSON.parse(s.store.get(up.job_id).units_json);
+ assert.deepEqual([units.seconds,units.fps,units.gateway_seconds,units.gateway_fps,units.mediakit_seconds,units.output_fps,units.output_width,units.output_height,units.muse_seconds],
+  [12.4,25,12.4,25,30,50,1080,1920,undefined],'the quote\'s readings stay beside the output\'s');
+ assert.equal(up.outputs[0].sec,30,'the output keeps the length MediaKit reported');
+ // An output whose short edge passes 1080 is in the 2k row; one that cannot be read is charged at the quote's frame rate and the requested resolution.
+ reported.upscale=12.4;output={seconds:12.4,fps:25,width:2560,height:1440};
+ const wide=await upscale('m2');
+ assert.deepEqual(wide.cost,{fen:62,yuan:'0.62',state:'exact',basis:'MediaKit 画质提升标准版，按火山输出 12.4 秒、2k 25fps'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${wide.job_id} output resolution differs: requested 1080p, output 2560×1440 (2k)`));
+ output={failed:'exit 1'};
+ const unread=await upscale('m3');
+ assert.deepEqual(unread.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按火山输出 12.4 秒、1080p 25fps'});
+ assert.ok(s.logs.includes(`[muse-gen] job ${unread.job_id} output frame rate and size unreadable (exit 1); charged at the quoted frame rate and 1080p`));
+ // Without a reported length the quote is charged and no output is read.
+ delete reported.upscale;const before=probes.length;
+ const noLength=await upscale('m4');
+ assert.deepEqual(noLength.cost,{fen:31,yuan:'0.31',state:'estimated',basis:'MediaKit 画质提升，火山没回输出时长，按报价扣'});
+ assert.equal(probes.length,before,'nothing is read when MediaKit reported no length, since the quote stands');
+ const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按火山输出 8 秒'});
+ delete reported.erase;
+ const erQuoted=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.deepEqual(erQuoted.cost,{fen:21,yuan:'0.21',state:'estimated',basis:'MediaKit 字幕擦除，火山没回输出时长，按报价扣'});
+ // A job quoted before quotes needed a length is charged at MediaKit's length, and at its quote when MediaKit reported none.
+ phase='running';reported.erase=8;
+ const legacy=async requestId=>{
+  const id=(await s.call('POST','/api/muse/gen/erase',{body:{request_id:requestId,source:upload.body.ref,carded:false}})).body.job_id;
+  await waitFor(()=>s.store.get(id)?.upstream_task_id);
+  assert.ok(s.store.update(id,{units_json:'{}'},['running']));return id;
+ };
+ const measured=await legacy('n3');phase='done';
+ assert.deepEqual((await s.settled(measured)).cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按火山回报 8 秒'});
+ phase='running';delete reported.erase;
+ const quoted=await legacy('n4');phase='done';
+ assert.deepEqual((await s.settled(quoted)).cost,{fen:21,yuan:'0.21',state:'estimated',basis:'MediaKit 字幕擦除，火山没回时长，按报价估算'});
+});
+
+test('an uploaded MediaKit source is measured once through a short signed link; too long is refused, an unreadable one is read again',async t=>{
+ const probes=[],lengths={};
+ const probe=async url=>{probes.push(url);const ref=Object.keys(lengths).find(key=>url.includes(key));return lengths[ref];};
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const upload=async length=>{
+  const answer=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'c'.repeat(64)}});
+  const key=s.tos.puts.at(-1).key;s.tos.objects.set(key,{bytes:5_000_000,contentType:'video/mp4'});lengths[answer.body.ref]=length;return answer.body.ref;
+ };
+ const fast=await upload({seconds:20,fps:50});
+ const up=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:fast}});
+ assert.deepEqual([up.body.fen,up.body.source_seconds,up.body.basis],[100,20,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）；按实际输出结算']);
+ assert.equal((await s.call('POST','/api/muse/gen/erase/quote',{body:{source:fast}})).body.fen,34);
+ assert.equal(probes.length,1,'an upload is measured once');
+ assert.match(probes[0],/X-Tos-Signature/);assert.equal(s.tos.signed.at(-1).expiresSec,300);
+ const long=await upload({seconds:700.4,fps:25});
+ const refused=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l1',source:long,carded:false}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'源视频超过 10 分钟，请先剪短或分段再转']);
+ const shorter=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'l2',source:long,source_seconds:590,carded:false}});
+ assert.deepEqual([shorter.status,shorter.body.reason],[400,'源视频超过 10 分钟，请先剪短或分段再转'],'a shorter reading from Muse does not get past the gateway\'s');
+ assert.ok(s.logs.includes(`[muse-gen] source ${long} length differs: Muse read 590 s, gateway read 700.4 s`));
+ const broken=await upload({failed:'exit 1'});
+ const quoted=await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken,source_seconds:30}});
+ assert.deepEqual([quoted.body.fen,quoted.body.source_seconds],[50,30]);
+ assert.ok(s.logs.includes(`[muse-gen] source ${broken} length unreadable (exit 1); using the length Muse read`));
+ await s.call('POST','/api/muse/gen/erase/quote',{body:{source:broken,source_seconds:30}});
+ assert.equal(probes.filter(url=>url.includes(broken)).length,2,'an unreadable upload is read again next time');
+});
+
+test('Muse\'s reading prices a job while it agrees with the gateway\'s; past 1 s or 2 % the longer length and the dearer frame-rate tier are charged and logged',async t=>{
+ const lengths={};
+ const probe=async url=>lengths[Object.keys(lengths).find(key=>url.includes(key))];
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'running'};}};
+ const s=await setup(t,{mediakit,probe});
+ const answer=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'f'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const ref=answer.body.ref;lengths[ref]={seconds:20,fps:25};
+ const quote=async(body,kind='upscale')=>s.call('POST',`/api/muse/gen/${kind}/quote`,{body:{source:ref,...body}});
+ const agreed=(await quote({source_seconds:20.4,source_fps:29.97})).body;
+ assert.deepEqual([agreed.source_seconds,agreed.fen],[20.4,51],'0.4 s apart on 20 s is within 1 s and 2 %');
+ const short=(await quote({source_seconds:19.5})).body;
+ assert.deepEqual([short.source_seconds,short.fen],[20,50],'0.5 s apart on 20 s is past 2 %, so the longer is charged');
+ assert.ok(s.logs.includes(`[muse-gen] source ${ref} length differs: Muse read 19.5 s, gateway read 20 s`));
+ assert.equal((await quote({source_seconds:25})).body.source_seconds,25);
+ const fps=(await quote({source_seconds:20,source_fps:50})).body;
+ assert.deepEqual([fps.fen,fps.basis],[100,'MediaKit 画质提升，标准版 20 秒 × 每分钟 ¥0.75 × 系数 4（1080p 50fps）；按实际输出结算']);
+ assert.ok(s.logs.includes(`[muse-gen] source ${ref} frame rate differs: Muse read 50 fps, gateway read 25 fps`));
+ assert.equal(s.logs.filter(line=>/^\[muse-gen\] source .* differs/.test(line)).length,3,'agreeing readings log nothing');
+ assert.equal((await quote({source_seconds:20.0004})).body.source_seconds,20,'readings are rounded to three decimals');
+ const SECONDS='source_seconds 要是大于 0 的秒数',FPS='source_fps 要是大于 0、不超过 1000 的帧率';
+ for(const [body,reason,kind] of [[{source_seconds:0},SECONDS],[{source_seconds:null},SECONDS],[{source_seconds:'12'},SECONDS],[{source_seconds:0.0004},SECONDS],
+  [{source_seconds:12,source_fps:0},FPS],[{source_seconds:12,source_fps:1001},FPS],[{source_seconds:12,source_fps:30},'擦字幕不收 source_fps，只带 source_seconds','erase']]){
+  const refused=await quote(body,kind);
+  assert.deepEqual([refused.status,refused.body.code,refused.body.reason],[400,'invalid_request',reason],JSON.stringify(body));
+ }
+ assert.equal((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20,carded:false}})).status,202);
+ const changed=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20.4,carded:false}});
+ assert.deepEqual([changed.status,changed.body.code],[409,'request_conflict'],'a retry carries the same reading');
 });
 
 test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{
@@ -448,8 +619,11 @@ test('models list the logical image channel first, concrete models with price an
  const seedance=body.video.models.find(m=>m.id==='doubao-seedance-2-0-260128');
  assert.equal(seedance.status,'unknown');assert.equal(seedance.price.unit,'second');assert.match(seedance.price.basis,/720p 每秒约/);assert.deepEqual(seedance.resolutions,['480p','720p','1080p']);
  assert.equal(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.yuan_per_unit,null);
- assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}});
- assert.equal(body.erase.price.yuan_per_unit,null);
+ // Upscale is listed per resolution (standard tool, ≤30 fps), its single price at the resolution a submit without one gets; erase is ¥1 a minute.
+ assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],max_seconds:600,
+  price:{unit:'second',yuan_per_unit:0.025,basis:'标准版每分钟 ¥0.75 × 分辨率系数，30 帧以内：720p 每秒 ¥0.0125，1080p 每秒 ¥0.025，2k 每秒 ¥0.05，4k 每秒 ¥0.1；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 1080p；按实际输出结算'},
+  prices:[{resolution:'720p',yuan_per_unit:0.0125},{resolution:'1080p',yuan_per_unit:0.025},{resolution:'2k',yuan_per_unit:0.05},{resolution:'4k',yuan_per_unit:0.1}]});
+ assert.deepEqual(body.erase,{max_seconds:600,price:{unit:'second',yuan_per_unit:1/60,basis:'精细化版每分钟 ¥1，按实际输出结算'}});
 });
 
 test('batch video estimates add up per item and name the item that cannot be priced, recording nothing',async t=>{
@@ -534,6 +708,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  assert.deepEqual((await s.settled(first.body.job_id)).cost,{fen:5,yuan:'0.05',state:'estimated',basis:estimate});
  assert.equal(credit.supplierCharges([{requestId:upstream,micros:84100}]),1);
  assert.equal(ledger.charge('gen:acct:supplier-1').micros,84100);
+ assert.equal(ledger.charge('gen:acct:supplier-1').price_version,'relay-test','the charge names the list version its estimate used');
  assert.deepEqual((await s.job(first.body.job_id)).cost,{fen:9,yuan:'0.09',state:'exact',basis:estimate+'；按剧变实际扣费 ¥0.0841 结算',micros:84100});
  assert.equal(credit.supplierCharges([{requestId:upstream,micros:41000}]),1,'剧变 reconciles the call');
  const listed=(await s.call('GET','/api/muse/gen/jobs')).body.items.find(item=>item.job_id===first.body.job_id);
@@ -545,8 +720,35 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
   units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,created_at:1,started_at:1});
  assert.equal(s.relay.supplierSettled({key:'gen:acct:still-running',micros:1}),false);
  assert.equal(s.store.byRequest('acct','still-running').cost_micros,null);
+ // An image 剧变 never charged above ¥0 within the wait is final at its quote: no 剧变 amount, and the basis says so once.
+ const second=await s.call('POST','/api/muse/gen/image',{body:{request_id:'supplier-2',prompt:PROMPT,carded:false}});await s.settled(second.body.job_id);
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
+ const quoted=s.store.get(second.body.job_id);
+ assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按报价结算']);
+ assert.equal(s.relay.supplierQuoted({key:'chat:supplier-2',micros:1}),false);assert.equal(s.relay.supplierQuoted({key:'gen:acct:unknown',micros:1}),false);
  await s.relay.close();
  assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:1}),false);
+});
+
+test('a hold above the actual cost settles at the actual cost: ledger, wallet and job record agree (P-B45)',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});t.after(()=>ledger.close());
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-hold',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:12.4};}};
+ const s=await setup(t,{credit,mediakit});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);
+ assert.equal(s.store.get(up.job_id).quote_fen,31,'an upscale holds its quote at the source length and settles at it');
+ const charge=ledger.charge('gen:acct:hold-1');
+ assert.deepEqual([charge.held,charge.micros,up.cost.fen,up.cost.state],[0,310000,31,'exact']);
+ assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000],'the rest of the hold went back');
+ const image=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'hold-2',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.ok(s.store.get(image.job_id).quote_fen>image.cost.fen,'the image hold was above its cost');
+ assert.deepEqual([ledger.charge('gen:acct:hold-2').held,ledger.charge('gen:acct:hold-2').micros],[0,image.cost.fen*10000]);
+ assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000+image.cost.fen*10000]);
 });
 
 test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{
@@ -586,6 +788,7 @@ test('a finished video whose output is never stored ends failed, keeps its charg
  assert.equal(lost.cost.fen,233);
  assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_lost,true);
  assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; charged 233 fen, recorded for a refund/.test(line)));
+ assert.ok(s.logs.some(line=>/^\[muse-gen\] job gj_\w+ video failed storage_failed at \S+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$/.test(line)));
 });
 
 test('a video job that names shots records its clip before it runs and lands it in place when done',async t=>{

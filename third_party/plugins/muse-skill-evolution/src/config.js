@@ -23,7 +23,11 @@ export const AfterExamConfig = Schema.object({
   by: Schema.string().default('muse-skill-evolution'),
 })
 
-/** Product-overridable learning limits; timers only defer work until the source Bot is idle. */
+/**
+ * Product-overridable learning limits; timers only defer work until the source Bot is idle.
+ * `queueOrder` picks which ready queued turn is reviewed first (`newest`, or `oldest` so that no turn waits behind a stream of newer ones);
+ * `maxIdleWaitMs` lets a turn queued that long be reviewed without waiting for its Bot to be idle (0 waits for idleness without limit).
+ */
 export const Config = Schema.object({
   enabled: Schema.boolean().default(true),
   autoApplyOwned: Schema.boolean().default(true),
@@ -33,6 +37,8 @@ export const Config = Schema.object({
   skillsRoot: Schema.string(),
   idleMs: Schema.number().step(1).min(0).max(86_400_000).default(600_000),
   idleScope: Schema.union(['source', 'host']).default('source'),
+  queueOrder: Schema.union(['newest', 'oldest']).default('newest'),
+  maxIdleWaitMs: Schema.number().step(1).min(0).max(86_400_000).default(0),
   maxQueueAgeDays: Schema.number().step(1).min(1).max(3650).default(7),
   provider: Schema.string(),
   model: Schema.string(),

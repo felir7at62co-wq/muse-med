@@ -407,31 +407,24 @@ test('the Bot label and instructions are keyed by Bot id and stay read-only when
   assert.equal(about.props.onSave, undefined)
 })
 
-test('Bot details open the current, running and earlier sessions or create a new session', () => {
+test('Bot details list no sessions and offer no new session: a Bot has one chat', () => {
   const calls = []
   const actions = {
     closeOverlay: () => calls.push(['close']),
     openSession: id => calls.push(['current', id]),
-    openPart: (id, part, running = false) => calls.push(['open', id, part, running]),
+    openPart: (id, part) => calls.push(['open', id, part]),
     newPart: id => calls.push(['new', id]),
   }
   const owner = { ...bot, engine: 'claude-code', parts: ['a-old', 'a-running', 'a'], openParts: [{ sessionId: 'a-running' }] }
   const liveRoster = { ...roster, byId: { a: owner }, partsRunning: { 'a-running': true } }
   const useSessions = hook({ byId: { a: { title: 'Current script' }, 'a-old': { title: 'First draft' } } })
   const tree = drawer('a', actions, liveRoster, { useSessions })
-  const section = named(tree, 'BotSessions')[0]
-  assert.match(textOf(section), /SessionsNew session/)
-  const [create, current, running, old] = buttonsOf(section)
-  assert.equal(current.props['aria-current'], true)
-  assert.equal(textOf(current), 'Current scriptCurrent')
-  assert.equal(running.props.title, 'Open this running session')
-  assert.equal(textOf(old), 'First draft')
-  for (const button of [current, running, old, create]) button.props.onClick()
-  assert.deepEqual(calls, [['close'], ['current', 'a'], ['open', 'a', 'a-running', true], ['open', 'a', 'a-old', false], ['new', 'a']])
-  const locked = named(drawer('a', actions, { ...liveRoster, readOnly: 'Another dsh holds this team.' }, { useSessions }), 'BotSessions')[0]
-  const [lockedCreate, lockedCurrent, lockedRunning, lockedOld] = buttonsOf(locked)
-  assert.ok(lockedCreate.props.disabled && lockedRunning.props.disabled && lockedOld.props.disabled)
-  assert.ok(!lockedCurrent.props.disabled)
+  assert.equal(named(tree, 'BotSessions').length, 0)
+  const text = textOf(tree)
+  assert.doesNotMatch(text, /New session|First draft|Current script|Open this/)
+  assert.ok(!buttonsOf(tree).some(button => /bt-agent-session/.test(button.props?.className ?? '')))
+  assert.equal(named(tree, 'RunStats').length, 1)
+  assert.deepEqual(calls, [])
 })
 
 // A second instance of the drawer bundle whose React runs effects at once and keeps

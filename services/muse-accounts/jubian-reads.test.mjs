@@ -25,7 +25,7 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
  for(const path of ['/getInfo','/quota/account/listUser?userId=7&pageNum=1&pageSize=10','/quota/account/userAvailable?userId=7',
   '/aigc/script/list?pageNum=1&pageSize=100','/aigc/episode/list?scriptId=9&pageNum=1&pageSize=100','/aigc/storyboard/list?scriptId=9&pageNum=2&pageSize=100',
   '/admin/aigc/video/task/list?scriptId=9&pageNum=1&pageSize=20','/script/center/pool/list?pageNum=1&pageSize=50',
-  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12'])assert.equal(isJubianReadPath(path),true,path);
+  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12','/aigc/asset/list?scriptId=9&assetType=4&isParent=1&pageNum=1&pageSize=100'])assert.equal(isJubianReadPath(path),true,path);
  for(const path of [
   // Money, quota settings, sign-in and sign-out.
   '/quota/account/transfer?fromUserId=1&toUserId=2&amount=1&description=x','/quota/account/transfer','/quota/user','/quota/company','/quota/deptUser/updateQuotaStatus',
@@ -38,6 +38,9 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
   '/system/user/getSelectUserList?dataType=3','/quota/account/listUser?pageNum=1&pageSize=10','/quota/account/listUser?userId=7&pageNum=1&pageSize=10&x=1',
   '/aigc/script/list?pageNum=1&pageSize=100&scriptId=1','/aigc/script/list','/getInfo?x=1','/getInfo/','/script/center/pool/detail/0','/script/center/pool/detail/1/../2',
   '/aigc/storyboard/list?scriptId=-1&pageNum=1&pageSize=1','/aigc/storyboard/list?scriptId=9&pageNum=1&pageSize=1#x','//evil.example/getInfo','getInfo','',
+  // Asset lists only as the sync asks: one kind of 1–4, parent assets, in this parameter order.
+  '/aigc/asset/list?scriptId=9&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=5&isParent=1&pageNum=1&pageSize=100',
+  '/aigc/asset/list?scriptId=9&isParent=1&assetType=1&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=1&isParent=0&pageNum=1&pageSize=100',
  ])assert.equal(isJubianReadPath(path),false,path);
  assert.equal(Object.isFrozen(JUBIAN_READ_PATHS),true);
 });
@@ -57,6 +60,8 @@ test('every reader sends only allowed GETs with the token, and a file download s
   '/aigc/episode/list':{code:200,total:1,rows:[{id:31,episodeCount:1,episodeName:'第1集'}]},
   '/aigc/storyboard/list':{code:200,total:2,rows:[{id:41,scriptId:9,episodeId:31,storyboardName:'EP1-P1',sortOrder:0},{id:42,scriptId:8,episodeId:31,storyboardName:'other project'}]},
   '/admin/aigc/video/task/list':{code:200,total:1,rows:[{id:51,taskName:'镜头1',taskStatus:'succeeded',realCost:'3.2',createTime:'2026-11-29 09:00:00'}]},
+  '/aigc/asset/list':{code:200,total:5,rows:[{id:61,scriptId:9,assetType:1,assetName:'林\u0007晚',hsAssetStatus:'Active',assetUrl:'https://tos.example/p.png',isLocal:1,createTime:'2026-11-28 09:00:00'},
+   {id:62,scriptId:9,assetName:'阿明',hsAssetId:'hs-62'},{id:63,scriptId:9,assetName:'房间',failReason:'违规'},{id:64,scriptId:9,assetName:'空'},{id:65,scriptId:8,assetName:'other project'}]},
   '/script/center/pool/list':{code:200,total:1,rows:[{id:12,scriptName:'误入婚房稿',episodeCount:60,status:'producing'}]},
   '/script/center/pool/detail/12':{code:200,data:{manuscript:{id:12,scriptName:'误入婚房稿',episodeCount:60}}},
   '/script/center/pool/manuscriptFile/12':{code:200,data:{manuscriptFileName:'稿.docx',manuscriptFileUrl:'https://tos.example/a.docx?sig=1'}},
@@ -72,6 +77,13 @@ test('every reader sends only allowed GETs with the token, and a file download s
  // A storyboard row of another project is dropped.
  assert.deepEqual((await r.storyboards(TOKEN,9,1,100)).value.rows.map(row=>row.storyboard_id),[41]);
  assert.equal((await r.tasks(TOKEN,9,1,20)).value.rows[0].real_cost,3.2);
+ // Status as the desktop reads it; no preview address, failure text or hosting id; a row of another project is dropped.
+ assert.deepEqual((await r.assets(TOKEN,9,1,1,100)).value,{total:5,rows:[
+  {asset_id:61,asset_type:1,name:'林 晚',status:'Active',failed:false,is_local:true,created_at:Date.UTC(2026,10,28,1,0,0)},
+  {asset_id:62,asset_type:1,name:'阿明',status:'Processing',failed:false,is_local:false,created_at:null},
+  {asset_id:63,asset_type:1,name:'房间',status:'Failed',failed:true,is_local:false,created_at:null},
+  {asset_id:64,asset_type:1,name:'空',status:null,failed:false,is_local:false,created_at:null}]});
+ await assert.rejects(r.assets(TOKEN,9,5,1,100),/bad 剧变 asset type/);
  assert.equal((await r.manuscripts(TOKEN,1,50)).value.rows[0].manuscript_id,12);
  assert.equal((await r.manuscript(TOKEN,12)).value.name,'误入婚房稿');
  const file=(await r.manuscriptFile(TOKEN,12)).value;
