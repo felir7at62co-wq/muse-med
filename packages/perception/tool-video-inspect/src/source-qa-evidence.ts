@@ -19,7 +19,7 @@ export interface VideoObservationEvidenceBinding {
   readonly inspectionPath: string
   /** Expected complete observation artifact SHA-256. */
   readonly inspectionSha256: string
-  /** Owning current Session identity; another Session cannot lend approval. */
+  /** Exact issuing Session identity for the observations and report. */
   readonly sessionId: string
   /** Current durable review identity. */
   readonly reviewId: string
@@ -82,7 +82,7 @@ export async function createVideoObservationVerifier(ctx: Context): Promise<Vide
  * @param readSourceQa - Owning scope's issuance reader.
  * @param ocrBinding - Required OCR artifacts for strict source adoption; omitted for observation-only checks.
  * @returns Only after current source versions, artifact bytes and successful tool origins agree.
- * @throws Error for another Session, unbound old OCR, edited reports, incomplete or uncertain reviews.
+ * @throws Error for evidence outside the verified project's authorized issuers, unbound OCR, or incomplete reviews.
  */
 async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   binding: VideoObservationEvidenceBinding, signal: AbortSignal, readReviews: VideoReviewReader,

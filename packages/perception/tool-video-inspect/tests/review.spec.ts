@@ -130,18 +130,21 @@ async function fixture(options: {
   const verifySourceQa = await createVideoSourceQaVerifier(ctx)
   const reviewTool = options.companion ? 'video_source_review' : 'video_inspect'
   const call = (method: string, extra = {}) => ({ name: reviewTool, args: { file_path: input, method, episode: '第80集', ...extra } })
-  const run = async (...plans: Plan[]) => {
-    adapter.plans = plans
-    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Observe this complete original episode.' }] }))
-    await agent.whenIdle()
+  const drive = (actor: typeof agent) => {
+    const run = async (...plans: Plan[]) => {
+      adapter.plans = plans
+      actor.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Observe this complete original episode.' }] }))
+      await actor.whenIdle()
+    }
+    const review = () => reviewsOf(readReviews, actor.session)[input]!
+    const record = () => call('observe', { observations: review().frames.filter(frame => frame.image !== undefined && frame.observation === undefined)
+      .map(frame => ({ frame_id: frame.id, visible: `画面为完整的${frame.time < cutSeconds ? '红色' : '蓝色'}背景，没有可见人物和道具。`,
+        change: '根据实际合成画面对照颜色变化。', uncertainty: '' })) })
+    const results = () => actor.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+    return { agent: actor, run, review, record, results }
   }
-  const review = () => reviewsOf(readReviews, agent.session)[input]!
-  const record = () => call('observe', { observations: review().frames.filter(frame => frame.image !== undefined && frame.observation === undefined)
-    .map(frame => ({ frame_id: frame.id, visible: `画面为完整的${frame.time < cutSeconds ? '红色' : '蓝色'}背景，没有可见人物和道具。`,
-      change: '根据实际合成画面对照颜色变化。', uncertainty: '' })) })
-  const results = () => agent.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
-  return { ctx, readReviews, verifySourceQa, root, config, manuscript, handle, input, plugin, agent, adapter,
-    run, call, review, record, results, reviewTool }
+  return { ctx, readReviews, verifySourceQa, root, config, manuscript, handle, input, plugin, adapter,
+    call, drive, reviewTool, ...drive(agent) }
 }
 
 it.each([['refusal', true], ['refusal-throw', false]] as const)('continues independent frames in the same turn after %s (compaction %s)', async (failure, offload) => {
@@ -224,6 +227,16 @@ async function finishReview(h: Awaited<ReturnType<typeof fixture>>, ptc = false)
   expect(pendingReview(h.review())).toBe(0)
 }
 
+function stubOcrBridge(): void {
+  const originalRun = Media.runMedia
+  vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
+    if (!args[1].some(value => value.endsWith('ocr_bridge.py'))) return originalRun(...args)
+    const input = JSON.parse(args[4].stdin ?? '{}') as { frames: { id: string; timestamp_seconds: number }[] }
+    return { bytes: Buffer.from(JSON.stringify({ ok: true, language_used: 'zh-Hans-CN',
+      frames: input.frames.map(frame => ({ ...frame, image_width: 96, image_height: 64, lines: [] })) })), diagnostic: '' }
+  })
+}
+
 it('persists per-character findings for an actual viewed frame and updates only rechecked roles', async () => {
   const h = await fixture({ companion: true })
   await finishReview(h)
@@ -291,13 +304,7 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       await expect(Video.resolveTrustedVideoEvidence(h.ctx, h.agent.session, JSON.parse(await readFile(manifestPath, 'utf8')),
         new AbortController().signal)).resolves.toMatchObject({ manifest_path: manifestPath })
     }
-    const originalRun = Media.runMedia
-    vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
-      if (!args[1].some(value => value.endsWith('ocr_bridge.py'))) return originalRun(...args)
-      const input = JSON.parse(args[4].stdin ?? '{}') as { frames: { id: string; timestamp_seconds: number }[] }
-      return { bytes: Buffer.from(JSON.stringify({ ok: true, language_used: 'zh-Hans-CN',
-        frames: input.frames.map(frame => ({ ...frame, image_width: 96, image_height: 64, lines: [] })) })), diagnostic: '' }
-    })
+    stubOcrBridge()
     await h.run(toolRoute(ptc, { name: 'video_ocr', args: { file_path: h.input,
       raw_json_path: 'ocr.json', merged_text_path: 'ocr.txt' } }), undefined)
     expect(h.results().at(-1)?.isError, JSON.stringify(h.results().at(-1))).toBe(false)
@@ -377,6 +384,56 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
     await appendFile(h.input, 'changed source')
     await expect(verify()).rejects.toThrow('SOURCE_QA_CHANGED')
   }, 60_000)
+
+it('combines Loader-issued parent OCR and direct child observations without admitting foreign evidence', async () => {
+  const parent = await fixture({ loader: true, companion: true, config: { ocrEngine: 'rapidocr', ocrPythonPath: process.execPath,
+    ocrFrameIntervalSeconds: 1, ocrBatchFrames: 4 } })
+  const agentOptions = { provider: 'synthetic', model: 'vision' }
+  const direct = await parent.ctx.agents.create({ sessionId: SessionId('episode-direct-reviewer'), agentOptions,
+    meta: { cwd: parent.root, origin: 'subagent', parentSession: parent.agent.session.id, delegationDepth: 1 } })
+  const stranger = await parent.ctx.agents.create({ sessionId: SessionId('episode-unrelated-reviewer'), agentOptions, meta: { cwd: parent.root } })
+  const child = { ...parent, ...parent.drive(direct.agent) }
+  const other = parent.drive(stranger.agent)
+  const signal = new AbortController().signal
+  const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex')
+  stubOcrBridge()
+  await finishReview(child)
+  const observation = actualContent(child, false, child.reviewTool).find(block => block.type === 'text')
+  if (observation?.type !== 'text') throw Error('Missing direct child observation report')
+  const observed = z.object({ observation_report: z.string(), observation_report_sha256: z.string(), observation_session_id: z.string() })
+    .parse(JSON.parse(observation.text))
+  expect(observed.observation_session_id).toBe(direct.agent.session.id)
+  expect(observed.observation_report_sha256).toBe(await digest(observed.observation_report))
+  const checkOcr = async (actor: typeof other, stem: string) => {
+    await actor.run({ name: 'video_ocr', args: { file_path: parent.input, raw_json_path: stem + '.json', merged_text_path: stem + '.txt' } }, undefined)
+    const result = actor.results().at(-1)
+    expect(result?.isError, JSON.stringify(result)).toBe(false)
+    const block = result?.content.find(value => value.type === 'text')
+    if (block?.type !== 'text') throw Error('Missing Loader-issued OCR output')
+    const receipt = z.object({ raw_json_path: z.string(), raw_json_sha256: z.string() }).parse(JSON.parse(block.text))
+    expect(receipt.raw_json_sha256).toBe(await digest(receipt.raw_json_path))
+    return { ocrPath: receipt.raw_json_path, ocrSha256: receipt.raw_json_sha256 }
+  }
+  const evidence = { project: parent.root, mediaPath: parent.input, mediaSha256: await digest(parent.input),
+    inspectionPath: observed.observation_report, inspectionSha256: observed.observation_report_sha256,
+    sessionId: observed.observation_session_id, reviewId: child.review().id }
+  const unrelatedOcr = await checkOcr(other, 'unrelated-ocr')
+  await expect(parent.verifySourceQa(parent.agent.session, { ...evidence, ...unrelatedOcr }, signal)).rejects.toThrow('SOURCE_QA_OCR')
+  const parentOcr = await checkOcr(parent, 'parent-ocr')
+  const binding: Video.VideoSourceQaEvidenceBinding = { ...evidence, ...parentOcr }
+  await expect(parent.verifySourceQa(parent.agent.session, binding, signal)).resolves.toBeUndefined()
+  await expect(parent.verifySourceQa(other.agent.session, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  await expect(parent.verifySourceQa(parent.agent.session, { ...binding, sessionId: parent.agent.session.id }, signal))
+    .rejects.toThrow('SOURCE_QA_REVIEW')
+
+  const copiedReport = join(parent.root, 'copied-unissued-review.json')
+  await copyFile(binding.inspectionPath, copiedReport)
+  await expect(parent.verifySourceQa(parent.agent.session, { ...binding, inspectionPath: copiedReport }, signal))
+    .rejects.toThrow('SOURCE_QA_REVIEW')
+  await appendFile(binding.inspectionPath, ' ')
+  await expect(parent.verifySourceQa(parent.agent.session, { ...binding, inspectionSha256: await digest(binding.inspectionPath) }, signal))
+    .rejects.toThrow('SOURCE_QA_REVIEW')
+}, 60_000)
 
 // Real FFmpeg, isolated Python and ONNX model initialization share this case-owned budget.
 it.runIf(Boolean(process.env.DSH_SOURCE_QA_OCR_PYTHON)).each([false, true])(
