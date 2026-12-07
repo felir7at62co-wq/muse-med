@@ -291,7 +291,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       const offline = () => Promise.reject(new Error('Catalog collection cannot reach the data station'))
       mountMuseDataTools(ctx, {
         works: offline, rush: offline, douyinCurve: offline, douyinClips: offline, saveAudience: offline, rankOptions: offline,
-        rankBoard: offline, catalog: offline, douyinGain: offline, douyinCollection: offline,
+        rankBoard: offline, catalog: offline, douyinGain: offline, douyinCollection: offline, adxBoard: offline,
       }, { pageSize: defaults.dataSearchPageSize, now: () => new Date(0), consoleDataPage: 'https://catalog.invalid/console/data' })
       mountMuseNovelTool(ctx,
         { novel: offline, fetchNovel: offline, novelJob: offline, novelText: offline, novelChapters: offline, shelveNovel: offline,
