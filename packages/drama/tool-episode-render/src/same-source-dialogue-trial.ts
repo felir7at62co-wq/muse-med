@@ -91,7 +91,7 @@ function editPcm(before: Buffer, plan: SameSourceDialogueRecipe, channels: numbe
 }
 
 /**
- * Make one same-source syllable experiment without approving its speaker, pronunciation or provenance.
+ * Make one same-source syllable experiment without approving the speaker, pronunciation, or selected source clip.
  * @param toolkit - Existing bounded local media channel.
  * @param args - Exact reordered input and non-overlapping source sample windows.
  * @param signal - Optional cancellation owned by the caller.
