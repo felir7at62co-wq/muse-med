@@ -314,6 +314,21 @@ describe('Loader-composed tool discovery', () => {
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 
+  it('reads the authorized tool names without copying every tool schema', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-discovery-names-'))
+    const f = await fixture(root)
+    try {
+      const agent = await f.create('discovery-names')
+      f.responses.push(textResponse('Ready.'))
+      await send(agent)
+      const schemas = vi.spyOn(Tools.prototype, 'schemas')
+      onTestFinished(() => { schemas.mockRestore() })
+      expect(f.ctx.toolDiscovery.state(agent)).toEqual({ loaded: [], pinned: [] })
+      expect(await shown(f.ctx, agent)).toEqual(['base_read', 'tool_context', 'tool_search'])
+      expect(schemas).not.toHaveBeenCalled()
+    } finally { await f.dispose(); await rm(root, { recursive: true, force: true }) }
+  })
+
   it('includes authorized capability guidance in the first logged request without loading schemas', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-discovery-guidance-'))
     const f = await fixture(root)

@@ -78,7 +78,7 @@ export class ToolDiscoveryRuntime extends Service {
    */
   state(agent: Agent, toolSet?: ResolvedToolSet): ToolContextState {
     const state = this.snapshot(agent)
-    const authorized = new Set(this.ctx.tools.schemas(agent, toolSet)
+    const authorized = new Set(this.ctx.tools.definitions(agent, toolSet)
       .filter(tool => this.ctx.tools.executable(tool.name, agent, toolSet) !== undefined)
       .map(tool => tool.name).filter(name => !this.constantTools.has(name)))
     const pinned = this.preferred(agent, state.pinned)

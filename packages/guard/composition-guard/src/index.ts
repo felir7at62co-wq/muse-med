@@ -166,7 +166,7 @@ export function apply(ctx: Context, config: Config): void {
   function visibleToolNames(agent: Agent): string[] | undefined {
     const scope = scopeOf(agent.ctx)
     if (scope === undefined) return undefined
-    return ctx.tools.schemas(scope).map(schema => schema.name).sort()
+    return ctx.tools.definitions(scope).map(definition => definition.name).sort()
   }
 
   /**

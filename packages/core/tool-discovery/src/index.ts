@@ -297,7 +297,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     if (ctx.tools.get('tool_search', context.scope, context.toolSet) !== definition) return assembly
-    const authorized = ctx.tools.schemas(context.scope, context.toolSet)
+    const authorized = ctx.tools.definitions(context.scope, context.toolSet)
       .filter(tool => ctx.tools.executable(tool.name, context.scope, context.toolSet) !== undefined)
       .filter(tool => !searchExclusions.has(tool.name))
       .map(tool => tool.name)
@@ -337,7 +337,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         throw new Error('Constant tools already remain available and cannot be changed')
       }
       const current = runtime.state(agent, exec.toolSet)
-      const authorized = new Set(ctx.tools.schemas(agent, exec.toolSet)
+      const authorized = new Set(ctx.tools.definitions(agent, exec.toolSet)
         .filter(tool => ctx.tools.executable(tool.name, agent, exec.toolSet) !== undefined).map(tool => tool.name))
       if ((args.operation === 'load' || args.operation === 'pin') && names.some(name => !authorized.has(name))) {
         throw new Error('A named tool is unavailable to this agent; search the current capability catalog')
