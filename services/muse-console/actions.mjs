@@ -357,11 +357,23 @@ export function undoScriptTag(ctx,{id,entry,restore=false}){
 // ---- 任务表 ----
 
 const taskPlace=ctx=>{const place=groupsOf(ctx);return {place,rights:rightsOf(ctx,place),checks:{isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>place.groups.has(id),isDisabled:id=>stoppedNow(ctx,id)}};};
-const assignable=(ctx,rights,id)=>{
+const assignable=(ctx,rights,id,{hideInvisible=false}={})=>{
  const task=getTask(ctx.state,Number(id));
- if(!task||task.deletedAt||!rights.sees(task)||!rights.assigns(task))throw refuse(task?'forbidden':'not_found',task?403:404);
+ const visible=task&&!task.deletedAt&&rights.sees(task);
+ if(!visible&&(!task||hideInvisible))throw refuse('not_found',404);
+ if(!visible||!rights.assigns(task))throw refuse('forbidden',403);
  return task;
 };
+
+/**
+ * Read the current task and version for a Muse change. Missing and invisible tasks share a response.
+ * @param {object} ctx Request context.
+ * @param {number} id Task row number.
+ * @returns {object} A visible task the caller may edit.
+ */
+export function editableTaskRow(ctx,id){
+ return assignable(ctx,rightsOf(ctx,groupsOf(ctx)),id,{hideInvisible:true});
+}
 
 /**
  * Add a row for active crew. A lead's row is always in their own group.
@@ -439,20 +451,20 @@ export function againTaskRow(ctx,{id,style}){
  return createTask(ctx.state,{actor:ctx.me.id,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:place.headed,style:style??''},now:ctx.now,checks,from:task.id});
 }
 /**
- * Save a row's changed fields; tags named in a 「新建标签」 box are added first and chosen.
+ * Save a row's changed fields and new tags together under the row's version check.
  * @param {object} ctx Request context.
- * @param {{id:number,version:number,fields:Record<string,unknown>,newTags?:Record<string,{name:string,color:string}>}} input Row, the version it was edited on, its form fields and new tags by set.
+ * @param {{id:number,version:number,fields:Record<string,unknown>,newTags?:Record<string,{name:string,color:string}>,via?:'web'|'muse'}} input Row, version seen, new values, tags, and source of the edit.
  * @returns {object} The store's answer (changed fields, new version, batch).
  */
-export function saveTaskRow(ctx,{id,version,fields,newTags={}}){
- const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id),changes={...fields};
- if(!rights.allGroups)changes.group=task.group;
+export function saveTaskRow(ctx,{id,version,fields,newTags={},via='web'}){
  return transaction(ctx.state,()=>{
+  const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id,{hideInvisible:via==='muse'}),changes={...fields};
+  if(!rights.allGroups)changes.group=task.group;
   for(const set of Object.keys(TAG_SETS)){
    const name=(newTags[set]?.name??'').trim();
    if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
   }
-  return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,changes,now:ctx.now,checks});
+  return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,via,changes,now:ctx.now,checks});
  });
 }
 

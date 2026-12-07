@@ -25,7 +25,7 @@ import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
-import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
+import {FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
@@ -713,9 +713,7 @@ add({name:'scripts.categories.apply',kind:'change',title:'剧本库：把还没�
 /** A row the viewer may change, as the page shows it, plus its version. */
 const rowOf=(ctx,id)=>{
  if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
- const task=getTask(ctx.state,Number(id));
- if(task===undefined||task===null||task.deletedAt)throw fail('not_found');
- return task;
+ return taskActions.editableTaskRow(ctx,Number(id));
 };
 const fieldName=field=>FIELDS[field]??field;
 
@@ -844,7 +842,7 @@ add({name:'tasks.edit',kind:'change',title:'任务表：改一行',asker:'owner'
   return {do:'tasks.edit',id:task.id,version,fields,newTags:args.newTags??{},
    card:[`改任务：${task.title}（第 ${version} 版）`,...lines].join('\n')};
  },
- commit:async(ctx,plan)=>({...taskActions.saveTaskRow(ctx,{id:plan.id,version:plan.version,fields:plan.fields,newTags:plan.newTags})})});
+ commit:async(ctx,plan)=>({...taskActions.saveTaskRow(ctx,{id:plan.id,version:plan.version,fields:plan.fields,newTags:plan.newTags,via:'muse'})})});
 
 add({name:'tasks.delete',kind:'change',title:'任务表：删一行',asker:'owner',card:true,
  summary:'删掉一行（撤回能从改动记录里恢复）。',
@@ -1118,7 +1116,7 @@ export function failureOf(error){
  if(error?.message==='assignee_disabled')return {error:'assignee_disabled'};
  // The page data functions refuse with their own code and an HTTP status (`administrator_required` 403, `not_allowed`
  // 403, `not_found` 404); Muse reports what that status means instead of an unexplained failure.
- const byStatus={401:'signin',403:'forbidden',404:'not_found',409:'conflict',429:'rate_limited',502:'unavailable'}[error?.status];
+ const byStatus={400:'invalid',401:'signin',403:'forbidden',404:'not_found',409:'conflict',429:'rate_limited',502:'unavailable'}[error?.status];
  return {error:byStatus??'unavailable'};
 }
 

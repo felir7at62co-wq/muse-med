@@ -2,10 +2,9 @@
  * JSON twins of the console pages, for a person's Muse and other agents.
  *
  * The caller sends that person's own Muse account token; the gateway says who it is and the console applies the same
- * role rule as the pages (access.mjs), so an agent sees exactly what its person sees. Everything is read-only except
- * `POST /scripts`, where Muse hands in a script (scripts.mjs `handIn`): it adds a script or a version, never deletes, and
- * `POST /releases`, where the Host's release tool appends one release row (releases.mjs). The task table is read with
- * `tasks` and `tasks/history` under the page's rules.
+ * role rule as the pages (access.mjs). Scripts, releases and asset cards have dedicated writes. Muse prepares and
+ * confirms changes through `muse/prepare` and `muse/commit`. A confirmation checks current identity with the gateway
+ * before using a prepared change.
  * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it. `x-muse-bot-id`
  * names the Bot of the calling Muse session; only a grading Bot on the 对照考试名单 reads what the list holds (exams.mjs).
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
@@ -62,7 +61,7 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  const refuse=reason=>{deps.audit.unauthorized({reason,path:deps.config.basePath+'/api'+path,method:req.method});send(401,{error:'sign_in_required'});};
  if(typeof token!=='string'||!TOKEN.test(token)){refuse('no_token');return;}
  try{
-  const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
+  const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token,{fresh:changing&&name==='muse/commit'});
   if(viewer.state==='anonymous'){refuse(viewer.reason);return;}
   // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
   const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
