@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
@@ -135,6 +135,48 @@ it('checks both the evidence window and score before counting a pronunciation sa
     expect(measuredPronunciationCovers({ ...pronunciation, windows: inherited.map(window => ({ ...window, ...changes })) },
       'li3', 200, 200)).toBe(false)
   }
+})
+
+it('restores optional unanchored diagnostics after an old pronunciation checkpoint without granting a measured vote', async () => {
+  const ctx = await evidenceContext()
+  const verify = await createOfflinePronunciationVerifier(ctx)
+  const session = ctx.sessions.create(SessionId('pronunciation-diagnostic-recovery'))
+  const { tokens, ...oldResult } = pronunciation
+  const request = { method: 'pronunciation', project, input: source.path,
+    pronunciation: { tokens, target_index: oldResult.target_index, alternative: oldResult.alternative,
+      windows: oldResult.windows.map(({ start, end }) => ({ start, end })) } }
+  const args = JSON.stringify(request)
+  issue(session, 'old-native-result', args, { offline_pronunciation: oldResult })
+  const oldCheckpoint = ctx.sessionProjections.checkpoint(session)
+  const evidenceId = '22222222-2222-4222-8222-222222222222'
+  const diagnosticResult = { ...oldResult, evidence_id: evidenceId, status: 'uncertain' as const,
+    windows: oldResult.windows.map(({ start, end, pcm }) => ({ start, end, pcm, diagnostic: {
+      reason: 'unanchored_phrase' as const, truncated: false, observed_tokens: [
+        { token: 'ni3', seconds: start + 0.1 }, { token: 'li4', seconds: start + 0.3 }, { token: '<unk>', seconds: start + 0.4 },
+      ],
+    } })),
+  }
+  issue(session, 'new-native-diagnostic', args, { offline_pronunciation: diagnosticResult })
+  const events = session.snapshotEvents()
+  const restored = ctx.sessionProjections.restore(oldCheckpoint, events, SessionLogOffset(0), session.header, session.inheritedEventCount)
+  const full = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), session.header, session.inheritedEventCount)
+  expect(restored.checkpoint).toEqual(full.checkpoint)
+  expect(restored.checkpoint.episodeOfflinePronunciation?.ver).toBe(1)
+  const reloaded = Session.create(session.id, events, session.header)
+  expect(verify(reloaded, oldResult.evidence_id, signal)).toEqual(pronunciation)
+  const observed = verify(reloaded, evidenceId, signal)
+  expect(observed).toEqual({ ...diagnosticResult, tokens })
+  expect(measuredPronunciationCovers(observed, observed.expected, 200, 200)).toBe(false)
+  expect(measuredPronunciationCovers(observed, observed.alternative, 200, 200)).toBe(false)
+  expect(observed.listening_verified).toBe(false)
+
+  const malformed = { ...diagnosticResult, evidence_id: '33333333-3333-4333-8333-333333333333',
+    windows: diagnosticResult.windows.map(window => ({ ...window, diagnostic: { ...window.diagnostic,
+      observed_tokens: Array.from({ length: 49 }, () => ({ token: 'li4', seconds: 0.3 })),
+    } })),
+  }
+  issue(session, 'oversized-diagnostic', args, { offline_pronunciation: malformed })
+  expect(() => verify(session, malformed.evidence_id, signal)).toThrow('OFFLINE_PRONUNCIATION_SESSION')
 })
 
 it('adopts only the exact local repair and its two independently verified original downloads', async () => {

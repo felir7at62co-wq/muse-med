@@ -231,3 +231,108 @@ it.each(['observed', 'no observation', 'malformed output', 'wrong result count',
       }
     })
   })
+
+it('keeps an unanchored real-shaped contrast diagnostic on the source clock without counting it as a vote', async () => {
+  await withLocalSpeechFixture(async ({ project, source, runtime, signal }) => {
+    const tokens = ['dian4', 'zi3', 'mi4', 'yao4']
+    const vocabulary = { dian4: 2, zi3: 3, mi4: 4, yao4: 5, yi1: 6, zi5: 7, yang4: 8 }
+    await writeFile(join(runtime.modelDir, 'vocab_pinyin.json'), JSON.stringify(vocabulary))
+    const windows = [{ start: 13.65, end: 14.55 }, { start: 13.69, end: 14.76 }]
+    const command = vi.spyOn(speech, 'command').mockImplementation(async (executable, args) => {
+      if (executable === config.ffmpegPath) {
+        await writeFile(args.at(-1)!, Buffer.alloc(Math.round(Number(args[args.indexOf('-t') + 1]) * 32_000)))
+        return ''
+      }
+      return JSON.stringify(windows.map(() => ({ diagnostic: { reason: 'unanchored_phrase', truncated: false,
+        observed_tokens: [{ token: 'dian4', frame: 4 }, { token: 'zi5', frame: 6 },
+          { token: 'yi1', frame: 9 }, { token: 'yang4', frame: 11 }] } })))
+    })
+    try {
+      const { offline_pronunciation: result } = await inspectPronunciation(project, project, source,
+        { tokens, target_index: 2, alternative: 'yi1', windows }, config, runtime, signal)
+      expect(result).toMatchObject({ status: 'uncertain', expected: 'mi4', alternative: 'yi1',
+        minimum_margin: 8, listening_verified: false, source: { path: source, sha256: await speech.digest(source, signal) } })
+      expect(result.windows[0]?.diagnostic).toEqual({ reason: 'unanchored_phrase', truncated: false, observed_tokens: [
+        { token: 'dian4', seconds: 13.903 }, { token: 'zi5', seconds: 14.022 },
+        { token: 'yi1', seconds: 14.203 }, { token: 'yang4', seconds: 14.323 },
+      ] })
+      expect(result.windows.every(window => window.observed === undefined && window.target_seconds === undefined
+        && window.alternative_minus_expected === undefined)).toBe(true)
+      expect(result.note).toContain('保持原稿目标读音')
+      expect(command).toHaveBeenCalledTimes(3) // One shared inference for the two pre-existing captures.
+
+      command.mockImplementation(async (executable, args) => {
+        if (executable === config.ffmpegPath) {
+          await writeFile(args.at(-1)!, Buffer.alloc(Math.round(Number(args[args.indexOf('-t') + 1]) * 32_000)))
+          return ''
+        }
+        expect(JSON.parse(args.at(-3)!)).toEqual([['dian4', 'zi5', 'mi4', 'yang4'], 2, 'yi1'])
+        return JSON.stringify([{ anchor: 'yi1', frame: 9, margin: 25.02637 }, { anchor: 'yi1', frame: 8, margin: 20.21052 }])
+      })
+      const rechecked = await inspectPronunciation(project, project, source,
+        { tokens: ['dian4', 'zi5', 'mi4', 'yang4'], target_index: 2, alternative: 'yi1', windows }, config, runtime, signal)
+      expect(rechecked.offline_pronunciation).toMatchObject({ status: 'suspected_mismatch', expected: 'mi4',
+        minimum_margin: 8, listening_verified: false })
+      expect(rechecked.offline_pronunciation.windows.every(window => window.diagnostic === undefined)).toBe(true)
+      expect(rechecked.offline_pronunciation.note).not.toContain('未锚定')
+    } finally {
+      command.mockRestore()
+    }
+  })
+})
+
+it.each(['ambiguous_phrase', 'no_signal', 'unscored_phrase'] as const)(
+  'keeps %s advisory and accepts bounded unknown or truncated observations', async (reason) => {
+    await withLocalSpeechFixture(async ({ project, source, runtime, signal }) => {
+      await writeFile(join(runtime.modelDir, 'vocab_pinyin.json'), '{"wo3":2,"dai4":3,"ding4":4,"zai4":5}')
+      const windows = [{ start: 2.2, end: 3.4 }, { start: 2, end: 3.5 }]
+      const command = vi.spyOn(speech, 'command').mockImplementation(async (executable, args) => {
+        if (executable === config.ffmpegPath) {
+          await writeFile(args.at(-1)!, Buffer.alloc(Math.round(Number(args[args.indexOf('-t') + 1]) * 32_000)))
+          return ''
+        }
+        return JSON.stringify(windows.map(() => ({ diagnostic: { reason, truncated: reason === 'ambiguous_phrase',
+          observed_tokens: reason === 'no_signal' ? [] : [{ token: '<unk>', frame: 0 }, { token: 'wo3', frame: 1 }] } })))
+      })
+      try {
+        const { offline_pronunciation: result } = await inspectPronunciation(project, project, source,
+          { tokens: ['wo3', 'dai4', 'ding4'], target_index: 1, alternative: 'zai4', windows }, config, runtime, signal)
+        expect(result.status).toBe('uncertain')
+        expect(result.windows.every(window => window.diagnostic?.reason === reason && window.observed === undefined)).toBe(true)
+        expect(result.listening_verified).toBe(false)
+      } finally {
+        command.mockRestore()
+      }
+    })
+  })
+
+it.each([
+  { diagnostic: null },
+  { diagnostic: { reason: 'not-a-reason', observed_tokens: [], truncated: false } },
+  { diagnostic: { reason: 'unanchored_phrase', observed_tokens: [], truncated: 'no' } },
+  { diagnostic: { reason: 'unanchored_phrase', observed_tokens: null, truncated: false } },
+  { diagnostic: { reason: 'unanchored_phrase', observed_tokens: Array.from({ length: 49 }, () => ({ token: 'wo3', frame: 0 })), truncated: true } },
+  ...['anchor', 'frame', 'margin'].map(key => ({ [key]: 0, diagnostic: { reason: 'unanchored_phrase', observed_tokens: [], truncated: false } })),
+  ...[null, { token: 1, frame: 0 }, { token: 'plain', frame: 0 }, { token: 'wo3', frame: '0' },
+    { token: 'wo3', frame: -1 }, { token: 'wo3', frame: 0.5 }, { token: 'wo3', frame: 99 }]
+    .map(token => ({ diagnostic: { reason: 'unanchored_phrase', observed_tokens: [token], truncated: false } })),
+  { diagnostic: { reason: 'unanchored_phrase', observed_tokens: [{ token: 'wo3', frame: 1 }, { token: 'wo3', frame: 1 }], truncated: false } },
+])('refuses malformed native diagnostics without producing pronunciation evidence: %j', async (diagnostic) => {
+  await withLocalSpeechFixture(async ({ project, source, runtime, signal }) => {
+    await writeFile(join(runtime.modelDir, 'vocab_pinyin.json'), '{"wo3":2,"dai4":3,"ding4":4,"zai4":5}')
+    const command = vi.spyOn(speech, 'command').mockImplementation(async (executable, args) => {
+      if (executable === config.ffmpegPath) {
+        await writeFile(args.at(-1)!, Buffer.alloc(Math.round(Number(args[args.indexOf('-t') + 1]) * 32_000)))
+        return ''
+      }
+      return JSON.stringify([diagnostic, null])
+    })
+    try {
+      await expect(inspectPronunciation(project, project, source, { tokens: ['wo3', 'dai4', 'ding4'],
+        target_index: 1, alternative: 'zai4', windows: [{ start: 2.2, end: 3.4 }, { start: 2, end: 3.5 }] },
+      config, runtime, signal)).rejects.toThrow('OFFLINE_PRONUNCIATION_INFERENCE')
+    } finally {
+      command.mockRestore()
+    }
+  })
+})

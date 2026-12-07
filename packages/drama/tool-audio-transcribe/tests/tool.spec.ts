@@ -124,6 +124,12 @@ it('returns structured native-only receipts without invoking the cloud account a
     expect(transcribe).toHaveBeenCalledWith(workspace, project, input, config, config.offline, expect.any(AbortSignal))
     const args = { method: 'pronunciation', project: 'project', input, pronunciation: phrase }
     const first = await call(args)
+    const withDiagnostic: Pronunciation.OfflinePronunciationResult = { offline_pronunciation: {
+      ...pronunciation.offline_pronunciation,
+      windows: phrase.windows.map(window => ({ ...window, pcm, diagnostic: { reason: 'unanchored_phrase',
+        observed_tokens: [{ token: 'zai4', seconds: 2.9 }], truncated: false } })),
+    } }
+    compare.mockResolvedValueOnce(withDiagnostic)
     const second = await call(args)
     expect(first.isError).toBe(false)
     expect(second.isError).toBe(false)
@@ -131,6 +137,8 @@ it('returns structured native-only receipts without invoking the cloud account a
     expect(first.value).toHaveProperty('offline_pronunciation.evidence_id',
       expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu))
     expect(first.meta).toMatchObject({ [TOOL_BODY_META_KEY]: first.value })
+    expect(second.value).toMatchObject(withDiagnostic)
+    expect(second.meta).toMatchObject({ [TOOL_BODY_META_KEY]: second.value })
     expect(second.value).not.toEqual(first.value)
     expect(compare).toHaveBeenCalledWith(workspace, project, input, phrase, config, config.pronunciation, expect.any(AbortSignal))
     expect(startAudioTranscription).not.toHaveBeenCalled()
