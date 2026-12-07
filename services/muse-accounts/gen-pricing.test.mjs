@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createGenPricing,evaluateBillingExpr,videoTokenEstimate} from './gen-pricing.mjs';
+import {createGenPricing,evaluateBillingExpr,mediakitResolutionOf,mediakitUpscaleCoefficient,videoTokenEstimate} from './gen-pricing.mjs';
 
 // Rows copied in form from 剧变's public /api/pricing (2026-11-27).
 const SEEDANCE='u("video_input") == "video" ? (u("resolution") == "4k" ? tier("video_4k", u("tokens") * 16 / 1000000) : (u("resolution") == "1080p" ? tier("video_1080p", u("tokens") * 31 / 1000000) : tier("video_480p_720p", u("tokens") * 28 / 1000000))) : (u("resolution") == "4k" ? tier("4k", u("tokens") * 26 / 1000000) : (u("resolution") == "1080p" ? tier("1080p", u("tokens") * 51 / 1000000) : tier("480p_720p", u("tokens") * 46 / 1000000)))';
@@ -32,6 +32,14 @@ test('billing expressions refuse anything outside the small grammar',()=>{
   assert.throws(()=>evaluateBillingExpr(bad,{facts:{}}),undefined,bad);
  let deep='1';for(let i=0;i<100;i++)deep='('+deep+')';
  assert.throws(()=>evaluateBillingExpr(deep,{}));
+});
+
+test('a MediaKit output is priced in the row of its short edge, at its frame-rate column',()=>{
+ assert.deepEqual([[1280,720],[1920,800],[1080,1920],[2560,1440],[1440,2560],[3840,2160],[4096,2304],[7680,4320]].map(([w,h])=>mediakitResolutionOf(w,h)),
+  ['720p','1080p','1080p','2k','2k','4k','6k','8k'],'1920×800 is in the 1080p row (Volcengine\'s example)');
+ assert.equal(mediakitResolutionOf(8000,4400),null,'past 8K is unpriced');
+ assert.equal(mediakitResolutionOf(1080,0),null);
+ assert.deepEqual([25,30,50,60,120].map(fps=>mediakitUpscaleCoefficient('1080p',fps)),[2,2,4,4,8]);
 });
 
 test('Seedance token estimate follows the provider formula',()=>{

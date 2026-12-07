@@ -14,6 +14,19 @@ export function mediakitUpscaleCoefficient(resolution,fps=null){
  const row=UPSCALE_ROWS[String(resolution).toLowerCase()];if(!row)return null;
  return row*(Number.isFinite(fps)&&fps>60?4:Number.isFinite(fps)&&fps>30?2:1);
 }
+// Volcengine's resolution rows end at these short edges ("720P 及以下" … "8K 及以下"); 2K, 4K, 6K and 8K are taken at 16:9 (2560×1440,
+// 3840×2160, 6144×3456, 7680×4320), since the price list names the rows without pixel sizes.
+const SHORT_EDGE_ROWS=[[720,'720p'],[1080,'1080p'],[1440,'2k'],[2160,'4k'],[3456,'6k'],[4320,'8k']];
+/** The MediaKit price row of an output frame by its short edge, as Volcengine charges it (a 1920×800 frame is in the 1080p row).
+ * @param {number} width Output width in pixels.
+ * @param {number} height Output height in pixels.
+ * @returns {string|null} Row such as `1080p`, or null for an unusable size or one past 8K.
+ */
+export function mediakitResolutionOf(width,height){
+ const edge=Math.min(width,height);
+ if(!Number.isFinite(edge)||edge<=0)return null;
+ return SHORT_EDGE_ROWS.find(([limit])=>edge<=limit)?.[1]??null;
+}
 // Seedance billing tokens = frames × width × height / 1024 (Volcengine formula), with seconds × 24 + 1 frames (a 5-second clip is 121).
 // Output sizes per resolution and aspect ratio follow Volcengine's create-task API table (ModelArk, read 12-05); Seedance 2.0 and 2.5 differ only
 // at 480p 16:9 and 9:16. Measured 12-05: Seedance 2.0 480p 9:16 reported 50,638 tokens (496×864); 2.5 and 2.5-flash 480p 9:16 clips are 480×854.
@@ -284,11 +297,11 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',version:null,basis:`标准版${rate}；源视频时长未知`};
    return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',version:upscaleVersion(),basis:`标准版 ${Math.round(seconds*10)/10} 秒 × ${rate}`};
   },
-  /** Settle an upscale at a length and frame rate: the ones its quote used, or MediaKit's report for a job quoted without a length.
-   * @param {number|undefined} seconds Length to charge.
+  /** Settle an upscale at the output length, resolution row and frame rate it is charged for; without a length the quote stands.
+   * @param {number|undefined} seconds Output length to charge.
    * @param {number|null} quoteFen Reserved quote.
-   * @param {string} [resolution] Output resolution (default 720p).
-   * @param {number|null} [fps] Frame rate to charge.
+   * @param {string} [resolution] Output resolution row (default 720p).
+   * @param {number|null} [fps] Output frame rate to charge.
    * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and the version of the MediaKit price; null when the
    *  quote stands (the quote's version applies) or when unpriced.
    */
@@ -306,8 +319,8 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',version:null,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知`};
    return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'estimated',version:eraseVersion(),basis:`精细化版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}`};
   },
-  /** Settle an erase at a length: the one its quote used, or MediaKit's report for a job quoted without a length.
-   * @param {number|undefined} seconds Length to charge.
+  /** Settle an erase at the output length it is charged for; without a length the quote stands.
+   * @param {number|undefined} seconds Output length to charge.
    * @param {number|null} quoteFen Reserved quote.
    * @returns {{fen:number|null, state:string, version:string|null}} Cost in fen and the version of the MediaKit price; null when the
    *  quote stands (the quote's version applies) or when unpriced.
