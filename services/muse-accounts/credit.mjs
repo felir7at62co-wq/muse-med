@@ -544,8 +544,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    remind(id);
   },
   /**
-   * Book the tokens of one embedding request (the knowledge base's meaning search) as an `embedding` charge to a shared company account.
-   * An unknown model is booked at ¥0 as unpriced. No reminder is sent: the account is not a person.
+   * Book the tokens of one embedding request (the knowledge base's meaning search) as an `embedding` charge to a service account (`svc-kb-embedding`).
+   * An unknown model is booked at ¥0 as unpriced. The reminder steps run as for a person; they reach the account's own notices, so who is told about a service account is the notifier's to decide.
    * @param {string} id The account the charge is booked to.
    * @param {{requestId:string,model:string,tokens:number}} input The request, the model that answered and the tokens it billed.
    * @returns {void}
@@ -555,6 +555,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    const rate=prices.embeddingPerMillion?.[model];
    store.settle({key:'embed:'+requestId,account:id,kind:'embedding',micros:typeof rate==='number'?Math.ceil(tokens/1e6*rate*MICROS_PER_YUAN):0,state:'estimated',units:{tokens},
     labels:{model_requested:model,basis:typeof rate==='number'?'list':'unpriced'}});
+   remind(id);
   },
   /** A person's money and reminder line, for their own progress bar and for Muse. @param {string} id Account. @returns {object} Money in fen. */
   me(id){

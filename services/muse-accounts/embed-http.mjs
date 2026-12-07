@@ -1,6 +1,6 @@
 /**
  * Machine entry for the company knowledge base's meaning search: the console sends texts, the gateway embeds them with the one
- * provider key it holds, books the tokens as an `embedding` charge to a shared company account, and answers the vectors. The
+ * provider key it holds, books the tokens as an `embedding` charge to the service account `svc-kb-embedding`, and answers the vectors. The
  * provider key stays in the gateway; the console and the Bots never see it.
  *
  * The route is `POST /api/internal/embed`. It is answered before the browser session gate and needs the shared service token in
@@ -18,8 +18,8 @@ export const EMBED_PATH='/api/internal/embed';
 export const EMBED_MAX_TEXTS=16;
 /** Longest text, in characters; the provider call cuts at the same length. */
 export const EMBED_MAX_CHARS=6000;
-/** The account the charges are booked to unless `MUSE_EMBED_BILL_ACCOUNT` names another. */
-export const DEFAULT_BILL_ACCOUNT='company-embedding';
+/** The service account the charges are booked to unless `MUSE_EMBED_BILL_ACCOUNT` names another; its wallet is `p:svc-kb-embedding`, funded from the company. */
+export const DEFAULT_BILL_ACCOUNT='svc-kb-embedding';
 const PURPOSES=['index','query'];
 const MAX_BODY=512*1024;
 // One token is about 1.5 Chinese characters; used only for a text the provider did not count.
@@ -96,6 +96,9 @@ export function createEmbedHttp({config,credit,embedder=createEmbedder({apiKey:c
   let body;try{body=JSON.parse(raw);}catch{send(res,400,{error:'invalid_json'});return;}
   const problem=check(body);
   if(problem){send(res,400,{error:'invalid_request',reason:problem});return;}
+  // Like a search or a transcription, a call is refused up front when the account has nothing left (the ledger in `enforce` mode only).
+  const refused=credit?.check?.(config.billAccount);
+  if(refused){log(`embedding refused: ${String(refused.quota_kind??'quota').slice(0,40)}`);send(res,402,{error:'quota_exhausted',...refused.quota_kind?{quota_kind:refused.quota_kind}:{}});return;}
   const requestId=randomBytes(12).toString('hex'),vectors=new Array(body.texts.length);
   let tokens=0,estimated=false,failure;
   // Two texts at a time: the provider answers one text per call.
@@ -114,7 +117,7 @@ export function createEmbedHttp({config,credit,embedder=createEmbedder({apiKey:c
   };
   await Promise.all([worker(),worker()]);
   // The provider charged for the texts it answered, so they are booked even when a later text failed.
-  if(tokens>0)try{credit?.embeddingCharge(config.billAccount,{requestId,model:embedder.model,tokens});}catch(error){log(`embedding charge was not booked: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+  if(tokens>0)try{credit?.embeddingCharge(config.billAccount,{requestId,model:embedder.model,tokens});}catch(error){log(`embedding charge was not completed: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   if(failure){
    log(`embedding failed: ${String(failure.status??failure.message??'error').slice(0,80)}`);
    send(res,failure.status===429?429:502,{error:'provider_failed',...Number.isSafeInteger(failure.status)?{status:failure.status}:{}});

@@ -12,20 +12,20 @@ import {openStore} from './store.mjs';
 const TOKEN='t'.repeat(40),KEY='ark-test-key-0123456789';
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(`http://127.0.0.1:${server.address().port}`)));
 
-function route({embedder,credit={embeddingCharge:()=>{}},log=()=>{}}={}){
- const charges=[];
- const handle=createEmbedHttp({config:{apiKey:KEY,token:TOKEN,billAccount:'company-embedding',model:'m1',endpoint:DEFAULT_ENDPOINT},
-  credit:{embeddingCharge:(...args)=>{charges.push(args);credit.embeddingCharge(...args);}},log,
+function route({embedder,credit={embeddingCharge:()=>{}},log=()=>{},check=()=>null}={}){
+ const charges=[],checked=[];
+ const handle=createEmbedHttp({config:{apiKey:KEY,token:TOKEN,billAccount:'svc-kb-embedding',model:'m1',endpoint:DEFAULT_ENDPOINT},
+  credit:{embeddingCharge:(...args)=>{charges.push(args);credit.embeddingCharge(...args);},check:account=>{checked.push(account);return check(account);}},log,
   embedder:embedder??{model:'m1',embedWithUsage:async text=>({vector:[text.length,1,0],tokens:text.length})}});
- return {handle,charges};
+ return {handle,charges,checked};
 }
 async function serve(t,options){
- const {handle,charges}=route(options);
+ const {handle,charges,checked}=route(options);
  const server=http.createServer((req,res)=>{void handle.handle(req,res);});
  const base=await listen(server);
  t.after(()=>{server.closeAllConnections();server.close();});
  const call=(body,{token=TOKEN,method='POST',raw}={})=>fetch(base+EMBED_PATH,{method,headers:{...token?{'x-muse-embed-token':token}:{},'content-type':'application/json'},...method==='POST'?{body:raw??JSON.stringify(body)}:{}});
- return {call,charges,handle};
+ return {call,charges,checked,handle};
 }
 
 test('without the service token the route answers like a path that does not exist, whatever the method or body',async t=>{
@@ -36,18 +36,31 @@ test('without the service token the route answers like a path that does not exis
  assert.equal(charges.length,0);
 });
 
-test('texts come back as vectors in order with the tokens billed, and the tokens are booked once to the company account',async t=>{
- const {call,charges}=await serve(t);
+test('texts come back as vectors in order with the tokens billed, and the tokens are booked once to the service account',async t=>{
+ const {call,charges,checked}=await serve(t);
  const response=await call({texts:['甲','乙乙','丙丙丙'],purpose:'index'});
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{model:'m1',dimensions:3,vectors:[[1,1,0],[2,1,0],[3,1,0]],tokens:6,purpose:'index'});
  assert.equal(charges.length,1);
- assert.equal(charges[0][0],'company-embedding');
+ assert.equal(charges[0][0],'svc-kb-embedding');assert.deepEqual(checked,['svc-kb-embedding'],'the account is checked before the provider is asked');
  assert.deepEqual({...charges[0][1],requestId:typeof charges[0][1].requestId},{requestId:'string',model:'m1',tokens:6});
  assert.match(charges[0][1].requestId,/^[0-9a-f]{24}$/);
  const query=await call({texts:['一问']});
  assert.equal((await query.json()).purpose,undefined);
  assert.notEqual(charges[1][1].requestId,charges[0][1].requestId,'each request has its own ledger key');
+});
+
+test('an account with nothing left is refused with 402 before the provider is asked, and nothing is booked',async t=>{
+ let asked=0;const logs=[];
+ const {call,charges}=await serve(t,{check:()=>({status:402,code:'quota_exhausted',quota_kind:'used_up',reason:'用完了'}),log:line=>logs.push(line),
+  embedder:{model:'m1',embedWithUsage:async()=>{asked++;return {vector:[1],tokens:1};}}});
+ const response=await call({texts:['甲']});
+ assert.equal(response.status,402);assert.deepEqual(await response.json(),{error:'quota_exhausted',quota_kind:'used_up'});
+ assert.equal(asked,0);assert.equal(charges.length,0);assert.deepEqual(logs,['embedding refused: used_up']);
+ // A ledger that is not enforcing (or off) has no refusal; so does a route built without a ledger.
+ const none=createEmbedHttp({config:{apiKey:KEY,token:TOKEN,billAccount:'svc-kb-embedding',model:'m1',endpoint:DEFAULT_ENDPOINT},embedder:{model:'m1',embedWithUsage:async()=>({vector:[1],tokens:1})}});
+ const server=http.createServer((req,res)=>{void none.handle(req,res);});const base=await listen(server);t.after(()=>{server.closeAllConnections();server.close();});
+ assert.equal((await fetch(base+EMBED_PATH,{method:'POST',headers:{'x-muse-embed-token':TOKEN},body:JSON.stringify({texts:['甲']})})).status,200);
 });
 
 test('a text the provider did not count is estimated, and the answer says so',async t=>{
@@ -90,7 +103,7 @@ test('a ledger that throws does not fail the request and is logged without its m
  const logs=[];
  const {call}=await serve(t,{credit:{embeddingCharge:()=>{throw Object.assign(new Error('secret detail'),{code:'invalid_kind'});}},log:line=>logs.push(line)});
  assert.equal((await call({texts:['甲']})).status,200);
- assert.deepEqual(logs,['embedding charge was not booked: invalid_kind']);
+ assert.deepEqual(logs,['embedding charge was not completed: invalid_kind']);
 });
 
 test('the settings need both files, a private key file, a long enough token and well-formed options',async t=>{
