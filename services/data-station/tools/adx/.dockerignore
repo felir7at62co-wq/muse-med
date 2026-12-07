@@ -1,0 +1,7 @@
+*
+!browser.mjs
+!server/
+server/*
+!server/firewall.py
+!server/vpn.py
+!server/Dockerfile

@@ -35,7 +35,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   serviceTokenFile?: string; hitRulesFile?: string;
   /** 数据榜 settings replacing the built-in ones; absent uses the built-in settings. */
   rankFile?: string;
-  lvpaopaoTokenFile?: string; lvpaopaoAlertWebhookFile?: string; lvpaopaoOfflineMs: number; hitEnabled: boolean; hitIntervalMs: number;
+  lvpaopaoTokenFile?: string; lvpaopaoAlertWebhookFile?: string; lvpaopaoOfflineMs: number; adxTokenFile?: string; adxKeyFile?: string; hitEnabled: boolean; hitIntervalMs: number;
   /** 储备 job changes pushed to the cloud Muse main Bot; absent leaves the push off. */
   stationEvents?: { url: string; secretFile: string; batchMs: number; pollMs: number };
   /** Private DTK service for Douyin search; absent disables it. */
@@ -114,6 +114,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_ACCESS_DEPARTMENTS: z.string().max(2_000).optional(),
     MUSE_DATA_FEISHU_SYNC_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
     MUSE_DATA_LVPAOPAO_TOKEN_FILE: z.string().optional(),
+    MUSE_DATA_ADX_TOKEN_FILE: z.string().optional(),
+    MUSE_DATA_ADX_KEY_FILE: z.string().optional(),
     MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE: z.string().optional(),
     MUSE_DATA_LVPAOPAO_OFFLINE_MINUTES: z.coerce.number().int().min(5).max(1_440).default(20),
     MUSE_DATA_HIT_RULES_FILE: z.string().optional(),
@@ -192,7 +194,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   if (actual !== directory) throw new Error('Symlinked preview database paths are not allowed');
   for (const [name, value] of [['MUSE_DATA_SERVICE_TOKEN_FILE', config.MUSE_DATA_SERVICE_TOKEN_FILE], ['MUSE_DATA_HIT_RULES_FILE', config.MUSE_DATA_HIT_RULES_FILE],
     ['MUSE_DATA_RANK_FILE', config.MUSE_DATA_RANK_FILE],
-    ['MUSE_DATA_LVPAOPAO_TOKEN_FILE', config.MUSE_DATA_LVPAOPAO_TOKEN_FILE], ['MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE', config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE],
+    ['MUSE_DATA_LVPAOPAO_TOKEN_FILE', config.MUSE_DATA_LVPAOPAO_TOKEN_FILE], ['MUSE_DATA_ADX_TOKEN_FILE', config.MUSE_DATA_ADX_TOKEN_FILE], ['MUSE_DATA_ADX_KEY_FILE', config.MUSE_DATA_ADX_KEY_FILE],
+    ['MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE', config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE],
     ['MUSE_DATA_STATION_EVENTS_SECRET_FILE', config.MUSE_DATA_STATION_EVENTS_SECRET_FILE]] as const) {
     if (value !== undefined && (!isAbsolute(value) || resolve(value) !== value)) throw new Error(`${name} must be an absolute path`);
   }
@@ -269,7 +272,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     douyinDownload, ...(config.MUSE_DATA_TOS_ENV_FILE ? { tosEnvFile: config.MUSE_DATA_TOS_ENV_FILE } : {}),
     ...feishuDirectory, serviceTokenFile: config.MUSE_DATA_SERVICE_TOKEN_FILE, hitRulesFile: config.MUSE_DATA_HIT_RULES_FILE,
     ...(config.MUSE_DATA_RANK_FILE ? { rankFile: config.MUSE_DATA_RANK_FILE } : {}),
-    lvpaopaoTokenFile: config.MUSE_DATA_LVPAOPAO_TOKEN_FILE, lvpaopaoAlertWebhookFile: config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE,
+    lvpaopaoTokenFile: config.MUSE_DATA_LVPAOPAO_TOKEN_FILE, adxTokenFile: config.MUSE_DATA_ADX_TOKEN_FILE, adxKeyFile: config.MUSE_DATA_ADX_KEY_FILE, lvpaopaoAlertWebhookFile: config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE,
     lvpaopaoOfflineMs: config.MUSE_DATA_LVPAOPAO_OFFLINE_MINUTES * 60_000,
     hitEnabled: config.MUSE_DATA_HIT_ENABLED === '1', hitIntervalMs: config.MUSE_DATA_HIT_INTERVAL_MINUTES * 60_000,
     ...(config.MUSE_DATA_STATION_EVENTS_URL && config.MUSE_DATA_STATION_EVENTS_SECRET_FILE ? { stationEvents: {

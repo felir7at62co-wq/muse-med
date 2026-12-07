@@ -23,10 +23,10 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
  * A token that states its expiry shows it; within `warnMs` of it the card says 快到期 (never with `warnMs` 0), and past it 已过期.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the time and warning lead time (default 0), the card asked for with `?c=`, and the last failed save.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null,adxAdmin?:boolean}} data Base path, form token, the viewer's states from the gateway, time and warning lead time, focused card, last save error and whether this administrator can configure ADX.
  * @returns {string} Page body.
  */
-export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null}){
+export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null,adxAdmin=false}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),ends=item.state!=='none'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;
@@ -43,7 +43,7 @@ ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/de
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
  }).join('');
  return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
-<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}</div>`;
+<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}${adxAdmin?`<div class="card cc" id="adx"><b>ADX 短剧热力榜</b><span class="note">公司数据，由管理员配置 Cookie 和 VPN 账号。</span><a class="btn" href="${escape(base+'/data?view=settings#adx')}">配置 ADX</a></div>`:''}</div>`;
 }
 
 /**

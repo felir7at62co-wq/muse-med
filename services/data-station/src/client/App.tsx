@@ -26,17 +26,19 @@ import { DouyinAccountPanel } from './DouyinAccountPanel';
 import { HitBoard } from './HitBoard';
 import { DouyinSearch } from './DouyinSearch';
 import { DouyinCollectionPanel, DouyinGainPanel } from './DouyinRank';
+import { AdxBoard } from './AdxBoard';
 import { PlatformRow, RankBar, listsFor, ranksByDate } from './RankBar';
 import { beijingToday, choiceFor, resolveDates, type DateChoice, type DateRange } from './rank-dates';
 import { collectedFacetQuery, collectedQuery, type CollectedRequest } from './board-queries';
 import { metricsMeasuredAt } from '../shared/metrics';
 
-type View = 'overview' | 'hits' | 'bookshelf' | 'collectors' | 'douyin-accounts';
+type View = 'overview' | 'adx' | 'hits' | 'bookshelf' | 'collectors' | 'douyin-accounts';
 type Notify = (text: string, error?: boolean) => void;
 type ScheduledCollector = CollectorStatus & { nextRunAt?: string | null; intervalHours?: number };
 type Bar = (shown: DateRange | null, note?: ReactNode) => ReactNode;
 const navigation: { id: View; label: string }[] = [
   { id: 'overview', label: '作品数据' },
+  { id: 'adx', label: 'ADX 热力榜' },
   { id: 'hits', label: '储备看板' },
   { id: 'bookshelf', label: '我的书架' },
   { id: 'collectors', label: '采集管理' },
@@ -355,6 +357,7 @@ export function App() {
           : <Catalog cache={displayCache} key={`${displayCache.scope}:${rankPlatform.id}`} options={options} platform={rankPlatform} category={category} onCategory={chooseCategory}
             onPlatform={choosePlatform} onDouyinSearch={openDouyinSearch} search={search} version={version} openDetail={openDetail} notify={notify} onChanged={refresh} />)}
       {view === 'hits' && session && displayCache && <HitBoard key={displayCache.scope} version={version} notify={notify} onChanged={refresh} openDetail={openDetail} />}
+      {view === 'adx' && session && displayCache && <AdxBoard key={displayCache.scope} version={version} />}
       {view === 'bookshelf' && session && displayCache && <Bookshelf key={displayCache.scope} version={version} onChanged={refresh} openDetail={openDetail} notify={notify} />}
       {view === 'collectors' && session?.role === 'admin' && displayCache && <Collectors key={displayCache.scope} statuses={collectors} refresh={refresh} notify={notify} />}
       {view === 'douyin-accounts' && session?.role === 'admin' && <DouyinAccountPanel notify={notify} />}

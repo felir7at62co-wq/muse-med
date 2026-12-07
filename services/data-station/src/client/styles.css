@@ -129,6 +129,29 @@ small, .small { font-size: 12px; }
 .data-search > input:focus-visible { outline: 0; }
 .data-search > kbd { padding: 2px 7px; border: 1px solid var(--site-border); border-radius: 6px; color: var(--site-muted); font: inherit; font-size: 12px; white-space: nowrap; }
 .panel { border: 1px solid var(--site-border); border-radius: var(--site-radius); background: var(--site-surface); }
+.adx-notice { margin: 0 24px 16px; }
+.adx-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 0 24px 16px; }
+.adx-source, .adx-tags { color: var(--site-muted); font-size: 13px; }
+.adx-tags { margin-top: 4px; }
+.adx-search { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; border: 1px solid var(--site-border); border-radius: 8px; color: var(--site-muted); }
+.adx-search input { width: 190px; min-width: 0; padding: 0; border: 0; box-shadow: none; color: var(--site-text); background: transparent; outline: none; }
+.adx-search:focus-within { border-color: var(--site-accent); }
+.work-table.adx-table { min-width: 620px; }
+.adx-table td:first-child, .adx-table th:first-child { width: 72px; }
+.adx-table td:nth-child(2) { min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+.adx-cards { display: none; }
+@media (max-width: 600px) {
+  .adx-board .table-scroll { display: none; }
+  .adx-cards { display: block; border-top: 1px solid var(--site-border); }
+  .adx-card { padding: 14px 16px; border-bottom: 1px solid var(--site-border); }
+  .adx-card > div { display: flex; gap: 12px; align-items: baseline; }
+  .adx-card strong { overflow-wrap: anywhere; }
+  .adx-rank { min-width: 22px; color: var(--site-muted); }
+  .adx-card .adx-tags { margin-left: 34px; }
+  .adx-card dl { display: flex; gap: 28px; margin: 12px 0 0 34px; }
+  .adx-card dt { color: var(--site-muted); font-size: 12px; }
+  .adx-card dd { margin-top: 3px; font-variant-numeric: tabular-nums; }
+}
 .catalog-panel { min-width: 0; overflow: hidden; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px 16px; }
 .panel-heading h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; line-height: 1.45; }

@@ -43,6 +43,8 @@ import { managedDouyinSearch, DouyinIdentityStore, DtkAdminClient, legacyRotatio
 import { readDtkAdminCredentials } from './douyin-identities-credentials.ts';
 import { createTosObjectStore, DouyinDownloadManager, readTosCredentials } from './douyin-downloads.ts';
 import { LvpaopaoStore } from './lvpaopao/store.ts';
+import { AdxStore } from './adx/store.ts';
+import { AdxCredentials, loadAdxKey } from './adx/credentials.ts';
 import { DouyinSourceStore } from './douyin-source-store.ts';
 import { feishuSender, loadFeishuWebhook, LvpaopaoWatchdog } from './lvpaopao/watchdog.ts';
 import { loadRankSettings } from './rank-settings.ts';
@@ -56,6 +58,8 @@ const service = config.serviceTokenFile ? await loadServiceIdentity(config.servi
 const hitRules = await loadHitRules(config.hitRulesFile);
 const rank = await loadRankSettings(config.rankFile);
 const lvpaopaoService = config.lvpaopaoTokenFile ? await loadServiceIdentity(config.lvpaopaoTokenFile, 'lvpaopao-collector', 'MUSE_DATA_LVPAOPAO_TOKEN_FILE') : undefined;
+const adxService = config.adxTokenFile ? await loadServiceIdentity(config.adxTokenFile, 'adx-collector', 'MUSE_DATA_ADX_TOKEN_FILE') : undefined;
+const adxKey = config.adxKeyFile ? await loadAdxKey(config.adxKeyFile) : undefined;
 const lvpaopaoWebhook = config.lvpaopaoAlertWebhookFile ? await loadFeishuWebhook(config.lvpaopaoAlertWebhookFile) : undefined;
 // Feishu departments admit members beyond the private list and label everyone's department; the last good sync is kept on disk.
 const directory = museSignIn && config.feishuDirectory
@@ -199,6 +203,10 @@ try {
   }
   const lvpaopao = new LvpaopaoStore(database, repository, { configured: Boolean(lvpaopaoService), offlineMs: config.lvpaopaoOfflineMs, alertsConfigured: Boolean(lvpaopaoWebhook) });
   await lvpaopao.initialize();
+  const adx = new AdxStore(database, Boolean(adxService));
+  await adx.initialize();
+  const adxCredentials = new AdxCredentials(database, adxKey, Boolean(adxService));
+  await adxCredentials.initialize();
   const lvpaopaoWatchdog = new LvpaopaoWatchdog(lvpaopao, lvpaopaoWebhook ? feishuSender(lvpaopaoWebhook) : null);
   const douyinSearch = managed ? new DouyinSearchService(managed.search, (keys, key) => repository.worksByTitle('hongguo', keys, key), {
     cache: new DouyinSearchCache(database, { ttlMs: config.douyinSearchCacheMs }),
@@ -232,12 +240,12 @@ try {
     ...(douyinCollection ? { douyinCollection } : {}),
     ...(clipCollector ? { douyinClips: clipCollector } : {}), enabledPlatforms: DATA_PLATFORMS, port: config.port };
   const consoleMode = config.authentication === 'console';
-  const { app } = createApp({ ...shared, accountIdentity, identity, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
+  const { app } = createApp({ ...shared, accountIdentity, identity, service, adx: { store: adx, credentials: adxCredentials, ...(adxService ? { service: adxService } : {}) }, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
     ...(consoleMode ? { surface: 'machine' as const } : { staticRoot: config.staticRoot }) });
   // The console socket: member and administrator API only, the viewer named by the console's headers.
   // People on the private list keep their station id over the socket (bookshelf, today's Douyin downloads).
   const fromConsole = consoleMode ? await createConsoleIdentity(config.identityFile!) : undefined;
-  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
+  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), adx: { store: adx, credentials: adxCredentials }, lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
   if (!consoleMode && process.env.MUSE_DATA_CONSOLE_SOCKET) console.log(`[muse-data-web] console socket not opened (authentication ${config.authentication})`);
   let consoleServer: ReturnType<typeof createAdaptorServer> | undefined;
   if (consoleApp && config.consoleSocket) {

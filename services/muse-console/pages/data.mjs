@@ -75,7 +75,24 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 const md=date=>date?Number(date.slice(5,7))+'-'+date.slice(8,10):'';
 
 /** The views of the data board; 设置 only for administrators. */
-const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['reserve','储备'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['reserve','储备'],['adx','ADX 热力'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+
+/** ADX daily board, preserving its source, date and the two heat values as displayed by ADX. */
+export function adxBoardBody({base,admin,board,rows,paging,q}){
+ const latest=board.latest,reason={'login-expired':'ADX 登录已过期',network:'网络连接失败','vpn-down':'ADX VPN 未连接','vpn-auth':'VPN 身份认证或配置未通过',
+  'access-denied':'ADX 拒绝访问','risk-control':'ADX 要求检查账号安全','rate-limited':'ADX 限制了访问频率',
+  'site-changed':'ADX 页面发生变化',incomplete:'榜单没有读取完整',unknown:'采集未完成'};
+ const state=board.lastAttempt?.status==='failed'?`<p class="notice">最近一次采集失败：${escape(reason[board.lastAttempt.reason]??'采集未完成')}，${latest?'显示上次完整数据':'尚无完整数据'}</p>`:'';
+ const pending=!board.configured?'<p class="notice">采集端尚未配置；已有数据会保留显示</p>':'';
+ const link=page=>base+'/data'+query({view:'adx',q,page:page>1?page:null});
+ const list=rows.map(item=>`<div class="row adxrow"><span>${number(item.rank)}</span><span><strong>${escape(item.title)}</strong>${item.tags?.length?`<span class="note">${escape(item.tags.join(' · '))}</span>`:''}</span><span>${escape(item.sourceMetrics.consumeNum??'—')}</span><span>${escape(item.sourceMetrics.totalConsumeNum??'—')}</span></div>`).join('');
+ const cards=rows.map(item=>`<article class="adxcard"><div><span class="note">${number(item.rank)}</span><strong>${escape(item.title)}</strong></div>${item.tags?.length?`<p class="note">${escape(item.tags.join(' · '))}</p>`:''}<dl><div><dt>热力值</dt><dd>${escape(item.sourceMetrics.consumeNum??'—')}</dd></div><div><dt>累计热力值</dt><dd>${escape(item.sourceMetrics.totalConsumeNum??'—')}</dd></div></dl></article>`).join('');
+ return `<style>${DATA_CSS}.adxsearch input{min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.adxrow{grid-template-columns:64px minmax(240px,1fr) 120px 140px;min-width:610px}.adxrow>span:nth-child(2){display:flex;flex-direction:column;gap:4px;white-space:normal;overflow-wrap:anywhere}.adxmobile{display:none}@media(max-width:600px){.adxdesktop{display:none}.adxmobile{display:block}.adxcard{padding:14px 16px;border-bottom:.5px solid var(--line)}.adxcard>div{display:flex;gap:12px;align-items:baseline}.adxcard strong{overflow-wrap:anywhere}.adxcard p{margin:4px 0 0 22px}.adxcard dl{display:flex;gap:28px;margin:12px 0 0 22px}.adxcard dt{color:var(--ink2);font-size:12px}.adxcard dd{margin:3px 0 0;font-variant-numeric:tabular-nums}}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'adx',admin)}</div>
+<div class="card"><div class="bar2"><div><b>ADX 短剧热力榜</b><div class="note">日榜 · 热力值来自 ADX，不代表播放量或金额</div></div><span class="sp"></span><a class="btn" href="https://adxray-app.dataeye.com/rank/playlet-popularity" target="_blank" rel="noopener noreferrer">查看来源</a></div>
+${pending}${state}${latest?`<div class="bar2"><span class="note">榜单 ${escape(latest.boardDate)} · 更新于 ${escape(time(Date.parse(latest.observedAt)))} · 共 ${number(latest.coverage.total)} 部，读取 ${number(latest.coverage.pagesRead)} 页</span></div>
+<form class="qf2 adxsearch" method="get" action="${escape(base+'/data')}"><input type="hidden" name="view" value="adx"><input name="q" value="${escape(q)}" maxlength="200" placeholder="搜索剧名或标签" aria-label="搜索 ADX 作品或标签"><button class="btn" type="submit">搜索</button></form>
+<div class="adxdesktop tw" id="list"><div class="row adxrow th"><span>排名</span><span>剧名 / 标签</span><span>热力值</span><span>累计热力值</span></div>${list||'<div class="row">没有找到作品</div>'}</div><div class="adxmobile">${cards||'<div class="row">没有找到作品</div>'}</div>${pager({page:paging.number,pages:paging.pages,href:link,anchor:''})}`:'<div class="row">还没有 ADX 榜单，连接采集端后显示实际读取的数据。</div>'}</div>`;
+}
 
 // A rank line over the last collected days (up to 7, oldest first); a day without a rank breaks the line.
 const spark=ranks=>{
@@ -342,10 +359,10 @@ const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:[
 /**
  * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
  * 绿泡泡 collector on the Mac.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, the Douyin account list and the 绿泡泡 collector status (`{error}` when one could not be read; 绿泡泡 null when the station has none), whether a login was just requested, and a notice (`bad` for a failure).
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,adx?:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin and ADX account status, 绿泡泡 status, login request and notice.
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,loginRequested=false}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,adx=null,loginRequested=false}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
@@ -357,13 +374,15 @@ ${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
 <div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
 ${douyinCard({base,hidden,douyin})}
+${adxCredentialsCard({base,hidden,adx})}
 ${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}`;
 }
 
 const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resumed:'已解除暂停',removed:'已删除',repaired:'记录已修复，请重新登记',
- unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面'};
+ unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面',
+ 'adx-saved':'ADX 凭证已加密保存'};
 const FAILED={add:{400:'cookie 不对，或这个号没登录抖音，没有登记',409:'没登记上：号满了或记录坏了'},remove:{404:'没有这个号'},resume:{404:'没有这个号'},
- repair:{409:'记录是好的，不用修'}};
+ repair:{409:'记录是好的，不用修'},adx:{400:'ADX Cookie 或 VPN 账号格式不对，没有保存',503:'ADX 凭证存储尚未配置'}};
 /**
  * The notice 设置 shows after one of its forms: `done=1|2` for the interval and 「立刻采一次」, `n=<what>` for an
  * account or 绿泡泡 action that went through, `a=<action>&e=<status or code>` for one the station refused.
@@ -384,6 +403,21 @@ export function settingsNotice(params){
 // Beijing month-day and minute of an ISO time, for pauses and checks.
 const at=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';};
 const noRow=text=>`<div class="row" style="grid-template-columns:1fr"><span class="note">${escape(text)}</span></div>`;
+
+/** Admin-only, write-only company ADX credential form. */
+function adxCredentialsCard({base,hidden,adx}){
+ const head='<h2 class="st2" id="adx">ADX 连接</h2>';
+ if(!adx||adx.error)return `${head}<div class="card">${noRow('ADX 连接暂不可用')}</div>`;
+ const state=adx.saved?'凭证已保存':'还没有保存凭证';
+ const required=adx.saved?'':' required';
+ const form=adx.manageable?`<form class="adxcred" method="post" action="${escape(base+'/data/adx')}">${hidden}
+<label>ADX Cookie JSON<textarea name="cookieJson" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="粘贴 Cookie-Editor 导出的 JSON"></textarea></label>
+<label>VPN 账号<input name="vpnUsername" autocomplete="off" maxlength="512"${required}></label>
+<label>VPN 密码<input type="password" name="vpnPassword" autocomplete="new-password" maxlength="512"${required}></label>
+<p class="note">提交后加密保存，不再显示。Cookie 在粘贴时可见。${adx.saved?'只更新 Cookie 时可留空 VPN；更新 VPN 时请同时填写账号和密码。':''}</p><button class="btn dark" type="submit">保存凭证</button></form>`
+  :'<div class="bar2"><span class="note">凭证存储或采集端令牌未配置，请联系管理员</span></div>';
+ return `${head}<style>.adxcred{display:grid;gap:12px;padding:16px}.adxcred label{display:grid;gap:6px;font-size:13px}.adxcred textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--main);color:var(--ink);font:inherit}.adxcred input{box-sizing:border-box;width:100%;max-width:420px;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.adxcred .btn{justify-self:start}</style><div class="card"><div class="bar2"><span>${escape(state)}</span></div>${form}</div>`;
+}
 const postButton=(action,hidden,fields,label,kind='ghost')=>`<form method="post" action="${escape(action)}">${hidden}${Object.entries(fields).map(([name,value])=>`<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')}<button class="btn ${kind} sm" type="submit">${escape(label)}</button></form>`;
 /**
  * The Douyin accounts the station searches with: each one's state, last login check and actions, and the form that

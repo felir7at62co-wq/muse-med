@@ -1,0 +1,10 @@
+[Unit]
+Description=Example schedule for the Muse ADX daily heat collection
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+Unit=muse-adx-collector.service
+
+[Install]
+WantedBy=timers.target

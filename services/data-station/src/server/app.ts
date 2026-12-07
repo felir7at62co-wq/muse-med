@@ -38,6 +38,9 @@ import { registerClipRoutes } from './hits/clip-routes.ts';
 import type { ServiceIdentity } from './hits/service-auth.ts';
 import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
+import { registerAdxRoutes } from './adx/routes.ts';
+import type { AdxStore } from './adx/store.ts';
+import type { AdxCredentials } from './adx/credentials.ts';
 import { CATEGORY_PLATFORMS, RANK_CATEGORIES } from '../shared/rank.ts';
 import { rangeDays } from '../shared/board-period.ts';
 import { resolveRankSettings, type RankSettings } from './rank-settings.ts';
@@ -94,6 +97,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status|rank\/options)$/ },
   // The 抖音日增榜 and the 抖音全部收录 with each drama's days.
   { method: 'GET', path: /^\/api\/(?:douyin-topic\/board|douyin-collection)$/ },
+  { method: 'GET', path: /^\/api\/adx\/board$/ },
   { method: 'GET', path: /^\/api\/douyin-collection\/[^/]+\/days$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   // The daily Douyin topic curve of one drama, and every drama's newest reading.
@@ -115,6 +119,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
 ];
 /** Routes of the 绿泡泡 Mac collector, authenticated by its own token. */
 const LVPAOPAO_SERVICE_PATH = /^\/api\/service\/lvpaopao\//;
+const ADX_SERVICE_PATH = /^\/api\/service\/adx\//;
 const selectionSchema = z.object({ status: z.enum(['pending', 'reviewing', 'selected', 'passed']), note: z.string().max(5_000).default('') }).strict();
 
 /** A minimal static notice for denied page loads in the site's colours; it links back to the Muse console. */
@@ -193,6 +198,8 @@ export function createApp(options: {
   directory?: { status(): unknown };
   /** 绿泡泡 collector store and token; without the token `/api/service/lvpaopao/*` answers 404. */
   lvpaopao?: { store: LvpaopaoStore; service?: ServiceIdentity };
+  /** ADX ranking store and its separate collector identity. */
+  adx?: { store: AdxStore; credentials: AdxCredentials; service?: ServiceIdentity };
 }): { app: Hono; waitForCollections: () => Promise<void> } {
   const app = new Hono();
   const mode = options.mode ?? 'local-preview';
@@ -279,7 +286,8 @@ export function createApp(options: {
     }
     if (SERVICE_PATH.test(c.req.path)) {
       // Workers authenticate with the service token only; browsers and user sessions never reach these routes.
-      const service = LVPAOPAO_SERVICE_PATH.test(c.req.path) ? options.lvpaopao?.service : options.service;
+      const service = LVPAOPAO_SERVICE_PATH.test(c.req.path) ? options.lvpaopao?.service
+        : ADX_SERVICE_PATH.test(c.req.path) ? options.adx?.service : options.service;
       if (!service) return c.json({ error: '服务接口未启用' }, 404);
       if (c.req.header('origin')) return c.json({ error: '服务接口不接受浏览器请求' }, 403);
       if (!service.verify(c.req.raw)) { c.header('WWW-Authenticate', 'Bearer'); return c.json({ error: '服务身份无效' }, 401); }
@@ -557,6 +565,7 @@ export function createApp(options: {
   if (options.douyinClips) registerClipRoutes(app, { clips: options.douyinClips, repository: options.repository, identity });
   else for (const path of ['/api/works/:id/douyin-clips', '/api/douyin-clips/status']) app.get(path, c => c.json({ error: '抖音切片收集尚未开启' }, 503));
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
+  if (options.adx) registerAdxRoutes(app, options.adx.store, options.adx.credentials, identity);
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
     ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}) });
   registerDouyinDownloadRoutes(app, { manager: options.douyinDownloads, identity, service: Boolean(options.service),
