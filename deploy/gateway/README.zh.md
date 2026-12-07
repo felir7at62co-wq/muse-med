@@ -74,6 +74,20 @@
 
 `systemctl disable --now muse-connector-keepalive.timer` 就停了。退回到没有这个文件的发布版后，每次运行都会在 Node 找模块时失败；这样退回之前先关掉定时器。
 
+<a id="spend-audit"></a>
+## 花钱核对
+
+[`spend-audit/`](spend-audit/) 里是 `muse-spend-audit.service` 和 `.timer`，每天上海时间 04:30 跑一次 [`spend-audit.mjs`](../../services/muse-accounts/README.zh.md#spend-audit)，核前一天。脚本只用 Node 自带的模块，跑的是 `/opt/muse/platform/spend-audit/spend-audit.mjs`，即某个 main 提交里那个文件的副本，所以不跟网关发版走，也不用重启网关。服务以 root 身份跑，只是为了读得到账本、生成库和云上 Muse 的会话日志；`ProtectSystem=strict` 只留 `/var/lib/muse/spend-audit` 可写，`PrivateTmp=yes` 让副本放在跑完就消失的私有 `/var/tmp` 里，`PrivateNetwork=yes` 让它不联网。
+
+主人同意后装一次：
+
+1. 把那个提交的 `services/muse-accounts/spend-audit.mjs` 拷到 `/opt/muse/platform/spend-audit/`（权限 0644），提交号写进旁边的 `COMMIT`；建 `/var/lib/muse/spend-audit`，权限 0700。
+2. 把两个单元拷到 `/etc/systemd/system/`，再 `systemctl daemon-reload`。
+3. `systemctl start muse-spend-audit.service`。`systemctl show -p Result muse-spend-audit.service` 必须打印 `success`，`journalctl -u muse-spend-audit.service -n 5` 里必须有一行以「账本和生成库副本已删」结尾的 `[spend-audit]`，报告目录里必须有当天的 `.md` 和 `.json`。
+4. `systemctl enable --now muse-spend-audit.timer`，并在网关变更队列里记一笔。
+
+`systemctl disable --now muse-spend-audit.timer` 就停了，报告留着。更新脚本就把新文件盖上去，再改 `COMMIT`。
+
 ## 下次发版要带的设置
 
 [`next-release.conf`](next-release.conf) 列出下一次网关发版要写进自己 drop-in 的 `Environment=` 行。发版脚本把它们抄进新的 drop-in，发完把这个文件清回只剩 `[Service]`。
