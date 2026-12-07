@@ -724,7 +724,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
    link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
-   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null,onSupplierSettled:charge=>genRelay?.supplierSettled(charge)});
+   supplierUnmatchedMs:supplierOptions?.unmatchedMs??null,supplierImageWaitMs:supplierOptions?.imageWaitMs,onSupplierSettled:charge=>genRelay?.supplierSettled(charge),
+   onSupplierQuoted:charge=>genRelay?.supplierQuoted(charge)});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
@@ -790,7 +791,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const recordRead=(result,read)=>{try{connectorStore.record({account:billing.owner,connector:SUPPLIER_ACCESS_CONNECTOR,endpoint:'jubian-billing/log',query:{pages:read.pages},at:Date.now()-read.ms,result,rows:read.entries,bytes:read.bytes,ms:read.ms});}
    catch(error){console.error('[muse-credit] personal log read record failed: '+String(error?.message??error).slice(0,200));}};
   const selfLog=billing?createSupplierSelfLog({origin:supplierOrigin,credential:access,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick,
-   intervalMs:supplierOptions.selfIntervalMs,overlapMs:supplierOptions.selfOverlapMs,backMs:supplierOptions.unmatchedMs,pagesPerMinute:supplierOptions.selfPagesPerMinute,maxPages:supplierOptions.selfMaxPages,
+   intervalMs:supplierOptions.selfIntervalMs,overlapMs:supplierOptions.selfOverlapMs,backMs:supplierOptions.unmatchedMs,reachMs:()=>credit.supplierReachMs(),pagesPerMinute:supplierOptions.selfPagesPerMinute,maxPages:supplierOptions.selfMaxPages,
    onUnauthorized:revision=>{connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,revision,'expired','剧变说访问令牌或用户 ID 不对');recordRead('unauthorized',{pages:0,entries:0,bytes:0,ms:0});},
    onRead:read=>{recordRead('ok',read);if(access()?.state!=='ready')connectorStore.setStateIfRevision(billing.owner,SUPPLIER_ACCESS_CONNECTOR,read.revision,'ready');}}):null;
   const waiting=credit.supplierResume();

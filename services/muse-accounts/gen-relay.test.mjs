@@ -720,8 +720,16 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
   units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,created_at:1,started_at:1});
  assert.equal(s.relay.supplierSettled({key:'gen:acct:still-running',micros:1}),false);
  assert.equal(s.store.byRequest('acct','still-running').cost_micros,null);
+ // An image 剧变 never charged above ¥0 within the wait is final at its quote: no 剧变 amount, and the basis says so once.
+ const second=await s.call('POST','/api/muse/gen/image',{body:{request_id:'supplier-2',prompt:PROMPT,carded:false}});await s.settled(second.body.job_id);
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
+ const quoted=s.store.get(second.body.job_id);
+ assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按报价结算']);
+ assert.equal(s.relay.supplierQuoted({key:'chat:supplier-2',micros:1}),false);assert.equal(s.relay.supplierQuoted({key:'gen:acct:unknown',micros:1}),false);
  await s.relay.close();
  assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');
+ assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:1}),false);
 });
 
 test('a hold above the actual cost settles at the actual cost: ledger, wallet and job record agree (P-B45)',async t=>{

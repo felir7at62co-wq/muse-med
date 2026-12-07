@@ -258,6 +258,8 @@ const MICROS_PER_FEN=MICROS_PER_YUAN/100;
 // A cost basis ends with the exact amount once 剧变's own charge settled the job; a later correction replaces that ending.
 const SUPPLIER_BASIS=/(?:^|；)按剧变实际扣费 ¥\d+\.\d{4} 结算$/u;
 const supplierBasis=(basis,micros)=>[(basis??'').replace(SUPPLIER_BASIS,''),`按剧变实际扣费 ¥${(micros/MICROS_PER_YUAN).toFixed(4)} 结算`].filter(Boolean).join('；');
+const QUOTED_BASIS='剧变一直没回实扣，按报价结算';
+const quotedBasis=basis=>[(basis??'').replace(SUPPLIER_BASIS,'').replace('；'+QUOTED_BASIS,''),QUOTED_BASIS].filter(Boolean).join('；');
 const money=fen=>'¥'+(fen/100).toFixed(2);
 const month=ms=>{const d=new Date(ms+8*3600000);return String(d.getUTCFullYear())+String(d.getUTCMonth()+1).padStart(2,'0');};
 const iso=ms=>Number.isSafeInteger(ms)?new Date(ms).toISOString():null;
@@ -321,7 +323,7 @@ function sniffImage(bytes){
  *  `probe(url)` reads a video like `probeVideo`: an uploaded upscale or erase source, to check Muse's own reading (without it only Muse's reading
  *  prices an upload, and an upload Muse sends no length for is refused with 422 `source_length_unknown`), and a finished upscale's stored output,
  *  whose frame rate and size set its price row (without it the quote's frame rate and the requested resolution do).
- * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `stopAdmission()`, `close()`, `status()`.
+ * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
@@ -1267,6 +1269,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(closed||kind!=='gen'||requestId===undefined)return false;
    const row=store.byRequest(accountId,requestId);if(!row)return false;
    return store.update(row.id,{cost_micros:micros,cost_fen:Math.ceil(micros/MICROS_PER_FEN),cost_state:'exact',cost_basis:supplierBasis(row.cost_basis,micros)},['done','failed','canceled']);
+  },
+  /**
+   * Record that an image's charge settled at its quote because 剧变 logged no amount above ¥0 within the image wait (credit.mjs):
+   * the job's cost becomes that amount, final, with no 剧变 amount (`cost_micros` stays empty).
+   * @param {{key:string,micros:number}} charge Ledger charge key and the quote in micro-yuan, as `onSupplierQuoted` passes them.
+   * @returns {boolean} Whether a job record changed.
+   */
+  supplierQuoted({key,micros}){
+   const [kind,accountId,requestId]=key.split(':');
+   if(closed||kind!=='gen'||requestId===undefined)return false;
+   const row=store.byRequest(accountId,requestId);if(!row)return false;
+   return store.update(row.id,{cost_fen:Math.ceil(micros/MICROS_PER_FEN),cost_state:'exact',cost_basis:quotedBasis(row.cost_basis)},['done','failed','canceled']);
   },
   /** Refuse new submits and uploads (shutdown begins). @returns {void} */
   stopAdmission(){admitting=false;},
