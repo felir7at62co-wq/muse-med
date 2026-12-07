@@ -245,11 +245,13 @@ Windows 保存位置如果与剪映专业版明确配置的 `currentCustomDraftP
 
 批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取当前已审核选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。
 
+在 Windows 上，桌面端会登记检测到的剪映草稿库和配置指定的草稿库。即使开启「完全权限」，模型使用 PowerShell 工具执行 `Remove-Item` 时也会检查删除目标是否涉及这些路径。其他 Shell 和文件操作沿用原有权限。原生工具可使用唯一名称另存候选。用户明确要求移除某份旧稿时，Muse 展示该草稿的名称和路径。用户在 Muse 中确认一次后，工具将这份草稿移到可恢复目录并返回位置。拒绝或无答复时原稿保留。 移动后无法核实身份时，Muse 会报告两个路径并保留现场，供人工恢复。正常制作不询问是否清理。
+
 原生草稿配置 `maxBgmGain` 默认 8（接受 0–8），Muse office 组合选择 1，通过托管子进程设置 `DSH_BGM_MAX_GAIN` 对项目/时间线的实际 BGM 增益封顶。原生草稿的 `ffmpegPath`、`ffprobePath` 将解析后的媒体工具路径传入托管 Python 环境。原声增益独立。独立 Python 生成器在缺少该设置时保留旧上限 8。增益上限 1 只能保留音乐床已有的源曲衰减，不能认证任意导入音频。 创作预设的 BGM 合成与成片渲染直接绑定 Host 已解析的 `DSH_FFMPEG_PATH`、`DSH_FFPROBE_PATH`，自带媒体工具无需加入系统 PATH。
 
 `fontsDir` 与 `subtitleFontFamily` 将产品内置字体资源和所选字族传给草稿后端。强制产品输出要求保存后的字体证据；文件保存成功而缺少该证据，不算草稿生成成功。请求字体缺失或后端不支持时保留待修候选的路径与审查详情，不静默交付系统字体替代品。使用内置字体无需用户在操作系统中安装该字体，但编辑器版本兼容性仍须原生验证。
 
-原生工具挂载期间，其常驻系统指导也传入续做会话：重新读取当前草稿技能，使用原生请求文件入口，不沿用历史绝对开发路径或 `DraftGenerator` Shell 方案。独立对白导入成功后才静音源视频，已有草稿不会自动迁移。这是 Agent 指导，不是 Shell 拦截、新增审批，也不能证明自主运行的模型始终遵循。
+原生工具挂载期间，其常驻系统指导也传入续做会话：重新读取当前草稿技能，使用原生请求文件入口，不沿用历史绝对开发路径或 `DraftGenerator` Shell 方案。独立对白导入成功后才静音源视频，已有草稿不会自动迁移。
 
 <a id="edit-card"></a>
 ## 剪辑卡片

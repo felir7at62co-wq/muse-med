@@ -135,6 +135,9 @@
       "path": "../../packages/interaction/user-approval"
     },
     {
+      "path": "../../packages/interaction/user-questions"
+    },
+    {
       "path": "../../packages/subprocess/subprocess"
     },
     {
