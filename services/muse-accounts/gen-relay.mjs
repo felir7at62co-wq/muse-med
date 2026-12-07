@@ -56,6 +56,8 @@ const GPT_QUOTE=Object.freeze({input:300,output:6300,perRef:1100});
 const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
 /** Aspect ratio of a video submit or estimate item that names none. */
 const VIDEO_DEFAULT_RATIO='9:16';
+/** Resolution of a video submit or estimate item that names none (owner 12-07: 480p is cheap and the common choice); `/models` prices videos at it. */
+const VIDEO_DEFAULT_RESOLUTION='480p';
 const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],durations:[4,5,6,7,8,9,10,11,12,13,14,15],audio:true,maxImages:9});
 /** Default model table (owner decisions 11-27): image chain and optional ids, named video models, MediaKit resolutions. `fenPerImage` is what 剧变
  * charged per image, for models missing from 剧变's price list or charged other than by it: on 12-05 剧变 charged gpt-image-2.5-flare ¥0.20 per
@@ -589,7 +591,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(entry.unavailable)throw notAvailable('出视频',entry);
    if(heldUntil(entry.id)!==null)throw new HttpError(400,'model_unavailable',`出视频模型 ${entry.id} 暂不可用：${heldReason(heldUntil(entry.id))}`);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
-   const ratio=body.ratio??VIDEO_DEFAULT_RATIO,duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
+   const ratio=body.ratio??VIDEO_DEFAULT_RATIO,duration=body.duration_sec??5,resolution=body.resolution??VIDEO_DEFAULT_RESOLUTION,audio=body.audio??entry.audio;
    if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
    if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
    if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
@@ -641,7 +643,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
  function videoPrice(id){
   const parts=[];let perSecond=null;
-  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution==='720p'||perSecond===null)perSecond=q.fen/10000;}
+  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution===VIDEO_DEFAULT_RESOLUTION||perSecond===null)perSecond=q.fen/10000;}
   return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,basis:'剧变价目表里没有这个模型的价格'};
  }
  // MediaKit standard upscale per output second at ≤30 fps; 31–60 fps doubles it and higher rates quadruple it.
@@ -1072,7 +1074,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   body.items.forEach((item,index)=>{
    only(item,['model','resolution','ratio','duration_sec','shots','portraits']);
    const entry=typeof item.model==='string'?models.video.models.get(item.model):undefined;if(!entry)throw invalid(`第 ${index+1} 项：没有这个出视频模型`);
-   const resolution=item.resolution??'720p';if(!entry.resolutions.includes(resolution))throw invalid(`第 ${index+1} 项：这个模型不支持这个分辨率`);
+   const resolution=item.resolution??VIDEO_DEFAULT_RESOLUTION;if(!entry.resolutions.includes(resolution))throw invalid(`第 ${index+1} 项：这个模型不支持这个分辨率`);
    if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
    if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);

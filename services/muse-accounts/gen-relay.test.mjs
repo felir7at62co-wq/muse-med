@@ -661,12 +661,15 @@ test('models list the logical image channel first, concrete models with price an
 test('batch video estimates add up per item and name the item that cannot be priced, recording nothing',async t=>{
  const s=await setup(t);
  const ok=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',resolution:'720p',duration_sec:5,shots:3},{model:'doubao-seedance-2-0-fast-260128',duration_sec:5,shots:2}]}});
- assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1503);assert.equal(ok.body.items[1].fen,2*Math.ceil(108900*37/1e6*100-1e-9));assert.equal(ok.body.fen,1503+ok.body.items[1].fen);
+ assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1503);assert.equal(ok.body.fen,1503+ok.body.items[1].fen);
+ // An item without a resolution is priced at 480p (owner 12-07: cheap and the common choice).
+ const at480=(await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-fast-260128',resolution:'480p',duration_sec:5,shots:2}]}})).body;
+ assert.equal(ok.body.items[1].fen,at480.items[0].fen);assert.ok(ok.body.items[1].fen<2*Math.ceil(108900*37/1e6*100-1e-9),'cheaper than 720p');
  assert.equal(ok.body.items[0].cap_fen,1656);assert.equal(ok.body.cap_fen,ok.body.items[0].cap_fen+ok.body.items[1].cap_fen);
  const single=(await s.call('POST','/api/muse/gen/video/quote',{body:{model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5}})).body;
  assert.deepEqual([single.fen,single.cap_fen,single.cap_yuan],[233,233,'2.33']);
  const missing=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1},{model:'doubao-seedance-2-5-260628',duration_sec:5,shots:1}]}});
- assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,501);
+ assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,233,'480p, as the single 480p quote');
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:Array(201).fill({model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1})}})).status,400);
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'muse-video',duration_sec:5,shots:1}]}})).status,400);
  assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
