@@ -19,9 +19,11 @@ import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from '.
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MuseVideoSettings } from './generation-types.ts'
+import type {
+  MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MuseVideoSettings, MuseVideoSettingsChoice,
+} from './generation-types.ts'
 import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
-import { videoModelSettings } from './video-tools.ts'
+import { videoSettingsToSave, type MuseBotSettings } from './video-tools.ts'
 import type {
   MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
   MuseVideoBatchActivities, MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
@@ -68,7 +70,7 @@ export interface MuseAccountServiceOptions {
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
   readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
   /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
-  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'activity' | 'stop' | 'estimate' | 'models'>
+  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'activity' | 'stop' | 'estimate' | 'models' | 'listing'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
   /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
@@ -397,20 +399,47 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
-   * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
-   * @param saved - The Bot's saved video settings, as stored.
-   * @param model - The model picked.
-   * @returns The model with each saved choice it also takes.
+   * The video models as {@link videoModels} gives them, with the gateway's remark on their resolutions, for a card that shows
+   * both. This Host-only method is absent from the renderer's Remote interface.
+   * @returns The models, and `resolution_note` when the gateway sent one.
    */
-  async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings> {
-    return await this.withGenerations(this.videoBatches, async batches => videoModelSettings(await batches.models(), saved, model))
+  async videoModelListing(): Promise<{ models: MuseVideoModelView[]; resolution_note?: string }> {
+    return await this.withGenerations(this.videoBatches, async (batches) => {
+      const listing = await batches.listing()
+      return { models: [...listing.models], ...(listing.resolution_note === undefined ? {} : { resolution_note: listing.resolution_note }) }
+    })
+  }
+
+  /**
+   * Save the video settings the person picked for a Bot on a card or in the Bot's details, as `video_settings` set saves the
+   * agent's: the defaults a batch uses where it names no model or resolution. This Host-only method is absent from the
+   * renderer's Remote interface.
+   * @param sessionId - A Session of the Bot whose settings change: its own chat or one of its group Sessions.
+   * @param choice - What the person picked; fields left out keep their saved value where the model offers it.
+   * @returns The settings as saved.
+   * @throws RemoteError `muse-gen/invalid-input` with the person's sentence as `reason` when the gateway does not offer the
+   * choice or the Session belongs to no Bot, and `muse-gen/unavailable` when no Bot settings are installed.
+   */
+  async saveVideoSettings(sessionId: string, choice: MuseVideoSettingsChoice): Promise<MuseVideoSettings> {
+    return await this.withGenerations(this.videoBatches, async (batches) => {
+      const settings = this.ctx.get('museBotSettings') as MuseBotSettings | undefined
+      if (settings === undefined) throw new MuseGenerationError('unavailable')
+      const next = videoSettingsToSave(await batches.models(), await settings.get(sessionId, 'video'), choice)
+      try { await settings.set(sessionId, 'video', next) }
+      catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'bot/not-a-bot') {
+          throw new MuseGenerationError('invalid-input', '这个对话不属于任何 Bot，存不了视频设置。')
+        }
+        throw error
+      }
+      return next
+    })
   }
 
   /**
    * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
    * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
-   * @param edits - Model, resolution, ratio, sound and an episode range.
+   * @param edits - Model, resolution, ratio and an episode range; any other field, such as an older card's sound choice, is ignored.
    * @returns The batch as it would be.
    */
   @Remote('videoEstimate')
@@ -420,7 +449,10 @@ export class MuseAccountService extends TypertRemoteService {
       if (edits.ratio !== undefined && ratio === undefined) {
         throw new MuseGenerationError('invalid-input', `画幅只能是 ${VIDEO_RATIOS.join('、')}`)
       }
-      return await batches.estimate(parseVideoBatchId(batchId), { ...edits, ratio })
+      return await batches.estimate(parseVideoBatchId(batchId), { ...(edits.model === undefined ? {} : { model: edits.model }),
+        ...(edits.resolution === undefined ? {} : { resolution: edits.resolution }), ...(ratio === undefined ? {} : { ratio }),
+        ...(edits.from_episode === undefined ? {} : { from_episode: edits.from_episode }),
+        ...(edits.to_episode === undefined ? {} : { to_episode: edits.to_episode }) })
     })
   }
 

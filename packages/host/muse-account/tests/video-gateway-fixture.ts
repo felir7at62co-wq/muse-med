@@ -6,10 +6,10 @@ import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationModels, Muse
 
 export const MODELS: MuseGenerationModels = { image: { models: [] }, upscale: null, erase: null, video: { models: [
   { id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available', resolutions: ['480p', '720p'],
-    ratios: ['9:16', '16:9'], durations: [4, 15], audio: true },
+    ratios: ['9:16', '16:9'], durations: [4, 15] },
   { id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' },
 ] } }
-export const PARAMS = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', audio: true } as const
+export const PARAMS = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16' } as const
 
 /**
  * A gateway whose jobs change as `decide` says when read; a done job gets one output and an exact cost of 100 fen per second.

@@ -221,8 +221,40 @@ it('keeps the gateway\'s sentence for a model it does not run, and the reason on
   const listed = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
     video: { models: [{ id: 'seedance-2.0', price, status: 'unavailable', reason: '视频生成暂不提供，请用剧变连接器', ratios: ['9:16'],
       durations: [4, 15], resolutions: ['720p'], audio: true }] } }))
+  // Sound is the model's own: the gateway's flag for it is not passed on.
   expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', price, ratios: ['9:16'], durations: [4, 15],
-    resolutions: ['720p'], audio: true, unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+    resolutions: ['720p'], unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+  // The gateway's quality note is kept, trimmed and cut at 400 characters, and a blank one is dropped.
+  const noted = await fixture(() => Response.json({ image: { models: [{ id: 'gpt-image-2', quality: '   ' }] }, upscale: null, erase: null,
+    video: { models: [{ id: 'a', quality: '  现在效果最好  ' }, { id: 'b', quality: '好'.repeat(500) }] } }))
+  const models = await noted.client.models()
+  expect(models.video.models.map(model => model.quality?.length ?? model.quality)).toEqual([6, 400])
+  expect(models.video.models[0]?.quality).toBe('现在效果最好')
+  expect(models.image.models[0]).not.toHaveProperty('quality')
+  // A failed job's other models keep their quality notes.
+  const job = await fixture(() => Response.json({ job_id: 'j1', kind: 'video', state: 'failed', outputs: [],
+    error: { kind: 'upstream_unavailable', text: '供应商拒绝', alternatives: [{ id: 'a', quality: ' 稳 ' }, { id: 'b', quality: '' }] } }))
+  expect((await job.client.job(brandString<MuseGenerationJobId>('j1'))).error?.alternatives).toEqual([{ id: 'a', quality: '稳' }, { id: 'b' }])
+})
+
+it('passes on what the gateway measured for each model and its remark on video resolutions, and drops a summary it cannot read', async () => {
+  const measured = { window_days: 30, jobs: 24, done: 21, failed: 3, enough: true, fail_rate: 0.125, content_rejected: 2,
+    avg_cost_yuan: 3.6 }
+  const few = { window_days: 30, jobs: 2, done: 2, failed: 0, enough: false }
+  const listed = await fixture(() => Response.json({ upscale: null, erase: null,
+    image: { models: [{ id: 'gpt-image-2', quality: '首选', stats: few }] },
+    video: { resolution_note: '  480p 便宜，是常用的 ', models: [{ id: 'a', stats: measured }, { id: 'b', stats: { jobs: 'many' } },
+      { id: 'c', stats: { ...few, fail_rate: 2 } }] } }))
+  const models = await listed.client.models()
+  expect(models.image.models[0]).toEqual({ id: 'gpt-image-2', quality: '首选', stats: few })
+  expect(models.video.resolution_note).toBe('480p 便宜，是常用的')
+  expect(models.video.models).toEqual([{ id: 'a', stats: measured }, { id: 'b' }, { id: 'c' }])
+  expect(models.image).not.toHaveProperty('resolution_note')
+  // A failed video's other models carry the same measurements.
+  const job = await fixture(() => Response.json({ job_id: 'j1', kind: 'video', state: 'failed', outputs: [],
+    error: { kind: 'upstream_unavailable', text: '供应商拒绝', alternatives: [{ id: 'a', quality: '稳', stats: measured }, { id: 'b', stats: null }] } }))
+  expect((await job.client.job(brandString<MuseGenerationJobId>('j1'))).error?.alternatives)
+    .toEqual([{ id: 'a', quality: '稳', stats: measured }, { id: 'b' }])
 })
 
 it('keeps the gateway\'s sentence when neither side could read a source video\'s length, on the quote and the submission', async () => {

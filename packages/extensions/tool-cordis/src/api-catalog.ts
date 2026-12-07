@@ -2924,15 +2924,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The models, by id.',
       },
       {
-        signature: 'async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>',
-        description: 'The video settings a Bot keeps after the person picks a video model in the Bot\'s settings; nothing is saved here. This Host-only method is absent from the renderer\'s Remote interface; the caller saves the answer as the Bot\'s `video` setting.',
-        parameters: [{ name: 'saved', description: 'The Bot\'s saved video settings, as stored.' }, { name: 'model', description: 'The model picked.' }],
-        returns: 'The model with each saved choice it also takes.',
+        signature: 'async videoModelListing(): Promise<{ models: MuseVideoModelView[]; resolution_note?: string }>',
+        description: 'The video models as videoModels gives them, with the gateway\'s remark on their resolutions, for a card that shows both. This Host-only method is absent from the renderer\'s Remote interface.',
+        parameters: [],
+        returns: 'The models, and `resolution_note` when the gateway sent one.',
+      },
+      {
+        signature: 'async saveVideoSettings(sessionId: string, choice: MuseVideoSettingsChoice): Promise<MuseVideoSettings>',
+        description: 'Save the video settings the person picked for a Bot on a card or in the Bot\'s details, as `video_settings` set saves the agent\'s: the defaults a batch uses where it names no model or resolution. This Host-only method is absent from the renderer\'s Remote interface.',
+        parameters: [{ name: 'sessionId', description: 'A Session of the Bot whose settings change: its own chat or one of its group Sessions.' }, { name: 'choice', description: 'What the person picked; fields left out keep their saved value where the model offers it.' }],
+        returns: 'The settings as saved.',
+        throws: ['RemoteError `muse-gen/invalid-input` with the person\'s sentence as `reason` when the gateway does not offer the choice or the Session belongs to no Bot, and `muse-gen/unavailable` when no Bot settings are installed.'],
       },
       {
         signature: '@Remote(\'videoEstimate\') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>',
         description: 'A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.',
-        parameters: [{ name: 'batchId', description: 'The awaiting batch, as `video_generate` with `quote` returned it.' }, { name: 'edits', description: 'Model, resolution, ratio, sound and an episode range.' }],
+        parameters: [{ name: 'batchId', description: 'The awaiting batch, as `video_generate` with `quote` returned it.' }, { name: 'edits', description: 'Model, resolution, ratio and an episode range; any other field, such as an older card\'s sound choice, is ignored.' }],
         returns: 'The batch as it would be.',
       },
       {
@@ -9883,6 +9890,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseGenerationRecordState = \'queued\' | \'running\' | \'done\' | \'failed\' | \'canceled\' | \'uncertain\';',
   },
   {
+    name: 'MuseGenerationStats',
+    declaration: 'export interface MuseGenerationStats {\n    readonly window_days: number;\n    readonly jobs: number;\n    readonly done: number;\n    readonly failed: number;\n    readonly enough: boolean;\n    readonly fail_rate?: number | undefined;\n    readonly content_rejected?: number | undefined;\n    readonly avg_cost_yuan?: number | null | undefined;\n}',
+  },
+  {
     name: 'MuseJubianConsoleSave',
     declaration: 'export type MuseJubianConsoleSave = {\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n};',
   },
@@ -9948,7 +9959,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoBatchReading',
-    declaration: 'export interface MuseVideoBatchReading {\n    readonly batch_id: string;\n    readonly state: \'awaiting\' | \'running\' | \'stopped\' | \'done\' | \'interrupted\';\n    readonly project: string | null;\n    readonly params: {\n        readonly model: string;\n        readonly resolution: string | null;\n        readonly ratio: string | null;\n        readonly audio: boolean | null;\n    };\n    readonly episodes: readonly (MuseVideoCountsView & {\n        readonly episode: string;\n        readonly estimate_fen: number | null;\n        readonly spent_fen: number;\n    })[];\n    readonly totals: MuseVideoCountsView & {\n        readonly episodes: number;\n    };\n    readonly estimate: {\n        readonly fen: number | null;\n        readonly yuan: string | null;\n        readonly state: \'estimated\' | \'unpriced\';\n    };\n    readonly spent: {\n        readonly fen: number;\n        readonly yuan: string;\n        readonly state: \'final\' | \'running\' | \'partly-unpriced\';\n    };\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly episode?: string | undefined;\n        readonly shot?: string | undefined;\n        readonly job_id?: string | undefined;\n        readonly text?: string | undefined;\n        readonly hint?: string | undefined;\n        readonly alternatives?: readonly {\n            readonly id: string;\n            readonly price?: MuseVideoPriceView | undefined;\n            readonly status?: \'available\' | \'failing\'  /* …truncated — full shape in source */',
+    declaration: 'export interface MuseVideoBatchReading {\n    readonly batch_id: string;\n    readonly state: \'awaiting\' | \'running\' | \'stopped\' | \'done\' | \'interrupted\';\n    readonly project: string | null;\n    readonly params: {\n        readonly model: string;\n        readonly resolution: string | null;\n        readonly ratio: string | null;\n    };\n    readonly episodes: readonly (MuseVideoCountsView & {\n        readonly episode: string;\n        readonly estimate_fen: number | null;\n        readonly spent_fen: number;\n    })[];\n    readonly totals: MuseVideoCountsView & {\n        readonly episodes: number;\n    };\n    readonly estimate: {\n        readonly fen: number | null;\n        readonly yuan: string | null;\n        readonly state: \'estimated\' | \'unpriced\';\n    };\n    readonly spent: {\n        readonly fen: number;\n        readonly yuan: string;\n        readonly state: \'final\' | \'running\' | \'partly-unpriced\';\n    };\n    readonly stop?: {\n        readonly reason: \'failed\' | \'uncertain\' | \'over-estimate\' | \'stopped-by-person\' | \'interrupted\';\n        readonly episode?: string | undefined;\n        readonly shot?: string | undefined;\n        readonly job_id?: string | undefined;\n        readonly text?: string | undefined;\n        readonly hint?: string | undefined;\n        readonly alternatives?: readonly {\n            readonly id: string;\n            readonly price?: MuseVideoPriceView | undefined;\n            readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n        }[] | u /* …truncated — full shape in source */',
   },
   {
     name: 'MuseVideoCountsView',
@@ -9956,11 +9967,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoEstimateEdits',
-    declaration: 'export interface MuseVideoEstimateEdits {\n    readonly model?: string | undefined;\n    readonly resolution?: string | undefined;\n    readonly ratio?: string | undefined;\n    readonly audio?: boolean | undefined;\n    readonly from_episode?: string | undefined;\n    readonly to_episode?: string | undefined;\n}',
+    declaration: 'export interface MuseVideoEstimateEdits {\n    readonly model?: string | undefined;\n    readonly resolution?: string | undefined;\n    readonly ratio?: string | undefined;\n    readonly from_episode?: string | undefined;\n    readonly to_episode?: string | undefined;\n}',
   },
   {
     name: 'MuseVideoModelView',
-    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly audio?: boolean | undefined;\n    readonly note?: string | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly quality?: string | undefined;\n    readonly note?: string | undefined;\n    readonly stats?: MuseGenerationStats | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
   },
   {
     name: 'MuseVideoPriceView',
@@ -9968,7 +9979,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoSettings',
-    declaration: 'export interface MuseVideoSettings {\n    readonly model: string;\n    readonly resolution?: string | undefined;\n    readonly ratio?: MuseGenerationRatio | undefined;\n    readonly seconds: \'script\' | number;\n    readonly audio?: boolean | undefined;\n    readonly saved_at: string;\n}',
+    declaration: 'export interface MuseVideoSettings {\n    readonly model: string;\n    readonly resolution?: string | undefined;\n    readonly ratio?: MuseGenerationRatio | undefined;\n    readonly seconds: \'script\' | number;\n    readonly saved_at: string;\n}',
+  },
+  {
+    name: 'MuseVideoSettingsChoice',
+    declaration: 'export interface MuseVideoSettingsChoice {\n    readonly model: string;\n    readonly resolution?: string | undefined;\n    readonly ratio?: string | undefined;\n    readonly seconds?: \'script\' | number | undefined;\n}',
   },
   {
     name: 'MuseVoiceLeaseId',

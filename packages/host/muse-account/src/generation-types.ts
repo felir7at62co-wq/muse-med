@@ -1,6 +1,6 @@
 /** Account-authorized generation requests, job receipts and result references relayed by the Muse gateway. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { MuseVideoModelView, MuseVideoPriceView } from './types.ts'
+import type { MuseGenerationStats, MuseVideoModelView, MuseVideoPriceView } from './types.ts'
 
 /** Gateway-owned generation job identity; it is never the supplier's task ID. */
 export type MuseGenerationJobId = Branded<'MuseGenerationJobId'>
@@ -145,6 +145,10 @@ export interface MuseVideoRequest extends MuseGenerationCommon {
   readonly ratio?: MuseGenerationRatio
   readonly duration_sec?: number
   readonly resolution?: string
+  /**
+   * Sound as a batch shot's earlier request carried it, present only when that request is sent again unchanged to read an
+   * uncertain shot back; new requests leave sound to the model, which makes it with the picture.
+   */
   readonly audio?: boolean
   readonly based_on?: MuseGenerationRef
   /** Confirmed quote for submission, including an unpriced `null`; ignored when quoting or recovering an accepted request. */
@@ -220,6 +224,8 @@ export interface MuseGenerationModelFamily {
     readonly cooldown_min?: number | undefined
   } | undefined
   readonly models: readonly MuseGenerationModel[]
+  /** The gateway's remark on this kind's resolutions, such as which one is cheap and usual; at most 200 characters. */
+  readonly resolution_note?: string | undefined
 }
 
 /** Another model usable now, offered after the named video model's supplier failed. */
@@ -227,6 +233,10 @@ export interface MuseGenerationAlternative {
   readonly id: string
   readonly price?: MuseGenerationPrice | undefined
   readonly status?: 'available' | 'failing' | 'unknown' | undefined
+  /** The gateway's note on how this model's results compare with the other models', at most 400 characters. */
+  readonly quality?: string | undefined
+  /** What the gateway measured for this model. */
+  readonly stats?: MuseGenerationStats | undefined
 }
 
 /** One batch entry for a video price estimate. */
@@ -282,17 +292,28 @@ export interface MusePortraitFallback {
 }
 
 /**
- * A Bot's saved video defaults. `seconds: 'script'` takes each shot's own length from its shot script; a number gives
- * every shot without its own length that many seconds.
+ * A Bot's saved default video settings, used where a call names no model or resolution; `resolution` absent is the model's
+ * default. `seconds: 'script'` takes each shot's own length from its shot script; a number gives every shot without its own
+ * length that many seconds.
  */
 export interface MuseVideoSettings {
   readonly model: string
   readonly resolution?: string | undefined
   readonly ratio?: MuseGenerationRatio | undefined
   readonly seconds: 'script' | number
-  readonly audio?: boolean | undefined
   /** ISO 8601 time of the last save. */
   readonly saved_at: string
+}
+
+/**
+ * What was picked for a Bot's video settings, through `video_settings` set, a card or the Bot's details. Fields left out keep
+ * their saved value where the model offers it; a saved fixed length outside the model's lengths returns to `script`.
+ */
+export interface MuseVideoSettingsChoice {
+  readonly model: string
+  readonly resolution?: string | undefined
+  readonly ratio?: string | undefined
+  readonly seconds?: 'script' | number | undefined
 }
 
 /** Host-owned identity of one video batch: `vb` and 10 lowercase hexadecimal digits. */
@@ -312,7 +333,6 @@ export interface MuseVideoBatchParams {
   readonly model: string
   readonly resolution: string | null
   readonly ratio: MuseGenerationRatio | null
-  readonly audio: boolean | null
 }
 
 /** Why and where a batch stopped, with the gateway's own sentence and the models it offers instead. */
@@ -424,12 +444,11 @@ export interface MuseVideoBatchView {
   readonly shots?: readonly MuseVideoBatchShot[] | undefined
 }
 
-/** Scalar changes for starting or recomputing an awaiting batch; episode labels bound a range in plan order. */
+/** Scalar changes for starting, resuming or recomputing a batch; episode labels bound a range in plan order. */
 export interface MuseVideoBatchEdits {
   readonly model?: string | undefined
   readonly resolution?: string | undefined
   readonly ratio?: MuseGenerationRatio | undefined
-  readonly audio?: boolean | undefined
   readonly from_episode?: string | undefined
   readonly to_episode?: string | undefined
 }

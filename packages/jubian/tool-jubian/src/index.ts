@@ -59,6 +59,7 @@ import { ASSET_SYNC_SERVICE, jubianAssetSync } from './asset-sync.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
+import { withGatewayVideoFacts, withPriceEstimate } from './gateway-video.ts'
 import { resolveVideoBatchOptions } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection } from './video-session.ts'
@@ -288,7 +289,7 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有报价：此估算由 Agent 按目录费率自算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有剧变报价：视频按 prepare_video 回包的 price_estimate（公司网关按剧变价目算的估计，拿不到写「没有价钱」）填，实际扣费可能不同；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
 } as const
 
@@ -371,7 +372,7 @@ const ARGS = {
   body: { type: 'object', additionalProperties: true,
     description: 'create 与 body_path 二选一。创建字段：scriptId=当前项目远端 ID；episodeId=jubian_catalog episodes 返回的真实分集 ID（不是集号）；'
       + 'episodeCount=显示集号；scriptName=项目名；storyboardName=包名，如 EP01-P1；sortOrder=从 0 开始的包序号；isGenerate=0。'
-      + '视频模型、平台、比例、分辨率和风格沿用当前项目；每包 duration 按镜头内容计算，不能照抄项目默认时长。'
+      + '视频模型、平台、比例、分辨率和风格默认沿用当前项目；模型和分辨率由你按 jubian_catalog models 里各模型的效果说明（quality）、实测数（stats；enough 为 false 时单数太少，别当真）、每秒价钱（price_per_second）和状态判断，不会自动换；换了在回复里一句话说清用了哪个、为什么。每包 duration 按镜头内容计算，不能照抄项目默认时长。'
       + 'modelConfig 是 JSON 字符串：包含完整包 prompt、duration（整数秒，含收束）、modelId、platformId、ratio、resolution、genType、genNum=1、'
       + 'standardId、modelGenerationTypeId、videoStandardId；模型与选择器取当前 jubian_catalog models(task_type=1)，不要抄历史 ID。'
       + '提示词必须写入 modelConfig.prompt，不能只放顶层 prompt；用到的已有素材在对应镜头的画面、动作或声音描述中内联使用 `@[素材名称](material_key)`，后续镜头再次提及时继续引用，不能只在顶部集中列出。'
@@ -885,7 +886,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
       + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
       + 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
-      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有报价：estimated_cost_cny 是 Agent 自己按目录费率算的，可能远低于实际扣费；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
+      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有剧变报价：estimated_cost_cny 按 prepare_video 回包的 price_estimate 填，那是公司网关按剧变价目算的估计，实际扣费可能不同；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
       script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
@@ -1066,7 +1067,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       script_style: { type: 'integer', description: '分镜工作台 create 必填：使用剧变的风格代码。' },
       episode_count: { type: 'integer', description: '分镜工作台 create 必填：项目集数。' },
       storyboard_count_per_episode: { type: 'integer', description: '分镜工作台 create 必填：每集初始分镜数。' },
-      global_config: { type: 'object', additionalProperties: true, description: '已选择的项目设置；保留真实目录中的模型参数，不自动发起生成。' },
+      global_config: { type: 'object', additionalProperties: true, description: '项目设置；模型参数取真实目录，模型和分辨率由你按 jubian_catalog models 里各模型的效果说明（quality）、实测数（stats；enough 为 false 时单数太少，别当真）、每秒价钱（price_per_second）和状态判断，不会自动换；换了在回复里一句话说清用了哪个、为什么。不自动发起生成。' },
       share_type: { type: 'integer', enum: [1, 2], description: '分享接收人类型：1=部门，2=用户；每次预览只选一类。' },
       share_target_type: { type: 'integer', enum: [1, 2], description: '分享项目目标：1=漫剧视频，2=无限画布；不是只读或编辑权限。' },
       user_ids: { type: 'array', items: { type: 'integer' }, description: '从 share_targets 取得并由用户选定的接收人 ID，不按姓名猜测。' },
@@ -1092,13 +1093,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     description: '剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。',
     parameters: {
       method: { type: 'string', required: true, enum: ['auth', 'models', 'rate', 'script', 'episodes'],
-        description: 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
+        description: 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录，视频模型（task_type=1）带公司网关的效果说明 quality、实测数 stats（enough 为 false 时单数太少，别当真）和按剧变价目算的每秒价钱 price_per_second（price_basis 列各分辨率，拿不到写「没有价钱」），选模型时看这些和状态；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
       task_type: ARGS.task_type, standard_id: ARGS.standard_id, script_id: ARGS.script_id,
       page_num: ARGS.page_num, page_size: ARGS.page_size,
     },
     output: OUTPUT,
-    execute: guarded('jubian_catalog', args => catalogMethod(client, args, imageCataloguePolicy.allowedStandardIds,
-      imageCataloguePolicy.allowedRoutes)),
+    execute: guarded('jubian_catalog', async (args) => {
+      const result = await catalogMethod(client, args, imageCataloguePolicy.allowedStandardIds, imageCataloguePolicy.allowedRoutes)
+      return args.method === 'models' && args.task_type === 1 ? await withGatewayVideoFacts(ctx, result) : result
+    }),
   }))
 
   registerJubianTool(defineTool({
@@ -1326,7 +1329,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '返回每项 before/after 与 fingerprint；不 PUT、不生成。scope=storyboards 使用远端 storyboard_ids，'
       + 'episodes 使用远端 episode_ids（不是集号），project 仅包含当前项目已有分镜。'
       + '仅查询分镜用 jubian_storyboard list/get；preview 用于修改设置预览，不用它探测空项目，也不更换项目绑定来排错。'
-      + 'apply 必须先取得用户对范围和配置的同意，使用 preview_path 与 idempotency_key=fingerprint。'
+      + '模型和分辨率由你按 jubian_catalog models 里各模型的效果说明（quality）、实测数（stats；enough 为 false 时单数太少，别当真）、每秒价钱（price_per_second）和状态判断，不会自动换；换了在回复里一句话说清用了哪个、为什么。apply 前核对范围，使用 preview_path 与 idempotency_key=fingerprint。'
       + '写前校验全部目标、成员和目录，每项再即时回读；只改 modelConfig 模型字段，所有 PUT 强制 isGenerate=0，'
       + '保留提示词、资产身份和顺序、非模型设置，回读核验。未提供的设置保留，不会默认切换模型；'
       + '更换模型未指定 platformId 时要求目录唯一匹配，否则拒绝。项目未来默认值和已生成媒体不变。'
@@ -1346,7 +1349,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           ratio: { type: 'string', description: '目录支持的比例，例如 9:16。' },
           resolution: { type: 'string', description: '目录支持的分辨率，例如 720p、1080p。' },
           genType: { type: 'number', description: '目录支持的生成类型。' },
-          duration: { type: 'number', description: '当前所选模型的正整数秒数：已知 SD2.0 为4–15秒，SD2.5 为4–30秒；其他目录模型按其能力选时长，不套用 Seedance 上限。按每包内容确定，不必填满上限。未提供时保留各分镜已存时长；未保存时长的分镜必须按该包内容补齐，不能为探测随意填数。' },
+          duration: { type: 'number', description: '正整数秒，在所选模型的时长范围内（超出时会报出该模型的范围）。按每包内容确定，不必填满上限。未提供时保留各分镜已存时长；未保存时长的分镜必须按该包内容补齐，不能为探测随意填数。' },
           genNum: { type: 'number', description: '目录支持的生成数量。' },
         } },
       preview_path: { type: 'string', description: 'apply 必填：preview 返回的冻结计划路径。' },
@@ -1392,7 +1395,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
-      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有报价，此估算可能明显低于实际扣费，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。'
+      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有剧变报价，视频的估算取 prepare_video 回包的 price_estimate（公司网关按剧变价目算，拿不到写「没有价钱」），实际扣费可能不同，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。'
       + '项目保存了预算时须在其额度内；未保存时不设上限。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
@@ -1412,7 +1415,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费，不生成）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
-          + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
+          + 'prepare_video=免费同步本会话模型后准备并落 preview，回包带这一包的 price_estimate；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
@@ -1452,7 +1455,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       expected_fingerprint: { type: 'string', description: 'audio_apply 必填：已检查的 audio_preview fingerprint；idempotency_key 必须相同。' },
       changes: { type: 'object', additionalProperties: false, description: 'edit_preview 必填：仅修改提供的字段，其余原样保留；duration 是所选模型实际请求的整数秒。', properties: {
         prompt: { type: 'string', description: '新的完整包提示词；已有素材按所在镜头内联引用，不以顶部素材清单代替；素材标记或首次出现顺序改变后须重新选源。' },
-        duration: { type: 'integer', description: '正整数秒；SD2.0 为4–15秒，SD2.5 为4–30秒，其他目录模型按各自能力与镜头内容确定。' },
+        duration: { type: 'integer', description: '正整数秒，在所选模型的时长范围内（超出时会报出该模型的范围），按镜头内容确定。' },
         modelId: { type: 'string' }, platformId: { type: 'string' }, ratio: { type: 'string' }, resolution: { type: 'string' },
         genType: { type: 'integer' }, genNum: { type: 'integer' }, name: { type: 'string' },
         episode_id: { type: 'integer', description: '项目内的远端分集 ID；先读 episodes，不是集号。' },
@@ -1508,7 +1511,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           })
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
-          return safe
+          // 剧变 quotes nothing before a submit, so a prepared card carries the gateway's estimate.
+          return input.method === 'prepare_video' || safe.canonical_method === 'prepare_video' ? await withPriceEstimate(ctx, safe) : safe
         }
         if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
         const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
@@ -1654,11 +1658,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '账户目录里 gpt-image-2 可能有多行（不同平台、不同单价）；'
       + '插件不替你挑平台：没有锁定行而目录多于一行时，请求体构造阶段就会报错并列出全部候选行'
       + '（platformId、standardId、单价）。省略本次模型时沿用设置或部署配置；本次模型、通道和规格可显式提供。'
-      + '按项目已有选择、用户任务和授权预算选择精确模型与通道；使用 image_model_id/image_platform_id 显式提交。只有无法确定用户偏好时再询问。'
+      + '生图模型与通道由你按项目已有选择、用户任务和授权预算判断，使用 image_model_id/image_platform_id 显式提交；不会自动换模型。'
+      + '价钱以实时目录为准：换到比项目已选或上一笔更贵的模型或通道前先问用户，同意再换；换了就在回复里说清这次用的是哪个模型、多少钱。'
       + '**upscale 会真实计费**：从 task_type=20 实时目录选择高清模型与输出规格，未指定模型时默认 MediaKit，SeedVR2 等其他模型用 model_id 显式指定；具体价格以当前目录为准。'
-      + '仿真人剧默认使用原片，不自动转高清。'
-      + 'SD2.5 默认使用原片，不自动提交或等待高清；任何模型都不能仅因 needs_upscale=true 自动付费。'
-      + '仅在用户明确要求或授权具体高清处理时调用 upscale（包括 SD2.5）。'
+      + 'needs_upscale 只是提示，不会自动提交或付费。'
+      + '要不要转高清、要不要先问用户，由你按成片用途和价钱判断。'
       + '普通导出尺寸与真实源分辨率须分别如实报告；本地缩放不等于恢复源画质。'
       + '1080p 是高清目标档位，不承诺精确 1080×1920；实际宽高以输出文件探测为准，不能仅凭档位宣称精确像素或画质改善。'
       + '它是异步的，实测要十几分钟，提交后立刻返回、绝不等待——先做别的，'

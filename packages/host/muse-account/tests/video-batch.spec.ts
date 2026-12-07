@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
-import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
+import type { MuseGenerationRef, MusePortraitId, MuseVideoBatchId, MuseVideoBatchParams } from '../src/generation-types.ts'
 import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
@@ -135,7 +135,7 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-3', '-4', '-5'])
   expect(Math.max(...submitted.map(item => item.inFlight))).toBe(2)
   expect(submitted[0]!.body).toEqual({ prompt: '第1集第1镜', duration_sec: 5, model: 'seedance-2.0', resolution: '720p', ratio: '9:16',
-    audio: true, project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500 })
+    project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500 })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
     estimate: { fen: 2300, cap_fen: 2438, stop_at_fen: 2438, guard: 'on' } })
@@ -179,18 +179,29 @@ it('keeps when each shot was sent, accepted and ended, the gateway\'s own times,
   expect([view.run_started_at <= sent, sent <= accepted, accepted <= ended, ended !== '']).toEqual([true, true, true, true])
 })
 
-it('names the jobs of shots whose request asked for no sound', async () => {
-  const { client } = gateway((_key, reads) => reads >= 1 ? { state: 'done' } : undefined)
-  const { batches } = await setup(client)
-  const loud = await started(batches, [episode('1', [5])])
-  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', params: { ...PARAMS, audio: false }, seconds: 'script',
-    episodes: [episode('1', [5])] })
-  const quiet = await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
-  await settled(batches, loud.batch_id)
-  await settled(batches, quiet.batch_id)
-  const jobOf = (id: MuseVideoBatchId) => batches.view(id, '1').shots?.[0]?.job_id ?? brandString<MuseGenerationJobId>('none')
-  expect([batches.silent(jobOf(quiet.batch_id)), batches.silent(jobOf(loud.batch_id)), batches.silent(brandString<MuseGenerationJobId>('job-elsewhere'))])
-    .toEqual([true, false, false])
+it('reads a batch saved with a sound choice, reads its uncertain shot back with the same request, and leaves sound to the model after', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const { batches, make, folder } = await setup(client)
+  const start = await started(batches, [episode('1', [5, 5])])
+  await settled(batches, start.batch_id)
+  await batches.dispose()
+  // A file from before sound was left to the model: the batch kept a sound choice and sent it with the request.
+  const file = join(folder, `${start.batch_id}.json`)
+  const record = JSON.parse(await readFile(file, 'utf8')) as MuseVideoBatchRecord
+  const sent = record.episodes[0]!.shots[0]!.sent
+  if (sent === undefined) throw new Error('fixture has no sent request')
+  const legacy: { params: object } = record
+  legacy.params = { ...record.params, audio: false }
+  sent.body = { ...sent.body, audio: false }
+  await writeFile(file, JSON.stringify(record))
+  const later = await make()
+  expect(later.view(start.batch_id).params).toEqual(PARAMS)
+  await later.start(await later.replan(start.batch_id, {}), { sessionId: 'session-1', cwd: undefined })
+  await settled(later, start.batch_id)
+  const [, again, next] = client.submit.mock.calls
+  expect(again?.[2]).toMatchObject({ audio: false })
+  expect(next?.[2]).not.toHaveProperty('audio')
 })
 
 it('stops the whole batch at a failed shot, follows the shots already submitted, and keeps the gateway\'s sentence and other models', async () => {
@@ -209,14 +220,15 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   // The failure is told while shot 2 is still being made; the end notice follows once it has ended.
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([
     `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/4 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。这一镜扣没扣费还不知道。`,
-    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume；不出了就停在这里。'])
+    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。'
+      + '换不换由你按效果说明、实测数、价钱和状态判断，不会自动换：换就把选中的 model 给 video_batch resume，并在回复里一句话说清用了哪个、为什么；不出了就停在这里。'])
   expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）停止提交`)
   const told = notify.mock.calls[1]![1]
   expect(told).toContain(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/4 镜。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。`)
   expect(told).toContain('这一镜扣没扣费还不知道。')
   expect(view.stop?.cost_fen).toBeNull()
   expect(told).toContain('已花 ¥')
-  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。要换模型，先用 ask_user_question')
+  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。换不换由你按效果说明、实测数、价钱和状态判断')
 })
 
 it('offers a rewritten prompt in a new batch or another model on resume, both on the card again, when content review refused a shot', async () => {
@@ -229,16 +241,16 @@ it('offers a rewritten prompt in a new batch or another model on resume, both on
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([
     `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/3 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`,
-    '下一步：现在就把原因告诉对方，不用等在出的镜头，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
-      + '改提示词：和对方改好这一镜的提示词或参考图，下一条通知说这一批停了以后，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
-      + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；下一条通知说这一批停了以后，把选中的 model 给 video_batch resume。'
-      + '两样都会在卡片上再确认一次；不出了就停在这里。'])
+    '下一步：现在就把原因告诉对方，不用等在出的镜头，并按审核结果定下一步：同一句话在不同模型上审核松紧不同，可以改提示词，也可以换模型，由你判断，在回复里一句话说清做了哪样、为什么。'
+      + '改提示词：改好这一镜的提示词或参考图，下一条通知说这一批停了以后，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+      + '换模型：用 video_settings get 看这一批以外能用的模型的效果说明、每秒价钱和说明，说明写着审核较严的放后面；'
+      + '下一条通知说这一批停了以后，把选中的 model 给 video_batch resume。两样都会在卡片上再确认一次；不出了就停在这里。'])
   const told = notify.mock.calls[1]![1].split('\n')
   expect(told[0]).toBe(`视频批次 ${start.batch_id}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「1」：内容没有通过供应商审核，请修改提示词或参考图。这一镜没有扣费。`)
-  expect(told.at(-1)).toBe('下一步：先用 video_batch get 看清楚，再把原因告诉对方，并用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
-    + '改提示词：和对方改好这一镜的提示词或参考图，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
-    + '换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；把选中的 model 给 video_batch resume。'
-    + '两样都会在卡片上再确认一次；不出了就停在这里。')
+  expect(told.at(-1)).toBe('下一步：先用 video_batch get 看清楚，再把原因告诉对方，并按审核结果定下一步：同一句话在不同模型上审核松紧不同，可以改提示词，也可以换模型，由你判断，在回复里一句话说清做了哪样、为什么。'
+    + '改提示词：改好这一镜的提示词或参考图，用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。'
+    + '换模型：用 video_settings get 看这一批以外能用的模型的效果说明、每秒价钱和说明，说明写着审核较严的放后面；'
+    + '把选中的 model 给 video_batch resume。两样都会在卡片上再确认一次；不出了就停在这里。')
 })
 
 it('keeps no failure kind for a job that ended without the gateway\'s error, and says that it failed or was canceled', async () => {

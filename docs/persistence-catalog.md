@@ -8458,7 +8458,7 @@ Sources: [`packages/session/session-coordinator/src/types.ts:171`](../packages/s
 
 SHA-256: `496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5`
 
-Sources: [`packages/host/muse-account/src/video-tools.ts:36`](../packages/host/muse-account/src/video-tools.ts)
+Sources: [`packages/host/muse-account/src/video-tools.ts:54`](../packages/host/muse-account/src/video-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|

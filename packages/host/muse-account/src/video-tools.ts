@@ -17,15 +17,33 @@ import {
   GENERATION_RATIOS, generationFailure, generationProject, generationResult, type MuseGenerationSaver,
 } from './generation-tools.ts'
 import type {
-  MuseGenerationModel, MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
+  MuseGenerationModel, MuseGenerationModelFamily,
+  MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
+  MuseVideoSettingsChoice,
 } from './generation-types.ts'
 import {
   parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, videoUnavailable, type MuseVideoBatchDraft,
   type MuseVideoBatches,
 } from './video-batch.ts'
 
+/**
+ * The gateway's remark on video resolutions, listed beside the models.
+ * @param listing - The gateway's video models.
+ * @returns `resolution_note` when the gateway sent one.
+ */
+function resolutionRemark(listing: MuseGenerationModelFamily): { readonly resolution_note?: string } {
+  return listing.resolution_note === undefined ? {} : { resolution_note: listing.resolution_note }
+}
+
 /** What to do when the gateway lists video models but none can be used. */
-const NO_VIDEO_MODEL = 'The gateway lists video models but none can be used now; video_unavailable gives its reason. Nothing was generated or charged. Tell the person that reason as written, and do not ask them to choose a model or save video settings until a model can be used.'
+const NO_VIDEO_MODEL = 'The gateway lists video models but none can be used now; video_unavailable gives its reason. Nothing was generated or charged. Tell the person that reason as written, and do not choose or save a model until one can be used.'
+/** How the agent chooses a video model and what the person hears about it. */
+const CHOOSE = 'Choose the model and resolution yourself from models by each one\'s quality note, measured stats, price per second and status, and resolution_note; nothing ever switches by itself. When you use a model or resolution other than the one saved for this Bot, say in your reply in one sentence which one and why.'
+/** What to do when no model is saved for the Bot and none was named. */
+const NEEDS_MODEL = `Nothing was generated or charged: no video model is saved for this Bot and none was named. ${CHOOSE} Pass it in model, or save it as this Bot's default with video_settings set, then call again.`
+/** What to do when the named or saved model or resolution cannot be used now. */
+const MODEL_UNUSABLE = `Nothing was generated or charged, and nothing was tried in its place: the model or resolution cannot be used now, and reason says why. ${CHOOSE} Call again with another one, or tell the person when none fits.`
+const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model and resolution on each video_generate call and give every shot its duration_sec.'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -46,42 +64,68 @@ interface SpendAsk {
 }
 
 /** DS Bot's `museBotSettings` service: settings kept on the Bot that speaks in a Session. */
-interface BotSettings {
+export interface MuseBotSettings {
+  /**
+   * @param sessionId - A Session of the Bot: its own chat or one of its group Sessions.
+   * @param name - The setting.
+   * @returns The saved value, or nothing for a Session of no Bot or a setting never saved.
+   */
   get(sessionId: string, name: 'video'): Promise<unknown>
+  /**
+   * @param sessionId - A Session of the Bot.
+   * @param name - The setting.
+   * @param value - The value to save; a Session of no Bot is refused with `bot/not-a-bot`.
+   * @returns Completion after the save.
+   */
   set(sessionId: string, name: 'video', value: object): Promise<unknown>
 }
 
 const savedSettings = z.object({ model: z.string().min(1), resolution: z.string().optional(),
   ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).optional(),
-  seconds: z.union([z.literal('script'), z.number().positive()]), audio: z.boolean().optional(), saved_at: z.string() })
+  seconds: z.union([z.literal('script'), z.number().positive()]), saved_at: z.string() })
+
+/** Longest fixed shot length a person can save, whatever a model lists. */
+const MAX_SAVED_SECONDS = 60
 
 /**
- * The video settings a Bot keeps after the person picks a model in the Bot's settings: the model, with each saved choice it
- * also takes. A resolution, ratio or sound the model does not offer is dropped, and a fixed length outside its lengths
- * returns to `script`, so the saved settings stay valid for the new model.
+ * The video settings to save for a Bot, picked through `video_settings` set, a card or the Bot's details: the picked model with
+ * the picked resolution, ratio and seconds, and each choice left out kept from the saved settings where the model offers it. A
+ * saved fixed length outside the model's lengths returns to `script`, so the saved settings stay valid for the model.
  * @param models - The gateway's video models.
  * @param before - What the Bot saved, as stored; a value that is not saved video settings keeps nothing.
- * @param model - The model picked.
+ * @param choice - What was picked.
  * @returns The settings to save, with `saved_at` now.
- * @throws MuseGenerationError `invalid-input` with the person's sentence when the gateway does not list the model or lists it
- * as unavailable.
+ * @throws MuseGenerationError `invalid-input` with a sentence for the person when the gateway does not list the model, lists it
+ * as unavailable, or the model does not offer a picked resolution, ratio or length.
  */
-export function videoModelSettings(models: readonly MuseGenerationModel[], before: unknown, model: string): MuseVideoSettings {
-  const chosen = models.find(entry => entry.id === model)
-  const problem = videoParamsProblem(models, { model, resolution: null, ratio: null, audio: null })
+export function videoSettingsToSave(models: readonly MuseGenerationModel[], before: unknown,
+  choice: MuseVideoSettingsChoice): MuseVideoSettings {
+  const ratio = choice.ratio === undefined ? undefined : GENERATION_RATIOS.find(value => value === choice.ratio)
+  if (choice.ratio !== undefined && ratio === undefined) {
+    throw new MuseGenerationError('invalid-input', `画幅只能是 ${GENERATION_RATIOS.join('、')}。`)
+  }
+  const chosen = models.find(entry => entry.id === choice.model)
+  const problem = videoParamsProblem(models, { model: choice.model, resolution: choice.resolution ?? null, ratio: ratio ?? null })
   if (chosen === undefined || problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
+  const range = videoDurationRange(models, choice.model)
+  if (typeof choice.seconds === 'number' && !(choice.seconds > 0 && choice.seconds <= MAX_SAVED_SECONDS)) {
+    throw new MuseGenerationError('invalid-input', `每镜秒数要在 0–${MAX_SAVED_SECONDS} 秒之间，或按镜头脚本。`)
+  }
+  if (typeof choice.seconds === 'number' && range !== undefined && (choice.seconds < range.min || choice.seconds > range.max)) {
+    throw new MuseGenerationError('invalid-input', `${choice.model} 每镜 ${range.min}–${range.max} 秒。`)
+  }
   const parsed = savedSettings.safeParse(before), kept = parsed.success ? parsed.data : undefined
   const offers = (value: string | undefined, choices: readonly string[] | undefined): value is string =>
     value !== undefined && (choices === undefined || choices.includes(value))
-  const resolution = kept?.resolution, ratio = kept?.ratio, range = videoDurationRange(models, model)
+  const keptResolution = kept?.resolution, keptRatio = kept?.ratio
+  const resolution = choice.resolution ?? (offers(keptResolution, chosen.resolutions) ? keptResolution : undefined)
+  const savedRatio = ratio ?? (offers(keptRatio, chosen.ratios) ? keptRatio : undefined)
   const fixed = kept?.seconds === 'script' ? undefined : kept?.seconds
-  const seconds = fixed !== undefined && (range === undefined || (fixed >= range.min && fixed <= range.max)) ? fixed : 'script'
-  const audio = kept?.audio === true && chosen.audio === false ? undefined : kept?.audio
-  return { model, ...(offers(resolution, chosen.resolutions) ? { resolution } : {}), ...(offers(ratio, chosen.ratios) ? { ratio } : {}),
-    seconds, ...(audio === undefined ? {} : { audio }), saved_at: new Date().toISOString() }
+  const seconds = choice.seconds
+    ?? (fixed !== undefined && (range === undefined || (fixed >= range.min && fixed <= range.max)) ? fixed : 'script')
+  return { model: choice.model, ...(resolution === undefined ? {} : { resolution }),
+    ...(savedRatio === undefined ? {} : { ratio: savedRatio }), seconds, saved_at: new Date().toISOString() }
 }
-
-const NOT_A_BOT = 'This conversation is not a Bot\'s own chat, so no video defaults can be saved here. Pass model, resolution, ratio and audio on each video_generate call and give every shot its duration_sec.'
 const STARTED = 'The batch runs in the background; nothing more is asked unless it stops. A notice with the reason, cost and next steps comes to this conversation when the batch ends or stops, and at once when a failed or uncertain shot or the spending line stops it while other shots are still being made. A notice starts a turn here if none is running: tell the person then, without waiting for their next message. Do not poll; to answer the person in between, read video_batch get (with episode for each shot\'s job_id and result refs). generation_job save with a shot\'s job_id saves its clip.'
 const UNGUARDED = 'This batch is unpriced (未定价), so spending never stops it: only a failed or uncertain shot, or a stop, does. Tell the person.'
 /** What is left after the person did not confirm a start or resume. */
@@ -162,8 +206,8 @@ const minutes = (seconds: number): string => {
   return whole < 60 ? `${whole} 秒` : `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`
 }
 const money = (fen: number | null): string => fen === null ? '未定价' : `¥${(fen / 100).toFixed(2)}`
-const paramsLine = (params: MuseVideoBatchParams): string => [params.model, params.resolution, params.ratio,
-  params.audio === null ? null : params.audio ? '带声音' : '不带声音'].filter(part => part !== null).join(' · ')
+const paramsLine = (params: MuseVideoBatchParams): string => [params.model, params.resolution, params.ratio]
+  .filter(part => part !== null).join(' · ')
 
 /** What failed shots submitted again cost before and will cost now. */
 const retriedCost = (pending: MuseVideoBatchDraft['pending']): string => pending.retried_earlier_fen === 0
@@ -243,17 +287,35 @@ export interface MuseVideoToolOptions {
  */
 export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, options: MuseVideoToolOptions,
   save: MuseGenerationSaver | undefined): void {
-  const settingsService = () => ctx.get('museBotSettings') as BotSettings | undefined
-
   /** The Bot's saved video settings; unreadable saved values count as none. */
   async function saved(exec: ToolRunContext): Promise<MuseVideoSettings | null> {
-    const service = settingsService(), sessionId = exec.agent?.session.id
+    const service = ctx.get('museBotSettings') as MuseBotSettings | undefined, sessionId = exec.agent?.session.id
     if (service === undefined || sessionId === undefined) return null
     const parsed = savedSettings.safeParse(await service.get(sessionId, 'video'))
     if (!parsed.success) return null
-    const { resolution, ratio, audio, ...rest } = parsed.data
-    return { ...rest, ...(resolution === undefined ? {} : { resolution }), ...(ratio === undefined ? {} : { ratio }),
-      ...(audio === undefined ? {} : { audio }) }
+    const { resolution, ratio, ...rest } = parsed.data
+    return { ...rest, ...(resolution === undefined ? {} : { resolution }), ...(ratio === undefined ? {} : { ratio }) }
+  }
+
+  /**
+   * The model and resolution a new batch is made on: the ones named in the call, else the Bot's saved ones. Without a model,
+   * or with one the gateway cannot take now, the call stops with the models, their quality notes and prices; nothing is
+   * ever tried in their place.
+   */
+  async function chosenFor(exec: ToolRunContext, named: { model?: string | undefined; resolution?: string | undefined },
+    defaults: MuseVideoSettings | null): Promise<{ model: string; resolution: string | null } | { stop: JsonValue }> {
+    const model = named.model ?? defaults?.model
+    const listing = await batches.listing(exec.signal), listed = listing.models, closed = videoUnavailable(listed)
+    const remark = resolutionRemark(listing)
+    if (model === undefined) {
+      return { stop: generationResult({ state: 'needs-model', models: listed, ...remark, ...closed,
+        guidance: closed.video_unavailable === undefined ? NEEDS_MODEL : NO_VIDEO_MODEL }) }
+    }
+    const resolution = named.resolution ?? defaults?.resolution ?? null
+    const problem = videoParamsProblem(listed, { model, resolution, ratio: null })
+    if (problem === undefined) return { model, resolution }
+    return { stop: generationResult({ state: 'model-unusable', reason: problem, model, ...(resolution === null ? {} : { resolution }),
+      models: listed, ...remark, ...closed, guidance: closed.video_unavailable === undefined ? MODEL_UNUSABLE : NO_VIDEO_MODEL }) }
   }
 
   /** Ask the owner once on the money card; without DS Bot, ordinary approval asks. */
@@ -330,24 +392,22 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
 
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
   const ratio = { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
-  const model = { type: 'string', description: 'Exact video model ID; video_settings get lists them with prices and status. Always used as named.' } as const
-  const resolution = { type: 'string', description: 'For example 480p, 720p or 1080p.' } as const
-  const audio = { type: 'boolean', description: 'Generate sound with the picture.' } as const
+  const model = { type: 'string', description: 'Exact video model ID from video_settings, chosen by its quality note, price and status; omitted, the Bot\'s saved model. Always used as named, never switched.' } as const
+  const resolution = { type: 'string', description: 'For example 480p, 720p or 1080p; omitted, the saved resolution, else the model\'s default.' } as const
   const batchIdParam = { type: 'string', description: 'Batch ID returned by video_generate.' } as const
   const edits = (args: MuseVideoBatchEdits): MuseVideoBatchEdits => ({
     ...(args.model === undefined ? {} : { model: args.model }), ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
-    ...(args.ratio === undefined ? {} : { ratio: args.ratio }), ...(args.audio === undefined ? {} : { audio: args.audio }),
+    ...(args.ratio === undefined ? {} : { ratio: args.ratio }),
     ...(args.from_episode === undefined ? {} : { from_episode: args.from_episode }),
     ...(args.to_episode === undefined ? {} : { to_episode: args.to_episode }) })
 
   ctx.tools.register(defineTool({
     name: 'video_settings', deferLoading: true,
-    description: 'Read or save this Bot\'s default video parameters. get returns the saved settings (null until the person chose) and the gateway\'s video models with prices, status and each model\'s resolutions, ratios, lengths and sound; a model\'s note is the gateway\'s remark, such as stricter review of real faces, to tell the person when they choose. set saves what the person chose: model is required, and fields left out keep their saved value. seconds is "script" (each shot\'s own length from its shot script, the default) or a fixed number of seconds per shot. Nothing is generated or charged.',
+    description: 'Read or save this Bot\'s default video settings. get returns the saved settings (null until saved) and the gateway\'s video models, each with its quality note (how its results compare with the other models\'), stats (what the gateway measured from its own finished jobs over the last 30 days: jobs, failures, content refusals and average cost; with enough false there are too few jobs to go by), price per second, status, resolutions, ratios and lengths, and the gateway\'s note, such as stricter review of real faces; resolution_note is the gateway\'s word on resolutions. set saves this Bot\'s default model, which is required, with resolution, ratio and seconds ("script", each shot\'s own length from its shot script, or a fixed number of seconds per shot); fields left out keep their saved value where the model offers it. Save the person\'s choice, or your own when you settle on a model for this Bot\'s work, chosen by quality note, stats, price and status, and say in your reply in one sentence which one and why. Nothing is generated or charged.',
     parameters: {
       action: { type: 'string', enum: ['get', 'set'], required: true },
       model, resolution, ratio,
       seconds: { oneOf: [{ type: 'string', enum: ['script'] }, { type: 'number' }], description: '"script" or seconds per shot.' },
-      audio,
     },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: args.action === 'set' ? `Video settings: ${args.model ?? ''}` : 'Video settings',
@@ -355,29 +415,16 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     async execute(args, exec) {
       try {
         if (args.action === 'get') {
-          const listed = await batches.models(exec.signal), closed = videoUnavailable(listed)
-          return generationResult({ state: 'ok', settings: await saved(exec), models: listed, ...closed,
+          const listing = await batches.listing(exec.signal), closed = videoUnavailable(listing.models)
+          return generationResult({ state: 'ok', settings: await saved(exec), models: listing.models, ...resolutionRemark(listing), ...closed,
             ...(closed.video_unavailable === undefined ? {} : { guidance: NO_VIDEO_MODEL }) })
         }
-        const service = settingsService(), sessionId = exec.agent?.session.id
+        const service = ctx.get('museBotSettings') as MuseBotSettings | undefined, sessionId = exec.agent?.session.id
         if (service === undefined || sessionId === undefined) return generationResult({ state: 'failed', code: 'not-a-bot', guidance: NOT_A_BOT })
         if (args.model === undefined) throw new MuseGenerationError('invalid-input', 'set 需要 model。')
-        const before = await saved(exec)
-        const seconds = args.seconds ?? before?.seconds ?? 'script'
-        if (seconds !== 'script' && !(seconds > 0 && seconds <= 60)) throw new MuseGenerationError('invalid-input', 'seconds 要在 0–60 秒之间，或写 script。')
-        const chosenResolution = args.resolution ?? before?.resolution, chosenRatio = args.ratio ?? before?.ratio
-        const sound = args.audio ?? before?.audio
-        const next: MuseVideoSettings = { model: args.model, ...(chosenResolution === undefined ? {} : { resolution: chosenResolution }),
-          ...(chosenRatio === undefined ? {} : { ratio: chosenRatio }), seconds, ...(sound === undefined ? {} : { audio: sound }),
-          saved_at: new Date().toISOString() }
-        const models = await batches.models(exec.signal)
-        const problem = videoParamsProblem(models, { model: next.model, resolution: next.resolution ?? null, ratio: next.ratio ?? null,
-          audio: next.audio ?? null })
-        const range = videoDurationRange(models, next.model)
-        if (problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
-        if (typeof seconds === 'number' && range !== undefined && (seconds < range.min || seconds > range.max)) {
-          throw new MuseGenerationError('invalid-input', `${next.model} 每镜 ${range.min}–${range.max} 秒。`)
-        }
+        const next = videoSettingsToSave(await batches.models(exec.signal), await service.get(sessionId, 'video'), {
+          model: args.model, ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
+          ...(args.ratio === undefined ? {} : { ratio: args.ratio }), ...(args.seconds === undefined ? {} : { seconds: args.seconds }) })
         try { await service.set(sessionId, 'video', next) }
         catch (error) {
           if (error instanceof Error && 'code' in error && error.code === 'bot/not-a-bot') {
@@ -386,16 +433,16 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
           throw error
         }
         return generationResult({ state: 'saved', settings: next })
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error, 'video')) }
     },
   }))
 
-  const refs = { type: 'array', items: { type: 'string' }, description: 'Result refs used as references, or a character\'s portrait from muse_asset_card (portrait:c_…).' } as const
-  const files = { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' } as const
+  const refs = { type: 'array', items: { type: 'string' }, description: 'References for the shot: each on-screen character\'s portrait from muse_asset_card (portrait:c_…, the character\'s asset image, face close-up on the left and full-body three views on the right, registered with 剧变 so a real-looking face passes review) and the scene image as result refs; not the previous shot\'s last frame.' } as const
+  const files = { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references, such as a scene image without a result ref.' } as const
 
   ctx.tools.register(defineTool({
     name: 'video_generate', deferLoading: true,
-    description: `Produce video shots for one or more episodes as one batch, charged to the signed-in person. When the person asks for video, call without quote and do not ask in chat first: the money card is the only confirmation. In the same reply, just before that call, tell the person in one sentence that the card is coming, with the price when you already know it, for example 「报价 ¥X，确认卡发给你了，点确认就开始出片」. The Bot's saved video settings apply; model, resolution, ratio and audio override them for this batch only, and the model is always used as named, never switched. Without a saved or named model nothing is generated: the result lists the models with prices so you can ask the person and save the answer with video_settings set. Each shot's length is its duration_sec from the shot script, or the saved fixed seconds. When a shot shows a character of the asset card, put that character's portrait from muse_asset_card in refs instead of its image file, so its real-looking face passes 剧变's review; a portrait whose registration failed falls back to its original image, and the money card says so. quote:true saves the plan with the gateway's estimate as an awaiting batch and returns its batch_id; nothing is asked, uploaded or charged. Without quote, or with batch_id of an awaiting batch (optionally with model, resolution, ratio, audio, from_episode and to_episode), the person confirms the whole batch once on the money card whatever it costs; the batch then runs in the background. Use quote:true only when the person asks for the price alone. A batch holds at most ${options.maxEpisodes} episodes and ${options.maxShots} shots. Any failed or uncertain shot stops further submissions, and so does spending past the cap on the money card.`,
+    description: `Produce video shots for one or more episodes as one batch, charged to the signed-in person. When the person asks for video, call without quote and do not ask in chat first: the money card is the only confirmation, and it shows the model, resolution and price. In the same reply, just before that call, tell the person in one sentence that the card is coming, with the price when you already know it, for example 「报价 ¥X，确认卡发给你了，点确认就开始出片」. The Bot's saved video settings apply; model, resolution and ratio override them for this batch only. The model and resolution are your choice: video_settings lists each model's quality note, price per second and status, so choose by them; when you use a model or resolution other than the saved one, say in your reply in one sentence which one and why. A model is always used as named and never switched by itself: without a saved or named model, or with one the gateway cannot take now, nothing is generated or charged and the result lists the models for you to choose. Each shot's length is its duration_sec from the shot script, or the saved fixed seconds. For each shot, give in refs each on-screen character's portrait from muse_asset_card (its asset image, registered so a real-looking face passes 剧变's review) and the scene image; a portrait whose registration failed falls back to its original image, and the money card says so. The model's multimodal references already hold the opening and ending, so do not pass the previous shot's last frame or use a first frame. quote:true saves the plan with the gateway's estimate as an awaiting batch and returns its batch_id; nothing is asked, uploaded or charged. Without quote, or with batch_id of an awaiting batch (optionally with model, resolution, ratio, from_episode and to_episode), the person confirms the whole batch once on the money card whatever it costs; the batch then runs in the background. Use quote:true only when the person asks for the price alone. A batch holds at most ${options.maxEpisodes} episodes and ${options.maxShots} shots. Any failed or uncertain shot stops further submissions, and so does spending past the cap on the money card.`,
     parameters: {
       batch_key: { type: 'string', description: 'Optional stable key of 1–40 letters, digits, - or _. In this conversation the same key always names the same batch, so a repeated call never starts a second one.' },
       batch_id: { type: 'string', description: 'An awaiting batch from quote:true to start instead of episodes.' },
@@ -408,8 +455,8 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
             shot: { type: 'string', required: true, description: 'Shot label, at most 40 characters.' },
             prompt: { type: 'string', required: true },
             refs, files,
-            first_frame: { type: 'string', description: 'Result ref of the first frame.' },
-            first_frame_file: { type: 'string', description: 'Image file in the working folder used as the first frame.' },
+            first_frame: { type: 'string', description: 'Result ref of a first frame. Usually not used: the multimodal references already hold the opening and ending.' },
+            first_frame_file: { type: 'string', description: 'Image file in the working folder used as a first frame. Usually not used, as for first_frame.' },
             duration_sec: { type: 'number', description: 'Shot length in seconds from the shot script.' },
             clip: { type: 'object', additionalProperties: false, description: 'Video project shots this video lands on (ids from video_project); the gateway records the clip and its trace with the job.', properties: {
               project_id: { type: 'string', required: true }, episode_id: { type: 'string', required: true },
@@ -419,7 +466,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
             } },
           } } },
         } } },
-      model, resolution, ratio, audio,
+      model, resolution, ratio,
       from_episode: { type: 'string', description: 'With batch_id: first episode label to produce.' },
       to_episode: { type: 'string', description: 'With batch_id: last episode label to produce.' },
     },
@@ -443,37 +490,32 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
           throw new MuseGenerationError('invalid-input', 'batch_key 是 1–40 个字母、数字、- 或 _。')
         }
         const defaults = await saved(exec)
-        const chosen = args.model ?? defaults?.model
-        if (chosen === undefined) {
-          const listed = await batches.models(exec.signal), closed = videoUnavailable(listed)
-          return generationResult({ state: 'needs-settings', models: listed, ...closed,
-            guidance: closed.video_unavailable === undefined ? 'No video model is saved for this Bot or named, so nothing was generated or charged. Ask the person which model, resolution, aspect ratio, seconds per shot (from the shot script or a fixed number) and sound to use, save the answer with video_settings set, then call again.' : NO_VIDEO_MODEL })
-        }
-        const params: MuseVideoBatchParams = { model: chosen, resolution: args.resolution ?? defaults?.resolution ?? null,
-          ratio: args.ratio ?? defaults?.ratio ?? null, audio: args.audio ?? defaults?.audio ?? null }
+        const chosen = await chosenFor(exec, args, defaults)
+        if ('stop' in chosen) return chosen.stop
+        const params: MuseVideoBatchParams = { ...chosen, ratio: args.ratio ?? defaults?.ratio ?? null }
         const project = generationProject(args.project).project ?? null
         const draft = await batches.plan({ batchId: videoBatchId(sessionId, args.batch_key), project, params,
           seconds: defaults?.seconds ?? 'script', episodes: args.episodes }, exec.signal)
         if (args.quote === true) {
           const view = await batches.quote(draft)
           return generationResult({ state: 'quoted', batch_id: view.batch_id, view,
-            guidance: 'Nothing was asked, uploaded or charged. Show the person the plan and price. To produce it, call video_generate with this batch_id, adding model, resolution, ratio, audio, from_episode or to_episode only for what the person changed; the person then confirms once on the money card, so in the same reply, just before that call, tell them in one sentence that the card is coming, with this price.' })
+            guidance: 'Nothing was asked, uploaded or charged. Show the person the plan and price. To produce it, call video_generate with this batch_id, adding model, resolution, ratio, from_episode or to_episode only for what changed; the person then confirms once on the money card, so in the same reply, just before that call, tell them in one sentence that the card is coming, with this price.' })
         }
         return await confirmAndStart(exec, draft, false)
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error, 'video')) }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'video_batch', deferLoading: true,
-    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their prices); with episode it lists that episode\'s shots with job_id, result refs, cost, the supplier\'s progress while a shot runs, and the times of its latest request (sent_at and accepted_at on this computer, the gateway\'s job_started_at and job_finished_at, ended_at when this computer read the end). run_started_at is when the latest start or resume ran the batch. An uncertain shot is marked possibly_charged: it may already have been charged although its result is not known. Results name episodes with every shot done or none started in done_episodes and waiting_episodes instead of a row each; all_episodes lists every row. list shows this computer\'s batches, newest first, with other models named by ID. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, and each uncertain shot is only read back by sending its original request unchanged under its original key, never resubmitted; model, resolution, ratio or audio change the remaining shots only when the person chose so. resume asks the person once on the money card: in the same reply, just before the call, tell the person in one sentence that the card is coming, as for video_generate. save downloads every done shot, or one episode\'s, into <dir>/<project>/<episode>/<shot>.<ext> in the working folder, skipping shots not done and never replacing a file; nothing else here is a file.',
+    description: 'Follow and steer video batches. get reads one batch: state, parameters, per-episode shot counts by progress, seconds, estimate and spending, and why it stopped (with the gateway\'s sentence and any other models offered with their quality notes and prices); with episode it lists that episode\'s shots with job_id, result refs, cost, the supplier\'s progress while a shot runs, and the times of its latest request (sent_at and accepted_at on this computer, the gateway\'s job_started_at and job_finished_at, ended_at when this computer read the end). run_started_at is when the latest start or resume ran the batch. An uncertain shot is marked possibly_charged: it may already have been charged although its result is not known. Results name episodes with every shot done or none started in done_episodes and waiting_episodes instead of a row each; all_episodes lists every row. list shows this computer\'s batches, newest first, with other models named by ID. stop ends submitting (shots already submitted are followed to their end) or drops an awaiting batch. resume continues a stopped or interrupted batch: shots never submitted and shots that failed are submitted, and each uncertain shot is only read back by sending its original request unchanged under its original key, never resubmitted. model, resolution and ratio change the remaining shots; a model is never switched by itself, so after a failure choosing another one by its quality note, price and status is yours, and your reply says in one sentence which one and why. resume asks the person once on the money card: in the same reply, just before the call, tell the person in one sentence that the card is coming, as for video_generate. save downloads every done shot, or one episode\'s, into <dir>/<project>/<episode>/<shot>.<ext> in the working folder, skipping shots not done and never replacing a file; nothing else here is a file.',
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'stop', 'resume', 'save'], required: true },
       batch_id: batchIdParam,
       episode: { type: 'string', description: 'get: episode label whose shots are listed. save: the one episode to save.' },
       all_episodes: { type: 'boolean', description: 'get: one row for every episode, done and waiting ones included.' },
       dir: { type: 'string', description: 'save: folder in the working folder to save under; the generation default when omitted.' },
-      model, resolution, ratio, audio,
+      model, resolution, ratio,
     },
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: args.batch_id ?? 'video batches',
@@ -500,7 +542,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
           case 'save': return await saveBatch(exec, id, args.episode, args.dir)
           case 'resume': return await confirmAndStart(exec, await batches.replan(id, edits(args), exec.signal), true)
         }
-      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error)) }
+      } catch (error) { exec.signal.throwIfAborted(); return generationResult(generationFailure(error, 'video')) }
     },
   }))
 }

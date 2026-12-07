@@ -8460,7 +8460,7 @@ SHA-256: `4291d218cb45fc75d9a5f12a0f5c43d406ea01665080ac22fbcfa5b3d065477f`
 
 SHA-256: `496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5`
 
-来源：[`packages/host/muse-account/src/video-tools.ts:36`](../packages/host/muse-account/src/video-tools.ts)
+来源：[`packages/host/muse-account/src/video-tools.ts:54`](../packages/host/muse-account/src/video-tools.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

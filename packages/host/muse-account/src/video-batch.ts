@@ -12,7 +12,8 @@ import { z } from 'zod'
 import type { MuseCallBot, MuseCallLabels } from './call-labels.ts'
 import { MuseGenerationError, PORTRAIT_ID, portraitId, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId,
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationModelFamily, MuseGenerationReceipt, MuseGenerationRef,
+  MuseGenerationRequestId,
   MusePortraitFallback, MusePortraitId, MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId,
   MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
@@ -41,8 +42,10 @@ const stop = z.object({
   reason: z.enum(['failed', 'uncertain', 'over-estimate', 'stopped-by-person', 'interrupted']),
   episode: z.string().optional(), shot: z.string().optional(), job_id: jobId.optional(), text: z.string().optional(),
   kind: z.string().optional(), hint: z.string().optional(), cost_fen: fen.nullable().optional(),
-  alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
-    .optional(),
+  alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional(),
+    quality: z.string().optional(), stats: z.object({ window_days: z.number(), jobs: z.number(), done: z.number(), failed: z.number(),
+      enough: z.boolean(), fail_rate: z.number().optional(), content_rejected: z.number().optional(),
+      avg_cost_yuan: z.number().nullable().optional() }).optional() })).optional(),
 })
 /** Where a generated video lands in a video project: adjacent shots of one episode, checked by the gateway before any charge. */
 const clipPlace = z.object({
@@ -50,7 +53,10 @@ const clipPlace = z.object({
   shot_ids: z.array(z.string().regex(/^sh_[0-9a-f]{16}$/u)).min(1).max(30).readonly(),
   replaces: z.string().regex(/^cl_[0-9a-f]{16}$/u).exactOptional(), ask: z.string().max(4000).exactOptional(),
 })
-/** One video request as it was sent; its fields keep the order they were sent in. */
+/**
+ * One video request as it was sent; its fields keep the order they were sent in. `audio` stays only on requests saved before
+ * sound was left to the model, so reading such a shot back sends the same request.
+ */
 const sentBody = z.object({
   prompt: z.string().min(1), refs: z.array(ref).readonly().exactOptional(), first_frame: ref.exactOptional(),
   duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
@@ -94,7 +100,7 @@ const batchRecord = z.object({
   revision: z.number().int().nonnegative(),
   state: z.enum(['awaiting', 'running', 'stopped', 'done', 'interrupted']),
   session_id: z.string().nullable(), cwd: z.string().nullable(), project: z.string().nullable(),
-  params: z.object({ model: z.string().min(1), resolution: z.string().nullable(), ratio: ratio.nullable(), audio: z.boolean().nullable() }),
+  params: z.object({ model: z.string().min(1), resolution: z.string().nullable(), ratio: ratio.nullable() }),
   episodes: z.array(z.object({ episode: z.string().min(1).max(20), shots: z.array(shotRecord).min(1) })).min(1),
   stop: stop.optional(),
   created_at: z.string(), started_at: z.string(), finished_at: z.string().nullable(),
@@ -292,8 +298,8 @@ export function parseVideoBatchId(value: string): MuseVideoBatchId {
 const clause = (text: string): string => text.replace(/[。．.！!？?；;，,\s]+$/u, '')
 
 /**
- * Check video parameters against the gateway's model list: the model must be listed and usable, and resolution, ratio and
- * sound must be among the model's own choices when the gateway names them.
+ * Check video parameters against the gateway's model list: the model must be listed and usable, and resolution and ratio
+ * must be among the model's own choices when the gateway names them.
  * @param models - The gateway's video models.
  * @param params - The parameters to check.
  * @returns What is wrong, in a sentence for the person, or undefined.
@@ -309,7 +315,6 @@ export function videoParamsProblem(models: readonly MuseGenerationModel[], param
   if (params.ratio !== null && model.ratios !== undefined && !model.ratios.includes(params.ratio)) {
     return `${model.id} 没有 ${params.ratio} 画幅，可选 ${model.ratios.join('、')}。`
   }
-  if (params.audio === true && model.audio === false) return `${model.id} 不能带声音。`
   return undefined
 }
 
@@ -599,41 +604,58 @@ type OtherModel = NonNullable<NonNullable<MuseVideoBatchRecord['stop']>['alterna
 const PRICE_UNITS: Readonly<Record<NonNullable<NonNullable<OtherModel['price']>['unit']>, string>> = { image: '张', second: '秒', token: 'token' }
 
 /**
- * One model the gateway offered with a stop, with its price and whether it is failing too.
+ * What the gateway measured for an offered model, in a few words.
+ * @param stats - The gateway's measurement.
+ * @returns The failure rate and job count, or that too few jobs were measured.
+ */
+function measuredWords(stats: NonNullable<OtherModel['stats']>): string {
+  if (!stats.enough || stats.fail_rate === undefined) return `；实测：近 ${String(stats.window_days)} 天只有 ${String(stats.jobs)} 单，太少，别当真`
+  return `；实测：近 ${String(stats.window_days)} 天 ${String(stats.jobs)} 单，失败 ${String(Math.round(stats.fail_rate * 1000) / 10)}%`
+    + (stats.content_rejected === undefined ? '' : `，审核拒 ${String(stats.content_rejected)} 单`)
+}
+
+/**
+ * One model the gateway offered with a stop, with its price, whether it is failing too, its quality note and what the gateway
+ * measured for it.
  * @param model - The offered model.
- * @returns The model id followed by its price in brackets.
+ * @returns The model id followed by those in brackets.
  */
 function otherModel(model: OtherModel): string {
   const perUnit = model.price?.yuan_per_unit
   const unit = model.price?.unit === undefined ? '' : `/${PRICE_UNITS[model.price.unit]}`
   const priced = perUnit === undefined || perUnit === null ? '价格未知' : `¥${perUnit}${unit}`
-  return `${model.id}（${priced}${model.status === 'failing' ? '，也在出错' : ''}）`
+  return `${model.id}（${priced}${model.status === 'failing' ? '，也在出错' : ''}${model.quality === undefined ? '' : `；效果：${model.quality}`}`
+    + `${model.stats === undefined ? '' : measuredWords(model.stats)}）`
 }
 
+/** Who decides on another video model after a stop, and what the reply says. */
+const OTHER_MODEL_CHOICE = '换不换由你按效果说明、实测数、价钱和状态判断，不会自动换：换就把选中的 model 给 video_batch resume，并在回复里一句话说清用了哪个、为什么'
+
 /**
- * The resume hint naming the other video models the gateway offered with a stop, and how the person picks one.
+ * The resume hint naming the other video models the gateway offered with a stop, with their prices and quality notes, and that
+ * choosing one is the agent's call.
  * @param halted - The batch's stop, when it has one.
  * @returns The hint, or an empty string when the gateway named no other model.
  */
 function otherModels(halted: MuseVideoBatchRecord['stop']): string {
   return halted?.alternatives === undefined || halted.alternatives.length === 0 ? ''
-    : `；网关提到的其他模型有 ${halted.alternatives.map(otherModel).join('、')}。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume`
+    : `；网关提到的其他模型有 ${halted.alternatives.map(otherModel).join('、')}。${OTHER_MODEL_CHOICE}`
 }
 
 /** The gateway's failure kind for a shot that the supplier's content review refused. */
 const CONTENT_REJECTED = 'content_rejected'
 
 /**
- * The two choices offered after the supplier's content review refused a shot: a rewritten prompt in a new batch, or another
- * model for the rest of this batch. Both are confirmed on the money card again.
+ * The two ways on after the supplier's content review refused a shot: a rewritten prompt in a new batch, or another model for
+ * the rest of this batch. The agent chooses; both are confirmed on the money card again.
  * @param when - When the batch can go on, as a clause ending in a comma, or an empty string when it can go on now.
  * @returns The guidance.
  */
 function reviewChoices(when: string): string {
-  return '用 ask_user_question 让对方选「改提示词」还是「换模型」，同一句话在不同模型上审核松紧不同。'
-    + `改提示词：和对方改好这一镜的提示词或参考图，${when}用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。`
-    + `换模型：用 video_settings get 把这一批以外能用的模型、价格和说明列给对方选，说明写着审核较严的放后面；${when}把选中的 model 给 video_batch resume。`
-    + '两样都会在卡片上再确认一次；不出了就停在这里。'
+  return '按审核结果定下一步：同一句话在不同模型上审核松紧不同，可以改提示词，也可以换模型，由你判断，在回复里一句话说清做了哪样、为什么。'
+    + `改提示词：改好这一镜的提示词或参考图，${when}用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。`
+    + '换模型：用 video_settings get 看这一批以外能用的模型的效果说明、每秒价钱和说明，说明写着审核较严的放后面；'
+    + `${when}把选中的 model 给 video_batch resume。两样都会在卡片上再确认一次；不出了就停在这里。`
 }
 
 /**
@@ -816,17 +838,6 @@ export class MuseVideoBatches {
     await Promise.all(told.map(async (record) => { await this.flush(record) }))
   }
 
-  /**
-   * Whether a batch shot sent without sound made this job; the request last sent under the shot's key decides.
-   * @param jobId - A generation job.
-   * @returns True when the job is a batch shot whose request carried `audio: false`.
-   */
-  silent(jobId: MuseGenerationJobId): boolean {
-    for (const record of this.records.values()) {
-      if (shotsOf(record).some(({ shot }) => shot.job_id === jobId && shot.sent?.body.audio === false)) return true
-    }
-    return false
-  }
 
   /**
    * The gateway's video models with prices, status and choices.
@@ -834,7 +845,16 @@ export class MuseVideoBatches {
    * @returns The models.
    */
   async models(signal?: AbortSignal): Promise<readonly MuseGenerationModel[]> {
-    return (await this.options.client.models(signal)).video.models
+    return (await this.listing(signal)).models
+  }
+
+  /**
+   * The gateway's video models with its remark on their resolutions.
+   * @param signal - Caller cancellation.
+   * @returns The models, and `resolution_note` when the gateway sent one.
+   */
+  async listing(signal?: AbortSignal): Promise<MuseGenerationModelFamily> {
+    return (await this.options.client.models(signal)).video
   }
 
   /**
@@ -943,9 +963,8 @@ export class MuseVideoBatches {
       delete shot.progress
       delete shot.timing
     }
-    const shown = (value: string | boolean | null) => value === null ? '默认' : value === true ? '带声音' : value === false ? '不带声音' : value
-    const names: ReadonlyArray<[keyof MuseVideoBatchParams, string]> = [['model', '模型'], ['resolution', '清晰度'], ['ratio', '画幅'],
-      ['audio', '声音']]
+    const shown = (value: string | null) => value ?? '默认'
+    const names: ReadonlyArray<[keyof MuseVideoBatchParams, string]> = [['model', '模型'], ['resolution', '清晰度'], ['ratio', '画幅']]
     const changes = names.filter(([key]) => record.params[key] !== saved.params[key])
       .map(([key, name]) => `${name} ${shown(saved.params[key])} → ${shown(record.params[key])}`)
     if (changes.length > 0) await this.checkParams(record, signal)
@@ -1063,8 +1082,8 @@ export class MuseVideoBatches {
   }
 
   private edited(params: MuseVideoBatchParams, edits: MuseVideoBatchEdits): MuseVideoBatchParams {
-    return { model: edits.model ?? params.model, resolution: edits.resolution ?? params.resolution,
-      ratio: edits.ratio ?? params.ratio, audio: edits.audio ?? params.audio }
+    return { model: edits.model ?? params.model, resolution: edits.resolution === undefined ? params.resolution : edits.resolution,
+      ratio: edits.ratio ?? params.ratio }
   }
 
   /** Check the parameters and the length of every shot to be submitted against the gateway's model list. */
@@ -1262,7 +1281,7 @@ export class MuseVideoBatches {
     const body: ShotRequest = { prompt: shot.prompt, ...(refs.length === 0 ? {} : { refs }),
       ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
-      ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }),
+      ...(record.project === null ? {} : { project: record.project }),
       purpose: 'shot', ...episodeNumber(episode.episode), ...(shot.clip === undefined ? {} : { clip: shot.clip }),
       expected_quote_fen: shot.estimate_fen,
       ...(portraitsOf(shot).some(id => (record.portrait_fallback ?? []).some(entry => entry.char_id === id))
