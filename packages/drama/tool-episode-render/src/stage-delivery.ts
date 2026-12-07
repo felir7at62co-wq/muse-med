@@ -742,6 +742,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.map(clip => clip.startUs / 1_000_000).slice(1),
       ...(input.settings.unattendedReview === true ? { unattended: true } : {}),
+      ...(input.settings.deferListening === true ? { deferListening: true } : {}),
       ...(input.contentReviewVerifier === undefined ? {} : { verifier: input.contentReviewVerifier }) }).catch(async (error: unknown) => {
       if (input.settings.unattendedReview !== true || !(error instanceof Error) || !error.message.includes('成片字幕或规格审查未通过')) throw error
       await recordEpisodeReview(project, { episode, sha256, working_output: output, status: 'repair_required', pending: [error.message] })

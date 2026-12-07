@@ -677,6 +677,8 @@ export interface RenderSettings {
    * items instead of refusing the episode. Set per call from the session coordinator's mode; never from model input.
    */
   readonly unattendedReview?: boolean
+  /** Host verified the active production request and allows the otherwise strict candidate to wait for human listening. */
+  readonly deferListening?: boolean
 }
 
 /** One audio mix: the three gains and the two boundaries the graph cuts at. */
