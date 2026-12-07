@@ -253,6 +253,18 @@ def test_notes_include_a_separate_checklist_named_after_the_draft(tmp_path):
     assert [f['at'] for f in tr.rule_r1(draft)] == ['第1集-核对单.md 第2行']
 
 
+def test_a_rerun_beside_its_baseline_and_the_rerun_s_checklist_are_not_the_baseline_s_notes(tmp_path):
+    p = tmp_path / '第1集.md'
+    p.write_text('第1集\n\n1-1 码头 日 外\n人物：林夏\n林夏：杂总。\n', encoding='utf-8')
+    (tmp_path / '第1集-核对单2.md').write_text('| 01:66 | 帧 |\n', encoding='utf-8')
+    (tmp_path / '第1集-回归1-abc.md').write_text('第1集\n\n## 说明\n| 01:77 | 帧 |\n', encoding='utf-8')
+    (tmp_path / '第1集-回归1-abc-核对单.md').write_text('| 01:88 | 正文写「杂种」 |\n', encoding='utf-8')
+    draft = tr.Draft(str(p))
+    assert sorted({ln.label for ln in draft.notes}) == ['第1集-核对单2.md']
+    assert [f['at'] for f in tr.rule_r1(draft)] == ['第1集-核对单2.md 第1行']
+    assert tr.rule_r2(draft) == []
+
+
 def test_r3_lists_speakers_off_their_scene_cast_line_and_r4_names_no_earlier_episode_uses(world):
     draft = tr.Draft(str(world['folder'] / '第2集-旧.md'))
     assert [f['what'] for f in tr.rule_r3(draft)] == ['周屿 说话，但不在这场的人物行']

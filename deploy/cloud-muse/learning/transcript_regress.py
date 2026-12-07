@@ -12,8 +12,9 @@ words), with the draft lines behind the verdict and the tester's evidence images
 <root> is the folder the draft paths are relative to, usually a 剧本库. `--baseline` checks the draft each case was written from;
 every case must come out 又错了 there before the cases are trusted on reruns. `--name` gives the rerun drafts' paths with
 `{drama}` and `{episode}`, for example `'{drama}/第{episode}集-回归-<commit>.md'`. A draft's notes are its lines from the first
-heading that names 说明, 核对, 备注, 依据 or 存疑 (or a `---` line, or a line saying 不属于正文) to the end, plus every sibling file
-named `<draft stem>-*.md` such as a separate 核对单; the lines before are the body.
+heading that names 说明, 核对, 备注, 依据 or 存疑 (or a `---` line, or a line saying 不属于正文) to the end, plus every separate
+核对单 beside it, named `<draft stem>-核对单*.md`; the lines before are the body. Other files named after the draft, such as the
+reruns `第1集-回归1-….md` beside a baseline `第1集.md`, are drafts of their own.
 
 Every checked draft also gets general checks, reported whether or not a case uses them:
   R1  time format: in m:ss the seconds stay under 60, and a range neither ends in total seconds (01:31.5–133) nor runs backwards
@@ -279,7 +280,7 @@ class Draft:
         stem = os.path.splitext(os.path.basename(path))[0]
         folder = os.path.dirname(path) or "."
         for name in sorted(os.listdir(folder)):
-            if name.startswith(stem + "-") and name.endswith(".md"):
+            if name.startswith(stem + "-核对单") and name.endswith(".md"):
                 for n, raw in enumerate(read_text(os.path.join(folder, name)).splitlines(), 1):
                     if raw.strip():
                         self.notes.append(Line(name, n, raw, "notes"))
