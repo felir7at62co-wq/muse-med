@@ -39,7 +39,7 @@ type Status = typeof statuses[number]
 /** Advisory observations from an unanchored or unscored window; never pronunciation approval. */
 type WindowDiagnostic = {
   readonly reason: typeof diagnosticReasons[number]
-  readonly observed_tokens: readonly { readonly token: string; readonly seconds: number }[]
+  readonly observed_tokens: { readonly token: string; readonly seconds: number }[]
   readonly truncated: boolean
 }
 type WindowResult = Window & {
