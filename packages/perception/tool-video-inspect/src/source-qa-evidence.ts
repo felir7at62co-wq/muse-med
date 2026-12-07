@@ -98,8 +98,10 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
     catch { signal.throwIfAborted(); return false }
   }
   const readOwner = (owner: Session) => ({
+    id: owner.id,
     workspace: ctx.sandboxPolicy.resolve({ session: owner }).workspaceRoot,
     delegated: owner.header.origin === 'subagent',
+    parent: owner.header.parentSession,
     reviews: Object.values(reviewsOf(readReviews, owner)).filter(row => row.id === binding.reviewId)
       .map(row => ({ row, owned: sourceQaOwnsReview(readSourceQa, owner, row.id, row.path) })),
     issuance: sourceQaStateOf(readSourceQa, owner),
@@ -114,7 +116,10 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
     const id = SessionId(binding.sessionId)
     const live = ctx.get('sessions')?.get(id)
     const saved = live === undefined ? await ctx.get('sessionQuery')?.inspectSession(id, readOwner, signal) : readOwner(live)
-    if (saved === undefined || saved.delegated || !await containsProject(saved.workspace)) throw Error('SOURCE_QA_SESSION: 找不到同项目的原始审看会话。')
+    // The ordinary caller can consume evidence issued by its own direct reviewer.
+    if (saved?.id !== id || (saved.delegated && saved.parent !== session.id) || !await containsProject(saved.workspace)) {
+      throw Error('SOURCE_QA_SESSION: 找不到同项目的原始审看会话。')
+    }
     return saved
   }
   const owner = await capture()
@@ -145,19 +150,22 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   const inspection = await read(binding.inspectionPath, binding.inspectionSha256)
   if (new TextDecoder('utf-8', { fatal: true }).decode(inspection.bytes) !== reviewEvidenceJson(review)) throw Error('SOURCE_QA_REVIEW: 报告不是当前会话的准确完整观察记录。')
   const issuance = owner.issuance
-  const pending = (names: readonly string[]) => [...Object.values(issuance.native), ...Object.values(issuance.nested)]
+  const pending = (state: typeof issuance, names: readonly string[]) => [...Object.values(state.native), ...Object.values(state.nested)]
     .some(name => names.includes(name))
   const pendingMessage = ocrBinding === undefined
     ? 'SOURCE_QA_TOOL_PENDING: 实际工具结果尚在提交。结束当前run_code，在下一次独立调用继续；保留已有审看文件。'
     : 'SOURCE_QA_TOOL_PENDING: 实际工具结果尚在提交。结束当前run_code，在下一次独立调用继续render或stage_delivery；保留已有OCR和审看文件。'
   if (ocr !== undefined && ocrBinding !== undefined) {
     let ocrIssued = false
-    for (const [file, issued] of Object.entries(issuance.ocr)) {
+    // A parent may perform OCR itself and assign the frame observations to its direct reviewer.
+    const ocrIssuers = owner.delegated && owner.parent === session.id
+      ? [issuance, sourceQaStateOf(readSourceQa, session)] : [issuance]
+    for (const [file, issued] of ocrIssuers.flatMap(state => Object.entries(state.ocr))) {
       if (issued.source_version === review.source_version && issued.sha256 === ocrBinding.ocrSha256
         && await sameTarget(file, ocr.target) && await sameTarget(issued.path, source)) { ocrIssued = true; break }
     }
     if (!ocrIssued) {
-      if (pending(['video_ocr'])) throw Error(pendingMessage)
+      if (ocrIssuers.some(state => pending(state, ['video_ocr']))) throw Error(pendingMessage)
       throw Error('SOURCE_QA_OCR: 未找到当前会话成功且绑定完整摘要的video_ocr结果；旧记录须实际重扫。')
     }
   }
@@ -168,7 +176,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
       && await sameTarget(issued.path, source)) { inspected = true; break }
   }
   if (!inspected) {
-    if (pending(['video_inspect', 'video_source_review'])) throw Error(pendingMessage)
+    if (pending(issuance, ['video_inspect', 'video_source_review'])) throw Error(pendingMessage)
     throw Error(`SOURCE_QA_REVIEW: 报告路径不是当前会话成功${reviewTool}完整审看输出。`)
   }
   if ((await ctx.fs.stat(source, signal))?.version !== review.source_version
