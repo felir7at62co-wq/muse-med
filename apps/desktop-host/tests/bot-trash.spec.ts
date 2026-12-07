@@ -211,8 +211,10 @@ describe('the bin on disk', () => {
     appendLog(root, { at: NOW.toISOString(), session: 's', outcome: 'moved', kind: 'other', from: 'a', to: '.回收站/x' })
     appendLog(root, { at: NOW.toISOString(), session: 's', outcome: 'deleted', kind: 'intermediate', from: 'b', count: 3 })
     expect(readLog(root).map(line => line.from)).toEqual(['a', 'b'])
-    expect(() => { appendLog('/nonexistent-root-for-the-bin/x', { at: NOW.toISOString(), session: 's', outcome: 'moved', kind: 'other', from: 'a' }) }).not.toThrow()
-    expect(readLog('/nonexistent-root-for-the-bin/x')).toEqual([])
+    const blockedRoot = join(root, 'file-instead-of-directory')
+    writeFileSync(blockedRoot, '')
+    expect(() => { appendLog(blockedRoot, { at: NOW.toISOString(), session: 's', outcome: 'moved', kind: 'other', from: 'a' }) }).not.toThrow()
+    expect(readLog(blockedRoot)).toEqual([])
   })
 })
 
@@ -256,7 +258,7 @@ async function boot(config: Partial<BotTrash.Config> = {}) {
   return { ctx, fiber, root, outside, session, sh, day, bin: (...parts: string[]) => join(root, '.回收站', ...parts) }
 }
 
-describe('a Bot shell call going through the replacement rm', () => {
+describe.skipIf(process.platform === 'win32')('a Bot POSIX shell call going through the replacement rm', () => {
   it('moves a deliverable into the bin, logs it, and succeeds quietly', async () => {
     const t = await boot()
     mkdirSync(join(t.root, '改编监督/新本/final'), { recursive: true })
@@ -426,7 +428,7 @@ describe('a Bot shell call going through the replacement rm', () => {
   })
 })
 
-describe('the plugin', () => {
+describe.skipIf(process.platform === 'win32')('the POSIX shell plugin', () => {
   it('puts its directory first on PATH once, and gives a call the facts the replacement reads', async () => {
     const before = process.env['PATH'] ?? ''
     const t = await boot({ deliverableDays: 30, otherDays: 3, capMegabytes: 100, tooBigMegabytes: 50 })
@@ -447,17 +449,10 @@ describe('the plugin', () => {
     ])
   })
 
-  it('refuses a root that is not absolute, and does nothing where its commands are missing or on Windows', async () => {
+  it('refuses a root that is not absolute and does nothing where its commands are missing', async () => {
     await expect(boot({ root: 'relative/dir' })).rejects.toThrow(/absolute/u)
     const missing = await boot({ binDirectory: temp('muse-bot-trash-empty-bin-') })
     expect(missing.ctx.shellEnv.list()).toEqual([])
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
-    Object.defineProperty(process, 'platform', { value: 'win32' })
-    try {
-      expect((await boot()).ctx.shellEnv.list()).toEqual([])
-    } finally {
-      if (platform !== undefined) Object.defineProperty(process, 'platform', platform)
-    }
   })
 
   it('removes its variables when it is disposed', async () => {
@@ -466,4 +461,11 @@ describe('the plugin', () => {
     await t.fiber.dispose()
     expect(t.ctx.shellEnv.list()).toEqual([])
   })
+})
+
+it.runIf(process.platform === 'win32')('leaves Windows PATH and the shell environment unchanged', async () => {
+  const path = process.env['PATH']
+  const t = await boot()
+  expect(process.env['PATH']).toBe(path)
+  expect(t.ctx.shellEnv.list()).toEqual([])
 })
