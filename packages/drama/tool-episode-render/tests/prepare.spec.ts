@@ -366,16 +366,17 @@ describe('prepareEpisode', () => {
     const shotsPath = join(project, 'ep02-shots.json')
     const subtitle = join(project, 'ep02-source.srt')
     await writePlaceholder(join(project, 'episode_packages', '02', 'package.json'), '{"video_tasks":[{},{}]}')
+    await writePlaceholder(join(project, 'media', 'p1-clean.mp4'), 'bytes of p1-clean.mp4')
+    await writePlaceholder(join(project, 'media', 'p2-clean.mp4'), 'bytes of p2-clean.mp4')
+    const expected = await fileSha256(join(project, 'media', 'p1-clean.mp4'))
     await writeFile(shotsPath, JSON.stringify({
       shots: [
-        { shot: 1, package: 2, video: 'media/p1-clean.mp4' },
+        { shot: 1, package: 2, video: 'media/p1-clean.mp4', expected_video_sha256: expected.toUpperCase(),
+          expected_audio_sha256: expected },
         { shot: 2, video: 'media/p2-clean.mp4' },
       ],
     }), 'utf8')
     await writeFile(subtitle, srtDocument([{ start: '00:00:01,000', end: '00:00:02,000', text: '台词' }]), 'utf8')
-    for (const name of ['p1-clean.mp4', 'p2-clean.mp4']) {
-      await writePlaceholder(join(project, 'media', name), `bytes of ${name}`)
-    }
     const paths = episodePaths(project, '02')
     const channel = stubChannel([
       probeHandler({
@@ -416,7 +417,7 @@ describe('prepareEpisode', () => {
       shots: { shot: number; package?: number; video: string; sha256: string; package_sha256?: string }[]
     }
     expect(selected.shots[0]).toMatchObject({ shot: 1, package: 2, video: join(project, 'media', 'p1-clean.mp4') })
-    expect(selected.shots[0]?.sha256).toMatch(/^[a-f0-9]{64}$/)
+    expect(selected.shots[0]?.sha256).toBe(expected)
     expect(selected.shots[0]?.package_sha256).toMatch(/^[a-f0-9]{64}$/)
     expect(selected.shots[1]).not.toHaveProperty('package_sha256')
     expect(selected.shots[1]).not.toHaveProperty('package')
@@ -439,6 +440,28 @@ describe('prepareEpisode', () => {
       '-filter_complex', masterAudioFilter(prepared.timeline.clips),
       '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', '48000', paths.masterAudio,
     ])
+  })
+
+  it.each(['video', 'audio'])('keeps existing prepared files when an unchanged shot selects the wrong %s', async (kind) => {
+    const project = await tempProject()
+    temporary.push(project)
+    const paths = episodePaths(project, '02')
+    const source = join(project, 'chosen.mp4'), oldTake = join(project, 'old.mp4')
+    const shotsPath = join(project, 'shots.json'), subtitle = join(project, 'input.srt')
+    await writePlaceholder(source, 'selected take')
+    await writePlaceholder(oldTake, 'different take for the same shot')
+    await writePlaceholder(subtitle, srtDocument([{ start: '00:00:00,000', end: '00:00:00,500', text: '一句话' }]))
+    await writePlaceholder(paths.sources, 'the previous prepared manifest')
+    await writePlaceholder(join(paths.videoDir, 'shot_001.mp4'), 'the previous prepared take')
+    const expected = await fileSha256(source)
+    await writeFile(shotsPath, JSON.stringify({ shots: [{ shot: 1, video: kind === 'video' ? oldTake : source,
+      audio: oldTake, [`expected_${kind}_sha256`]: expected }] }), 'utf8')
+
+    await expect(prepareEpisode({ toolkit: toolkit([]), project, episode: '02', shotsPath, subtitleSrt: subtitle }))
+      .rejects.toThrow(`镜头 1 ${kind === 'video' ? '画面' : '音轨'}与此前选片摘要不符`)
+    expect(await readFile(paths.sources, 'utf8')).toBe('the previous prepared manifest')
+    expect(await readFile(join(paths.videoDir, 'shot_001.mp4'), 'utf8')).toBe('the previous prepared take')
+    expect(await pathExists(paths.masterAudio)).toBe(false)
   })
 
   it.each([true, false])('checks repeated complete clips by content, with equal bytes: %s', async (sameBytes) => {

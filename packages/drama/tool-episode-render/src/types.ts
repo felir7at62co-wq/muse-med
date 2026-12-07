@@ -166,6 +166,10 @@ export interface ShotSource {
   readonly video: string
   /** Absolute path of the audio that supplies this shot's sound; the video's own track when the manifest omits it. */
   readonly audio: string
+  /** Expected picture digest kept from the earlier selection when this shot is unchanged. */
+  readonly expectedVideoSha256?: string
+  /** Expected audio-source digest kept from the earlier selection when this shot is unchanged. */
+  readonly expectedAudioSha256?: string
 }
 
 /** One subtitle cue, positioned in seconds. */

@@ -135,6 +135,14 @@ function resolveAgainst(project: string, path: string): string {
   return isAbsolute(path) ? path : resolve(project, path)
 }
 
+function optionalShotDigest(value: unknown, manifest: string, shot: number, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/iu.test(value)) {
+    throw new Error(`${manifest}：镜头 ${shot} 的 ${field} 必须为 64 位十六进制。`)
+  }
+  return value.toLowerCase()
+}
+
 /**
  * Read and validate one shot-sources manifest.
  * @param document - The parsed JSON value.
@@ -153,7 +161,14 @@ export function parseShotManifest(document: unknown, path: string): ShotSource[]
       throw new Error(`${path}：第 ${String(index + 1)} 行不是对象。`
         + '请提供 {"shot":N,"video":"<成片路径>","audio":"<可选音轨路径>"} 形式的行。')
     }
-    const row = entry as { shot?: unknown; video?: unknown; audio?: unknown; package?: unknown }
+    const row = entry as {
+      shot?: unknown
+      video?: unknown
+      audio?: unknown
+      package?: unknown
+      expected_video_sha256?: unknown
+      expected_audio_sha256?: unknown
+    }
     if (row.package !== undefined && (!Number.isInteger(row.package) || (row.package as number) < 1)) {
       throw new Error(`${path}：package 必须是 video_tasks 中从 1 开始的整数包号，不得从镜头号猜测。`)
     }
@@ -168,11 +183,16 @@ export function parseShotManifest(document: unknown, path: string): ShotSource[]
       throw new Error(`${path}：镜头 ${String(row.shot)} 的 audio 不是非空字符串。`
         + '请填该镜音轨文件的路径，或整行省略 audio 以使用成片自带的音轨。')
     }
+    const shot = row.shot as number
+    const expectedVideoSha256 = optionalShotDigest(row.expected_video_sha256, path, shot, 'expected_video_sha256')
+    const expectedAudioSha256 = optionalShotDigest(row.expected_audio_sha256, path, shot, 'expected_audio_sha256')
     return {
-      shot: row.shot as number,
+      shot,
       ...(row.package === undefined ? {} : { package: row.package as number }),
       video: row.video,
       audio: typeof row.audio === 'string' ? row.audio : row.video,
+      ...(expectedVideoSha256 === undefined ? {} : { expectedVideoSha256 }),
+      ...(expectedAudioSha256 === undefined ? {} : { expectedAudioSha256 }),
     }
   })
   if (rows.length === 0) {
@@ -368,6 +388,16 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
   await assertVideosAllowed(input.project, rows.flatMap(row => [
     resolveAgainst(input.project, row.video), resolveAgainst(input.project, row.audio),
   ]))
+  for (const row of rows) {
+    if (row.expectedVideoSha256 !== undefined
+      && await fileSha256(resolveAgainst(input.project, row.video)) !== row.expectedVideoSha256) {
+      throw new Error(`EP${input.episode} 镜头 ${row.shot} 画面与此前选片摘要不符，请核对当前返工范围。`)
+    }
+    if (row.expectedAudioSha256 !== undefined
+      && await fileSha256(resolveAgainst(input.project, row.audio)) !== row.expectedAudioSha256) {
+      throw new Error(`EP${input.episode} 镜头 ${row.shot} 音轨与此前选片摘要不符，请核对当前返工范围。`)
+    }
+  }
   const shots = await resolveShots(input.toolkit, input.project, rows, delivery.fps)
   const endingEffectFit = priorFit ?? input.defaultEndingEffectFit
   const timeline = { ...appendClips(shots.map(shot => shot.durationUs)), delivery,
@@ -391,6 +421,9 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
     const target = resolve(paths.videoDir, shotFileName(shot.source.shot))
     await copyFile(shot.video, target)
     const sha256 = await fileSha256(target)
+    if (shot.source.expectedVideoSha256 !== undefined && sha256 !== shot.source.expectedVideoSha256) {
+      throw new Error(`镜头 ${shot.source.shot} 复制期间画面与返工清单的选片摘要不符，请重新核对。`)
+    }
     const review = byShot.get(shot.source.shot)
     if (review !== undefined && review.videoSha256 !== sha256) {
       throw new Error(`镜头 ${shot.source.shot} 复制期间已审核画面变化，请重新核对。`)
@@ -404,7 +437,9 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
     }
     written.push(target)
     selected.push({
-      ...shot.source, video: shot.video, audio: shot.audio, sha256,
+      shot: shot.source.shot,
+      ...(shot.source.package === undefined ? {} : { package: shot.source.package }),
+      video: shot.video, audio: shot.audio, sha256,
       ...(shot.source.package === undefined || packageHash === undefined ? {} : { package_sha256: packageHash }),
       ...(review === undefined ? {} : { audio_sha256: review.audioSha256, review_sha256: review.reviewSha256 }),
     })
@@ -416,6 +451,11 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
 
   await mkdir(resolve(input.project, 'audio'), { recursive: true })
   await buildMaster(input.toolkit, shots.map(shot => shot.audio), timeline.clips, paths.masterAudio)
+  for (const shot of shots) {
+    if (shot.source.expectedAudioSha256 !== undefined && await fileSha256(shot.audio) !== shot.source.expectedAudioSha256) {
+      throw new Error(`镜头 ${shot.source.shot} 准备期间音轨与返工清单的选片摘要不符，请重新核对。`)
+    }
+  }
   const masterAudioSha256 = reviewed.length > 0 || subtitleClock !== undefined
     || timeline.delivery.subtitle?.require_speech_coverage === true
     ? await fileSha256(paths.masterAudio) : undefined
