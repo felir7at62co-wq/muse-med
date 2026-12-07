@@ -46,6 +46,22 @@ it('accepts only an explicit start-now permission and a credential-free busy dis
   expect(readVoiceCoordination({ ...request, state: 'busy', blocking_state: 'reserved' }, request)).toMatchObject({ blocking_state: 'reserved' })
   expect(readVoiceCoordination({ ...request, state: 'available' }, request)).toMatchObject({ state: 'available' })
 })
+it('projects when and whose a busy registration is, and ignores the reported operation key', () => {
+  const busy = { ...request, state: 'busy', blocking_state: 'submitted' }
+  expect(readVoiceCoordination({ ...busy, blocked_since: 0, reconcile_after: 1_800_000, same_account: true,
+    blocking_operation_key: 'earlier-key' }, request)).toEqual({ state: 'busy', script_id: 2708, character_id: 'zhou',
+    voice_period_id: 'adult', blocking_state: 'submitted', blocked_since: 0, reconcile_after: 1_800_000, same_account: true })
+  expect(readVoiceCoordination({ ...busy, same_account: false }, request)).toEqual({ state: 'busy', script_id: 2708,
+    character_id: 'zhou', voice_period_id: 'adult', blocking_state: 'submitted', same_account: false })
+  expect(readVoiceCoordination({ ...request, state: 'available', blocked_since: 5, same_account: true }, request))
+    .toEqual({ state: 'available', script_id: 2708, character_id: 'zhou', voice_period_id: 'adult' })
+})
+it.each([{ blocked_since: -1 }, { blocked_since: 1.5 }, { blocked_since: '1' }, { blocked_since: null },
+  { reconcile_after: Number.MAX_SAFE_INTEGER + 1 }, { reconcile_after: '2026-12-07' }, { same_account: 'true' }, { same_account: 1 }])(
+  'rejects an unreadable busy time or holder %j', (change) => {
+    expect(() => readVoiceCoordination({ ...request, state: 'busy', blocking_state: 'submitted', ...change }, request))
+      .toThrow('Unreadable shared voice coordination response')
+  })
 it('keeps credentials in the Host provider and strips provider text from failures', async () => {
   const ctx = new Context()
   const call = vi.fn(async () => reserved)

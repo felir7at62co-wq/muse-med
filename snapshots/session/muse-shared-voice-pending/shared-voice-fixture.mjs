@@ -7,7 +7,9 @@ export function apply(ctx) {
       || request.operation_key !== 'offline-original-voice-key') {
       throw new Error('Unexpected offline voice coordination request')
     }
-    return { state: 'busy', script_id: 2708, character_id: 'zhou', voice_period_id: 'adult', blocking_state: 'submitted' }
+    // Another member's registration, submitted 2026-12-07 21:30 Beijing time; the gateway checks it 24 hours later.
+    return { state: 'busy', script_id: 2708, character_id: 'zhou', voice_period_id: 'adult', blocking_state: 'submitted',
+      blocked_since: 1796650200000, reconcile_after: 1796736600000, same_account: false }
   } }))
   ctx.effect(() => {
     const original = globalThis.fetch

@@ -439,7 +439,7 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 已明确删除、此前已就绪的声线可以接受另行授权的替代登记。新操作发出 POST 前，[网关](../../../services/muse-accounts/README.zh.md#shared-voice-registration)必须退役原操作，并返回 replaces_asset_id，与完整本地清单中同槽位的已删除资产匹配。删除证据缺失、矛盾或未经共享登记跟踪时仍保持待处理。替换已删除声线不会重新开放结果不确定的原请求，也不允许用其 key 再发 POST。
 
-新分期角色音频须同时提供这两项身份字段，仅未分期旧音频可省略。coordination_unavailable、coordination_busy 和 coordination_pending 返回 submission_attempted=false、retry_registration=false 和原 key。保留候选并对账原操作，不能重试登记或删除身份字段。待处理状态只影响声线登记，无此参考的已授权初始视频或其他独立工作可继续。
+新分期角色音频须同时提供这两项身份字段，仅未分期旧音频可省略。coordination_unavailable、coordination_busy 和 coordination_pending 返回 submission_attempted=false、retry_registration=false 和原 key。保留候选并对账原操作，不能重试登记或删除身份字段。待处理状态只影响声线登记，无此参考的已授权初始视频或其他独立工作可继续。槽位被一次已提交、还没登记完的登记占着时，coordination_busy 另返回 character_id、voice_period_id，网关提供时再返回北京时间的 blocked_since、reconcile_after 和 same_account（是否调用者本账号占着）；next 说明换 key 或换样本仍会卡住，应在 reconcile_after 以后再试，届时网关核对剧变资产并核销或释放槽位。
 
 voice_reference_pending 与协调等待不同，reason_code 为 asset-missing、asset-deleted、asset-liveness-unknown 或 asset-identity-changed。保留候选和原 key，沿精确 audio_get 核对资产，不另发登记 POST。POST 尚未尝试时 submission_attempted=false；已经尝试 POST 后保留 submission_attempted=true 和实际 registration_created_asset_id。该标记不证明登记成功，待处理也不能证明没有写入。work_can_continue=true 指独立工作可继续。项目、类别、资产 ID 或协议数据矛盾仍拒绝调用。
 
