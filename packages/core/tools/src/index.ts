@@ -60,6 +60,15 @@ interface ToolView {
   readonly restrictableNames: ReadonlySet<string>
 }
 
+/** One scope's {@link ToolView} with the layers and layer versions it was derived from. */
+interface CachedToolView {
+  readonly view: ToolView
+  /** The global layer, then the scope's chain layers nearest last, as read when the view was derived. */
+  readonly layers: readonly ToolLayer[]
+  /** {@link ToolLayer.version} of each entry of {@link layers} when the view was derived. */
+  readonly versions: readonly number[]
+}
+
 /** One scope's complete tool-registry contribution. */
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolRegistration>
@@ -70,6 +79,41 @@ class ToolLayer implements ScopeLayer {
     this.tools = new NamedEntries(name => new Error(scope === undefined
       ? `tool "${name}" is already registered (for a per-agent variant, register through that agent's \`agent.ctx\` instead)`
       : `tool "${name}" is already registered in this scope`))
+  }
+
+  /**
+   * Counts every change to {@link tools} and {@link restrictions}, the two tables a {@link ToolView} is derived from.
+   * Change them only through {@link insertTool} and {@link appendRestriction}.
+   */
+  version = 0
+
+  /**
+   * Register one tool in this layer.
+   * @param name - tool name, unique within the layer.
+   * @param registration - the definition and its step-time condition.
+   * @returns an idempotent undo; the registration and the undo each advance {@link version}.
+   */
+  insertTool(name: string, registration: ToolRegistration): () => void {
+    const undo = this.tools.insert(name, registration)
+    this.version++
+    return () => {
+      undo()
+      this.version++
+    }
+  }
+
+  /**
+   * Add one compiled restriction to this layer.
+   * @param restriction - the compiled filter.
+   * @returns an idempotent undo; the restriction and the undo each advance {@link version}.
+   */
+  appendRestriction(restriction: CompiledToolRestriction): () => void {
+    const undo = this.restrictions.append(restriction)
+    this.version++
+    return () => {
+      undo()
+      this.version++
+    }
   }
 
   /** Whether every contribution table in this aggregate layer is empty. */
@@ -93,6 +137,12 @@ interface Registration {
   executor: ToolExecutor | undefined
 }
 
+/** Whether a cached view was derived from exactly these layers at their current versions. */
+function cachedViewIsCurrent(cached: CachedToolView, sources: readonly ToolLayer[]): boolean {
+  return sources.length === cached.layers.length
+    && sources.every((layer, index) => layer === cached.layers[index] && layer.version === cached.versions[index])
+}
+
 class GuardLayer {
   readonly guards = new AnonymousEntries<ToolGuard>()
   isEmpty(): boolean { return this.guards.isEmpty() }
@@ -108,6 +158,8 @@ export class ToolsService extends Service {
 
   private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), () => { this.ctx.emit('tools/change') })
   private readonly scoped = new WeakMap<ScopeKey, Registration>()
+  private readonly views = new WeakMap<ScopeKey, CachedToolView>()
+  private globalView: CachedToolView | undefined
   private root: Registration | undefined
   private readonly guards = new ScopedLayers(() => new GuardLayer(), () => {})
 
@@ -151,7 +203,7 @@ export class ToolsService extends Service {
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.tools.insert(name, { definition, when: options.when }),
+      layer => layer.insertTool(name, { definition, when: options.when }),
       { label: 'tools.register()' },
     )
   }
@@ -193,7 +245,7 @@ export class ToolsService extends Service {
     }
     return this.layers.effect(
       this.ctx,
-      layer => layer.restrictions.append(compiled),
+      layer => layer.appendRestriction(compiled),
       { label: 'tools.restrict()' },
     )
   }
@@ -204,11 +256,26 @@ export class ToolsService extends Service {
    * scope's own registrations remain exempt unless a restriction sets
    * `includeOwn`. Nearer registrations shadow
    * farther ones. Pre-restriction names support restriction and prompt-order validation.
+   * The derived view is kept per scope and reused until a layer it was derived from changes (registration,
+   * restriction, lifting either, a layer appearing or disappearing, or a re-linked scope parent), so reads between
+   * changes cost a comparison of that scope's few layers, not a rebuild of every tool name. Callers get the shared,
+   * never-mutated view.
    * @param scope - the viewing scope (the agent), or undefined for the global view.
    * @returns the complete derived view for that scope.
    */
   private view(scope?: ScopeKey): ToolView {
-    const layers = this.layers.chainLayers(scope)
+    const chain = this.layers.chainLayers(scope)
+    const sources = [this.layers.global, ...chain]
+    const cached = scope === undefined ? this.globalView : this.views.get(scope)
+    if (cached !== undefined && cachedViewIsCurrent(cached, sources)) return cached.view
+    const entry: CachedToolView = { view: this.deriveView(scope, chain), layers: sources, versions: sources.map(layer => layer.version) }
+    if (scope === undefined) this.globalView = entry
+    else this.views.set(scope, entry)
+    return entry.view
+  }
+
+  /** Derive one scope's view from its chain layers in a single traversal. */
+  private deriveView(scope: ScopeKey | undefined, layers: readonly ToolLayer[]): ToolView {
     const own = this.layers.peek(scope)
     const inherited = new Map(this.layers.global.tools.entries())
     for (const layer of layers) {
