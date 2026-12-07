@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
 import { runLoaderSmoke, LOADER_SMOKE_TEST_TIMEOUT_MS } from '@deepseek-ai/dsh-loader-smoke'
+import { storyboardPreparationRequests } from './storyboard-preparation-fixtures.ts'
 
 it.each([
   ['main', '帮我写四集短剧并交付真实本地 Markdown 文件。'],
@@ -16,6 +17,8 @@ it.each([
   ['video-stage-delivery', '继续本会话第10集正式归档。已为本版写入观察。请原生调用 drama_render stage_delivery，'
     + 'project D:/QA/EP10-low-write-formal-stage。成功后用 present 检查归档 MP4，并给实际回执。'
     + '只做这两个本地步骤。保持原文件、视频订单、SRT 和草稿。'],
+  ['storyboard-preview', storyboardPreparationRequests['storyboard-preview']],
+  ['storyboard-prepare', storyboardPreparationRequests['storyboard-prepare']],
 ] as const)('handles absent execution receipts for %s', async (mode, task) => {
   const patch = fileURLToPath(new URL('./fixtures/manuscript-no-receipt/cordis.yml', import.meta.url))
   const { stderr } = await runLoaderSmoke({

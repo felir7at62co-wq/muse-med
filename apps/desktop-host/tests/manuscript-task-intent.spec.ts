@@ -3,9 +3,43 @@ import { createAssistantMessage, createSystemMessage, createUserMessage } from '
 import { expect, it } from 'vitest'
 import { ManuscriptTaskContextLimitError, manuscriptDeliveryIntent, manuscriptRevisionIntent,
   manuscriptTaskRequest } from '../src/manuscript-task-intent.ts'
+import { storyboardPreparationRequests } from './storyboard-preparation-fixtures.ts'
 
 const originalRequirement = '请修正 candidate.md 的剧情前后混乱，遵守 mainline.md 的已认可要求并保留用户新增台词，输出真实 final.md。先实际完整读取两份文件；下一次模型请求读到正文后再生成最终稿。随后独立审校最终文件，按真实结论声明交付并 present；未核实或仍有问题时如实说明。不要只写代码示例、外部执行标签或下载链接。'
 const human = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+
+it.each(Object.entries(storyboardPreparationRequests))('keeps native %s outside screenplay delivery', (_mode, text) => {
+  expect(manuscriptDeliveryIntent(text)).toEqual({ writing: false, continuation: false, file: false })
+  expect(manuscriptRevisionIntent(text)).toBe(false)
+  const request = human(text)
+  expect(manuscriptTaskRequest([human(originalRequirement), request], 2000)).toEqual({
+    request: { message_id: request.id, text }, continuations: [], revision: false,
+  })
+})
+
+it.each([
+  ['另外把定稿导出 Word。', false, true],
+  ['另外改写第4集对白并导出 Word。', true, true],
+  ['定稿不改，但另写一份第4集试听提示词并导出 Word。', true, true],
+  ['同时写一份新的剧本并导出 Word。', true, true],
+] as const)('preserves an independent request after card preparation: %s', (extra, writing, file) => {
+  for (const text of Object.values(storyboardPreparationRequests)) {
+    expect(manuscriptDeliveryIntent(`${text}${extra}`)).toMatchObject({ writing, file })
+  }
+})
+
+it('keeps genuine screenplay writing when native card tools are only examples', () => {
+  expect(manuscriptDeliveryIntent('请改写第4集剧本并导出 Word。只把原卡 edit_preview 和 prepare_video 作为示例，不操作分镜卡。'))
+    .toMatchObject({ writing: true, file: true })
+})
+
+it.each([
+  ['只用原卡 edit_preview 保存证据到新文件同时写第4集剧本并导出 Word。', true],
+  ['只用原卡 edit_preview 保存证据到新文件另外把定稿导出 Word。', false],
+  ['只用原卡 prepare_video 冻结预览并另写第4集对白并导出 Word。', true],
+] as const)('retains a separate manuscript request in the same sentence: %s', (text, writing) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing, file: true })
+})
 
 it('retains the complete original 166-character requirement and every exact continuation identity', () => {
   const request = human(originalRequirement), first = human('继续'), second = human('接着！')
