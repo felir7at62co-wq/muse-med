@@ -9,6 +9,12 @@ import { contentReviewFixture } from './content-review-fixture.ts'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 
+async function readObservation(path: string): Promise<object> {
+  const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected an observation report object')
+  return value
+}
+
 async function fixture() {
   const project = await mkdtemp(join(tmpdir(), 'content-review-')); roots.push(project)
   const output = join(project, 'output.mp4'), source = join(project, 'source.mp4')
@@ -87,7 +93,7 @@ it('identifies the signed source path when a shot registers a byte-identical ren
   const f = await fixture(), target = f.saved.entry.content_review.sources[0]!
   const copy = join(f.project, 'render-copy.mp4')
   await copyFile(f.source, copy)
-  const observations = JSON.parse(await readFile(target.inspection.path, 'utf8'))
+  const observations = await readObservation(target.inspection.path)
   target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: f.source })
   target.source = 'render-copy.mp4'
   await f.save()
@@ -120,7 +126,7 @@ it.each(['outside', 'missing'] as const)('does not recommend a reported source w
     candidate = join(outside, 'foreign.mp4')
     await copyFile(f.source, candidate)
   }
-  const observations = JSON.parse(await readFile(target.inspection.path, 'utf8'))
+  const observations = await readObservation(target.inspection.path)
   target.inspection.sha256 = await f.saved.json(target.inspection.path, { ...observations, path: candidate })
   await f.save()
   f.verifier.mockRejectedValueOnce(Error('SOURCE_QA_REVIEW: no matching issuance'))
