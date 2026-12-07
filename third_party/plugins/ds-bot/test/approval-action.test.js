@@ -4,14 +4,17 @@ import { install } from '../src/host/approvals.js'
 
 // The full-permission policy (`never`) makes DSH reject every ask unseen; the DS Bot asks the
 // owner opened up (12-07) are allowed at once there, a browser deletion excepted.
-const asking = ({ override, policy = 'ask', outcome = 'rejected', bare = false } = {}) => {
+const asking = ({ override, policy = 'ask', outcome = 'rejected', bare = false, canAsk = false } = {}) => {
   const requests = []
+  const asked = []
   const approval = bare
     ? { request: async (request) => { requests.push(request); return outcome } }
     : { overrideOf: () => override, config: { policy }, request: async (request) => { requests.push(request); return outcome } }
+  // `requestAsk` is DSH's opening for a request that is asked under `never` too.
+  if (canAsk) approval.requestAsk = async (request) => { asked.push(request); return outcome }
   const rt = { ctx: { on() {}, get: name => (name === 'approval' ? approval : undefined) }, groupOwners: new Map(), chatOwners: new Map(), warn() {} }
   install(rt)
-  return { requests, ask: (request, meta) => rt.requestActionApproval(request, meta) }
+  return { requests, asked, ask: (request, meta) => rt.requestActionApproval(request, meta) }
 }
 const request = (agent = { session: { id: 's' } }) => ({ agent, toolName: 'browser_click', reason: 'Let Mei post?' })
 const browser = kind => ({ kind: 'browser', action: { kind, host: 'example.com', label: 'Send' } })
@@ -28,7 +31,22 @@ test('under the full-permission policy a DS Bot ask is allowed once and nobody i
   assert.equal(await asking({ override: 'never' }).ask(request(), browser('post')), 'allowed-once')
 })
 
-test('a browser deletion under the full-permission policy still goes to DSH, which rejects it', async () => {
+test('a browser deletion under the full-permission policy is asked through requestAsk, so the user sees a card', async () => {
+  const asks = asking({ policy: 'never', outcome: 'allowed-once', canAsk: true })
+  assert.equal(await asks.ask(request(), browser('delete')), 'allowed-once')
+  assert.equal(asks.asked.length, 1)
+  assert.deepEqual(asks.requests, [])
+  const refused = asking({ override: 'never', outcome: 'rejected', canAsk: true })
+  assert.equal(await refused.ask(request(), browser('delete')), 'rejected')
+  assert.equal(refused.asked.length, 1)
+  // A deletion asks nobody extra under `ask`: it is an ordinary request there.
+  const ordinary = asking({ policy: 'ask', outcome: 'allowed-once', canAsk: true })
+  assert.equal(await ordinary.ask(request(), browser('delete')), 'allowed-once')
+  assert.deepEqual(ordinary.asked, [])
+  assert.equal(ordinary.requests.length, 1)
+})
+
+test('a browser deletion under the full-permission policy falls back to DSH\'s request when requestAsk is missing', async () => {
   const strict = asking({ policy: 'never', outcome: 'rejected' })
   assert.equal(await strict.ask(request(), browser('delete')), 'rejected')
   assert.equal(strict.requests.length, 1)

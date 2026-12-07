@@ -605,3 +605,86 @@ describe('money requests (requestMoney)', () => {
     await expect(ctx.approval.requestMoney({ agent, toolName: 'pay' })).rejects.toThrow(/outside an open turn/)
   })
 })
+
+describe('plain requests asked under never (requestAsk)', () => {
+  /** The structural Agent over a real Session whose turn is open, as request() requires. */
+  function sessionAgent(ctx: Context): { agent: Agent; session: Session } {
+    const { agent } = fakeAgent(ctx, [{ type: 'turn/start' }])
+    return { agent, session: agent.session }
+  }
+
+  it('asks under never for a named tool, leaves the request unmarked, and a grant stands', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowAsks('browser_write')
+    const seen = vi.fn()
+    ctx.on('approval/request', (req) => { seen(req.money); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent, session } = sessionAgent(ctx)
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write', reason: 'Delete the post?' })).resolves.toBe('allowed-once')
+    expect(seen).toHaveBeenCalledWith(undefined)
+    expect(session.snapshotEvents().filter(e => e.type === 'approval/asked')).toHaveLength(1)
+    expect(session.snapshotEvents().filter(e => e.type === 'approval/decided')).toHaveLength(1)
+  })
+
+  it('keeps every other request rejected under never, even for the same tool name', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowAsks('browser_write')
+    const consulted = vi.fn()
+    ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent } = sessionAgent(ctx)
+    await expect(ctx.approval.request({ agent, toolName: 'browser_write' })).resolves.toBe('rejected')
+    await expect(ctx.approval.request({ agent, toolName: 'bash' })).resolves.toBe('rejected')
+    expect(consulted).not.toHaveBeenCalled()
+  })
+
+  it('refuses a tool nobody named, a money request, and a name that only allowMoneyAsks holds', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowAsks('browser_write')
+    ctx.approval.allowMoneyAsks('pay')
+    const consulted = vi.fn()
+    ctx.on('approval/request', () => { consulted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const { agent } = sessionAgent(ctx)
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'bash' })).rejects.toThrow(/allowAsks/)
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write', money: true })).rejects.toThrow(/allowAsks/)
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'pay' })).rejects.toThrow(/allowAsks/)
+    await expect(ctx.approval.requestMoney({ agent, toolName: 'browser_write' })).rejects.toThrow(/allowMoneyAsks/)
+    expect(consulted).not.toHaveBeenCalled()
+  })
+
+  it('stops asking once the registration is disposed, and only after the last of two', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    const first = ctx.approval.allowAsks('browser_write')
+    const second = ctx.approval.allowAsks('browser_write')
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const { agent } = sessionAgent(ctx)
+    first()
+    first()
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write' })).resolves.toBe('allowed-once')
+    second()
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write' })).rejects.toThrow(/allowAsks/)
+  })
+
+  it('fails closed without an answerer, and cancels on abort, as an ordinary ask does', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowAsks('browser_write')
+    const { agent } = sessionAgent(ctx)
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write' })).resolves.toBe('unavailable')
+    const stop = new AbortController()
+    ctx.on('approval/request', () => new Promise<ApprovalOutcome>(() => {}))
+    const pending = ctx.approval.requestAsk({ agent, toolName: 'browser_write', signal: stop.signal })
+    stop.abort()
+    await expect(pending).resolves.toBe('cancelled')
+  })
+
+  it('still needs an open turn', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    ctx.approval.allowAsks('browser_write')
+    const { agent } = fakeAgent(ctx, [])
+    await expect(ctx.approval.requestAsk({ agent, toolName: 'browser_write' })).rejects.toThrow(/outside an open turn/)
+  })
+})

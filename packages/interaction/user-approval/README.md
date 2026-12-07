@@ -56,6 +56,10 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `allowMoneyAsks(toolName)` names a tool whose requests may spend money and returns the disposer for that registration. `requestMoney(req)` then asks for such a tool under every policy: `never` does not reject it, and the request reaches the answerers with `money: true` so an answerer that serves anyone but the account owner can decline it. A tool that was not named throws, `request()` throws on a request that already carries `money`, and a model argument, Bot setting or policy switch cannot add a name, so the one exception to `never` is declared by the code that owns the tool. Everything else about the ask is as for `request`.
 
+### Asking under `never`
+
+`allowAsks(toolName)` names a tool whose plain requests are asked under every policy and returns the disposer for that registration. `requestAsk(req)` then asks for such a tool even under `never`, which would reject `request()`. The request is not marked: any answerer may settle it, and it is audited as an ordinary ask. A tool that was not named throws, and so does a request that carries `money`. A name held by `allowMoneyAsks` does not open `requestAsk`, nor the other way round. A host names only a tool whose requests a person must confirm even when approval prompts are otherwise off, such as a deletion on the web.
+
 ### What the model and user see
 
 The model sees only the asking consumer's eventual tool outcome — allowed, rejected, cancelled, or unavailable — plus the current policy in the runtime-context snapshot; the audit events and the human permission UI are not model context. Each policy switch is announced to the model by a sourced user message, and both policies contribute their complete current meaning to the snapshot.
