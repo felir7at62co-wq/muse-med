@@ -1039,6 +1039,20 @@ describe('runDramaRender', () => {
     expect(report.written).toContain(join(files.project, 'audio', '02.wav'))
   })
 
+  it('keeps the installed CRLF subtitle when prepare does not change any cue', async () => {
+    const files = await preparedProject()
+    const original = '1\r\n00:00:01,000 --> 00:00:02,000\r\n你好世界\r\n'
+    await writeFile(files.subtitle, original, 'utf8')
+    const report = await run({ method: 'prepare', project: files.project, episode: 2,
+      shots: files.shots, subtitleSrt: files.subtitle },
+    { ...settingsWith(callChannel(files.project).channel), normalizeSubtitleText: true })
+    const installed = episodePaths(files.project, '02').subtitle
+    expect(report.render_preview?.subtitle.path).toBe(installed)
+    expect(report.written.filter(path => path.endsWith('.srt'))).toEqual([installed])
+    expect(await readFile(installed, 'utf8')).toBe(original)
+    expect(await readFile(files.subtitle, 'utf8')).toBe(original)
+  })
+
   it('returns a separate normalized subtitle candidate for both delivery consumers without changing the source', async () => {
     const files = await preparedProject()
     const source = '1\n00:00:01,000 --> 00:00:02,000\n你好，\n世界！\n'
