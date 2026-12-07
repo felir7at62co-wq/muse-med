@@ -26,7 +26,7 @@ const broken = (change: (state: { segments: Part[]; transitions: Part[]; cues: P
 it('a cut that was saved is read back whole', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cut-'))
   const path = cutPath(dir, 3)
-  expect(path.endsWith('ep03/cut.json')).toBe(true)
+  expect(path).toBe(join(dir, 'ep03', 'cut.json'))
   expect(await loadCut(path)).toBeUndefined()
   await saveCut(dir, path, cut())
   expect(await loadCut(path)).toEqual({ ...cut(), revision: 1 })
