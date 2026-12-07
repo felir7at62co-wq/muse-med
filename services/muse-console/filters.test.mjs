@@ -142,7 +142,7 @@ test('the usage answer narrows its record figures to the chosen people',async()=
 test('任务表 narrows rows by group or person and keeps its own filters',async()=>{
  const app=await serve();
  try{
-  const titles=html=>['甲组的剧','丙组的剧','没分组的剧'].filter(title=>html.includes(title));
+  const titles=html=>['甲组的剧','丙组的剧','没分组的剧'].filter(title=>html.replaceAll(/<\/?mark>/g,'').includes(title));
   assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table')),['甲组的剧','丙组的剧','没分组的剧']);
   assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&dept=p2')),['丙组的剧','没分组的剧'],'a row by its group, else by its crew');
   assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&group=uA')),['甲组的剧'],'the older group link names the lead');
