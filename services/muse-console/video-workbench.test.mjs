@@ -114,7 +114,7 @@ function gatewayFake(){
  const clips=[clip(1),clip(2,{replaces:C(1),ask:'当时引用：第 1 集 · 镜头 1\n冷一点'}),clip(3,{shots:[S(2)],state:'running',cost_fen:null,cost_state:'estimated',media:null,seconds:null}),
   clip(4,{shots:[S(3)],state:'failed',reason:'审核没过：参考图人脸太像真人。没扣钱，占住的已退回',cost_fen:0,media:null}),
   clip(5,{shots:[],entrance:'jubian',via:'jubian_web',account:'u4',job_id:null,jubian:{task_id:'1052131',storyboard_id:'13',script_id:'42'},assets:[{asset:'材料',unmatched:true,jubian_asset_id:'90233'}],state:'running',cost_fen:null,media:null})];
- const episode={id:EP,project_id:PJ,number:1,title:null,rev:9,shots:[shot(1,{chosen_clip:C(2)}),shot(2),shot(3),shot(4,{assets:[]})].map(item=>({...item,latest:null}))};
+ const episode={id:EP,project_id:PJ,number:1,title:null,rev:9,shots:[shot(1,{chosen_clip:C(2)}),shot(2),shot(3),shot(4,{assets:[],seconds:5.2})].map(item=>({...item,latest:null}))};
  episode.shots[1].latest={id:C(3),state:'running'};
  const source={
   calls,
@@ -164,8 +164,8 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.equal(response.status,200);
   assert.match(response.headers.get('content-security-policy'),/media-src 'self' https:/);
   const html=await response.text();
-  assert.match(html,/aria-label="项目"><a href="\/console\/project\?p=[^"]+">总览<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">工作台<\/a>/);
-  assert.match(html,/aria-label="工作台"><a [^>]+>资产<\/a><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a>/);
+  assert.match(html,/aria-label="项目"><a href="\/console\/project\?p=[^"]+">总览<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">工作台<\/a><a [^>]+>历史出图<\/a><a [^>]+>资产版本<\/a>/);
+  assert.match(html,/aria-label="工作台"><a [^>]+>当前资产<\/a><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a>/);
   assert.match(html,/额度剩 <b>¥4,588.00<\/b> \/ ¥5,000.00/);
   assert.equal((html.match(/<article class="vc/g)??[]).length,4,'one card per shot');
   assert.match(html,/<span class="wref"><img src="https:\/\/tos.test\/go_two.png\?n=1"[^>]*>@沈知意<\/span>/,'assets in the prompt show their picture');
@@ -174,7 +174,12 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
   assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
   assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
-  assert.match(html,/<b>还没出<\/b>/);
+  const ungenerated=/<article class="vc vc-empty" id="sh_0000000000000004"[^>]*>[\s\S]*?<\/article>/.exec(html)?.[0]??'';
+  assert.match(ungenerated,/<div class="vblank"><b>未生成<\/b><\/div>/);
+  assert.match(ungenerated,/<span>分镜时长 <b>5\.2 秒<\/b><\/span>/);
+  assert.match(ungenerated,/<span>生成时长<\/span><b>6 秒<\/b>/);
+  assert.match(ungenerated,/<button [^>]*popovertarget="ed-sh_0000000000000004" aria-labelledby="edit-sh_0000000000000004"/);
+  assert.match(ungenerated,/<span [^>]*id="edit-sh_0000000000000004">编辑提示词<\/span>/);
   assert.match(html,/<em>剧变<\/em><\/i><b>沈知意<\/b>第 2 版/);
   assert.match(html,/第 2 版 · 实付 ¥4.97/);
   assert.match(html,/报价 ¥4.97 · 已占住额度/);
@@ -187,7 +192,7 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(part,/go_two.png\?n=1"/,'a re-read keeps the picture addresses, so the browser does not load them again');
   assert.equal(app.signs(),1);
   const other=await (await app.page('d',HREF)).text();
-  assert.doesNotMatch(other,/class="ved"|op" value="choose"|class="btn sm go"/,'someone who only reads gets no forms');
+  assert.doesNotMatch(other,/编辑提示词|class="ved"|op" value="choose"|class="btn sm go"/,'someone who only reads gets no editing controls');
  }finally{await app.close();}
 });
 
@@ -196,13 +201,91 @@ test('生成任务 lists every clip with its place, and a 剧变 clip that match
  try{
   const html=await (await app.page('c',HREF+'&w=jobs')).text();
   assert.equal((html.match(/<tr data-key=/g)??[]).length,5);
-  assert.match(html,/<td>林晓 · Muse<\/td><td><span class="wtag us">我们<\/span><\/td><td>1 · 1<\/td>/);
+  assert.match(html,/<td>林晓 · Muse<\/td><td><span class="wtag us">Muse<\/span><\/td><td>第 1 集 · 镜头 1 <a class="wjump" href="\/console\/workbench\?p=[^"]+&amp;ep=1#sh_0000000000000001"[^>]*>查看镜头/);
+  assert.match(html,/<dt>来源<\/dt><dd><span class="wtag us">Muse<\/span><\/dd>/);
   assert.match(html,/<span class="wmiss">没对上镜头<\/span> · 分镜卡 13/);
   assert.match(html,/href="\/console\/jubian\/project\?id=42">剧变项目<\/a>/);
   assert.match(html,/id="tr-cl_0000000000000005"[\s\S]*?<span>剧变分镜卡 13<\/span>[\s\S]*?没对上：剧变同步，发起人未知[\s\S]*?剧变资产<\/b><span>没对上我们的资产<\/span>/);
   const assets=await (await app.page('c',HREF+'&w=assets')).text();
   assert.match(assets,/全部 2[\s\S]*角色 1[\s\S]*场景 1/);
   assert.match(assets,/<b>沈知意<\/b><span class="wtag jb">剧变<\/span><span>2 版<\/span>/);
+ }finally{await app.close();}
+});
+
+test('生成任务 combines source, state and episode on GET and live refresh',async()=>{
+ const app=await serve();
+ try{
+  const href=HREF+'&w=jobs';
+  const selected=href+'&ep=1&state=running&source=ours';
+  const html=await (await app.page('c',selected)).text();
+  assert.match(html,/<form class="bar wjfilters"[^>]*method="get" aria-label="筛选生成任务">/);
+  assert.match(html,/<label>分集<select name="ep">[\s\S]*?<option value="1" selected>第 1 集<\/option>/);
+  assert.match(html,/<label>状态<select name="state">[\s\S]*?<option value="running" selected>生成中<\/option>/);
+  assert.match(html,/<label>来源<select name="source">[\s\S]*?<option value="ours" selected>Muse<\/option>/);
+  assert.match(html,/href="\/console\/workbench\?p=[^"]+&amp;w=jobs">清除筛选<\/a>/);
+  assert.deepEqual([...html.matchAll(/<tr data-key="([^"]+)"/g)].map(match=>match[1]),[C(3)]);
+  const jump=html.match(/class="wjump" href="([^"]+)"/)?.[1]?.replaceAll('&amp;','&');
+  assert.ok(jump?.endsWith('&ep=1#'+S(2)));
+  const video=await (await app.page('c',jump.split('#')[0])).text();
+  assert.match(video,new RegExp(`<article[^>]+id="${S(2)}"`));
+  assert.doesNotMatch(jump,/[?&](?:confirm|note|w)=/);
+  const part=await (await app.page('c',selected+'&part=wb')).text();
+  assert.match(part,/^<div data-live-part="wb"/);
+  assert.deepEqual([...part.matchAll(/<tr data-key="([^"]+)"/g)].map(match=>match[1]),[C(3)]);
+  assert.doesNotMatch(part,/class="wjfilters"/);
+  const empty=await (await app.page('c',href+'&ep=2&state=running&source=jubian')).text();
+  assert.match(empty,/<option value="2" selected>第 2 集<\/option>/);
+  assert.match(empty,/没有符合筛选条件的生成任务/);
+  const clipReads=app.videoProjects.calls.filter(([op])=>op==='clips').length;
+  const unknownEpisode=await (await app.page('c',href+'&ep=999')).text();
+  assert.match(unknownEpisode,/没有符合筛选条件的生成任务/);
+  assert.equal(app.videoProjects.calls.filter(([op])=>op==='clips').length,clipReads);
+  const unrecognised=await (await app.page('c',href+'&state=unknown&source=constructor')).text();
+  assert.equal((unrecognised.match(/<tr data-key=/g)??[]).length,5);
+  app.videoProjects.clips=async()=>[];
+  const noTasks=await (await app.page('c',href)).text();
+  assert.match(noTasks,/还没有生成任务/);
+  assert.doesNotMatch(noTasks,/没有符合筛选条件的生成任务/);
+  assert.ok(!app.videoProjects.calls.some(([op])=>['choose','edit','quote','submit'].includes(op)));
+ }finally{await app.close();}
+});
+
+test('生成任务 narrows an unread episode before linking its shot and leaves stale shots unlinked',async()=>{
+ const app=await serve();
+ try{
+  const episodes=Array.from({length:13},(_,index)=>({id:'ep_'+hex(index+1),number:index+1}));
+  const project=await app.videoProjects.project('c',PJ);
+  app.videoProjects.project=async()=>({...project,episodes});
+  const recent=[
+   ...episodes.map(({id,number})=>clip(number,{episode_id:id,shots:[S(number)]})),
+   clip(14,{episode_id:episodes.at(-1).id,shots:[S(999)]}),
+  ];
+  const earlier=clip(15,{episode_id:EP,shots:[S(1)]});
+  const clipQueries=[];
+  app.videoProjects.clips=async(cookie,where)=>{
+   clipQueries.push(where);
+   return where.episode?[...recent,earlier].filter(item=>item.episode_id===where.episode):recent;
+  };
+  const reads=[];
+  app.videoProjects.episode=async(cookie,id)=>{
+   const {number}=episodes.find(item=>item.id===id);
+   reads.push(id);
+   return {id,number,shots:[shot(number)]};
+  };
+  const html=await (await app.page('c',HREF+'&w=jobs&state=done&source=ours')).text();
+  assert.equal(new Set(reads).size,12);
+  const href=html.match(/href="([^"]+)" aria-label="筛选第 13 集任务">筛选本集<\/a>/)?.[1]?.replaceAll('&amp;','&');
+  assert.ok(href?.endsWith('&w=jobs&ep=13&state=done&source=ours'));
+  reads.length=0;
+  const focused=await (await app.page('c',href)).text();
+  assert.deepEqual(reads,[episodes.at(-1).id]);
+  assert.match(focused,new RegExp(`#${S(13)}" aria-label="查看第 13 集 · 镜头 1"`));
+  assert.match(focused,/第 13 集 · <span class="wmiss">没对上镜头<\/span>/);
+  assert.doesNotMatch(focused,new RegExp(`#${S(999)}`));
+  const first=await (await app.page('c',HREF+'&w=jobs&ep=1')).text();
+  assert.doesNotMatch(html,new RegExp(`<tr data-key="${C(15)}"`));
+  assert.match(first,new RegExp(`<tr data-key="${C(15)}"`));
+  assert.deepEqual(clipQueries,[{project:PJ},{episode:episodes.at(-1).id},{episode:EP}]);
  }finally{await app.close();}
 });
 
@@ -244,7 +327,9 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
  try{
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
   assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt">¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
+  assert.match(html,/<dt>生成时长<\/dt><dd>6 秒 · 带原声<\/dd>/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
+  assert.equal(quote.duration_sec,6);
   assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console'},'a clip asked for in the console is recorded so');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
   const sent=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:requestId});

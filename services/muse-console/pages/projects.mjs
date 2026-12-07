@@ -9,7 +9,27 @@ import {characterImageUrl,CHARACTER_LABELS} from '../characters.mjs';
 import {assetCardHref} from './asset-cards.mjs';
 
 /** Extra classes for these pages. */
-export const PROJECTS_CSS=`.pj{grid-template-columns:minmax(200px,1.6fr) 150px 120px minmax(120px,.8fr) 90px 100px;min-width:860px}
+export const PROJECTS_CSS=`.pj{grid-template-columns:minmax(164px,1.6fr) 124px 106px minmax(96px,.65fr) 72px minmax(84px,.4fr) 16px;min-width:790px}
+.project-row{color:var(--ink);text-decoration:none}
+.project-row:hover,.project-row:focus-visible{background:var(--hover)}
+.project-row .two b{font-weight:600}
+.project-row-arrow{display:flex;justify-content:center;align-items:center;color:var(--ink2)}
+.project-row-arrow::before{content:'';width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.project-row:hover .project-row-arrow,.project-row:focus-visible .project-row-arrow{color:var(--ink)}
+.project-filters{justify-content:space-between;gap:10px 16px}
+.project-filters form{flex:0 1 340px;max-width:100%}
+.project-filters input[type=search]{flex:1;min-width:120px;height:34px;padding:0 12px;border:.5px solid var(--line2);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+.project-filters .clear{white-space:nowrap}
+.project-crumb{display:flex;align-items:center;gap:6px;color:var(--ink2)}
+.project-back{display:inline-flex;align-items:center;gap:4px;padding:4px 6px 4px 2px;border-radius:6px;color:inherit;text-decoration:none;white-space:nowrap}
+.project-back:hover{background:var(--hover);color:var(--ink)}
+.project-back svg{transform:rotate(180deg)}
+.project-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}
+.project-script-action{height:28px;padding:0 10px;font-size:12px}
+.project-pictures .card:has(.thumbs>:only-child){width:fit-content;max-width:100%}
+.project-pictures .thumbs{grid-template-columns:repeat(auto-fill,minmax(140px,174px))}
+.project-pictures .thumbs.tall{grid-template-columns:repeat(auto-fill,minmax(96px,112px))}
+.project-empty{margin:0;padding:16px}
 .stack{display:flex}.stack .av{width:24px;height:24px;font-size:11px;box-shadow:0 0 0 2px var(--card)}.stack .av+.av{margin-left:-6px}
 .av.mini{width:18px;height:18px;font-size:10px}.mask{color:var(--line2)}
 .stage{display:inline-flex;align-items:center;gap:3px}.stage i{display:block;width:16px;height:4px;border-radius:999px;background:var(--hover)}.stage i.on{background:var(--accent)}.stage i.done{background:color-mix(in srgb,var(--accent) 45%,transparent)}.stage b{font-weight:500;font-size:12px;margin-left:6px;white-space:nowrap}
@@ -43,6 +63,7 @@ details.ad[open]{grid-column:1 / -1;display:flex;flex-direction:column;gap:10px}
 @media (max-width:760px){.thumbs{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 12px 14px}.thumbs.tall{grid-template-columns:repeat(3,minmax(0,1fr))}.strip{padding-left:16px}.adet{grid-template-columns:1fr;padding:12px}}`;
 
 const FRAME='<rect x="2.5" y="3" width="11" height="10" rx="1.5"></rect><circle cx="6" cy="6.6" r="1.3"></circle><path d="M3 12l3.4-3.2 2.4 2 2-1.6 2.7 2.3"></path>';
+const CHEVRON='<path d="m6.5 4.5 3.5 3.5-3.5 3.5"></path>';
 // Generation money is kept in fen: always two decimals, ¥0.40 rather than ¥0.4000.
 const fen=value=>value===null||value===undefined?'—':'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const av=(id,nameOf,cls='')=>`<span class="av${cls?' '+cls:''}" style="background:${tint(id)}" aria-hidden="true">${escape(initial(nameOf(id)))}</span>`;
@@ -54,28 +75,41 @@ const picture=(thumbs,ref,label)=>{const link=thumbs.get(ref);return link?`<img 
 
 /**
  * The project list.
- * @param {{base:string,projects:object[],unassigned:object|null,stage:string,costWord:string,nameOf:(id:string)=>string,connected:boolean,tabs?:string}} data Projects from `listProjects`, the stage filter ('' or an index), the word for money the viewer sees, names, and the Muse/剧变 tabs when 剧变 is connected.
+ * @param {{base:string,projects:object[],unassigned:object|null,stage:string,q?:string,costWord:string,nameOf:(id:string)=>string,connected:boolean,tabs?:string}} data Visible projects, the stage index, the title query, money label, display names, connection state, and optional source tabs.
  * @returns {string} Page body.
  */
-export function projectsBody({base,projects,unassigned,stage,costWord,nameOf,connected,tabs=''}){
- const shown=projects.filter(project=>stage===''||project.stage===Number(stage));
+export function projectsBody({base,projects,unassigned,stage,q='',costWord,nameOf,connected,tabs=''}){
+ const titleQuery=q.normalize('NFKC').toLowerCase(),filtered=stage!==''||q!=='';
+ const shown=projects.filter(project=>(stage===''||project.stage===Number(stage))&&project.name.normalize('NFKC').toLowerCase().includes(titleQuery));
  const lines=shown.map(project=>{
   const script=project.script,total=script?.episodes_total||script?.episodes||0,done=project.episodes.length;
-  return `<div class="row pj hov"><span class="two"><b><a class="t" href="${escape(projectHref(base,project.name))}">${escape(project.name)}</a></b><span>${script?escape(`剧本 v${script.current_version} · ${number(script.episodes)}/${number(total||script.episodes)} 集`):escape(number(project.jobs)+' 次生成')}</span></span>
+  const name=escape(project.name);
+  return `<a class="row pj project-row" href="${escape(projectHref(base,project.name))}" aria-label="${name}"><span class="two"><b>${name}</b><span>${script?escape(`剧本 v${script.current_version} · ${number(script.episodes)}/${number(total||script.episodes)} 集`):escape(number(project.jobs)+' 次生成')}</span></span>
 ${stageBar(project.stage)}
 <span class="stack">${project.members.slice(0,6).map(id=>av(id,nameOf)).join('')}</span>
 <span class="rbody"><span class="track"><i style="width:${total?Math.min(100,100*done/total).toFixed(1):done?100:0}%"></i></span><span class="note">${number(done)}${total?'/'+number(total):''} 集</span></span>
 <span class="tm">${escape(day(project.lastAt))}</span>
-<span class="num${project.fen||project.unpriced?'':' off'}">${project.fen||project.unpriced?(project.unpriced?'至少 ':'')+fen(project.fen):'—'}</span></div>`;
+<span class="num${project.fen||project.unpriced?'':' off'}">${project.fen||project.unpriced?(project.unpriced?'至少 ':'')+fen(project.fen):'—'}</span><span class="project-row-arrow" aria-hidden="true"></span></a>`;
  });
- if(unassigned&&stage==='')lines.push(`<div class="row pj"><span class="two"><b class="note" style="font-weight:500">未归项目</b><span>${number(unassigned.members.length)} 人</span></span><span class="note">—</span><span class="stack">${unassigned.members.slice(0,6).map(id=>av(id,nameOf)).join('')}</span><span class="note">—</span><span class="tm">${escape(unassigned.lastAt?day(unassigned.lastAt):'—')}</span><span class="num off">${fen(unassigned.fen)}</span></div>`);
- const videos=projects.reduce((sum,project)=>sum+project.episodes.length,0),images=projects.reduce((sum,project)=>sum+project.counts.images,0);
- const money=projects.reduce((sum,project)=>sum+project.fen,0)+(unassigned?.fen??0);
- const link=value=>base+'/projects'+(value===''?'':'?stage='+value);
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1>${tabs}<span class="sp"></span>${seg([{label:'全部',on:stage==='',href:link('')},...PROJECT_STAGES.map((label,index)=>({label,on:stage===String(index),href:link(String(index))}))],'阶段')}</div>
-<div class="stats"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">已出片</span><span class="sv">${number(videos)} 集</span></div><div class="stat"><span class="sl">出图</span><span class="sv">${number(images)} 张</span></div><div class="stat"><span class="sl">${escape(costWord)}</span><span class="sv">${fen(money)}</span></div></div>
-<div class="card"><div class="tw"><div class="row pj th"><span>剧名</span><span>阶段</span><span>成员</span><span>出片</span><span>最近</span><span style="text-align:right">${escape(costWord)}</span></div>${lines.join('')||`<div class="row" style="grid-template-columns:1fr"><span class="note">${connected?'没有项目':'生成记录还没接上'}</span></div>`}</div></div>`;
+ const other=filtered?null:unassigned;
+ if(other)lines.push(`<div class="row pj"><span class="two"><b class="note" style="font-weight:500">未归项目</b><span>${number(other.members.length)} 人</span></span><span class="note">—</span><span class="stack">${other.members.slice(0,6).map(id=>av(id,nameOf)).join('')}</span><span class="note">—</span><span class="tm">${escape(other.lastAt?day(other.lastAt):'—')}</span><span class="num off">${fen(other.fen)}</span></div>`);
+ const videos=shown.reduce((sum,project)=>sum+project.episodes.length,0),images=shown.reduce((sum,project)=>sum+project.counts.images,0);
+ const money=shown.reduce((sum,project)=>sum+project.fen,0)+(other?.fen??0);
+ const link=(value,query=q)=>{
+  const search=new URLSearchParams();
+  if(value)search.set('stage',value);
+  if(query)search.set('q',query);
+  return base+'/projects'+(search.size?'?'+search:'');
+ };
+ const stages=seg([{label:'全部',on:stage==='',href:link('')},...PROJECT_STAGES.map((label,index)=>({label,on:stage===String(index),href:link(String(index))}))],'阶段');
+ const filters=`<div class="bar project-filters"><form method="get" action="${escape(base+'/projects')}" role="search">${stage?`<input type="hidden" name="stage" value="${escape(stage)}">`:''}<input type="search" name="q" value="${escape(q)}" placeholder="搜索剧名" aria-label="搜索剧名"><button class="btn" type="submit">搜索</button>${q?`<a class="t clear" href="${escape(link(stage,''))}">清除搜索</a>`:''}</form>${stages}</div>`;
+ const results=lines.length?`<div class="tw"><div class="row pj th"><span>剧名</span><span>阶段</span><span>成员</span><span>出片</span><span>最近</span><span style="text-align:right">${escape(costWord)}</span><span></span></div>${lines.join('')}</div>`:`<p class="note project-empty">${connected?(filtered?'没有符合条件的项目':'没有项目'):'生成记录还没接上'}</p>`;
+ return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1>${tabs}</div>
+<div class="stats"><div class="stat"><span class="sl">${filtered?'匹配项目':'项目'}</span><span class="sv big">${number(shown.length)}</span></div><div class="stat"><span class="sl">已出片</span><span class="sv">${number(videos)} 集</span></div><div class="stat"><span class="sl">出图</span><span class="sv">${number(images)} 张</span></div><div class="stat"><span class="sl">${escape(costWord)}</span><span class="sv">${fen(money)}</span></div></div>
+${filters}<div class="card">${results}</div>`;
 }
+
+const projectHeading=(base,name,view,extra='')=>`<div class="head"><span class="project-crumb"><a class="project-back" href="${escape(base+'/projects')}" aria-label="返回项目列表">${icon(CHEVRON)}项目</a><span aria-hidden="true">/</span></span><h1>${escape(name)}</h1>${seg([{label:'总览',on:view==='overview',href:projectHref(base,name)},{label:'工作台',on:false,href:projectHref(base,name,'workbench')},{label:'历史出图',on:view==='assets',href:projectHref(base,name,'assets')},{label:'资产版本',on:false,href:assetCardHref(base,name)}],'项目视图')}${extra}</div>`;
 
 const KIND_WORD={image:'图',video:'视频',upscale:'超分',erase:'擦字幕'};
 const RESULT={done:['ok','成功'],failed:['bad','失败'],canceled:['off','取消'],uncertain:['warn','不确定'],queued:['run','排队'],running:['run','进行中']};
@@ -89,13 +123,15 @@ const GROUPS=[['asset','资产'],['shot','镜头'],['poster','海报']];
 export function projectBody({base,project,kind,thumbs,fulls,costWord,nameOf,departmentOf,showAll}){
  const here=projectHref(base,project.name),script=project.script;
  const steps=PROJECT_STAGES.map((label,index)=>`<span class="${index<project.stage?'done':index===project.stage?'on':''}">${escape(label)}</span>`).join('<em>›</em>');
- const head=`<div class="top"><div>${script?`<span class="l1"><b style="font-weight:500"><a class="t" href="${escape(base+'/scripts/'+script.id)}">${escape(script.title)}</a></b><span class="tag">v${number(script.current_version)}</span></span>
-<span class="facts"><span><b>${number(script.episodes)}/${number(script.episodes_total||script.episodes)}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${script.parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+script.parent.id)}"><b>${escape(script.parent.title)}</b></a></span>`:''}</span>`:'<span class="note">剧本库里没有同名的剧本</span>'}</div>
-<div><span class="ppl">${project.members.map(id=>`<span>${av(id,nameOf,'mini')}${escape(nameOf(id))}</span>`).join('')}</span></div></div>`;
+ const members=project.members.map(id=>`<span>${av(id,nameOf,'mini')}${escape(nameOf(id))}</span>`).join('');
+ const scriptAction=script?`<a class="btn project-script-action" href="${escape(base+'/scripts/'+script.id)}">查看剧本${icon(CHEVRON)}</a>`:'';
+ const head=`<div class="top"><div><div class="project-meta"><span class="sl">剧本</span>${scriptAction}</div>${script?`<span class="l1"><b style="font-weight:500">${escape(script.title)}</b><span class="tag">v${number(script.current_version)}</span></span>
+<span class="facts"><span><b>${number(script.episodes)}/${number(script.episodes_total||script.episodes)}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${script.parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+script.parent.id)}"><b>${escape(script.parent.title)}</b></a></span>`:''}</span>`:'<span class="note">暂无关联剧本</span>'}</div>
+<div><span class="sl">项目成员</span>${members?`<span class="ppl">${members}</span>`:'<span class="note">暂无项目成员</span>'}</div></div>`;
  const groups=GROUPS.filter(([key])=>project.images[key].length),current=groups.some(([key])=>key===kind)?kind:groups[0]?.[0];
  const tiles=current?project.images[current].map(item=>{const full=fulls.get(item.ref);const inner=`${picture(thumbs,item.ref,item.prompt||nameOf(item.account))}<b>${escape(item.prompt||'—')}</b><span class="by">${av(item.account,nameOf,'mini')}${escape(nameOf(item.account))} · ${escape(day(item.at))}</span>`;
   return full?`<a class="tile" href="${escape(full.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`:`<div class="tile">${inner}</div>`;}).join(''):'';
- const pictures=groups.length?`<div class="card" id="pictures"><div class="bh">${seg(groups.map(([key,label])=>({label:`${label} ${number(project.images[key].length)}`,on:key===current,href:here+'&kind='+key+'#pictures'})),'图')}</div><div class="thumbs${current==='asset'?'':' tall'}">${tiles}</div></div>`:'';
+ const pictures=groups.length?`<section class="project-pictures" id="pictures"><h2 class="st">项目图片</h2><div class="card"><div class="bh">${seg(groups.map(([key,label])=>({label:`${label} ${number(project.images[key].length)}`,on:key===current,href:here+'&kind='+key+'#pictures'})),'图片类型')}</div><div class="thumbs${current==='asset'?'':' tall'}">${tiles}</div></div></section>`:'';
  const total=script?(script.episodes_total||script.episodes):0;
  const listed=showAll?project.episodes:project.episodes.slice(0,12);
  const episodeRows=listed.map(entry=>{const [state,label]=entry.running?['run','出片中']:entry.done?['ok','有成片']:['bad','失败'];
@@ -116,8 +152,8 @@ ${entry.refs.length?`<div class="strip">${entry.refs.map(ref=>{const full=fulls.
  const visible=project.spend,lead=visible[0]?.total||0,sum=visible.reduce((acc,row)=>({total:acc.total+row.total,image:acc.image+row.image,video:acc.video+row.video,unpriced:acc.unpriced+row.unpriced}),{total:0,image:0,video:0,unpriced:0});
  const spend=visible.length?`<div><p class="st">${escape(costWord)}</p><div class="stats"><div class="stat"><span class="sl">合计</span><span class="sv big">${(sum.unpriced?'至少 ':'')+fen(sum.total)}</span></div><div class="stat"><span class="sl">视频</span><span class="sv">${fen(sum.video)}</span></div><div class="stat"><span class="sl">图片</span><span class="sv">${fen(sum.image)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(visible.length)}</span></div></div>
 ${visible.length>1?`<div class="card" style="margin-top:12px"><div class="rows" style="padding:8px">${visible.map(row=>`<div class="line">${av(row.account,nameOf)}<span class="rbody">${`<span class="two"><b>${escape(nameOf(row.account))}</b><span>${escape(departmentOf(row.account))}</span></span>`}<span class="track"><i style="width:${lead?(100*row.total/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${fen(row.total)}</b><span>${[row.video?'视频 '+fen(row.video):'',row.image?'图 '+fen(row.image):''].filter(Boolean).join(' · ')}</span></span></div>`).join('')}</div></div>`:''}</div>`:'';
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:true,href:here},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:false,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}<span class="steps" role="img" aria-label="做到 ${escape(PROJECT_STAGES[project.stage])}">${steps}</span></div>
-${head}${pictures}<div id="episodes">${episodes}</div><div><p class="st">生成记录</p><div class="card"><div class="tw"><div class="row gr th"><span>时间</span><span>人</span><span>内容</span><span></span><span style="text-align:right">花费</span></div>${records||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div></div></div>${spend}`;
+ return `<style>${PROJECTS_CSS}</style>${projectHeading(base,project.name,'overview',`<span class="steps" role="img" aria-label="做到 ${escape(PROJECT_STAGES[project.stage])}">${steps}</span>`)}
+${head}${pictures}${episodes?`<div id="episodes">${episodes}</div>`:''}<div><p class="st">生成记录</p><div class="card"><div class="tw"><div class="row gr th"><span>时间</span><span>人</span><span>内容</span><span></span><span style="text-align:right">花费</span></div>${records||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div></div></div>${spend}`;
 }
 
 /**
@@ -167,7 +203,7 @@ export function projectAssetsBody({base,project,thumbs,fulls,nameOf}){
  const cards=items.map(item=>{const full=fulls.get(item.ref);return `<details class="ad"><summary class="tile">${picture(thumbs,item.ref,item.prompt||project.name)}<b>${escape(item.prompt||'—')}</b><span class="by">${av(item.account,nameOf,'mini')}${escape(nameOf(item.account))} · ${escape(day(item.at))}</span></summary>
 <div class="adet">${full?`<a href="${escape(full.url)}" target="_blank" rel="noopener noreferrer"><img class="pic" src="${escape(full.url)}" alt="${escape(item.prompt||project.name)}" loading="lazy" referrerpolicy="no-referrer"></a>`:picture(thumbs,item.ref,item.prompt||project.name)}
 <div class="kv3"><span>谁出的</span><span>${escape(nameOf(item.account))}</span><span>时间</span><span>${escape(time(item.at))}</span><span>模型</span><span class="mono" style="color:var(--ink)">${escape(item.model)}</span>${item.fen!==null?`<span>花费</span><span>${fen(item.fen)}</span>`:''}${item.episode?`<span>集</span><span>第${number(item.episode)}集</span>`:''}<span>提示词</span><span class="pr2">${escape(item.prompt||'—')}</span></div></div></details>`;}).join('');
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:false,href:projectHref(base,project.name)},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:true,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}</div>
+ return `<style>${PROJECTS_CSS}</style>${projectHeading(base,project.name,'assets')}
 <div class="stats"><div class="stat"><span class="sl">资产图</span><span class="sv big">${number(items.length)}</span></div><div class="stat"><span class="sl">镜头</span><span class="sv">${number(project.images.shot.length)}</span></div><div class="stat"><span class="sl">海报</span><span class="sv">${number(project.images.poster.length)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(project.members.length)}</span></div></div>
-<div class="card"><div class="thumbs">${cards||'<p class="note" style="padding:4px 0">还没有资产图</p>'}</div></div>`;
+<div class="card"><div class="thumbs">${cards||'<p class="note" style="padding:4px 0">暂无资产出图记录</p>'}</div></div>`;
 }

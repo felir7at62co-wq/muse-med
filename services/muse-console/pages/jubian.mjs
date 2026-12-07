@@ -7,7 +7,7 @@ import {escape,number,time,day,tint,initial,seg,pill,chip} from '../html.mjs';
 import {PROJECTS_CSS} from './projects.mjs';
 
 /** Extra classes for the 剧变 pages. */
-export const JUBIAN_CSS=`.jp{grid-template-columns:minmax(200px,1.6fr) 80px 80px 110px 90px 16px;min-width:700px}
+export const JUBIAN_CSS=`.jp{grid-template-columns:minmax(200px,1.6fr) 80px 80px 110px 90px 16px 16px;min-width:700px}
 .jw{display:flex;align-items:center;gap:8px;padding:12px 16px 4px;font-size:12px;color:var(--ink2)}.jw b{color:var(--ink);font-weight:500;font-size:13px}.jw .sp{flex:1}
 .jt{grid-template-columns:110px minmax(160px,1.4fr) 90px 16px 90px;min-width:560px}
 .jd{grid-template-columns:96px 80px 80px 80px 100px;min-width:460px}
@@ -25,10 +25,11 @@ const STATUS={succeeded:['ok','成功'],success:['ok','成功'],failed:['bad','�
 const statusOf=value=>STATUS[String(value??'').toLowerCase()]??['off',value??'—'];
 
 function projectRow(base,project,now){
- return `<div class="row jp hov" data-key="${project.id}"><span class="two"><b><a class="t" href="${escape(jubianHref(base,project.id))}">${escape(project.name??'剧变-'+project.id)}</a></b><span>${escape([project.manuscript&&project.manuscript!==project.name?project.manuscript:'',project.episodeTotal?number(project.episodeTotal)+' 集':''].filter(Boolean).join(' · ')||'—')}</span></span>
+ const name=escape(project.name??'剧变-'+project.id);
+ return `<a class="row jp project-row" href="${escape(jubianHref(base,project.id))}" aria-label="${name}" data-key="${project.id}"><span class="two"><b>${name}</b><span>${escape([project.manuscript&&project.manuscript!==project.name?project.manuscript:'',project.episodeTotal?number(project.episodeTotal)+' 集':''].filter(Boolean).join(' · ')||'—')}</span></span>
 <span class="num">${project.storyboardTotal===null?'—':number(project.storyboardTotal)}</span><span class="num">${project.taskTotal===null?'—':number(project.taskTotal)}</span>
 <span class="num${project.recent.tasks?'':' off'}">${project.recent.tasks?`+${number(project.recent.tasks)} · ${yuan(project.recent.cost)}`:'—'}</span>
-<span class="tm">${escape(ago(Math.max(project.activeAt??0,project.lastTaskAt??0,project.updatedAt??0)||null,now))}</span><span class="dot ${project.active?'run':'off'}" role="img" aria-label="${project.active?'在动':'没动'}"></span></div>`;
+<span class="tm">${escape(ago(Math.max(project.activeAt??0,project.lastTaskAt??0,project.updatedAt??0)||null,now))}</span><span class="dot ${project.active?'run':'off'}" role="img" aria-label="${project.active?'在动':'没动'}"></span><span class="project-row-arrow" aria-hidden="true"></span></a>`;
 }
 
 /**
@@ -46,7 +47,7 @@ export function jubianProjectsBody({base,people,projects,connected,copiedAt,now,
   const person=byAccount.get(account),name=nameOf(account)||person?.name||account;
   const balance=person?.available!==null&&person?.available!==undefined?`<span>可用 <b>${escape(yuan(person.available))}</b></span>`:person?.balanceMissing?chip('gray','余额读不到'):'';
   return `<div class="card" data-key="${escape(account)}"><div class="jw">${av(account,name)}<b>${escape(name)}</b>${balance}${person?.problem?' '+chip('orange',person.problem):''}<span class="sp"></span><span class="tm">${escape(ago(person?.syncedAt??null,now))}</span></div>
-<div class="tw"><div class="row jp th"><span>项目</span><span style="text-align:right">分镜</span><span style="text-align:right">任务</span><span style="text-align:right">3 天新增</span><span>最近</span><span></span></div>${list.map(project=>projectRow(base,project,now)).join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有项目</span></div>'}</div></div>`;
+<div class="tw"><div class="row jp th"><span>项目</span><span style="text-align:right">分镜</span><span style="text-align:right">任务</span><span style="text-align:right">3 天新增</span><span>最近</span><span></span><span></span></div>${list.map(project=>projectRow(base,project,now)).join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有项目</span></div>'}</div></div>`;
  }).join('');
  return `<style>${PROJECTS_CSS}${JUBIAN_CSS}</style><div class="head"><h1>项目</h1>${projectTabs(base,'jubian')}<span class="sp"></span><span class="note" data-live-part="at" data-live="jubian" data-live-every="10">${connected?escape(ago(copiedAt,now)):''}</span></div>
 <div class="stats" data-live-part="stats" data-live="jubian" data-live-every="10"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">在动</span><span class="sv">${number(active.length)}</span></div><div class="stat"><span class="sl">3 天新任务</span><span class="sv">${number(recent.tasks)}</span></div><div class="stat"><span class="sl">3 天扣费</span><span class="sv">${escape(yuan(recent.cost))}</span></div></div>

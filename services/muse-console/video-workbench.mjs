@@ -218,6 +218,16 @@ export function assetVersion(item,version){
 }
 
 /**
+ * Duration sent to the video gateway, in whole seconds from 4 to 15.
+ * @param {number|null|undefined} configured Duration from the shot settings or project defaults.
+ * @param {number|null|undefined} storyboard Duration of the storyboard shot.
+ * @returns {number} Configured duration or storyboard duration rounded up and limited to the accepted range.
+ */
+export function videoDuration(configured,storyboard){
+ return Math.min(15,Math.max(4,Math.ceil(configured??storyboard??4)));
+}
+
+/**
  * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
  * defaults; its clip is recorded as asked for in the console.
  * @param {{project:object,episode:object,shot:object,refs:string[],replaces?:string|null}} input Project, episode, shot, the gateway result references of its asset pictures, and the clip it replaces.
@@ -225,7 +235,7 @@ export function assetVersion(item,version){
  */
 export function videoJob({project,episode,shot,refs,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
- const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
+ const seconds=videoDuration(params.seconds,shot.seconds);
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
   audio:params.audio??true,...refs.length?{refs:refs.slice(0,9)}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
   clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console'}};
@@ -241,12 +251,12 @@ const unreadable=error=>{
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
- *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'assets'|'video'|'jobs',episode?:number|null,jobState?:string,jobSource?:string,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
+ *  Gateway source, viewer identity, current view, task filters, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `csrf`, `why`, `kind`, `nameOf` and `now`.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true}){
- const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,confirm:null,error:null,cards:[],jobs:{clips:[],places:new Map(),byId:new Map()}};
+export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,jobState='',jobSource='',confirm=null,cards,sign,origin,saveConfirmation,money=true}){
+ const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,confirm:null,error:null,cards:[],jobs:{clips:[],places:new Map(),byId:new Map(),total:0,filters:{episode:number,state:jobState,source:jobSource}}};
  const items=cards.flatMap(card=>card.items??[]);
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
  if(tab==='assets'){
@@ -265,15 +275,28 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  out.project=full;out.assets=assetsByName(cards,full.owner);
  const episodes=full.episodes??[];
  if(tab==='jobs'){
-  try{out.jobs.clips=await source.clips(cookie,{project:full.id});}catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
+  const selected=episodes.find(item=>item.number===number);
+  let all=[];
+  try{
+   if(selected)all=await source.clips(cookie,{episode:selected.id});
+   else if(number===null)all=await source.clips(cookie,{project:full.id});
+  }catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
   const numbers=new Map(episodes.map(item=>[item.id,item.number]));
+  out.jobs.total=all.length;
+  out.jobs.clips=all.filter(clip=>(number===null||numbers.get(clip.episode_id)===number)&&
+   (!jobState||clip.state===jobState)&&(!jobSource||clip.entrance===jobSource));
   const wanted=[...new Set(out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id))].filter(id=>numbers.has(id)).slice(0,12);
   const read=new Map((await Promise.all(wanted.map(async id=>[id,await quiet(source.episode(cookie,id))]))).filter(([,value])=>value));
-  const versions=versionsByShot(out.jobs.clips);
+  const shotIndexes=new Map([...read].map(([id,episode])=>[id,new Map(episode.shots.map((shot,index)=>[shot.id,index+1]))]));
+  const versions=versionsByShot(all);
   for(const list of versions.values())for(const clip of list)if(!out.jobs.byId.has(clip.id))out.jobs.byId.set(clip.id,clip);
   for(const clip of out.jobs.clips){
-   const shots=read.get(clip.episode_id)?.shots??[],places=(clip.shots??[]).map(id=>shots.findIndex(shot=>shot.id===id)+1).filter(n=>n>0).sort((a,b)=>a-b);
-   out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,span:places.length?places.length===1?String(places[0]):places[0]+'–'+places.at(-1):null,n:out.jobs.byId.get(clip.id)?.n??null});
+   const indexes=shotIndexes.get(clip.episode_id);
+   const places=(clip.shots??[]).map(id=>({id,number:indexes?.get(id)})).filter(place=>place.number!==undefined).sort((a,b)=>a.number-b.number);
+   const first=places[0],last=places.at(-1);
+   out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,shot:first?.id??null,
+    span:first?(first===last?String(first.number):first.number+'–'+last.number):null,
+    unmatched:!clip.shots?.length||!!indexes&&!first,n:out.jobs.byId.get(clip.id)?.n??null});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);

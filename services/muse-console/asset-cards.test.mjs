@@ -113,6 +113,8 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.equal(shown.status,200);
   assert.match(shown.headers.get('content-security-policy'),/img-src 'self' https:/);
   const html=await shown.text();
+  assert.match(html,/<a href="\/console\/assets\?p=[^"]+">历史出图<\/a>/u);
+  assert.match(html,/<a href="\/console\/asset-card\?p=[^"]+" aria-current="page">资产版本<\/a>/u);
   assert.match(html,/data-live-part="cards" data-live="assets"/);
   assert.match(html,/assets\/live\.js/);
   assert.match(html,/https:\/\/cdn\.example\/thumb\/go_bbbb_1\.png/,'the version in use is the picture');
@@ -126,7 +128,7 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.equal(part.status,200);
   assert.match(await part.text(),/陈山/);
   const empty=await (await app.page('d','/console/asset-card?p='+encodeURIComponent('春山回眸见仙君'))).text();
-  assert.match(empty,/还没有资产卡/);
+  assert.match(empty,/暂无资产版本/u);
   assert.equal((await app.page('own','/console/asset-card')).status,404);
  }finally{await app.close();}
 });

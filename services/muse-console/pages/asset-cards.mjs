@@ -1,5 +1,5 @@
 /**
- * One drama's asset cards (资产卡): the card each person's Muse keeps for the drama, as the chat shows it. Assets are grouped
+ * A drama's asset versions (资产版本) from the cards each person's Muse keeps for the drama. Assets are grouped
  * by kind, progress is split by the kinds' colours, each version shows its cost and the version in use is marked. The page
  * only shows; versions are made and chosen in the chat. Its region re-reads itself when a card changes (`assets`).
  */
@@ -43,8 +43,8 @@ const av=(id,name)=>`<span class="av" style="background:${tint(id)}" aria-hidden
  * @returns {string} Body HTML.
  */
 export function assetCardsBody({base,project,cards,thumbs,fulls,nameOf,projectHref}){
- const tabs=seg([{label:'总览',on:false,href:projectHref(project)},{label:'工作台',on:false,href:projectHref(project,'workbench')},{label:'资产',on:false,href:projectHref(project,'assets')},{label:'资产卡',on:true,href:assetCardHref(base,project)}],'项目');
- const body=cards.length?cards.map(card=>cardHtml(card,{thumbs,fulls,nameOf})).join(''):'<div class="card ac"><p class="note">还没有资产卡：在 Muse 里让它列出这部剧的资产，卡片会出现在这里。</p></div>';
+ const tabs=seg([{label:'总览',on:false,href:projectHref(project)},{label:'工作台',on:false,href:projectHref(project,'workbench')},{label:'历史出图',on:false,href:projectHref(project,'assets')},{label:'资产版本',on:true,href:assetCardHref(base,project)}],'项目');
+ const body=cards.length?cards.map(card=>cardHtml(card,{thumbs,fulls,nameOf})).join(''):'<div class="card ac"><p class="note">暂无资产版本。在 Muse 里列出这部剧的资产后，可在这里查看。</p></div>';
  return `<style>${ASSET_CARDS_CSS}</style><div class="head"><h1>${escape(project)}</h1>${tabs}</div>
 <div data-live-part="cards" data-live="assets" data-live-every="10">${body}</div>`;
 }

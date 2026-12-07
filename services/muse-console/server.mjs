@@ -84,7 +84,7 @@ import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
 import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
-import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
+import {workbenchBody,workbenchHref,WORKBENCH_TABS,WORKBENCH_JOB_STATES,WORKBENCH_JOB_SOURCES} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
@@ -888,9 +888,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!name)throw status('not_found',404);
   const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video',kind=ASSET_KINDS.includes(params.get('kind'))?params.get('kind'):'';
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
+  const taskState=params.get('state'),taskSource=params.get('source');
+  const jobState=WORKBENCH_JOB_STATES.includes(taskState)?taskState:'',jobSource=Object.hasOwn(WORKBENCH_JOB_SOURCES,taskSource)?taskSource:'';
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,jobState,jobSource,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
   const saved=videoConfirmations.get(receiptId);
   const receipt=!partial&&receiptId?{
@@ -1508,8 +1510,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
+    const q=(params.get('q')??'').trim();
     const db=ctx.records(),data=listProjects(db,{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
+    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,q,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
    }
    if(path==='/jubian/project'){
     const id=JUBIAN_PROJECT_ID.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
@@ -1528,7 +1531,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
      const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})});return;
+     picturePage(res,ctx,{active:'projects',title:project.name+' · 历史出图',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})});return;
     }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
@@ -1547,7 +1550,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
     const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
-    picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
+    picturePage(res,ctx,{active:'projects',title:project+' · 资产版本',body:body(),live:true});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;
