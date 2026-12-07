@@ -100,6 +100,61 @@ it('sends exactly the files\' text, with no card, and says a final script is loc
   expect(draft).not.toContain('已定稿')
 })
 
+it('takes numbered files as a folder, a file name with the number in it and a range, and sends the same episodes', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const plain = { title: '回来', source: 'original' }
+  const ranged = await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{n}集.md', from: 1, to: 2 } }, cwd)
+  expect(text(ranged)).toContain('"state":"done"')
+  // The same hand-in in the same turn would only get the earlier receipt back, so the next one starts a new turn.
+  nextTurn(ctx, 2)
+  await run(ctx, { ...plain, episodes: [{ order: 1, file: '精修/第1集.md' }, { order: 2, file: '精修/第2集.md' }] }, cwd)
+  expect(client.handIn.mock.calls[0]![0]).toEqual(client.handIn.mock.calls[1]![0])
+  expect(client.handIn.mock.calls[0]![0].episodes.map((episode: { order: number }) => episode.order)).toEqual([1, 2])
+  // One episode out of a longer range, and the check asks about the same files.
+  await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{n}集.md', from: 2, to: 2 } }, cwd)
+  expect(client.handIn.mock.calls[2]![0].episodes.map((episode: { order: number }) => episode.order)).toEqual([2])
+  const checked = text(await run(ctx, { check: true, episode_files: { dir: '精修', pattern: '第{n}集.md', from: 1, to: 2 } }, cwd))
+  expect(checked).toContain('"state":"checked"')
+  expect(checked).not.toContain('"problem"')
+})
+
+it('refuses a range that is not one, a file name without the number, and episodes written both ways, handing in nothing', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const plain = { title: '回来', source: 'original' }
+  const files = { dir: '精修', pattern: '第{n}集.md', from: 1, to: 2 }
+  for (const [extra, words] of [
+    [{ episode_files: { ...files, pattern: '第1集.md' } }, '{n}'],
+    [{ episode_files: { ...files, pattern: '子/第{n}集.md' } }, '不带目录'],
+    [{ episode_files: { ...files, from: 3, to: 2 } }, 'from 不大于 to'],
+    [{ episode_files: { ...files, from: 0 } }, '从 1 起'],
+    [{ episode_files: { ...files, to: 2001 } }, '最多 2000 集'],
+    [{ episode_files: files, episodes: [{ order: 1, file: '精修/第1集.md' }] }, '写一个就够'],
+  ] as const) {
+    const refused = text(await run(ctx, { ...plain, ...extra }, cwd))
+    expect(refused).toContain('"state":"refused"')
+    expect(refused).toContain(words)
+    expect(refused).toContain('什么都没交')
+  }
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('names the expanded file and, when its folder is not there, the folder, so a typo in the folder name shows', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const plain = { title: '回来', source: 'original' }
+  const folder = text(await run(ctx, { ...plain, episode_files: { dir: '精修組', pattern: '第{n}集.md', from: 1, to: 2 } }, cwd))
+  expect(folder).toContain('找不到第 1 集的文件')
+  expect(folder).toContain('精修組')
+  expect(folder).toContain('目录 精修組 不存在，检查目录名')
+  const padded = text(await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{nn}集.md', from: 1, to: 2 } }, cwd))
+  expect(padded).toContain('找不到第 1 集的文件')
+  expect(padded).toContain('精修/第01集.md')
+  expect(padded).not.toContain('目录')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
 it('says where each kind of script came from, and refuses one that does not, telling Muse to ask the person', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()
