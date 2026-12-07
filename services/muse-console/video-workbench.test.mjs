@@ -157,7 +157,7 @@ async function serve({now=Date.now}={}){
 }
 const HREF='/console/workbench?p='+encodeURIComponent(NAME);
 
-test('视频 shows each shot as one card: prompt, video with versions and every state in the box, parameters and assets',async()=>{
+test('视频 shows a finished preview or compact generation status alongside the prompt and settings',async()=>{
  const app=await serve();
  try{
   const response=await app.page('c',HREF);
@@ -167,15 +167,21 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/aria-label="项目"><a href="\/console\/project\?p=[^"]+">总览<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">工作台<\/a><a [^>]+>历史出图<\/a><a [^>]+>资产版本<\/a>/);
   assert.match(html,/aria-label="工作台"><a [^>]+>当前资产<\/a><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a>/);
   assert.match(html,/额度剩 <b>¥4,588.00<\/b> \/ ¥5,000.00/);
-  assert.equal((html.match(/<article class="vc/g)??[]).length,4,'one card per shot');
+  const cards=[...html.matchAll(/<article class="(vc[^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
+  assert.deepEqual(cards.map(([,classes])=>classes.split(' ').includes('vc-preview')),[true,false,false,false]);
+  const [completed,running,failed,ungenerated]=cards.map(([, ,body])=>body);
   assert.match(html,/<span class="wref"><img src="https:\/\/tos.test\/go_two.png\?n=1"[^>]*>@沈知意<\/span>/,'assets in the prompt show their picture');
-  assert.match(html,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
+  assert.match(completed,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
   assert.match(html,/<span class="vtake" role="img" aria-label="第 2 版，在用" aria-current="true">/);
   assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
-  assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
-  assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
-  const ungenerated=/<article class="vc vc-empty" id="sh_0000000000000004"[^>]*>[\s\S]*?<\/article>/.exec(html)?.[0]??'';
-  assert.match(ungenerated,/<div class="vblank"><b>未生成<\/b><\/div>/);
+  assert.match(running,/class="vstatus\b[^"]*\bs-run\b[\s\S]*?class="vstatus-head"[\s\S]*?<b>生成中<\/b>/);
+  assert.match(running,/<progress value="64" max="100" aria-label="生成进度"/);
+  assert.match(running,/>64%</);
+  assert.match(failed,/class="vstatus\b[^"]*\bs-bad\b[\s\S]*?<b>没出来<\/b>/);
+  assert.match(failed,/<small[^>]*>审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/);
+  assert.match(failed,/confirm=sh_0000000000000003#sh_0000000000000003">再试<\/a>/);
+  assert.match(ungenerated,/class="vstatus\b[^"]*"[\s\S]*?<b>未生成<\/b>/);
+  assert.doesNotMatch(running+failed+ungenerated,/<div class="vbox"/);
   assert.match(ungenerated,/<span>分镜时长 <b>5\.2 秒<\/b><\/span>/);
   assert.match(ungenerated,/<span>生成时长<\/span><b>6 秒<\/b>/);
   assert.match(ungenerated,/<button [^>]*popovertarget="ed-sh_0000000000000004" aria-labelledby="edit-sh_0000000000000004"/);
@@ -194,6 +200,24 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   const other=await (await app.page('d',HREF)).text();
   assert.doesNotMatch(other,/编辑提示词|class="ved"|op" value="choose"|class="btn sm go"/,'someone who only reads gets no editing controls');
  }finally{await app.close();}
+});
+
+test('a chosen preview stays playable while a newer attempt is running or has failed',()=>{
+ const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:2,done:2,making:1,failed:1,seconds:10}]};
+ const shots=[shot(1,{chosen_clip:C(1)}),shot(2,{chosen_clip:C(3)})];
+ const clips=[clip(1),clip(2,{state:'failed',reason:'生成服务暂不可用',media:null}),clip(3,{shots:[S(2)]}),
+  clip(4,{shots:[S(2)],state:'running',progress:50,media:null})];
+ const html=workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips,
+  assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
+ const cards=[...html.matchAll(/<article class="(vc[^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
+ assert.deepEqual(cards.map(([,classes])=>classes.split(' ').includes('vc-preview')),[true,true]);
+ const [failed,running]=cards.map(([, ,body])=>body);
+ assert.match(failed,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000001" preload="metadata" controls/);
+ assert.match(failed,/class="vstatus\b[^"]*\bs-bad\b[\s\S]*?<b>没出来<\/b>[\s\S]*?<small[^>]*>生成服务暂不可用<\/small>/);
+ assert.match(failed,/confirm=sh_0000000000000001#sh_0000000000000001">再试<\/a>/);
+ assert.match(running,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000003" preload="metadata" controls/);
+ assert.match(running,/class="vstatus\b[^"]*\bs-run\b[\s\S]*?<b>生成中<\/b>/);
+ assert.match(running,/<progress value="50" max="100" aria-label="生成进度"/);
 });
 
 test('生成任务 lists every clip with its place, and a 剧变 clip that matched no shot says so',async()=>{
@@ -354,6 +378,7 @@ test('a finished 剧变 clip shows 在剧变 in the box and opens through the co
  const done={...clip(7,{entrance:'jubian',via:'muse',job_id:null,jubian:{task_id:'9',script_id:'42'},media:null,cost_fen:1434,cost_state:'exact'})};
  const html=workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots:[shot(1,{chosen_clip:C(7)})]},clips:[done],
   assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
+ assert.match(html,/<article class="vc\b[^"]*\bvc-preview\b[^"]*" id="sh_0000000000000001"/);
  assert.match(html,/<a class="vst vgo" href="\/console\/workbench\/clip\?id=cl_0000000000000007" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"><\/i><b>在剧变<\/b>/);
  assert.match(html,/第 1 版 · 剧变实付 ¥14.34/);
 });

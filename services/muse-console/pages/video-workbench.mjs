@@ -1,6 +1,7 @@
 /**
  * The project 工作台 has three tabs: 当前资产, 视频 and 生成任务. 视频 lists one episode's shots with their prompt, line,
- * video versions, settings, reference images and actions. Shots without a generation use a compact status panel.
+ * video versions, settings, reference images and actions. Large previews play completed clips. Compact panels show
+ * the latest generation status, including when a selected completed version is available.
  * 溯源 and the prompt editor open over the page. 生成任务 lists the project's clips from Muse and 剧变.
  * 当前资产 shows the selected asset versions and the available version counts.
  *
@@ -123,15 +124,16 @@ function promptHtml(text,assets,{items,thumbs}){
 function videoCard(data,{shot,index,versions,may}){
  const {base,project,assets:items,thumbs,now}=data;
  const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??null,latest=versions.at(-1)??null;
- // The box shows the clip being made, or the latest failure, over the chosen one; otherwise the chosen one.
- const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed'&&!chosen)?latest:chosen??latest;
+ const preview=chosen??(latest?.state==='done'?latest:null);
+ const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed')?latest:preview;
  const params={...project.defaults??{},...shot.params??{}};
  const prompt=promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs});
  const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>镜头 ${index+1}</h2><span>分镜时长 <b>${sec(shot.seconds)}</b></span></div>
 ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}" aria-labelledby="edit-${shot.id}" aria-describedby="prompt-${shot.id}"><span class="vp-content"><span class="vpedit" id="edit-${shot.id}">编辑提示词</span><span id="prompt-${shot.id}">${prompt}</span></span></button>`:`<div class="vp">${prompt}</div>`}
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
- const middle=`<div class="vm vv">${videoBox(base,shown,now)}${vers}</div>`;
+ const status=shown!==preview||!preview?videoStatus(shown,now):'';
+ const middle=`<div class="vm vv">${preview?videoPreview(base,preview):status}${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['生成时长',sec(videoDuration(params.seconds,shot.seconds))],
   ['声音',params.audio===false?'无声':'带原声'],['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
@@ -139,22 +141,25 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}" aria-label
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没有对应资产版本'}</div>`;
  }).join('');
  const action=actions(data,{shot,shown,versions,may});
- const right=`<div class="vm vr"><div class="pg">${grid}</div>${mats?`<div class="mats">${mats}</div>`:''}${action?`<div class="acts">${action}</div>`:''}</div>`;
- return `<article class="vc${!shown?' vc-empty':shown.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
+ const right=`<div class="vm vr"><div class="pg">${grid}</div>${preview?status:''}${mats?`<div class="mats">${mats}</div>`:''}${action?`<div class="acts">${action}</div>`:''}</div>`;
+ return `<article class="vc${preview?' vc-preview':''}${shown?.state==='failed'?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
 }
 
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
 const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
 
-function videoBox(base,clip,now){
- if(!clip)return '<div class="vblank"><b>未生成</b></div>';
+function videoPreview(base,clip){
  const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
- if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
- if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
- if(clip.state==='failed')return `<div class="vbox"><div class="vst"><b class="bad">没出来</b><small class="bad">${escape(clip.reason??'没有说原因')}</small></div></div>`;
- if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
- const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${Math.round(clip.progress)}" data-p="${Math.round(clip.progress)}%"></span>`:'';
- return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${STATE_WORDS[clip.state]}</b><small>已等 ${waited(now-clip.created_at)}</small></div></div>`;
+ if(clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
+ return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
+}
+
+function videoStatus(clip,now){
+ if(!clip)return '<div class="vstatus"><div class="vstatus-head"><b>未生成</b></div></div>';
+ const {state}=clip;
+ const detail=state==='failed'?clip.reason??'暂无失败原因':state==='uncertain'?clip.reason??'正在核对结果，额度暂时保留':`已等 ${waited(now-clip.created_at)}`;
+ const progress=Number.isFinite(clip.progress)?Math.round(clip.progress):null;
+ return `<div class="vstatus ${STATE_CLASS[state]}"><div class="vstatus-head"><b>${STATE_WORDS[state]}</b>${progress===null?'':`<span>${progress}%</span>`}</div>${progress===null?'':`<progress value="${progress}" max="100" aria-label="生成进度"></progress>`}<small>${escape(detail)}</small></div>`;
 }
 
 function versionTile(data,shot,clip,{chosen,may}){
@@ -352,8 +357,8 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wep .wdot{position:absolute;right:4px;top:6px;width:5px;height:5px;margin:0}
 .wpane{flex:1;min-width:0}
 .wnote{color:var(--ink2);margin:24px 0}.wnote.bad{color:var(--danger);margin:0 0 12px}
-.vc{display:grid;grid-template-columns:minmax(0,1fr) 220px 360px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
-.vc-empty{height:auto;min-height:160px}
+.vc{display:grid;grid-template-columns:minmax(0,1fr) 220px 360px;min-height:160px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.vc-preview{min-height:322px}
 .vc.bad{border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
 .vc:target{border-color:var(--accent);scroll-margin-block-start:12px}
 .vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}
@@ -362,35 +367,40 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 button.vp{display:flex;align-items:flex-start;cursor:pointer}button.vp:hover{background:var(--hover)}
 .vp-content{width:100%;min-width:0}
 .vpedit{float:right;margin:2px 0 4px 10px;padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--accent);font-size:12px;line-height:18px;font-weight:550;white-space:nowrap}
-.vc-empty .vp{max-height:96px;flex:0 1 auto}
-.vc-empty .vline{height:auto;max-height:36px}
+.vc-preview .vp{max-height:200px}
+.vc:not(.vc-preview) .vp{max-height:96px;flex:0 1 auto}
+.vc:not(.vc-preview) .vline{height:auto;max-height:36px}
 .wref{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 2px;margin:0 2px;border-radius:6px;background:var(--soft);color:var(--accent);font-weight:550;vertical-align:1px;line-height:22px;white-space:nowrap}
 .wref img,.wref i{width:18px;height:18px;border-radius:4px;display:block;object-fit:cover;background:var(--hover)}
 .vline{flex:none;height:36px;margin-top:8px;padding:0 0 0 10px;border-left:2px solid var(--line2);color:var(--ink2);font-size:12px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.vline.none{color:var(--ink3)}
 .ved{margin:auto;width:min(620px,calc(100vw - 32px));height:min(320px,calc(100dvh - 32px));display:none;flex-direction:column;gap:8px;padding:14px 16px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 20px 60px -10px rgba(0,0,0,.35)}
 .ved:popover-open{display:flex}.ved::backdrop{background:rgba(20,20,20,.12)}
-@supports (anchor-name:--a){.vc:not(.vc-empty) .ved{margin:0;inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height);border-radius:14px 0 0 14px}}
+@supports (anchor-name:--a){.vc-preview .ved{margin:0;inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height);border-radius:14px 0 0 14px}}
 .ved textarea{flex:1;min-height:0;resize:none;border:.5px solid var(--line2);border-radius:9px;padding:8px;font:inherit;line-height:22px;background:var(--main);color:var(--ink)}
 .vedrow{display:flex;gap:8px;align-items:center}.vedrow input{height:30px;border:.5px solid var(--line2);border-radius:8px;padding:0 8px;font:inherit;background:var(--main);color:var(--ink);min-width:0}
 .vedrow input[name=line]{flex:1}.vedrow input[name=seconds]{width:72px}
 .vv{flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:14px 10px}
-.vblank{display:grid;place-items:center;width:min(146px,100%);min-height:64px;padding:8px;border-radius:10px;background:var(--hover);color:var(--ink2);font-size:12px;text-align:center}
-.vblank b{font-weight:550}
+.vc:not(.vc-preview) .vv{flex-direction:column;align-items:stretch}
+.vstatus{display:grid;align-content:center;gap:6px;min-height:56px;padding:10px 12px;border-radius:10px;background:var(--hover);font-size:12px;line-height:18px}
+.vstatus-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+.vstatus b{font-weight:600}.vstatus small{color:var(--ink2);font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.vstatus.s-bad{background:color-mix(in srgb,var(--danger) 7%,var(--card))}
+.vstatus progress{width:100%;height:6px;accent-color:var(--accent)}
 .vbox{position:relative;width:146px;height:260px;border-radius:12px;overflow:hidden;background:#0d0d0f;flex:none}
 .vbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0d0d0f}
 .vlen{position:absolute;right:6px;bottom:6px;padding:0 5px;border-radius:5px;background:rgba(0,0,0,.5);color:#fff;font-size:11px;line-height:16px;pointer-events:none}
 .vbox video+.vlen{bottom:40px}
 .vst{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:rgba(255,255,255,.88);font-size:12px;text-align:center;padding:12px}
-.vst b{font-weight:600;font-size:13px}.vst b.bad{color:#ff8a95}
+.vst b{font-weight:600;font-size:13px}
 a.vgo{color:rgba(255,255,255,.88);text-decoration:none}a.vgo:hover{background:rgba(255,255,255,.06)}
 .vplay{width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}.vplay::after{content:"";border-left:12px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
-.vst small{color:rgba(255,255,255,.65);font-size:11px;line-height:16px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}.vst small.bad{color:#ffb3ba}
-.vshimmer{position:absolute;inset:0;background:linear-gradient(110deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.08) 50%,rgba(255,255,255,0) 70%);background-size:250% 100%;animation:vsh 1.8s linear infinite}
-@keyframes vsh{from{background-position:120% 0}to{background-position:-120% 0}}
-.vring{width:44px;height:44px;border-radius:50%;background:conic-gradient(#7d97ff calc(var(--p)*1%),rgba(255,255,255,.14) 0);display:flex;align-items:center;justify-content:center}
-.vring::after{content:attr(data-p);width:36px;height:36px;border-radius:50%;background:#16171b;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff}
+.vst small{color:rgba(255,255,255,.65);font-size:11px;line-height:16px}
 .vtakes{display:flex;flex-direction:column;gap:6px;width:40px;height:260px;padding:3px;overflow:auto;flex:none;scrollbar-width:none}.vtakes form{margin:0;display:contents}
+.vc:not(.vc-preview) .vtakes{flex-direction:row;width:auto;height:auto;overflow-x:auto}
 .vtake{position:relative;display:block;width:34px;height:52px;flex:none;border-radius:7px;border:0;padding:0;overflow:hidden;background:#222;opacity:.6;outline:1.5px solid transparent;outline-offset:1px;cursor:default}
+.vc:not(.vc-preview) .vtake{height:28px}
+.vc:not(.vc-preview) .vtake:not(:has(video)){background:var(--hover);opacity:1}
+.vc:not(.vc-preview) .vtake:not(:has(video)) span{color:var(--ink);text-shadow:none}
 button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{opacity:1;outline-color:var(--accent)}
 .vtake video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .vtake span{position:absolute;left:3px;bottom:2px;color:#fff;font-size:10px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.8)}
@@ -440,5 +450,5 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
-@media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
-@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px;height:auto}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;
+@media (prefers-reduced-motion:reduce){.wdr,.wdr:target{transition:none}}
+@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;
