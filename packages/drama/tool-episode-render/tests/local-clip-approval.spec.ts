@@ -84,8 +84,10 @@ async function fixture() {
 
 function recordRepair(session: Session, binding: LocalClipRepairBinding): void {
   const callId = ToolCallId('local-clip-approval')
-  const { pictureClock, ...details } = binding
-  const evidence = { ...details, ...(pictureClock === undefined ? {} : { pictureClock }) }
+  const { frameOrder, pictureClock, ...details } = binding
+  const evidence = { ...details,
+    ...(frameOrder === undefined ? {} : { frameOrder }),
+    ...(pictureClock === undefined ? {} : { pictureClock }) }
   session.append('tool/call', { turn: 1, step: 1, callId, name: 'drama_repair_clip', arguments: '{}' })
   session.append('tool/result', { turn: 1, step: 1,
     message: createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text: JSON.stringify(binding) }] }),
@@ -402,4 +404,33 @@ it('requires a new generated subtitle clock for a selected local cut, including 
     sourceQaVerifier: verifiedSourceQaFixture })).rejects.toThrow(missingClock)
   expect(media.calls).toHaveLength(callsBefore)
   expect(await pathExists(output)).toBe(false)
+})
+
+it('requires the issued frame order when an edited clip is selected for strict delivery', async () => {
+  const f = await fixture()
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx)
+  try {
+    const verifyRepair = await createLocalClipRepairVerifier(ctx)
+    const session = ctx.sessions.create(SessionId(f.review.source_qa.selected.inspection.session_id))
+    const signal = new AbortController().signal
+    const binding = localClipRepairBindingSchema.parse({
+      ...f.binding, startMs: 0, endMs: 3000, frameOrder: { frameRate: '24/1', sourceFrameCount: 72, audioSampleRate: 48000, audioSampleCount: 144000,
+        ranges: [{ startFrame: 0, endFrame: 24 }, { startFrame: 48, endFrame: 72 }, { startFrame: 24, endFrame: 48 }] },
+    })
+    const check = () => verifySelectedSourceReviews(f.paths, [f.row], true, true, async ({ localRepair }) => {
+      if (localRepair !== undefined) verifyRepair(session, localRepair, signal)
+    })
+    const operation = { ...f.review.local_clip_repair, start_ms: 0, end_ms: 3000 }
+    await f.save({ ...f.review, local_clip_repair: { ...operation, frame_order: binding.frameOrder } })
+    await expect(check()).rejects.toThrow('SOURCE_LOCAL_CLIP')
+    recordRepair(session, binding)
+    await expect(check()).resolves.toMatchObject([{ localRepair: binding, requiresLocalRepairClock: true }])
+    await f.save({ ...f.review, local_clip_repair: operation })
+    await expect(check()).rejects.toThrow('SOURCE_LOCAL_CLIP')
+    const alternate = { ...binding.frameOrder,
+      ranges: [{ startFrame: 48, endFrame: 72 }, { startFrame: 24, endFrame: 48 }, { startFrame: 0, endFrame: 24 }] }
+    await f.save({ ...f.review, local_clip_repair: { ...operation, frame_order: alternate } })
+    await expect(check()).rejects.toThrow('SOURCE_LOCAL_CLIP')
+  } finally { await ctx.fiber.dispose() }
 })
