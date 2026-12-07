@@ -73,7 +73,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 部署可以启用 `historicalVideoSourceVerification`，为制作会话记录剧变原片来源凭据。在同一个普通会话中，用原生 `jubian_video sources` 完整查询制作卡片，再用原生 `jubian_media download`（`resume: true`）把核实的原片下载到项目。Host 核对实际原始结果、原生下载回执和当前文件字节。原会话复用本地文件时可以沿用已核实的下载凭据。新会话需要建立自己的凭据。内容仍需审核。
 
-正式的托管人物引用 `character_reference` 只用于 `image_generate`。为兼容自动填充可选字段的调用方，`task`、`tasks`、`subtasks`、`sources` 和 `unresolved` 会忽略五项身份字符串均为空、`authorization_version` 为 `0` 或 `1` 的占位对象。上述只读方法收到其他引用时，会在访问剧变前拒绝调用。
+正式的托管人物引用 `character_reference` 只用于 `image_generate`。为兼容自动填充可选字段的调用方，`image_generate`、`task`、`tasks`、`subtasks`、`sources` 和 `unresolved` 会忽略五项身份字符串均为空（或省略 `managed_reference_id`）、`authorization_version` 为 `0` 或 `1` 的占位对象；这时 `image_generate` 按不用人物库参考图的普通出图处理，不做授权校验；只允许托管生图的隔离 QA Host 会拒绝这种调用。上述只读方法收到其他引用时，会在访问剧变前拒绝调用。`image_generate` 收到只填了部分身份字段的引用时，在任何授权校验之前拒绝，并写出哪几个字段是空的。
 
 查找已有转高清或去字幕任务时，将原视频结果 ID 传给 `parent_result_id`，并分别指定 `task_type=20` 或 `task_type=10`。查询从第 1 页开始，只返回已读页面中的精确匹配。`complete` 为 false 时，匹配数量可能不完整。复用文件前，回读任务及其子结果，核对所属集、视频结果和状态。
 

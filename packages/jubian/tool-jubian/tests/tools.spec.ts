@@ -203,6 +203,46 @@ it.each([
   expect(bridge).not.toHaveBeenCalled()
 })
 
+it.each([
+  { ...blankReference, authorization_version: 0 },
+  blankReference,
+  { authorization_id: '', authorization_version: 1, character_id: '', catalog_asset_id: '', image_sha256: '' },
+])('generates an ordinary image when image_generate carries a fully blank character reference: %j', async (character_reference) => {
+  const videoMethod = vi.spyOn(Methods, 'videoMethod').mockResolvedValue({ asset: null })
+  const bridge = vi.spyOn(ReferenceBridge, 'createCharacterReferenceQaBridge')
+  onTestFinished(() => { videoMethod.mockRestore(); bridge.mockRestore() })
+  const { registered } = await mount()
+  const video = registered.find(tool => tool.name === 'jubian_video')!
+  const { character_reference: _managed, ...ordinary } = managedInput
+  const agent = { ctx: {}, session: { id: 'blank-reference' }, inbox: { nextStep: [] } }
+  expect(await video.execute({ ...ordinary, character_reference }, { agent })).toEqual({ asset: null })
+  expect(videoMethod.mock.calls[0]?.[2]).toStrictEqual(ordinary)
+  expect(videoMethod.mock.calls[0]?.[3]?.characterReferenceGeneration).toBeUndefined()
+  expect(bridge).not.toHaveBeenCalled()
+})
+
+it('names the blank fields of a partly filled character reference on image_generate before any authorization check', async () => {
+  const videoMethod = vi.spyOn(Methods, 'videoMethod').mockResolvedValue({ unused: true })
+  const bridge = vi.spyOn(ReferenceBridge, 'createCharacterReferenceQaBridge')
+  onTestFinished(() => { videoMethod.mockRestore(); bridge.mockRestore() })
+  const { registered } = await mount()
+  const video = registered.find(tool => tool.name === 'jubian_video')!
+  await expect(video.execute({ ...managedInput, character_reference: { ...blankReference, authorization_id: 'routing-authorization' } },
+    { agent: { ctx: {}, session: { id: 'partial-reference' } } }))
+    .rejects.toThrow('character_reference is missing character_id, catalog_asset_id, image_sha256, managed_reference_id')
+  expect(videoMethod).not.toHaveBeenCalled()
+  expect(bridge).not.toHaveBeenCalled()
+})
+
+it('keeps isolated QA to managed generation when image_generate carries a blank character reference', async () => {
+  const videoMethod = vi.spyOn(Methods, 'videoMethod').mockResolvedValue({ unused: true })
+  onTestFinished(() => { videoMethod.mockRestore() })
+  const video = (await mount({ qaStore: true })).registered.find(tool => tool.name === 'jubian_video')!
+  await expect(video.execute({ ...managedInput, character_reference: blankReference }, {}))
+    .rejects.toThrow('Isolated character-reference QA allows only read operations')
+  expect(videoMethod).not.toHaveBeenCalled()
+})
+
 it.each([null, {}, { ...blankReference, unexpected: '' }])
 ('rejects a malformed image reference at schema validation: %j', async (character_reference) => {
   const videoMethod = vi.spyOn(Methods, 'videoMethod').mockResolvedValue({ unused: true })
