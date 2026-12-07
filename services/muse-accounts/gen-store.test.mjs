@@ -149,3 +149,29 @@ test('portraits keep their first record, gain grants, list by account or project
  const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(file,{readOnly:true});
  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
 });
+
+test('modelOutcomes counts finished jobs by kind, model, status and failure kind, and leaves out what says nothing about the model',async t=>{
+ const {store}=await fresh(t,()=>5);
+ const add=(id,fields)=>assert.ok(store.insert(job(id,{finished_at:5000,...fields})));
+ add('gj_d1',{kind:'video',model:'v',status:'done',cost_fen:700,cost_state:'exact'});
+ add('gj_d2',{kind:'video',model:'v',status:'done',cost_fen:null,cost_state:'unpriced'});
+ add('gj_f1',{kind:'video',model:'v',status:'failed',error_kind:'content_rejected',cost_fen:0,cost_state:'exact'});
+ add('gj_f2',{kind:'video',model:'v',status:'failed',error_kind:'upstream_unavailable',cost_fen:0,cost_state:'exact'});
+ add('gj_i1',{kind:'image',model:'i',status:'done',cost_fen:20,cost_state:'exact'});
+ add('gj_x1',{kind:'video',model:'v',status:'failed',error_kind:'interrupted'});
+ add('gj_x2',{kind:'video',model:'v',status:'failed',params_json:'{"admission_pending":true}'});
+ add('gj_x3',{kind:'video',model:'v',status:'failed',params_json:'{"clip_admission_pending":true}'});
+ add('gj_x4',{kind:'video',model:'v',status:'canceled'});
+ add('gj_x5',{kind:'video',model:'v',status:'uncertain',error_kind:'uncertain'});
+ add('gj_x6',{kind:'video',model:'v',status:'running',finished_at:null});
+ add('gj_old',{kind:'video',model:'v',status:'done',finished_at:100,cost_fen:900,cost_state:'exact'});
+ add('gj_bad',{kind:'video',model:'v',status:'done',params_json:'not json',cost_fen:50,cost_state:'exact'});
+ const rows=store.modelOutcomes(1000).map(row=>({...row})).sort((a,b)=>(a.kind+a.model+a.status+a.error_kind).localeCompare(b.kind+b.model+b.status+b.error_kind));
+ assert.deepEqual(rows,[
+  {kind:'image',model:'i',status:'done',error_kind:'',n:1,priced:1,fen:20},
+  {kind:'video',model:'v',status:'done',error_kind:'',n:3,priced:2,fen:750},
+  {kind:'video',model:'v',status:'failed',error_kind:'content_rejected',n:1,priced:1,fen:0},
+  {kind:'video',model:'v',status:'failed',error_kind:'upstream_unavailable',n:1,priced:1,fen:0},
+ ]);
+ assert.equal(store.modelOutcomes(6000).length,0,'only jobs finished since the given time count');
+});

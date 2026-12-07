@@ -5,6 +5,7 @@ import {dirname,isAbsolute,join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
 import {createGenPricing,MEDIAKIT_PRICES,mediakitResolutionOf,mediakitUpscaleCoefficient} from './gen-pricing.mjs';
+import {modelStats,noStats,STATS_DAYS} from './gen-stats.mjs';
 import {creditLabels} from './credit-labels.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
@@ -665,11 +666,22 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
  const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:heldUntil(entry.id)!==null?{status:'unavailable',reason:heldReason(heldUntil(entry.id)),until:iso(heldUntil(entry.id))}:healthView(entry.id);
  const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
+ // Measured results per model (gen-stats.mjs), read from the job records at most once a minute and listed as `stats` beside `quality`.
+ let statsAt=-Infinity,statsByModel=new Map();
+ const statsOf=(kind,id)=>{
+  const time=now();
+  if(time-statsAt>=60000){
+   try{statsByModel=modelStats(store.modelOutcomes(time-STATS_DAYS*86400000));}
+   catch(error){console.error(`[muse-gen] model stats were not read: ${String(error?.code??error?.message??'error').slice(0,80)}`);statsByModel=new Map();}
+   statsAt=time;
+  }
+  return statsByModel.get(kind+':'+id)??noStats();
+ };
  // Other models of the failed job's kind that 剧变 lists and that are neither marked unavailable, held nor failing, with their price
  // (per second for videos, per image for images); nothing is retried on them.
  function alternatives(kind,model){
   const ids=catalog.ids,table=kind==='video'?models.video.models:models.image.models,out=[];
-  for(const [id,entry] of table){if(id===model||ids&&!ids.has(id)||entry.unavailable||heldUntil(id)!==null||health.get(id)?.status==='failing')continue;out.push({id,price:kind==='video'?videoPrice(id):imagePrice(entry),status:healthView(id).status,...entry.quality?{quality:entry.quality}:{}});}
+  for(const [id,entry] of table){if(id===model||ids&&!ids.has(id)||entry.unavailable||heldUntil(id)!==null||health.get(id)?.status==='failing')continue;out.push({id,price:kind==='video'?videoPrice(id):imagePrice(entry),status:healthView(id).status,...entry.quality?{quality:entry.quality}:{},stats:statsOf(kind,id)});}
   return out;
  }
  function jobView(row,{list}){
@@ -1199,8 +1211,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const inChain=chain.map(id=>models.image.models.get(id));
   answer(200,{
    image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,switches:false,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
-    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,counts:entry.counts}))},
-   video:{...models.video.resolutionNote?{resolution_note:models.video.resolutionNote}:{},models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},stats:statsOf('image',entry.id),ratios:entry.ratios,counts:entry.counts}))},
+   video:{...models.video.resolutionNote?{resolution_note:models.video.resolutionNote}:{},models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},stats:statsOf('video',entry.id),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,max_seconds:limits.mediakitMaxSeconds,price:upscalePrice(),
     prices:models.upscale.resolutions.map(resolution=>({resolution,yuan_per_unit:upscalePerSecond(resolution)}))}:null,
    erase:mediakit?{max_seconds:limits.mediakitMaxSeconds,price:{unit:'second',yuan_per_unit:MEDIAKIT_PRICES.erasePerMinute/60,basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}，${SETTLED_BY_OUTPUT}`}}:null,

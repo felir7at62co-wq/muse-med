@@ -82,6 +82,10 @@ export async function openGenStore(file,{now=Date.now}={}){
  const firstPage=db.prepare(`SELECT ${LIST_COLUMNS} FROM generations WHERE account_id=? AND created_at>=? AND created_at<=? ORDER BY created_at DESC,id DESC LIMIT ?`);
  const nextPage=db.prepare(`SELECT ${LIST_COLUMNS} FROM generations WHERE account_id=? AND created_at>=? AND created_at<=? AND (created_at,id)<(?,?) ORDER BY created_at DESC,id DESC LIMIT ?`);
  const running=db.prepare("SELECT * FROM generations WHERE status='running' AND upstream_task_id IS NOT NULL ORDER BY created_at LIMIT ?");
+ const outcomes=db.prepare(`SELECT kind,model,status,COALESCE(error_kind,'') AS error_kind,count(*) AS n,sum(cost_fen IS NOT NULL) AS priced,sum(COALESCE(cost_fen,0)) AS fen FROM generations
+  WHERE finished_at>=? AND status IN ('done','failed') AND COALESCE(error_kind,'')<>'interrupted'
+   AND NOT CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.admission_pending'),0)=1 OR COALESCE(json_extract(params_json,'$.clip_admission_pending'),0)=1 ELSE 0 END
+  GROUP BY kind,model,status,COALESCE(error_kind,'')`);
  const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at LIMIT ?");
  const insertInput=db.prepare('INSERT INTO generation_inputs(ref,account_id,key,kind,mime,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)');
  const inputByRef=db.prepare('SELECT * FROM generation_inputs WHERE ref=?');
@@ -178,6 +182,13 @@ export async function openGenStore(file,{now=Date.now}={}){
   queued(limit){live();return queued.all(limit);},
   /** @param {number} limit Maximum rows. @returns {object[]} Running jobs with a provider task id, oldest first. */
   runningWithTask(limit){live();return running.all(limit);},
+  /**
+   * Finished jobs grouped for the measured model results (gen-stats.mjs). Jobs the gateway interrupted itself and refused admissions say
+   * nothing about the model and are left out; a canceled or uncertain job has no known outcome.
+   * @param {number} since Earliest `finished_at`, in milliseconds.
+   * @returns {{kind:string,model:string,status:string,error_kind:string,n:number,priced:number,fen:number}[]} One row per kind, model, status and failure kind; `priced` of the `n` carry a cost and `fen` adds it up.
+   */
+  modelOutcomes(since){live();return outcomes.all(since);},
   /** Record one signed upload slot.
    * @param {object} input `{ref, account_id, key, kind, mime, bytes, sha256}`.
    * @returns {void}

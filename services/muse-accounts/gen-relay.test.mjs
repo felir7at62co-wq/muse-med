@@ -218,7 +218,8 @@ test('muse-image runs one default model; its failure is final, lists other model
  assert.deepEqual({fen:failed.cost.fen,state:failed.cost.state},{fen:0,state:'exact'});
  const offered=failed.error.alternatives;
  assert.equal(offered.some(item=>item.id==='gpt-image-2.6-sunburst'),false,'the failing model is not offered');
- assert.deepEqual(offered.find(item=>item.id==='gpt-image-2.5-flare'),{id:'gpt-image-2.5-flare',price:{unit:'image',yuan_per_unit:0.2,basis:'按剧变实际扣费估算：每张约 ¥0.20'},status:'unknown',quality:DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gpt-image-2.5-flare').quality});
+ const {stats:flareStats,...flare}=offered.find(item=>item.id==='gpt-image-2.5-flare');assert.equal(typeof flareStats,'object','an alternative lists its measured stats');
+ assert.deepEqual(flare,{id:'gpt-image-2.5-flare',price:{unit:'image',yuan_per_unit:0.2,basis:'按剧变实际扣费估算：每张约 ¥0.20'},status:'unknown',quality:DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gpt-image-2.5-flare').quality});
  assert.ok(offered.length>=4&&offered.every(item=>item.price.unit==='image'),'each other image model with its price per image');
  const quote=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT}});
  assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.6-sunburst','an unnamed request still gets the default after a failure');assert.equal(quote.body.fen,20);
@@ -432,6 +433,41 @@ test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 fi
  assert.equal(video('doubao-seedance-2-5-flash-261115'),'不稳定');
  assert.equal(table.video.resolutionNote,'480p 便宜，是常用的');
  for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁':'gpt-image 做不了时再用',id);
+});
+
+test('/models lists the measured results beside the quality sentence: no data, counts of a thin sample, rates from ten finished jobs; a failed video\'s alternatives carry them',async t=>{
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});},status:async()=>({state:'running'})});
+ const s=await setup(t,{jubian});
+ const stats=async(kind,id)=>(await s.call('GET','/api/muse/gen/models')).body[kind].models.find(m=>m.id===id).stats;
+ const NONE={window_days:30,jobs:0,done:0,failed:0,enough:false};
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),NONE,'a model nothing was measured for says so');
+ assert.deepEqual(await stats('image','gpt-image-2-high'),NONE);
+ let count=0;
+ const add=(kind,model,status,fields={})=>{
+  const at=Date.now()+s.offset.ms,id='gj_'+String(++count).padStart(24,'0');
+  assert.ok(s.store.insert({id,account_id:'acct',request_id:'m'+count,params_hash:'h',kind,provider:'jubian',model,status,cost_state:'exact',units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,
+   created_at:at,started_at:at,finished_at:at,...fields}));
+ };
+ for(let i=0;i<4;i++)add('video','doubao-seedance-2-5-260628','done',{cost_fen:700});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'content_rejected',cost_fen:0});
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),{window_days:30,jobs:5,done:4,failed:1,enough:false},'five finished jobs are too few for a rate');
+ for(let i=0;i<4;i++)add('video','doubao-seedance-2-5-260628','done',{cost_fen:800});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'upstream_unavailable',cost_fen:0});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'interrupted'});
+ s.offset.ms+=1000;
+ assert.equal((await stats('video','doubao-seedance-2-5-260628')).jobs,5,'the answer is kept for a minute');
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),{window_days:30,jobs:10,done:8,failed:2,enough:true,fail_rate:0.2,content_rejected:1,avg_cost_yuan:7.5});
+ for(let i=0;i<10;i++)add('image','gpt-image-2-high','done',{cost_fen:20});
+ add('image','gpt-image-2-high','done',{finished_at:Date.now()+s.offset.ms-31*86400000});
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('image','gpt-image-2-high'),{window_days:30,jobs:10,done:10,failed:0,enough:true,fail_rate:0,content_rejected:0,avg_cost_yuan:0.2},'a job finished before the window is not counted');
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'st1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ const next=failed.error.alternatives.find(item=>item.id==='doubao-seedance-2-5-260628');
+ assert.equal(next.stats.jobs,10,'an alternative carries its measured results');
+ assert.equal(next.stats.fail_rate,0.2);
 });
 
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
