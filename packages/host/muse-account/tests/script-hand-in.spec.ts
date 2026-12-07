@@ -420,16 +420,17 @@ it('hands in files from a configured folder outside the working folder, and from
   expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
   expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
   const refused = await run(ctx, from(join(beside, '第1集.md')), cwd)
-  expect(refused).toMatchObject({ value: { state: 'refused', guidance: expect.stringContaining(`只能交当前工作目录和 ${shared} 里的文件。`) } })
+  expect(refused).toHaveProperty('value.state', 'refused')
+  expect(refused).toHaveProperty('value.guidance', expect.stringContaining(`只能交当前工作目录和 ${shared} 里的文件。`))
   // The configured folder itself is not a file.
   expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
   expect(client.handIn).toHaveBeenCalledTimes(2)
   // A configured folder that is gone refuses every hand-in, saying which one.
   const gone = join(beside, '没有')
   const missing = await setup({ options: { roots: [gone] } })
-  expect(await run(missing.ctx, refine, cwd)).toMatchObject({
-    value: { state: 'refused', guidance: expect.stringContaining(`交稿目录 ${gone} 找不到了`) },
-  })
+  const unavailable = await run(missing.ctx, refine, cwd)
+  expect(unavailable).toHaveProperty('value.state', 'refused')
+  expect(unavailable).toHaveProperty('value.guidance', expect.stringContaining(`交稿目录 ${gone} 找不到了`))
   expect(missing.client.handIn).not.toHaveBeenCalled()
 })
 
