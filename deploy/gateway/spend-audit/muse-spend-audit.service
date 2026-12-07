@@ -9,11 +9,12 @@ After=muse-minimal-accounts.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --max-old-space-size=512 /opt/muse/platform/spend-audit/spend-audit.mjs --ledger /var/lib/muse/accounts/credit/credit.sqlite --gen /var/lib/muse/accounts/generations/generations.sqlite --sessions /var/lib/muse-cloud/home/sessions --accounts /var/lib/muse/accounts/accounts.json --out /var/lib/muse/spend-audit --tmp /var/tmp
+ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --disable-warning=ExperimentalWarning --max-old-space-size=512 /opt/muse/platform/spend-audit/spend-audit.mjs --ledger /var/lib/muse/accounts/credit/credit.sqlite --gen /var/lib/muse/accounts/generations/generations.sqlite --sessions /var/lib/muse-cloud/home/sessions --accounts /var/lib/muse/accounts/accounts.json --out /var/lib/muse/spend-audit --tmp /var/tmp
 UMask=0077
 Nice=19
 IOSchedulingClass=idle
-MemoryMax=1G
+# The copies pass through the page cache: the 12-06 trial peaked at 968 MB.
+MemoryMax=2G
 TimeoutStartSec=30min
 ProtectSystem=strict
 ProtectHome=yes

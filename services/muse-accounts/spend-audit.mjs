@@ -193,9 +193,11 @@ export function auditDay({ledgerFile,genFile,sessionsRoot,day,names:lookup=id=>i
  for(const row of charges){totals[row.kind]??={count:0,micros:0};totals[row.kind].count++;totals[row.kind].micros+=amount(row);}
  totals.transfer={count:requests.size,micros:[...requests.values()].reduce((sum,leg)=>sum+Number(leg.micros),0)};
  const talk=charges.filter(row=>row.kind==='chat'||row.kind==='search'),perBot=new Map();
- for(const row of talk){const bot=botOf(row)??'（没有 Bot 标签）';perBot.set(bot,(perBot.get(bot)??0)+amount(row));}
+ // Calls without a Bot label come from many clients at once, so their sum is reported apart and is no anomaly.
+ let unlabelled=0;
+ for(const row of talk){const bot=botOf(row);if(bot===null)unlabelled+=amount(row);else perBot.set(bot,(perBot.get(bot)??0)+amount(row));}
  const chat={calls:talk.filter(row=>amount(row)>chatCallMicros).map(row=>({time:row.created_at,account:names(row.account),bot:botOf(row),kind:row.kind,micros:amount(row),model:row.model_answered??row.model_requested??null})),
-  bots:[...perBot].filter(([,micros])=>micros>botDayMicros).map(([bot,micros])=>({bot,micros})).sort((a,b)=>b.micros-a.micros),chatCallMicros,botDayMicros};
+  bots:[...perBot].filter(([,micros])=>micros>botDayMicros).map(([bot,micros])=>({bot,micros})).sort((a,b)=>b.micros-a.micros),unlabelled,chatCallMicros,botDayMicros};
  const manual=corrections.filter(row=>row.reason!=='剧变 reconciled').map(row=>({time:row.created_at,account:names(row.account),micros:Number(row.micros),reason:row.reason,id:row.correction_id}));
  return {day,totals,piles,rows,chat,corrections:{manual,supplier:corrections.length-manual.length},sessions:{wanted:wanted.size,found:found.size,scanned}};
 }
@@ -244,6 +246,7 @@ export function renderReport(result){
  if(!result.chat.calls.length&&!result.chat.bots.length)out.push('没有。');
  for(const row of result.chat.calls)out.push(`- ${clock(row.time)} ${cell(row.account)} ${cell(row.bot)} ${KIND_NAMES[row.kind]} ${cell(row.model)} ${yuan(row.micros)}`);
  for(const row of result.chat.bots)out.push(`- Bot ${cell(row.bot)} 当天 ${yuan(row.micros)}`);
+ if(result.chat.unlabelled)out.push('',`没有 Bot 标签的聊天和搜索当天共 ${yuan(result.chat.unlabelled)}，来自多个客户端，不按 Bot 分，不算异常。`);
  out.push('','## 手工更正（不是剧变对账的）','');
  if(!result.corrections.manual.length)out.push('没有。');
  for(const row of result.corrections.manual)out.push(`- ${clock(row.time)} ${cell(row.account)} ${yuan(row.micros)}：${cell(row.reason)}（${cell(row.id)}）`);
