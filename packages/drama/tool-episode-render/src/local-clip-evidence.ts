@@ -34,6 +34,10 @@ export const localClipRepairBindingSchema = z.strictObject({
 export type LocalClipRepairBinding = z.infer<typeof localClipRepairBindingSchema>
 type Session = Parameters<VideoSourceQaVerifier>[0]
 
+/** Verify an issued edit; audio trials require an authoritative matching reorder. */
+export type LocalClipRepairVerifier = (session: Session, repair: LocalClipRepairBinding, signal: AbortSignal,
+  requirements?: { readonly matchingReorder: boolean }) => void
+
 const stateSchema = z.object({
   inheritedEventCount: z.number().int().nonnegative(),
   pending: z.record(z.string(), z.literal(true)),
@@ -60,9 +64,7 @@ function sameRepair(left: LocalClipRepairBinding, right: LocalClipRepairBinding)
  * @param ledger - Host record of repairs issued in any Session, consulted when this Session has none.
  * @returns A verifier for exact inputs and outputs of a completed ordinary tool execution.
  */
-export async function createLocalClipRepairVerifier(ctx: Context, ledger?: IssuedReceiptLedger): Promise<(
-  session: Session, repair: LocalClipRepairBinding, signal: AbortSignal,
-) => void> {
+export async function createLocalClipRepairVerifier(ctx: Context, ledger?: IssuedReceiptLedger): Promise<LocalClipRepairVerifier> {
   const projection = await ctx.sessionProjections.register<'episodeLocalClipRepair', State>({
     key: 'episodeLocalClipRepair', stateVersion: 3, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, repairs: {} }),
@@ -91,13 +93,18 @@ export async function createLocalClipRepairVerifier(ctx: Context, ledger?: Issue
     },
   })
   mirrorIssuedReceipts(ctx, ledger, 'episodeLocalClipRepair', session => projection.stateOf(session).repairs)
-  return (session, repair, signal) => {
+  return (session, repair, signal, requirements) => {
     signal.throwIfAborted()
     const output = key(repair.output.path)
     const existing = (session === undefined ? undefined : projection.stateOf(session).repairs[output])
       ?? ledger?.read(session, 'episodeLocalClipRepair', output, localClipRepairBindingSchema)
     if (existing === undefined || !sameRepair(existing, repair)) {
       throw new Error('SOURCE_LOCAL_CLIP: 请在当前 Muse 会话运行 drama_repair_clip，并引用本次工具真实回执。')
+    }
+    if (requirements?.matchingReorder === true
+      && (existing.frameOrder === undefined || existing.pictureClock?.status !== 'matching'
+        || !isDeepStrictEqual(existing.pictureClock, repair.pictureClock))) {
+      throw new Error('SOURCE_LOCAL_CLIP: 同源试听须引用已回读匹配的真实换序结果。')
     }
   }
 }
