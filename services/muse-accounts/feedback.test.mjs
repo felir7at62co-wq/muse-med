@@ -180,3 +180,33 @@ test('the store marks a history entry via muse only when asked to',async t=>{
  assert.deepEqual([archived.history.at(-1).action,archived.history.at(-1).via],['archive','muse']);
  assert.equal((await (await openFeedback(root)).get(admin,item.id)).history.at(-1).via,'muse','kept on disk');
 });
+test('a new entry has mobile and ID numbers masked in its title, body and text attachments, and one 〔已打码〕 line says where',async t=>{
+ const {openFeedback,maskPersonalNumbers}=await import('./feedback.mjs');
+ const root=await mkdtemp(join(tmpdir(),'muse-feedback-mask-'));t.after(()=>rm(root,{recursive:true,force:true}));const store=await openFeedback(root);
+ // A real mobile number, wherever the words around it are Chinese, spaces or punctuation.
+ for(const [text,masked] of [['13812345678','[已打码]'],['电话13912345678，谢谢','电话[已打码]，谢谢'],['(15012345678)','([已打码])'],['tel: 19912345678\n','tel: [已打码]\n']])
+  assert.deepEqual(maskPersonalNumbers(text),{text:masked,count:1},text);
+ // Eleven digits that are part of a longer number or of a code with letters are left alone.
+ for(const text of ['订单 913812345678','138123456789','任务 job13812345678','13812345678abc','id_13812345678','v-13812345678','12812345678','+8613812345678'])
+  assert.deepEqual(maskPersonalNumbers(text),{text,count:0},text);
+ // An 18-character ID number, its last character a digit or X; 18 digits without a birth date are not one.
+ for(const [text,masked] of [['身份证 11010519491231002X','身份证 [已打码]'],['440300199001011234','[已打码]'],['11010520001231002x 到期','[已打码] 到期']])
+  assert.deepEqual(maskPersonalNumbers(text),{text:masked,count:1},text);
+ for(const text of ['123456789012345678','110105194913310021','A11010519491231002X','11010519491231002X9'])assert.deepEqual(maskPersonalNumbers(text),{text,count:0},text);
+ const log=Buffer.from('2026-12-07 10:00 user 13612345678 signed in\nid 11010519491231002X\n');
+ const draft={title:'手机13712345678打不开',body:'联系我 13812345678，身份证 11010519491231002X。订单 913812345678 不用管。',category:'bug',
+  attachments:[{name:'app.log',data:log.toString('base64')},{name:'截图.png',data:png}],requestId:'mask-1'};
+ const item=await store.create(alice,draft);
+ assert.equal(item.title,'手机[已打码]打不开');
+ assert.equal(item.body,'联系我 [已打码]，身份证 [已打码]。订单 913812345678 不用管。\n\n〔已打码〕号码：标题 1 处 · 正文 2 处 · app.log 2 处');
+ const stored=(await store.attachment(alice,item.id,0)).data.toString('utf8');
+ assert.equal(stored,'2026-12-07 10:00 user [已打码] signed in\nid [已打码]\n');assert.equal(item.attachments[0].size,Buffer.byteLength(stored));
+ assert.deepEqual((await store.attachment(alice,item.id,1)).data,Buffer.from(png,'base64'),'an image stays as sent');
+ assert.doesNotMatch(JSON.stringify(item),/(?<!\d)13812345678|13712345678|11010519491231002X/,'the order number keeps its digits, the real numbers are gone');
+ assert.deepEqual(await store.create(alice,draft),item,'a retry of the same request finds the masked entry');
+ // The console's own line is extended, so an entry keeps one 〔已打码〕 line.
+ const fromConsole=await store.create(alice,{title:'导出卡住',body:'cookie: [已打码]\n回电 15812345678\n\n〔已打码〕正文 1 处',category:'bug'});
+ assert.equal(fromConsole.body,'cookie: [已打码]\n回电 [已打码]\n\n〔已打码〕正文 1 处 · 号码：正文 1 处');
+ const plain=await store.create(alice,{title:'没有号码',body:'版本号 2026120713 照常',category:'other'});
+ assert.equal(plain.body,'版本号 2026120713 照常','nothing masked, no line added');
+});
