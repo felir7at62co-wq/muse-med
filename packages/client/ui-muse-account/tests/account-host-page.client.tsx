@@ -10,6 +10,7 @@ import type { MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus
 import { mountMuseAccountSettings } from '../src/client/mount.ts'
 
 interface AccountTransport {
+  subscribeAccountChanged(listener: () => void): () => void
   details(request: import('@deepseek-ai/dsh-muse-account/types').MuseAccountDetailsRequest): Promise<RemoteResult<import('@deepseek-ai/dsh-muse-account/types').MuseAccountDetails>>
   status(request: MuseAccountStatusRequest): Promise<RemoteResult<MuseAccountStatus>>
   login(request: MuseAccountLoginRequest): Promise<RemoteResult<MuseAccountLoginResult>>
@@ -38,7 +39,8 @@ export async function mountAccountPage(host: AccountTransport) {
     const locale = new LocaleRuntime(ctx)
     locale.setLocale('zh')
     ctx.provide('locale', locale)
-    ctx.provide('remote', { museAccount: host, $mount: async () => async () => {} })
+    ctx.provide('remote', { museAccount: host, $mount: async () => async () => {},
+      $on: (_event: 'muse-account/session-changed', listener: () => void) => host.subscribeAccountChanged(listener) })
     ctx.provide('remote.museAccount', host)
     await ctx.plugin({ inject: [...UiRenderer.inject], apply: UiRenderer.apply }).await()
     ctx.slots.installLocale(locale)

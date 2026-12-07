@@ -1,13 +1,23 @@
 /** The card path uses the current user, the page's edit grant, and the saved task version. */
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { Peer, type RemoteInvocation } from '@deepseek-ai/dsh-client-connection'
 import { MuseConsoleCards } from '../src/console-cards.ts'
+import { consolePageItems, consoleTaskRows } from '../src/console-card-data.ts'
 import { writeMuseSession } from '../src/session.ts'
 import type { MuseConsoleTaskUpdate } from '../src/types.ts'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    'console-card-test-viewer': { readonly kind: 'console-card-test-viewer' }
+  }
+}
 
 const baseUrl = 'https://muse.example'
 const credential = 'test-account-session-3cH01_pH'
@@ -68,6 +78,37 @@ it('uses the saved user on the same origin and emits only the fields shown by th
   expect(JSON.stringify(card)).not.toContain(credential)
 })
 
+it('uses Node fetch to reach the account origin without browser credentials or headers', async () => {
+  const observed = Promise.withResolvers<{ path: string | undefined; token: string | string[] | undefined; origin: string | undefined }>()
+  const server = createServer((request, response) => {
+    observed.resolve({ path: request.url, token: request.headers['x-muse-account-token'], origin: request.headers.origin })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ version: 2, do: 'tasks.list', result: { rows: [row] } }))
+  })
+  const scope = new Context()
+  try {
+    const listening = once(server, 'listening')
+    server.listen(0, '127.0.0.1')
+    await listening
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error('Missing Console fixture port')
+    const origin = `http://127.0.0.1:${address.port}`
+    await writeMuseSession(sessionFile, { baseUrl: origin, username: 'editor', cookie: `__Host-muse=${credential}` })
+    const transport = new MuseConsoleCards(scope, { baseUrl: origin, sessionFile, requestTimeoutMs: 10_000 })
+    await expect(transport.consoleCard({ board: 'tasks' })).resolves.toMatchObject({ rows: [{ id: row.id }] })
+    await expect(observed.promise).resolves.toEqual({
+      path: '/console/api/muse/abilities/tasks.list', token: credential, origin: undefined,
+    })
+  } finally {
+    await scope.fiber.dispose()
+    if (server.listening) {
+      const closed = once(server, 'close')
+      server.close()
+      await closed
+    }
+  }
+})
+
 it('loads a bounded current list from each Console ability', async () => {
   await signIn()
   const table = [
@@ -86,14 +127,57 @@ it('loads a bounded current list from each Console ability', async () => {
   }
 })
 
+it('keeps the newest five visible rows while reporting the full task count', async () => {
+  await signIn()
+  const rows = Array.from({ length: 7 }, (_, i) => ({ ...row, id: i + 1, note: null, title: `夜灯 ${i + 1}` }))
+  fetcher.mockResolvedValueOnce(tasks(rows))
+  const card = await cards.consoleCard({ board: 'tasks', query: '夜灯' })
+  if (card.board !== 'tasks') throw new Error('Expected task table')
+  expect(card.total).toBe(7)
+  expect(card.rows.map(item => item.id)).toEqual([7, 6, 5, 4, 3])
+  expect(card.rows[0]?.note).toBe('')
+  expect(consoleTaskRows({ rows: [row, { ...row, title: '并列的任务' }] })).toHaveLength(2)
+})
+
+it('displays recorded project spend and names generation models under their projects', () => {
+  expect(consolePageItems('projects', { projects: [{ name: '初稿', fen: 205 }] })).toEqual([{ label: '初稿', detail: '¥2.05' }])
+  expect(consolePageItems('records', { rows: [{ model: 'Render', project: '夜灯', state: 'completed' }] }))
+    .toEqual([{ label: '夜灯 · Render', detail: 'completed' }])
+})
+
+it('summarizes quota contracts without converting an unknown wallet into a zero balance', () => {
+  const holder = { name: '组员', usedFen: 200, quotaFen: null }
+  expect(consolePageItems('quota', { groups: [{ members: [holder] }], others: [{ ...holder, name: '组外', quotaFen: 800 }] }))
+    .toEqual([{ label: '组员', detail: '¥2.00' }, { label: '组外', detail: '¥2.00 / ¥8.00' }])
+  expect(consolePageItems('quota', { people: [
+    { name: '未分配', leftFen: null, receivedFen: null, label: '无额度' },
+    { name: '已领取', leftFen: -100, receivedFen: 1000 },
+    { name: '未知额度', leftFen: 0, receivedFen: null },
+  ] })).toEqual([
+    { label: '未分配', detail: '无额度' }, { label: '已领取', detail: '-¥1.00 / ¥10.00' }, { label: '未知额度' },
+  ])
+})
+
+it('shows separate ledger services and handles older usage replies with optional totals', () => {
+  const person = { name: '本人' }
+  expect(consolePageItems('usage', { person, ledger: { error: null, services: [{ label: '文本', fen: 79 }, { label: '视频' }] } }))
+    .toEqual([{ label: '文本', detail: '¥0.79' }, { label: '视频' }])
+  expect(consolePageItems('usage', { person, totals: { fen: 200 } })).toEqual([{ label: '本人', detail: '¥2.00' }])
+  expect(consolePageItems('usage', { person, totals: { costFen: 349 }, ledger: { error: null, services: [] } }))
+    .toEqual([{ label: '本人', detail: '¥3.49' }])
+  expect(consolePageItems('usage', { person, ledger: { error: 'unavailable', services: [] } })).toEqual([{ label: '本人' }])
+})
+
 it('sends library and candidate searches to the Console and matches both names of a renamed task', async () => {
   await signIn()
   fetcher.mockResolvedValueOnce(json({ version: 2, do: 'scripts.list', result: { rows: [{ title: '查询到的剧本' }] } }))
     .mockResolvedValueOnce(json({ version: 2, do: 'tasks.candidates', result: { lines: { A: [{ title: '夜灯续篇' }] } } }))
+    .mockResolvedValueOnce(tasks([{ ...row, rename: '山灯' }, { ...row, id: 19, title: '山雪' }]))
     .mockResolvedValueOnce(tasks([{ ...row, rename: '山灯' }]))
   await expect(cards.consoleCard({ board: 'scripts', query: '作者' })).resolves.toMatchObject({ items: [{ label: '查询到的剧本' }] })
   await expect(cards.consoleCard({ board: 'candidates', query: '夜灯' })).resolves.toMatchObject({ items: [{ label: '夜灯续篇' }] })
   await expect(cards.consoleCard({ board: 'tasks', query: '夜灯' })).resolves.toMatchObject({ rows: [{ title: '夜灯 · 山灯' }] })
+  await expect(cards.consoleCard({ board: 'tasks', query: '山灯' })).resolves.toMatchObject({ rows: [{ title: '夜灯 · 山灯' }] })
   expect(call(0)[0].searchParams.get('q')).toBe('作者')
   expect(call(1)[0].searchParams.get('query')).toBe('夜灯')
 })
@@ -164,4 +248,83 @@ it('refuses unsigned requests and a Console redirect', async () => {
   fetcher.mockResolvedValueOnce(Response.redirect('https://other.example/tasks'))
   await expect(cards.consoleCard({ board: 'tasks' })).rejects.toMatchObject({ code: 'muse-console/unavailable' })
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('refuses to use the Host account for a shared conversation peer', async () => {
+  await signIn()
+  const peer = new Peer(ctx, { principal: { kind: 'console-card-test-viewer' } })
+  try {
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'museConsoleCards', method: 'consoleCard', args: {} },
+      service: 'museConsoleCards', peer, signal: peer.signal,
+      uplink: <In>(): AsyncIterable<In> => ({
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ done: true, value: undefined }) }),
+      }),
+    }
+    const scoped: unknown = ctx.extend({ invocation }).get('museConsoleCards')
+    if (!(scoped instanceof MuseConsoleCards)) throw new Error('Missing Console service')
+    await expect(scoped.consoleCard({ board: 'tasks' })).rejects.toMatchObject({ code: 'muse-console/forbidden' })
+    expect(fetcher).not.toHaveBeenCalled()
+  } finally { await peer.dispose() }
+})
+
+it.each([
+  [400, 'invalid'], [401, 'sign-in-required'], [403, 'forbidden'], [404, 'forbidden'], [503, 'unavailable'],
+] as const)('maps upstream HTTP %s to %s without returning detail', async (status, code) => {
+  await signIn()
+  fetcher.mockResolvedValueOnce(Response.json({ private: 'upstream detail' }, { status }))
+  await expect(cards.consoleCard({ board: 'tasks' })).rejects.toMatchObject({ code: `muse-console/${code}` })
+})
+
+it('validates inputs before making any network request', async () => {
+  await signIn()
+  const { viewer, id, version } = await loadUpdate()
+  fetcher.mockClear()
+  await expect(cards.consoleCard({ board: 'projects', taskId: id })).rejects.toMatchObject({ code: 'muse-console/invalid' })
+  for (const fields of [{}, { note: '字'.repeat(501) }, { due: 'tomorrow' }]) {
+    await expect(cards.saveConsoleTask({ viewer, id, version, fields })).rejects.toMatchObject({ code: 'muse-console/invalid' })
+  }
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('treats an unreadable saved login as unavailable and discards an interrupted identity check', async () => {
+  await writeFile(sessionFile, '{broken')
+  await expect(cards.consoleCard({ board: 'tasks' })).rejects.toMatchObject({ code: 'muse-console/unavailable' })
+  expect(fetcher).not.toHaveBeenCalled()
+  await signIn()
+  fetcher.mockImplementationOnce(async () => {
+    await writeFile(sessionFile, '{broken')
+    return tasks()
+  })
+  await expect(cards.consoleCard({ board: 'tasks' })).rejects.toMatchObject({ code: 'muse-console/account-changed' })
+})
+
+it('declines unexpected replies and never forwards the credential from an echoed response', async () => {
+  await signIn()
+  fetcher.mockResolvedValueOnce(new Response('not JSON'))
+    .mockResolvedValueOnce(new Response(new Uint8Array([123, 125])))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'content-type': 'application/json' } }))
+    .mockResolvedValueOnce(json({ version: 1, do: 'tasks.list', result: { rows: [row] } }))
+    .mockResolvedValueOnce(tasks([{ id: row.id }]))
+    .mockResolvedValueOnce(tasks([{ ...row, note: credential }]))
+    .mockResolvedValueOnce(new Response(new Uint8Array(8 * 1024 * 1024 + 1), { headers: { 'content-type': 'application/json' } }))
+  for (let response = 0; response < 7; response++) {
+    await expect(cards.consoleCard({ board: 'tasks' })).rejects.toMatchObject({
+      code: 'muse-console/unavailable', message: 'Muse Console: unavailable',
+    })
+  }
+})
+
+it('does not issue invalid plans and reports ambiguous write acknowledgements without retrying', async () => {
+  await signIn()
+  const update = await loadUpdate()
+  fetcher.mockResolvedValueOnce(tasks([{ id: row.id }]))
+    .mockResolvedValueOnce(tasks()).mockResolvedValueOnce(json({ state: 'prepared', token: 'bad plan' }))
+    .mockResolvedValueOnce(tasks()).mockResolvedValueOnce(prepared()).mockResolvedValueOnce(json({ state: 'unknown' }))
+    .mockResolvedValueOnce(tasks()).mockResolvedValueOnce(prepared()).mockResolvedValueOnce(new Response(null, { status: 500 }))
+  await expect(cards.saveConsoleTask(update)).rejects.toMatchObject({ code: 'muse-console/unavailable' })
+  await expect(cards.saveConsoleTask(update)).rejects.toMatchObject({ code: 'muse-console/unavailable' })
+  await expect(cards.saveConsoleTask(update)).rejects.toMatchObject({ code: 'muse-console/unconfirmed' })
+  await expect(cards.saveConsoleTask(update)).rejects.toMatchObject({ code: 'muse-console/unconfirmed' })
+  expect(fetcher).toHaveBeenCalledTimes(10)
 })

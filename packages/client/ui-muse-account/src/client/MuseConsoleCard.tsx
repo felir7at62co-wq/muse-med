@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Fo
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  MuseConsoleBoard, MuseConsoleCardRequest, MuseConsoleCardValue, MuseConsoleTaskRow, MuseConsoleTaskUpdate,
+  MuseConsoleBoard, MuseConsoleCardRequest, MuseConsoleCardValue, MuseConsoleTaskRow, MuseConsoleTaskUpdate, MuseConsoleViewer,
 } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountOutcome } from './MuseAccountSection.tsx'
 import type { MuseAccountLocaleKey } from './locales.ts'
@@ -38,7 +38,6 @@ function failureCopy(code: string): MuseAccountLocaleKey {
   if (accessChanged(code)) return 'consoleSignIn'
   if (code === 'muse-console/forbidden') return 'consoleForbidden'
   if (code === 'muse-console/conflict') return 'consoleConflict'
-  if (code === 'muse-console/invalid') return 'consoleInvalid'
   if (code === 'muse-console/unconfirmed') return 'consoleUnconfirmed'
   return 'consoleUnavailable'
 }
@@ -116,8 +115,8 @@ function ConsoleCardBody({ request, read, save, t }: CardProps): ReactNode {
     return () => { generation.current++ }
   }, [refresh])
 
-  const onSave = async (row: MuseConsoleTaskRow, current: TaskDraft): Promise<void> => {
-    if (state.busy || state.value?.board !== 'tasks' || !row.canEdit) return
+  const onSave = async (viewer: MuseConsoleViewer, row: MuseConsoleTaskRow, current: TaskDraft): Promise<void> => {
+    if (state.busy) return
     const fields = {
       ...(current.note === row.note ? {} : { note: current.note }),
       ...(current.due === (row.due ?? '') ? {} : { due: current.due === '' ? null : current.due }),
@@ -126,7 +125,7 @@ function ConsoleCardBody({ request, read, save, t }: CardProps): ReactNode {
     const id = ++generation.current
     setState(previous => ({ ...previous, busy: true, notice: undefined }))
     try {
-      const result = await save({ viewer: state.value.viewer, id: row.id, version: row.version, fields })
+      const result = await save({ viewer, id: row.id, version: row.version, fields })
       if (id !== generation.current) return
       if (!result.ok && result.code === 'muse-console/invalid') {
         setState(previous => ({ ...previous, busy: false, notice: 'consoleInvalid' }))
@@ -162,7 +161,7 @@ function ConsoleCardBody({ request, read, save, t }: CardProps): ReactNode {
       </div>
     </header>
     {value?.board === 'tasks' ? <TaskList rows={value.rows} {...{ busy, draft, setDraft, t }}
-      onSave={(row, edit) => { void onSave(row, edit) }} /> : null}
+      onSave={(row, edit) => { void onSave(value.viewer, row, edit) }} /> : null}
     {value !== undefined && value.board !== 'tasks' && shown > 0 ? <ul className={css.list}>
       {value.items.map((item, index) => <li className={css.row} key={index}>
         <span className={css.title}>{item.label}</span>
