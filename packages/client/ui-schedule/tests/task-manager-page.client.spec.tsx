@@ -2050,6 +2050,15 @@ describe('Task list row actions', () => {
     })
   })
 
+  it('sends an explicit null revision for a row without a saved update timestamp', async () => {
+    const { updatedAt: _updatedAt, ...unversioned } = paused
+    const { props } = mount({ records: [unversioned] })
+    await act(async () => { fireEvent.click(within(rowOf('Paused digest')).getByRole('button', { name: 'Resume Paused digest' })) })
+    expect(props.hostActions.edit).toHaveBeenCalledExactlyOnceWith({
+      id: paused.id, action: 'update', patch: { active: true }, expectedUpdatedAt: null,
+    })
+  })
+
   it('states a refused pause under its row', async () => {
     const { props } = mount()
     vi.mocked(props.hostActions.edit).mockResolvedValueOnce({ failed: 'host.conflict' })
@@ -2070,6 +2079,18 @@ describe('Task list row actions', () => {
     expect(screen.queryByRole('complementary')).toBeNull()
     // The deleted row took its focus with it; the heading is where it goes.
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Automation tasks' }))
+  })
+
+  it('keeps the row and its focus if the page cannot delete it', async () => {
+    const onDelete = vi.fn<TaskManagerPageProps['onDelete']>(async () => 'failed')
+    mount({ records: [at] }, en, { onDelete })
+    const row = within(rowOf('Review release'))
+    const button = row.getByRole('button', { name: 'Delete Review release' })
+    button.focus()
+    fireEvent.click(button)
+    await act(async () => { fireEvent.click(row.getByRole('button', { name: en['row.deleteAgain'] })) })
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(at.id)
+    expect(document.activeElement).toBe(row.getByRole('button', { name: 'Delete Review release' }))
   })
 
   it('holds a row whose deletion is in flight, and every row while the catalog loads', () => {
