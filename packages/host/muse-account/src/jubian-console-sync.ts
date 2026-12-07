@@ -1,8 +1,9 @@
 /**
  * The desktop 剧变 token copied to this person's 剧变 connector on the gateway, so the company console reads their 剧变
  * projects with it, and refreshes of one project's console copy after a 剧变 tool changes that project. A 剧变 tool call
- * refused for the saved login is remembered for the Settings card, and the token is copied to the gateway again, which
- * tests it with 剧变, so the console's connector page turns to 已过期 as well.
+ * refused for the saved login is remembered for the Settings card, and, only when the gateway already holds this person's
+ * 剧变 token, that token is copied to it again, which tests it with 剧变, so the console's connector page turns to 已过期
+ * as well. A token that was never sent to the gateway is not sent because a call failed.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -100,7 +101,8 @@ export class MuseJubianConsoleSync {
 
   /**
    * Remember how the latest 剧变 call went: a call that worked clears the mark, a refused login sets it, and any other
-   * failure changes nothing. The first refusal of a run copies the token to the gateway again: the gateway
+   * failure changes nothing. The first refusal of a run, when the gateway already holds the person's 剧变 token, copies the
+   * token to it again: the gateway
    * tests it with 剧变 and stores the connector as expired when 剧变 refuses it too. Later refusals of the same run copy
    * nothing.
    */
@@ -110,8 +112,24 @@ export class MuseJubianConsoleSync {
     const first = this.lastUseFailed === undefined
     this.lastUseFailed = { at: this.options.wall() }
     if (first) {
+      // Read now, so the copy sends the value saved at the time of the refusal.
       const read = this.read()
-      this.enqueue(() => this.copy(read))
+      this.enqueue(async () => { if (await this.gatewayHoldsToken()) await this.copy(read) })
+    }
+  }
+
+  /**
+   * @returns Whether the gateway already holds a 剧变 token for this person; a failure to ask reads as no, and only an
+   * unexpected one is logged.
+   */
+  private async gatewayHoldsToken(): Promise<boolean> {
+    try {
+      return (await this.client.states()).some(entry => entry.id === 'jubian' && entry.state !== 'none')
+    } catch (error) {
+      if (!(error instanceof MuseConnectorError && error.code === 'sign-in-required')) {
+        this.ctx.logger.warn(`Muse could not check the console's 剧变 connector after a refused call: ${codeOf(error)}`)
+      }
+      return false
     }
   }
 

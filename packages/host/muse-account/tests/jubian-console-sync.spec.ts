@@ -194,11 +194,14 @@ it('logs one warning without retrying when a refresh request fails', async () =>
   expect(f.client.jubianRefresh).toHaveBeenCalledTimes(2)
 })
 
-it('remembers a 剧变 call its saved login failed and has the gateway test the token again, until a call works or the token changes', async () => {
+const HELD = [{ id: 'jubian', state: 'ready' }] as MuseConnectorState[]
+
+it('remembers a 剧变 call its saved login failed and, when the gateway holds the token, has it tested again', async () => {
   const f = await setup()
   await f.ctx.credentials.set(REF, 'tok-1')
   await f.sync.latest()
   expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  f.client.states.mockResolvedValue(HELD)
   f.clock.wall = 1000
   f.client.jubianSaveToken.mockResolvedValueOnce({ id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' })
   await f.call('jubian_asset', { login: true })
@@ -228,7 +231,31 @@ it('remembers a 剧变 call its saved login failed and has the gateway test the 
   expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'ready' })
 })
 
-it('copies nothing again for a refusal when no token is saved, and keeps the time', async () => {
+it('never sends a token to the gateway because a call failed, when the gateway does not hold one', async () => {
+  const f = await setup()
+  // Saved only on this computer: the person's token never went to the gateway.
+  f.client.jubianSaveToken.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
+  await f.ctx.credentials.set(REF, 'tok-1')
+  await f.sync.latest()
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  for (const held of [[], [{ id: 'jubian', state: 'none' }], [{ id: 'nexus', state: 'ready' }]] as MuseConnectorState[][]) {
+    f.client.states.mockResolvedValueOnce(held)
+    f.clock.wall += 1
+    await f.call('jubian_asset', { login: true })
+    await f.call('jubian_asset', { script_id: 7 })
+  }
+  f.client.states.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
+  await f.call('jubian_asset', { login: true })
+  await f.call('jubian_asset', { script_id: 7 })
+  f.client.states.mockRejectedValueOnce(new Error('socket closed'))
+  f.clock.wall = 77
+  await f.call('jubian_asset', { login: true })
+  expect(await f.sync.latest()).toMatchObject({ lastUseFailed: { at: 77 } })
+  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  expect(f.warn).toHaveBeenCalledExactlyOnceWith('Muse could not check the console\'s 剧变 connector after a refused call: unavailable')
+})
+
+it('keeps the time of a refusal when no token is saved at all', async () => {
   const f = await setup()
   f.clock.wall = 5
   await f.call('jubian_asset', { login: true })
