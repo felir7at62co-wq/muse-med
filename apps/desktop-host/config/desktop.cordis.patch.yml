@@ -393,6 +393,7 @@
           data_station_requeue: [立即转写, 重新排队, 再转一次, 待处理, 转写失败, 储备看板]
           data_station_douyin_curve: [抖音曲线, 话题播放, 播放曲线, 日增, 抖音热度, 话题走势]
           data_station_douyin_clips: [抖音切片, 切片, 热评, 抖音评论, 观众评论, 观众在说, 观众反馈, 受众分析]
+          data_station_adx_board: [ADX, ADX热力榜, 热力榜, 热力值, 短剧热力, 投放热力, 买量热力]
           drama_spend_query: [剧目消耗, 投放消耗, 渠道消耗, 视频号消耗, 巨量消耗, 腾讯ADQ, 消耗连接器, nexus]
           drama_script_search: [剧壳, 剧壳找剧, 剧壳剧本, 剧壳资源]
           drama_script_download: [剧壳下载, 下载剧壳剧本, 剧本下到工作区]
@@ -453,7 +454,7 @@
           - id: data-sourcing
             title: 数据选材与下载
             description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
-            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、MCP 与项目资料
             description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。

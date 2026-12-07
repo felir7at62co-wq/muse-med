@@ -269,13 +269,14 @@ const TOOL_PACKAGES: ToolPackage[] = [
       data_station_requeue: 'packages/host/muse-account/src/data-tools.ts',
       data_station_douyin_curve: 'packages/host/muse-account/src/data-tools.ts',
       data_station_douyin_clips: 'packages/host/muse-account/src/data-tools.ts',
+      data_station_adx_board: 'packages/host/muse-account/src/data-tools.ts',
       data_station_novel: 'packages/host/muse-account/src/novel-tools.ts',
       drama_spend_query: 'packages/host/muse-account/src/connector-tools.ts',
       drama_script_search: 'packages/host/muse-account/src/connector-tools.ts',
       drama_script_download: 'packages/host/muse-account/src/connector-tools.ts',
       drama_shell_upload: 'packages/host/muse-account/src/shell-upload.ts',
     },
-    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips and data_station_novel', 'connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload'],
+    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board and data_station_novel', 'connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload'],
     writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member', 'original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows', '剧壳 dramas and files created by drama_shell_upload', '.剧壳上传.json upload record in the uploaded folder'],
     mount(ctx) {
       // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
