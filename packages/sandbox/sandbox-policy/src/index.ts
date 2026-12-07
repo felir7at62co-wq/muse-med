@@ -152,6 +152,7 @@ export class SandboxPolicyService extends Service {
   readonly additionalWritableRoots: readonly string[] | undefined
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
+  private readonly protectedWriteRoots = new Map<symbol, string>()
   private sandboxModeProjectionHandle!: ProjectionHandle<SandboxMode | null>
 
   constructor(ctx: Context, config: Config) {
@@ -258,6 +259,34 @@ export class SandboxPolicyService extends Service {
     }, 'sandboxPolicy.registerWritableRoot()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup preserves the exact Cordis effect disposer
     return dispose
+  }
+
+  /**
+   * Register a local directory for capability-specific write checks.
+   * The registration does not change the resolved sandbox policy.
+   * @param directory - Absolute path to a directory on the execution host.
+   * @returns Disposer for this registration.
+   * @throws When a directory is relative or contains a NUL byte.
+   */
+  registerProtectedWriteRoot(directory: string): () => void {
+    if (!isExecutionWorldPath(directory)) {
+      throw new Error('sandbox-policy: protected write roots must be absolute local paths without NUL bytes')
+    }
+    const dispose = this.ctx.effect(() => {
+      const key = Symbol()
+      this.protectedWriteRoots.set(key, directory)
+      return () => { this.protectedWriteRoots.delete(key) }
+    }, 'sandboxPolicy.registerProtectedWriteRoot()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup preserves the exact Cordis effect disposer
+    return dispose
+  }
+
+  /**
+   * Snapshot the roots for a capability's explicit checks on this host.
+   * @returns A detached list of distinct registered paths.
+   */
+  getProtectedWriteRoots(): readonly string[] {
+    return [...new Set(this.protectedWriteRoots.values())]
   }
 
   /**

@@ -274,6 +274,59 @@ describe('session writable-root registrations', () => {
   })
 })
 
+describe('protected write roots', () => {
+  it('keeps one entry per path until its last owner releases it', async ({ onTestFinished }) => {
+    const ctx = await mounted()
+    onTestFinished(() => ctx.fiber.dispose())
+    const drafts = resolve('drafts')
+    const archives = resolve('archives')
+    const dispose = ctx.sandboxPolicy.registerProtectedWriteRoot(drafts)
+    const owner = await ctx.plugin({
+      inject: ['sandboxPolicy'],
+      apply(scope: Context) {
+        scope.sandboxPolicy.registerProtectedWriteRoot(drafts)
+        scope.sandboxPolicy.registerProtectedWriteRoot(archives)
+      },
+    })
+
+    const snapshot = ctx.sandboxPolicy.getProtectedWriteRoots()
+    expect(snapshot).toEqual([drafts, archives])
+    dispose()
+    expect(ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([drafts, archives])
+    await owner.dispose()
+    expect(ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([])
+    expect(snapshot).toEqual([drafts, archives])
+  })
+
+  it('keeps full access and the session policy context independent of protected roots', async ({ onTestFinished }) => {
+    const ctx = await mounted({ mode: 'danger-full-access' })
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt)
+    const active = session('draft-owner', resolve('workspace'))
+    const before = await policyContext(ctx, active)
+    const drafts = resolve('drafts')
+    ctx.sandboxPolicy.registerProtectedWriteRoot(drafts)
+
+    expect(ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([drafts])
+    expect(ctx.sandboxPolicy.resolve({ session: active })).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve('workspace'),
+      sessionId: active.id,
+    })
+    expect(await policyContext(ctx, active)).toBe(before)
+  })
+
+  it.each(['relative/drafts', resolve('drafts') + '\0invalid'])('rejects an invalid path before registering it: %j', async (directory) => {
+    const ctx = await mounted()
+    try {
+      expect(() => ctx.sandboxPolicy.registerProtectedWriteRoot(directory)).toThrow()
+      expect(ctx.sandboxPolicy.getProtectedWriteRoots()).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('sandbox:policy request context', () => {
   async function promptMounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string; additionalWritableRoots?: string[] } = {}): Promise<Context> {
     const ctx = new Context()

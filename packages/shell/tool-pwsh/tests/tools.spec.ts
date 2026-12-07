@@ -597,6 +597,39 @@ describe('execution through the bash seam', () => {
 })
 
 describe('per-call sandbox policy resolution', () => {
+  const previewRemoval = 'Remove-Item -WhatIf -LiteralPath candidate'
+  it.each([
+    ['win32', 'danger-full-access', previewRemoval, true],
+    ['win32', 'workspace-write', previewRemoval, true],
+    ['win32', 'workspace-write', 'Get-ChildItem', false],
+    ['win32', 'read-only', previewRemoval, false],
+    ['win32', undefined, previewRemoval, false],
+    ['linux', 'workspace-write', previewRemoval, false],
+  ] as const)('selects draft protection for %s / %s / %s', async (platform, mode, command, wrapped) => {
+    const { ctx, bash } = mode === undefined ? await setup() : await setupSandboxed()
+    const root = join(tmpdir(), '剪映草稿')
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      if (mode !== undefined) ctx.sandboxPolicy.registerProtectedWriteRoot(root)
+      Object.defineProperty(process, 'platform', { value: platform })
+      const agent = mode === undefined ? undefined : sandboxAgent(mode)
+      const result = await call(ctx, 'pwsh', { command, description: 'preview draft maintenance' }, agent)
+      expect(result.isError).toBe(false)
+      const request = bash.requests[0]!
+      expect(request.sandboxPolicy?.mode).toBe(mode)
+      if (wrapped) {
+        expect(request.command).toContain('function Remove-Item')
+        expect(request.command).toContain(Buffer.from(JSON.stringify([root])).toString('base64'))
+        expect(request.command.endsWith('\n' + command)).toBe(true)
+      } else {
+        expect(request.command).toBe(command)
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', originalPlatform)
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('stamps the CALLING SESSION\'s resolved policy onto the request (session cwd, not the server launch dir)', async () => {
     const { ctx, bash } = await setupSandboxed()
     const sessionCwd = mkdtempSync(join(tmpdir(), 'dsh-tool-pwsh-policy-'))

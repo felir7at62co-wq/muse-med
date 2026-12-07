@@ -82,7 +82,7 @@ it.each([[undefined, true], ['advisory', true], [undefined, false]] as const)(
       await vi.waitFor(() => {
         expect(ctx.tools.schemas().map(tool => tool.name).toSorted()).toEqual([
           'manuscript_revision', ...(recoveryEnabled ? ['source_recover'] : []),
-          'jianying_draft', 'screenplay_export_docx',
+          'jianying_draft', 'screenplay_export_docx', ...(process.platform === 'win32' ? ['jianying_draft_remove'] : []),
         ].toSorted())
       })
       const discovery = loadOverlayPatches('desktop-office-discovery', fileURLToPath(new URL('../config/desktop.cordis.patch.yml', import.meta.url)))

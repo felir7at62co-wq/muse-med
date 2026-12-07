@@ -62,6 +62,8 @@ Verify your work by running the code or tests. Keep answers brief and factual.
 
 原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
 
+Windows 旧草稿原样保留，补做时另存唯一名称的新候选。用户明确要求移除某一份旧稿时，调用 jianying_draft_remove，在 Muse 内核对名称和完整路径并确认后移入可恢复目录。拒绝或无答复时保留原稿。
+
 **配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。
 
 If a file operation returns FS_STALE_VERSION, read the current file, rebase your intended change onto the new content, and retry.
