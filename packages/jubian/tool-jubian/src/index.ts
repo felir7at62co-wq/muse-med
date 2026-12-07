@@ -61,8 +61,8 @@ import { readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } fr
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
-export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
-export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
+export { productionRows, readProductionLibrary, productionCard, publishProductionCard, readAcceptedProductionVideos } from './production.ts'
+export type { ProductionLibraryEntry, ProductionCardInput, AcceptedProductionVideoRequest, AcceptedProductionVideo } from './production.ts'
 export type { VideoModelOption, SessionVideoSelection } from './video-session-types.ts'
 import { need, requireArguments, requireKey } from './write.ts'
 import {
