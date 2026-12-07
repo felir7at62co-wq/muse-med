@@ -317,8 +317,8 @@ it.skipIf(!hasFfmpeg)('preflights an unattended episode through the Loader witho
     if (typeof result.value !== 'object' || result.value === null || !('receipt_path' in result.value)
       || typeof result.value.receipt_path !== 'string') throw new Error('Missing resumable local receipt')
     const receipt: unknown = JSON.parse(await readFile(result.value.receipt_path, 'utf8'))
-    expect(receipt).toMatchObject({ windows: expect.arrayContaining([expect.objectContaining({ shot: 5, start_us: 2_750_000,
-      end_us: 2_875_000, status: 'missing_reference_signal' })]) })
+    expect(receipt).toHaveProperty('windows', expect.arrayContaining([expect.objectContaining({ shot: 5, start_us: 2_750_000,
+      end_us: 2_875_000, status: 'missing_reference_signal' })]))
     expect(await fileSha256(output)).toBe(sha)
     await writeFile(master, 'changed master')
     expect((await invoke(args)).isError).toBe(true)
