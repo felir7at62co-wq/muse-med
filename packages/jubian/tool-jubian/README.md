@@ -298,6 +298,8 @@ The free `prepare_video` result directs the Agent to the latest user request: pr
 
 With video-intent enforcement enabled, `check_video_scope` may attach `scope_feedback` to an unrecognized compound single-shot repair. It keeps `not_covered`, describes the requested target and supplied frozen key, and identifies unresolved approval and budget evidence. Only explicit, unquoted CNY conditions supply money fields. The corresponding submit error explains the same conditions. This feedback neither grants payment nor requests a native confirmation; ordinary recognized instructions retain their existing scope.
 
+A direct one-shot repair instruction can start with the episode and shot, then explicitly name the same project, episode and shot, one attempt, the storyboard, its frozen preview key, and an additional CNY limit. Read-only steps such as checking the original order and reviewing the returned clip can follow the instruction. The paid path binds the full verified key to that operator message and checks the reservation against the stated limit before starting a new job. Reconciliation for the same key uses the existing order. `check_video_scope` checks the target identity without pricing or dispatch.
+
 A legacy prompt-format or material-order match returns one known `original_idempotency_key` for read-only reconciliation. Its `outcome` describes that old key; the new exact-format request was not sent and the result does not establish that it generated a video. Missing old previews or remote tasks do not permit a new charge. Multiple recorded variants remain unresolved evidence, rather than a unique task claim.
 
 ### Account pool claims

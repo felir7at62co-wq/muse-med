@@ -293,6 +293,38 @@ it('explains a compound single-shot repair against its frozen preview without gr
   expect(ask).not.toHaveBeenCalled()
 })
 
+it.each(['submit_video', 'submit_video_batch'])('routes exactly one capped repair through %s and never repeats its native submission', async (method) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '只做预览' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const pair = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const text = '生成第9集第1镜。\n仅生成当前项目2708的第9集第1镜一次。'
+    + `使用分镜卡1已回读的返工预览 ${pair.idempotency_key.slice(0, 12)}，本次新增费用上限1.20元。`
+    + '先核对已受理原单，避免重复下单。回片后复验。'
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await f.agent.whenIdle()
+  const check = await f.invoke({ method: 'check_video_scope', ...pair })
+  expect(check.value).toMatchObject({ put_sent: false, items: [{ status: 'covered', storyboard_id: 1 }] })
+  const submit = (amount?: string) => {
+    const item = { ...pair, ...(amount === undefined ? {} : { estimated_cost_cny: amount, estimate_basis: '当前目录报价' }) }
+    return f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
+  }
+  for (const amount of [undefined, '1.21']) {
+    const denied = await submit(amount)
+    expect(denied.isError).toBe(true)
+    expect(JSON.stringify(denied.content)).toContain('超过用户指定的新增费用上限')
+  }
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+  const posted = await submit('1.20')
+  expect(posted.isError, JSON.stringify(posted.content)).toBe(false)
+  const record = await f.ledger.find(pair.idempotency_key)
+  expect(record).toMatchObject({ outcome: 'accepted', quoted_amount: '1.20', quote_unit: 'CNY' })
+  await submit('1.20')
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+  expect(ask).not.toHaveBeenCalled()
+})
+
 it('keeps a free preview when its scope cannot be inspected and reports unreadable authorization evidence conservatively', async () => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
   const read = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockRejectedValueOnce(new Error('unreadable preview'))
