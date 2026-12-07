@@ -21,6 +21,14 @@ const boards = {
   usage: 'consoleUsage', quota: 'consoleQuota', records: 'consoleRecords', feedback: 'consoleFeedback',
 } satisfies Record<MuseConsoleBoard, MuseAccountLocaleKey>
 
+const failureNotices = {
+  signIn: 'consoleSignIn',
+  forbidden: 'consoleForbidden',
+  conflict: 'consoleConflict',
+  unconfirmed: 'consoleUnconfirmed',
+  unavailable: 'consoleUnavailable',
+} satisfies Record<string, MuseAccountLocaleKey>
+
 type ConsoleCardLocale = PropsLocale<'settings.museAccount'>
 type CardProps = ConsoleCardLocale & Pick<MuseConsoleCardInjected, 'read' | 'save'> & { readonly request: MuseConsoleCardRequest }
 type CardState = {
@@ -35,11 +43,11 @@ function accessChanged(code: string): boolean {
 }
 
 function failureCopy(code: string): MuseAccountLocaleKey {
-  if (accessChanged(code)) return 'consoleSignIn'
-  if (code === 'muse-console/forbidden') return 'consoleForbidden'
-  if (code === 'muse-console/conflict') return 'consoleConflict'
-  if (code === 'muse-console/unconfirmed') return 'consoleUnconfirmed'
-  return 'consoleUnavailable'
+  if (accessChanged(code)) return failureNotices.signIn
+  if (code === 'muse-console/forbidden') return failureNotices.forbidden
+  if (code === 'muse-console/conflict') return failureNotices.conflict
+  if (code === 'muse-console/unconfirmed') return failureNotices.unconfirmed
+  return failureNotices.unavailable
 }
 
 type TaskListProps = ConsoleCardLocale & {
@@ -107,7 +115,7 @@ function ConsoleCardBody({ request, read, save, t }: CardProps): ReactNode {
         busy: false, notice: failureCopy(result.code),
       }))
     } catch (_error) {
-      if (id === generation.current) setState(current => ({ ...current, busy: false, notice: 'consoleUnavailable' }))
+      if (id === generation.current) setState(current => ({ ...current, busy: false, notice: failureNotices.unavailable }))
     }
   }, [board, taskId, query, read])
   useEffect(() => {
@@ -133,17 +141,17 @@ function ConsoleCardBody({ request, read, save, t }: CardProps): ReactNode {
       }
       setDraft(undefined)
       if (!result.ok && accessChanged(result.code)) {
-        setState({ value: undefined, busy: false, notice: 'consoleSignIn' })
+        setState({ value: undefined, busy: false, notice: failureNotices.signIn })
       } else {
         if (!result.ok && result.code === 'muse-console/forbidden') {
-          setState({ value: undefined, busy: true, notice: 'consoleForbidden' })
+          setState({ value: undefined, busy: true, notice: failureNotices.forbidden })
         }
         await refresh(result.ok ? 'consoleSaved' : failureCopy(result.code))
       }
     } catch (_error) {
       if (id !== generation.current) return
       setDraft(undefined)
-      await refresh('consoleUnconfirmed')
+      await refresh(failureNotices.unconfirmed)
     }
   }
 
