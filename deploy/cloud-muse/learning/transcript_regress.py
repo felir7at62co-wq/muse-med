@@ -18,7 +18,8 @@ named `<draft stem>-*.md` such as a separate 核对单; the lines before are the
 Every checked draft also gets general checks, reported whether or not a case uses them:
   R1  time format: in m:ss the seconds stay under 60, and a range neither ends in total seconds (01:31.5–133) nor runs backwards
   R2  notes against body: a quote the notes say the body uses (正文…写「X」) is in the body, and the notes do not say that a
-      character has no line in the episode when the body gives them one
+      character has no line in the episode when the body gives them one; a sentence that gives seconds, a time or a scene
+      number (`66–70 秒…一句话也没说`) speaks of that moment, so only one saying 全集 or 整集 counts there
   R3  cast lines: every speaker in a scene is on that scene's 人物 line
   R4  names: names on cast lines or speaking that no earlier episode of the same drama in the draft's folder uses (listed only)
 
@@ -62,6 +63,8 @@ TIME_RANGE = re.compile(r"(?<![\d:.])" + TIME + DASH + r"(?:" + TIME + r"|(\d{1,
 SECONDS = re.compile(r"(?<![\d:.])(\d{1,4}(?:\.\d+)?)(?:" + DASH + r"(\d{1,4}(?:\.\d+)?))?\s*秒")
 BODY_QUOTE = re.compile(r"(?:写|写成|写作|作|采用|保留|记作|记成|记为|改成|改为|改作)\s*「([^」]{1,80})」")
 NO_LINES = re.compile(r"一句台词[都也]没有|一句话[都也]没(?:有)?说|(?:全|整)集(?:都)?没有台词")
+WHOLE_EPISODE = re.compile(r"(?:全|整)集")
+SCENE = re.compile(r"(?<![\d.:\-])\d{1,3}-\d{1,3}(?![\d.:\-])|第[\d一二三四五六七八九十百]+场")
 QUOTE_PAIRS = {"「": "」", "“": "”", "『": "』"}
 SENTENCE_END = frozenset("。；;！!？?")
 
@@ -414,7 +417,9 @@ def sentences(raw):
 
 
 def rule_r2(draft):
-    """Quotes the notes say the body uses but the body lacks, and characters the notes say have no line but who speak."""
+    """Quotes the notes say the body uses but the body lacks, and characters the notes say have no line but who speak. A
+    no-line claim in a sentence that gives seconds, a time or a scene number covers that moment only and is not checked
+    unless it says 全集 or 整集."""
     body = draft.body_flat()
     speakers = {compact(w) for ln in draft.body for w in ln.speakers}
     out = []
@@ -426,7 +431,10 @@ def rule_r2(draft):
                     if any(flat(p) not in body for p in parts):
                         out.append(dict(at=at(ln), what="说正文写「%s」，正文里没有" % q))
             c = compact(sent)
+            scoped = any(p.search(sent) for p in (SECONDS, TIME_TOKEN, SCENE))
             for m in NO_LINES.finditer(c):
+                if scoped and not WHOLE_EPISODE.match(m.group()):
+                    continue
                 group = subject(c, m.start(), draft.names) or set()
                 talk = sorted(group & speakers)
                 if talk:
