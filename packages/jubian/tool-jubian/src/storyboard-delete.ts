@@ -16,6 +16,8 @@ type Row = Record<string, unknown>
 const ACTIVE_STATUSES: readonly string[] = ['submit', 'submitted', 'pending', 'queued', 'running', 'processing', 'waiting']
 /** Provider statuses that end a generation, as the video readback path classifies them. */
 const TERMINAL_STATUSES: readonly string[] = [...SUCCESS_STATUSES, ...FAILED_STATUSES]
+/** Provider statuses of a generation that produced its video. */
+const SUCCEEDED_STATUSES: readonly string[] = SUCCESS_STATUSES
 /** One task state as the preview shows it: identity, status and current result identity. */
 interface TaskEvidence {
   id: number | string | null
@@ -140,6 +142,10 @@ function unverifiedGeneration(evidence: TaskEvidence[]): UnverifiedTask[] {
     unique.set(stableJson(unverified), unverified)
   }
   return [...unique.values()]
+}
+/** Whether a card has a finished video: a task state the provider reports as succeeded, or a video on a card without any task record. */
+function finishedVideo(target: Target): boolean {
+  return target.tasks.some(task => SUCCEEDED_STATUSES.includes(task.status)) || target.has_generated_media && target.tasks.length === 0
 }
 /** Order provider identities numerically, then by text, with an absent identity last. */
 function compareIdentity(left: number | string | null, right: number | string | null): number {
@@ -326,9 +332,14 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     const plan = { ...unsigned, fingerprint: digest(unsigned) }
     const path = destination(binding.project_root, plan.fingerprint)
     await atomicWriteJson(path, plan)
+    const finished = plan.targets.filter(finishedVideo).map(target => target.storyboard_id)
     return { ...plan, preview_path: path, paid_requests: 0, status: 'inspection_required',
       requires_generated_authorization: plan.targets.some(target => target.has_generated_media) && !plan.include_generated_media,
-      next: '检查身份与完整内容是否就是用户要求删除的卡。关联生成媒体的删除需要用户授权该范围；运行中的任务不能删除。'
+      finished_video_storyboard_ids: finished,
+      next: (finished.length > 0
+        ? `卡 ${finished.join('、')} 已经出过成片（finished_video_storyboard_ids）；删除前向用户点名这些卡，确认成片也不要了。`
+        : '这些卡都没有成功出片的记录。')
+        + '检查身份与完整内容是否就是用户要求删除的卡。关联生成媒体的删除需要用户授权该范围；运行中的任务不能删除。'
         + '核对后用 delete_apply，checked_storyboard_ids=全部目标 ID，idempotency_key=fingerprint。' }
   }
   if (args.method !== 'delete_apply') invalid('Unknown storyboard deletion method')
