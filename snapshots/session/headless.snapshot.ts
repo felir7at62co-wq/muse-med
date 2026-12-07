@@ -132,6 +132,7 @@ const fixedBudgetWorkspaceScenarios = new Set([
   'muse-skill-market-bounded-catalog-ptc',
   'muse-skill-market-creation-binding-ptc',
   'muse-video-screenplay-entry-creation',
+  'muse-working-budget-stop',
   'prompt-usage-recovery',
   'prompt-usage-stop',
 ])
