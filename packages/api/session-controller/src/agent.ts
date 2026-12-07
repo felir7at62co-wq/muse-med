@@ -137,6 +137,14 @@ export class ApiSessionAgentController {
   }
 
   /**
+   * Read and reset the number of Agents the idle sweeps disposed since the previous call.
+   * @returns the count.
+   */
+  takeEvictions(): number {
+    return this.residency.takeEvictions()
+  }
+
+  /**
    * Configure Session and Agent lookups for Typert, and start following owned Agents for idle eviction.
    */
   initialize(): void {

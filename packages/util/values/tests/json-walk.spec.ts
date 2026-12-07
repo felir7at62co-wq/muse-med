@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deepFreeze, isJsonValue, snapshotJsonValue } from '../src/index.ts'
+import { deepFreeze, isJsonValue, snapshotJsonValue, takeJsonWalkStats } from '../src/index.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -59,6 +59,19 @@ describe('the lossless JSON walk asks about the intrinsic prototypes once per wa
     expect(snapshot).toEqual(value)
     expect(snapshot).not.toBe(value)
     expect(Object.getPrototypeOf((snapshot as unknown[])[0])).toBe(Object.prototype)
+  })
+})
+
+describe('takeJsonWalkStats', () => {
+  it('counts the walks since the last read and starts again from zero', () => {
+    takeJsonWalkStats()
+    isJsonValue({ a: [1, 2] })
+    snapshotJsonValue({ b: 1 })
+    isJsonValue(Symbol('not json'))
+    const first = takeJsonWalkStats()
+    expect(first.calls).toBe(3)
+    expect(first.milliseconds).toBeGreaterThanOrEqual(0)
+    expect(takeJsonWalkStats()).toEqual({ calls: 0, milliseconds: 0 })
   })
 })
 

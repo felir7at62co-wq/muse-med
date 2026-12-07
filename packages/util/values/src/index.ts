@@ -84,8 +84,34 @@ type JsonWalkFrame =
   | { kind: 'array'; source: unknown[]; length: number; index: number; key: number; indices: number[] | undefined; target: JsonValue[] | undefined }
   | { kind: 'object'; source: Record<string, unknown>; keys: string[]; index: number; key: string; target: { [key: string]: JsonValue } | undefined }
 
-/** Validate lossless JSON iteratively, optionally materializing a detached snapshot. */
+/** Walks started and milliseconds spent in them since the last {@link takeJsonWalkStats}. */
+const jsonWalks = { calls: 0, milliseconds: 0 }
+
+/**
+ * Read and reset the count and total time of the lossless JSON walks that {@link snapshotJsonValue} and
+ * {@link isJsonValue} ran since the previous call, for load reports.
+ * @returns the walks started and the milliseconds spent in them.
+ */
+export function takeJsonWalkStats(): { readonly calls: number; readonly milliseconds: number } {
+  const taken = { ...jsonWalks }
+  jsonWalks.calls = 0
+  jsonWalks.milliseconds = 0
+  return taken
+}
+
+/** Validate lossless JSON iteratively, optionally materializing a detached snapshot, and count the walk. */
 function walkJsonValue(value: unknown, detach: boolean): JsonValue | true | undefined {
+  const started = performance.now()
+  try {
+    return walkJsonValueUncounted(value, detach)
+  } finally {
+    jsonWalks.calls++
+    jsonWalks.milliseconds += performance.now() - started
+  }
+}
+
+/** Validate lossless JSON iteratively, optionally materializing a detached snapshot. */
+function walkJsonValueUncounted(value: unknown, detach: boolean): JsonValue | true | undefined {
   const ancestors = new Set<object>()
   const verdicts: IntrinsicVerdicts = {}
   let root: JsonValue | undefined

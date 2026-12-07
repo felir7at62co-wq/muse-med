@@ -45,6 +45,7 @@ export class AgentResidency {
   private readonly evictions = new Map<SessionId, Promise<void>>()
   private sweeping: Promise<void> | undefined
   private stopped = false
+  private evictedCount = 0
 
   /**
    * @param ctx - controller context; its fiber owns the listeners and the sweep timer.
@@ -106,6 +107,16 @@ export class AgentResidency {
     return this.evictions.get(sessionId)
   }
 
+  /**
+   * Read and reset the number of Agents the sweeps disposed since the previous call.
+   * @returns the count.
+   */
+  takeEvictions(): number {
+    const taken = this.evictedCount
+    this.evictedCount = 0
+    return taken
+  }
+
   /** Start one sweep unless the previous one is still running. */
   private sweep(): void {
     if (this.sweeping !== undefined) return
@@ -129,6 +140,7 @@ export class AgentResidency {
       if (!forced && evictedForIdleness >= maxIdleEvictions) return
       if (await this.evict(entry)) {
         if (!forced) evictedForIdleness += 1
+        this.evictedCount += 1
         excess -= 1
         // The timers and network reads of the Host wait for the main thread, and a disposal can run long.
         await yieldTurn()
