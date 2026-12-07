@@ -41,26 +41,26 @@ export function zoneOffsetMinutes(timeZone: string, instant: string): number {
 }
 
 /**
- * First fixture zone whose offset at one instant differs from another zone's.
+ * First fixture zone whose offset at one instant differs from every given zone's.
  *
  * The comparison is by offset at the instant the case formats, never by name: a
  * zone the runner's own zone merely shares a name-independent offset with would
  * render the same wall clock and make a "task zone versus browser zone" case pass
  * without distinguishing anything.
  * @param instant - ISO instant the fixture formats.
- * @param deviceZone - zone to differ from; defaults to the runner's own zone.
+ * @param deviceZones - zones to differ from; defaults to the runner's own zone. A spec that pins the
+ * system zone with {@link pinSystemZone} passes the runner's real zone (read before the pin) and
+ * the pinned one, because `Intl` formats in the real zone while the components read the pinned one.
  * @returns a candidate zone whose offset differs at that instant.
  * @throws Error when no candidate zone differs at that instant, so the fixture
  * fails with its reason instead of comparing a wall clock with itself.
  */
-export function zoneDifferingFrom(
-  instant: string,
-  deviceZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
-): string {
-  const deviceOffset = zoneOffsetMinutes(deviceZone, instant)
-  const chosen = CANDIDATE_ZONES.find(zone => zoneOffsetMinutes(zone, instant) !== deviceOffset)
+export function zoneDifferingFrom(instant: string, ...deviceZones: readonly string[]): string {
+  const zones = deviceZones.length === 0 ? [Intl.DateTimeFormat().resolvedOptions().timeZone] : deviceZones
+  const taken = zones.map(zone => zoneOffsetMinutes(zone, instant))
+  const chosen = CANDIDATE_ZONES.find(zone => !taken.includes(zoneOffsetMinutes(zone, instant)))
   if (chosen === undefined) {
-    throw new Error(`No fixture zone differs from ${deviceZone} at ${instant}; add one to CANDIDATE_ZONES.`)
+    throw new Error(`No fixture zone differs from ${zones.join(', ')} at ${instant}; add one to CANDIDATE_ZONES.`)
   }
   return chosen
 }
