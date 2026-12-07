@@ -97,11 +97,16 @@ const rows = (value: unknown, label: string): Row[] => Array.isArray(value) && v
 const equalPath = (left: string, right: string) => process.platform === 'win32'
   ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
 
+function insideProject(root: string, path: string): boolean {
+  const part = relative(root, path)
+  return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+}
+
 async function localFile(project: string, path: unknown, expected?: unknown, confined = true) {
   if (!text(path)) fail('审查证据缺少路径。')
   const root = await realpath(project), file = resolve(project, path)
-  const part = relative(root, await realpath(file))
-  if (confined && (!part || part === '..' || part.startsWith(`..${sep}`) || isAbsolute(part))) fail('审查文件必须位于当前项目。')
+  const canonical = await realpath(file)
+  if (confined && !insideProject(root, canonical)) fail('审查文件必须位于当前项目。')
   const info = await lstat(file)
   if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) fail('审查文件必须是8MiB以内的普通文件。')
   const bytes = await readFile(file), sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -185,8 +190,8 @@ export async function verifyEpisodeContentReview(input: {
     if (!hash(expected) || (!final && target.shot !== source?.shot) || target.sha256 !== expected || !text(target.source)
       || (final && !equalPath(resolve(input.project, target.source), input.output))) fail('内容审查引用了其他分包或成片版本。')
     const media = resolve(input.project, target.source)
-    const relativeMedia = relative(await realpath(input.project), await realpath(media))
-    if (!relativeMedia || relativeMedia === '..' || relativeMedia.startsWith(`..${sep}`) || isAbsolute(relativeMedia)) fail('审查媒体必须在当前项目内。')
+    const projectRoot = await realpath(input.project), registeredMedia = await realpath(media)
+    if (!insideProject(projectRoot, registeredMedia)) fail('审查媒体必须在当前项目内。')
     if (await fileSha256(media) !== expected) fail('审查后媒体字节已变化。')
     const observation = target.inspection
     if (!object(observation) || !text(observation.session_id) || !text(observation.review_id)) fail('内容审查缺少真实观察身份。')
@@ -195,8 +200,21 @@ export async function verifyEpisodeContentReview(input: {
     const duration = report.value.duration
     if (!number(duration) || duration <= 0 || (final && Math.abs(duration - input.duration) > 0.05)
       || (!final && duration < (source?.duration ?? Infinity) - 0.05)) fail('内容观察没有覆盖当前媒体时长。')
-    await input.verifier({ kind: 'video', project: input.project, mediaPath: media, mediaSha256: expected,
-      inspectionPath: report.path, inspectionSha256: report.sha256, sessionId: observation.session_id, reviewId: observation.review_id })
+    const binding: ContentVideoBinding = { kind: 'video', project: input.project, mediaPath: media, mediaSha256: expected,
+      inspectionPath: report.path, inspectionSha256: report.sha256, sessionId: observation.session_id, reviewId: observation.review_id }
+    const reportedPath = report.value.path
+    if (!final && text(reportedPath)) {
+      const path = resolve(input.project, reportedPath)
+      if (!equalPath(media, path) && (insideProject(resolve(input.project), path) || insideProject(projectRoot, path))) {
+        const issuedMedia = await realpath(path).catch(() => undefined)
+        if (issuedMedia !== undefined && insideProject(projectRoot, issuedMedia) && !equalPath(registeredMedia, issuedMedia)
+          && (await lstat(issuedMedia)).isFile() && await fileSha256(issuedMedia) === expected) {
+          await input.verifier({ ...binding, mediaPath: issuedMedia })
+          fail(`第${String(source?.shot)}镜登记的分包路径 ${JSON.stringify(target.source)} 与审片报告签发的媒体路径 ${JSON.stringify(reportedPath)} 不同。请把 sources 中本镜的 source 改为签发路径并重新核验。`)
+        }
+      }
+    }
+    await input.verifier(binding)
     const frames = rows(report.value.frames, '实际观察帧'), checks = rows(target.checks, '内容判断')
     const frameIds = new Set<string>()
     for (const frame of frames) {
