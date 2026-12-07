@@ -43,6 +43,8 @@ export class JubianError extends Error {
     readonly httpStatus: number
     readonly applicationCode: number | null
     readonly responseSha256: string | null
+    /** A recognized provider decision that rejected a request before accepting an operation. */
+    readonly definitiveRejection?: 'subtitle_erase_missing_position'
   } | undefined
 
   /**

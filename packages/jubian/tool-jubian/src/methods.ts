@@ -1902,6 +1902,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         }
         const platformId = args.platform_id ?? (automatic ? modelId === 'quzimuToB' ? 'YU_DIAN' : 'AI_MEDIA_KIT' : undefined)
         const ledgerKey = route.route === 'backup' ? route.ledgerKey : key
+        const origin = { model: jubianRoute(modelId), fallback: route.route === 'backup' }
         const freePriceRequired = 'only_if_verified_free requires a unique live 0.00 CNY erasure quote on the verified route; no erasure was submitted'
         // Read from the task row by the body below; the quote thunk passes it to the
         // budget gate, which cannot ask for a project the caller never states.
@@ -1956,7 +1957,6 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             }, selected, args.erase_mode)
           },
           async (sent) => {
-            const origin = { model: jubianRoute(modelId), fallback: route.route === 'backup' }
             await remember(origin)
             const response = await client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) })
             const job = readSubtitleTaskId({ code: response.transport.application_code, data: response.data })
@@ -1968,7 +1968,15 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             return { ...(catalogueQuote ?? estimate), scriptId: projectId as number,
               ...catalogueQuote?.verifiedFreeSubtitleErase === true
                 ? { standardId: 67, observedAt: new Date().toISOString() } : {} }
-          }, route.route === 'backup' ? { beforeReserve: route.beforeReserve } : undefined)
+          }, route.route === 'backup' ? { beforeReserve: route.beforeReserve } : undefined).catch(async (error: unknown) => {
+          const evidence = error instanceof JubianError ? error.responseEvidence : undefined
+          if (!origin.fallback && evidence?.definitiveRejection === 'subtitle_erase_missing_position' && evidence.responseSha256 !== null) {
+            await remember({ ...origin, rejectedResponseSha256: evidence.responseSha256 })
+            throw new JubianError('CONTRACT_CHANGED',
+              '剧变确认缺少字幕位置信息，未受理本次去字幕。可核对其他未用渠道，原 key 保留用于查证。', evidence)
+          }
+          throw error
+        })
         if (onlyIfVerifiedFree && result.replayed) {
           const prior = await ledger.find(ledgerKey)
           if (prior?.quoted_amount !== '0.00' || prior.quote_unit !== 'CNY'
