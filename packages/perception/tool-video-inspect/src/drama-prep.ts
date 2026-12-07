@@ -95,6 +95,7 @@ interface Drama {
 export class DramaReadAhead {
   private readonly dramas = new Map<string, Drama>()
   private readonly episodes = new Map<string, { drama: Drama; index: number }>()
+  private readonly extensions = new WeakMap<Drama, Promise<void>>()
   private readonly background = new Set<Promise<void>>()
   private readonly lifetime = new AbortController()
 
@@ -157,6 +158,21 @@ export class DramaReadAhead {
   }
 
   private async extend(drama: Drama, signal: AbortSignal): Promise<void> {
+    // An OCR read and a status refresh can both advance this window. Admit one episode at a
+    // time for this drama so a faster probe cannot put a later episode ahead in the queue.
+    const prior = this.extensions.get(drama) ?? Promise.resolve()
+    const active = prior.then(() => this.extendWindow(drama, AbortSignal.any([signal, this.lifetime.signal])))
+    const tail = active.catch(() => undefined)
+    this.extensions.set(drama, tail)
+    try {
+      await active
+    } finally {
+      if (this.extensions.get(drama) === tail) this.extensions.delete(drama)
+    }
+  }
+
+  private async extendWindow(drama: Drama, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
     const through = Math.min(drama.episodes.length, Math.max(1, drama.read) + this.config.prepLookaheadEpisodes)
     if (drama.queuedThrough >= through) return
     drama.pausedForDisk = await this.prep.freeBytes() < this.config.prepMinFreeBytes
@@ -164,17 +180,19 @@ export class DramaReadAhead {
     if (drama.pausedForDisk || drama.pausedForCapacity) return
     for (let index = drama.queuedThrough + 1; index <= through; index += 1) {
       const episode = drama.episodes[index - 1] as Episode
-      drama.queuedThrough = index
       try {
         const source = await this.inspect(episode.target, drama.policy, signal)
+        const key = await this.prep.key(source, signal)
+        signal.throwIfAborted()
         episode.durationSeconds = source.metadata.duration_seconds
-        episode.key = await this.prep.key(source, signal)
-        this.prep.request(episode.key, source, index)
+        episode.key = key
+        this.prep.request(key, source, index)
       } catch (error) {
         // Removal stops the window here; any other failure is this episode's own and the next one is still queued.
         signal.throwIfAborted()
         episode.reason = error instanceof Error ? error.message : String(error)
       }
+      drama.queuedThrough = index
     }
   }
 
