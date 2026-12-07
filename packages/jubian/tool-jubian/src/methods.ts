@@ -1919,6 +1919,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       }
       await refuseNameClashes(client, ledger, scriptId, prepared, deps.projectInventoryLimits ?? defaultProjectInventoryLimits, deps.signal)
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
+      // Numbers are taken in item order before the workers start, so record ids do not depend on which item's reads finish first.
+      const recordNumbers = ledger.reserveRecordNumbers(prepared.length)
       const runBatch = async (operation: (item: (typeof prepared)[number], index: number) => Promise<void>) => {
         let cursor = 0
         const worker = async (): Promise<void> => {
@@ -1936,7 +1938,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         try {
           const result = await writeUnderLedger(client, ledger, item.key, 'storyboard_create', () => item.body,
             body => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(body) }),
-            undefined, { scriptId, verifyReplayBody: true })
+            undefined, { scriptId, verifyReplayBody: true, recordNumber: need(recordNumbers[index]) })
           const id = result.data
           results[index] = { ...identity, status: 'returned', ...result,
             ...(result.outcome === 'accepted' && typeof id === 'number' && Number.isSafeInteger(id) && id > 0
