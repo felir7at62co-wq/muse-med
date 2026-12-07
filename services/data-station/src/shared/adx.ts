@@ -9,5 +9,5 @@ export interface AdxSnapshot {
 /** Last complete board and independent status of the latest attempt. */
 export interface AdxBoardResponse {
   configured: boolean; latest: AdxSnapshot | null;
-  lastAttempt: { status: string; reason: string | null; finishedAt: string } | null;
+  lastAttempt: { status: string; reason: string | null; finishedAt: string; detail?: { total: number; previousTotal: number; confirmedBy?: string } | null } | null;
 }

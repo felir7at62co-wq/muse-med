@@ -246,12 +246,14 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    if(!record(body)||typeof body.manageable!=='boolean'||typeof body.saved!=='boolean'||!(body.updatedAt===null||typeof body.updatedAt==='string'))throw new SourceError('bad_response',200);
    return body;
   },
-  /** Forward a write-only ADX credential update to the station as the signed-in administrator. */
-  async saveAdxCredentials(viewer,{cookieJson,vpnUsername,vpnPassword},{origin:publicOrigin}){
+  /** Forward a write-only ADX credential update (Cookie, VPN account, and the VPN profile with its three PEM files) to the station as the signed-in administrator. */
+  async saveAdxCredentials(viewer,{cookieJson,vpnUsername,vpnPassword,vpnConfig='',vpnCa='',vpnCert='',vpnKey=''},{origin:publicOrigin}){
+   const limits=[[vpnConfig,32_768],[vpnCa,16_384],[vpnCert,16_384],[vpnKey,16_384]],profile=limits.map(([text])=>typeof text==='string'&&text.trim()!=='');
    if(typeof publicOrigin!=='string'||!publicOrigin||typeof cookieJson!=='string'||cookieJson.length>16_384
     ||typeof vpnUsername!=='string'||vpnUsername.length>512||typeof vpnPassword!=='string'||vpnPassword.length>512
-    ||Boolean(vpnUsername)!==Boolean(vpnPassword)||!cookieJson.trim()&&!vpnUsername)throw new SourceError('invalid');
-   return call('POST','/api/admin/adx/credentials',{body:{cookieJson,vpnUsername,vpnPassword},headers:writeHeaders(viewer,publicOrigin)});
+    ||limits.some(([text,max])=>typeof text!=='string'||text.length>max)||profile.some(Boolean)&&!profile.every(Boolean)
+    ||Boolean(vpnUsername)!==Boolean(vpnPassword)||!cookieJson.trim()&&!vpnUsername&&!profile.every(Boolean))throw new SourceError('invalid');
+   return call('POST','/api/admin/adx/credentials',{body:{cookieJson,vpnUsername,vpnPassword,vpnConfig,vpnCa,vpnCert,vpnKey},headers:writeHeaders(viewer,publicOrigin)});
   },
   /**
    * One board's day, week or month list. Without `board` the platform's default board is used.

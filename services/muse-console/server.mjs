@@ -1216,11 +1216,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   */
  async function stationAdminPost(req,res,ctx,path){
   if(!manages(ctx.scope))throw status('administrator_required',403);
-  // A cookie line is up to 16 KB and grows when form-encoded.
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:4*MAX_FORM_BYTES});
+  // A cookie line is up to 16 KB and grows when form-encoded; the ADX form also carries a VPN profile and three PEM files (up to 80 KB).
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(path==='/data/adx'?8:4)*MAX_FORM_BYTES});
   const viewer=dataViewer(ctx),origin={origin:config.publicOrigin},back=(query,anchor)=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',...query})+'#'+anchor);
   if(path==='/data/adx'){
-   try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??'')},origin);}
+   try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??''),
+    vpnConfig:String(form.get('vpnConfig')??''),vpnCa:String(form.get('vpnCa')??''),vpnCert:String(form.get('vpnCert')??''),vpnKey:String(form.get('vpnKey')??'')},origin);}
    catch(error){if(error?.name!=='SourceError')throw error;back({a:'adx',e:String(error.status||error.code)},'adx');return;}
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-adx',subject:'credentials',after:{action:'save'}});
    back({n:'adx-saved'},'adx');return;

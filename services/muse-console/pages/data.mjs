@@ -82,7 +82,8 @@ export function adxBoardBody({base,admin,board,rows,paging,q}){
  const latest=board.latest,reason={'login-expired':'ADX 登录已过期',network:'网络连接失败','vpn-down':'ADX VPN 未连接','vpn-auth':'VPN 身份认证或配置未通过',
   'access-denied':'ADX 拒绝访问','risk-control':'ADX 要求检查账号安全','rate-limited':'ADX 限制了访问频率',
   'site-changed':'ADX 页面发生变化',incomplete:'榜单没有读取完整',unknown:'采集未完成'};
- const state=board.lastAttempt?.status==='failed'?`<p class="notice">最近一次采集失败：${escape(reason[board.lastAttempt.reason]??'采集未完成')}，${latest?'显示上次完整数据':'尚无完整数据'}</p>`:'';
+ const attempt=board.lastAttempt,shrunk=attempt?.status==='suspect'?`<p class="notice">最近一次采集疑似不全：只读到 ${number(attempt.detail?.total)} 条，上次完整榜单 ${number(attempt.detail?.previousTotal)} 条，没有替换，仍显示上次完整榜单</p>`:'';
+ const state=shrunk||(attempt?.status==='failed'?`<p class="notice">最近一次采集失败：${escape(reason[attempt.reason]??'采集未完成')}，${latest?'显示上次完整数据':'尚无完整数据'}</p>`:'');
  const pending=!board.configured?'<p class="notice">采集端尚未配置；已有数据会保留显示</p>':'';
  const link=page=>base+'/data'+query({view:'adx',q,page:page>1?page:null});
  const list=rows.map(item=>`<div class="row adxrow"><span>${number(item.rank)}</span><span><strong>${escape(item.title)}</strong>${item.tags?.length?`<span class="note">${escape(item.tags.join(' · '))}</span>`:''}</span><span>${escape(item.sourceMetrics.consumeNum??'—')}</span><span>${escape(item.sourceMetrics.totalConsumeNum??'—')}</span></div>`).join('');
@@ -382,7 +383,7 @@ const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resum
  unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面',
  'adx-saved':'ADX 凭证已加密保存'};
 const FAILED={add:{400:'cookie 不对，或这个号没登录抖音，没有登记',409:'没登记上：号满了或记录坏了'},remove:{404:'没有这个号'},resume:{404:'没有这个号'},
- repair:{409:'记录是好的，不用修'},adx:{400:'ADX Cookie 或 VPN 账号格式不对，没有保存',503:'ADX 凭证存储尚未配置'}};
+ repair:{409:'记录是好的，不用修'},adx:{400:'ADX Cookie、VPN 账号或 VPN 配置四项填得不全或格式不对，没有保存',422:'VPN 配置或证书没有通过检查（要 TCP、AES-256-CBC 的客户端配置，加三份 PEM 文本），没有保存',503:'ADX 凭证存储尚未配置'}};
 /**
  * The notice 设置 shows after one of its forms: `done=1|2` for the interval and 「立刻采一次」, `n=<what>` for an
  * account or 绿泡泡 action that went through, `a=<action>&e=<status or code>` for one the station refused.
@@ -414,7 +415,11 @@ function adxCredentialsCard({base,hidden,adx}){
 <label>ADX Cookie JSON<textarea name="cookieJson" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="粘贴 Cookie-Editor 导出的 JSON"></textarea></label>
 <label>VPN 账号<input name="vpnUsername" autocomplete="off" maxlength="512"${required}></label>
 <label>VPN 密码<input type="password" name="vpnPassword" autocomplete="new-password" maxlength="512"${required}></label>
-<p class="note">提交后加密保存，不再显示。Cookie 在粘贴时可见。${adx.saved?'只更新 Cookie 时可留空 VPN；更新 VPN 时请同时填写账号和密码。':''}</p><button class="btn dark" type="submit">保存凭证</button></form>`
+<label>VPN 配置（.ovpn 文本）<textarea name="vpnConfig" autocomplete="off" spellcheck="false" maxlength="32768"${required} placeholder="粘贴 client.ovpn 的全部文字"></textarea></label>
+<label>VPN CA 证书（PEM）<textarea name="vpnCa" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+<label>VPN 客户端证书（PEM）<textarea name="vpnCert" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+<label>VPN 客户端私钥（PEM）<textarea name="vpnKey" autocomplete="off" spellcheck="false" maxlength="16384"${required} placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>
+<p class="note">提交后加密保存，不再显示；私钥、证书和配置不会写成服务器上的文件。Cookie 和证书在粘贴时可见。${adx.saved?'只更新 Cookie 时可留空 VPN；更新 VPN 账号时请同时填账号和密码；更新 VPN 配置时请把配置、CA、客户端证书、私钥四项一起填。':''}</p><button class="btn dark" type="submit">保存凭证</button></form>`
   :'<div class="bar2"><span class="note">凭证存储或采集端令牌未配置，请联系管理员</span></div>';
  return `${head}<style>.adxcred{display:grid;gap:12px;padding:16px}.adxcred label{display:grid;gap:6px;font-size:13px}.adxcred textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--main);color:var(--ink);font:inherit}.adxcred input{box-sizing:border-box;width:100%;max-width:420px;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.adxcred .btn{justify-self:start}</style><div class="card"><div class="bar2"><span>${escape(state)}</span></div>${form}</div>`;
 }

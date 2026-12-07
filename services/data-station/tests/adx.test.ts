@@ -25,6 +25,21 @@ function complete(runId = '00000000-0000-4000-8000-000000000001', day = '2026-12
       ] } };
 }
 
+const PROFILE = ['client', 'dev tun', 'proto tcp', 'remote 192.0.2.1 37327', 'resolv-retry infinite', 'nobind', 'ca ca.crt', 'cert client.crt', 'key client.key',
+  'remote-cert-tls server', 'cipher AES-256-CBC', 'verb 3', 'compress lz4-v2', 'auth-user-pass', ''].join('\n');
+const pem = (label: string, body: string) => `-----BEGIN ${label}-----\n${body}\n-----END ${label}-----\n`;
+const vpnFiles = { vpnConfig: PROFILE, vpnCa: pem('CERTIFICATE', 'MIIBsyntheticCA'), vpnCert: pem('CERTIFICATE', 'MIIBsyntheticClient'), vpnKey: pem('PRIVATE KEY', 'MIIEsyntheticPrivateKeyBody') };
+const noVpnFiles = { vpnConfig: '', vpnCa: '', vpnCert: '', vpnKey: '' };
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+/** A complete-looking board of `total` entries read on `day`. */
+function board(n: number, day: string, total: number) {
+  return { schema: 1, runId: uuid(n), finishedAt: `${day}T12:00:01+08:00`, status: 'complete', reason: null,
+    snapshot: { schema: 1, source: 'ADX', board: '短剧热力榜', sourceUrl: ADX_BOARD_URL, boardDate: day, observedAt: `${day}T12:00:00+08:00`,
+      coverage: { total, pagesRead: 1, partial: false }, entries: Array.from({ length: total }, (_, index) => ({ rank: index + 1, sourceId: String(index + 1),
+        title: `作品${index + 1}`, sourceMetrics: { consumeNum: null, totalConsumeNum: null }, materialCount: null, tags: null })) } };
+}
+
 describe('ADX ranking receiver', () => {
   let database: PGlite, repository: DataRepository, store: AdxStore, credentials: AdxCredentials, app: ReturnType<typeof createApp>['app'];
   const call = (path: string, init: RequestInit & { json?: unknown } = {}) => app.request(`${origin}${path}`, {
@@ -58,8 +73,8 @@ describe('ADX ranking receiver', () => {
 
   it('stores source identifiers and metric text and treats repeated uploads as idempotent', async () => {
     const run = complete();
-    expect(await (await put(run)).json()).toEqual({ accepted: true, duplicate: false });
-    expect(await (await put(run)).json()).toEqual({ accepted: true, duplicate: true });
+    expect(await (await put(run)).json()).toEqual({ accepted: true, duplicate: false, stored: 'complete' });
+    expect(await (await put(run)).json()).toEqual({ accepted: true, duplicate: true, stored: 'complete' });
     expect((await put({ ...run, finishedAt: '2026-12-06T12:00:02+08:00' })).status).toBe(409);
     const board = await (await call('/api/adx/board', { headers: { 'test-user': 'member' } })).json();
     expect(board.latest).toEqual(run.snapshot);
@@ -82,6 +97,45 @@ describe('ADX ranking receiver', () => {
     expect(afterAuth.lastAttempt).toMatchObject({ status: 'failed', reason: 'vpn-auth' });
   });
 
+  it('does not replace a complete board with one under half as long and records why', async () => {
+    const view = async () => (await call('/api/adx/board', { headers: { 'test-user': 'member' } })).json();
+    expect(await (await put(board(11, '2026-12-05', 10))).json()).toMatchObject({ stored: 'complete' });
+    expect(await (await put(board(12, '2026-12-06', 4))).json()).toEqual({ accepted: true, duplicate: false, stored: 'suspect' });
+    const shown = await view();
+    expect(shown.latest.boardDate).toBe('2026-12-05');
+    expect(shown.latest.coverage.total).toBe(10);
+    expect(shown.lastAttempt).toMatchObject({ status: 'suspect', reason: 'shrunk', detail: { total: 4, previousTotal: 10 } });
+    expect(await (await put(board(12, '2026-12-06', 4))).json()).toEqual({ accepted: true, duplicate: true, stored: 'suspect' });
+    expect(await (await put(board(13, '2026-12-07', 5))).json()).toMatchObject({ stored: 'complete' });
+    expect((await view()).latest.coverage.total).toBe(5);
+  });
+
+  it('accepts a short board once a later day shows about the same length', async () => {
+    const view = async () => (await call('/api/adx/board', { headers: { 'test-user': 'member' } })).json();
+    await put(board(21, '2026-12-05', 20));
+    expect(await (await put(board(22, '2026-12-06', 6))).json()).toMatchObject({ stored: 'suspect' });
+    expect(await (await put(board(23, '2026-12-06', 6))).json()).toMatchObject({ stored: 'suspect' });
+    expect((await view()).latest.coverage.total).toBe(20);
+    expect(await (await put(board(24, '2026-12-07', 7))).json()).toMatchObject({ stored: 'complete' });
+    const shown = await view();
+    expect(shown.latest).toMatchObject({ boardDate: '2026-12-07', coverage: { total: 7 } });
+    expect(shown.lastAttempt).toMatchObject({ status: 'complete', detail: { total: 7, previousTotal: 20, confirmedBy: '2026-12-06' } });
+  });
+
+  it('keeps suspecting short boards whose lengths do not agree with each other', async () => {
+    const view = async () => (await call('/api/adx/board', { headers: { 'test-user': 'member' } })).json();
+    await put(board(41, '2026-12-05', 20));
+    expect(await (await put(board(42, '2026-12-06', 6))).json()).toMatchObject({ stored: 'suspect' });
+    expect(await (await put(board(43, '2026-12-07', 2))).json()).toMatchObject({ stored: 'suspect' });
+    expect(await (await put(board(44, '2026-12-08', 9))).json()).toMatchObject({ stored: 'suspect' });
+    expect((await view()).latest.coverage.total).toBe(20);
+    expect(await (await put(board(45, '2026-12-09', 10))).json()).toMatchObject({ stored: 'complete' });
+  });
+
+  it('trusts the first board whatever its length', async () => {
+    expect(await (await put(board(31, '2026-12-06', 1))).json()).toMatchObject({ stored: 'complete' });
+  });
+
   it('rejects missing pages, duplicate ranks, untrusted source URLs and unexpected credentials', async () => {
     const run = complete();
     for (const snapshot of [
@@ -102,51 +156,80 @@ describe('ADX ranking receiver', () => {
   it('stores credentials encrypted, lets only admins save them, and gives them only to the ADX collector', async () => {
     const secret = 'synthetic-password-unique';
     const input = { cookieJson: JSON.stringify([{ name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'synthetic-session', hostOnly: true },
-      { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global' }]), vpnUsername: 'synthetic-user', vpnPassword: secret };
+      { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global' }]), vpnUsername: 'synthetic-user', vpnPassword: secret, ...vpnFiles };
     const save = (who: string) => call('/api/admin/adx/credentials', { method: 'POST', json: input, headers: { 'test-user': who, origin } });
     expect((await save('member')).status).toBe(403);
     const saved = await save('admin');
     expect(saved.status).toBe(200);
     expect(JSON.stringify(await saved.json())).not.toContain(secret);
-    const ciphertext = (await database.query<{ sealed: Uint8Array }>('SELECT sealed FROM adx_credentials WHERE id=1')).rows[0]!.sealed;
-    expect(Buffer.from(ciphertext).includes(Buffer.from(secret))).toBe(false);
+    const ciphertext = Buffer.from((await database.query<{ sealed: Uint8Array }>('SELECT sealed FROM adx_credentials WHERE id=1')).rows[0]!.sealed);
+    expect(ciphertext.includes(Buffer.from(secret))).toBe(false);
+    expect(ciphertext.includes(Buffer.from('MIIEsyntheticPrivateKeyBody'))).toBe(false);
     const status = await call('/api/admin/adx/credentials', { headers: { 'test-user': 'admin' } });
-    expect(JSON.stringify(await status.json())).not.toContain(secret);
+    expect(JSON.stringify(await status.json())).not.toContain('Synthetic');
     expect((await call('/api/admin/adx/credentials', { headers: { 'test-user': 'member' } })).status).toBe(403);
     expect((await call('/api/service/adx/credentials', { headers: { 'test-user': 'admin' } })).status).toBe(401);
     const worker = await call('/api/service/adx/credentials', { headers: service });
     const value = await worker.json();
     expect(value.vpnPassword).toBe(secret);
+    expect(value.vpnProfile).toEqual({ config: PROFILE, ca: vpnFiles.vpnCa, cert: vpnFiles.vpnCert, key: vpnFiles.vpnKey });
     expect(value.cookies[0]).not.toHaveProperty('hostOnly');
     expect(worker.headers.get('cache-control')).toBe('no-store');
   });
 
-  it('lets an admin refresh cookies or VPN credentials without re-entering the other secret', async () => {
+  it('lets an admin refresh cookies, VPN credentials or the VPN profile without re-entering the others', async () => {
     const oldCookies = [{ name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'old-session' },
       { name: 'tokenglobal', domain: '.dataeye.com', value: 'old-global' }];
-    const input = { cookieJson: JSON.stringify(oldCookies), vpnUsername: 'old-user', vpnPassword: 'old-password' };
-    const update = (value: typeof input) => call('/api/admin/adx/credentials', { method: 'POST', json: value, headers: { 'test-user': 'admin', origin } });
-    expect((await update({ ...input, vpnUsername: '', vpnPassword: '' })).status).toBe(400);
+    const input = { cookieJson: JSON.stringify(oldCookies), vpnUsername: 'old-user', vpnPassword: 'old-password', ...vpnFiles };
+    const update = (value: Partial<typeof input>) => call('/api/admin/adx/credentials', { method: 'POST', json: { ...noVpnFiles, cookieJson: '', vpnUsername: '', vpnPassword: '', ...value }, headers: { 'test-user': 'admin', origin } });
+    expect((await update({ cookieJson: input.cookieJson, vpnUsername: 'old-user', vpnPassword: 'old-password' })).status).toBe(400);
+    expect((await update({ ...input, vpnKey: '' })).status).toBe(400);
     expect((await update(input)).status).toBe(200);
     const freshCookies = oldCookies.map(item => ({ ...item, value: 'new-' + item.value }));
-    expect((await update({ cookieJson: JSON.stringify(freshCookies), vpnUsername: '', vpnPassword: '' })).status).toBe(200);
-    expect(await credentials.forCollector()).toMatchObject({ cookies: freshCookies, vpnUsername: 'old-user', vpnPassword: 'old-password' });
-    expect((await update({ cookieJson: '', vpnUsername: 'new-user', vpnPassword: 'new-password' })).status).toBe(200);
-    expect(await credentials.forCollector()).toMatchObject({ cookies: freshCookies, vpnUsername: 'new-user', vpnPassword: 'new-password' });
+    expect((await update({ cookieJson: JSON.stringify(freshCookies) })).status).toBe(200);
+    expect(await credentials.forCollector()).toMatchObject({ cookies: freshCookies, vpnUsername: 'old-user', vpnPassword: 'old-password', vpnProfile: { config: PROFILE } });
+    expect((await update({ vpnUsername: 'new-user', vpnPassword: 'new-password' })).status).toBe(200);
+    expect(await credentials.forCollector()).toMatchObject({ cookies: freshCookies, vpnUsername: 'new-user', vpnPassword: 'new-password', vpnProfile: { config: PROFILE } });
+    const newProfile = { vpnConfig: PROFILE.replace('37327', '37328'), vpnCa: pem('CERTIFICATE', 'MIIBnewCA'), vpnCert: pem('CERTIFICATE', 'MIIBnewClient'), vpnKey: pem('PRIVATE KEY', 'MIIEnewKey') };
+    expect((await update(newProfile)).status).toBe(200);
+    expect(await credentials.forCollector()).toMatchObject({ cookies: freshCookies, vpnUsername: 'new-user', vpnPassword: 'new-password',
+      vpnProfile: { config: newProfile.vpnConfig, ca: newProfile.vpnCa, key: newProfile.vpnKey } });
     const concurrentCookies = freshCookies.map(item => ({ ...item, value: 'concurrent-' + item.value }));
-    const results = await Promise.all([update({ cookieJson: JSON.stringify(concurrentCookies), vpnUsername: '', vpnPassword: '' }),
-      update({ cookieJson: '', vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password' })]);
+    const results = await Promise.all([update({ cookieJson: JSON.stringify(concurrentCookies) }), update({ vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password' })]);
     expect(results.map(result => result.status)).toEqual([200, 200]);
-    expect(await credentials.forCollector()).toMatchObject({ cookies: concurrentCookies, vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password' });
-    expect((await update({ cookieJson: '', vpnUsername: 'user-only', vpnPassword: '' })).status).toBe(400);
-    expect((await update({ cookieJson: '', vpnUsername: '', vpnPassword: '' })).status).toBe(400);
-    expect(await credentials.forCollector()).toMatchObject({ cookies: concurrentCookies, vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password' });
+    expect(await credentials.forCollector()).toMatchObject({ cookies: concurrentCookies, vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password', vpnProfile: { config: newProfile.vpnConfig } });
+    expect((await update({ vpnUsername: 'user-only' })).status).toBe(400);
+    expect((await update({})).status).toBe(400);
+    expect(await credentials.forCollector()).toMatchObject({ cookies: concurrentCookies, vpnUsername: 'concurrent-user', vpnPassword: 'concurrent-password', vpnProfile: { config: newProfile.vpnConfig } });
+  });
+
+  it('refuses a VPN profile with hooks, other transports or text that is not PEM, and never echoes it', async () => {
+    const cookieJson = JSON.stringify([{ name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'synthetic-session' }, { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global' }]);
+    const save = (change: Partial<typeof vpnFiles>) => call('/api/admin/adx/credentials', { method: 'POST', json: { cookieJson, vpnUsername: 'u', vpnPassword: 'p', ...vpnFiles, ...change }, headers: { 'test-user': 'admin', origin } });
+    for (const change of [{ vpnConfig: PROFILE + 'up /tmp/unwanted\n' }, { vpnConfig: PROFILE + 'script-security 2\n' }, { vpnConfig: PROFILE.replace('proto tcp', 'proto udp') },
+      { vpnConfig: PROFILE.replace('cipher AES-256-CBC\n', '') }, { vpnConfig: PROFILE.replace('remote 192.0.2.1', 'remote vpn.example.invalid') }, { vpnConfig: PROFILE.replace('key client.key', 'key client.ovpn') },
+      { vpnConfig: PROFILE.replace('key client.key', 'key client.crt') }, { vpnKey: 'not a key' }, { vpnCa: '' + 'x'.repeat(17_000) }]) {
+      const response = await save(change);
+      expect([400, 422]).toContain(response.status);
+      expect(JSON.stringify(await response.json())).not.toContain('unwanted');
+    }
+    expect((await save({ vpnConfig: PROFILE.replace('key client.key', 'key client.crt') })).status).toBe(422);
+    expect((await credentials.status()).saved).toBe(false);
+    expect((await save({})).status).toBe(200);
+  });
+
+  it('accepts an ADX form larger than other forms but not an oversized one', async () => {
+    const cookieJson = JSON.stringify([{ name: 'SESSION', domain: 'adxray-app.dataeye.com', value: 'synthetic-session' }, { name: 'tokenglobal', domain: '.dataeye.com', value: 'synthetic-global' }]);
+    const big = { ...vpnFiles, vpnConfig: PROFILE + '# ' + 'x'.repeat(30_000) + '\n', vpnKey: pem('PRIVATE KEY', 'A'.repeat(15_000)), vpnCa: pem('CERTIFICATE', 'B'.repeat(15_000)) };
+    const send = (json: unknown) => call('/api/admin/adx/credentials', { method: 'POST', json, headers: { 'test-user': 'admin', origin } });
+    expect((await send({ cookieJson, vpnUsername: 'u', vpnPassword: 'p', ...big })).status).toBe(200);
+    expect((await send({ cookieJson, vpnUsername: 'u', vpnPassword: 'p', ...vpnFiles, extra: 'y'.repeat(140_000) })).status).toBe(413);
   });
 
   it('fails closed when the key is wrong or its file is public or symlinked', async () => {
     const value = { cookies: [{ name: 'SESSION' as const, domain: 'adxray-app.dataeye.com' as const, value: 'synthetic-session' },
       { name: 'tokenglobal' as const, domain: '.dataeye.com' as const, value: 'synthetic-global' }], vpnUsername: 'u', vpnPassword: 'p' };
-    await credentials.update({ cookieJson: JSON.stringify(value.cookies), vpnUsername: value.vpnUsername, vpnPassword: value.vpnPassword });
+    await credentials.update({ cookieJson: JSON.stringify(value.cookies), vpnUsername: value.vpnUsername, vpnPassword: value.vpnPassword, ...vpnFiles });
     await expect(new AdxCredentials(database, Buffer.alloc(32, 43), true).forCollector()).rejects.toThrow();
     const dir = await mkdtemp(join(await realpath(tmpdir()), 'adx-key-test-'));
     try {

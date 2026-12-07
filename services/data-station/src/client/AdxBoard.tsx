@@ -35,6 +35,7 @@ export function AdxBoard({ version }: { version: number }) {
     <div className="panel-heading"><div><h2>ADX 短剧热力榜</h2><p>日榜 · 热力值来自 ADX，不代表播放量或金额</p></div>
       <a className="button button-outline" href="https://adxray-app.dataeye.com/rank/playlet-popularity" target="_blank" rel="noreferrer">查看来源</a></div>
     {!data?.configured && !loading && <div className="notice adx-notice">采集端尚未配置；已有数据会保留显示</div>}
+    {data?.lastAttempt?.status === 'suspect' && <div className="notice adx-notice" role="status">最近一次采集疑似不全：只读到 {data.lastAttempt.detail?.total ?? '?'} 条，上次完整榜单 {data.lastAttempt.detail?.previousTotal ?? '?'} 条，没有替换，仍显示上次完整榜单</div>}
     {data?.lastAttempt?.status === 'failed' && <div className="notice adx-notice" role="status">最近一次采集失败：{failure[data.lastAttempt.reason ?? ''] ?? '采集未完成'}，{data.latest ? '显示上次完整数据' : '尚无完整数据'}</div>}
     {error && <div className="notice notice-error adx-notice" role="alert"><span>读取榜单失败：{error}</span><button onClick={() => setRetry(value => value + 1)}>重试</button></div>}
     {loading && !data && <Loading label="正在读取 ADX 榜单…" />}

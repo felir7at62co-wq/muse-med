@@ -5,6 +5,7 @@ import { lstat, open, realpath } from 'node:fs/promises';
 import { isAbsolute, resolve, sep } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
+import { checkVpnProfile } from './vpn-profile.ts';
 
 const names = ['SESSION', 'tokenglobal', 'HMACCOUNT', 'lang', 'Hm_lpvt_668a5da27d0f4e96282480bb932b49c3', 'Hm_lvt_668a5da27d0f4e96282480bb932b49c3'] as const;
 const cookie = z.object({ name: z.enum(names), domain: z.enum(['.dataeye.com', 'adxray-app.dataeye.com']), value: z.string().min(1).max(4096),
@@ -16,17 +17,24 @@ const cookies = z.array(cookie).min(2).max(names.length).superRefine((items, con
 });
 const vpnText = z.string().min(1).max(512).refine(value => !/[\u0000\r\n]/.test(value));
 const vpnInput = z.string().max(512).refine(value => !/[\u0000\r\n]/.test(value));
+const vpnProfileValue = z.object({ config: z.string().min(1).max(32_768), ca: z.string().min(1).max(16_384), cert: z.string().min(1).max(16_384), key: z.string().min(1).max(16_384) }).strict();
 /** Write-only admin input; Cookie-Editor metadata is discarded before encryption. */
-export const adxCredentialsInput = z.object({ cookieJson: z.string().max(16_384), vpnUsername: vpnInput, vpnPassword: vpnInput }).strict();
-const storedCredentials = z.object({ cookies, vpnUsername: vpnText, vpnPassword: vpnText }).strict();
+export const adxCredentialsInput = z.object({ cookieJson: z.string().max(16_384), vpnUsername: vpnInput, vpnPassword: vpnInput,
+  vpnConfig: z.string().max(32_768).default(''), vpnCa: z.string().max(16_384).default(''), vpnCert: z.string().max(16_384).default(''), vpnKey: z.string().max(16_384).default('') }).strict();
+const storedCredentials = z.object({ cookies, vpnUsername: vpnText, vpnPassword: vpnText, vpnProfile: vpnProfileValue }).strict();
 export type AdxCredentialsValue = z.infer<typeof storedCredentials>;
 
 /** Normalize an update, retaining blank fields from an existing credential. */
 export function parseAdxCredentials(input: z.infer<typeof adxCredentialsInput>, existing?: AdxCredentialsValue): AdxCredentialsValue {
   const hasCookies = input.cookieJson.trim().length > 0, hasUser = input.vpnUsername.length > 0, hasPassword = input.vpnPassword.length > 0;
-  if (hasUser !== hasPassword || !hasCookies && !hasUser) throw new SyntaxError('invalid ADX credential update');
+  const profileParts = [input.vpnConfig, input.vpnCa, input.vpnCert, input.vpnKey].map(part => part.trim().length > 0);
+  const hasProfile = profileParts.every(Boolean);
+  if (hasUser !== hasPassword || profileParts.some(Boolean) !== hasProfile || !hasCookies && !hasUser && !hasProfile) throw new SyntaxError('invalid ADX credential update');
+  const profile = hasProfile ? { config: input.vpnConfig, ca: input.vpnCa, cert: input.vpnCert, key: input.vpnKey } : undefined;
+  if (profile) checkVpnProfile(profile);
   return storedCredentials.parse({ cookies: hasCookies ? cookies.parse(JSON.parse(input.cookieJson)) : existing?.cookies,
-    vpnUsername: hasUser ? input.vpnUsername : existing?.vpnUsername, vpnPassword: hasPassword ? input.vpnPassword : existing?.vpnPassword });
+    vpnUsername: hasUser ? input.vpnUsername : existing?.vpnUsername, vpnPassword: hasPassword ? input.vpnPassword : existing?.vpnPassword,
+    vpnProfile: profile ?? existing?.vpnProfile });
 }
 
 /** Load a 32-byte encryption key from a private, non-symlinked file. */

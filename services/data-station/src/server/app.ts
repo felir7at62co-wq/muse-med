@@ -40,6 +40,7 @@ import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
 import { registerAdxRoutes } from './adx/routes.ts';
 import type { AdxStore } from './adx/store.ts';
+import { VpnProfileError } from './adx/vpn-profile.ts';
 import type { AdxCredentials } from './adx/credentials.ts';
 import { CATEGORY_PLATFORMS, RANK_CATEGORIES } from '../shared/rank.ts';
 import { rangeDays } from '../shared/board-period.ts';
@@ -120,6 +121,8 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
 /** Routes of the 绿泡泡 Mac collector, authenticated by its own token. */
 const LVPAOPAO_SERVICE_PATH = /^\/api\/service\/lvpaopao\//;
 const ADX_SERVICE_PATH = /^\/api\/service\/adx\//;
+/** The administrator's ADX form carries Cookie, VPN profile, certificates and key, so it may be larger than other forms. */
+const ADX_CREDENTIALS_PATH = /^\/api\/admin\/adx\/credentials$/;
 const selectionSchema = z.object({ status: z.enum(['pending', 'reviewing', 'selected', 'passed']), note: z.string().max(5_000).default('') }).strict();
 
 /** A minimal static notice for denied page loads in the site's colours; it links back to the Muse console. */
@@ -338,11 +341,12 @@ export function createApp(options: {
   });
   app.use('/api/*', async (c, next) => {
     const upload = isScriptUpload(c.req.method, c.req.path) || (c.req.method === 'POST' && SERVICE_SCRIPT_UPLOAD.test(c.req.path));
-    return bodyLimit({ maxSize: upload ? 20 * 1024 * 1024 + 65_536 : SERVICE_PATH.test(c.req.path) ? 2 * 1024 * 1024 : 32_768, onError: context => context.json({ error: '请求内容过大' }, 413) })(c, next);
+    return bodyLimit({ maxSize: upload ? 20 * 1024 * 1024 + 65_536 : SERVICE_PATH.test(c.req.path) ? 2 * 1024 * 1024 : ADX_CREDENTIALS_PATH.test(c.req.path) ? 131_072 : 32_768, onError: context => context.json({ error: '请求内容过大' }, 413) })(c, next);
   });
   app.onError((error, c) => {
     if (error instanceof DouyinSourceError) return c.json({ error: error.message }, error.status);
     if (error instanceof DouyinCollectionError) return c.json({ error: error.message.slice(0, 400) }, 422);
+    if (error instanceof VpnProfileError) return c.json({ error: error.message }, 422);
     if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: '请求参数无效，请检查后重试' }, 400);
     console.error('[muse-data-web] request failed:', error instanceof Error ? error.name : 'Error');
     return c.json({ error: '操作未完成，请稍后重试' }, 500);

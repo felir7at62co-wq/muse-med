@@ -145,6 +145,7 @@ test('ADX credential form is admin-only and never reflects submitted values',asy
  try{
   const owner=await app.get('own','/console/data?view=settings');assert.equal(owner.status,200);
   const form=await owner.text();assert.match(form,/ADX 连接/);assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
+  for(const name of ['vpnConfig','vpnCa','vpnCert','vpnKey'])assert.match(form,new RegExp('<textarea name="'+name+'"[^>]*required'));
   assert.equal((await app.get('d','/console/data?view=settings')).status,403);
   assert.equal((await app.post('d','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal(calls.length,0);
@@ -152,12 +153,18 @@ test('ADX credential form is admin-only and never reflects submitted values',asy
   assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/adx-saved/);
   assert.doesNotMatch(saved.headers.get('location'),/synthetic/);assert.equal(calls.length,1);
   assert.equal(calls[0].value.vpnPassword,secret);assert.equal(calls[0].value.cookieJson,cookie);
+  const profile={vpnConfig:'synthetic-config',vpnCa:'synthetic-ca',vpnCert:'synthetic-cert',vpnKey:'synthetic-private-key'};
+  assert.equal((await app.post('own','/console/data/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile})).status,303);
+  assert.deepEqual(calls[1].value,{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
+  const keyLeak=JSON.stringify(changes(app.state,{kinds:['data-adx']}));assert.doesNotMatch(keyLeak,/synthetic/);
+  const bigForm=await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
+  assert.notEqual(bigForm.status,303);assert.equal(calls.length,2);
   const audit=JSON.stringify(changes(app.state,{kinds:['data-adx']}));assert.doesNotMatch(audit,/synthetic/);
   const update=await (await app.get('own','/console/data?view=settings')).text();
-  assert.doesNotMatch(update,/synthetic/);assert.match(update,/只更新 Cookie 时可留空 VPN/);
-  assert.doesNotMatch(update,/name="vpnPassword"[^>]*required/);
+  assert.doesNotMatch(update,/synthetic/);assert.match(update,/只更新 Cookie 时可留空 VPN/);assert.match(update,/配置、CA、客户端证书、私钥四项一起填/);
+  assert.doesNotMatch(update,/name="vpnPassword"[^>]*required/);assert.doesNotMatch(update,/<textarea name="vpnKey"[^>]*required/);
   assert.equal((await app.post('own','/console/data/adx',{cookieJson:cookie})).status,303);
-  assert.deepEqual(calls[1].value,{cookieJson:cookie,vpnUsername:'',vpnPassword:''});
+  assert.deepEqual(calls[2].value,{cookieJson:cookie,vpnUsername:'',vpnPassword:'',vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
  }finally{await app.close();}
 });
 
