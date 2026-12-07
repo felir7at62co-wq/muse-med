@@ -13,7 +13,8 @@ ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node --disable-warning=E
 UMask=0077
 Nice=19
 IOSchedulingClass=idle
-# The copies pass through the page cache: the 12-06 trial peaked at 968 MB.
+# Page cache from the copies and the session logs fills what the limit allows and is reclaimed at it: the 12-05 trial ran at 2 GB
+# and finished normally.
 MemoryMax=2G
 TimeoutStartSec=30min
 ProtectSystem=strict
