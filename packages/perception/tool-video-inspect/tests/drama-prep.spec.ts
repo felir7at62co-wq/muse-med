@@ -92,20 +92,32 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   const h = await setup(REVIEW)
   const paths = await drama(h, ['第10集.mp4', '第2集.mp4', '第1集.mp4', '第3集.mp4', '第4集.MP4', '第5集.mp4'])
   const bridge = contentBridge()
+  const queued = new Map<string, { prep: VideoPrep; key: PrepKey }>()
+  const request = VideoPrep.prototype.request
+  vi.spyOn(VideoPrep.prototype, 'request').mockImplementation(function (this: VideoPrep, key, source, priority) {
+    queued.set(source.target.displayPath, { prep: this, key })
+    request.call(this, key, source, priority)
+  })
+  const waitForPrepared = async (files: readonly string[]): Promise<void> => {
+    const signal = AbortSignal.timeout(60_000)
+    await Promise.all(files.map(async (file) => {
+      const run = queued.get(file)
+      if (run === undefined) throw new Error(`Preparation was not queued for ${file}`)
+      const { prep, key } = run
+      const ready = async () => prep.state(key)?.status === 'ready' ? true : undefined
+      expect(await prep.await(key, ready, signal)).toEqual({ kind: 'cached', cached: true })
+    }))
+  }
   await h.load({ prepDirectory: h.prepDirectory })
   const first = await status(h)
   expect(first).toMatchObject({ directory: join(h.root, 'drama'), episode_count: 6, read_ahead_through: 3, paused_for_disk: false })
   expect(first.episodes.map(item => [item.episode, item.name])).toEqual([[1, '第1集.mp4'], [2, '第2集.mp4'], [3, '第3集.mp4'],
     [4, '第4集.MP4'], [5, '第5集.mp4'], [6, '第10集.mp4']])
   expect(first.episodes.slice(3).map(item => item.status)).toEqual(['waiting', 'waiting', 'waiting'])
-  await vi.waitFor(async () => {
-    expect((await status(h)).episodes.slice(0, 3).map(item => item.status)).toEqual(['ready', 'ready', 'ready'])
-  }, { timeout: 30_000 })
-  expect(extractedSources(bridge.commands)).toEqual([paths[2], paths[1], paths[3]])
-  // Read only after the third episode is prepared, so no live decode races the recorded background order.
-  await vi.waitFor(async () => {
-    expect((await status(h)).episodes[2]).toMatchObject({ status: 'ready' })
-  }, { timeout: 30_000 })
+  const initial = [paths[2]!, paths[1]!, paths[3]!]
+  await waitForPrepared(initial)
+  expect((await status(h)).episodes.slice(0, 3).map(item => item.status)).toEqual(['ready', 'ready', 'ready'])
+  expect(extractedSources(bridge.commands)).toEqual(initial)
   const fourthProbe = Promise.withResolvers<undefined>()
   const statSource = h.ctx.fs.stat.bind(h.ctx.fs)
   let probingFourth = false
@@ -123,7 +135,7 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
     const before = bridge.commands.length
     expect((await h.ocr({ file_path: 'drama/第3集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
     // The already-prepared episode requires no decode. Pause the next probe while a status refresh registers the same drama.
-    expect(bridge.commands.slice(before).filter(argv => argv.some(value => value === paths[2]))).toEqual([])
+    expect(extractedSources(bridge.commands.slice(before))).not.toContain(paths[3])
     await vi.waitFor(() => { expect(probingFourth).toBe(true) }, { timeout: 15_000 })
     const checksBeforeRefresh = capacityCheck.mock.calls.length
     refresh = status(h)
@@ -133,11 +145,10 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
     fourthProbe.resolve(undefined)
     await refresh
   }
-  await vi.waitFor(async () => {
-    const moved = await status(h)
-    expect(moved.read_ahead_through).toBe(5)
-    expect(moved.episodes.map(item => item.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'waiting'])
-  }, { timeout: 30_000 })
+  await waitForPrepared([paths[4]!, paths[5]!])
+  const moved = await status(h)
+  expect(moved.read_ahead_through).toBe(5)
+  expect(moved.episodes.map(item => item.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'waiting'])
   expect(extractedSources(bridge.commands)).toEqual([paths[2], paths[1], paths[3], paths[4], paths[5]])
   expect((await h.ocr({ file_path: 'drama/第2集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
   expect((await status(h)).read_ahead_through).toBe(5)
@@ -272,6 +283,32 @@ it('says nothing about waiting episodes unless some wait while none runs and the
   expect(readAheadNote(0, 2, true)).toBeUndefined()
   expect(readAheadNote(0, 2, false)).toMatch(/^有 2 集在排队，但现在没有任何一集在处理.*video_ocr 当场识别。$/u)
 })
+
+it('reports the read-ahead note when another drama holds the shared worker', async () => {
+  const h = await setup(REVIEW)
+  await drama(h, ['第1集.mp4'])
+  await mkdir(join(h.root, 'waiting'))
+  await episode(h, 'waiting/第1集.mp4', 'blue')
+  const bridge = contentBridge()
+  const runMedia = bridge.run.getMockImplementation()!
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  bridge.run.mockImplementation(async (...args) => {
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1'))) {
+      started.resolve(undefined)
+      await release.promise
+    }
+    return await runMedia(...args)
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+  try {
+    await status(h)
+    await started.promise
+    const waiting = await run(h, 'waiting')
+    expect(waiting).toMatchObject({ running: 0, queued: 1, episodes: [{ status: 'queued', ahead: 0 }] })
+    expect(waiting.note).toMatch(/^有 1 集在排队.*video_ocr 当场识别。$/u)
+  } finally { release.resolve(undefined) }
+}, 30_000)
 
 it('keeps an unchanged directory\'s registration and lists a changed directory again', async () => {
   const h = await setup(REVIEW)

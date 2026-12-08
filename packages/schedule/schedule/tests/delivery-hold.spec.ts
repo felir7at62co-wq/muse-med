@@ -161,6 +161,47 @@ it('does not deliver a held reminder when the hold provider stops after the sche
   expect(target.followup).not.toHaveBeenCalled()
 })
 
+it.each([
+  { notificationFails: false, provider: 'without a notification provider' },
+  { notificationFails: true, provider: 'when the notification provider fails' },
+])('ends the final held occurrence $provider', async ({ notificationFails }) => {
+  const record = createRRuleScheduleRecord(ScheduleId('last-held'), 'Final reminder', 'Check the boards',
+    'DTSTART:20260916T000001Z\nRRULE:FREQ=DAILY;COUNT=1', Date.now() - 2_000)
+  const { updatedAt: _updatedAt, ...task } = boundTask(TARGET, record)
+  const tasks: ScheduleTask[] = [task]
+  const notify = notificationFails ? () => { throw new Error('notification unavailable') } : undefined
+  const test = await setup(tasks, () => 'waiting for a reply', notify)
+  const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+
+  test.runtime.requestDrive()
+  await vi.advanceTimersByTimeAsync(1_000 + LIMITS.heldSkipMs)
+
+  expect(tasks[0]).toMatchObject({ status: 'ended', record: { scheduledAt: record.scheduledAt }, updatedAt: new Date().toISOString() })
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  if (notificationFails) {
+    expect(warn).toHaveBeenCalledWith('schedule: a hold provider failed on the skip of task "last-held": Error: notification unavailable')
+  }
+})
+
+it('keeps the occurrence if saving a skipped round fails after a clock rollback', async () => {
+  const record = createRRuleScheduleRecord(ScheduleId('rolled-back-skip'), 'Final reminder', 'Check the boards',
+    'DTSTART:20260916T000001Z\nRRULE:FREQ=DAILY;COUNT=1', Date.now() - 2_000)
+  const tasks = [boundTask(TARGET, record)]
+  const test = await setup(tasks, () => 'waiting for a reply')
+  const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+  test.commit.mockImplementationOnce(async () => {
+    vi.setSystemTime('2026-09-15T23:00:00Z')
+    throw new Error('storage unavailable')
+  })
+
+  test.runtime.requestDrive()
+  await vi.advanceTimersByTimeAsync(1_000 + LIMITS.heldSkipMs)
+
+  expect(tasks[0]).toMatchObject({ status: 'active', record: { scheduledAt: record.scheduledAt } })
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  expect(warn).toHaveBeenCalledWith('schedule: admission failed for reminder "rolled-back-skip": Error: storage unavailable')
+})
+
 // Feedback 2bed4a6f: a stale view card held a 30-minute check for 5.6 hours; the list said active and the rounds vanished.
 it('skips each round of a recurring task held longer than the skip wait, counts it and tells the providers', async () => {
   const record = createEveryScheduleRecord(ScheduleId('half'), 'Patrol check', 1_800, Date.now() - 1_800_000, 'Patrol')
