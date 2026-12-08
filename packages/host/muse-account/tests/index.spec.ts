@@ -487,6 +487,22 @@ it('mounts opt-in feedback tools in the same account service lifetime', async ()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_download'])
 })
 
+it('masks configured credential references in Host tool results', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const fixtureValue = 'test-only-opaque-fixture-value'
+  await ctx.plugin(MemoryCredentials, { MUSE_FIXTURE_VALUE: fixtureValue })
+  await apply(ctx, Config({ baseUrl, accountHome: home, maskCredentialRefs: ['MUSE_FIXTURE_VALUE', 'MUSE_MISSING_FIXTURE'] }))
+  ctx.tools.register(defineContentToolFixture({ name: 'fixture_read', description: 'Read fixture text', parameters: {},
+    execute: async () => [{ type: 'text', text: 'fixture result ' + fixtureValue }] }))
+  const result = await executeToolFixture(ctx, { name: 'fixture_read', arguments: {},
+    callId: ToolCallId('fixture-credential-redaction'), signal: new AbortController().signal })
+  expect(result.isError).toBe(false)
+  expect(JSON.stringify(result.content)).toContain('fixture result')
+  expect(JSON.stringify(result.content)).not.toContain(fixtureValue)
+})
+
 it('registers enabled console, knowledge and account views with their own lifetime', async () => {
   const { ctx, home } = await fixture()
   await ctx.plugin(SystemPrompt)

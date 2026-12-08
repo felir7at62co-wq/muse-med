@@ -581,7 +581,7 @@ it('delivers a notice only when the controller can open its Session', async () =
   const id = f.agent.session.id
   expect(await notify(id, 'first fixture notice', 'Update')).toBe(false)
   const resolveAgent = vi.fn<(sessionId: SessionId) => Promise<{ agent: Agent } | { error: RemoteError<'session/not-found'> }>>()
-    .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed', {}) })
+    .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed', { sessionId: id }) })
     .mockResolvedValueOnce({ agent: f.agent })
   cold.provide('sessionController', { resolveAgent } as never)
   expect(await notify(id, 'failed fixture notice', 'Update')).toBe(false)
