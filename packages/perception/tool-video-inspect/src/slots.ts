@@ -140,8 +140,8 @@ export class SlotScheduler {
       const entry: Entry = { arrivedAt, tool: request.tool, sessionId: request.sessionId,
         state: 'waiting', parkedUntil: 0 }
       const leave = () => {
-        clearTimeout(entry.timer)
         request.signal.removeEventListener('abort', onAbort)
+        clearTimeout(entry.timer)
       }
       const onAbort = () => {
         leave()
