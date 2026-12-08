@@ -46,7 +46,7 @@ async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMess
   const register = vi.spyOn(ctx.tools, 'register')
   const config = Config({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe', commandTimeoutMs: 600_000,
     maxDurationSeconds: 18_000, chunkSeconds: 600, pollIntervalMs: 2000, maxAudioBytes: 100_000_000,
-    uploadRetryBudgetMs: 120_000, maxBatchInputs: 10, pronunciation })
+    uploadRetryBudgetMs: 120_000, maxBatchInputs: 10, ...(pronunciation === undefined ? {} : { pronunciation }) })
   apply(ctx, config)
   const tool = register.mock.calls[0]?.[0]
   if (tool === undefined) throw new Error('audio_transcribe was not registered')
