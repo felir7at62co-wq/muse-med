@@ -210,3 +210,17 @@
   else act(form,button);
  });
 })();
+
+// The library list and a script's page share what was searched (owner 12-08): the list keeps its query for this tab, and on a
+// script's page the 「剧本库」 link above the title and the sidebar's lead back to it. Without storage or script the links
+// stay plain and open the whole list.
+(()=>{
+ 'use strict';
+ const KEY='muse-scripts-list',at=location.pathname.replace(/\/+$/,''),root=at.replace(/\/scripts(?:\/.*)?$/,'/scripts');
+ if(!at.endsWith('/scripts')&&!/\/scripts\/./.test(at))return;
+ if(at===root){try{sessionStorage.setItem(KEY,location.search);}catch{/* no storage: the links stay plain */}return;}
+ let saved='';
+ try{saved=sessionStorage.getItem(KEY)??'';}catch{saved='';/* no storage: the links stay plain */}
+ if(!/^\?[\w%=&.,~+:-]*$/.test(saved)||saved==='?')return;
+ for(const link of document.querySelectorAll(`a[data-list],a[href="${root}"]`))link.setAttribute('href',root+saved);
+})();

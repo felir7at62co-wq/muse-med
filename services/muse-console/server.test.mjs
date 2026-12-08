@@ -2147,6 +2147,23 @@ test('tags on the web: whoever may change the script sets all three kinds in one
  }finally{await app.close();}
 });
 
+test('the library list searches and filters in one form, and a script page leads back to the list',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:回列表',meta:{title:'回列表的剧',platform:'hongguo',workId:'hongguo:back',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts?q=%E5%9B%9E&status=checking&sort=chars&who=free&category=unset&pending=1')).text();
+  assert.match(list,/<form class="flt" id="scripts-filter" method="get" action="\/console\/scripts">/);
+  assert.match(list,/<input type="search" name="q" form="scripts-filter" value="回" aria-label="搜索"/,'the search box submits with the filters');
+  assert.doesNotMatch(list,/<input type="hidden" name="q"/,'the typed word is not stored a second time');
+  for(const [name,value] of [['status','checking'],['sort','chars'],['who','free'],['category','unset']])assert.match(list,new RegExp(`<input type="hidden" name="${name}" value="${value}">`),name+' stays when the filters are submitted');
+  assert.doesNotMatch(list,/<form class="sf"/,'no second form that would drop the filters');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/<a class="backlink" data-list href="\/console\/scripts"><svg[^>]*>[^]*?<\/svg>剧本库<\/a>/);
+  assert.match(await (await app.get('c','/console/assets/library.js')).text(),/muse-scripts-list/,'the script that keeps the query is served with the page');
+ }finally{await app.close();}
+});
+
 test('a 定稿 that only the folder import made says so on the list and the script page; one a person finalized does not',async()=>{
  const app=await serve();
  try{
