@@ -1,5 +1,6 @@
 /** The host pool size follows CPU threads and memory, and the memory check names the exceeded limit with its numbers. */
-import { expect, it } from 'vitest'
+import { totalmem } from 'node:os'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { hostSlotCount, memoryShortage, readMemory } from '../src/memory.ts'
 
 const GIB = 1024 ** 3
@@ -27,4 +28,18 @@ it('reads the process heap, its limit, resident memory and the memory available 
   expect(reading.heapLimit).toBeGreaterThan(reading.heapUsed)
   expect(reading.rss).toBeGreaterThan(0)
   expect(reading.total).toBeGreaterThan(reading.rss)
+})
+
+it('uses the smaller process or machine memory limit and treats zero as unconstrained', () => {
+  const machineMemory = totalmem()
+  const smallerLimit = Math.floor(machineMemory / 2)
+  const constrained = vi.spyOn(process, 'constrainedMemory')
+    .mockReturnValueOnce(smallerLimit)
+    .mockReturnValueOnce(machineMemory * 2)
+    .mockReturnValueOnce(0)
+  onTestFinished(() => { constrained.mockRestore() })
+
+  expect(readMemory().total).toBe(smallerLimit)
+  expect(readMemory().total).toBe(machineMemory)
+  expect(readMemory().total).toBe(machineMemory)
 })
