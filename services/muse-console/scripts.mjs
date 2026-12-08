@@ -86,7 +86,9 @@ export function charsPerMinute(info){
  * Recognised lines, in any order and with a full-width or ASCII colon: `# <title>`, `<platform> 编号：<platform>:<id>`,
  * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>`, `入库日期：YYYY-MM-DD` and
  * `风格：漫剧 | AI剧 | 真人剧` (a value that is none of them is ignored).
- * Folders in the library are delivered copies, so the status is final.
+ * A README with a section headed 验收记录, 验收结论, 验收数据, 验收状态, 交付与验收 or 放行条 carries its own acceptance record, so the status is
+ * final and `review` says which heading and, when that heading names one (主编N, 主控), who accepted it; a README without one
+ * is 待查 (owner 12-08).
  * @param {string} text README text.
  * @param {string} folder Folder name, used as the title when the README has no heading.
  * @returns {object} Object with every INFO_FIELDS key; unrecognised fields are null.
@@ -104,8 +106,34 @@ export function parseReadme(text,folder){
  info.by=textOk(by,64)?by:null;
  info.category=categoryId(find(/风格[ \t]*[：:][ \t]*([^\s，,（(]{1,20}(?:[ \t]+剧)?)/));
  info.finalizedAt=day&&Number.isFinite(Date.parse(day+'T00:00:00+08:00'))?day+'T00:00:00+08:00':null;
- info.status='final';
+ const record=/^#{1,4}[ \t]*((?:验收记录|验收结论|验收数据|验收状态|交付与验收|放行条)[^\n]*)$/m.exec(text)?.[1].trim().slice(0,120)??null;
+ info.review=record===null?null:{heading:record,by:/(主编\s?\d*|主控)/.exec(record)?.[1].replace(/\s+/g,'')??null};
+ info.status=record===null?'checking':'final';
  return info;
+}
+
+/**
+ * Keep who accepted a folder script and where its README says so, for a script that is 定稿 on the folder import alone.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{key:string,review:{heading:string,by:string|null}}} input The script's key and the README's acceptance record.
+ * @returns {void}
+ */
+export function recordFolderReview(db,{key,review}){
+ db.prepare("UPDATE scripts SET final_by=?,final_basis=? WHERE script_key=? AND source='folder' AND status='final' AND final_by IS NULL AND final_basis IS NULL").run(review.by,'README.md「'+review.heading+'」',key);
+}
+
+/**
+ * Why a folder script has the status it has, for Muse and the people reading its row.
+ * @param {{status:string,source:string|null,final_by?:string|null,final_basis?:string|null}} row Script row.
+ * @returns {string|null} A sentence, or null for a script that did not come from the folder library.
+ */
+export function statusNote(row){
+ if(row.source!=='folder')return null;
+ if(row.status==='final'){
+  if(row.final_basis)return `凭 ${row.final_basis} 算定稿${row.final_by?`，复核：${row.final_by}`:''}`;
+  return row.final_by?null:'入库时按旧规矩记为定稿，没有人在管理台确认，README 里也没有验收记录';
+ }
+ return row.status==='checking'?'文件夹入库的转写，README 里没有验收记录或放行条的记待查；有人看过之后用 scripts.finalize 定稿':null;
 }
 
 /** How a script was made: 转写, 换梗, 改编, 精修, 剧壳导入 and 剧变 (the official scripts), 原创. */
@@ -325,7 +353,7 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
  for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // A person's 定稿 on the web: who and when. The transcription folder never lowers a status set this way.
- for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER'],['parent_inferred','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER'],['parent_inferred','INTEGER'],['final_basis','TEXT']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
  // Who is working on a drama: one person at a time for every script of it (owner 11-29: 一个本就是一个本), keyed by
  // `claimKeyOf`. Claims an earlier build kept on each script row move to their drama once.
  db.exec('CREATE TABLE IF NOT EXISTS script_claims(drama TEXT PRIMARY KEY,account TEXT NOT NULL,claimed_at INTEGER NOT NULL)');
@@ -458,7 +486,7 @@ export const stateOf=row=>row.status==='final'?'final':MADE_FROM_KINDS.includes(
  * @param {{status:string,source:string|null,final_by?:string|null}} row Script row.
  * @returns {boolean} Whether the 定稿 came from the import alone.
  */
-export const unconfirmedFinal=row=>row.status==='final'&&row.source==='folder'&&!row.final_by;
+export const unconfirmedFinal=row=>row.status==='final'&&row.source==='folder'&&!row.final_by&&!row.final_basis;
 
 // Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id; a 剧壳 script wins over a 剧变 one.
 function officials(db){
@@ -756,7 +784,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  const lineageOf=lineageReader(db),tagsOf=tagReader(db);
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,final_by,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,final_by,final_basis,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
   .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null,
    lineage:lineageOf(row.id),tags:tagsOf(row.id)}))
   .filter(row=>(!source||row.lineage.origin.source===source)&&(!method||row.lineage.method?.value===method)&&(!pending||row.lineage.pending!==null)&&(!sourceClass||sourceClassOf(row.lineage)===sourceClass))
@@ -1041,14 +1069,14 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  const scriptKey=target?.script_key??'muse:'+randomUUID();
  const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,bot:bot??null,submittedAt:now,source:'muse',sourceRef:bot??null});
  // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
- if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
+ if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL,final_basis=NULL WHERE id=?').run(stored.id);
  // Muse hands in with what the reviews said (reminders) and who in the conversation said it could go in; both stay with the
  // version, so the editor and people see later what it went in with (owner 12-07). They are notes: a malformed one is left out.
  const notes=handInNotes(body);
  if(notes&&stored.created)db.prepare('UPDATE script_versions SET reminders_json=?,allowed_by=? WHERE script_id=? AND number=?').run(JSON.stringify(notes.reminders),notes.allowedBy,stored.id,stored.version);
  // A final hand-in is a 定稿 like the web's (owner 12-07, the Agent hands final scripts in): it records who and when, so the library
  // shows who finalized it and a later folder sync keeps the status, as it keeps a person's 定稿.
- if(status==='final')db.prepare('UPDATE scripts SET final_by=?,final_at=? WHERE id=?').run(account,now,stored.id);
+ if(status==='final')db.prepare('UPDATE scripts SET final_by=?,final_at=?,final_basis=NULL WHERE id=?').run(account,now,stored.id);
  if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=?,parent_inferred=? WHERE id=?').run(from.scriptId,from.version,from.inferred?1:0,stored.id);
  // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
  const platform=drama?.platform??WORK_SOURCES[source]??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined);
@@ -1214,7 +1242,7 @@ export function unfinalizeScript(db,{id,account,now}){
  const script=db.prepare('SELECT status FROM scripts WHERE id=?').get(id);
  if(!script)throw Object.assign(Error('script_not_found'),{status:404});
  if(script.status!=='final')return {changed:false};
- db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL,updated_at=max(updated_at,?) WHERE id=?").run(now,id);
+ db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL,final_basis=NULL,updated_at=max(updated_at,?) WHERE id=?").run(now,id);
  return {changed:true};
 }
 
@@ -1225,7 +1253,7 @@ export function finalizeScript(db,{id,account,now,version,force=false}){
  if(script.current_version!==version)throw fail('version_changed',409);
  if(script.status==='final')return {changed:false};
  if(script.status==='missing')throw fail('not_finalizable',409);
- db.prepare("UPDATE scripts SET status='final',final_by=?,final_at=?,updated_at=max(updated_at,?) WHERE id=?").run(account,now,now,id);
+ db.prepare("UPDATE scripts SET status='final',final_by=?,final_at=?,final_basis=NULL,updated_at=max(updated_at,?) WHERE id=?").run(account,now,now,id);
  return {changed:true};
 }
 

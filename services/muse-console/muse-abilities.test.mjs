@@ -704,6 +704,7 @@ test('a script the folder library took in as 定稿 is marked as not confirmed b
   const lead=fixture.contextOfViewer('u2'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
   const row=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
   assert.equal(row.final_unconfirmed,true);
+  assert.match(row.status_note,/入库时按旧规矩记为定稿，没有人在管理台确认/);
   assert.equal(Object.hasOwn(row,'final_by'),false,'the account stays out of the list');
   assert.equal((await abilities.get('scripts.read').run(lead,{id})).script.final_unconfirmed,true);
   // Taking it back out works although nobody finalized it; a script that is not final says so.
@@ -712,6 +713,12 @@ test('a script the folder library took in as 定稿 is marked as not confirmed b
   assert.equal(state.prepare('SELECT status FROM scripts WHERE id=?').get(id).status,'checking');
   const after=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
   assert.equal(after.final_unconfirmed,undefined);
+  assert.match(after.status_note,/没有验收记录或放行条的记待查/);
+  state.prepare("UPDATE scripts SET status='final',final_by=?,final_basis=? WHERE id=?").run('主编1','README.md「验收记录（主编1 实跑）」',id);
+  const reviewed=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(reviewed.final_unconfirmed,undefined);
+  assert.match(reviewed.status_note,/凭 README\.md「验收记录（主编1 实跑）」算定稿，复核：主编1/);
+  state.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_basis=NULL WHERE id=?").run(id);
   await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{id}),error=>error.code==='invalid'&&/不是定稿/.test(error.reason));
   await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{scriptId:id}),error=>error.code==='invalid'&&/参数 id/.test(error.reason));
  } finally{fixture.close();}
