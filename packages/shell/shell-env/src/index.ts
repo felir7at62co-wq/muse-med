@@ -61,6 +61,13 @@ export interface BashEnvContributor {
   /** Complete set of `DSH_*` keys this contributor may return. */
   variables: Readonly<Record<DshEnvironmentKey, BashEnvVariable>>
   /**
+   * Whether several registrations under this name may be live at once, as when a plugin that presets list is mounted
+   * once per preset revision. All registrations must declare the same variables. The registry keeps one contributor
+   * under the name, resolved by the oldest registration still live, and removes it when the last registration is
+   * disposed. A registration that is not shared rejects a second registration of its name.
+   */
+  shared?: boolean
+  /**
    * Resolve this contributor's available values for one tool execution.
    * @param execution - the shell tool execution and its optional calling agent.
    * @returns a partial map containing only keys declared in {@link variables}.
@@ -93,6 +100,18 @@ const RESERVED_BASH_ENV_KEYS = new Set<DshEnvironmentKey>([
 ])
 const BASH_ENV_KEY_SUFFIX = /^[A-Z][A-Z0-9_]*$/
 
+/** One `register()` call; each call is its own registration even when the same contributor object is registered twice. */
+interface Registration {
+  readonly contributor: BashEnvContributor
+}
+
+/** Whether two contributors declare the same keys with the same descriptions. */
+function sameVariables(left: BashEnvContributor['variables'], right: BashEnvContributor['variables']): boolean {
+  const keys = Object.keys(left) as DshEnvironmentKey[]
+  return keys.length === Object.keys(right).length
+    && keys.every(key => right[key]?.description === left[key]?.description)
+}
+
 /**
  * Registry (`ctx.shellEnv`) for trusted, per-execution `DSH_*` variables.
  * The namespace is rebuilt for every model shell call: ambient `DSH_*` values
@@ -104,6 +123,8 @@ const BASH_ENV_KEY_SUFFIX = /^[A-Z][A-Z0-9_]*$/
 export class ShellEnvRegistry extends Service {
   private readonly contributors = new Map<string, BashEnvContributor>()
   private readonly keyOwners = new Map<DshEnvironmentKey, string>()
+  /** Live registrations of each shared contributor name, oldest first; the oldest one is in {@link contributors}. */
+  private readonly sharedRegistrations = new Map<string, Set<Registration>>()
   private readonly dshHome: string
 
   /**
@@ -118,7 +139,9 @@ export class ShellEnvRegistry extends Service {
 
   /**
    * Register one environment contributor. Names and keys are unique; built-in
-   * keys are reserved. Registration is disposed with the calling plugin fiber.
+   * keys are reserved; a shared contributor may be registered again under its
+   * name with the same variables. Registration is disposed with the calling
+   * plugin fiber.
    * @param contributor - declared key ownership and per-execution resolver.
    * @returns the disposer that unregisters the contribution.
    */
@@ -127,8 +150,19 @@ export class ShellEnvRegistry extends Service {
       if (contributor.name.trim().length === 0) {
         throw new Error('bash env contributor name must be non-empty')
       }
-      if (this.contributors.has(contributor.name)) {
-        throw new Error(`bash env contributor "${contributor.name}" is already registered`)
+      const registered = this.contributors.get(contributor.name)
+      if (registered !== undefined) {
+        const group = this.sharedRegistrations.get(contributor.name)
+        if (contributor.shared !== true || group === undefined) {
+          throw new Error(`bash env contributor "${contributor.name}" is already registered`)
+        }
+        if (!sameVariables(registered.variables, contributor.variables)) {
+          throw new Error(`bash env contributor "${contributor.name}" is already registered with different variables`)
+        }
+        const joined = { contributor }
+        group.add(joined)
+        yield () => { this.leave(contributor.name, group, joined) }
+        return
       }
 
       const variables = Object.entries(contributor.variables) as [DshEnvironmentKey, BashEnvVariable][]
@@ -151,12 +185,32 @@ export class ShellEnvRegistry extends Service {
 
       this.contributors.set(contributor.name, contributor)
       for (const [key] of variables) this.keyOwners.set(key, contributor.name)
-      yield () => {
-        this.contributors.delete(contributor.name)
-        for (const [key] of variables) this.keyOwners.delete(key)
-      }
+      const first = { contributor }
+      const group = new Set([first])
+      if (contributor.shared === true) this.sharedRegistrations.set(contributor.name, group)
+      yield () => { this.leave(contributor.name, group, first) }
     }.bind(this), 'bashEnv.register()')
     return () => void dispose()
+  }
+
+  /**
+   * Remove one registration. A contributor that other registrations still keep alive stays, resolved by the oldest of
+   * them; the last registration takes the contributor and its keys with it.
+   * @param name - contributor name.
+   * @param group - live registrations of the name, oldest first.
+   * @param leaving - the registration being disposed.
+   */
+  private leave(name: string, group: Set<Registration>, leaving: Registration): void {
+    group.delete(leaving)
+    const [oldest] = group
+    if (oldest !== undefined) {
+      this.contributors.set(name, oldest.contributor)
+      return
+    }
+    const contributor = this.contributors.get(name)
+    this.contributors.delete(name)
+    this.sharedRegistrations.delete(name)
+    for (const key of Object.keys(contributor?.variables ?? {})) this.keyOwners.delete(key as DshEnvironmentKey)
   }
 
   /**

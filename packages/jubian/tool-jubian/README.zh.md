@@ -242,7 +242,7 @@ inherited process environment (read-only, highest)
 
 `jubian_budget` 和 `jubianBudget` 设置命名空间共享 `<账本目录>/authorization.json` 及计费调用账务读取方。组合短剧设置段时，未保存预算的项目读取为 `source: uncapped`，`limit_cents` 与 `remaining_cents` 为 null；其收费调用带有正数报价或估算即可不设上限发送；已保存的项目预算就是该项目的上限。没有该设置段时，未保存预算的项目在保存预算前被拒绝。聊天更新要求真实用户预算文字明确对应项目或 Session 的绑定项目，或真实 `ask_user_question` 回答明确询问该项目总预算。Assistant 自述、无关答案、已撤回授权或金额不符均不能授权更新。读取返回精确修订；更新保留已花、预留及估算，立即返回实际保存数据，无需重启。[项目圣经技能](../../drama/skills/skills/tweet-drama-project-bible/SKILL.md) 描述缺少授权时的询问。设置写入方将用户提交项目总额度视为授权；这一本地流程不对拥有直接文件访问权限的用户隔离文件。
 
-`jubian_budget` 的 `funds` 读取已保存的剧变登录属于哪个账号（`jubian_account`：来自 `/getInfo` 的 `user_id`、登录名 `user_name` 和昵称 `nick_name`，从不含令牌）、该账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。各部分分别读取，读不到的部分返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有报价，Agent 的 `estimated_cost_cny` 可能远低于实际扣费；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
+`jubian_budget` 的 `funds` 读取已保存的剧变登录属于哪个账号（`jubian_account`：来自 `/getInfo` 的 `user_id`、登录名 `user_name` 和昵称 `nick_name`，从不含令牌）、该账号余额（`available_cny` 是剩余金额减去运行中任务的预扣）和已登录用户的 Muse 额度。各部分分别读取，读不到的部分返回固定代码和原因；带 `script_id` 时结果还包含该项目预算。这些数值只供 Agent 和用户参考，从不拒绝、预留或扣费。剧变视频提交前没有剧变报价，Agent 按 `prepare_video` 的 `price_estimate`（公司网关按剧变价目算）填 `estimated_cost_cny`，实际扣费可能不同；任务生成后，实际费用见任务行的 `real_cost`；读到后，本地已结算按该实扣计入。
 
 已注册工具就是全部面向模型的表面。本包不发布系统提示词区段，因此模型需要的每条操作事实都写在工具描述或 schema 描述里。
 
@@ -285,7 +285,7 @@ inherited process environment (read-only, highest)
 
 旧提示词格式或素材顺序命中时，返回一个已知 `original_idempotency_key` 供只读对账。`outcome` 属于旧 key；本次精确格式请求未发送，结果不代表该请求已生成视频。原预览或远端任务缺失不允许再次收费；存在多个旧版本记录时，也不表示已经唯一认领任务。
 
-- `jubian_catalog` 读取某一任务类型的账户模型目录（`task_type` 1 视频、2 图片、10 去字幕）、用 `standard_id` 读取单个计价标准、用 `script_id` 读取剧本身份，以及它的分集分页。
+- `jubian_catalog` 读取某一任务类型的账户模型目录（`task_type` 1 视频、2 图片、10 去字幕）、用 `standard_id` 读取单个计价标准、用 `script_id` 读取剧本身份，以及它的分集分页。通过 Muse 账号读到的公司网关视频模型列表里有同一模型 ID 时，每行视频模型还带网关给的信息：效果说明 `quality`、`note`、实测数 `stats`，以及按网关默认清晰度算的每秒价钱 `price_per_second`（单位元，网关按剧变自己的价目算），`price_basis` 列出各清晰度的价钱；网关给不出价钱的行写「没有价钱」，不写 0。读不到网关列表时，每行都写「没有价钱」，`gateway_note` 说明原因；没有 Muse 账号的 Host 保持剧变给的目录不变。因为剧变提交前不报价，`prepare_video` 会加上 `price_estimate`：这张卡的秒数乘以它所选清晰度的每秒价钱，拿不到时写「没有价钱」并说明原因；剧变实际扣费以任务行的 `real_cost` 为准。智能体按效果说明、实测数、价钱和状态选视频模型和分辨率，不会自动换，换了在回复里说清用了哪个、为什么；`jubian_model`、分镜卡的新建和编辑以及项目设置都一样。
 - `jubian_character_reference_authorize` 仅在普通 Muse 会话中显示。它核对当前项目、角色与待审核图，再直接请已登录用户声明本人委托生成并上传、拥有本项目一次衍生生图权利；不会批准公共库使用或发出付费请求。
 - `jubian_find` 在调用方的画布项目（`mine`，`GET /aigc/script/list`）或可认领池（`pool`，`GET /script/center/pool/list`）中定位剧本。工具统一空白和大小写，再用 `name` 子串匹配剧本名与原稿名，不支持拼音、别名或模糊匹配。省略 `name` 时只列请求的起始页。按名称查询从 `page_num` 连续读取，直到覆盖 `total`、遇到空页或达到 `scan_page_limit`；`page_size` 限制每次请求。`complete: false` 表示扫描未覆盖总数；`truncated: true` 独立表示匹配结果被输出条数上限截断。`scanned_pages` 和 `returned` 分别记录请求页数与返回匹配数。`status` 是仅供 `pool` 使用的提供方状态字符串；`production_type` 与 `share_target_type` 是仅供 `mine` 使用的提供方整数编码，原样转发为 `productionType` 与 `shareTargetType`，无默认值。两者分别为 `0` 和 `1` 时查询漫剧项目。过滤项用于错误的 scope 会被拒绝。查询免费，不改远端状态、不需要幂等键、不写账本、不检查预算、不重试。无法识别的响应抛出 `CONTRACT_CHANGED`，不会当作空结果。
 - `jubian_asset` 读取单个资产、项目资产分页（并说明这一页是否就是整个项目）、已确认的主体设定材质，或某个资产的生成图 URL。`confirm_casting` 接受的是生成材质 ID——不是父资产，也不是任务 ID——并让该材质被本次制作采用。`remove` 发出 `DELETE /aigc/asset/removeAsset/{assetId}?scriptId=<id>&isParent=1`：父资产与其媒体版本被移除，引用它的镜头匹配不会因此重建，已生成的视频也不会重新生成。取消一次选用决定是另一个动作；`remove` 不是它。`upload_reference` 接受本地 `image_path`，检查两条边是否都是 16 的倍数（提供方图片流水线要求的那条规则），上传到实时前端 bundle 配置的目的地，并返回资产请求或 `image_generate` 的 `references` 所需的 `materialUrl`/`materialType`/`sortOrder` 条目。它不收费、不创建任务，但确实会向提供方对象存储写入一个对象。三个资产库写方法见下文「组织资产库」。
@@ -591,7 +591,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 submit -> receive the accepted task id -> do other work -> re-read subtasks
 ```
 
-`needs_upscale` 仅比较实际分辨率与 `delivery_resolution`：`true` 表示低于目标，`false` 表示达到或高于目标，`null` 表示未知。它不是内容不可用判定，也不构成付费处理义务。SD2.5 默认使用原片，不自动提交或等待高清。任何模型都不能仅因 `needs_upscale=true` 自动付费；只有用户明确要求或授权具体高清处理时才调用 `upscale`，SD2.5 也可按此要求处理。普通导出尺寸与真实源分辨率须分别如实报告；本地缩放不等于恢复源画质。
+`needs_upscale` 仅比较实际分辨率与 `delivery_resolution`：`true` 表示低于目标，`false` 表示达到或高于目标，`null` 表示未知。它不是内容不可用判定，也不构成付费处理义务，不会自动提交或付费。要不要转高清、要不要先问用户，由智能体按成片用途和价钱判断。普通导出尺寸与真实源分辨率须分别如实报告；本地缩放不等于恢复源画质。
 
 `upscale` 按提供方创建时间倒序读取子结果，选择首个有视频地址且成功、或旧记录未提供状态的结果。提交其当前 `video_url`，包括已去字幕的版本，不再优先使用原始 `base_video_url`。明确未完成或失败的结果会被跳过；没有可用结果时不提交付费请求。去字幕保留现有原始来源选择规则。既有幂等键仍重放已记录的结果。
 
@@ -828,7 +828,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 - **提供方的 `taskExecute` 与 `terminate` 没有实现** —— 流水线自己的客户端从不调用它们，在这里加上就只是没有证据的转写。如果哪天需要中止一个失控任务，`terminate` 就是最明显的缺口。
 - **不注册系统提示词区段** —— 部署方无法在不改包的情况下调整这些工具的模型指引，提供方一旦重命名某个方法，描述会一直过时到包被改动为止。
 
-视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。剧变视频提交前没有报价，估算可能明显低于实际扣费；任务生成后，实际费用见提供方任务行的 `real_cost`。估算用于预留额度，直到读到任务行的 `real_cost`，此后该请求按实扣结算。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
+视频提交接受每个 preview 的 Agent 估算 `estimated_cost_cny` 与 `estimate_basis`，依据项目模型的当前目录价格和用量或同规格已结算费用。剧变视频提交前没有剧变报价，估算取 `prepare_video` 的 `price_estimate`，实际扣费可能不同；任务生成后，实际费用见提供方任务行的 `real_cost`。估算用于预留额度，直到读到任务行的 `real_cost`，此后该请求按实扣结算。批量提交在任何 PUT 前预留总额。时长上限未知不会阻止正整数秒，也不授权更换当前会话选定的模型。
 
 <a id="dev-note"></a>
 ### 开发备注
