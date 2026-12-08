@@ -2,7 +2,8 @@
 # Data station release (console mode since 2026-11-30). Runs on the release machine (macOS: it uses shasum); every
 # server step goes through an SSH master connection to the server as root that the operator opened beforehand:
 #   ssh -M -S ~/.ssh/muse-server-control -fN root@<server>
-# MUSE_SERVER (default root@118.196.56.250) and MUSE_SSH_MASTER (default ~/.ssh/muse-server-control) override the
+# MUSE_SERVER_HOST (the server address, or a line MUSE_SERVER_HOST=<address> in ~/.config/muse/server.env; no default), MUSE_SERVER (the whole
+# ssh destination instead of root@$MUSE_SERVER_HOST) and MUSE_SSH_MASTER (default ~/.ssh/muse-server-control) set the
 # target and the socket. See services/data-station/deploy/README.md (用脚本发版).
 #   data-station-release.sh pack <commit>     build and pack services/data-station at <commit> in a clean worktree (Mac only)
 #   data-station-release.sh stage <commit>    upload the pack, unpack it beside the live app, stage the env file and unit
@@ -23,7 +24,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 R="$(git -C "$HERE" rev-parse --show-toplevel)"
-HOST="${MUSE_SERVER:-root@118.196.56.250}"
+. "$R/deploy/common/server-host.sh"
+HOST="$(muse_server_destination "${MUSE_SERVER:-}")" || exit 2
 MASTER="${MUSE_SSH_MASTER:-$HOME/.ssh/muse-server-control}"
 SSH=(ssh -n -S "$MASTER" -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false "$HOST")
 SSHIN=(ssh -S "$MASTER" -o ControlMaster=no -o BatchMode=yes -o ProxyCommand=/usr/bin/false "$HOST")

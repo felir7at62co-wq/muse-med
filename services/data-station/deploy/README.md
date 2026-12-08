@@ -47,7 +47,7 @@ PGlite 必须只有一个写进程；不能让两份服务或蓝绿实例共享�
 线上数据站从 11-30 起都是用这个脚本发的。脚本在发版用的电脑上跑（脚本用 `shasum`，按 macOS 写的）。服务器上的每一步都经一条事先开好、以 root 登录服务器的 SSH 主连接执行。脚本不读、不复制、不打印 `access/server.env`、密钥、token、cookie 或数据库文件；仓库里也没有这些，只写它们在服务器上的位置。
 
 **先准备**
-- 开 SSH 主连接：`ssh -M -S ~/.ssh/muse-server-control -fN root@<服务器>`。服务器默认 `root@118.196.56.250`；换服务器设 `MUSE_SERVER`，主连接另放别处设 `MUSE_SSH_MASTER`。主连接没开时脚本直接停，不会另找钥匙或换路子连。
+- 开 SSH 主连接：`ssh -M -S ~/.ssh/muse-server-control -fN root@<服务器>`。服务器地址不在仓库里：设 `MUSE_SERVER_HOST`（或在 `~/.config/muse/server.env` 里写一行 `MUSE_SERVER_HOST=<地址>`），脚本以 root 登录它，没设时脚本停下并说明怎么设；要用别的用户或完整目的地，设 `MUSE_SERVER`，主连接另放别处设 `MUSE_SSH_MASTER`。主连接没开时脚本直接停，不会另找钥匙或换路子连。
 - 本机要有 Node、pnpm、tar、Python 3。打包会在 `.claude/worktrees/data-station-pack` 建一个干净的 worktree，可用 `DATA_STATION_PACK_WORKTREE` 改位置。
 
 **只换代码（平常发版用这条）**

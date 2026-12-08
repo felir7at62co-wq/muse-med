@@ -6,7 +6,7 @@
 
 ## 准备
 
-在放着这个仓库的电脑上运行 [release.sh](release.sh)，要用到 `ssh` 和 `git`。服务器使用 `flock` 和 `sha256sum`。连服务器有两种方式：主连接在跑时（默认找 `~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改），所有命令都走它，并且不会改成直接登录；没有主连接时，设 `MUSE_RELEASE_DIRECT=1`，用你自己的 ssh 钥匙以 root 登录 `MUSE_RELEASE_SERVER`（默认 `root@118.196.56.250`）。
+在放着这个仓库的电脑上运行 [release.sh](release.sh)，要用到 `ssh` 和 `git`。服务器使用 `flock` 和 `sha256sum`。连服务器有两种方式：主连接在跑时（默认找 `~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改），所有命令都走它，并且不会改成直接登录；没有主连接时，设 `MUSE_RELEASE_DIRECT=1`，用你自己的 ssh 钥匙以 root 登录 `MUSE_SERVER_HOST` 里的地址（或 `~/.config/muse/server.env` 里的一行 `MUSE_SERVER_HOST=<地址>`；没有默认值，没设时脚本停下并说明怎么设），或登录 `MUSE_RELEASE_SERVER` 给出的完整目的地。
 
 先在同一个提交上构建下载页：`pnpm --filter @deepseek-ai/dsh-muse-download-web run build`，产物在 `tmp/muse-download-web`，别处的用 `DOWNLOAD_DIR` 指定。
 

@@ -10,7 +10,8 @@
 # Run it on the machine that holds this repository. It needs ssh and git; the server uses flock and sha256sum.
 #
 # Settings (environment):
-#   MUSE_RELEASE_SERVER   ssh destination of the server, as root (default root@118.196.56.250)
+#   MUSE_SERVER_HOST      the server address (or a line MUSE_SERVER_HOST=<address> in ~/.config/muse/server.env); there is no default
+#   MUSE_RELEASE_SERVER   the whole ssh destination instead of root@$MUSE_SERVER_HOST
 #   MUSE_RELEASE_MASTER   ssh control socket of a running master connection (default ~/.ssh/muse-server-control).
 #                         When it runs, every command goes through it with BatchMode and no fallback login.
 #   MUSE_RELEASE_DIRECT=1 log in with your own ssh key instead, when no master connection runs
@@ -25,7 +26,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-HOST="${MUSE_RELEASE_SERVER:-root@118.196.56.250}"
+. "$HERE/../common/server-host.sh"
+HOST="$(muse_server_destination "${MUSE_RELEASE_SERVER:-}")" || exit 2
 MASTER="${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}"
 STAGE=/root/stage-console
 # Units and the knowledge copy script, staged from services/muse-console/deploy/ at the commit being released.

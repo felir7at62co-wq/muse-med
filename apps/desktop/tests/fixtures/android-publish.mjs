@@ -51,7 +51,7 @@ globalThis.fetch = async (input, init = {}) => {
 export function spawn(command, args, options) {
   assert.equal(command, 'ssh')
   assert.deepEqual(args.slice(0, -1), ['-S', join(homedir(), '.ssh', 'muse-server-control'), '-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
-    '-o', 'ProxyCommand=/usr/bin/false', 'root@118.196.56.250'])
+    '-o', 'ProxyCommand=/usr/bin/false', 'root@203.0.113.7'])
   const remote = args.at(-1)
   assert.ok(remote.includes(` ${downloadRoot} `))
   return spawnProcess('/bin/bash', ['-c', remote.replace(` ${downloadRoot} `, ` '${server}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
@@ -63,7 +63,7 @@ export function spawn(command, args, options) {
  */
 export function execFileSync(tool, args) {
   if (tool === 'ssh') {
-    assert.deepEqual(args.slice(2), ['-O', 'check', 'root@118.196.56.250'])
+    assert.deepEqual(args.slice(2), ['-O', 'check', 'root@203.0.113.7'])
     if (masterDown) throw Object.assign(new Error('Control socket connect: No such file or directory'), { status: 255 })
     return ''
   }

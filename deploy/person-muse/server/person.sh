@@ -34,7 +34,7 @@ NGINX_SITE=/etc/nginx/sites-available/muse.aigc-pipeline.cn.conf
 NGINX_CENTRAL_INCLUDE='include /etc/nginx/muse-central-web.locations.conf;'
 NGINX_PERSON_FILE=/etc/nginx/muse-person-web.locations.conf
 NGINX_PERSON_INCLUDE="include $NGINX_PERSON_FILE;"
-PUBLIC_IP=118.196.56.250                             # muse.aigc-pipeline.cn
+PUBLIC_IP="${MUSE_PUBLIC_IP:-}"                     # the address muse.aigc-pipeline.cn points at; the self-test needs it
 UID_MIN=61000; UID_MAX=61999
 LOCK=/run/lock/muse-cloud-deploy.lock
 export PATH=$NODE_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -359,6 +359,7 @@ do_start() {
   port_in_use "$port" || { systemctl status "muse-person@$ID.service" --no-pager -n 0 || true; die "host did not open its port (journalctl -u muse-person@$ID holds a login URL: filter it)"; }
 
   say "self-test inside muse-person@$ID (its mount namespace, its cgroup, its user)"
+  [ -n "$PUBLIC_IP" ] || die "set MUSE_PUBLIC_IP to the server's public address (the one muse.aigc-pipeline.cn points at); the self-test tries to reach it from inside the host"
   local code target found
   for target in 127.0.0.1:19389 127.0.0.1:19743 127.0.0.1:19586 100.123.97.104:19490 192.168.0.118:22 "$PUBLIC_IP:80"; do
     # Each target is a listening service, so a completed connection means the fence is open.

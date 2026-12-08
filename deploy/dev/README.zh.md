@@ -22,13 +22,13 @@
 
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。浏览器先弹框要门口用户（比如 `team`）和它的密码，进门以后才在登录页填开发版账号。`./dev.sh door-mode open` 去掉门口，只剩网关自己的登录；`./dev.sh door-mode basic` 恢复门口；门口用户和密码文件都留着。没有门口时，能打开网站的人都能试开发版账号的密码，登进去的账号会用开发额度花剧变的真钱。
 
-进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。第一次的密码请在你自己的终端里看：`ssh -S ~/.ssh/muse-server-control root@118.196.56.250 cat /etc/muse-dev/passwords/<名字>`；`dev.sh` 不会打印密码。`./dev.sh accounts password <名字>` 改密码（输入时不显示，或者从标准输入读一行），新密码也写进那个文件，加 `--generate` 由服务器随机生成；`./dev.sh accounts disable <名字>` 让账号不能登录，并把它从管理台管理员里拿掉，`accounts enable` 两样都恢复。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
+进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。第一次的密码请在你自己的终端里看：`ssh -S ~/.ssh/muse-server-control root@<server address> cat /etc/muse-dev/passwords/<名字>`；`dev.sh` 不会打印密码。`./dev.sh accounts password <名字>` 改密码（输入时不显示，或者从标准输入读一行），新密码也写进那个文件，加 `--generate` 由服务器随机生成；`./dev.sh accounts disable <名字>` 让账号不能登录，并把它从管理台管理员里拿掉，`accounts enable` 两样都恢复。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
 
 ## 第一次搭起来
 
 每一步都会改服务器；主人同意了才做。
 
-1. 给开发域名加一条 A 记录，指向 `118.196.56.250`。
+1. 给开发域名加一条 A 记录，指向服务器的公网地址（`<服务器公网 IP>`）。
 2. `./dev.sh retire-old` 停掉旧的 `muse-dev-accounts.service`，把它的 `/var/lib/muse-dev` 挪到一边。`./dev.sh retire-old-undo` 两样都放回去。
 3. `./dev.sh setup <开发域名> basic`（或 `ip <地址>,<地址>`）建用户、目录、配置和单元。这一步什么都不启动。
 4. `./dev.sh deploy` 构建 main，启动开发版，跑冒烟。
