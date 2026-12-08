@@ -32,7 +32,12 @@ function gatewayTable(path){
  return db;
 }
 
+// The request limit counts per account and per minute of the console's clock in module state. Each app reads a clock a
+// minute apart from the others, so a test never spends the allowance of the tests before it.
+let clockSteps=0;
+
 async function serve({scriptsDepartments=null,connectors=false,defaultCategory=null}={}){
+ const clockShift=(clockSteps++)*60_000;
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
  const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -53,7 +58,7 @@ async function serve({scriptsDepartments=null,connectors=false,defaultCategory=n
   return id&&(!fresh||value!==revokedToken)?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous',reason:'session_rejected'};
  }};
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments,defaultCategory};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{},now:()=>Date.now()+clockShift}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const api=(token,path,headers={},body)=>fetch(origin+'/console/api/'+path,{
