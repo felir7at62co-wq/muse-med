@@ -54,6 +54,7 @@ import { createContentReviewVerifier, type ContentReviewVerifier } from './conte
 import { registerContentListeningTool } from './content-listening-tool.ts'
 import { registerLocalClipTool } from './local-clip-tool.ts'
 import { createLocalClipRepairVerifier } from './local-clip-evidence.ts'
+import { registerSameSourceDialogueTrialTool } from './same-source-dialogue-trial-tool.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -1153,7 +1154,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     const contentReview = await createContentReviewVerifier(scope)
     const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope) : undefined
     scope.fiber.assertActive()
-    if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
+    if (verifyLocalClip !== undefined) {
+      registerLocalClipTool(scope, settings)
+      registerSameSourceDialogueTrialTool(scope, settings, verifyLocalClip)
+    }
     if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
     scope.effect(() => {
       const owner = new AbortController()
