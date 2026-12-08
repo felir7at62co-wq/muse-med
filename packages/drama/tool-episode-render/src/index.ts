@@ -96,6 +96,8 @@ const DEFAULT_WATERMARK_FONT_FAMILY = 'Microsoft YaHei'
 export interface Config {
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
+  /** Expose local audio diagnostics only in an unattended production deployment. */
+  enableUnattendedAudioPreflight?: boolean
   /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
   enableLocalClipRepair?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
@@ -143,6 +145,7 @@ const subtitleVisualConfig = z.union([z.const(undefined), z.object({
 /** Validated deployment config, including gain ranges and ASS-safe font families. */
 export const Config: z<Config> = z.object({
   enableContentListeningReview: z.boolean().default(false),
+  enableUnattendedAudioPreflight: z.boolean().default(false),
   enableLocalClipRepair: z.boolean().default(false),
   defaultEndingEffectFit: z.union(['source_once', 'stretch_to_window']),
   normalizeSubtitleText: z.boolean().default(false),
@@ -1159,7 +1162,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope) : undefined
     scope.fiber.assertActive()
     if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
-    if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
+    if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings, 'review')
+    else if (config.enableUnattendedAudioPreflight === true) registerContentListeningTool(scope, settings, 'unattended-preflight')
     scope.effect(() => {
       const owner = new AbortController()
       const binding = { verify, contentReview, signal: owner.signal,

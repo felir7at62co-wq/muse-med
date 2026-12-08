@@ -146,6 +146,7 @@
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
   config:
+    enableUnattendedAudioPreflight: !!js process.env.MUSE_ENABLE_UNATTENDED_AUDIO_PREFLIGHT === '1'
     defaultEndingEffectFit: !!js process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT || 'stretch_to_window'
     normalizeSubtitleText: true
     enforceSubtitleVisual: true

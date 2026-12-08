@@ -5555,6 +5555,8 @@ export interface Config {
 export interface Config {
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
+  /** Expose local audio diagnostics only in an unattended production deployment. */
+  enableUnattendedAudioPreflight?: boolean
   /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
   enableLocalClipRepair?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
