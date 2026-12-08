@@ -285,7 +285,8 @@ export async function conformSourceClock(toolkit: MediaToolkit, args: SourceCloc
     if (originalMedia.streams.length !== 2 || processedMedia.streams.filter(stream => stream.codecType === 'video').length !== 1
       || dimensions.some(dimension => dimension < 48 || dimension > 4096 || dimension % 2 !== 0)
       || originalMedia.durationSeconds > maxDuration || processedMedia.durationSeconds > maxDuration
-      || audio?.codecName !== 'aac' || audio.startSeconds !== 0 || !sampleRate || sampleRate > 192000) {
+      || (audio?.codecName !== 'aac' && audio?.codecName !== 'alac')
+      || audio.startSeconds !== 0 || !sampleRate || sampleRate > 192000) {
       throw new Error('SOURCE_CLOCK: 输入尺寸、长度或零起点原声超出当前恢复范围。')
     }
     const originClock = await probeClock(toolkit, originalFile), processedClock = await probeClock(toolkit, processedFile)
@@ -304,7 +305,8 @@ export async function conformSourceClock(toolkit: MediaToolkit, args: SourceCloc
     const outputVideo = firstStreamOfType(outputMedia, 'video'), outputSound = firstStreamOfType(outputMedia, 'audio')
     if (outputClock.count !== originClock.count || outputClock.rateString !== originClock.rateString
       || outputVideo?.width !== processedVideo?.width || outputVideo?.height !== processedVideo?.height
-      || outputSound?.startSeconds !== 0 || outputSound.sampleRate !== sampleRate || outputSound.durationSeconds !== audio.durationSeconds
+      || outputSound?.codecName !== audio.codecName || outputSound.startSeconds !== 0
+      || outputSound.sampleRate !== sampleRate || outputSound.durationSeconds !== audio.durationSeconds
       || await audioHash(toolkit, outputPath) !== audioProof.sha256
       || (await audioPackets(toolkit, outputPath)).packetsSha256 !== audioProof.packetsSha256) {
       throw new Error('SOURCE_CLOCK: 回读的候选帧时钟或完整原声不符。')
