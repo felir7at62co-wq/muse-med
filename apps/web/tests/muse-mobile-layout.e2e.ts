@@ -1,12 +1,16 @@
 /** Phone navigation and confirmation cards in the shared Muse Bot interface. */
+import { once } from 'node:events'
 import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
 import { build } from 'esbuild'
 import { chromium, webkit, type Browser, type BrowserType, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
+const webRequire = createRequire(new URL('../package.json', import.meta.url))
 const engines: BrowserType[] = process.env.DSH_MOBILE_WEBKIT === '1' ? [chromium, webkit] : [chromium]
 
 for (const engine of engines) {
@@ -21,6 +25,10 @@ for (const engine of engines) {
         nodePaths: [join(root, 'node_modules/.pnpm/node_modules')],
         bundle: true,
         platform: 'browser',
+        alias: {
+          react: dirname(webRequire.resolve('react/package.json')),
+          'react-dom': dirname(webRequire.resolve('react-dom/package.json')),
+        },
         plugins: [{
           name: 'shell-primitives',
           setup(builder) {
@@ -117,33 +125,46 @@ for (const engine of engines) {
       await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main>Conversation</main>')
       expect(await page.locator('#muse-desktop-context').count()).toBe(0)
 
-      const mount = 'http://muse-mobile.invalid/desktop/fixture/'
+      const mount = '/desktop/fixture/'
       const presence = await readFile(join(root, 'services/muse-accounts/desktop-presence.js'), 'utf8')
-      await page.route('http://muse-mobile.invalid/**', (route) => {
-        switch (route.request().url()) {
+      const server = createServer((request, response) => {
+        switch (request.url) {
           case mount:
-            return route.fulfill({
-              contentType: 'text/html; charset=utf-8',
-              body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><div id="root"><header style="height:36px">Conversation toolbar</header><main>Conversation</main></div><script src="desktop-presence.js" data-name="Editing computer" defer></script>',
-            })
+            response.setHeader('Content-Type', 'text/html; charset=utf-8')
+            response.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><div id="root"><header style="height:36px">Conversation toolbar</header><main>Conversation</main></div><script src="desktop-presence.js" data-name="Editing computer" defer></script>')
+            break
           case mount + 'desktop-presence.js':
-            return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: presence })
+            response.setHeader('Content-Type', 'text/javascript; charset=utf-8')
+            response.end(presence)
+            break
           case mount + 'api/desktop/status':
-            return route.fulfill({ json: { state: 'online' } })
+            response.setHeader('Content-Type', 'application/json')
+            response.end(JSON.stringify({ state: 'online' }))
+            break
           default:
-            return route.fulfill({ status: 404 })
+            response.writeHead(404).end()
         }
       })
-      await page.goto(mount)
-      const bubble = page.getByRole('link', { name: '切换电脑：Editing computer', exact: true })
-      await bubble.waitFor()
-      const geometry = await bubble.evaluate((node) => {
-        const banner = node.getBoundingClientRect()
-        const header = document.querySelector('#root header')!.getBoundingClientRect()
-        return { gap: banner.top - header.bottom, fits: banner.left >= 0 && banner.right <= innerWidth }
-      })
-      expect(geometry).toEqual({ gap: 8, fits: true })
-      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
+      try {
+        server.listen(0, '127.0.0.1')
+        await once(server, 'listening')
+        const address = server.address()
+        if (!address || typeof address === 'string') throw new Error('Desktop fixture requires a TCP listener')
+        await page.goto(`http://127.0.0.1:${address.port}${mount}`)
+        const bubble = page.getByRole('link', { name: '切换电脑：Editing computer', exact: true })
+        await bubble.waitFor()
+        const geometry = await bubble.evaluate((node) => {
+          const banner = node.getBoundingClientRect()
+          const header = document.querySelector('#root header')!.getBoundingClientRect()
+          return { gap: banner.top - header.bottom, fits: banner.left >= 0 && banner.right <= innerWidth }
+        })
+        expect(geometry).toEqual({ gap: 8, fits: true })
+        expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
+      } finally {
+        const closed = new Promise<void>(resolve => server.close(() => resolve()))
+        server.closeAllConnections()
+        await closed
+      }
     })
   })
 }
