@@ -445,7 +445,10 @@ it('probes each episode within its own command deadline', async () => {
     const signal = spec.signal
     if (signal === undefined) throw new Error('Expected a probe deadline signal')
     const exited = Promise.withResolvers<Awaited<SubprocessHandle['done']>>()
-    signal.addEventListener('abort', () => { exited.reject(signal.reason) }, { once: true })
+    signal.addEventListener('abort', () => {
+      const reason: unknown = signal.reason
+      exited.reject(reason instanceof Error ? reason : new Error('Probe aborted'))
+    }, { once: true })
     const stdout = Readable.from((async function* () { await exited.promise })())
     started.resolve(signal)
     return { done: exited.promise, stdout, stdin: undefined, stderr: undefined, control: undefined, collected: {}, terminate, waitForExit }

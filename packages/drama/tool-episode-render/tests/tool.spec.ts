@@ -983,6 +983,21 @@ describe('runDramaRender', () => {
     expect(report.tail_frame.path).toBe('')
   })
 
+  it('refuses to resume a render if the project-relative music generation receipt is missing', async () => {
+    const files = await preparedProject()
+    const planning = 'music-plan.json', generation = 'music-generation.json'
+    await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({
+      project_bible: { visual_medium: 'animation_3d', delivery: { audio: { require_music_decision: true } } },
+    }))
+    await writePlaceholder(join(files.project, planning), JSON.stringify({ episodes: [{ episode: '02', body_duration_seconds: 114.733332,
+      segments: [{ track: 'song', source: files.bgm, start_seconds: 0, end_seconds: 114.733332, reason: 'quiet scene' }] }] }))
+    await expect(run({ method: 'render', project: files.project, episode: 2, timeline: files.timeline,
+      subtitleSrt: files.subtitle, lastShot: 1, bgm: files.bgm, bgmPlan: planning, bgmGeneration: generation,
+      resume: true, output: files.output },
+    settingsWith(callChannel(files.project).channel))).rejects.toMatchObject({ code: 'ENOENT', path: join(files.project, generation) })
+    await expect(readFile(files.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it.each(['endingAudio', 'endingEffect'] as const)('requires %s only after resolving photorealistic policy', async (missing) => {
     const files = await preparedProject()
     await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({ project_bible: { visual_medium: 'photorealistic' } }))
@@ -1037,6 +1052,22 @@ describe('runDramaRender', () => {
     expect(report.tail_frame.matches_sequential_tail).toBe(false)
     expect(report.log_path).toBe('')
     expect(report.written).toContain(join(files.project, 'audio', '02.wav'))
+  })
+
+  it('uses the deployment landscape subtitle target when preparing a landscape episode', async () => {
+    const files = await preparedProject()
+    await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({
+      project_bible: { visual_medium: 'animation_3d', delivery: { width: 1280, height: 720 } },
+    }))
+    const portrait = { schema_version: 1 as const, reference_width: 480, reference_height: 854,
+      font_size_px: 48, outline_px: 2, center_y_ratio: 0.74, max_width_ratio: 0.9 }
+    const landscape = { ...portrait, reference_width: 1280, reference_height: 720, font_size_px: 36 }
+    const settings = resolveSettings(Config({ enforceSubtitleVisual: true,
+      defaultSubtitleVisual: portrait, landscapeSubtitleVisual: landscape }))
+    const result = await run({ method: 'prepare', project: files.project, episode: 2, shots: files.shots, subtitleSrt: files.subtitle },
+      { ...settings, channel: callChannel(files.project).channel })
+    expect(result.ok).toBe(true)
+    expect((await readTimeline(files.timeline)).delivery).toMatchObject({ width: 1280, height: 720, subtitle_visual: landscape })
   })
 
   it('returns a separate normalized subtitle candidate for both delivery consumers without changing the source', async () => {

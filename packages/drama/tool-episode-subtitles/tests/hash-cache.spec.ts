@@ -100,9 +100,9 @@ it('shares an active hash, discards it after a concurrent file change, and accep
     return digest
   })
   const first = cache.sha256(file), second = cache.sha256(file)
-  await expect(Promise.allSettled([first, second])).resolves.toEqual([
-    { status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('changed while it was being read') }) },
-    { status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('changed while it was being read') }) },
+  await Promise.all([
+    expect(first).rejects.toThrow('changed while it was being read'),
+    expect(second).rejects.toThrow('changed while it was being read'),
   ])
   expect(hash).toHaveBeenCalledTimes(1)
   await expect(cache.sha256(file)).resolves.toBe(await original(file))
