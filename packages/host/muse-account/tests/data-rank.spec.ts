@@ -131,13 +131,13 @@ it('reads Douyin\'s whole collection on the station with its dates and category'
 it('keeps collected works without a title or published metrics readable', async () => {
   const f = await fixture()
   f.station.catalog.mockResolvedValueOnce({ items: [{ ...work(1, '', 0), title: null, platform: 'fanqie', wordCount: 180_000,
-    metrics: [], board: '', rank: null, author: null, observedAt: '2026-12-01T00:00:00Z', firstCollectedAt: null }],
+    metrics: [], board: '', rank: null, author: null, observedAt: '2026-12-01T00:00:00Z', firstCollectedAt: '2026-12-01T00:00:00Z' }],
   total: 1, page: 1, limit: 20 })
   const result = await f.rank({ platform: '番茄', date: '2026-12-01' })
   expect(result.value).toMatchObject({ works: [{ rank: 1, title: '1', 字数: 180_000 }] })
   expect(result.meta).toMatchObject({ view: { period: 'day', items: [{ values: [null, 180_000] }] } })
   f.station.douyinCollection.mockResolvedValueOnce({ total: 1, page: 1, limit: 20, items: [{ id: 'douyin-mix:2', title: '新合集',
-    category: 'real', firstCollectedAt: null, work: work(2, '新合集', 10), topic: null }] })
+    category: 'real', firstCollectedAt: '2026-12-01T00:00:00Z', work: work(2, '新合集', 10), topic: null }] })
   const collected = await f.rank({ platform: '抖音', date: '2026-12-01' })
   expect(collected.meta).toMatchObject({ view: { period: 'day', days: 1, items: [{ title: '新合集', values: [null, null],
     category: 'real', tags: ['都市', '逆袭', '甜宠'], rising: null }] } })
@@ -229,7 +229,7 @@ it('retains station category ids without labels and rejects an invalid ranking r
   const f = await fixture()
   f.station.rankOptions.mockResolvedValueOnce({ ...options, categories: [] })
   f.station.douyinCollection.mockResolvedValueOnce({ total: 1, page: 1, limit: 20, items: [{ id: 'douyin:1', title: '剧情',
-    category: 'real', work: null, topic: null, firstCollectedAt: null }] })
+    category: 'real', work: null, topic: null, firstCollectedAt: '2026-12-01T00:00:00Z' }] })
   expect((await f.rank({ platform: '抖音' })).value).toMatchObject({ works: [{ category: 'real' }] })
   f.station.rankBoard.mockResolvedValueOnce(board({ daysInPeriod: Number.POSITIVE_INFINITY }))
   expect((await f.rank({ list: '综合收藏' })).value).toMatchObject({ code: 'invalid-response' })
