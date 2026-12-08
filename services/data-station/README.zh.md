@@ -14,6 +14,8 @@ Muse 通过三种方式使用数据站：
 
 云端以 systemd 服务 `muse-data-web` 运行数据站，使用独立用户 `muse-data-web`。服务用数据站自有的 Node 24.21.0（`/srv/muse-data-web/runtime/node`）运行 `/srv/muse-data-web/app/dist-server/main.js`，工作目录为 `/srv/muse-data-web/app`，只监听 `127.0.0.1:19617`，设置读自 `/srv/muse-data-web/access/server.env`，模板为 [`deploy/server.env.example`](deploy/server.env.example)。Muse 网站的 nginx 把 `/data/` 转发给它（[location 模板](deploy/nginx-data-location.muse-session.conf.example)）。只给管理台模式（`MUSE_DATA_AUTHENTICATION=console`）下，人只能经 Muse 管理台通过 Unix socket `MUSE_DATA_CONSOLE_SOCKET` 用数据站，TCP 端口只留 `/api/service/*`、`/api/muse-client/*` 和 `/api/health`（[只给管理台模式](docs/server-identity.md#console-mode-only-the-muse-console)，[drop-in 示例](deploy/console-mode.conf.example)）。单元把服务内存限在 6 GiB，V8 堆限在 4.5 GiB，其余留给 PGlite 的 WebAssembly 内存。状态是 `app/.data/live` 中的 PGlite 数据库，只允许一个写进程；身份、令牌、TOS 密钥和储备推送密钥是 `/srv/muse-data-web/access` 中的私有文件。定时器 `muse-data-feishu-links.timer` 每 10 分钟运行 [`deploy/export-muse-feishu-links.py`](deploy/export-muse-feishu-links.py)，导出数据站据以放行成员的 Muse 账号与飞书的对应关系。
 
+备份时由一个控制套接字让数据库静止几秒、拷贝文件，不必停数据站；另有定时器默认每 30 分钟做一次检查点，见 [`docs/backup-pause.md`](docs/backup-pause.md)。
+
 ## 来源
 
 本目录是 muse-data-web 仓库的提交 `e53565b`（分支 `codex/station-events`，2026 年 11 月 20 日），即云端运行的版本。从本目录构建可逐字节复现线上文件：`dist-server/main.js`（SHA-256 `42b4b326…30ed`），以及以 `/data/` 为 base 构建的 `index.html`、`assets/index-DoFW9Osb.js`、`assets/index-SWNgSPoH.css` 和 `muse-mark.svg`。线上的 `package.json`、`pnpm-lock.yaml`、`scripts/setup-novel-runtime.mjs`、`third_party/fanqie-original/` 和七猫许可文件与本目录相同。
