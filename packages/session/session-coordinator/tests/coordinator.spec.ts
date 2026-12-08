@@ -87,10 +87,11 @@ describe('routing-only Main Session', () => {
       availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' } }
     expect(routerProfile(relay)).toEqual({ id, name: 'muse-lin', groups: null, departments: [] })
     const organization = { status: 'available' as const, updatedAt: null, departments: [department] }
-    expect(routerProfile({ ...relay, organization,
+    const relayProfile: MuseAccountRelayDetails = { ...relay, organization,
       profile: { version: 1, account: { ...account, feishuIdentities: [] }, groups: [], organization },
       availability: { profile: 'available', groups: 'available', feishuOrganization: 'available' },
-    })).toEqual({ id, name: 'muse-lin', groups: [], departments: ['制作部'] })
+    }
+    expect(routerProfile(relayProfile)).toEqual({ id, name: 'muse-lin', groups: [], departments: ['制作部'] })
   })
 
   it('queues a verified opening once on a blank Session and leaves existing human turns alone', async () => {
