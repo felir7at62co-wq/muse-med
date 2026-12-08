@@ -2110,7 +2110,10 @@ test('the embedded asset library opens reviewed references with its preview scri
   if(collection==='ancient')throw new SourceError('unreachable');
   return {items:[item],total:1,from,next:null,truncated:false};
  }};
- const app=await serve({characters});
+ const jobs=[{id:'j1',account:'u3',project:'单独项目',purpose:'asset',prompt:'项目参考图',outputs:[{ref:'r1',kind:'image'}],ago:5000}];
+ const signedRequests=[];
+ const media={sign:async(...args)=>{signedRequests.push(args);return new Map();}};
+ const app=await serve({characters,jobs,media});
  try{
   const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24',{headers:{'sec-fetch-dest':'iframe'}});
   const html=await response.text();
@@ -2121,9 +2124,11 @@ test('the embedded asset library opens reviewed references with its preview scri
   assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
   assert.match(html,/写实&lt;风&gt;/);
   assert.match(html,/部分资产记录未能读取/);
-  assert.match(html,/src="\/console\/assets\/asset-library\.js"/);
+  assert.match(html,/src="\/console\/assets\/asset-library\.js\?v=[a-f0-9]{10}"/);
   assert.doesNotMatch(html,/src="\/console\/assets\/nav\.js/);
+  assert.doesNotMatch(html,/data-asset-group="(?:ancient|urban|project)"|按项目浏览|项目参考图/);
   assert.deepEqual(asked,[['ancient',0],['urban',0]]);
+  assert.deepEqual(signedRequests,[]);
  }finally{await app.close();}
 });
 

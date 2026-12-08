@@ -77,18 +77,21 @@ const opener=(scope,opens)=>{
 /**
  * Collect image output references for asset jobs in projects the viewer may open. The media gateway decides which files these references can open.
  * @param {import('node:sqlite').DatabaseSync} db Console export of the gateway generation records.
- * @param {{scope:Scope,opens?:(project:{name:string,creator:string|null})=>boolean}} options Viewer scope and project access check.
+ * @param {{scope:Scope,opens?:(project:{name:string,creator:string|null})=>boolean,offset?:number,limit?:number}} options Viewer scope, project access check and optional visible record window.
  * @returns {{id:string,project:string,text:string,refs:string[]}[]} Asset jobs, newest first, with their output references in original order.
  */
-export function projectAssetRecords(db,{scope,opens=null}){
+export function projectAssetRecords(db,{scope,opens=null,offset=0,limit=Infinity}){
  if(!generationsConnected(db))return [];
  const may=opener(scope,opens),creators=creatorsOf(db),records=[];
  const jobs=db.prepare(`SELECT id,project,prompt_preview,outputs_json FROM generations
   WHERE kind='image' AND purpose='asset' AND status='done' AND project IS NOT NULL AND project!='' ORDER BY started_at DESC,id`);
- for(const job of jobs.all()){
+ let skipped=0;
+ for(const job of jobs.iterate()){
   if(!may({name:job.project,creator:creators.get(job.project)??null}))continue;
   const refs=outputsOf(job).filter(output=>output.kind!=='video').map(output=>output.ref);
-  if(refs.length)records.push({id:'project:'+job.id,project:job.project,text:job.prompt_preview??'',refs});
+  if(!refs.length||skipped++<offset)continue;
+  records.push({id:'project:'+job.id,project:job.project,text:job.prompt_preview??'',refs});
+  if(records.length===limit)break;
  }
  return records;
 }
@@ -163,4 +166,25 @@ export function projectDetail(db,name,{scope,state=null,opens=null}){
    fen:seesAccount(scope,row.account_id)&&row.cost_fen!==null&&row.cost_state!=='unpriced'?Number(row.cost_fen):null,priceVisible:seesAccount(scope,row.account_id)})),
   spend:[...spend.values()].map(entry=>({...entry,total:entry.image+entry.video})).sort((a,b)=>b.total-a.total),
   jobs:rows.length};
+}
+
+/**
+ * The newest asset pictures of some projects, for the asset library's project directory.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {string[]} names Projects.
+ * @param {number} [per] Pictures per project.
+ * @returns {Map<string,string[]>} Output refs by project, newest first.
+ */
+export function assetPreviews(db,names,per=4){
+ const result=new Map();
+ if(!generationsConnected(db)||!names.length)return result;
+ const wanted=new Set(names);
+ for(const row of db.prepare("SELECT project,outputs_json FROM generations WHERE kind='image' AND purpose='asset' AND status='done' AND project IS NOT NULL ORDER BY started_at DESC LIMIT ?").all(SCAN)){
+  if(!wanted.has(row.project))continue;
+  const list=result.get(row.project)??[];
+  if(list.length>=per)continue;
+  list.push(...outputsOf(row).map(item=>item.ref).slice(0,per-list.length));
+  result.set(row.project,list);
+ }
+ return result;
 }

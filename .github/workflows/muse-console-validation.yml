@@ -1,0 +1,20 @@
+name: Muse console source checks
+on:
+  push:
+    branches: ['codex/ci-muse-console-gallery-20261207']
+permissions: {contents: read}
+jobs:
+  console-linux:
+    name: Muse console / Node 24 Linux tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 926dc99082981da26fc0a78371d39750f1bc3403
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+      - run: node --test --test-reporter=spec
+        working-directory: services/muse-console

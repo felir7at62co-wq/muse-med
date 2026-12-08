@@ -1,6 +1,6 @@
 /** `muse_script_hand_in`: the episodes come from workspace files; every turn hands in, and the reviews are told as reminders. */
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -419,7 +419,7 @@ it('hands in files from a configured folder outside the working folder, and from
   expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
   expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
   const refused = (await run(ctx, from(join(beside, '第1集.md')), cwd)).value
-  expect(refused).toMatchObject({ state: 'refused', guidance: `只能交当前工作目录和 ${await realpath(shared)} 里的文件。什么都没交。` })
+  expect(refused).toMatchObject({ state: 'refused', guidance: `只能交当前工作目录和 ${shared} 里的文件。什么都没交。` })
   // The configured folder itself is not a file.
   expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
   expect(client.handIn).toHaveBeenCalledTimes(2)

@@ -36,11 +36,10 @@ export async function apply(ctx, config) {
     const anchor = await mkdtemp(fileURLToPath(new URL('../../../apps/desktop-host/.snapshot-hongguo-', import.meta.url)))
     try {
       const desktopHost = '@deepseek-ai/dsh-desktop-host'
-      const hostDirectory = fileURLToPath(new URL('../../../apps/desktop-host/', import.meta.url))
-      const self = join(anchor, 'node_modules', desktopHost)
+      const modules = join(anchor, 'node_modules')
       const linkType = process.platform === 'win32' ? 'junction' : 'dir'
-      await mkdir(dirname(self), { recursive: true })
-      await symlink(hostDirectory, self, linkType)
+      await mkdir(join(modules, '@deepseek-ai'), { recursive: true })
+      await symlink(fileURLToPath(new URL('../../../apps/desktop-host/', import.meta.url)), join(modules, desktopHost), linkType)
       const linked = new Set([desktopHost])
       for (const manifestUrl of [new URL('../../../apps/cli/package.json', import.meta.url),
         new URL('../../../apps/desktop-host/package.json', import.meta.url),
@@ -49,12 +48,11 @@ export async function apply(ctx, config) {
         const requireOwner = createRequire(manifestUrl)
         for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
           if (!name.startsWith('@deepseek-ai/dsh') || linked.has(name)) continue
-          await mkdir(join(anchor, 'node_modules', '@deepseek-ai'), { recursive: true })
-          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(anchor, 'node_modules', name), linkType)
+          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(modules, name), linkType)
           linked.add(name)
         }
       }
-      await stageSourceMusePlugins(fileURLToPath(new URL('../../../third_party/plugins/', import.meta.url)), join(anchor, 'node_modules'))
+      await stageSourceMusePlugins(fileURLToPath(new URL('../../../third_party/plugins/', import.meta.url)), modules)
       await writeFile(join(anchor, 'package.json'), '{"name":"snapshot-editing-resolution","version":"0.0.0","type":"module"}\n')
       productBaseUrl = pathToFileURL(join(anchor, 'package.json')).href
       productPresetDirectory = join(anchor, presetId)

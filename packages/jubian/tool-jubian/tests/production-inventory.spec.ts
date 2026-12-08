@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { productionRows, readProductionLibrary } from '../src/production.ts'
+import { encodeVoiceSlot } from '../src/voice-slot.ts'
 
 function inventory(pages: unknown[]) {
   const paths: string[] = []
@@ -55,7 +56,9 @@ it('rejects a non-object inventory envelope and invalid row identities', async (
   }
 })
 
-it('marks unsupported kinds, absent subjects and unsafe image addresses without guessing usable assets', async () => {
+it('lists usable images and phased voices alongside assets lacking approved references', async () => {
+  const image = 'https://inventory.test/portrait.webp'
+  const audio = 'https://inventory.test/voice.wav'
   const rows = [
     { id: 1, assetType: 0, assetName: 'unsupported', delFlag: '0' },
     { id: 2, assetType: 1, assetName: 'absent subject', delFlag: '0' },
@@ -63,16 +66,26 @@ it('marks unsupported kinds, absent subjects and unsafe image addresses without 
     { id: 4, assetType: 3, assetName: 'credentials in URL', delFlag: '0' },
     { id: 5, assetType: 4, assetName: 'voice', assetUrl: 'http://insecure.test/a.wav', delFlag: '0' },
     { id: 6, assetType: 1, assetName: 'missing address', delFlag: '1' },
+    { id: 7, assetType: 1, assetName: '可用角色图', delFlag: '0' },
+    { id: 8, assetType: 1, assetName: '尚未登记主体', delFlag: '0' },
+    { id: 9, assetType: 4, assetName: '角色音色 ' + encodeVoiceSlot(4908, 'su-wan', 'adult'), assetUrl: audio, delFlag: '0' },
   ]
   const materials = [{ id: 13, assetId: 3, isUsed: 1, hsAssetStatus: 'Active', assetUrl: 'bad-url', hsAssetId: 'scene' },
     { id: 14, assetId: 4, isUsed: 1, hsAssetStatus: 'Active', assetUrl: 'https://user:pass@example.test/a.png', hsAssetId: 'prop' },
-    { id: 16, assetId: 6, isUsed: 1, hsAssetStatus: 'Active', hsAssetId: 'missing' }]
+    { id: 16, assetId: 6, isUsed: 1, hsAssetStatus: 'Active', hsAssetId: 'missing' },
+    { id: 17, assetId: 7, isUsed: 1, hsAssetStatus: 'Active', hsAssetId: 301, assetUrl: image },
+    { id: 18, assetId: 8, isUsed: 1, hsAssetStatus: 'Active', assetUrl: image }]
   const client = new JubianClient({ baseUrl: 'https://inventory.invalid', credential: async () => 'offline', fetch: async (input) => {
     const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
     const selected = path.includes('/asset/') ? rows : materials
     return new Response(JSON.stringify({ code: 200, data: { total: selected.length, rows: selected } }))
   } })
   const result = await readProductionLibrary(client, 4908, 100, 2, new AbortController().signal)
-  expect(result).toHaveLength(5)
-  expect(result.every(row => !row.usable && row.url === null)).toBe(true)
+  expect(result).toHaveLength(8)
+  expect(result.slice(0, 5).every(row => !row.usable && row.url === null)).toBe(true)
+  expect(result.slice(5)).toMatchObject([
+    { asset_id: 7, kind: 'character', usable: true, material_id: '301', url: image },
+    { asset_id: 8, kind: 'character', usable: false, material_id: null, url: image },
+    { asset_id: 9, kind: 'voice', usable: true, material_id: null, url: audio, character_id: 'su-wan', voice_period_id: 'adult' },
+  ])
 })

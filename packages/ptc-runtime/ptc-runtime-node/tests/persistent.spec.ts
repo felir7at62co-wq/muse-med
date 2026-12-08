@@ -254,6 +254,14 @@ describe.each([
     await run('var kept = 42; var fs = await import("node:fs");')
     const controller = new AbortController()
     const entered = Promise.withResolvers<undefined>()
+    const expiry = Promise.withResolvers<() => void>()
+    const timeoutMs = action === 'timeout' ? 20_000 : null
+    const schedule = globalThis.setTimeout
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      if (delay === timeoutMs) expiry.resolve(() => { callback(...args) })
+      return schedule(callback, delay, ...args)
+    }) as typeof schedule)
+    onTestFinished(() => { timer.mockRestore() })
     const admit = Object.getOwnPropertyDescriptor(OutputLedger.prototype, 'admit')?.value as OutputLedger['admit']
     const logAdmission = vi.spyOn(OutputLedger.prototype, 'admit')
     onTestFinished(() => { logAdmission.mockRestore() })
@@ -264,18 +272,20 @@ describe.each([
       return admitted
     })
     const pending = run(`${prefix} console.log("before stop"); fs.writeFileSync("entered-loop", "ready"); while (true) {}`, {
-      timeoutMs: action === 'timeout' ? 1000 : null, signal: controller.signal,
+      timeoutMs, signal: controller.signal,
     })
     try {
       await Promise.race([entered.promise, pending.then(() => { throw new Error('Evaluation ended before the Host received its log') })])
       await expect.poll(async () => readFile(join(cwd, 'entered-loop'), 'utf8')).toBe('ready')
-      if (action === 'abort') controller.abort()
+      if (timeoutMs === null) controller.abort()
+      else (await expiry.promise)()
       const result = await pending
       expect(result.logs).toEqual(['before stop'])
       expect(result.error?.kind).toBe(action)
       expect(result.error?.message).toContain('retained variables were cleared')
       expect((await run('typeof kept')).value).toBe('undefined')
     } finally {
+      timer.mockRestore()
       controller.abort()
       try { await pending } finally { logAdmission.mockRestore() }
     }

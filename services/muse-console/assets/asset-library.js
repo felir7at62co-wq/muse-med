@@ -9,6 +9,7 @@
   const empty = library.querySelector('[data-asset-empty]');
   const categories = library.querySelector('[data-asset-categories]');
   const gallery = library.querySelector('[data-asset-groups]');
+  const pages = library.querySelector('[data-asset-page]');
   const readGroups = () => [...gallery.querySelectorAll('[data-asset-group]')].map(element => ({
     element,
     category: element.dataset.assetGroup,
@@ -40,6 +41,7 @@
       group.element.hidden = !matches;
     }
     empty.hidden = recordCount > 0;
+    pages.hidden = !pages.firstElementChild || (category !== '' && category !== 'project');
     empty.textContent = groups.length ? '没有匹配的资产记录' : '暂无资产记录';
     const countText = recordCount.toLocaleString('zh-CN') + ' 条记录 · ' + imageCount.toLocaleString('zh-CN') + ' 张' + summary.dataset.imageLabel;
     if (summary.textContent !== countText) summary.textContent = countText;
@@ -185,6 +187,12 @@
       categories.replaceChildren(...nextCategories.childNodes);
       categoryMarkup = nextCategoryMarkup;
     }
+    const nextPages = updated.querySelector('[data-asset-page]');
+    if (pages.innerHTML !== nextPages.innerHTML) {
+      const focusedPage = pages.contains(focused);
+      pages.replaceChildren(...nextPages.childNodes);
+      if (focusedPage && !pages.contains(focused)) (pages.querySelector('a') || search).focus({preventScroll:true});
+    }
     const nextHeading = updated.querySelector('[data-asset-title]').textContent;
     if (heading.textContent !== nextHeading) heading.textContent = nextHeading;
     summary.dataset.imageLabel = updated.querySelector('[data-asset-summary]').dataset.imageLabel;
@@ -213,7 +221,7 @@
       const template = document.createElement('template');
       template.innerHTML = await response.text();
       const fragment = template.content.querySelector('[data-asset-library][data-sync-ms]');
-      const required = ['[data-asset-title]', '[data-asset-groups]', '[data-asset-notice]', '[data-asset-summary]', '[data-asset-categories] [data-asset-category=""]'];
+      const required = ['[data-asset-title]', '[data-asset-groups]', '[data-asset-notice]', '[data-asset-summary]', '[data-asset-page]', '[data-asset-categories] [data-asset-category=""]'];
       if (!fragment || required.some(selector => !fragment.querySelector(selector))) throw Error('Asset catalog fragment unavailable');
       pending = fragment;
       applyPending();

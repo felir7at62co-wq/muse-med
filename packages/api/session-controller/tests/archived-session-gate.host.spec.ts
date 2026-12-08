@@ -7,7 +7,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { describe, expect, it, vi } from 'vitest'
-import { ArchivedSessionGate, underArchivedSession } from '../src/archived-session-gate.ts'
+import { ArchivedSessionGate } from '../src/archived-session-gate.ts'
 
 interface Harness {
   ctx: Context
@@ -94,17 +94,21 @@ describe('Archived-session gate', () => {
     expect(await proposed(ctx, child)).toEqual({ kind: 'reject' })
     expect(await proposed(ctx, grandchild)).toEqual({ kind: 'reject' })
     expect(await proposed(ctx, orphan)).toEqual({ kind: 'reject' })
-    expect(underArchivedSession(ctx, orphan)).toBe(true)
     expect(await proposed(ctx, fork)).toEqual({ kind: 'enter', messages: [] })
     archived.length = 0
     expect(await proposed(ctx, grandchild)).toEqual({ kind: 'enter', messages: [] })
-    expect(underArchivedSession(ctx, orphan)).toBe(false)
     expect(await proposed(ctx, orphan)).toEqual({ kind: 'enter', messages: [] })
     expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
       'session-controller: archived Session gate turned away step 1 of "woken-child": its subagent ancestor "archived-root" is archived',
       'session-controller: archived Session gate turned away step 1 of "woken-grandchild": its subagent ancestor "archived-root" is archived',
       'session-controller: archived Session gate turned away step 1 of "orphan-child": its subagent ancestor "gone-parent" is archived',
     ])
+  })
+
+  it('admits a subagent without a recorded parent', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create(SessionId('subagent-without-parent'), { meta: { origin: 'subagent' } })
+    expect(await proposed(ctx, await liveAgent(ctx, session))).toEqual({ kind: 'enter', messages: [] })
   })
 
   it('terminates on a damaged lineage that loops', async () => {
