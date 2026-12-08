@@ -58,11 +58,12 @@ export function beijingToday(now: Date): string {
 
 /**
  * Inclusive calendar days from one Beijing date to another.
- * @param from - First date.
- * @param to - Last date.
- * @returns The day count; 0 when either is not a date or `to` is before `from`.
+ * @param from - First date, or null for an open endpoint.
+ * @param to - Last date, or null for an open endpoint.
+ * @returns The day count, or 0 for an incomplete, invalid, or reversed range.
  */
-export function rankSpanDays(from: string, to: string): number {
+export function rankSpanDays(from: string | null, to: string | null): number {
+  if (from === null || to === null) return 0
   const start = rankDayNumber(from)
   const end = rankDayNumber(to)
   return start === undefined || end === undefined || end < start ? 0 : end - start + 1

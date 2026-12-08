@@ -3,11 +3,18 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountMuseDataTools } from '../src/data-tools.ts'
 import { MuseDataError, type MuseDataStationClient, type MuseRankBoard } from '../src/data-station.ts'
 import { beijingToday, rankCommand, rankFilterProblem, rankSpanDays, rankTable, readRank } from '../src/data-rank.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from '../src/types.ts'
+
+
+vi.mock('@deepseek-ai/dsh-util-values', async (original) => {
+  const values = await original<typeof import('@deepseek-ai/dsh-util-values')>()
+  return { ...values, snapshotJsonValue: vi.fn(values.snapshotJsonValue) }
+})
 
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) })
@@ -216,6 +223,8 @@ it('rejects out-of-range rank filters before asking the station to read a list',
   expect(station.rankBoard).not.toHaveBeenCalled()
   expect(rankSpanDays('not a date', '2026-12-04')).toBe(0)
   expect(rankSpanDays('2026-12-01', 'not a date')).toBe(0)
+  expect(rankSpanDays(null, '2026-12-04')).toBe(0)
+  expect(rankSpanDays('2026-12-01', null)).toBe(0)
 })
 
 it('displays the source ID and word count for an untitled collected novel', async () => {
@@ -325,5 +334,60 @@ it('ignores rank card metadata that cannot be restored', async () => {
     { kind: 'muse_rank_card', view: null }, { kind: 'muse_rank_card', view: {} }, { kind: 'muse_rank_card', view: { items: 'invalid' } },
   ]) {
     expect(tool?.presentResult?.({}, { meta, content: [], isError: false })).toBeUndefined()
+  }
+})
+
+it('keeps unknown category labels and omits unavailable metrics from Douyin results', async () => {
+  const { rank, station } = await fixture()
+  station.rankOptions.mockResolvedValue({ ...options, categories: [] })
+  station.douyinCollection.mockResolvedValueOnce({
+    total: 1, page: 1, limit: 20, items: [{
+      id: 'douyin-mix:22', title: '海边邮局', category: 'real',
+      firstCollectedAt: '2026-12-01T00:00:00Z', work: null, topic: null,
+    }],
+  })
+  const result = await rank({ platform: 'douyin' })
+  expect(result.value).toMatchObject({ works: [{ title: '海边邮局', category: 'real', rank: 1 }] })
+  const content = JSON.stringify(result.content)
+  expect(content).not.toContain('播放量')
+  expect(content).not.toContain('日增')
+  expect(result.meta).toMatchObject({ view: { items: [{ values: [null, null] }] } })
+})
+
+it('does not give unrelated tool output a rank presentation', async () => {
+  const { ctx } = await fixture()
+  const tool = ctx.tools.get('data_station_rank')
+  if (tool === undefined) throw new Error('Expected the rank tool')
+  expect(tool.output.render({}, ['unrelated'])).toEqual([{ type: 'text', text: '["unrelated"]' }])
+  expect(tool.output.presentationMeta?.({}, null)).toBeUndefined()
+})
+
+it('reports ambiguous station lists without sending a read', async () => {
+  const { rank, station } = await fixture()
+  const original = options.platforms.find(platform => platform.id === 'hongguo')
+  if (original === undefined) throw new Error('Expected Hongguo options')
+  const duplicate = { ...original, label: '候选站', defaultList: 'reserve', lists: [{ id: 'reserve', label: '候选', kind: 'collected' as const, category: null }] }
+  station.rankOptions.mockResolvedValueOnce({ ...options, platforms: [...options.platforms, duplicate] })
+  expect((await rank({ platform: '候选站' })).value).toMatchObject({
+    state: 'error', code: 'invalid-input', guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。',
+  })
+  expect(station.catalog).not.toHaveBeenCalled()
+})
+
+it('returns an invalid-response error when the rank card cannot be saved as JSON', async () => {
+  const { rank, station } = await fixture()
+  station.catalog.mockResolvedValueOnce({ items: [], total: 0, page: 1, limit: 20 })
+  const real = await vi.importActual<typeof import('@deepseek-ai/dsh-util-values')>('@deepseek-ai/dsh-util-values')
+  const snapshot = vi.mocked(snapshotJsonValue)
+  snapshot.mockImplementation((value) => {
+    if (typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'muse_rank_card') return undefined
+    return real.snapshotJsonValue(value)
+  })
+  try {
+    const result = await rank({})
+    expect(result.value).toMatchObject({ state: 'error', code: 'invalid-response' })
+    expect(result.meta).toBeUndefined()
+  } finally {
+    snapshot.mockRestore()
   }
 })
