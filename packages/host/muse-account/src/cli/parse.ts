@@ -65,13 +65,13 @@ function globalsOf(argv: readonly string[]): { globals: MuseCliGlobals; help: bo
   let version = false
   let session: string | undefined
   const rest: string[] = []
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] ?? ''
+  const args = argv.values()
+  for (const token of args) {
     if (token === '--json') json = true
     else if (token === '--help' || token === '-h') help = true
     else if (token === '--version' || token === '-v') version = true
     else if (token === '--session' || token.startsWith('--session=')) {
-      const value = token === '--session' ? argv[++index] : token.slice('--session='.length)
+      const value = token === '--session' ? args.next().value : token.slice('--session='.length)
       if (value === undefined || value === '') throw new MuseCliUsageError('--session 后面要跟登录文件的路径。')
       session = value
     } else rest.push(token)
@@ -88,8 +88,8 @@ function globalsOf(argv: readonly string[]): { globals: MuseCliGlobals; help: bo
 function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine {
   const written = new Map<string, string | true>()
   let positional: string | undefined
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index] ?? ''
+  const args = tokens.values()
+  for (const token of args) {
     if (!token.startsWith('--')) {
       if (command.positional === undefined || positional !== undefined) {
         throw new MuseCliUsageError(`muse ${command.words.join(' ')} 不认「${token}」。muse help ${command.words.join(' ')} 看它的写法。`)
@@ -101,7 +101,7 @@ function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine
     const flag = command.flags.find(item => item.name === name)
     if (flag === undefined) {
       const known = command.flags.map(item => `--${item.name}`).join(' ')
-      throw new MuseCliUsageError(`muse ${command.words.join(' ')} 没有 --${name}。${known === '' ? '它不带参数。' : `能用：${known}`}`)
+      throw new MuseCliUsageError(`muse ${command.words.join(' ')} 没有 --${name}。能用：${known}`)
     }
     if (written.has(name)) throw new MuseCliUsageError(`--${name} 写了两次。`)
     if (flag.kind === 'switch') {
@@ -109,7 +109,7 @@ function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine
       written.set(name, true)
       continue
     }
-    const value = inline ?? tokens[++index]
+    const value = inline ?? args.next().value
     if (value === undefined || value.startsWith('--')) throw new MuseCliUsageError(`--${name} 后面要跟一个值。`)
     written.set(name, value)
   }
@@ -135,7 +135,7 @@ function readOf(line: MuseCliLine, day: MuseCliDay): Extract<MuseCliRequest, { k
     filledBy[arg] = by
   }
   if (line.positional !== undefined && command.positional !== undefined) {
-    set(command.positional.arg, command.positional.read?.(line.positional) ?? line.positional, command.positional.name)
+    set(command.positional.arg, command.positional.read(line.positional), command.positional.name)
   }
   for (const flag of command.flags) {
     const value = line.written.get(flag.name)

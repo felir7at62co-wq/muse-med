@@ -46,7 +46,7 @@ export interface MuseCliPositional {
   readonly arg: string
   readonly help: string
   readonly required: boolean
-  readonly read?: (written: string) => MuseCliArg
+  readonly read: (written: string) => MuseCliArg
 }
 
 /** One parsed command line of a table command. */
@@ -89,7 +89,7 @@ export interface MuseCliCommand {
   readonly summary: string
   readonly examples: readonly string[]
   readonly positional?: MuseCliPositional
-  readonly flags: readonly MuseCliFlag[]
+  readonly flags: readonly [MuseCliFlag, ...MuseCliFlag[]]
   /** The ability one command line reads. */
   readonly ability: (line: MuseCliLine) => string
   /**
