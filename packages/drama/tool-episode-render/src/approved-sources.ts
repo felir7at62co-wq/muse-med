@@ -1,12 +1,16 @@
 /** Check selected media against the current episode's approved package picks. */
 import { createHash } from 'node:crypto'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { z } from 'zod'
 import { fileSha256 } from './cache.ts'
 import type { EpisodePaths } from './paths.ts'
 import type { ShotSource } from './types.ts'
 import { localClipRepairBindingSchema, type LocalClipRepairBinding } from './local-clip-evidence.ts'
-import { verifySourceQa, type SourceProcessingEvidence, type SourceQaStagedAccess, type SourceQaVerifier,
+import { sameSourceDialogueTrialSchema } from './same-source-dialogue-trial.ts'
+import type { SameSourceDialogueSourceBinding } from './same-source-dialogue-origin.ts'
+import { isSameSourceDialogueTrialOutput, verifySourceQa, type SourceProcessingEvidence, type SourceQaStagedAccess, type SourceQaVerifier,
   type SourceQaVerification } from './source-qa.ts'
 
 interface ReviewedShot {
@@ -18,6 +22,8 @@ interface ReviewedShot {
   readonly requiresLocalRepairClock?: true
   /** Present after strict review: the exact clip repair the reviewing Session produced. */
   readonly localRepair?: LocalClipRepairBinding
+  /** Present after strict review so archiving can require same-version sound evidence. */
+  readonly sameSourceDialogue?: SameSourceDialogueSourceBinding
   readonly sourceQa?: SourceQaVerification
 }
 
@@ -65,7 +71,8 @@ function validErasureInterval(value: unknown): boolean {
 }
 
 async function verifyDownload(project: string, receiptPath: unknown, media: string, sha256: string | undefined,
-  label: string, capture: (path: string, sha256: string) => void, urlSha256?: string, staged?: SourceQaStagedAccess): Promise<void> {
+  label: string, capture: (path: string, sha256: string) => void, urlSha256?: string, staged?: SourceQaStagedAccess,
+): Promise<{ receiptPath: string; urlSha256: string; erasureOrigin: unknown }> {
   const file = await evidenceFile(project, receiptPath, label, staged)
   const bytes = await (staged === undefined ? readFile(file) : staged.read(file))
   const download = document(bytes, file)
@@ -77,6 +84,91 @@ async function verifyDownload(project: string, receiptPath: unknown, media: stri
     throw new Error(`${label} 正式下载回执与本次选片或原声的字节、结果来源不符。`)
   }
   capture(file, digest(bytes))
+  return { receiptPath: file, urlSha256: download.source_sha256, erasureOrigin: download.subtitle_erasure }
+}
+
+const id = z.number().int().positive()
+const sameSourceDialogueReview = z.strictObject({
+  original: z.strictObject({ episode_id: id, task_id: id, subtask_id: id, first_result_id: id,
+    source_path: z.string().min(1), source_sha256: z.hash('sha256'), download_receipt_path: z.string().min(1) }),
+  trial_receipt_path: z.string().min(1),
+  pronunciation_evidence_ids: z.array(z.uuidv4()).min(1).max(24).refine(ids => new Set(ids).size === ids.length),
+})
+
+function positiveId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function sameSourceDialoguePending(label: string): HarnessError {
+  return new HarnessError(`${label} SOURCE_SAME_SOURCE_DIALOGUE: 同源修音需要同片画音及实际原片、换序、试听和读音证据。`,
+    'SOURCE_SAME_SOURCE_DIALOGUE_PENDING')
+}
+
+async function verifySameSourceDialogueFiles(paths: EpisodePaths, review: Record<string, unknown>, row: ShotSource,
+  plan: Record<string, unknown> | undefined, tasks: readonly unknown[], videoSha256: string, audioSha256: string | undefined,
+  label: string, capture: (path: string, sha256: string) => void, staged?: SourceQaStagedAccess,
+): Promise<SameSourceDialogueSourceBinding> {
+  const declaration = sameSourceDialogueReview.safeParse(review.same_source_dialogue)
+  const task = tasks[Number(row.package) - 1]
+  if (!declaration.success || !positiveId(plan?.script_id) || !record(task) || !positiveId(task.storyboard_id)
+    || (task.index ?? (plan.version === 1 ? task.package : undefined)) !== row.package
+    || (task.package !== undefined && task.package !== row.package)
+    || !Array.isArray(task.shots) || !task.shots.includes(row.shot) || review.storyboard_id !== task.storyboard_id
+    || review.subtitle_cleanup !== 'not_required' || review.original_download_receipt_path !== undefined
+    || review.subtitle_erasure !== undefined || review.video_upscale !== undefined || review.source_clock_conform !== undefined
+    || review.local_dialogue_patch !== undefined || review.local_picture_patch !== undefined
+    || review.audio_sha256 !== videoSha256 || audioSha256 !== videoSha256) {
+    throw sameSourceDialoguePending(label)
+  }
+  const { original, trial_receipt_path: trialReceipt, pronunciation_evidence_ids: pronunciationEvidenceIds } = declaration.data
+  if (plan.episode_id !== original.episode_id && (plan.version !== 1 || plan.episode_id !== undefined)) {
+    throw sameSourceDialoguePending(label)
+  }
+  const project = staged?.project ?? await realpath(paths.project)
+  const [output, receiptPath, config] = await Promise.all([
+    evidenceFile(project, row.video, label, staged), evidenceFile(project, trialReceipt, label, staged),
+    evidenceFile(project, 'project_config.json', label, staged),
+  ])
+  if (resolve(project, row.video) !== output || !isSameSourceDialogueTrialOutput(project, output)
+    || resolve(project, trialReceipt) !== receiptPath || receiptPath !== resolve(dirname(output), 'trial.json')) {
+    throw sameSourceDialoguePending(label)
+  }
+  const readEvidence = (path: string) => staged === undefined ? readFile(path) : staged.read(path)
+  const [trialBytes, configBytes] = await Promise.all([readEvidence(receiptPath), readEvidence(config)])
+  const parsed = sameSourceDialogueTrialSchema.safeParse(document(trialBytes, receiptPath))
+  if (!parsed.success || document(configBytes, config).jubian_script_id !== plan.script_id) {
+    throw sameSourceDialoguePending(label)
+  }
+  const trial = parsed.data
+  const reordered = trial.reordered
+  if (trial.project !== project || reordered.project !== project || trial.episode !== paths.episode
+    || reordered.episode !== paths.episode || trial.output.path !== output || trial.output.sha256 !== videoSha256
+    || original.source_sha256 !== reordered.original.sha256
+    || new Set([videoSha256, reordered.original.sha256, reordered.output.sha256]).size !== 3
+    || new Set([output, reordered.original.path, reordered.output.path]).size !== 3) {
+    throw sameSourceDialoguePending(label)
+  }
+  const verifyParent = async (media: typeof reordered.original) => {
+    const path = await evidenceFile(project, media.path, label, staged)
+    if (media.path !== path || isSameSourceDialogueTrialOutput(project, path)
+      || await (staged === undefined ? fileSha256(path) : staged.hash(path)) !== media.sha256) {
+      throw sameSourceDialoguePending(label)
+    }
+    capture(path, media.sha256)
+    return path
+  }
+  const [originalPath] = await Promise.all([verifyParent(reordered.original), verifyParent(reordered.output)])
+  if (resolve(project, original.source_path) !== originalPath) throw sameSourceDialoguePending(label)
+  const transport = await verifyDownload(project, original.download_receipt_path, originalPath, original.source_sha256,
+    label, capture, undefined, staged)
+  if (transport.erasureOrigin !== undefined) throw sameSourceDialoguePending(label)
+  capture(receiptPath, digest(trialBytes))
+  capture(config, digest(configBytes))
+  return { project, episode: paths.episode, output, sha256: videoSha256, trial,
+    scriptId: plan.script_id, episodeId: original.episode_id, storyboardId: task.storyboard_id,
+    original: { task_id: original.task_id, subtask_id: original.subtask_id, first_result_id: original.first_result_id,
+      path: originalPath, sha256: original.source_sha256, receiptPath: transport.receiptPath, urlSha256: transport.urlSha256 },
+    pronunciationEvidenceIds }
 }
 
 async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, unknown>, row: ShotSource,
@@ -94,15 +186,16 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
   const output = await evidenceFile(paths.project, row.video, label, staged)
   const parsed = localClipRepairBindingSchema.safeParse({ project: staged?.project ?? await realpath(paths.project),
     episode: paths.episode, original: { path: original, sha256: originalSha256 }, output: { path: output, sha256: videoSha256 },
-    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds })
-  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。`)
+    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds,
+    ...(operation.frame_order === undefined ? {} : { frameOrder: operation.frame_order }) })
+  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。换序时须保留本次工具回执的实际分段顺序。`)
   capture(original, originalSha256)
   return parsed.data
 }
 
 async function verifyContentEvidence(project: string, review: Record<string, unknown>, row: ShotSource,
   videoSha256: string, audioSha256: string | undefined, label: string, capture: (path: string, sha256: string) => void,
-  staged: SourceQaStagedAccess | undefined, verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
+  staged: SourceQaStagedAccess | undefined, verifyLocalSource?: () => Promise<SourceProcessingEvidence>,
 ): Promise<SourceProcessingEvidence | undefined> {
   const checks = review.content_review
   if (!record(checks) || checks.embedded_subtitles !== 'absent' || contentChecks.some(key => checks[key] !== 'pass')) {
@@ -113,7 +206,7 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   }
   const reviewedFrames = await Promise.all(review.review_frames.map(frame => evidenceFile(project, frame, label, staged)))
   for (const frame of reviewedFrames) capture(frame, await (staged === undefined ? fileSha256(frame) : staged.hash(frame)))
-  if (verifyLocalClip !== undefined) return { localRepair: await verifyLocalClip() }
+  if (verifyLocalSource !== undefined) return await verifyLocalSource()
   if (review.subtitle_cleanup !== 'clean') {
     if (hasSeparateAudio(project, row) && audioSha256 !== undefined && audioSha256 !== videoSha256) {
       throw new Error(`${label} 独立原声音轨缺少可验证的原片复验，不能按未处理片归档。`)
@@ -221,10 +314,12 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
   }
   let packageSha256: string | undefined
   let packageCount = 0
+  let plan: Record<string, unknown> | undefined
+  let videoTasks: readonly unknown[] = []
   if (approvedPackages.length > 0 || (delivering && reviews.size > 0)) {
     const file = resolve(paths.project, 'episode_packages', paths.episode, 'package.json')
     const bytes = await (staged === undefined ? readFile(file) : staged.read(file))
-    const plan = document(bytes, file)
+    plan = document(bytes, file)
     const tasks = plan.video_tasks
     if (plan.episode !== paths.episode || !Array.isArray(tasks) || tasks.length === 0
       || tasks.some((task: unknown) => !record(task) || !Array.isArray(task.shots) || task.shots.length === 0
@@ -232,6 +327,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
       throw new Error(`EP${paths.episode} 编译分包清单的集号或包内容无效。`)
     }
     packageCount = tasks.length
+    videoTasks = tasks
     packageSha256 = digest(bytes)
     const selected = new Set(rows.map(row => row.package))
     if (rows.some(row => row.package === undefined || row.package > packageCount)
@@ -246,7 +342,16 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     const separate = hasSeparateAudio(paths.project, row)
     const approved = row.package === undefined ? undefined : reviews.get(row.package)
     const label = `EP${paths.episode} 镜头 ${row.shot}${row.package === undefined ? '' : ` P${row.package}`}`
-    if (approved?.row.status !== 'approved') {
+    const approvedRow = approved?.row
+    const sameSourceDeclared = approvedRow?.same_source_dialogue !== undefined
+    const sameSourcePath = [row.video, row.audio].some(file => isSameSourceDialogueTrialOutput(paths.project, file))
+    const markedApproved = approvedRow?.status === 'approved'
+    if ((sameSourceDeclared && (!sameSourcePath || approvedRow.local_clip_repair !== undefined))
+      || (sameSourcePath && (separate || ((delivering || markedApproved) && (!sameSourceDeclared || !markedApproved))))
+      || ((sameSourceDeclared || sameSourcePath) && delivering && !requireContent)) {
+      throw sameSourceDialoguePending(label)
+    }
+    if (approved === undefined || approved.row.status !== 'approved') {
       if (delivering && (requireContent || separate || reviews.size > 0)) {
         throw new Error(`${label} 缺少本集选源审核，独立原声音频须有明确来源后才能归档。`)
       }
@@ -276,6 +381,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     }
     let sourceQa: SourceQaVerification | undefined
     let localRepair: LocalClipRepairBinding | undefined
+    let sameSourceDialogue: SameSourceDialogueSourceBinding | undefined
     if (requireContent) {
       const contentFiles = new Map<string, string>()
       const capture = (path: string, sha256: string): void => {
@@ -283,10 +389,14 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         if (previous !== undefined && previous !== sha256) throw new Error(`${label} 审核证据在核验期间已变化。`)
         contentFiles.set(path, sha256)
       }
-      const verifyClip = review.local_clip_repair !== undefined
-        ? () => verifyLocalClipFiles(paths, review, row, videoSha256, audioSha256, label, capture, staged) : undefined
+      const verifyLocalSource = sameSourceDeclared ? async () => ({
+        sameSourceDialogue: await verifySameSourceDialogueFiles(paths, review, row, plan, videoTasks,
+          videoSha256, audioSha256, label, capture, staged),
+      }) : review.local_clip_repair !== undefined ? async () => ({
+        localRepair: await verifyLocalClipFiles(paths, review, row, videoSha256, audioSha256, label, capture, staged),
+      }) : undefined
       const processing = await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label, capture, staged,
-        verifyClip)
+        verifyLocalSource)
       try {
         sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
           originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,
@@ -294,6 +404,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
           ...processing })
       } catch (error) { throw sourceQaFailure(label, row.video, error) }
       localRepair = processing?.localRepair
+      sameSourceDialogue = processing?.sameSourceDialogue
       sourceQa = { ...sourceQa, files: [...sourceQa.files,
         ...[...contentFiles].map(([path, sha256]) => ({ path, sha256 })),
         { path: resolve(paths.project, 'reviews', `ep${paths.episode}-p${String(row.package).padStart(2, '0')}.json`), sha256: approved.sha256 },
@@ -301,8 +412,9 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     }
     verified.push({ shot: row.shot, videoSha256,
       ...(audioSha256 === undefined ? {} : { audioSha256 }), reviewSha256: approved.sha256,
-      ...(review.local_clip_repair === undefined ? {} : { requiresLocalRepairClock: true as const }),
+      ...(review.local_clip_repair === undefined && !sameSourceDeclared ? {} : { requiresLocalRepairClock: true as const }),
       ...(localRepair === undefined ? {} : { localRepair }),
+      ...(sameSourceDialogue === undefined ? {} : { sameSourceDialogue }),
       ...(sourceQa === undefined ? {} : { sourceQa }) })
   }
   for (const shot of verified) for (const file of shot.sourceQa?.files ?? []) {

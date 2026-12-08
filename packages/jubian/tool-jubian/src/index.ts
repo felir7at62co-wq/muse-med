@@ -1425,6 +1425,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       page_num: ARGS.page_num, page_size: ARGS.page_size,
       task_id: ARGS.task_id, script_id: ARGS.script_id,
       model_id: ARGS.model_id, task_name: ARGS.task_name,
+      erasure_fallback_for_key: { type: 'string', description: '仅去字幕备用渠道使用。填写同一原片明确被拒且未受理的原 idempotency_key，并使用新 idempotency_key。' },
       platform_id: { type: 'string', description: '去字幕可选：task_type=10 目录的精确 platformId。' },
       erase_mode: { type: 'string', enum: ['automatic', 'region'], description: '新列出的去字幕模型须显式选自动或区域擦除；已知模型省略时沿用原路由。' },
       only_if_verified_free: { type: 'boolean', description: '仅用于去字幕。为 true 时禁止估算，提交前必须核实本次实时目录精确匹配已知免费路线；无证明时不发送，即使项目仍有预算。' },

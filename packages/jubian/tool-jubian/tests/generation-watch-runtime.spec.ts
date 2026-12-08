@@ -115,6 +115,14 @@ it.each([false, true])('restores a partially verified batch without another PUT 
   const createRuntime = (store: GenerationWatchStore): GenerationWatchRuntime => new GenerationWatchRuntime({ store, client, ledger,
     watchPollIntervalMs: 20, watchTimeoutMs: 5000, deliver, warn, withoutInitiator: async operation => operation() })
   const store = new GenerationWatchStore(join(root, 'watches'))
+  // Observe completed writes in the fixture instead of holding the Windows
+  // destination open every 10 ms while its atomic replacement is in flight.
+  const putBeforeRestart = store.put.bind(store)
+  let scheduled = false
+  vi.spyOn(store, 'put').mockImplementation(async (run) => {
+    await putBeforeRestart(run)
+    scheduled ||= run.nextPollAt !== undefined
+  })
   const first = createRuntime(store)
   let restored: GenerationWatchRuntime | undefined
   try {
@@ -124,7 +132,7 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     expect(initial).toBe(true)
     await first.finishDispatch(id, { results: [{ idempotency_key: keys[0], status: 'submitted', task_id: '42' },
       { idempotency_key: keys[1], status: 'reconcile_required', early_task_id: '999' }] })
-    await vi.waitFor(async () => { expect((await store.load(id))?.nextPollAt).toBeDefined() }, { timeout: 2000, interval: 10 })
+    await vi.waitFor(() => { expect(scheduled).toBe(true) }, { timeout: 2000, interval: 10 })
     await first.close()
     const before = await store.load(id)
     expect(before?.packs.map(pack => pack.taskId)).toEqual([42, undefined])
@@ -135,11 +143,15 @@ it.each([false, true])('restores a partially verified batch without another PUT 
 
     providerReady = true
     const restoredStore = new GenerationWatchStore(join(root, 'watches'))
+    const putAfterRestart = restoredStore.put.bind(restoredStore)
+    let delivered = false
+    vi.spyOn(restoredStore, 'put').mockImplementation(async (run) => {
+      await putAfterRestart(run)
+      delivered ||= run.notice?.deliveredAt !== undefined
+    })
     restored = createRuntime(restoredStore)
     restored.start()
-    await vi.waitFor(async () => {
-      expect((await restoredStore.load(id))?.notice?.deliveredAt).toBeDefined()
-    }, { timeout: 2000, interval: 10 })
+    await vi.waitFor(() => { expect(delivered).toBe(true) }, { timeout: 2000, interval: 10 })
     const after = await restoredStore.load(id)
     expect(after?.deadlineAt).toBe(before?.deadlineAt)
     expect(after?.packs.map(pack => [pack.taskId, pack.outcome?.status, pack.outcome?.outputs?.[0]?.subtask_id])).toEqual(duplicate

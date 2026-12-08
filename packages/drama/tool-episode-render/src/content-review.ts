@@ -62,7 +62,13 @@ export interface ContentReviewReceipt {
 
 type Row = Record<string, unknown>
 const dimensions = ['physical_logic', 'continuity'] as const
+const defectDimensions = new Map<unknown, string>([
+  ['identity', '角色身份'], ['wardrobe', '服装造型'], ['speaker', '对白开口人'],
+])
 function fail(reason: string): never { throw Error(`CONTENT_REVIEW_PENDING: ${reason} 保留工作候选，修复对应时段并复验后再交付；不自动购买转写。`) }
+function repairRequired(reason: string): never {
+  throw Error(`CONTENT_REVIEW_REPAIR_REQUIRED: ${reason} 保留工作候选，修复对应时段并复验后再交付。`)
+}
 const object = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
@@ -135,6 +141,7 @@ export async function verifyEpisodeContentReview(input: {
   const files = [{ path: saved.path, sha256: saved.sha256 }]
   for (const [index, target] of [...sources, content.output].entries()) {
     const source = input.sources[index], final = index === sources.length
+    const targetName = final ? '成片' : `第${String(target.shot)}镜分包`
     const expected = final ? input.outputSha256 : source?.sha256
     if (!hash(expected) || (!final && target.shot !== source?.shot) || target.sha256 !== expected || !text(target.source)
       || (final && !equalPath(resolve(input.project, target.source), input.output))) fail('内容审查引用了其他分包或成片版本。')
@@ -170,19 +177,34 @@ export async function verifyEpisodeContentReview(input: {
       if (!text(frame.id) || frameIds.has(frame.id) || !number(frame.decoded_time)
         || frame.decoded_time < 0 || frame.decoded_time >= duration) fail('实际观察帧身份或解码时间无效。')
       frameIds.add(frame.id)
+      if (!object(frame.observation) || frame.observation.character_checks === undefined) continue
+      for (const check of rows(frame.observation.character_checks, '角色参考对照')) {
+        if (check.status !== 'mismatch') continue
+        if (!text(check.character) || !text(check.reference_asset_id) || !text(check.reason)) fail('角色参考对照缺少角色、参考资产或依据。')
+        repairRequired(`${targetName} ${frame.decoded_time.toFixed(3)}秒 ${check.character} 与参考资产 ${check.reference_asset_id} 不一致：${check.reason}`)
+      }
     }
     if (!frameIds.size) fail('内容判断没有实际观察帧。')
     if (report.value.event_groups !== undefined && rows(report.value.event_groups, '动作事件').some(event =>
       typeof event.uncertainty !== 'string' || hasReviewUncertainty(event.uncertainty))) fail('已观察动作事件仍有未决疑点。')
     for (const dimension of dimensions) coverage(checks, dimension, duration)
     for (const check of checks) {
-      if (!dimensions.includes(check.dimension as typeof dimensions[number]) || !text(check.expected)
+      const defect = defectDimensions.get(check.dimension)
+      if ((defect === undefined && !dimensions.includes(check.dimension as typeof dimensions[number])) || !text(check.expected)
         || !Array.isArray(check.frame_ids) || check.frame_ids.length < 2
         || new Set(check.frame_ids).size !== check.frame_ids.length) fail('内容判断须说明预期并引用至少两张不同实际观察帧。')
+      if (defect !== undefined && (!number(check.start_seconds) || !number(check.end_seconds) || check.start_seconds < 0
+        || check.end_seconds <= check.start_seconds || check.end_seconds > duration + 0.001 || !text(check.reason)
+        || (check.status !== 'ok' && check.status !== 'issue' && check.status !== 'unverified'))) fail(`${defect}专项判断的时段、依据或结论无效。`)
       for (const id of check.frame_ids) {
         const frame = frames.find(row => row.id === id)
         if (frame === undefined || !number(frame.decoded_time) || frame.decoded_time < Number(check.start_seconds)
           || frame.decoded_time > Number(check.end_seconds)) fail('内容判断的帧与所述时段不符。')
+      }
+      if (defect !== undefined && check.status !== 'ok') {
+        const detail = `${targetName} ${String(check.start_seconds)}–${String(check.end_seconds)}秒 ${defect}。预期 ${check.expected}；观察 ${String(check.reason)}`
+        if (check.status === 'issue') repairRequired(detail)
+        fail(detail)
       }
     }
     for (const dimension of dimensions) {

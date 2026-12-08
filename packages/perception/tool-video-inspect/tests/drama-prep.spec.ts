@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, stat as readStat, symlink, writeFile } fr
 import * as Net from 'node:net'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DramaReadAhead, readAheadNote } from '../src/drama-prep.ts'
@@ -212,6 +212,34 @@ it('says nothing about waiting episodes unless some wait while none runs and the
   expect(readAheadNote(0, 2, true)).toBeUndefined()
   expect(readAheadNote(0, 2, false)).toMatch(/^有 2 集在排队，但现在没有任何一集在处理.*video_ocr 当场识别。$/u)
 })
+
+it('reports the read-ahead note when another drama holds the shared worker', async () => {
+  const h = await setup(REVIEW)
+  await drama(h, ['第1集.mp4'])
+  await mkdir(join(h.root, 'waiting'))
+  await episode(h, 'waiting/第1集.mp4', 'blue')
+  const bridge = contentBridge()
+  const runMedia = bridge.run.getMockImplementation() as typeof Media.runMedia
+  const held = Promise.withResolvers<undefined>()
+  let entered = false
+  bridge.run.mockImplementation(async (...args) => {
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1'))) {
+      entered = true
+      await held.promise
+    }
+    return await runMedia(...args)
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+  try {
+    await status(h)
+    await vi.waitFor(() => { expect(entered).toBe(true) }, { timeout: 15_000 })
+    const waiting = await run(h, 'waiting')
+    expect(waiting).toMatchObject({ running: 0, queued: 1, episodes: [{ status: 'queued', ahead: 0 }] })
+    expect(waiting.note).toMatch(/^有 1 集在排队.*video_ocr 当场识别。$/u)
+  } finally {
+    held.resolve(undefined)
+  }
+}, 30_000)
 
 it('keeps an unchanged directory\'s registration and lists a changed directory again', async () => {
   const h = await setup(REVIEW)
@@ -432,7 +460,7 @@ it('probes each episode within its own command deadline', async () => {
   await h.load({ prepDirectory: h.prepDirectory })
   const started = Date.now(), probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!spec.argv[0]?.endsWith('ffprobe')) return probe(spec)
+    if (!/^ffprobe(?:\.exe)?$/iu.test(basename(spec.argv[0] ?? ''))) return probe(spec)
     const aborted = new Promise<never>((_resolve, reject) => {
       spec.signal?.addEventListener('abort', () => {
         _resolve(new Error('unreachable') as never)

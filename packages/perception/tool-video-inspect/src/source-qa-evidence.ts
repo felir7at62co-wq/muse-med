@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Session } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-query'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { hasReviewUncertainty, installReviewState, pendingReview, reviewEvidenceJson, reviewsOf, type VideoReviewReader } from './review-state.ts'
 import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQaStateReader } from './source-qa-state.ts'
@@ -18,7 +19,7 @@ export interface VideoObservationEvidenceBinding {
   readonly inspectionPath: string
   /** Expected complete observation artifact SHA-256. */
   readonly inspectionSha256: string
-  /** Owning current Session identity; another Session cannot lend approval. */
+  /** Exact issuing Session identity, either the caller or its direct reviewer in the same workspace. */
   readonly sessionId: string
   /** Current durable review identity. */
   readonly reviewId: string
@@ -87,27 +88,51 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   binding: VideoObservationEvidenceBinding, signal: AbortSignal, readReviews: VideoReviewReader,
   readSourceQa: SourceQaStateReader,
   ocrBinding?: Pick<VideoSourceQaEvidenceBinding, 'ocrPath' | 'ocrSha256'>): Promise<void> {
-  if (session === undefined || binding.sessionId !== session.id) throw Error(ocrBinding === undefined
+  if (session === undefined) throw Error(ocrBinding === undefined
     ? 'SOURCE_QA_SESSION: 需当前会话实际完整审看记录，不能借用其他会话认可。'
     : 'SOURCE_QA_SESSION: 需当前会话实际OCR和完整审看记录，不能借用其他会话认可。')
   signal.throwIfAborted()
   const policy = ctx.sandboxPolicy.resolve({ session })
-  const source = await ctx.fs.resolve(binding.mediaPath, { cwd: policy.workspaceRoot, signal })
   const reviewTool = ctx.tools.get('video_source_review') === undefined ? 'video_inspect' : 'video_source_review'
   const sameTarget = async (file: string, target: FsTarget): Promise<boolean> => {
     try { return (await ctx.fs.resolve(file, { cwd: policy.workspaceRoot, signal })).targetKey === target.targetKey }
     catch { signal.throwIfAborted(); return false }
   }
-  let review: ReturnType<typeof reviewsOf>[string] | undefined
-  for (const candidate of Object.values(reviewsOf(readReviews, session))) {
-    if (candidate.id === binding.reviewId && await sameTarget(candidate.path, source)) { review = candidate; break }
+  const readOwner = (owner: Session) => ({
+    id: owner.id,
+    root: ctx.sandboxPolicy.resolve({ session: owner }).workspaceRoot,
+    reviews: Object.values(reviewsOf(readReviews, owner)).filter(review => review.id === binding.reviewId)
+      .map(review => ({ review, owned: sourceQaOwnsReview(readSourceQa, owner, review.id, review.path) })),
+    issuance: sourceQaStateOf(readSourceQa, owner),
+  })
+  const readIssuer = async () => {
+    if (binding.sessionId === session.id) return readOwner(session)
+    const invalid = 'SOURCE_QA_SESSION: 只接受当前会话或同工作区直属审片子任务的签发结果。'
+    if (session.header.origin === 'subagent') throw Error(invalid)
+    const id = SessionId(binding.sessionId)
+    const readDirectReviewer = (candidate: Session) => candidate.id === id && candidate.header.origin === 'subagent'
+      && candidate.header.parentSession === session.id ? readOwner(candidate) : undefined
+    const live = ctx.get('sessions')?.get(id)
+    const issuer = live === undefined
+      ? await ctx.get('sessionQuery')?.inspectSession(id, readDirectReviewer, signal) : readDirectReviewer(live)
+    if (issuer === undefined) throw Error(invalid)
+    const root = await ctx.fs.resolve(policy.workspaceRoot, { cwd: policy.workspaceRoot, signal })
+    if (!await sameTarget(issuer.root, root)) throw Error(invalid)
+    return issuer
   }
+  const issuer = await readIssuer()
+  const source = await ctx.fs.resolve(binding.mediaPath, { cwd: policy.workspaceRoot, signal })
+  let selected: typeof issuer.reviews[number] | undefined
+  for (const candidate of issuer.reviews) {
+    if (await sameTarget(candidate.review.path, source)) { selected = candidate; break }
+  }
+  const review = selected?.review
   if (review === undefined || review.id !== binding.reviewId || pendingReview(review) !== 0 || review.frames.length === 0
     || review.scanned_until < review.duration || review.frames.some(frame => !frame.exposed || frame.image === undefined
       || frame.observation === undefined || hasReviewUncertainty(frame.observation.uncertainty))) {
     throw Error(`SOURCE_QA_REVIEW: 当前视频仍需${reviewTool}完整scan、next实际看图及observe；缺口可通过scan.timestamps_seconds免费补看。`)
   }
-  if (!sourceQaOwnsReview(readSourceQa, session, review.id, review.path)) {
+  if (selected?.owned !== true) {
     throw Error('SOURCE_QA_SESSION: 源片审看来自继承会话，当前会话须重新扫描并实际审看。')
   }
   const captured = JSON.stringify(review)
@@ -129,35 +154,37 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   catch { throw Error(invalidReport) }
   // Checkpoint restoration can reorder JSON object fields. Issuance still binds the exact file bytes.
   if (!isDeepStrictEqual(report, JSON.parse(reviewEvidenceJson(review)))) throw Error(invalidReport)
-  const issuance = sourceQaStateOf(readSourceQa, session)
-  const pending = (names: readonly string[]) => [...Object.values(issuance.native), ...Object.values(issuance.nested)]
+  const issuance = issuer.issuance
+  const pending = (state: typeof issuance, names: readonly string[]) => [...Object.values(state.native), ...Object.values(state.nested)]
     .some(name => names.includes(name))
   const pendingMessage = ocrBinding === undefined
     ? 'SOURCE_QA_TOOL_PENDING: 实际工具结果尚在提交。结束当前run_code，在下一次独立调用继续；保留已有审看文件。'
     : 'SOURCE_QA_TOOL_PENDING: 实际工具结果尚在提交。结束当前run_code，在下一次独立调用继续render或stage_delivery；保留已有OCR和审看文件。'
   if (ocr !== undefined && ocrBinding !== undefined) {
     let ocrIssued = false
-    for (const [file, issued] of Object.entries(issuance.ocr)) {
+    const ocrIssuers = issuer.id === session.id ? [issuance] : [issuance, sourceQaStateOf(readSourceQa, session)]
+    for (const [file, issued] of ocrIssuers.flatMap(state => Object.entries(state.ocr))) {
       if (issued.source_version === review.source_version && issued.sha256 === ocrBinding.ocrSha256
         && await sameTarget(file, ocr.target) && await sameTarget(issued.path, source)) { ocrIssued = true; break }
     }
     if (!ocrIssued) {
-      if (pending(['video_ocr'])) throw Error(pendingMessage)
+      if (ocrIssuers.some(state => pending(state, ['video_ocr']))) throw Error(pendingMessage)
       throw Error('SOURCE_QA_OCR: 未找到当前会话成功且绑定完整摘要的video_ocr结果；旧记录须实际重扫。')
     }
   }
   let inspected = false
   for (const [file, issued] of Object.entries(issuance.reviews)) {
-    if (issued.review_id === review.id && issued.source_version === review.source_version && issued.session_id === session.id
+    if (issued.review_id === review.id && issued.source_version === review.source_version && issued.session_id === issuer.id
       && issued.sha256 === binding.inspectionSha256 && await sameTarget(file, inspection.target)
       && await sameTarget(issued.path, source)) { inspected = true; break }
   }
   if (!inspected) {
-    if (pending(['video_inspect', 'video_source_review'])) throw Error(pendingMessage)
+    if (pending(issuance, ['video_inspect', 'video_source_review'])) throw Error(pendingMessage)
     throw Error(`SOURCE_QA_REVIEW: 报告路径不是当前会话成功${reviewTool}完整审看输出。`)
   }
-  if ((await ctx.fs.stat(source, signal))?.version !== review.source_version
-    || JSON.stringify(reviewsOf(readReviews, session)[review.path]) !== captured) throw Error('SOURCE_QA_CHANGED: 核验期间源片或观察记录变化。')
+  const latest = (await readIssuer()).reviews.find(row => row.review.path === review.path)
+  if ((await ctx.fs.stat(source, signal))?.version !== review.source_version || latest?.owned !== true
+    || JSON.stringify(latest.review) !== captured) throw Error('SOURCE_QA_CHANGED: 核验期间源片或观察记录变化。')
   if (ocrBinding !== undefined) {
     for (const frame of review.frames) {
       const check = frame.observation?.character_checks?.find(item => item.status !== 'match')

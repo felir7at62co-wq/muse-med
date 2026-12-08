@@ -117,6 +117,20 @@ describe('TaskRow', () => {
     expect(pause().getAttribute('aria-disabled')).toBeNull()
   })
 
+  it('allows a replacement row to mount while the old pause settles', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<TaskRowProps['onToggle']>>>()
+    const onToggle = vi.fn<TaskRowProps['onToggle']>(() => pending.promise)
+    const { view } = mount(active, { onToggle })
+    fireEvent.click(pause())
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(active)
+    view.unmount()
+    mount(active)
+
+    await act(async () => { pending.resolve({ failed: 'host.conflict' }) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(pause().getAttribute('aria-disabled')).toBeNull()
+  })
+
   it('asks again before it deletes: the first press names the task, the second deletes', () => {
     const { onDelete, onToggle } = mount(active)
     fireEvent.click(trash())
