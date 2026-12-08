@@ -299,11 +299,11 @@ it('names the active memory shortage when a queued call times out with no inspec
   const memory: { reason?: string } = {}
   const { slots } = scheduler({ shortage: () => memory.reason })
   const holder = await ask(slots, 'a')
-  const outcome = expect(ask(slots, 'waiting')).rejects.toMatchObject({
-    code: 'VIDEO_INSPECT_BUSY', message: expect.stringContaining('Free slots are held back because Memory is short.'),
-  })
+  const outcome = ask(slots, 'waiting').catch((failure: unknown) => failure)
   memory.reason = 'Memory is short'
   holder.release()
   await vi.advanceTimersByTimeAsync(1000)
-  await outcome
+  const failure = await outcome
+  expect(failure).toMatchObject({ code: 'VIDEO_INSPECT_BUSY' })
+  expect(String(failure)).toContain('Free slots are held back because Memory is short.')
 })
