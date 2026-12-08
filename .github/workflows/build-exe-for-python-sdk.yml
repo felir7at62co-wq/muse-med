@@ -45,7 +45,7 @@ concurrency:
   # Keep the called workflow distinct from its caller's concurrency group;
   # github.workflow identifies the caller inside a reusable workflow and keeps
   # an ordinary CI run from cancelling a full release validation on the same ref.
-  group: asset-current-target-build-single-exe-${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-ddce-build-single-exe-${{ github.workflow }}-${{ github.ref }}
   # Release-owned builds are part of an intentional publication transaction.
   cancel-in-progress: ${{ !inputs.release }}
 
@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
+          ref: 926f213c010502a0eacecb0bd38f264273b6b386
 
       - name: Resolve repository version
         id: version
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
+          ref: 926f213c010502a0eacecb0bd38f264273b6b386
 
       - uses: actions/setup-python@v7
         with:
@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
+          ref: 926f213c010502a0eacecb0bd38f264273b6b386
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0

@@ -341,21 +341,22 @@ export function apply(ctx) {
       }
       continue
     }
-    const retiredTools = ['list_bots', 'message_bot', 'create_bot', 'update_bot', 'stop_bot', 'start_task', 'ask_user']
-    for (const name of retiredTools) if (names.has(name)) throw new Error('desktop runtime: archived Bot tool remains active: ' + name + ' in ' + id)
+    const retiredTools = ['drama_assets', 'list_bots', 'message_bot', 'create_bot', 'update_bot', 'stop_bot', 'start_task', 'ask_user']
+    for (const name of retiredTools) if (names.has(name)) throw new Error('desktop runtime: retired product tool remains active: ' + name + ' in ' + id)
     for (const name of names) if (name.startsWith('mcp__muse-account__')) {
       throw new Error('desktop runtime: retired built-in account MCP remains active: ' + name + ' in ' + id)
     }
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
     const shortDrama = id === 'short-drama' || id === 'short-drama-v2'
+    const creativeTools = ['drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
+      'drama_character_references', 'drama_character_reference_view', 'drama_character_reference_project']
     const required = shortDrama ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
-      'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
-      'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
-      'drama_character_references', shell]
+      'jubian_media', 'jubian_watch', 'jubian_find', 'jubian_claim', 'jubian_snatch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode',
+      'skill', 'ask_user_question', 'todo_write', 'todo_update', 'manuscript_revision', 'source_recover', 'screenplay_export_docx',
+      'read', 'present', 'video_inspect', 'video_ocr', ...creativeTools, shell]
       : id === 'minimal' ? [shell]
         : id === 'creation' ? ['read', 'skill', shell, 'present', 'video_contact_sheet', 'video_ocr',
-          'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'drama_character_references',
-          'jubian_find', 'jubian_claim', 'jubian_snatch', 'source_snapshot', 'source_report', 'work_mapping']
+          ...creativeTools, 'source_snapshot', 'source_report', 'work_mapping']
         : id === 'bot-coordinator' ? ['read', 'write', 'edit', 'glob', 'grep', 'skill', shell, 'present',
           'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'todo_update', 'subagent',
           'tool_search', 'tool_context']

@@ -37,6 +37,13 @@ it('maps each action and kind to one gateway route', () => {
   expect(route({ action: 'delete', kind: 'episode', id: E, rev: 2 })).toEqual({ method: 'DELETE', path: `episodes/${E}?rev=2` })
   expect(route({ action: 'choose', kind: 'shot', id: S, clip_id: C })).toEqual({ method: 'POST', path: `shots/${S}/choose`, body: { clip_id: C } })
   expect(route({ action: 'list', kind: 'clip', shot_id: S })).toEqual({ method: 'GET', path: `clips?shot=${S}` })
+  expect(route({ action: 'list', kind: 'clip', episode_id: E })).toEqual({ method: 'GET', path: `clips?episode=${E}` })
+  expect(route({ action: 'list', kind: 'clip', project_id: P })).toEqual({ method: 'GET', path: `clips?project=${P}` })
+  expect(route({ action: 'create', fields: { name: '新剧' } })).toEqual({ method: 'POST', path: 'projects', body: { name: '新剧' } })
+  expect(route({ action: 'create', kind: 'episode', project_id: P, fields: { number: 1 } }))
+    .toEqual({ method: 'POST', path: 'episodes', body: { project_id: P, number: 1 } })
+  expect(route({ action: 'update', kind: 'clip', id: C, fields: { reason: '保留版本' } }))
+    .toEqual({ method: 'PATCH', path: `clips/${C}`, body: { reason: '保留版本' } })
   expect(route({ action: 'media', kind: 'clip', id: C })).toEqual({ method: 'GET', path: `clips/${C}/media` })
   expect(route({ action: 'create', kind: 'clip', project_id: P, episode_id: E, fields: { shot_ids: [S], jubian: { task_id: 1 } } }))
     .toEqual({ method: 'POST', path: 'clips', body: { entrance: 'jubian', shot_ids: [S], jubian: { task_id: 1 }, project_id: P, episode_id: E } })
@@ -48,6 +55,9 @@ it('maps each action and kind to one gateway route', () => {
   expect(refusal({ action: 'delete', kind: 'clip', id: C })).toEqual(['invalid-input', '片子不能删；重新生成的会记着它替换了哪一条。'])
   expect(refusal({ kind: 'shot', id: S })).toEqual(['invalid-input', '镜头用 list shot 按集分页读取，也可以用 get episode 读整集。'])
   expect(refusal({ id: '../projects' })).toEqual(['invalid-input', '需要 id。'])
+  expect(refusal({ action: 'list', kind: 'episode' })).toEqual(['invalid-input', '集数用 get project 看。'])
+  expect(refusal({ action: 'choose', id: P, clip_id: C })).toEqual(['invalid-input', 'choose 用在 shot 上，配 clip_id。'])
+  expect(refusal({ action: 'media', id: P })).toEqual(['invalid-input', 'media 用在 clip 上。'])
 })
 
 it('passes answers on, keeps a refusal with its reason and current object, and reports a missing login', async () => {
@@ -120,4 +130,50 @@ it('reads every page for the cut card and falls back on a gateway without the sh
     ? { status: 404, body: { code: 'not_found', reason: '没有这个地址' } }
     : { status: 200, body: legacy } })
   expect(await oldReader.episode(E)).toEqual(legacy)
+})
+
+it('shows a read or edit card and preserves only structured gateway refusal fields', async () => {
+  const f = await fixture(async () => ({ status: 502, body: 'Connection closed' }))
+  const tool = f.ctx.tools.get('video_project')
+  for (const action of ['get', 'list', 'media']) {
+    expect(tool?.presentCall?.({ action, kind: 'clip' })).toEqual({ card: 'generic', title: `Video project: ${action} clip`, kind: 'read' })
+  }
+  expect(tool?.presentCall?.({ action: 'update', kind: 'clip' }))
+    .toEqual({ card: 'generic', title: 'Video project: update clip', kind: 'edit' })
+  expect(await f.call({ action: 'media', kind: 'clip', id: C })).toEqual({ state: 'refused', status: 502 })
+})
+
+it.each([
+  [404, 'invalid-input'],
+  [503, 'server-not-configured'],
+  [502, 'unavailable'],
+] as const)('keeps a %s refusal from the first shot page without falling back to another route', async (status, code) => {
+  const videoProject = vi.fn<MuseGenerationClient['videoProject']>(async () => ({ status, body: null }))
+  await expect(videoProjectReader({ videoProject }).episode(E)).rejects.toMatchObject({ code })
+  expect(videoProject).toHaveBeenCalledExactlyOnceWith('GET', `episodes/${E}/shots`, undefined, undefined)
+})
+
+it.each([
+  ['another episode', { episode_id: 'ep_0000000000000000', number: 3, shots: [], next_cursor: null }],
+  ['a malformed shot list', { episode_id: E, number: 3, shots: 'unavailable', next_cursor: null }],
+  ['a changed episode number', { episode_id: E, number: 4, shots: [{ id: S }], next_cursor: null }],
+  ['an empty page with a cursor', { episode_id: E, number: 3, shots: [], next_cursor: `${E}.9.2` }],
+  ['a repeated cursor', { episode_id: E, number: 3, shots: [{ id: S }], next_cursor: `${E}.9.1` }],
+] as const)('refuses %s during an episode read', async (_label, second) => {
+  const videoProject = vi.fn<MuseGenerationClient['videoProject']>()
+    .mockResolvedValueOnce({ status: 200, body: { episode_id: E, number: 3, shots: [{ id: S }], next_cursor: `${E}.9.1` } })
+    .mockResolvedValueOnce({ status: 200, body: second })
+  await expect(videoProjectReader({ videoProject }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(videoProject).toHaveBeenCalledTimes(2)
+})
+
+it('bounds a long episode while each gateway shot page is valid', async () => {
+  let page = 0
+  const videoProject = vi.fn<MuseGenerationClient['videoProject']>(async () => {
+    page += 1
+    return { status: 200, body: { episode_id: E, number: 3, shots: Array.from({ length: 8 }, () => ({ id: S })),
+      next_cursor: `${E}.9.${page}` } }
+  })
+  await expect(videoProjectReader({ videoProject }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(videoProject).toHaveBeenCalledTimes(63)
 })

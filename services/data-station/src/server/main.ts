@@ -13,6 +13,7 @@ import { FanqieDetailCache } from './collectors/fanqie/cache.ts';
 import { CollectionManager } from './collection-manager.ts';
 import { DataRepository } from './repository.ts';
 import { acquireDatabaseLock } from './lock.ts';
+import { BackupPause, CheckpointSchedule, createBackupControlApp, listenOnPrivateSocket } from './backup-pause.ts';
 import { ScriptLibrary } from './script-library.ts';
 import { DiscoveryManager } from './discovery/manager.ts';
 import { DATA_PLATFORMS } from '../shared/types.ts';
@@ -78,6 +79,10 @@ try {
   resources.database = database;
   const repository = new DataRepository(database);
   await repository.initialize({ seedDemo: config.seedDemo });
+  // The embedded PostgreSQL has no checkpointer process, so the log is trimmed only by these timed checkpoints and at shutdown.
+  const checkpoints = new CheckpointSchedule(database, { everyMs: config.checkpointEveryMs,
+    log: message => console.log(`[muse-data-web] ${message}`), warn: message => console.error(`[muse-data-web] ${message}`) });
+  const backupPause = new BackupPause(database, { maxHoldMs: config.backupPauseMaxMs, maxWaitMs: config.backupPauseWaitMs });
   const fanqieCache = new FanqieDetailCache(join(config.dataDirectory, 'fanqie-details.json'), { ttlHours: config.fanqieDetailCacheHours });
   const manager = new CollectionManager(repository, {
     hongguo: signal => collectHongguo({ maxPages: 5, signal }),
@@ -255,6 +260,16 @@ try {
       void stop().finally(() => { process.exitCode = 1; });
     });
   }
+  // The backup routes stay off the console and web listeners: a socket of their own that only the service user and root can open.
+  let backupServer: Awaited<ReturnType<typeof listenOnPrivateSocket>> | undefined;
+  if (config.backupSocket) {
+    try {
+      backupServer = await listenOnPrivateSocket(createBackupControlApp(backupPause, { maxHoldMs: config.backupPauseMaxMs, checkpoints }), config.backupSocket);
+      console.log(`[muse-data-web] backup socket ${config.backupSocket}`);
+    } catch (error) {
+      console.error('[muse-data-web] backup socket off:', error instanceof Error ? error.message.slice(0, 200) : 'Error');
+    }
+  }
   const server = serve({ fetch: app.fetch, hostname: config.hostname, port: config.port }, () => {
     console.log(`Muse 数据 Web · ${config.mode === 'server' ? '独立代理服务' : '本地预览'} http://${config.hostname}:${config.port}${consoleMode ? '（只给机器接口和桌面 Muse）' : ''}`);
     console.log(config.mode === 'server' ? '独立账号与独立数据存储；未接入现有 Muse 服务。' : '独立 PostgreSQL 开发库；未连接现有 Web、公司账号或 Muse 客户端。');
@@ -267,6 +282,7 @@ try {
     if (config.autoCollect && config.hitEnabled) topicDaily?.start();
     if (config.autoCollect && config.hitEnabled) clipCollector?.start();
     stationEvents?.start();
+    checkpoints.start();
   });
   server.on('error', error => {
     console.error('[muse-data-web] listener failed:', 'code' in error ? error.code : error.name);
@@ -289,6 +305,9 @@ try {
     await manager.stop();
     if (consoleServer) await new Promise<void>(resolve => consoleServer!.close(() => resolve()));
     await new Promise<void>(resolve => server.close(() => resolve()));
+    if (backupServer) await new Promise<void>(resolve => backupServer!.close(() => resolve()));
+    await backupPause.dispose();
+    await checkpoints.stop();
     await database.close();
     await releaseLock();
   }

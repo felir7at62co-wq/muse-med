@@ -56,7 +56,9 @@ it.each([9, 11])('keeps surrogate pairs intact with a %i-character limit', async
   expect(text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u)
 })
 
-async function settleWith(config: object, childText: string, cwd: string | undefined, parentDetached = false) {
+async function settleWith(
+  config: object, childText: string, cwd: string | undefined, delivery: 'normal' | 'detached' | 'failed' = 'normal',
+) {
   const ctx = new Context()
   await mountLocalActivations(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -68,15 +70,20 @@ async function settleWith(config: object, childText: string, cwd: string | undef
   ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, cwd === undefined ? {} : { cwd })
   const original = boundClosingText
-  const shorten = parentDetached ? vi.spyOn(ReportBounds, 'boundClosingText') : undefined
+  const shorten = delivery === 'normal' ? undefined : vi.spyOn(ReportBounds, 'boundClosingText')
+  const warn = delivery === 'failed' ? vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {}) : undefined
   const get = ctx.agents.get.bind(ctx.agents)
   let restoreLookup: (() => void) | undefined
-  shorten?.mockImplementationOnce(async (...args) => {
-    const bounded = await original(...args)
-    const lookup = vi.spyOn(ctx.agents, 'get').mockImplementation(id => id === parent.id ? undefined : get(id))
-    restoreLookup = () => { lookup.mockRestore() }
-    return bounded
-  })
+  if (delivery === 'detached') {
+    shorten?.mockImplementationOnce(async (...args) => {
+      const bounded = await original(...args)
+      const lookup = vi.spyOn(ctx.agents, 'get').mockImplementation(id => id === parent.id ? undefined : get(id))
+      restoreLookup = () => { lookup.mockRestore() }
+      return bounded
+    })
+  } else if (delivery === 'failed') {
+    shorten?.mockRejectedValueOnce(new Error('Fixture report preparation failed'))
+  }
   const activation = await ctx.subagents.startActivation({
     provider: 'spawn', label: 'Write the report', delivery: 'parent', signal: new AbortController().signal,
     parent, prompt: [{ type: 'text', text: 'Write the long report.' }],
@@ -85,11 +92,17 @@ async function settleWith(config: object, childText: string, cwd: string | undef
     await ctx.subagents.waitForTreeWork(parent)
     await parent.whenIdle()
     const notices = adapter.requests[1]?.messages.filter(message => message.role === 'user')
-    if (parentDetached) expect(shorten).toHaveBeenCalledOnce()
+    if (shorten !== undefined) expect(shorten).toHaveBeenCalledOnce()
+    if (warn !== undefined) {
+      const warnings = warn.mock.calls.map(([message]) => String(message))
+      expect(warnings.some(message => message.includes('settlement notice was not delivered to its parent')
+        && message.includes('Fixture report preparation failed'))).toBe(true)
+    }
     return JSON.stringify(notices ?? [])
   } finally {
     restoreLookup?.()
     shorten?.mockRestore()
+    warn?.mockRestore()
     await activation.dispose()
     await ctx.fiber.dispose()
   }
@@ -125,7 +138,7 @@ it('does not wake a parent that left the registry while its child report was bei
   const cwd = await mkdtemp(join(tmpdir(), 'dsh-report-detached-'))
   try {
     const report = 'recorded details '.repeat(200)
-    const delivered = await settleWith({ maxReportCharacters: 500, reportBudgetCharacters: 0 }, report, cwd, true)
+    const delivered = await settleWith({ maxReportCharacters: 500, reportBudgetCharacters: 0 }, report, cwd, 'detached')
     expect(delivered).toBe('[]')
     const saved = await readdir(join(cwd, '.muse', 'subagent-reports'))
     expect(saved).toHaveLength(1)
@@ -133,6 +146,11 @@ it('does not wake a parent that left the registry while its child report was bei
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }
+})
+
+it('logs a failed report preparation and settles without waking the parent', async () => {
+  const delivered = await settleWith({ maxReportCharacters: 500, reportBudgetCharacters: 0 }, 'details '.repeat(500), undefined, 'failed')
+  expect(delivered).toBe('[]')
 })
 
 it('delivers a report whole when it fits, and every report whole when the bound is switched off', async () => {

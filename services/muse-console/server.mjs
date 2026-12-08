@@ -77,7 +77,7 @@ import {openAssetLibraryFile} from './asset-library-file.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,createCharacterLibraryReader} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
 import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,walletsForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
@@ -86,7 +86,7 @@ import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
-import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
+import {assetCardsSchema,assetCardsOf,assetLabels,ASSET_KINDS} from './asset-cards.mjs';
 import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
 import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
@@ -233,7 +233,7 @@ export function contextOf(viewer,deps){
  const LIBRARY_BACK=/^\/scripts(?:\/\d{1,9})?(?:\?[\w%=&.-]{0,600})?$/;
  const withParam=(address,name,value)=>{const at=address.indexOf('?'),search=new URLSearchParams(at<0?'':address.slice(at+1));search.delete('did');search.delete('e');search.set(name,value);return (at<0?address:address.slice(0,at))+'?'+search;};
  const ACTED=/^(select|release|upload|hold-task)\.(\d{1,9})$/,FAILED=/^([a-z_]{1,40})\.(\d{1,9})$/;
- const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字。',
+ const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字符（含标点）。',
   no_episodes:'没认出分集：每集要以「第1集」这样的一行开头。',drama_exists:'库里已经有这部剧了。',archived:'这部剧已经归档，先请组长、管理员或主人恢复。',group_required:'选一个组。',
   no_group:'你不在任何组里，不能直接选中。',script_not_found:'要加稿的那部剧找不到了。',claim_row_not_moved:'任务表这一行刚被别人改过，这次没有传成。请再点一次。'};
  function uploadRefusal(ctx,error,entry){
@@ -932,6 +932,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
   const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
+  // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
+  if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
   const saved=videoConfirmations.get(receiptId);
   const receipt=!partial&&receiptId?{
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
@@ -1217,7 +1219,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }catch(error){
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
    // A final script or someone else's drama keeps what was typed on the page too, with why it was not saved.
-   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。',
+   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字符（含标点）。',
     final_locked:'这份剧本已经定稿，没有存。要改，先请组长、管理员或主人撤回定稿。',claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有存。`}[error?.message];
    if(!notice)throw error;
    // The page starts at the edited episode, so the form and the typed text are in view whatever moved in between.
@@ -1581,14 +1583,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
      const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf})});return;
+     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})});return;
     }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const recordRefs=project.records.flatMap(row=>row.refs??[]);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
-    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})+
      await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
    }
    if(path==='/asset-card'){
@@ -1705,7 +1707,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const version=/^\d{1,6}$/.test(params.get('version')??'')?Number(params.get('version')):null;
     if(scriptPath[2]==='download'){
      const all=[];for(let from=0;;){const part=getEpisodes(state,found.script.id,version,from,20);if(!part?.episodes.length)break;all.push(...part.episodes);from=part.episodes.at(-1).order+1;if(all.length>=part.total)break;}
-     const text=all.map(episode=>`# 第${episode.order}集${episode.title?' '+episode.title:''}\n\n${episode.content}`).join('\n\n');
+     const text=all.map(episode=>`${episodeHeading(episode)}\n\n${episode.content}`).join('\n\n');
      send(res,200,text,'text/markdown; charset=utf-8',{'content-disposition':`attachment; filename="script-${found.script.id}.md"; filename*=UTF-8''${encodeURIComponent(found.script.title)}.md`});return;
     }
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;

@@ -1,7 +1,9 @@
 /** knowledgeGuard: the shared 考题 fingerprint cases, the lines a file tool adds, and refusals through the real tool executor. */
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -10,6 +12,8 @@ import { defineContentToolFixture, executeModelToolFixture } from '@deepseek-ai/
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addedLines, callChanges, createExamTextCheck, ExamGuard, GUARD_REFUSAL, idCandidates, mountKnowledgeGuard } from '../src/knowledge-guard.ts'
+
+vi.mock('node:fs', { spy: true })
 
 interface Fixture { entry: number; cases: Array<{ about: string; text: string; hits: string[] }>; document: unknown }
 const FIXTURE = JSON.parse(readFileSync(new URL('../../../../services/muse-console/fixtures/exam-guard.json', import.meta.url), 'utf8')) as Fixture
@@ -20,6 +24,7 @@ const signal = new AbortController().signal
 const contexts: Context[] = []
 const directories: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
@@ -34,6 +39,17 @@ describe('the fingerprint file', () => {
 
   it('names the longest run of pieces for a copied passage', () => {
     expect(guard.check(COPIED)).toEqual([{ entry: FIXTURE.entry, kind: 'text', size: 7 }])
+  })
+
+  it('bounds the number of remembered positions for a repeated fingerprint piece', () => {
+    const salt = Buffer.from('fixture')
+    const hash = createHash('sha256').update(salt).update('x').digest().subarray(0, 8)
+    const guard = new ExamGuard(JSON.stringify({
+      version: 1, salt: salt.toString('base64'), gram: 1, run: 2,
+      entries: [{ id: 1, texts: [Buffer.concat(Array.from({ length: 24 }, () => hash)).toString('base64')], names: {}, ids: [] }],
+    }))
+    expect(guard.check('x'.repeat(24))).toEqual([{ entry: 1, kind: 'text', size: 16 }])
+    expect(idCandidates('剧壳 ___')).not.toContain('shell:')
   })
 
   it('refuses a file that is not a version 1 document', () => {
@@ -75,6 +91,22 @@ describe('the shared check', () => {
     expect(warn).toHaveBeenCalledTimes(2)
   })
 
+  it('logs a failed filesystem probe even when its error has no system code', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-exam-file-probe-'))
+    directories.push(dir)
+    const fingerprints = join(dir, 'exam-guard.json')
+    const ctx = new Context()
+    contexts.push(ctx)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const stat = vi.spyOn(fs, 'statSync').mockImplementationOnce(() => { throw new Error('Fixture filesystem stopped') })
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => { throw 'Fixture filesystem unavailable' })
+    const check = createExamTextCheck(ctx, fingerprints)
+    expect(check(NAME)).toEqual([])
+    expect(stat).toHaveBeenCalledWith(fingerprints)
+    expect(read).toHaveBeenCalledWith(fingerprints, 'utf8')
+    expect(warn).toHaveBeenCalledWith(`exam guard: the fingerprint file ${fingerprints} cannot be used (unknown); texts are not checked`)
+  })
+
   it('needs an absolute fingerprint path', () => {
     expect(() => createExamTextCheck(new Context(), 'exam-guard.json')).toThrow(/absolute/)
   })
@@ -84,6 +116,24 @@ describe('the lines a call adds', () => {
   it('leaves out lines the file already held, as often as it held them', () => {
     expect(addedLines('a\nb\nb\n', 'a\nb\nc\nb\nb\n')).toBe('c\nb')
     expect(addedLines('a\r\nb', 'a\nb')).toBe('')
+  })
+
+  it('checks a repeated edit, an in-place patch, and existing text at a move destination', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-knowledge-edit-'))
+    directories.push(dir)
+    const page = join(dir, 'page.md'), destination = join(dir, 'ready.md')
+    writeFileSync(page, 'one\none\n')
+    writeFileSync(destination, 'existing draft\n')
+    expect(callChanges('edit', { file_path: 'page.md', old_string: 'one', new_string: 'two', replace_all: true }, dir))
+      .toEqual([{ path: page, before: 'one\none\n', after: 'two\ntwo\n' }])
+    const patch = (lines: string[]) => callChanges('apply_patch', { input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') }, dir)
+    expect(patch(['*** Update File: page.md', '@@', '-one', '+two']))
+      .toEqual([{ path: page, before: 'one\none\n', after: 'two\none\n' }])
+    expect(patch(['*** Update File: page.md', '*** Move to: ready.md', '@@', '-one', '+two']))
+      .toEqual([{ path: destination, before: 'existing draft\n', after: 'two\none\n' }])
+    expect(patch(['*** Delete File: ready.md'])).toEqual([])
+    expect(patch(['*** Update File: absent.md', '@@', '-one', '+two'])).toEqual([])
+    expect(patch(['*** Update File: page.md', '@@', '-absent', '+two'])).toEqual([])
   })
 
   it('reads write, edit and apply_patch, and nothing for a call the tool would refuse', () => {
@@ -158,6 +208,22 @@ describe('Muse file tools under knowledgeGuard', () => {
     expect((await call('write', { file_path: join(dir, 'link', 'c.md'), content: NAME })).refused).toBe(true)
     const patch = ['*** Begin Patch', `*** Add File: ${join(root, 'd.md')}`, ...COPIED.split('\n').map(line => `+${line}`), '*** End Patch'].join('\n')
     expect((await call('apply_patch', { input: patch })).refused).toBe(true)
+    expect(ran).toEqual(['write'])
+  })
+
+  it('leaves an edit with no matching source for the tool to handle', async () => {
+    const { root, ran, call } = await mounted()
+    expect((await call('edit', { file_path: join(root, 'absent.md'), old_string: 'old', new_string: NAME })).refused).toBe(false)
+    expect(ran).toEqual(['edit'])
+  })
+
+  it('keeps absolute path containment when the filesystem cannot resolve any ancestor', async () => {
+    const { dir, root, ran, call } = await mounted()
+    const drive = parse(root).root
+    const realpath = vi.spyOn(fs, 'realpathSync').mockImplementation(() => { throw new Error('Fixture filesystem disconnected') })
+    expect((await call('write', { file_path: join(root, 'draft.md'), content: NAME })).refused).toBe(true)
+    expect(realpath).toHaveBeenCalledWith(drive)
+    expect((await call('write', { file_path: join(dir, 'outside.md'), content: NAME })).refused).toBe(false)
     expect(ran).toEqual(['write'])
   })
 

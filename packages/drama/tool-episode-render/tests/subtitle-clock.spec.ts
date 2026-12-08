@@ -180,6 +180,7 @@ it('identifies changed input files from their recorded digests and flags input f
   expect(changedInputs(receipt, current)).toEqual([])
   expect(changedInputs(receipt, { ...current, rules_sha256: sha('updated rules'), names_sha256: sha('updated names') }))
     .toEqual(['rules', 'names'])
+  expect(changedInputs(receipt, { ...current, decisions_sha256: sha('reviewed') })).toEqual(['decisions'])
 })
 
 it.each([
@@ -189,6 +190,8 @@ it.each([
   { review_pending: -1 },
   { rules_sha256: 'short' },
   { inputs: { lines_sha256: 'short', names_sha256: sha('names'), decisions_sha256: sha('decisions') } },
+  { inputs: null },
+  { inputs: { lines_sha256: sha('lines'), names_sha256: 'short', decisions_sha256: sha('decisions') } },
 ])('rejects an invalid version 2 receipt: %j', async (change) => {
   const f = await fixture()
   await writeFile(subtitleClockPath(f.source), JSON.stringify({ version: 2, srt_sha256: sha(text), source_clock_sha256: 'a'.repeat(64),

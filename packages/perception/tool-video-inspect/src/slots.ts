@@ -57,13 +57,11 @@ interface Holder {
 }
 
 interface Entry {
-  readonly seq: number
   readonly arrivedAt: number
   readonly tool: string
   readonly sessionId: string | undefined
   state: 'waiting' | 'parked'
   parkedUntil: number
-  done: boolean
   settle?: (lease: SlotLease) => void
   timer?: ReturnType<typeof setTimeout>
 }
@@ -90,9 +88,8 @@ function duration(ms: number): string {
  */
 export class SlotScheduler {
   private readonly holders = new Set<Holder>()
-  private readonly queue: Entry[] = []
+  private queue: Entry[] = []
   private readonly samples: number[] = []
-  private seq = 0
   private short: string | undefined
   private sweeper: ReturnType<typeof setInterval> | undefined
 
@@ -140,27 +137,23 @@ export class SlotScheduler {
     }
     if (this.options.waitMs === 0) return Promise.reject(this.busy(undefined))
     return new Promise<SlotLease>((resolve, reject) => {
-      const entry: Entry = { seq: this.seq++, arrivedAt, tool: request.tool, sessionId: request.sessionId,
-        state: 'waiting', parkedUntil: 0, done: false }
+      const entry: Entry = { arrivedAt, tool: request.tool, sessionId: request.sessionId,
+        state: 'waiting', parkedUntil: 0 }
       const leave = () => {
-        clearTimeout(entry.timer)
         request.signal.removeEventListener('abort', onAbort)
+        clearTimeout(entry.timer)
       }
       const onAbort = () => {
-        if (entry.done) return
-        entry.done = true
         leave()
         this.remove(entry)
         reject(abortReason(request.signal))
       }
       entry.settle = (lease) => {
-        entry.done = true
-        resolve(lease)
         leave()
+        resolve(lease)
       }
       entry.timer = setTimeout(() => {
-        entry.done = true
-        request.signal.removeEventListener('abort', onAbort)
+        leave()
         const error = this.busy(entry)
         this.park(entry)
         reject(error)
@@ -264,8 +257,7 @@ export class SlotScheduler {
   }
 
   private remove(entry: Entry): void {
-    const index = this.queue.indexOf(entry)
-    if (index >= 0) this.queue.splice(index, 1)
+    this.queue = this.queue.filter(item => item !== entry)
   }
 
   /** Keep a timed-out caller's place when it has a Session to come back as. */
@@ -295,8 +287,7 @@ export class SlotScheduler {
 
   /** Estimated hold time of one run: the median of recent runs, or an assumed value before there are three. */
   private typicalHoldMs(): number {
-    if (this.samples.length < 3) return ASSUMED_HOLD_MS
-    const sorted = [...this.samples].sort((left, right) => left - right)
+    const sorted = this.samples.length < 3 ? [] : [...this.samples].sort((left, right) => left - right)
     return sorted[Math.floor(sorted.length / 2)] ?? ASSUMED_HOLD_MS
   }
 
@@ -306,7 +297,7 @@ export class SlotScheduler {
       + (waited ? ` and none was freed within ${waitMs / 1000} seconds` : '')
       + '. Call the tool again; the frames you are currently viewing remain in your context.'
     if (entry !== undefined) {
-      const place = 1 + this.queue.filter(item => item.seq !== entry.seq && item.arrivedAt <= entry.arrivedAt).length
+      const place = 1 + this.queue.indexOf(entry)
       const wait = duration(place * this.typicalHoldMs() / limit)
       const now = this.now()
       const running = [...this.holders].slice(0, 5).map(holder => `${holder.tool} for ${duration(now - holder.startedAt)}`).join(', ')
