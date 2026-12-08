@@ -19,6 +19,7 @@ import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
+import { withEraseAttempt, type EraseAttempt } from './erase-attempt.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
   buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
@@ -155,6 +156,8 @@ export interface MethodArgs {
   platform_id?: string
   resolution?: string
   erase_mode?: 'automatic' | 'region'
+  /** Original rejection key when requesting the single alternate erasure route. */
+  erasure_fallback_for_key?: string
   /** `erase_subtitle`: require the exact live zero-price route before submission. */
   only_if_verified_free?: boolean
   task_name?: string
@@ -2101,6 +2104,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         requireKey(args.idempotency_key), deps.signal) ?? { status: 'reconcile_required', task_id: null }
     case 'erase_subtitle': {
       const key = requireKey(args.idempotency_key)
+      const originalKey = args.erasure_fallback_for_key === undefined ? undefined : requireKey(args.erasure_fallback_for_key)
       const taskId = need(args.task_id)
       const onlyIfVerifiedFree = args.only_if_verified_free === true
       const hasCallerEstimate = args.estimated_cost_cny !== undefined || args.estimate_basis !== undefined
@@ -2113,13 +2117,17 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       let projectId: number | undefined
       let estimate: ReturnType<typeof estimatedCostReservation>
       let catalogueQuote: ReturnType<typeof readSubtitleEraseQuote> | undefined
-      const result = await writeUnderLedger(client, ledger, key, 'erase_subtitle',
+      const priorKey = await ledger.find(key)
+      if (priorKey === undefined) client.assertHistoryWritable()
+      const source = priorKey === undefined ? await taskMediaRequest(client, taskId, args.script_id, 'original') : undefined
+      let platform: string | undefined
+      const submit = async (attempt?: EraseAttempt) => await writeUnderLedger(client, ledger, key, 'erase_subtitle',
         async () => {
           // Identities come from the provider, split across two reads. The
           // rectangle is derived from the source frame rather than drawn by the
           // caller: the workbench scales its preview canvas into video
           // coordinates in a way no caller can reproduce.
-          const { task, media } = await taskMediaRequest(client, taskId, args.script_id, 'original')
+          const { task, media } = need(source, 'original source')
           projectId = media.scriptId
           const modelId = need(args.model_id, 'model_id')
           const knownModel = SUBTITLE_ERASE_MODELS.some(id => id === modelId)
@@ -2153,7 +2161,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           if (onlyIfVerifiedFree && catalogueQuote?.verifiedFreeSubtitleErase !== true) {
             throw new JubianError('BUDGET_EXCEEDED', freePriceRequired)
           }
-          return buildSubtitleEraseRequest(modelId, {
+          const request = buildSubtitleEraseRequest(modelId, {
             ...media,
             taskName: args.task_name
               ?? `${stagePrefix(args, deps.naming)}${task.task_name ?? `task-${taskId}`}-去字幕`,
@@ -2161,6 +2169,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             videoHeight: need(args.video_height),
             ...(args.subtitle_box === undefined ? {} : { subtitleBox: args.subtitle_box }),
           }, selected, args.erase_mode)
+          if (typeof request.platformId !== 'string') throw new JubianError('CONTRACT_CHANGED', 'Unable to identify the erasure channel')
+          platform = request.platformId
+          return request
         },
         sent => client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) }),
         () => {
@@ -2168,7 +2179,16 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           return { ...(catalogueQuote ?? estimate), scriptId: projectId as number,
             ...catalogueQuote?.verifiedFreeSubtitleErase === true
               ? { standardId: 67, observedAt: new Date().toISOString() } : {} }
+        }, attempt === undefined ? undefined : { beforeReserve: () => attempt.reserve(need(platform)) })
+        .catch(async (error: unknown) => {
+          const evidence = error instanceof JubianError ? error.responseEvidence : undefined
+          if (attempt !== undefined && evidence?.definitiveRejection === 'subtitle_erase_missing_position'
+            && evidence.responseSha256 !== null) await attempt.rememberRejection(evidence.responseSha256)
+          throw error
         })
+      const result = source === undefined ? await submit() : await withEraseAttempt(ledger, {
+        projectId: source.media.scriptId, taskId, originalResultId: source.media.firstResultId,
+      }, { key, originalKey }, submit, deps.signal)
       if (onlyIfVerifiedFree && result.replayed) {
         const prior = await ledger.find(key)
         if (prior?.quoted_amount !== '0.00' || prior.quote_unit !== 'CNY'
@@ -2179,7 +2199,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           throw new JubianError('CONTRACT_CHANGED', 'The recorded erasure key has no matching verified free quote; reconcile the original attempt')
         }
       }
-      const acceptedTaskId = readSubtitleTaskId({ code: 200, data: result.data })
+      const recordedTasks = result.replayed ? (await ledger.find(key))?.task_ids : undefined
+      const acceptedTaskId = recordedTasks?.length === 1 ? String(recordedTasks[0])
+        : readSubtitleTaskId({ code: 200, data: result.data })
       await linkAcceptedTask(ledger, key, acceptedTaskId)
       return { ...result, accepted_task_id: acceptedTaskId,
         ...(onlyIfVerifiedFree ? { verified_free: true } : {}),

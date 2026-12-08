@@ -48,6 +48,8 @@ export class JubianError extends Error {
     readonly httpStatus: number
     readonly applicationCode: number | null
     readonly responseSha256: string | null
+    /** Verified response indicating the provider rejected before task creation. */
+    readonly definitiveRejection?: 'subtitle_erase_missing_position'
   } | undefined
 
   /**
