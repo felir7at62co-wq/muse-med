@@ -789,6 +789,12 @@ export class MuseVideoBatches {
    * @throws {MuseGenerationError} `not-found` for an unknown batch, `invalid-input` for an unknown episode.
    */
   view(batchId: MuseVideoBatchId, episode: string): MuseVideoBatchView & { readonly shots: readonly MuseVideoBatchShot[] }
+  /**
+   * Read a batch with details for an optional episode.
+   * @param batchId - The batch.
+   * @param episode - The episode whose shots to include.
+   * @returns The batch and its episodes, plus shot rows for the selected episode.
+   */
   view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView
   view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView {
     return batchView(this.find(batchId), this.options.capFallbackPercent, episode)
