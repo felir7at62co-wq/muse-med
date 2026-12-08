@@ -145,6 +145,8 @@
     ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
+  isolate:
+    episodeLocalSourceVerification: true
   config:
     defaultEndingEffectFit: !!js process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT || 'stretch_to_window'
     normalizeSubtitleText: true

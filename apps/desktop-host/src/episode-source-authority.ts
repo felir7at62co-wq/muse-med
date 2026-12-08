@@ -186,6 +186,13 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
               throw new Error('SOURCE_QA_PROJECT: source or Session evidence is outside its original authorized root')
             }
           }
+          if (evidence.sameSourceDialogue !== undefined) {
+            const presets = ctx.get('agentPresets')
+            const composed = agent.session.header.agentPreset !== undefined || presets?.composedPreset(agent.ctx) !== undefined
+            const verifyLocal = composed ? presets?.serviceFor(agent, 'episodeLocalSourceVerification') : ctx.get('episodeLocalSourceVerification')
+            if (verifyLocal === undefined) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少同源修音回执核验服务。')
+            await verifyLocal(agent.session, evidence, verifying)
+          }
           await verifySourceQa(agent.session, evidence, verifying)
           await assertProject(verifying)
         }),

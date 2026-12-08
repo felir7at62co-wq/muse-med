@@ -27,6 +27,8 @@ kind: "package-reference"
 
 把插件作为短剧预设的一行挂载；基本方法需要工具注册表，以及 `PATH` 上的 `ffmpeg` 与 `ffprobe`。严格源片复验还需要当前 Host 的文件系统、沙箱策略和 Session 投影。复验服务缺失时，严格渲染报 `SOURCE_QA_HOST_UNAVAILABLE` 并停止，基本方法仍可使用。
 
+启用 `enableLocalClipRepair`、原生历史下载核验和本机读音检查后，正式选源可以采用同源修音试听片的同片画面和原声。在分包审核里将 `same_source_dialogue.trial_receipt_path` 指向原生试听片旁的 `trial.json`。填写 `original` 中的 `episode_id`、`task_id`、`subtask_id`、`first_result_id`、`source_path`、`source_sha256` 和 `download_receipt_path`，并将 `pronunciation_evidence_ids` 填为本次选片的原生读音检测编号。严格复验核对原片、候选、原始任务卡及下载回执，并检查改动时段。Host 可在重启后从其存储域恢复已签发的回执。交付前仍需使用本次原声生成字幕时钟，独立复核源片并听校成片。
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'

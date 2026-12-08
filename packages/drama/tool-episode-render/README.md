@@ -27,6 +27,8 @@ Turn selected shot videos into a delivered episode without hand-written FFmpeg c
 
 Mount the plugin as one row of a short-drama preset; basic methods need the tool registry, and `ffmpeg` plus `ffprobe` on `PATH`. Strict source review also needs the current Host filesystem, sandbox policy, and Session projections. Missing review services stop strict rendering with `SOURCE_QA_HOST_UNAVAILABLE`; they do not disable basic methods.
 
+Formal source review can adopt the embedded picture and audio of a same-source dialogue trial when `enableLocalClipRepair`, the native historical download verifier, and local pronunciation checks are available. In the package review, set `same_source_dialogue.trial_receipt_path` to the native trial's sibling `trial.json`. Include `original` with `episode_id`, `task_id`, `subtask_id`, `first_result_id`, `source_path`, `source_sha256`, and `download_receipt_path`, and set `pronunciation_evidence_ids` to the native checks on the selected file. Strict review checks the original and candidate, the original card and download, and the changed window. The Host can recover its issued receipts from its storage domain after restart. Use a subtitle clock built from the selected sound and complete independent source and final listening review before delivery.
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
