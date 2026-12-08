@@ -16,6 +16,8 @@ import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
 import { apply, Config, inject as accountInject } from '../src/index.ts'
 import { MuseConsoleClient } from '../src/console.ts'
+import { MuseConnectorClient } from '../src/connectors.ts'
+import { beijingDay, MuseNexusSpend, shiftDay } from '../src/nexus.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -238,7 +240,7 @@ it('registers the video tools and runs video batches only when video generation 
   }
 })
 
-it('registers the asset card\'s character images as portraits only when video generation is turned on', async () => {
+it('registers character portraits and sends selected asset cards to the enabled console', async () => {
   for (const videoGeneration of [false, true]) {
     const { ctx, home, sessionFile } = await fixture()
     await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=Tk9_Tk9_Tk9_Tk9_x' })
@@ -247,9 +249,13 @@ it('registers the asset card\'s character images as portraits only when video ge
     await writeFile(join(project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1, items: [{ id: 'a1', category: 'character',
       name: '陈山', prompt: '陈山', picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
         file: 'assets/角色/陈山-v1.png', ref: 'ref-1' }] }] }))
-    const portraits: string[] = []
+    const portraits: string[] = [], cards: string[] = []
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/asset-cards')) {
+        if (typeof init?.body === 'string') cards.push(init.body)
+        return Response.json({ ok: true })
+      }
       if (!url.includes('/api/muse/gen/portraits')) return Response.json(catalog)
       portraits.push(init?.body as string)
       return Response.json({ char_id: 'c_1', status: 'pending', checked_at: null })
@@ -260,12 +266,26 @@ it('registers the asset card\'s character images as portraits only when video ge
     await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
     await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
-    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
+    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration,
+      consoleTools: videoGeneration, generationPollMs: 500 }))
     await vi.waitFor(() => { expect(routes.has('/api/muse-asset/card')).toBe(true) })
     const read = await routes.get('/api/muse-asset/card')!.fetch(new Request('http://host/api/muse-asset/card?sessionId=s1&project=drama'))
     expect(read.status).toBe(200)
-    if (videoGeneration) await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
-    else expect(portraits).toEqual([])
+    if (videoGeneration) {
+      await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
+      const pick = routes.get('/api/muse-asset/pick')
+      if (pick === undefined) throw new Error('Expected the asset card selection route')
+      const selection = await pick.fetch(new Request('http://host/api/muse-asset/pick', { method: 'POST',
+        body: JSON.stringify({ sessionId: 's1', project: 'drama', id: 'a1', n: 1 }) }))
+      expect(selection.status).toBe(200)
+      await vi.waitFor(() => { expect(cards.length).toBeGreaterThan(0) }, { timeout: 5000 })
+      const body: unknown = JSON.parse(cards.at(-1) ?? '{}')
+      expect(body).toMatchObject({ project: 'drama', items: [{ category: 'character', id: 'a1', picked: 1 }] })
+      expect(cards.at(-1)).not.toContain('assets/角色/')
+    } else {
+      expect(portraits).toEqual([])
+      expect(cards).toEqual([])
+    }
   }
 })
 
@@ -464,6 +484,36 @@ it('mounts only the requested knowledge and generation tools without enabling th
   expect(ctx.tools.get('image_generate')).toBeDefined()
   expect(ctx.tools.get('muse_console_read')).toBeUndefined()
   expect(ctx.tools.get('muse_asset_card')).toBeUndefined()
+})
+
+it('binds cached drama spend to the saved login and clears it on account changes', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const readDay = vi.spyOn(MuseConnectorClient.prototype, 'nexusDay')
+    .mockImplementation(async date => ({ date, rows: [], summary: null, fetched_at: null, intraday: false }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, connectors: true }))
+  const date = shiftDay(beijingDay(Date.now()), -3)
+  const read = async () => (await executeToolFixture(ctx, { name: 'drama_spend_query', arguments: { from: date, to: date },
+    callId: ToolCallId('fixture-spend'), signal: new AbortController().signal })).value
+  expect(await read()).toMatchObject({ state: 'error', code: 'sign-in-required' })
+  expect(readDay).not.toHaveBeenCalled()
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=fixture_account_AAAA' })
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(await account(ctx).loginIdentity()).toHaveLength(64)
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(readDay).toHaveBeenCalledTimes(1)
+  const clear = vi.spyOn(MuseNexusSpend.prototype, 'clear')
+  const warning = new Error('Fixture cache clear failed')
+  clear.mockRejectedValueOnce(warning)
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  ctx.emit('muse-account/session-changed')
+  await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('Muse drama spend cache could not be cleared', warning) })
+  ctx.emit('muse-account/session-changed')
+  await clear.mock.results.at(-1)?.value
+  expect(clear).toHaveBeenCalledTimes(2)
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(readDay).toHaveBeenCalledTimes(2)
 })
 
 it('owns optional sandbox-backed media tool registrations with their providers', async () => {
