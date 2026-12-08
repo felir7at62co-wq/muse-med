@@ -50,6 +50,14 @@ const ASSET_DIR = 'assets'
 const MAX_ITEMS = 200
 const LEGACY_PUBLICATION_REVIEW = '旧发布回执缺少原请求或精确版本编号，请先在剧变核对，保留原发布记录'
 
+/** One channel the gateway tried for a version and left, as the job reports it. */
+export interface AssetAttempt {
+  readonly model: string
+  readonly error_kind: string
+  /** The supplier may have charged this try although it gave no result. */
+  readonly possible_double_charge?: boolean | undefined
+}
+
 /** One made, making or failed image of an asset. */
 export interface AssetVersion {
   /** Version number within the asset, from 1. */
@@ -69,6 +77,10 @@ export interface AssetVersion {
   readonly reason?: string | undefined
   /** The gateway's result reference of the saved image, which the web console can show. */
   readonly ref?: string | undefined
+  /** The model the gateway reports made this version, once its job ended. */
+  readonly model?: string | undefined
+  /** Channels the gateway tried and left before the one that answered, in order; empty when the first one answered. */
+  readonly attempts?: readonly AssetAttempt[] | undefined
   /** This version in the drama's 剧变 asset library, once it was the version in use. */
   readonly jubian?: AssetJubian | undefined
   /** Receipts for earlier categories of this asset, kept when the asset's category changes. */
@@ -346,6 +358,7 @@ export function assetCardFrom(value: unknown): AssetCard {
         ...optional('request_id', optionalString(version['request_id'])), ...optional('job_id', optionalString(version['job_id'])),
         ...(cost === undefined ? {} : { cost_fen: fen(cost) ?? null }), ...optional('file', optionalString(version['file'])),
         ...optional('reason', optionalString(version['reason'])), ...optional('ref', optionalString(version['ref'])),
+        ...optional('model', optionalString(version['model'])), ...optional('attempts', attemptsFrom(version['attempts'], where)),
         ...optional('jubian', jubianFrom(version['jubian'])),
         ...optional('jubian_history', jubianHistoryFrom(version['jubian_history'])),
         ...optional('portrait', portraitFrom(version['portrait'])) }
@@ -358,6 +371,24 @@ export function assetCardFrom(value: unknown): AssetCard {
       ...(typeof picked === 'number' ? { picked } : {}), ...optional('casting_key', optionalString(raw['casting_key'])), versions }
   })
   return { version: 1, ...optional('title', optionalString(card['title'])), items }
+}
+
+/**
+ * Read a version's recorded gateway tries.
+ * @param value - The stored `attempts`, or undefined for a version written before they were kept.
+ * @param where - The version, as a failure names it.
+ * @returns The tries, or undefined when none were stored.
+ * @throws {ToolArgsError} When a stored try lacks its model or error kind.
+ */
+function attemptsFrom(value: unknown, where: string): AssetAttempt[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return fail(`${where}的 attempts 要是列表。`)
+  return value.map((entry): AssetAttempt => {
+    if (!isObject(entry) || typeof entry['model'] !== 'string' || typeof entry['error_kind'] !== 'string') {
+      return fail(`${where}的 attempts 每项要有 model 和 error_kind。`)
+    }
+    return { model: entry['model'], error_kind: entry['error_kind'], ...(entry['possible_double_charge'] === true ? { possible_double_charge: true } : {}) }
+  })
 }
 
 const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
@@ -494,6 +525,9 @@ function summaryOf(project: string, card: AssetCard): object {
     const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
     return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
       ...optional('model', item.model), ...(picked?.file === undefined ? {} : { image: picked.file }),
+      ...optional('image_model', picked?.model), ...(picked?.attempts === undefined ? {} : { image_retries: picked.attempts.length }),
+      ...(picked?.attempts?.some(attempt => attempt.possible_double_charge === true) === true
+        ? { image_possible_double_charge: true } : {}),
       ...(picked?.jubian?.state === 'done' && typeof picked.jubian.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
       ...(item.category === 'character' && picked?.portrait !== undefined ? { portrait: `portrait:${picked.portrait.char_id}`,
         portrait_status: picked.portrait.status, ...optional('portrait_fail_reason', picked.portrait.fail_reason) } : {}),
@@ -774,8 +808,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         await sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
         continue
       }
+      // The model that answered and the channels tried before it, as the gateway reports them, for checking each image.
+      const attempts = job.attempts?.map(attempt => ({ model: attempt.model, error_kind: attempt.error_kind,
+        ...(attempt.possible_double_charge === true ? { possible_double_charge: true } : {}) }))
+      const made = { ...optional('model', job.model ?? undefined), ...optional('attempts', attempts) }
       if (job.state !== 'done') {
-        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: job.error?.text ?? (job.state === 'canceled' ? '任务被取消了' : '网关不确定这张图出没出') }))
+        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', ...made,
+          reason: job.error?.text ?? (job.state === 'canceled' ? '任务被取消了' : '网关不确定这张图出没出') }))
         return
       }
       const cost = job.cost?.fen ?? null
@@ -792,9 +831,10 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       const outcome = { first: false }
       const file = saved?.split(sep).join('/')
       await changeVersion(project, item.id, version.n, (_version, current) => {
-        if (file === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
+        if (file === undefined) return { state: 'failed', cost_fen: cost, ...made, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
         outcome.first = current.picked === undefined
-        return { state: 'done', cost_fen: cost, file, ...optional('ref', ref), ...(outcome.first ? { picked: version.n, casting_key: newCastingKey() } : {}) }
+        return { state: 'done', cost_fen: cost, file, ...optional('ref', ref), ...made,
+          ...(outcome.first ? { picked: version.n, casting_key: newCastingKey() } : {}) }
       })
       if (outcome.first) syncPicked(project, item.id, false)
       // Every new character version is registered at once, so a later pick of it can be used in a video right away.
@@ -847,7 +887,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
       + 'Each asset\'s quote is for its model and ratio, the ones muse_asset_generate makes it with; a price or an image from image_generate is for that call alone, and its image never becomes a version on the card. '
       + 'Assets this call could not quote are in cannot_quote with the gateway\'s code and reason; when the model or ratio is the cause, alternatives or channels list the models with the ratios and counts each makes, and naming one of them in model, or changing ratio, lets the card quote and make that asset. '
-      + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
+      + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots; image_model is the model that made it and image_retries how many channels the gateway tried and left before that model (image_possible_double_charge when one of them may have charged without a result), and every version\'s model and tries are kept in the card file. '
       + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
       + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
       + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',

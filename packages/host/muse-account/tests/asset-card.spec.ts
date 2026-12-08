@@ -236,6 +236,25 @@ it('quotes and makes each asset with its own model, and names the assets it cann
     .toThrow(/model/)
 })
 
+it('records the model that made each version and the channels tried before it, and names them for the version in use', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-a1' })
+  const tried = [{ model: 'gpt-image-2.5-sunburst', error_kind: 'upstream', possible_double_charge: true }]
+  f.jobs.set('job-1', job('job-1', 'done', { model: 'gpt-image-2.6-sunburst', attempts: tried }))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.state === 'done')
+  expect((await f.card()).items[0]?.versions[0]).toMatchObject({ model: 'gpt-image-2.6-sunburst', attempts: tried })
+  expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ items: [{ image_model: 'gpt-image-2.6-sunburst',
+    image_retries: 1, image_possible_double_charge: true }] })
+  // A failed job keeps what the gateway reported as well.
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-a2' })
+  f.jobs.set('job-2', job('job-2', 'failed', { model: 'gpt-image-2.6-sunburst', attempts: [], error: { kind: 'policy', text: '内容被拒' } }))
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.state === 'failed')
+  expect((await f.card()).items[0]?.versions[1]).toMatchObject({ model: 'gpt-image-2.6-sunburst', attempts: [], reason: '内容被拒' })
+  expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'prop', name: 'x', prompt: 'p', versions: [{ n: 1, state: 'done',
+    at: '2026-12-01T00:00:00.000Z', quote_fen: 60, attempts: [{ model: 'm' }] }] }] })).toThrow(/attempts/)
+})
+
 it('records nothing when the owner does not agree', async () => {
   const f = await fixture('no')
   await f.call('muse_asset_card', LIST)
