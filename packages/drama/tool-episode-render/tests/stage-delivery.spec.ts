@@ -885,6 +885,7 @@ describe('stageEpisodeDelivery', () => {
   it.each([
     { kind: 'same-source aligned' }, { kind: 'subtitle appears early', error: /字幕或发声待核/u },
     { kind: 'recorded keep' }, { kind: 'recorded unresolved', error: /字幕或发声待核/u },
+    { kind: 'recorded subtitle repair', error: /字幕或发声待核/u },
     { kind: 'stale keep', error: /字幕或发声待核/u }, { kind: 'missing transcript map', error: /缺少 speech_transcripts/u },
     { kind: 'wrong picture declaration', error: /完整显示字幕声明/u },
     { kind: 'missing display declaration', error: /完整显示字幕声明/u },
@@ -929,11 +930,13 @@ describe('stageEpisodeDelivery', () => {
         sources: new Map([[1, f.shot]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath })
       decisionsPath = join(f.project, 'decisions.json')
       await writePlaceholder(decisionsPath, JSON.stringify({ schema_version: 1, evidence_sha256: coverage.evidence_sha256,
-        decisions: coverage.findings.map(item => ({ item_id: item.id, decision: kind === 'recorded unresolved' ? 'unresolved' : 'keep',
-          reason: 'fixture listening statement', observed_text: item.text,
-          reviewed_start_seconds: item.start_seconds, reviewed_end_seconds: item.end_seconds })) }))
+        decisions: coverage.findings.map(item => ({ item_id: item.id, decision: kind === 'recorded subtitle repair' ? 'adjust_subtitle'
+          : kind === 'recorded unresolved' ? 'unresolved' : 'keep',
+        reason: 'fixture listening statement', observed_text: item.text,
+        reviewed_start_seconds: item.start_seconds, reviewed_end_seconds: item.end_seconds })) }))
       if (kind === 'stale keep') await writePlaceholder(wordsPath, (await readFile(wordsPath, 'utf8')) + '\n')
     }
+    const review = join(f.project, '_probe', 'delivery-config', 'episode-reviews', '26', f.sha256 + '.json')
     const attempt = stageEpisodeDelivery({ ...f.input, ...(kind === 'missing transcript map' ? {} : { transcriptsPath }),
       ...(decisionsPath === undefined ? {} : { decisionsPath }),
     }, f.draft)
@@ -942,10 +945,48 @@ describe('stageEpisodeDelivery', () => {
       const entries = await readdir(f.project)
       expect(entries).not.toContain('01_可交付视频')
       expect(entries).not.toContain('成片与草稿回执.json')
+      if (error.source === '字幕或发声待核') {
+        expect(JSON.parse(await readFile(review, 'utf8'))).toMatchObject({
+          episode: '26', sha256: f.sha256, working_output: f.input.output,
+          status: kind === 'recorded subtitle repair' ? 'repair_required' : 'needs_review',
+          pending: ['2.700–3.200 秒「现在做饭」', '1.000–2.000 秒「现在做饭」'],
+        })
+      }
     } else {
       expect((await attempt).delivery_package?.status).toBe('candidate')
       expect(JSON.parse(await readFile(f.receipt, 'utf8'))).toHaveProperty('speech_evidence_sha256', expect.stringMatching(/^[0-9a-f]{64}$/u))
+      expect(JSON.parse(await readFile(review, 'utf8'))).toMatchObject({ status: 'verified',
+        sha256: f.sha256, pending: [], candidate_receipt: f.receipt })
     }
+  })
+
+  it.each([true, false])('uses the authored plan to reject reversed dialogue only when bound to the render=%s', async (bound) => {
+    const question = '这是什么东西', answer = '这是地库的电子密钥'
+    const f = await fixture(undefined, { explicitVisual: false, text: question, requireSpeechCoverage: true, display: 'external' })
+    const transcriptsPath = join(f.project, 'coverage.json')
+    const receipt = 'transcript/jobs/shot-v1.json'
+    const shotSha = f.source.videos[0]!.sha256
+    await Promise.all([
+      writePlaceholder(f.paths.linePlan, JSON.stringify({ shots: [{ shot: 1, lines: [question, answer] }] })),
+      writePlaceholder(transcriptsPath, JSON.stringify({ shots: [{ shot: 1, receipt }],
+        display: { embedded: false, subtitle_sha256: f.source.subtitle_sha256, video_sha256: [shotSha] } })),
+      writePlaceholder(join(f.project, receipt), JSON.stringify({ status: 'complete', stem: 'shot', version: 1,
+        source: f.shot, sourceSha256: shotSha })),
+      writePlaceholder(join(f.project, 'transcript/raw/shot-v1.json'), JSON.stringify([{ start: 1, end: 3.3, words: [
+        { text: answer, start: 1, end: 1.8 }, { text: question, start: 2.6, end: 3.3 },
+      ] }])),
+    ])
+    if (bound) {
+      const recordPath = sourceRecordPathFor(f.input.output)
+      const record = (await readSourceRecord(recordPath))!
+      await writeSourceRecord(recordPath, { ...record, input_files: [...record.input_files!,
+        { path: f.paths.linePlan, sha256: await fileSha256(f.paths.linePlan) }] })
+    }
+    await expect(stageEpisodeDelivery({ ...f.input, transcriptsPath }, f.draft))
+      .rejects.toThrow(bound ? /对白顺序不符/u : /字幕或发声待核/u)
+    const review = join(f.project, '_probe', 'delivery-config', 'episode-reviews', '26', f.sha256 + '.json')
+    expect(JSON.parse(await readFile(review, 'utf8'))).toHaveProperty('status', bound ? 'repair_required' : 'needs_review')
+    expect(await fileSha256(f.input.output)).toBe(f.sha256)
   })
 
   it.each(['strict spanning', 'strict split at rounded cut', 'legacy spanning'] as const)

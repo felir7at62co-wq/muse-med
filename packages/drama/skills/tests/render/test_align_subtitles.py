@@ -688,6 +688,8 @@ class CloudCorrectionTests(unittest.TestCase):
             self.assertEqual(result['source_sha256'], correction['source_sha256'])
             self.assertNotEqual(result['source_sha256'], hashlib.sha256(audio.read_bytes()).hexdigest())
             self.assertEqual(result['correction_evidence']['transcript_sha256'], correction['transcript_sha256'])
+            self.assertIn('待核听 镜头 1 原转写第 1 词 （原始时码 0.2–0.4 秒）'
+                          '「城」改为「程」', output.getvalue())
             self.assertEqual(transcript.read_bytes(), before)
 
     def test_cli_retains_script_cues_and_reports_an_unreviewed_cloud_substitution(self):

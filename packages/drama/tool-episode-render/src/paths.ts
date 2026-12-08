@@ -29,6 +29,8 @@ export interface EpisodePaths {
   readonly sources: string
   /** The subtitle `prepare` writes and `render` burns. */
   readonly subtitle: string
+  /** The episode's authored dialogue plan, when available for review. */
+  readonly linePlan: string
   /** The delivered file, when the caller gives no explicit output path. */
   readonly output: string
   /** Directory holding the per-encode cache the renderer reuses. */
@@ -90,6 +92,7 @@ export function episodePaths(project: string, episode: string): EpisodePaths {
     timeline: join(project, 'editing', `${episode}-timeline.json`),
     sources: join(project, 'editing', `${episode}-sources.json`),
     subtitle: join(project, 'editing', `${episode}.srt`),
+    linePlan: join(project, 'editing', `${episode}-lines.json`),
     output: join(project, 'exports', `${episode}.mp4`),
     cacheDir: join(project, 'exports', '.render_cache', episode),
     renderLog: join(project, 'exports', '.render_cache', episode, 'render.log'),

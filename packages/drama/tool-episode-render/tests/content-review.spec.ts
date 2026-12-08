@@ -58,6 +58,18 @@ it('rejects a known issue even when top-level dimensions say ok', async () => {
   await expect(verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })).rejects.toThrow('issues或unverified')
 })
 
+it.each(['issue', 'unverified', 'ok'])('checks a bound speaker finding with status %s', async (status) => {
+  const f = await fixture()
+  const output = f.saved.entry.content_review.output
+  output.checks.push({ ...output.checks[0]!, dimension: 'speaker', status,
+    expected: '本镜由指定角色开口', reason: '根据首尾两张原始观察帧复核' })
+  await f.save()
+  const result = verifyEpisodeContentReview({ ...f.input, verifier: f.verifier })
+  if (status === 'ok') await expect(result).resolves.toHaveProperty('sha256')
+  else await expect(result).rejects.toThrow(status === 'issue' ? /CONTENT_REVIEW_REPAIR_REQUIRED.*对白开口人/u
+    : /CONTENT_REVIEW_PENDING.*对白开口人/u)
+})
+
 it('rejects incomplete ranges and duplicate frames masquerading as before/after evidence', async () => {
   const f = await fixture(); const checks = f.saved.entry.content_review.output.checks
   checks[0]!.end_seconds = 4; await f.save()
