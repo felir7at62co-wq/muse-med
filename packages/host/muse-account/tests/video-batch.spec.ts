@@ -961,7 +961,7 @@ it('rejects a file-backed draft if the confirming turn has no workspace', async 
     batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
     episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
   })
-  const failure = await batches.start(draft, { sessionId: 'fixture-session' }).catch((error: unknown) => error)
+  const failure = await batches.start(draft, { sessionId: 'fixture-session', cwd: undefined }).catch((error: unknown) => error)
   expect(failure).toMatchObject({ code: 'invalid-input' })
   expect(JSON.stringify(failure)).toContain('工作目录')
   expect(upload).not.toHaveBeenCalled()
