@@ -372,7 +372,7 @@ it('passes collection, query, pagination and image identities to the read-only R
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it('assembles the navigation icon and read-only main panel through the slot renderer', async () => {
+it('switches the asset library panel to a mounted studio catalog and restores the standalone catalog on disposal', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const locale = new LocaleRuntime(runtime.ctx)
@@ -398,6 +398,21 @@ it('assembles the navigation icon and read-only main panel through the slot rend
   expect(view.container.querySelectorAll('svg')).toHaveLength(2)
   const label = runtime.slots.entries('sidebar.panellist')[0]?.options.label
   expect(typeof label === 'function' ? label() : label).toBe('Asset library')
+
+  const studio = await runtime.mount({
+    inject: ['slots'],
+    apply(ctx) {
+      ctx.slots.inject('character-library.shared', () => ctx.slots.register(
+        { name: 'character-library.shared' },
+        () => <h2>Studio reference catalog</h2>,
+      ))
+    },
+  })
+  expect(await view.findByRole('heading', { name: 'Studio reference catalog' })).toBeTruthy()
+  expect(view.queryByRole('heading', { name: 'Shared assets' })).toBeNull()
+
+  await studio.dispose()
+  expect(await view.findByRole('heading', { name: 'Shared assets' })).toBeTruthy()
 })
 
 it('removes its Remote namespace if a registration fails during loading', async () => {
