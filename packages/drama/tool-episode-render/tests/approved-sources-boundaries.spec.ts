@@ -99,13 +99,32 @@ it('keeps an unreviewed separate sound available for a working preview while ref
   await expect(verifySelectedSourceReviews(f.paths, [row], true, true, verifiedSourceQaFixture)).rejects.toThrow(/缺少已审核的独立原声/u)
 })
 
-it('identifies the selected video if the evidence provider rejects with plain text', async () => {
+it('refuses an approval whose compiled package does not name any shots', async () => {
+  const f = await fixture()
+  await writePlaceholder(f.packagePath, JSON.stringify({ episode: '24', video_tasks: [{ shots: [] }] }))
+  await expect(verifySelectedSourceReviews(f.paths, [f.row], true)).rejects.toThrow(/编译分包清单的集号或包内容无效/u)
+})
+
+it('refuses a different selected video or audio path even when the bytes are identical', async () => {
+  const f = await fixture()
+  const sibling = join(f.project, 'sibling.mp4')
+  await writePlaceholder(sibling, 'selected picture and sound')
+  await expect(verifySelectedSourceReviews(f.paths, [{ ...f.row, video: sibling }], true))
+    .rejects.toThrow(/所选画面路径与已审核视频不符/u)
+  f.review.audio_path = f.video
+  f.review.audio_sha256 = await fileSha256(f.video)
+  await f.save()
+  await expect(verifySelectedSourceReviews(f.paths, [{ ...f.row, audio: sibling }], true))
+    .rejects.toThrow(/所选原声音频路径或字节与已审核来源不符/u)
+})
+
+it('identifies the selected video if the evidence provider throws plain text', async () => {
   const f = await fixture()
   const reason = 'the observation record was withdrawn'
-  const verifier = (): Promise<void> => Promise.reject(reason)
+  const verifier = (): never => { throw reason }
 
-  await expect(verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier)).rejects.toMatchObject({
-    cause: reason,
-    message: expect.stringContaining(`${f.video}：${reason}`),
-  })
+  const error = await verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier).catch((cause: unknown) => cause)
+  if (!(error instanceof Error)) throw new Error('The source review accepted withdrawn evidence')
+  expect(error.cause).toBe(reason)
+  expect(error.message).toContain(`${f.video}：${reason}`)
 })
