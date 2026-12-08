@@ -140,7 +140,14 @@ def library_path(root, lib):
     """The library folder of the drama: `--lib` when given, else `剧本库/<name>/` with the name of the workspace folder minus -<id>."""
     if lib:
         return os.path.abspath(lib)
-    return os.path.join(WORKSPACE, "剧本库", re.sub(r"-\d+$", "", os.path.basename(root)))
+    by_name = os.path.join(WORKSPACE, "剧本库", re.sub(r"-\d+$", "", os.path.basename(root)))
+    sys.path.insert(0, HERE)
+    try:
+        import verify_library   # one place maps a source folder to its library folder (feedback fe0a6d25)
+    except ImportError:
+        return by_name
+    found, _note = verify_library.library_of(root, os.path.join(WORKSPACE, "剧本库"))
+    return found or by_name
 
 
 def step_script(name, root, eps, args):
