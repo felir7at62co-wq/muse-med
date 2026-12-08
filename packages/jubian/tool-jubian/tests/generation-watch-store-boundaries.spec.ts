@@ -14,7 +14,8 @@ async function fixture() {
     packs: [{ key: 'b'.repeat(64), previewPath: join(root, 'preview.json') }] }
   const pack = run.packs[0]!
   const entry = { sessionId: run.sessionId, packs: [{ key: pack.key, previewPath: pack.previewPath }],
-    startedKeys: [] as string[], noSend: false, dispatchFinished: false, successor: undefined as string | undefined }
+    startedKeys: [] as string[], noSend: false, dispatchFinished: false, successor: undefined as string | undefined,
+    adopted: undefined as Record<string, string> | undefined }
   const owner = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
   const index = { version: 2, runs: { [run.id]: entry }, keys: { [pack.key]: owner } }
   return { root, store, run, pack, entry, owner, index,
@@ -45,6 +46,20 @@ it('refuses a changed historical run and orphaned legacy ownership', async () =>
   await rm(join(f.root, `${f.run.id}.json`))
   await rm(join(f.root, 'ownership.v2.json'))
   await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+})
+
+it('recovers the exact key names from the legacy index when a checkpoint is unreadable', async () => {
+  const f = await fixture()
+  const file = f.run.id + '.json'
+  const keys = ['b', 'c', 'd', 'e'].map(letter => letter.repeat(64))
+  await writeFile(join(f.root, 'ownership.v1.json'), JSON.stringify({ version: 1,
+    keys: Object.fromEntries(keys.map(key => [key, f.owner])) }))
+  await writeFile(join(f.root, file), '{truncated')
+  const conflict = await f.store.claimOwnership(f.run).catch((error: unknown) => error)
+  if (!(conflict instanceof GenerationWatchOwnershipConflict)) throw new Error('Expected a checkpoint refusal')
+  expect(conflict.detail).toEqual({ keys, file })
+  expect(conflict.message).toContain('and 1 more')
+  expect(await readFile(join(f.root, file), 'utf8')).toBe('{truncated')
 })
 
 it.each([false, true])('migrates readable historical checkpoints with a matching legacy index (%s)', async (legacy) => {
@@ -110,6 +125,16 @@ it.each(['not-no-send', 'cycle', 'missing', 'session', 'count', 'preview'] as co
     await f.saveIndex()
     await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
   })
+
+it.each(['missing', 'cyclic'] as const)('retains the checkpoint when a key adoption is %s', async (fault) => {
+  const f = await fixture()
+  f.entry.noSend = true
+  f.entry.adopted = { [f.pack.key]: fault === 'missing' ? 'c'.repeat(64) : f.run.id }
+  await f.saveIndex()
+  const prior = await readFile(join(f.root, 'ownership.v2.json'), 'utf8')
+  await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  expect(await readFile(join(f.root, 'ownership.v2.json'), 'utf8')).toBe(prior)
+})
 
 it('fences invalid and repeated dispatches and preserves original inputs on replay', async () => {
   const f = await fixture()

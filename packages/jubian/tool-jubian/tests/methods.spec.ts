@@ -2551,14 +2551,17 @@ describe('jubian_storyboard', () => {
     expect(await ledger.records()).toEqual([])
   })
 
-  it('reports a serialized ledger failure for a creation item without sending its body', async () => {
+  it.each(['an error', 'plain text'] as const)('reports a ledger failure as %s without sending a creation body', async (kind) => {
     const { client, calls } = stubClient(() => 1)
-    const read = vi.spyOn(ledger, 'find').mockRejectedValue('ledger service disconnected')
+    const message = 'ledger service disconnected'
+    const read = vi.spyOn(ledger, 'find').mockImplementation(async () => {
+      throw kind === 'an error' ? new Error(message) : message
+    })
     onTestFinished(() => { read.mockRestore() })
     expect(await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
       storyboards: [{ idempotency_key: 'unread-ledger', body: createBody }] })).toMatchObject({
       returned: 0, errors: 1, results: [{ status: 'error', outcome: 'unknown', record_id: null, response_sha256: null,
-        ledger_error: 'ledger service disconnected', error: 'Storyboard creation failed' }],
+        ledger_error: message, error: kind === 'an error' ? message : 'Storyboard creation failed' }],
     })
     expect(calls).toEqual([])
   })

@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as atomicWrite from '@deepseek-ai/dsh-atomic-write'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { resolveNaming } from '../src/naming.ts'
 import { organizeMethod } from '../src/organize.ts'
@@ -211,6 +212,20 @@ describe('organizeMethod', () => {
     expect(detail).toMatch(/ENOTDIR|EEXIST|EACCES|EROFS/)
     expect(detail).toContain('assetIndexPath')
     expect(detail).toContain('远端资产没有被改动')
+  })
+
+  it('keeps index recovery guidance when storage provides no filesystem code', async () => {
+    await writeFile(join(project, 'assets_manifest.json'), JSON.stringify(manifest()), 'utf8')
+    const writing = vi.spyOn(atomicWrite, 'writeFileAtomic').mockRejectedValueOnce(new Error('Storage service did not reply'))
+    onTestFinished(() => { writing.mockRestore() })
+    const { client, calls } = stubClient()
+    const failure = await organizeMethod(client, { script_id: 2708, project_dir: project }, { naming: NAMING })
+      .catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CONTRACT_CHANGED' })
+    const { detail } = failure as { detail: string }
+    expect(detail).toContain('未知错误')
+    expect(detail).toContain('assetIndexPath')
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
   })
 
   it('renders an empty audit without inventing findings', async () => {
