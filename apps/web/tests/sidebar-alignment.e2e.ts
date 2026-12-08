@@ -586,6 +586,11 @@ describe('web e2e: sidebar search alignment and row action targets', () => {
     const row = kind === 'session'
       ? page.locator('[data-row-key="session:sidebar-action-geometry"]')
       : page.locator('[data-row-key^="workspace:"]').filter({ hasText: workspaceTitle })
+    await row.evaluate(async (element) => {
+      // The workspace expansion can still be moving live rows when they first become visible.
+      const animations = element.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+      await Promise.allSettled(animations.map(animation => animation.finished))
+    })
     const restingBox = await row.boundingBox()
     await row.hover()
     const labels = kind === 'session'
