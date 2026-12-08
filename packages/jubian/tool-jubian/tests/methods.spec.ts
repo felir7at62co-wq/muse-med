@@ -2675,7 +2675,7 @@ describe('jubian_storyboard', () => {
     expect(calls).toEqual([])
     expect(await ledger.records()).toEqual([])
   })
-  it.each(['unique', 'duplicate', 'unknown-episode', 'different', 'malformed', 'missing', 'unavailable', 'cancelled'] as const)(
+  it.each(['unique', 'duplicate', 'unknown-episode', 'different', 'malformed', 'missing', 'unavailable', 'denied', 'cancelled'] as const)(
     'reads back a timed-out creation from its original batch with %s evidence without another write', async (scenario) => {
       const body = { ...createBody, storyboardName: 'EP01-P2', sortOrder: 1 }
       const match = { id: 42, ...body }
@@ -2695,6 +2695,7 @@ describe('jubian_storyboard', () => {
           return first.id
         }
         if (path.includes('/list?')) return posted ? { rows, total: rows.length + Number(scenario === 'unavailable') } : { rows: [], total: 0 }
+        if (scenario === 'denied' && path.endsWith('/42')) return new Response('Card details are private', { status: 403 })
         const found = path.endsWith('/41') ? first : match
         const savedConfig = scenario === 'different' ? { prompt: 'A different card' } : found.modelConfig
         return { ...found, isGenerate: 1, storyboardMaterialList: [],
@@ -2706,6 +2707,7 @@ describe('jubian_storyboard', () => {
       const reasons = { duplicate: 'multiple_matching_cards', 'unknown-episode': 'matching_card_episode_unknown',
         different: 'card_details_differ', malformed: 'readback_unavailable:Missing saved card configuration',
         missing: 'matching_card_not_visible', unavailable: 'readback_unavailable:Duplicate or invalid project inventory identity',
+        denied: 'readback_unavailable:PERMISSION_DENIED',
         cancelled: 'readback_cancelled' }
       expect(result).toMatchObject({ total: 2, returned: 1, errors: 1,
         verified_existing: Number(scenario === 'unique'), reconcile_required: Number(scenario !== 'unique'),

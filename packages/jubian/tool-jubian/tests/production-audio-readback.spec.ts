@@ -71,7 +71,7 @@ it.each(['omitted', 'null'] as const)('saves a new phased voice when relation me
 })
 
 it.each(['duration conflict', 'missing model duration', 'duplicate model key', 'duplicate relation key',
-  'model URL', 'relation URL', 'relation key', 'file name'])(
+  'model URL', 'relation URL', 'relation key', 'file name', 'missing card order'])(
   'refuses final production readback with %s after verified audio apply', async (fault) => {
     const f = await fixture('omitted')
     f.state.finalRead = (card) => {
@@ -87,6 +87,7 @@ it.each(['duration conflict', 'missing model duration', 'duplicate model key', '
       if (fault === 'relation URL') relation.materialUrl = 'https://cdn.example.test/wrong.wav'
       if (fault === 'relation key') relation.materialKey = 'wrong-voice'
       if (fault === 'file name') relation.fileName = '另一角色'
+      if (fault === 'missing card order') delete card.sortOrder
       card.modelConfig = JSON.stringify(config)
       return card
     }
