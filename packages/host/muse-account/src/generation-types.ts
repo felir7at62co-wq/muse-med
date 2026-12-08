@@ -193,7 +193,7 @@ export interface MuseGenerationListQuery {
   readonly kind?: MuseGenerationKind
   readonly from?: string
   readonly to?: string
-  readonly cursor?: string
+  readonly cursor?: string | undefined
   readonly q?: string
   readonly who?: string
   readonly project?: string

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationClient } from '../src/generation.ts'
 import type { MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId, MusePortraitId } from '../src/generation-types.ts'
 import { writeMuseSession } from '../src/session.ts'
@@ -28,7 +28,7 @@ async function fixture(reply: (url: string, init: RequestInit) => Response | Pro
   }
   const client = new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000,
     portraitSubmitTimeoutMs: 2000, maxReplyBytes: 65_536, maxImageBytes: 16, maxVideoBytes: 1024, fetcher, ...deadlines })
-  return { client, seen }
+  return { client, seen, sessionFile }
 }
 
 const key = brandString<MuseGenerationRequestId>('batch-1')
@@ -361,4 +361,136 @@ it('waits longer for a video that names a portrait, which 剧变 may enrol while
   await expect(client.submit('video', key, { prompt: 'p', first_frame: ref('portrait:c_1') }, true)).resolves.toMatchObject({ job_id: 'job-1' })
   await expect(client.submit('video', key, { prompt: 'p', refs: [ref('ref-1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
   await expect(client.submit('image', key, { prompt: 'p', refs: [ref('portrait:c_1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
+})
+
+it('keeps video project JSON statuses and refuses invalid routes and missing sessions', async () => {
+  const project = 'projects/pj_0123456789abcdef'
+  const { client, seen } = await fixture((_url, init) => init.method === 'PATCH'
+    ? Response.json({ reason: '版本变了', current: { rev: 3 } }, { status: 409 })
+    : Response.json({ id: 'pj_0123456789abcdef' }))
+  const signal = new AbortController().signal
+  expect(await client.videoProject('GET', project, undefined, signal)).toMatchObject({ status: 200, body: { id: 'pj_0123456789abcdef' } })
+  expect(await client.videoProject('PATCH', project, { rev: 2, title: '海边邮局' })).toEqual({
+    status: 409, body: { reason: '版本变了', current: { rev: 3 } },
+  })
+  expect(seen.map(({ init }) => init.method)).toEqual(['GET', 'PATCH'])
+  await expect(client.videoProject('GET', 'invalid route', undefined)).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(seen).toHaveLength(2)
+  const signedOut = await fixture(() => Response.json({}), false)
+  await expect(signedOut.client.videoProject('GET', project, undefined)).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(signedOut.seen).toHaveLength(0)
+})
+
+it('classifies video project responses that fail to produce JSON', async () => {
+  const project = 'projects/pj_0123456789abcdef'
+  const responses = [
+    () => new Response(null, { status: 303, headers: { location: '/account' } }),
+    () => new Response(null, { status: 401 }),
+    () => new Response('unavailable', { status: 502 }),
+    () => new Response('malformed'),
+    () => { throw new Error('fixture connection lost') },
+  ]
+  const { client } = await fixture(() => {
+    const next = responses.shift()
+    if (next === undefined) throw new Error('Unexpected fixture request')
+    return next()
+  })
+  for (const code of ['sign-in-required', 'sign-in-required', 'unavailable', 'invalid-response', 'unavailable']) {
+    await expect(client.videoProject('GET', project, undefined)).rejects.toMatchObject({ code })
+  }
+})
+
+it('limits generation replies by the declared size and the bytes actually received', async () => {
+  const replies = [
+    () => new Response('{}', { headers: { 'content-length': '65537' } }),
+    () => new Response(' '.repeat(65_537)),
+  ]
+  const { client } = await fixture(() => {
+    const next = replies.shift()
+    if (next === undefined) throw new Error('Unexpected fixture request')
+    return next()
+  })
+  await expect(client.models()).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(client.models()).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('maps HTTP refusals and ignores Retry-After values beyond the supported interval', async () => {
+  const replies = [
+    new Response('unavailable', { status: 429, headers: { 'retry-after': '86401' } }),
+    Response.json({ code: 'quota_exhausted', left_fen: 8, need_fen: 15 }, { status: 402 }),
+    new Response('unavailable', { status: 402 }),
+    new Response('forbidden', { status: 403 }),
+    new Response('Missing old quota route', { status: 404 }),
+    new Response('Forbidden quota', { status: 403 }),
+  ]
+  const { client } = await fixture(() => replies.shift() ?? Response.json({}))
+  await expect(client.quote('image', { prompt: '邮局' })).rejects.toMatchObject({ code: 'rate-limited', retryAfter: undefined })
+  await expect(client.quote('image', { prompt: '邮局' })).rejects.toMatchObject({ code: 'quota-exhausted', quota: { left_fen: 8, need_fen: 15 } })
+  await expect(client.quote('image', { prompt: '邮局' })).rejects.toMatchObject({ code: 'quota-exhausted' })
+  await expect(client.quote('image', { prompt: '邮局' })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(await client.quota()).toBeUndefined()
+  await expect(client.quota()).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('does not send an empty media batch or a request above either batch limit', async () => {
+  const next = { ref: 'out-7', ok: true, url: 'https://assets.example/video.mp4', expires_at: 123, kind: 'video' }
+  const { client, seen } = await fixture(() => Response.json({ items: [next] }))
+  expect(await client.media([])).toEqual([])
+  await expect(client.media(Array.from({ length: 121 }, () => ref('out-7')))).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.videoEstimate([])).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.videoEstimate(Array.from({ length: 201 }, () => ({ model: 'seedance-2.0', duration_sec: 5, shots: 1 }))))
+    .rejects.toMatchObject({ code: 'invalid-input' })
+  expect(seen).toHaveLength(0)
+  expect(await client.media([ref('out-7')])).toEqual([{ ref: 'out-7', url: next.url, expires_at: 123, kind: 'video' }])
+})
+
+it('preserves the video size limit and reports a failed direct storage request without leaking its signed address', async () => {
+  const { sessionFile } = await fixture(() => Response.json({}))
+  const gateway = new MuseGenerationClient({
+    baseUrl: 'https://muse.test', sessionFile, requestTimeoutMs: 5000, portraitSubmitTimeoutMs: 5000,
+    maxReplyBytes: 65_536, uploadTimeoutMs: 5000, maxImageBytes: 16, maxVideoBytes: 1024,
+  })
+  const signed = 'https://assets.example/fixture/video.mp4?sig=fixture'
+  const fetcher = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ ref: 'in-video', put_url: signed, headers: {}, expires_at: 1000 }))
+    .mockRejectedValueOnce(new Error('could not upload ' + signed))
+  try {
+    const signal = new AbortController().signal
+    const body = new Blob(['x'.repeat(100)])
+    const result = await gateway.upload({ kind: 'video', mime: 'video/mp4', sha256: 'a'.repeat(64), body }, signal).catch((error: unknown) => error)
+    expect(result).toMatchObject({ code: 'upload-failed' })
+    expect(JSON.stringify(result)).not.toContain(signed)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    const init = fetcher.mock.calls[1]?.[1]
+    expect(init).toMatchObject({ method: 'PUT', body })
+    expect(new Headers(init?.headers).has('cookie')).toBe(false)
+  } finally {
+    fetcher.mockRestore()
+  }
+})
+
+it('reports an expired read deadline as unavailable', async () => {
+  const { client } = await fixture(async (_url, init) => {
+    const signal = init.signal
+    if (signal == null) throw new Error('Expected a generation deadline')
+    signal.throwIfAborted()
+    return await new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('fixture read deadline elapsed')) }, { once: true })
+    })
+  }, true, { requestTimeoutMs: 15 })
+  await expect(client.models()).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+it('omits an unset continuation cursor and keeps optional signed-media metadata', async () => {
+  const out = {
+    ref: 'out-29', ok: true, url: 'https://assets.example/image.png', expires_at: 123,
+    kind: 'image', mime: 'image/png', bytes: 1024, thumb: false,
+  }
+  const { client, seen } = await fixture(url => url.endsWith('/media') ? Response.json({ items: [out] }) : Response.json({ items: [], next: null }))
+  await client.list({ cursor: undefined, limit: 1 })
+  expect(new URL(seen[0]?.url ?? '').search).toBe('?limit=1')
+  const signed = await client.media([ref('out-29')])
+  expect(signed).toEqual([{
+    ref: 'out-29', url: out.url, expires_at: 123, kind: 'image', mime: 'image/png', bytes: 1024, thumb: false,
+  }])
 })
