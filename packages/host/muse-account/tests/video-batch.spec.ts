@@ -371,6 +371,31 @@ it('stops a resumed batch past the cap on its resume card, on top of what was sp
   }
 })
 
+it('applies the resume cap while earlier in-flight shots still have no quote', async () => {
+  let endFirst = false, endSecond = false
+  const { client, submitted } = gateway((key) => {
+    if (key.endsWith('-1') && endFirst) return { state: 'done', cost: { fen: 750, state: 'exact' } }
+    if (key.endsWith('-2') && endSecond) return { state: 'done' }
+    return undefined
+  })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }] })
+  const { batches, make } = await setup(client)
+  const initial = await started(batches, [episode('1', [5, 5, 5])])
+  await vi.waitFor(() => { expect(batches.view(initial.batch_id).totals.running).toBe(2) })
+  await batches.dispose()
+
+  const restored = await make()
+  const resume = await restored.replan(initial.batch_id, {})
+  expect(resume.pending).toMatchObject({ shots: 1, estimate_fen: 500, cap_fen: 530 })
+  await restored.start(resume, { sessionId: 'fixture-session', cwd: '/work' })
+  endFirst = true
+  await vi.waitFor(() => { expect(restored.view(initial.batch_id)).toMatchObject({ state: 'running', totals: { running: 1 },
+    stop: { reason: 'over-estimate', text: '这次确认后已花 ¥7.50，超过了 ¥5.30。还有 1 镜没提交。' } }) })
+  endSecond = true
+  expect(await settled(restored, initial.batch_id)).toMatchObject({ state: 'stopped', totals: { queued: 1, done: 2 } })
+  expect(submitted).toHaveLength(2)
+})
+
 it('guards a priced resume of a batch whose first run was unpriced, without carrying prices to the whole batch', async () => {
   const { client } = gateway(key => key.endsWith('-2') ? { state: 'failed', error: { kind: 'upstream', text: '额度不足' } }
     : key.endsWith('-2-r1') ? { state: 'done', cost: { fen: 531, state: 'exact' } } : { state: 'done', cost: { fen: null, state: 'unpriced' } })
@@ -812,6 +837,19 @@ it('ignores an unreadable batch file with a warning and keeps the readable ones'
   const later = await make()
   expect(later.list().map(row => row.batch_id)).toEqual([quoted.batch_id])
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('vb0000000000.json'), expect.anything())
+})
+
+it('retains the episode in a restored notice that recorded no specific shot', async () => {
+  const { client } = gateway()
+  const { batches, make, folder } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...draft.record, state: 'interrupted', session_id: 'fixture-session',
+    stop: { reason: 'interrupted', episode: '1' } }))
+  const restored = await make()
+  const notice = vi.fn<(sessionId: string, text: string, summary: string) => boolean>(() => true)
+  await restored.noticeInterrupted(notice)
+  expect(notice.mock.calls[0]?.[1]).toContain('原因：本机 Muse 重启时这一批还在出，第 1 集。')
 })
 
 it('reports done shots without an exact price as partly unpriced', async () => {
