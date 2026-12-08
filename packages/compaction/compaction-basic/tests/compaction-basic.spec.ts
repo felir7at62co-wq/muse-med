@@ -4,7 +4,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { compactSurfaceRegion, selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
-import { frameSummary } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
+import { frameSummary, SummaryWindowError } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import { pressureSelectionKey, selectPressureRange } from '@deepseek-ai/dsh-compaction-basic/src/pressure.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import { CompactionId, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
@@ -1077,6 +1077,22 @@ describe('pressure compaction progress', () => {
     await expect(compactIfNeeded(compact, session)).resolves.toBeNull()
     expect(compact.calls).toHaveLength(1)
   })
+
+  it.each(['first selected node', 'its next node'] as const)(
+    'preserves the original history when the summary window excludes %s', async (cutoff) => {
+      const compact = service({ auto: false, thresholdRatio: 0.5, retainTokens: 180 })
+      const session = conversation(4)
+      const nodes = [...session.surface.nodes]
+      const run = vi.spyOn(compact, 'compactRegion').mockImplementation(async (start) => {
+        const excluded = cutoff === 'first selected node' ? start : nodes[nodes.indexOf(start) + 1]
+        if (excluded === undefined) throw new Error('The fixture must have a selected prefix')
+        throw new SummaryWindowError('summary prefix exceeds the local window', excluded)
+      })
+      await expect(compactIfNeeded(compact, session)).rejects.toThrow('summary prefix exceeds the local window')
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(session.surface.nodes).toEqual(nodes)
+    },
+  )
 
   it('does not suppress a later pressure attempt after cancellation', async () => {
     const compact = service({ auto: false, thresholdRatio: 0.5, retainTokens: 180 })
