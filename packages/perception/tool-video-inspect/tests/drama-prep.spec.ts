@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readAheadNote } from '../src/drama-prep.ts'
+import { DramaReadAhead, readAheadNote } from '../src/drama-prep.ts'
+import { Config } from '../src/index.ts'
 import { VideoPrep } from '../src/prep.ts'
+import { PrepKey } from '../src/prep-key.ts'
+import type { PrepState } from '../src/prep-scheduler.ts'
 import * as Media from '../src/media.ts'
 import { cleanupPrepFixtures, contentBridge, encodeClip, extractedSources, policy, setup, type PrepFixture } from './prep-fixture.ts'
 
@@ -114,6 +117,61 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   expect((await h.ocr({ file_path: 'drama/第2集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
   expect((await status(h)).read_ahead_through).toBe(5)
 }, 120_000)
+
+it.each([false, true])('keeps concurrent read-ahead requests in episode order when cancellation is %s', async (cancel) => {
+  const h = await setup()
+  const config = Config({ prepLookaheadEpisodes: 1 })
+  const prep = new VideoPrep(h.ctx, config, h.prepDirectory, 'test')
+  const readAhead = new DramaReadAhead(h.ctx, config, prep)
+  const directory = await h.ctx.fs.resolve(h.root)
+  const names = ['第1集.mp4', '第2集.mp4']
+  const files = await Promise.all(names.map(async (name) => {
+    const path = join(h.root, name)
+    await writeFile(path, 'fixture')
+    return { name, target: await h.ctx.fs.resolve(path) }
+  }))
+  const info = await h.ctx.fs.stat(files[0]!.target)
+  vi.spyOn(h.ctx.fs, 'stat').mockResolvedValue(info)
+  vi.spyOn(prep, 'freeBytes').mockResolvedValue(Number.MAX_SAFE_INTEGER)
+  vi.spyOn(prep, 'hasRoom').mockResolvedValue(true)
+  vi.spyOn(prep, 'key').mockImplementation(async source => PrepKey(source.target.displayPath === files[0]!.target.displayPath
+    ? 'a'.repeat(64) : 'b'.repeat(64)))
+  const queued: string[] = []
+  const states = new Map<PrepKey, PrepState>()
+  vi.spyOn(prep, 'request').mockImplementation((key, source, priority) => {
+    queued.push(source.target.displayPath)
+    states.set(key, { key, label: source.target.displayPath, priority, status: 'queued' })
+  })
+  vi.spyOn(prep, 'state').mockImplementation(key => states.get(key))
+  vi.spyOn(prep, 'progress').mockResolvedValue({ state: 'queued', ready_ranges: [], estimated_wait_seconds: 1 })
+  const started = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const metadata = { duration_seconds: 1, width: 32, height: 32, video_codec: 'h264', has_audio: false }
+  vi.spyOn(Media, 'probeVideo').mockResolvedValue(metadata).mockImplementationOnce(async (_ctx, _tool, _path, _policy, signal) => {
+    started.resolve(undefined)
+    await release.promise
+    signal.throwIfAborted()
+    return metadata
+  })
+  const original = new AbortController(), failure = new Error('original caller cancelled')
+  const first = readAhead.register(directory, files, [], policy(h.root), original.signal)
+  const firstOutcome = first.catch((error: unknown) => error)
+  await started.promise
+  const following = readAhead.register(directory, files, [], policy(h.root), new AbortController().signal)
+  try {
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(queued).toEqual([])
+  } finally {
+    if (cancel) original.abort(failure)
+    release.resolve(undefined)
+    await Promise.allSettled([first, following])
+    await readAhead.dispose()
+  }
+  if (cancel) expect(await firstOutcome).toBe(failure)
+  else expect(await firstOutcome).toHaveProperty('read_ahead_through', 2)
+  await expect(following).resolves.toMatchObject({ read_ahead_through: 2, queued: 2, running: 0 })
+  await expect(following).resolves.toHaveProperty('note', expect.stringContaining('有 2 集在排队'))
+  expect(queued).toEqual(files.map(file => file.target.displayPath))
+})
 
 it('counts the episodes running and queued, and says how far ahead each queued episode waits', async () => {
   const h = await setup(REVIEW)
