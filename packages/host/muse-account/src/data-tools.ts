@@ -240,9 +240,9 @@ function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adx
       limit: { type: 'integer', description: `每页几部，1 到 ${RANK_PAGE_MAX}，默认 ${ADX_PAGE_DEFAULT}。` },
       page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
     },
-    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     // One read-only station request bounded by `dataRequestTimeoutMs`; it may run beside other station reads.
     isConcurrencySafe: () => true,
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: (args.q ?? '').trim() === '' ? 'ADX 热力榜' : (args.q ?? '').trim(), kind: 'read' }),
     async execute(args) {
       try {

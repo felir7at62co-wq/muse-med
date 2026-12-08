@@ -235,7 +235,7 @@ it('keeps giving the last complete ADX board when the latest collection failed o
   const f = await fixture()
   f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: 'login-expired', finishedAt: '2026-12-04T03:00:00.000Z' } }))
   expect(await f.adx({ limit: 1 })).toMatchObject({ date: '2026-12-03',
-    lastCollection: { state: 'failed', at: '2026-12-04T03:00:00.000Z', reason: expect.stringContaining('重新保存 ADX 的 Cookie') },
+    lastCollection: { state: 'failed', at: '2026-12-04T03:00:00.000Z', reason: expect.stringContaining('重新保存 ADX 的 Cookie') as string },
     guidance: '最近一次采集没有成功，下面是 2026-12-03 的榜单，不是最新的。' })
   f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'suspect', reason: 'shrunk', finishedAt: '2026-12-04T03:00:00.000Z', detail: { total: 40, previousTotal: 99 } } }))
   expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'suspect', read: 40, previousBoard: 99 },
