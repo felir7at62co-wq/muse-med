@@ -154,7 +154,7 @@ test('message_bot steers by default; on an idle Bot it opens the next turn', asy
   // Running: the message cuts into that turn instead of queuing.
   emit('b', 'turn/start', { turn: 1 })
   const busy = await tool('message_bot', { to: 'Writer', message: 'watch out' }, 'a')
-  assert.equal(busy, 'Delivered to Writer while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it. Writer now: working in its own chat for less than a minute, for the user; not read yet: 1 from Chief.')
+  assert.equal(busy, 'Delivered to Writer while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it. To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions. Writer now: working in its own chat for less than a minute, for the user; not read yet: 1 from Chief.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['steer', 'steer'])
 })
 
@@ -198,13 +198,26 @@ test('a quote\'s relative path starts from the working folder, and a private Bot
   assert.deepEqual(closed, { error: 'Not sent: Editor is a private Bot.' })
 })
 
+test('a message to a working Bot says how to stop it at once: stop_bot for a Main Bot, the Main Bot or the user otherwise', async (t) => {
+  const { emit, tool, stop } = await start(team())
+  t.after(stop)
+
+  emit('a', 'turn/start', { turn: 1 })
+  emit('b', 'turn/start', { turn: 1 })
+  const fromMain = await tool('message_bot', { to: 'Writer', message: 'hold on' }, 'a')
+  assert.match(fromMain, /To stop its current work now instead, use stop_bot; it can stop just one of the Bot's Sessions\./)
+  const fromWorker = await tool('message_bot', { to: 'Chief', message: 'hold on' }, 'b')
+  assert.match(fromWorker, /To stop its current work now instead, ask the Main Bot or the user to stop it\./)
+  assert.doesNotMatch(fromWorker, /stop_bot/)
+})
+
 test('message_bot when "queue" waits for the current work, and reply_to "user" always queues', async (t) => {
   const { agents, emit, tool, stop } = await start(team())
   t.after(stop)
 
   emit('b', 'turn/start', { turn: 1 })
   const queued = await tool('message_bot', { to: 'Writer', message: 'later', when: 'queue' }, 'a')
-  assert.equal(queued, 'Queued for Writer: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it. Writer now: working in its own chat for less than a minute, for the user.')
+  assert.equal(queued, 'Queued for Writer: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it. To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions. Writer now: working in its own chat for less than a minute, for the user.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['followup'])
 
   const toUser = await tool('message_bot', { to: 'Writer', message: 'tell them', reply_to: 'user', when: 'now' }, 'a')

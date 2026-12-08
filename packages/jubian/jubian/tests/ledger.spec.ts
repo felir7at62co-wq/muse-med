@@ -17,6 +17,21 @@ describe('JubianLedger', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it('gives a write that carries a reserved record number the id of its place, whatever order the writes begin in', async () => {
+    const ledger = new JubianLedger({ root })
+    const [first, second] = ledger.reserveRecordNumbers(2)
+    expect(second).toBe((first ?? 0) + 1)
+    const input = (idempotencyKey: string, recordNumber?: number): JubianLedgerBegin => ({ idempotencyKey,
+      method: 'storyboard_save', requestSha256: `sha256:${idempotencyKey}`, ...(recordNumber === undefined ? {} : { recordNumber }) })
+    // The second write begins before the first, as when the first one's earlier reads take longer.
+    const later = await ledger.begin(input('second', second))
+    const earlier = await ledger.begin(input('first', first))
+    const unreserved = await ledger.begin(input('unreserved'))
+    const suffix = (record: { record_id: string }) => Number.parseInt(record.record_id.split('_').at(-1) ?? '', 36)
+    expect([suffix(earlier.record), suffix(later.record)]).toEqual([first, second])
+    expect(suffix(unreserved.record)).toBeGreaterThan(second ?? 0)
+  })
+
   it('refuses empty or duplicate batch claims before preparation', async () => {
     const ledger = new JubianLedger({ root })
     const prepare = vi.fn(async () => [])

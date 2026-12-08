@@ -2603,6 +2603,24 @@ describe('jubian_storyboard', () => {
     expect(calls[1]?.body).toMatchObject({ ...createBody, isGenerate: 0 })
   })
 
+  it('numbers the records of a concurrent batch in item order even when a later item reaches the ledger first', async () => {
+    const { client } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 1)
+    const find = ledger.find.bind(ledger)
+    // The first item's ledger read is the slow one, so the second item reaches its ledger write first.
+    const slow = vi.spyOn(ledger, 'find').mockImplementation(async (key: string) => {
+      if (key === 'order-p1') await new Promise<void>((resolve) => { setTimeout(resolve, 40) })
+      return find(key)
+    })
+    onTestFinished(() => { slow.mockRestore() })
+    await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: 'order-p1', body: createBody },
+        { idempotency_key: 'order-p2', body: { ...createBody, storyboardName: 'P2', sortOrder: 1 } }] },
+    { storyboardBatch: { concurrency: 2, maxItems: 10 } })
+    const number = (record: { record_id: string } | undefined) => Number.parseInt(record?.record_id.split('_').at(-1) ?? '', 36)
+    const first = number(await ledger.find('order-p1')), second = number(await ledger.find('order-p2'))
+    expect(second).toBe(first + 1)
+  })
+
   it('reports each failed batch item from its ledger intent', async () => {
     const card = { ...createBody, storyboardName: 'EP09-P2', sortOrder: 1 }
     const created = { id: 77, scriptId: 2708, episodeId: 9, storyboardName: card.storyboardName, sortOrder: 1,

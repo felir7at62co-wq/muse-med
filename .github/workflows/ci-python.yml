@@ -7,8 +7,7 @@ name: CI Python
 # passed" verdict beside CI's "all checks passed" and CI Windows' "windows
 # checks passed".
 on:
-  push:
-    branches: ['codex/ci-muse-console-gallery-20261207']
+  pull_request:
 permissions:
   contents: read
 
@@ -25,13 +24,11 @@ concurrency:
 
 jobs:
   python-sdk:
-    if: github.event_name == 'push'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     name: python 3.10 / keyless SDK
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: f444b53078289969b7e807884d1f78c6bc157654
 
       - uses: actions/setup-python@v7
         with:
@@ -56,7 +53,7 @@ jobs:
   # pull requests; Linux ARM64 and both macOS architectures run in
   # ci-master.yml.
   python-runtime:
-    if: github.event_name == 'push'
+    if: github.event_name == 'pull_request'
     needs: python-sdk
     name: python runtime / release-shaped matrix
     uses: ./.github/workflows/build-exe-for-python-sdk.yml
@@ -75,11 +72,11 @@ jobs:
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404'
           || vars.DSH_CI_FAILOVER_LINUX == 'selfhosted'
-          && github.actor != 'dependabot[bot]'
+          && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
     needs: [python-sdk, python-runtime]
-    if: ${{ !cancelled() && github.event_name == 'push' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     steps:
       - name: Fail if any needed job did not succeed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')

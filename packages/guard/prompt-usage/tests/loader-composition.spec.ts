@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 
-describe('real app and Loader composition of the shipped Desktop guard row', () => {
+describe('real app and Loader composition of the prompt-usage guard under the shipped Desktop retry policy', () => {
   it.each(['recover', 'exhausted'] as const)('%s: discards dropped-lane replies and retries them under the shipped policy', {
     timeout: LOADER_SMOKE_TEST_TIMEOUT_MS,
   }, async (scenario) => {
@@ -29,7 +29,7 @@ describe('real app and Loader composition of the shipped Desktop guard row', () 
           final_text_recovered: recover,
           rejected_text_in_later_requests: false,
           turn_end: recover ? 'completed' : 'PROMPT_USAGE_SHORTFALL',
-          actual_desktop_rows_loaded: true,
+          shipped_retry_policy_loaded: true,
           plugin_disposal_completed: true,
         })
       },

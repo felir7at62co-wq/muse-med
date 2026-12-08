@@ -2,6 +2,7 @@
 import {isAbsolute} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {loadKnowledgeSources} from './knowledge-pages.mjs';
+import {categoryId} from './categories.mjs';
 
 const fail=message=>{throw Error('Invalid console configuration: '+message);};
 
@@ -98,6 +99,15 @@ function wholeNumber(env,name,fallback,min,max){
  const value=raw?Number(raw):fallback;
  if(!Number.isSafeInteger(value)||value<min||value>max)fail(`${name} must be a whole number from ${min} to ${max}`);
  return value;
+}
+
+// 默认风格 (owner 12-07): the 大类 (`manju`, `ai`, `real`, or its name) a new script takes when nothing names one; empty or unset: none, 未分.
+function categoryChoice(env,name){
+ const raw=env[name]?.trim();
+ if(!raw)return null;
+ const id=categoryId(raw);
+ if(id===null)fail(`${name} must be manju, ai, real or empty`);
+ return id;
 }
 
 function flag(env,name){
@@ -197,5 +207,8 @@ export function loadConfig(env=process.env){
   connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),
   // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
   candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
+  // The 风格 a new script takes when its hand-in, transcription folder, import or upload names none (owner 12-07: ai, set in deploy/console/console.env);
+  // unset or empty, a new script is 未分. Scripts already in the library are not touched by it (scripts.categories.apply does that, on a card).
+  defaultCategory:categoryChoice(env,'MUSE_CONSOLE_DEFAULT_CATEGORY'),
  });
 }

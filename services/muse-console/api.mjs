@@ -13,9 +13,9 @@
  */
 import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
-import {transaction} from './state.mjs';
+import {transaction,recordChange} from './state.mjs';
 import {handIn} from './scripts.mjs';
-import {handInTags,handInLineage,systemGuess,guessAudience} from './script-origins.mjs';
+import {handInTags,handInLineage,systemGuess,guessAudience,fillCategory,SYSTEM} from './script-origins.mjs';
 import {taskForClaim,groupOfPerson} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
@@ -112,11 +112,16 @@ export async function answerApi(req,res,{path,params,deps,headers}){
     stored=transaction(ctx.state,()=>{
      // A new script holds its drama for the group of whoever started it (none when they are in no group), and that group gets a task row.
      const holdGroup=groupOfPerson(ctx,ctx.me.id);
+     const before=Number.isSafeInteger(body?.scriptId)?ctx.state.prepare('SELECT status FROM scripts WHERE id=?').get(body.scriptId)?.status??null:null;
      const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),holdGroup,canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
+     // A final hand-in is logged like the web's 定稿, with the Bot that made it.
+     if(body.status==='final')recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(made.id),before:{status:before},after:{status:'final',via:'muse',bot:body.bot??null}});
      if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id,group:holdGroup,via:'muse'});
      // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
      handInLineage(ctx.state,{id:made.id,lineage:made.lineage,actor:ctx.me.id,now:ctx.now});
      handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now,segments:ctx.segments??null});
+     // 风格 (owner 12-07): a new script Muse gave none takes the configured default (AI 剧 since 12-07); Muse's own word wins.
+     if(!Number.isSafeInteger(body?.scriptId)&&ctx.config?.defaultCategory)fillCategory(ctx.state,{id:made.id,value:ctx.config.defaultCategory,actor:SYSTEM,action:'default',now:ctx.now});
      const platform=ctx.state.prepare('SELECT COALESCE(o.drama_platform,s.platform) platform FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(made.id)?.platform;
      systemGuess(ctx.state,{id:made.id,tags:{audience:guessAudience(platform)},now:ctx.now});
      return made;

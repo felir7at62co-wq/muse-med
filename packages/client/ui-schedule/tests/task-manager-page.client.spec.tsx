@@ -24,7 +24,7 @@ import { en, zh } from '../src/client/task-manager-locales.ts'
 import css from '../src/client/TaskManagerPage.module.css'
 import modalCss from '../../ui-primitives/src/Modal.module.css'
 import pluginsCss from '../../ui-plugin-manager/src/client/PluginManagerPage.module.css'
-import { pinSystemZone } from './zone-fixture.ts'
+import { pinSystemZone, zoneDifferingFrom } from './zone-fixture.ts'
 
 /** The Modal layer's own padding, which the delete dialog's cap has to clear. */
 const MODAL_LAYER_PADDING = 24
@@ -133,6 +133,11 @@ afterEach(() => {
 
 /** Device zone the cases pin. */
 const DEVICE_ZONE = 'Asia/Shanghai'
+/**
+ * The zone this runner really formats in, read before any case pins the system zone: `pinSystemZone` changes only what
+ * `resolvedOptions` reports, so `Intl` keeps formatting in this zone.
+ */
+const RUNNER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 /** Reference instant for static schedule assertions; timers retain their real scheduling. */
 const FIXTURE_NOW = Date.parse('2026-09-18T12:00:00.000Z')
 /** Elements whose `scrollIntoView` the open pickers called, in call order. */
@@ -206,8 +211,9 @@ function mount(
 }
 
 function taskNames(): string[] {
+  // A row's pause and delete buttons sit beside its name button; only the name buttons name tasks.
   return within(screen.getByRole('list', { name: en['list.label'] })).queryAllByRole('button')
-    .filter(button => button.closest('li') !== null)
+    .filter(button => button.classList.contains(css.rowMain!))
     .map(button => button.getAttribute('aria-label')!)
 }
 
@@ -739,7 +745,7 @@ describe('Task manager catalog', () => {
     mount({ records: [ended, every, after] }, dictionary, {}, { startAtAll: false })
     const list = screen.getByRole('list', { name: dictionary['list.label'] })
     const names = within(list).queryAllByRole('button')
-      .filter(button => button.closest('li') !== null)
+      .filter(button => button.classList.contains(css.rowMain!))
       .map(button => button.getAttribute('aria-label'))
     const statuses = screen.getByRole('group', { name: dictionary['statusFilter.label'] })
     expect(within(statuses).getByRole('button', { name: dictionary['status.active'] }).getAttribute('aria-pressed')).toBe('true')
@@ -751,7 +757,7 @@ describe('Task manager catalog', () => {
     mount({ records: [ended, every, after, paused] }, dictionary)
     const list = screen.getByRole('list', { name: dictionary['list.label'] })
     const names = () => within(list).queryAllByRole('button')
-      .filter(button => button.closest('li') !== null)
+      .filter(button => button.classList.contains(css.rowMain!))
       .map(button => button.getAttribute('aria-label'))
     const statuses = screen.getByRole('group', { name: dictionary['statusFilter.label'] })
     const chooseStatus = (name: string) => fireEvent.click(within(statuses).getByRole('button', { name }))
@@ -1700,11 +1706,14 @@ describe('Task manager details', () => {
   })
 
   it('states the next run in the device zone even when the rule stores another one', () => {
-    const stored: Entry = { ...daily, rrule: 'DTSTART;TZID=America/New_York:20261001T230000\nRRULE:FREQ=DAILY' }
+    // A rule zone that differs, at this instant, from the zone `Intl` formats in and from the pinned device zone: on a runner
+    // whose own zone shares New York's offset the next-run stamp would otherwise equal the rule-zone wall clock.
+    const ruleTimeZone = zoneDifferingFrom(daily.scheduledAt, RUNNER_ZONE, DEVICE_ZONE)
+    const stored: Entry = { ...daily, rrule: `DTSTART;TZID=${ruleTimeZone}:20261001T230000\nRRULE:FREQ=DAILY` }
     mount({ records: [stored] })
     const locale = en['time.locale']
     const ruleZone = new Intl.DateTimeFormat(locale, {
-      timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric',
+      timeZone: ruleTimeZone, month: 'short', day: 'numeric', year: 'numeric',
       hour: '2-digit', minute: '2-digit', hour12: false,
     }).format(Date.parse(stored.scheduledAt))
     const device = absoluteNextRun(stored.scheduledAt, en)
@@ -1717,9 +1726,9 @@ describe('Task manager details', () => {
     expect(nextRunTime(detail)?.textContent).toBe(device)
     // The rule keeps stating its own zone where the zone belongs.
     const frequency = frequencyText(stored, en)
-    expect(frequency).toContain(zoneLabel('America/New_York', makeTranslate(en)))
+    expect(frequency).toContain(zoneLabel(ruleTimeZone, makeTranslate(en)))
     expect(within(detail).getByRole('button', { name: new RegExp('^' + en['timing.zone'] + ' ') }).textContent)
-      .toContain(zoneLabel('America/New_York', makeTranslate(en)))
+      .toContain(zoneLabel(ruleTimeZone, makeTranslate(en)))
   })
 
   /**
@@ -1929,22 +1938,28 @@ describe('Mock detail metrics shared with the task list', () => {
     // 8px content inset, and no separator.
     expect(rule('listRows')).toMatch(/gap:\s*2px;/)
     const row = rule('row')
-    expect(row).toMatch(/gap:\s*12px;/)
+    expect(row).toMatch(/gap:\s*4px;/)
     expect(row).toMatch(/align-items:\s*flex-start;/)
     expect(row).toMatch(/width:\s*100%;/)
     expect(row).not.toMatch(/margin:/)
-    expect(row).toMatch(/padding:\s*8px;/)
+    expect(row).not.toMatch(/padding:/)
     expect(row).toMatch(/border-radius:\s*12px;/)
     expect(row).not.toMatch(/border(?:-(?!radius)|:)/)
     expect(stylesheet)
       .toMatch(/\.row:hover\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\);/)
     expect(rule('selectedRow')).toMatch(/background:\s*var\(--dsw-alias-interactive-bg-hover\);/)
-    // The inline glyph on the title line, sized to the 20px leading.
-    const glyph = rule('rowGlyph')
-    expect(glyph).toMatch(/width:\s*16px;/)
-    expect(glyph).toMatch(/height:\s*20px;/)
-    expect(glyph).toMatch(/margin-top:\s*2px;/)
-    expect(glyph).toMatch(/color:\s*var\(--dsw-alias-label-tertiary\);/)
+    // The row is text: its name button holds the 8px content inset and no clock glyph leads it; the pause and
+    // delete buttons end it, beside the name's first line.
+    const main = rule('rowMain')
+    expect(main).toMatch(/flex:\s*1;/)
+    expect(main).toMatch(/padding:\s*8px 0 8px 8px;/)
+    expect(main).toMatch(/background:\s*transparent;/)
+    expect(stylesheet).not.toMatch(/\.rowGlyph/)
+    expect(rule('rowActions')).toMatch(/margin:\s*6px 6px 0 0;/)
+    const action = rule('rowAction')
+    expect(action).toMatch(/height:\s*28px;/)
+    expect(action).toMatch(/color:\s*var\(--dsw-alias-label-tertiary\);/)
+    expect(rule('rowActionDanger')).toMatch(/color:\s*var\(--dsw-alias-state-error-primary\);/)
     const title = rule('rowTitle')
     expect(title).toMatch(/font-weight:\s*500;/)
     expect(title).toMatch(/line-height:\s*23px;/)
@@ -2016,6 +2031,69 @@ describe('Mock detail metrics shared with the task list', () => {
     expect(rule('detailTabsBar')).toMatch(/gap:\s*20px;/)
     expect(narrow).toMatch(/\.detailTabsBar\s*\{[^}]*gap:\s*16px;/)
     expect(narrow).toMatch(/\.detailActions\s*\{[^}]*gap:\s*0;/)
+  })
+})
+
+describe('Task list row actions', () => {
+  /** The list item of one task, whose buttons are that row's own. */
+  const rowOf = (name: string): HTMLElement => screen.getByRole('button', { name }).closest('li')!
+
+  it('pauses an active task from its row with the row\'s revision, and leaves the detail closed', async () => {
+    const { props } = mount()
+    await act(async () => { fireEvent.click(within(rowOf('Review release')).getByRole('button', { name: 'Pause Review release' })) })
+    expect(props.hostActions.edit).toHaveBeenCalledExactlyOnceWith({
+      id: at.id, action: 'update', patch: { active: false }, expectedUpdatedAt: at.updatedAt,
+    })
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('resumes a paused task from its row, and an ended task has no resume', async () => {
+    const { props } = mount({ records: [paused, ended] })
+    expect(within(rowOf('Review release')).queryByRole('button', { name: 'Resume Review release' })).toBeNull()
+    expect(within(rowOf('Review release')).queryByRole('button', { name: 'Pause Review release' })).toBeNull()
+    await act(async () => { fireEvent.click(within(rowOf('Paused digest')).getByRole('button', { name: 'Resume Paused digest' })) })
+    expect(props.hostActions.edit).toHaveBeenCalledExactlyOnceWith({
+      id: paused.id, action: 'update', patch: { active: true }, expectedUpdatedAt: paused.updatedAt,
+    })
+  })
+
+  it('states a refused pause under its row', async () => {
+    const { props } = mount()
+    vi.mocked(props.hostActions.edit).mockResolvedValueOnce({ failed: 'host.conflict' })
+    await act(async () => { fireEvent.click(within(rowOf('Review release')).getByRole('button', { name: 'Pause Review release' })) })
+    expect(within(rowOf('Review release')).getByRole('alert').textContent).toBe(en['host.conflict'])
+    expect(within(rowOf('Send summary')).queryByRole('alert')).toBeNull()
+  })
+
+  it('deletes a task from its row on the second press, through the page\'s own deletion, without the dialog', async () => {
+    const { props } = mount()
+    const trash = (): HTMLElement => within(rowOf('Send summary')).getByRole('button', { name: 'Delete Send summary' })
+    fireEvent.click(trash())
+    expect(props.onDelete).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => { fireEvent.click(within(rowOf('Send summary')).getByRole('button', { name: en['row.deleteAgain'] })) })
+    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith(after.id)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    // The deleted row took its focus with it; the heading is where it goes.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Automation tasks' }))
+  })
+
+  it('holds a row whose deletion is in flight, and every row while the catalog loads', () => {
+    mount({ deleting: [after.id] })
+    expect(within(rowOf('Send summary')).getByRole('button', { name: 'Delete Send summary' }).getAttribute('aria-disabled')).toBe('true')
+    expect(within(rowOf('Review release')).getByRole('button', { name: 'Delete Review release' }).getAttribute('aria-disabled')).toBeNull()
+    cleanup()
+    mount({ status: 'loading' })
+    expect(within(rowOf('Review release')).getByRole('button', { name: 'Delete Review release' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('keeps opening the detail from the row\'s name, with the row\'s buttons beside it', () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Review release' }))
+    expect(screen.getByRole('complementary', { name: en['detail.label'] })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Review release' }).getAttribute('aria-expanded')).toBe('true')
   })
 })
 
@@ -2411,7 +2489,9 @@ describe('timing pickers', () => {
 
   it('opens the month grid on the stored day, marks today, and stages a picked day', () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-10-14T12:00:00.000Z'))
+    // Noon on the 14th in the runner's own zone: the grid marks today by the device's calendar, and no single UTC instant falls on
+    // the same calendar day in every zone (12:00Z is already the 15th in Auckland).
+    vi.setSystemTime(new Date(2026, 9, 14, 12, 0, 0))
     try {
       const h = mount({ records: [at] })
       openEditor('Review release')

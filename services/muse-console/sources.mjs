@@ -9,11 +9,13 @@
  */
 import {createHash} from 'node:crypto';
 import http from 'node:http';
+import {CATEGORIES} from './categories.mjs';
 
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
 const PERIODS=['day','week','month'];
-const RANK_CATEGORIES=['manju','ai','real'],RANK_KINDS=['collected','board','douyin-gain','douyin-collected'];
+// 大类 ids are the library's 风格 ids too (categories.mjs), so the station's list is written once here.
+const RANK_CATEGORIES=CATEGORIES,RANK_KINDS=['collected','board','douyin-gain','douyin-collected'];
 const DAY=/^20\d{2}-\d{2}-\d{2}$/;
 // A range of Beijing dates: both ends or neither when `closed`, otherwise either end alone; never backwards.
 const rangeOK=(from,to,closed)=>(from===undefined||DAY.test(from))&&(to===undefined||DAY.test(to))&&(!closed||(from===undefined)===(to===undefined))&&!(from&&to&&from>to);

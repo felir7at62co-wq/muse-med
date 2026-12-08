@@ -19,9 +19,9 @@ class DraftRootTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'existing absolute'):
             DraftGenerator().process('.', '.')
 
-    def test_passes_the_resolved_root_to_generation_and_preserves_existing_drafts(self):
+    def test_passes_the_editor_root_to_generation_and_preserves_existing_drafts(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+            root = Path(directory)
             old = root / 'old'
             old.mkdir()
             (old / 'draft_content.json').write_text('keep')

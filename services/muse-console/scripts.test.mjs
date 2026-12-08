@@ -8,6 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
+import {originsSchema,choicesOf,markOf,setTags} from './script-origins.mjs';
 
 const tmp=()=>mkdtempSync(join(tmpdir(),'muse-scripts-'));
 const good={title:'盛夏',platform:'hongguo',workId:'hongguo:1',episodesTotal:30,episodesDone:30,durationSeconds:3600,chars:36000,status:'final',by:'转写1',finalizedAt:'2026-11-20T10:00:00Z',extra:1};
@@ -191,6 +192,44 @@ test('the 剧壳 import 说明.json follows its contract',()=>{
  for(const bad of [{...SHELL,kind:'transcription'},{...SHELL,source:'剧壳导入'},{...SHELL,shellId:''},{...SHELL,spendThrough:'昨天'},{...SHELL,files:[{name:'x',sha256:'zz',bytes:1}]},{...SHELL,episodesSplit:'no'}])
   assert.equal(parseShellInfo(JSON.stringify(bad)),null,JSON.stringify(bad).slice(0,60));
  assert.equal(dramaKey('《盛夏 芬德拉》'),dramaKey('盛夏芬德拉'));assert.equal(dramaKey('ＡＢ・c！'),'abc');assert.equal(dramaKey('  '),null);
+});
+
+test('a folder description\'s 风格 is kept as its writer\'s, a script new to the library without one takes the default, and a script already there or set by a person does not',()=>{
+ const {dir,db}=store(),root=tmp(),shellRoot=tmp();
+ try{
+  originsSchema(db);
+  const folder=(name,files)=>{mkdirSync(join(root,name));for(const [file,text] of Object.entries(files))writeFileSync(join(root,name,file),text);};
+  folder('戊剧',{'说明.json':JSON.stringify({...good,title:'戊剧',workId:'hongguo:5'}),'第1集.md':'五'});
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  folder('甲剧',{'说明.json':JSON.stringify({...good,title:'甲剧',workId:'hongguo:1',category:'漫剧'}),'第1集.md':'一'});
+  folder('乙剧',{'README.md':'# 乙剧\n风格：真人 剧\n','第1集.md':'二'});
+  folder('丙剧',{'说明.json':JSON.stringify({...good,title:'丙剧',workId:'hongguo:3',category:'推文'}),'第1集.md':'三'});
+  folder('丁剧',{'说明.json':JSON.stringify({...good,title:'丁剧',workId:'hongguo:4'}),'第1集.md':'四'});
+  writeFileSync(join(root,'戊剧','第1集.md'),'五改');utimesSync(join(root,'戊剧','第1集.md'),new Date(Date.now()+5000),new Date(Date.now()+5000));
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion,defaultCategory:'ai'});
+  const idOf=title=>db.prepare('SELECT id FROM scripts WHERE title=?').get(title).id;
+  assert.deepEqual(markOf(db,idOf('甲剧'),'category'),{value:'manju',by:'转写1',inferred:false},'the description says it: the Bot that wrote it is named, and the default does not come into it');
+  assert.deepEqual(markOf(db,idOf('乙剧'),'category'),{value:'real',by:'folder',inferred:false},'the README line 风格：… is read too');
+  assert.deepEqual(markOf(db,idOf('丙剧'),'category'),{value:'ai',by:'system',inferred:false},'推文 is none of the three: left out, the drama is stored, and as it is new it takes the default');
+  assert.deepEqual(markOf(db,idOf('丁剧'),'category'),{value:'ai',by:'system',inferred:false});
+  assert.equal(markOf(db,idOf('戊剧'),'category'),null,'a script already in the library is not given the default when its folder changes: that is for scripts.categories.apply');
+  // A person sets it; a later description does not take it back.
+  setTags(db,{id:idOf('甲剧'),kind:'category',values:'真人剧',actor:'u1',now:5});
+  writeFileSync(join(root,'甲剧','说明.json'),JSON.stringify({...good,title:'甲剧',workId:'hongguo:1',category:'AI剧'}));
+  utimesSync(join(root,'甲剧','说明.json'),new Date(Date.now()+9000),new Date(Date.now()+9000));
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion,defaultCategory:'ai'});
+  assert.deepEqual(markOf(db,idOf('甲剧'),'category'),{value:'real',by:'u1',inferred:false});
+  // With no default a new script stays 未分.
+  folder('己剧',{'说明.json':JSON.stringify({...good,title:'己剧',workId:'hongguo:6'}),'第1集.md':'六'});
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  assert.equal(markOf(db,idOf('己剧'),'category'),null);
+  // The 剧壳 import says it in 说明.json the same way, and takes the default when it does not.
+  mkdirSync(join(shellRoot,'官方'));writeFileSync(join(shellRoot,'官方','说明.json'),JSON.stringify({...SHELL,category:'3D 漫剧'}));writeFileSync(join(shellRoot,'官方','第001集.md'),'正版');
+  mkdirSync(join(shellRoot,'官方二'));writeFileSync(join(shellRoot,'官方二','说明.json'),JSON.stringify({...SHELL,shellId:'shell-78',title:'官方二'}));writeFileSync(join(shellRoot,'官方二','第001集.md'),'正版二');
+  syncFolders({state:db,library:createFolderLibrary({root:shellRoot,shell:true}),addVersion,shell:true,defaultCategory:'ai'});
+  assert.deepEqual(markOf(db,db.prepare("SELECT id FROM scripts WHERE script_key='shell:shell-77'").get().id,'category'),{value:'manju',by:'剧壳导入',inferred:false});
+  assert.deepEqual(markOf(db,db.prepare("SELECT id FROM scripts WHERE script_key='shell:shell-78'").get().id,'category'),{value:'ai',by:'system',inferred:false});
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});rmSync(shellRoot,{recursive:true,force:true});}
 });
 
 test('an imported official script comes first and gathers the transcriptions of the same drama',()=>{

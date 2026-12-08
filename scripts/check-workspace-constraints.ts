@@ -90,7 +90,7 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
     'lib/index.js', 'lib/native-preset.js', 'config/desktop.cordis.patch.yml',
     'presets', 'skills', 'craft-skills', 'config/defaults.cordis.patch.yml', 'lib/cli.js',
     'lib/creation-policy.js', 'lib/creation-skills.js', 'lib/short-drama-guidance.js', 'lib/editing-policy.js',
-    'lib/craft.js', 'lib/machine-context.js', 'lib/file-history.js', 'lib/journal-log.js',
+    'lib/craft.js', 'lib/machine-context.js', 'lib/file-history.js', 'lib/bot-trash.js', 'lib/bot-trash-cli.js', 'bot-trash', 'lib/journal-log.js',
     'lib/manuscript-revisions.js', 'lib/manuscript-continuity-preset.js', 'lib/manuscript-source-review.js',
     'lib/jianying-draft.js', 'lib/feishu-migration.js',
     'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'muse-cut-card', 'lib/computer-use.js',

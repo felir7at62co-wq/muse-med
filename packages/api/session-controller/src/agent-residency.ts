@@ -1,5 +1,6 @@
 /** Idle eviction of the Web Agents one Session Agent controller created or resumed. */
 
+import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
@@ -14,6 +15,8 @@ export interface AgentResidencyPolicy {
   readonly idleTtlMs: number
   /** Milliseconds between sweeps; positive. */
   readonly sweepIntervalMs: number
+  /** Most Agents one sweep disposes for idleness; the rest wait for the next sweep. Unbounded when omitted. */
+  readonly maxIdleEvictions?: number
   /** Most owned Agents kept resident; idle Agents above it are evicted least recently used first. */
   readonly maxResident?: number
 }
@@ -26,7 +29,7 @@ interface ResidentAgent {
 
 /**
  * Holds the handles of the Agents one controller created or resumed and
- * disposes idle ones on a periodic sweep. Nothing is evicted without a
+ * disposes idle ones on a periodic sweep, giving the event loop a turn after each disposal. Nothing is evicted without a
  * mounted `sessionPersistence`. An Agent is evicted only while its Session has
  * at least one event (a backend may store a Session only on its first append),
  * it is the live registry entry, its status is `idle`, no turn is open, both inbox
@@ -42,6 +45,7 @@ export class AgentResidency {
   private readonly evictions = new Map<SessionId, Promise<void>>()
   private sweeping: Promise<void> | undefined
   private stopped = false
+  private evictedCount = 0
 
   /**
    * @param ctx - controller context; its fiber owns the listeners and the sweep timer.
@@ -103,6 +107,16 @@ export class AgentResidency {
     return this.evictions.get(sessionId)
   }
 
+  /**
+   * Read and reset the number of Agents the sweeps disposed since the previous call.
+   * @returns the count.
+   */
+  takeEvictions(): number {
+    const taken = this.evictedCount
+    this.evictedCount = 0
+    return taken
+  }
+
   /** Start one sweep unless the previous one is still running. */
   private sweep(): void {
     if (this.sweeping !== undefined) return
@@ -114,13 +128,23 @@ export class AgentResidency {
     // Without persistence a disposed Session cannot be resumed.
     if (this.ctx.get('sessionPersistence') === undefined) return
     const now = Date.now()
-    const { idleTtlMs, maxResident } = this.policy
+    const { idleTtlMs, maxResident, maxIdleEvictions = Infinity } = this.policy
     let excess = maxResident === undefined ? 0 : this.resident.size - maxResident
+    let evictedForIdleness = 0
     const candidates = [...this.resident.values()].sort((left, right) => left.lastUsed - right.lastUsed)
     for (const entry of candidates) {
       const expired = idleTtlMs > 0 && now - entry.lastUsed >= idleTtlMs
       if (this.stopped || (!expired && excess <= 0)) return
-      if (await this.evict(entry)) excess -= 1
+      // The cap counts only the evictions idleness alone asks for; the resident cap is enforced in full.
+      const forced = excess > 0
+      if (!forced && evictedForIdleness >= maxIdleEvictions) return
+      if (await this.evict(entry)) {
+        if (!forced) evictedForIdleness += 1
+        this.evictedCount += 1
+        excess -= 1
+        // The timers and network reads of the Host wait for the main thread, and a disposal can run long.
+        await yieldTurn()
+      }
     }
   }
 

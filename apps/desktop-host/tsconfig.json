@@ -15,6 +15,9 @@
       "path": "../../packages/shell/shell"
     },
     {
+      "path": "../../packages/shell/shell-env"
+    },
+    {
       "path": "../../packages/storage/storage-domain"
     },
     {
@@ -133,6 +136,9 @@
     },
     {
       "path": "../../packages/interaction/user-approval"
+    },
+    {
+      "path": "../../packages/interaction/user-questions"
     },
     {
       "path": "../../packages/subprocess/subprocess"

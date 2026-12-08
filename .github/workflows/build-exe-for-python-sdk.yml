@@ -73,8 +73,6 @@ jobs:
       repository-version: ${{ steps.version.outputs.repository-version }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: f444b53078289969b7e807884d1f78c6bc157654
 
       - name: Resolve repository version
         id: version
@@ -133,8 +131,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: f444b53078289969b7e807884d1f78c6bc157654
 
       - uses: actions/setup-python@v7
         with:
@@ -178,7 +174,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: f444b53078289969b7e807884d1f78c6bc157654
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0

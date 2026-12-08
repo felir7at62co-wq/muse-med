@@ -1,6 +1,6 @@
 /** Repository-wide ownership and storage invariants for the recorded-session corpus. */
 
-import { existsSync } from 'node:fs'
+import { existsSync, type Dirent } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -92,10 +92,18 @@ function referencedScenario(owner: Scenario, source: string): string {
 async function snapshotNamedTests(root = repoRoot): Promise<string[]> {
   const files: string[] = []
   const visit = async (directory: string, relativeDir: string): Promise<void> => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+    let entries: Dirent[]
+    try { entries = await readdir(directory, { withFileTypes: true }) }
+    catch (error) {
+      // Another snapshot may remove its scratch directory between this scan listing it and entering it.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+      throw error
+    }
+    for (const entry of entries) {
       if (entry.isDirectory()) {
         const childDir = join(relativeDir, entry.name).split(/[/\\]/u).join('/')
-        if (['dist', 'lib', 'node_modules'].includes(entry.name)
+        // `.snapshot-*` directories are scratch space that snapshot fixtures create and remove while they run.
+        if (['dist', 'lib', 'node_modules'].includes(entry.name) || entry.name.startsWith('.snapshot-')
           || childDir === 'apps/desktop/.desktop-build') continue
         await visit(join(directory, entry.name), join(relativeDir, entry.name))
       } else if (entry.isFile() && /\.snapshot\.tsx?$/u.test(entry.name)) {
@@ -109,7 +117,7 @@ async function snapshotNamedTests(root = repoRoot): Promise<string[]> {
   return files.sort()
 }
 
-it('excludes desktop build copies while retaining every source snapshot adapter', async () => {
+it('excludes desktop build copies and snapshot scratch directories while retaining every source snapshot adapter', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-snapshot-adapters-'))
   try {
     const included = [
@@ -119,6 +127,7 @@ it('excludes desktop build copies while retaining every source snapshot adapter'
     ]
     const excluded = [
       'apps/desktop/.desktop-build/audit/before-files/headless.snapshot.ts',
+      'apps/desktop-host/.snapshot-hongguo-scratch/node_modules/example/scratch.snapshot.ts',
       'apps/example/lib/built.snapshot.ts',
       'packages/example/node_modules/dependency.snapshot.ts',
       'website/dist/built.snapshot.ts',

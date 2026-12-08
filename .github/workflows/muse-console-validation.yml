@@ -1,20 +1,61 @@
-name: Muse console source checks
+name: Muse asset gallery focused validation
 on:
   push:
     branches: ['codex/ci-muse-console-gallery-20261207']
-permissions: {contents: read}
+permissions:
+  contents: read
+env:
+  DSH_TELEMETRY_DISABLED: '1'
 jobs:
-  console-linux:
-    name: Muse console / Node 24 Linux tests
+  console:
+    name: Muse console / Linux service suite
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: f444b53078289969b7e807884d1f78c6bc157654
+          ref: 4aef635b5dfac9ecffd4a48d38d6cfd4271037b3
           persist-credentials: false
       - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24'
+        with: {node-version: '24'}
       - run: node --test --test-reporter=spec
         working-directory: services/muse-console
+  desktop-fixtures:
+    name: Desktop fixtures / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 4aef635b5dfac9ecffd4a48d38d6cfd4271037b3
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with: {node-version: '24'}
+      - uses: actions/setup-python@v7
+        with: {python-version: '3.12'}
+      - run: >-
+          node --test services/muse-accounts/account-details.test.mjs
+          services/muse-accounts/gateway.test.mjs services/muse-accounts/connectors.test.mjs
+          services/muse-accounts/connectors-shell-write.test.mjs services/muse-accounts/shell-import.test.mjs
+      - run: >-
+          python -B -m unittest discover -s packages/drama/skills/skills/tweet-drama-draft-build/tests
+          -p "test_*.py"
+  diagnostic-fixture:
+    name: Built Headless diagnostic snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 4aef635b5dfac9ecffd4a48d38d6cfd4271037b3
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with: {node-version: '24'}
+      - uses: pnpm/action-setup@v5.0.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:artifacts --profile official
+      - run: pnpm run test:expected apps/cli/tests/profiles/headless/tests/subagent-diagnostic.expected.e2e.ts
