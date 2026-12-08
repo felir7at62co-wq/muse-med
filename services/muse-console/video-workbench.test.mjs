@@ -457,6 +457,13 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
 });
 
+test('the workbench 资产 tab fits a picture whole in its frame instead of cutting it (UX-036)',()=>{
+ const html=workbenchBody({base:'/console',name:'剧 A',tab:'assets',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
+  cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0});
+ assert.match(html,/\.was img,\.was \.wempty\{display:block;width:100%;aspect-ratio:3\/4;object-fit:contain;/);
+ assert.doesNotMatch(html,/\.was img,\.was \.wempty\{[^}]*object-fit:cover/);
+});
+
 test('a drama without a workbench project says what its overview holds: videos made outside a project, or none',()=>{
  const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
   cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});

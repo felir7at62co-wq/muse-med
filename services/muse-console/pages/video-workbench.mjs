@@ -366,7 +366,7 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wkinds{margin:0 0 14px}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
 .was{border:.5px solid var(--rim);border-radius:12px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
-.was img,.was .wempty{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;background:var(--hover)}
+.was img,.was .wempty{display:block;width:100%;aspect-ratio:3/4;object-fit:contain;background:var(--hover)}
 .was div{display:flex;align-items:center;gap:6px;padding:8px 10px}.was b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.was div>span:last-child{color:var(--ink2);font-size:12px;margin-left:auto;white-space:nowrap}
 .wdr{position:fixed;top:0;right:0;bottom:0;width:400px;max-width:100vw;background:var(--card);border-left:.5px solid var(--rim);z-index:6;display:flex;flex-direction:column;transform:translateX(102%);visibility:hidden;transition:transform .28s cubic-bezier(.3,1.1,.5,1),visibility 0s .28s}
 .wdr:target{transform:none;visibility:visible;box-shadow:-20px 0 60px -20px rgba(0,0,0,.3);transition:transform .28s cubic-bezier(.3,1.1,.5,1)}

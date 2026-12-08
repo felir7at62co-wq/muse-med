@@ -20,6 +20,8 @@ export const PROJECTS_CSS=`.pj{grid-template-columns:minmax(200px,1.6fr) 150px 1
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-flow:row dense;gap:12px;padding:12px 16px 16px}.thumbs.tall{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
 .tile{display:flex;flex-direction:column;gap:6px;min-width:0;text-decoration:none;color:inherit}
 .pic{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;border:.5px solid var(--rim);background:var(--hover)}.thumbs.tall .pic{aspect-ratio:9/16}
+/* A character sheet shows its close-up, front and back in one picture: the whole picture fits the frame, with room around it, instead of being cut to it (UX-036). */
+.thumbs:not(.tall) .pic{object-fit:contain}
 span.pic{display:flex;align-items:center;justify-content:center;color:var(--line2)}
 a.tile:hover .pic{border-color:var(--line2)}
 .tile b{font-weight:500;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tile span.by{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden}

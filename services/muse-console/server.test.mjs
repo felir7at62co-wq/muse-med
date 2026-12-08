@@ -1214,6 +1214,7 @@ test('a project\'s pictures are named by their asset card, so a character is fou
   for(const path of [page,'/console/assets?p='+encodeURIComponent('雨夜便利店')]){
    const named=titles(await (await app.get('c',path)).text());
    assert.deepEqual([...named].sort(),['周远','林小满 · v1','林小满 · v2'],path);
+   assert.match(await (await app.get('c',path)).text(),/\.thumbs:not\(\.tall\) \.pic\{object-fit:contain\}/,'a character sheet fits its frame whole (UX-036)');
   }
   // Without a card the prompt still titles the picture.
   const bare=await serve({jobs,media});
