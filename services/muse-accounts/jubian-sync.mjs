@@ -58,7 +58,7 @@ export async function openJubianDb(dir){
   CREATE TABLE IF NOT EXISTS jubian_project_days(script_id INTEGER NOT NULL,day TEXT NOT NULL,storyboards INTEGER,tasks INTEGER,new_tasks INTEGER NOT NULL DEFAULT 0,new_cost REAL NOT NULL DEFAULT 0,
    PRIMARY KEY(script_id,day));
   CREATE TABLE IF NOT EXISTS jubian_tasks(task_id INTEGER PRIMARY KEY,script_id INTEGER NOT NULL,name TEXT,status TEXT,task_type INTEGER,model TEXT,real_cost REAL,episode_id INTEGER,
-   storyboard_id INTEGER,created_at INTEGER,updated_at INTEGER,seen_at INTEGER NOT NULL);
+   storyboard_id INTEGER,created_at INTEGER,updated_at INTEGER,seen_at INTEGER NOT NULL,resolution TEXT,duration_sec REAL,gen_num INTEGER,detail_at INTEGER);
   CREATE INDEX IF NOT EXISTS jubian_tasks_script ON jubian_tasks(script_id,created_at);
   CREATE TABLE IF NOT EXISTS jubian_storyboards(storyboard_id INTEGER PRIMARY KEY,script_id INTEGER NOT NULL,episode_id INTEGER,name TEXT,sort INTEGER,created_at INTEGER,updated_at INTEGER,seen_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS jubian_storyboards_script ON jubian_storyboards(script_id);
@@ -72,6 +72,9 @@ export async function openJubianDb(dir){
   CREATE INDEX IF NOT EXISTS jubian_assets_script ON jubian_assets(script_id,asset_type);
   CREATE TABLE IF NOT EXISTS jubian_asset_reads(script_id INTEGER NOT NULL,asset_type INTEGER NOT NULL,read_at INTEGER NOT NULL,total INTEGER,complete INTEGER NOT NULL,
    PRIMARY KEY(script_id,asset_type));`);
+ // Columns of the task copy that a gateway of an earlier version did not have are added in place; an older gateway ignores them.
+ const have=new Set(db.prepare("SELECT name FROM pragma_table_info('jubian_tasks')").all().map(row=>row.name));
+ for(const [name,type] of [['resolution','TEXT'],['duration_sec','REAL'],['gen_num','INTEGER'],['detail_at','INTEGER']])if(!have.has(name))db.exec(`ALTER TABLE jubian_tasks ADD COLUMN ${name} ${type}`);
  return db;
 }
 
@@ -79,11 +82,11 @@ export async function openJubianDb(dir){
  * @param {object} options `store` (connector store), `reads` (createJubianReads), `db` (openJubianDb), `secure()` (whether the 剧变 base
  *  may carry a token), the manuscript import `root` (unset: manuscripts are not imported), and optional bounds: `peopleIntervalMs`,
  *  `manuscriptIntervalMs`, `refreshMs`, `probeLimit`, `probeFreshMs`, `activeMs`, `maxProjectPages`, `maxListPages`, `maxCallsPerPerson`,
- *  `maxManuscriptPages`, `maxDownloads`, `manuscriptRecheckMs`, `backoffMs`; `now`, `log`, and `setTimer`/`clearTimer` for queued project refreshes.
+ *  `maxManuscriptPages`, `maxDownloads`, `maxDetailCalls`, `manuscriptRecheckMs`, `backoffMs`; `now`, `log`, and `setTimer`/`clearTimer` for queued project refreshes.
  * @returns {object} Round operations, `stop()` for timers, and `close()` to drain admitted work; rounds never overlap.
  */
 export function createJubianSync({store,reads,db,secure=()=>true,root,peopleIntervalMs=30*MINUTE,manuscriptIntervalMs=4*60*MINUTE,refreshMs=2*MINUTE,
- probeLimit=20,probeFreshMs=25*MINUTE,activeMs=3*DAY_MS,maxProjectPages=10,maxListPages=10,maxCallsPerPerson=60,maxManuscriptPages=20,maxDownloads=20,
+ probeLimit=20,probeFreshMs=25*MINUTE,activeMs=3*DAY_MS,maxProjectPages=10,maxListPages=10,maxCallsPerPerson=60,maxManuscriptPages=20,maxDownloads=20,maxDetailCalls=30,
  manuscriptRecheckMs=7*DAY_MS,backoffMs=30*MINUTE,now=Date.now,log=()=>{},
  setTimer=(work,ms)=>{const timer=setTimeout(work,ms);timer.unref?.();return timer;},clearTimer=clearTimeout}){
  class Stop extends Error{constructor(reason){super(reason);this.reason=reason;}}
@@ -99,16 +102,16 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
 
  // One person's round uses a single saved credential for every read, including signed downloads.
  function person(account){
-  let credential,calls=0;
+  let credential,calls=0,detailCalls=0;
   const assertCurrent=()=>{
    if(credential===undefined)credential=store.credential(account,'jubian');
    if(!credential||store.revision(account,'jubian')!==credential.revision)throw new CredentialChanged();
   };
-  async function call(endpoint,query,read,{optional=false}={}){
+  async function call(endpoint,query,read,{optional=false,detail=false}={}){
    assertCurrent();
    if(now()<pausedUntil)throw new Stop('paused');
-   if(calls>=maxCallsPerPerson)throw new Stop('budget');
-   calls++;
+   if(detail?detailCalls>=maxDetailCalls:calls>=maxCallsPerPerson)throw new Stop('budget');
+   if(detail)detailCalls++;else calls++;
    const started=now();
    const record=(result,extra={})=>{try{store.record({account,connector:'jubian',endpoint,query:{job:'jubian-sync',...query},at:started,result,ms:Math.round(now()-started),...extra});}
     catch(error){log('call record failed: '+String(error?.message??error).slice(0,120));}};
@@ -132,7 +135,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     throw error;
    }
   }
-  return {call,assertCurrent,get calls(){return calls;}};
+  return {call,assertCurrent,get calls(){return calls+detailCalls;}};
  }
  const usable=account=>{const state=store.state(account,'jubian').state;return state==='ready'||state==='failed';};
 
@@ -233,6 +236,27 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   if(deep||rose||(before.detail_at??null)===null&&(boardTotal??0)>0)await detail(who,scriptId);
  }
 
+ // The model, resolution, length and storyboard of video tasks: the task list does not carry them, a task's child results do. Reads up to
+ // maxDetailCalls tasks per person and round, newest first, apart from the round's own budget; a task is read once. A task without child results is
+ // marked read too, and its `seen_at` moves, so the console's copy notices. The first answer that is not an expiry, a pause or a credential change ends this part of the round, so a refusal costs one request.
+ async function taskDetails(who,account){
+  const todo=db.prepare(`SELECT t.task_id,t.script_id FROM jubian_tasks t JOIN jubian_project_viewers v ON v.script_id=t.script_id AND v.account_id=?
+   WHERE t.task_type=1 AND t.detail_at IS NULL ORDER BY coalesce(t.created_at,0) DESC,t.task_id DESC LIMIT ?`).all(account,maxDetailCalls);
+  const save=db.prepare('UPDATE jubian_tasks SET model=coalesce(?,model),storyboard_id=coalesce(?,storyboard_id),resolution=?,duration_sec=?,gen_num=?,detail_at=?,seen_at=? WHERE task_id=?');
+  for(const task of todo){
+   let page;
+   try{page=await who.call('jubian/task-detail',{script_id:task.script_id,task:task.task_id},async token=>{const value=await reads.subtasks(token,task.task_id,1,20);return {...value,rows:value.value.rows.length};},{detail:true});}
+   catch(error){
+    if(error instanceof Expired||error instanceof CredentialChanged)throw error;
+    if(error instanceof Stop&&error.reason==='budget')return;
+    if(error instanceof Stop)throw error;
+    log(`task details stopped at task ${task.task_id}: ${String(error?.message??error).slice(0,80)}`);return;
+   }
+   who.assertCurrent();
+   const rows=page.value.rows,first=rows.find(row=>row.model!==null)??rows[0];
+   save.run(first?.model??null,rows.find(row=>row.storyboard_id!==null)?.storyboard_id??null,first?.resolution??null,first?.duration??null,first?.gen_num??null,now(),now(),task.task_id);
+  }
+ }
  // Every project the token sees, kept with this person as a viewer; a complete listing drops the projects they no longer see.
  async function listProjects(who,account,started){
   const listed=[];let total=null,complete=false;
@@ -277,10 +301,18 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    // Probe the most recently updated or active projects nobody probed lately.
    const candidates=db.prepare(`SELECT p.script_id,p.probed_at FROM jubian_projects p JOIN jubian_project_viewers v ON v.script_id=p.script_id AND v.account_id=?
     ORDER BY max(coalesce(p.updated_at,0),coalesce(p.active_at,0)) DESC,p.script_id DESC LIMIT ?`).all(account,probeLimit);
+   let outOfBudget;
    for(const item of candidates){
     if(item.probed_at!==null&&now()-item.probed_at<probeFreshMs)continue;
-    try{await probe(who,item.script_id);}catch(error){if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;log(`probe failed for project ${item.script_id}: ${String(error?.message??error).slice(0,80)}`);}
+    try{await probe(who,item.script_id);}catch(error){
+     if(error instanceof Stop&&error.reason==='budget'){outOfBudget=error;break;}
+     if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;
+     log(`probe failed for project ${item.script_id}: ${String(error?.message??error).slice(0,80)}`);
+    }
    }
+   // Task details have their own budget, so a round that used up the probes still reads them.
+   await taskDetails(who,account);
+   if(outOfBudget)throw outOfBudget;
    upsertPerson(account,{synced_at:now()});
    return finish('ok');
   }catch(error){

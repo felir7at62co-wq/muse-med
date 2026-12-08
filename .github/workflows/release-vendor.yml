@@ -43,7 +43,7 @@ jobs:
       # Complete history: the release scripts read tags.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           fetch-depth: 0
           persist-credentials: false
           clean: true

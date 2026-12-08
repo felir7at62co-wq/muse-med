@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -166,7 +166,7 @@ jobs:
           MUSE_RELEASE_TARGET: ${{ matrix.target }}
         run: >-
           node --input-type=module -e "process.env.GITHUB_SHA = process.argv[1]; await import('./apps/desktop/scripts/record-muse-unsigned-build.mjs')"
-          6262271f18566c8b2a297a8dc2eca30e5d76284f
+          4b79b8881fd6b1d727999df4bef40f8c6969b859
       - name: Accept the real candidate update download before publication
         if: github.event_name == 'workflow_dispatch'
         env:

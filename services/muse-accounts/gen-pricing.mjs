@@ -234,14 +234,19 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
   async ready(){current();await pending;},
   refresh,
   /** Quote images: per-image token estimate from the model table, or its measured `fenPerImage`.
-   * @param {object} input `{model, priceAs?, fenPerImage?, quoteTokens?:{input,output,perRef}, count, refs}`.
+   * @param {object} input `{model, priceAs?, fenPerImage?, quoteTokens?:{input,output,perRef}, count, refs, ratio?, pixels?}`; `quoteTokens.output`
+   *   is one count or a count per aspect ratio, and without the ratio in it the largest count is quoted. `pixels` (width × height) is set for a
+   *   size outside the table's own ratios, such as 2K or 4K: its output count is the 1:1 count (the one count, or the largest without a 1:1
+   *   entry) scaled from 1024×1024 by the pixel count, as GPT image output tokens grow with the area.
    * @returns {{fen:number|null, basis:string, state:string, version:string|null}} Quote in fen and the version of the price it used
    *  (剧变's `pricing_version`, or `measured <fen> fen/image`); null when unpriced or 剧变's list names no version.
    */
-  image({model,priceAs,fenPerImage,quoteTokens,count,refs=0}){
+  image({model,priceAs,fenPerImage,quoteTokens,count,refs=0,ratio,pixels}){
    if(Number.isSafeInteger(fenPerImage))return {fen:fenPerImage*count,state:'estimated',version:measuredVersion(fenPerImage),basis:`按剧变实际扣费估算：每张约 ${money(fenPerImage)}`};
    if(!quoteTokens)return {fen:null,state:'unpriced',version:null,basis:'这个模型还没有估价用量'};
-   const one=tokenPrice(priceAs??model,{input:quoteTokens.input+refs*(quoteTokens.perRef??0),image:refs*(quoteTokens.perRef??0),output:quoteTokens.output});
+   const outputs=quoteTokens.output,square=typeof outputs==='number'?outputs:outputs['1:1']??Math.max(...Object.values(outputs));
+   const output=pixels!==undefined?Math.ceil(square*pixels/(1024*1024)):typeof outputs==='number'?outputs:outputs[ratio]??Math.max(...Object.values(outputs));
+   const one=tokenPrice(priceAs??model,{input:quoteTokens.input+refs*(quoteTokens.perRef??0),image:refs*(quoteTokens.perRef??0),output});
    if(one.fen===null)return {fen:null,state:'unpriced',version:null,basis:one.why};
    return {fen:one.fen*count,state:'estimated',version:list?.version??null,basis:`按剧变价目估算：每张约 ${money(one.fen)}，出图后按实际用量结算`};
   },

@@ -48,18 +48,17 @@ function totalMetrics(rows){
 }
 
 /** Build a workbench from trusted account, connection, organization and metering providers.
- * @param {object} options Existing account, connection, organization, metering and optional coordination/production read providers.
- * @returns {object} A read method with no account, Session, task or network mutations.
+ * @param {object} options Existing account, connection, organization and metering providers.
+ * @returns {object} A read method with no account, Session or network mutations.
  */
-export function createWorkbench({store,desktopRelay,orgSnapshot=()=>undefined,botSnapshot=()=>undefined,productionSnapshot=()=>undefined,usage,now=Date.now,cloudDeviceId}){
- if(typeof store?.list!=='function'||typeof desktopRelay?.devices!=='function'||[orgSnapshot,botSnapshot,productionSnapshot,now].some(value=>typeof value!=='function'))throw Error('Invalid workbench providers');
+export function createWorkbench({store,desktopRelay,orgSnapshot=()=>undefined,usage,now=Date.now,cloudDeviceId}){
+ if(typeof store?.list!=='function'||typeof desktopRelay?.devices!=='function'||[orgSnapshot,now].some(value=>typeof value!=='function'))throw Error('Invalid workbench providers');
  if(cloudDeviceId!==undefined&&!validDeviceId(cloudDeviceId))throw Error('Invalid designated cloud device');
  return {read(session,query={}){
   if(!session?.account||session.account.disabled||session.id!==session.account.id)throw fail(401,'Sign in required');
   const administrator=session.account.admin===true,scope=query.scope??(administrator?'organization':'self');
   if(!['self','organization'].includes(scope))throw fail(400,'Invalid workbench scope');
   if(scope==='organization'&&!administrator)throw fail(403,'Administrator access required');
-  const view=query.view??'team';if(!['team','production'].includes(view))throw fail(400,'Invalid workbench view');
   const q=text(query.q??'','search'),department=text(query.department??'','department');
   if(department&&scope!=='organization')throw fail(400,'Department filtering requires organization scope');
   let filters;try{filters=modelUsageQuery({from:query.from,to:query.to},now());}catch(error){throw fail(400,'Invalid workbench date range');}
@@ -68,44 +67,27 @@ export function createWorkbench({store,desktopRelay,orgSnapshot=()=>undefined,bo
   const snapshot=orgSnapshot(),org=organizationView(snapshot,accounts);
   if(department&&(!org.available||!org.paths.has(department)))throw fail(400,'Department information is unavailable');
   const selected=accounts.filter(account=>(!q||(displayName(account)+' '+account.username).toLocaleLowerCase().includes(q.toLocaleLowerCase()))&&(!department||org.memberships.get(account.id)?.some(path=>path.some(node=>node.id===department))));
-  const team=botSnapshot(session,{scope}),registered=new Map((team?.devices??[]).map(device=>[device.ownerAccountId+'\0'+device.id,device]));
   // A browser-supplied accountId never participates in the ledger query.
   const summary=usage?.summary({...filters,...scope==='self'?{accountId:session.id}:{}});
   const usageRows=new Map((summary?.users??[]).map(row=>[row.accountId,metrics(row)]));
   const members=selected.map(account=>{
    const all=desktopRelay.devices({id:account.id}),seen=new Set();
-   const devices=all.filter(device=>!account.disabled&&device.state==='online'&&validDeviceId(device.id)&&!seen.has(device.id)&&seen.add(device.id)).map(device=>{
-    const bound=registered.get(account.id+'\0'+device.id),fresh=bound?.statusFresh===true;
-    return {
+   const devices=all.filter(device=>!account.disabled&&device.state==='online'&&validDeviceId(device.id)&&!seen.has(device.id)&&seen.add(device.id)).map(device=>({
     id:device.id,name:device.name,platform:device.platform,connectionState:'online',
     role:device.id===cloudDeviceId?'cloud':'local',viewerOwnsDevice:account.id===session.id,canOpenRemote:account.id===session.id,
     remotePath:account.id===session.id?desktopPrefix(device.id):null,
-    mainBot:bound?.mainBot??null,botStatus:fresh?bound.botStatus:'unreported',reportedAt:bound?.reportedAt??null,statusFresh:fresh,
-    canPropose:administrator&&fresh&&!!bound?.mainBot,
-    activeTasks:(team?.tasks??[]).filter(task=>task.deviceId===device.id&&['accepted','dispatching','delivered'].includes(task.state)).length,
-   };});
+   }));
    const row=usageRows.get(account.id)??null;
    return {id:account.id,name:displayName(account),username:account.username,admin:account.admin===true,disabled:account.disabled===true,
     current:account.id===session.id,departmentPaths:org.memberships.get(account.id)??null,...org.people.get(account.id),devices,
     usage:{status:!summary?'unavailable':row?'recorded':summary.limited?'unknown':'no-requests',metrics:row}};
   });
   const visibleDepartments=scope==='organization'?[...org.paths].map(([id,path])=>({id,name:path.map(node=>node.name).join(' / ')})):[];
-  const selectedIds=new Set(selected.map(account=>account.id)),deviceLabels=new Map(members.flatMap(member=>member.devices.map(device=>[device.id,{device,member}])));
-  const tasks=(team?.tasks??[]).filter(task=>selectedIds.has(task.ownerAccountId)).map(task=>{
-   const target=deviceLabels.get(task.deviceId);
-   return {id:task.id,ownerAccountId:task.ownerAccountId,deviceId:task.deviceId,prompt:task.prompt,state:task.state,createdAt:task.createdAt,updatedAt:task.updatedAt,
-    sessionId:task.sessionId??null,result:task.result??null,progress:task.progress??[],verification:'reported',
-    ownerName:members.find(member=>member.id===task.ownerAccountId)?.name??'账号不可用',deviceName:target?.device.name??'设备未连接',mainBotName:target?.device.mainBot?.name??null,
-    canDecide:task.ownerAccountId===session.id&&task.state==='offered',remotePath:target?.device.remotePath??null};
-  });
-  const production=productionSnapshot(session)??null;
-  return {serverTime:new Date(now()).toISOString(),scope,view,administrator,
-   me:{id:session.id,name:displayName(session.account)},filters:{scope,view,q,department,from:filters.from,to:filters.to},
-   links:{workbench:'/workbench',computers:'/computers',account:'/account',...administrator?{users:'/admin',usage:'/admin/usage'}:{}},
+  return {serverTime:new Date(now()).toISOString(),scope,administrator,
+   me:{id:session.id,name:displayName(session.account)},filters:{scope,q,department,from:filters.from,to:filters.to},
    organization:{status:org.available?snapshot.status:'unavailable',updatedAt:org.available?snapshot.updatedAt:null,departments:visibleDepartments},
    counts:{accounts:members.length,connectedAccounts:members.filter(member=>member.devices.length>0).length,onlineDevices:members.reduce((sum,member)=>sum+member.devices.length,0)},
    usage:{available:!!summary,recordingSince:summary?.recordingSince??null,coverage:summary?.coverage??null,limited:summary?.limited??false,
-    writeFailures:summary?.health?.writeFailures??0,totals:summary?totalMetrics(members.map(member=>member.usage.metrics)):null},members,
-   coordination:{available:!!team,tasks},production};
+    writeFailures:summary?.health?.writeFailures??0,totals:summary?totalMetrics(members.map(member=>member.usage.metrics)):null},members};
  }};
 }

@@ -2,8 +2,9 @@
  *
  * The token is the person's 剧变 web sign-in, which can also move money (`/quota/account/transfer`) and start paid generation.
  * This module is the only path the gateway has to 剧变 with it, and it can only send `GET` to the paths in
- * {@link JUBIAN_READ_PATHS}: every request is checked against that list before it leaves, the method is fixed, redirects are
- * refused and the reply is capped. Nothing here writes, pays, signs out or follows a link to 剧变 that it did not build itself.
+ * {@link JUBIAN_READ_PATHS}, plus one read that 剧变 answers only to `POST` ({@link JUBIAN_POST_READ_PATHS}): every request is
+ * checked against its list before it leaves, the method is fixed by the list, redirects are refused and the reply is capped.
+ * Nothing here writes, pays, signs out or follows a link to 剧变 that it did not build itself.
  *
  * Every request of every person goes through one queue: one request at a time, and at least `minIntervalMs` between the
  * starts of two requests, so the whole gateway never sends 剧变 more than one request per second by default.
@@ -35,6 +36,8 @@ export const JUBIAN_READ_PATHS=Object.freeze([
  new RegExp(`^/admin/aigc/video/task/list\\?scriptId=${ID}&${PAGE}$`),
  // A project's assets of one kind (1 character, 2 scene, 3 prop, 4 audio), parent assets only.
  new RegExp(`^/aigc/asset/list\\?scriptId=${ID}&assetType=[1-4]&isParent=1&${PAGE}$`),
+ // The image model catalogue (taskType 2) with the sizes 剧变 lists for each model.
+ /^\/model\/charge\/getSelectList\?taskType=2$/,
  // The script center: manuscripts, one manuscript, and its file address.
  new RegExp(`^/script/center/pool/list\\?${PAGE}$`),
  new RegExp(`^/script/center/pool/detail/${ID}$`),
@@ -47,9 +50,25 @@ export const JUBIAN_READ_PATHS=Object.freeze([
  */
 export function isJubianReadPath(path){return typeof path==='string'&&JUBIAN_READ_PATHS.some(pattern=>pattern.test(path));}
 
+/** The only path sent with `POST`: a task's child results (model, resolution, length, storyboard), which 剧变 serves from a request body
+ * naming the task. It reads and changes nothing. The body is made by {@link createJubianReads}'s `subtasks` from one task id, and the
+ * transport refuses any other body, so nothing a caller sends reaches it. Paths are matched whole. */
+export const JUBIAN_POST_READ_PATHS=Object.freeze([
+ new RegExp(`^/admin/aigc/video/task/sub/list\\?${PAGE}$`),
+]);
+const POST_READ_BODY=/^\{"aigcVideoTaskId":[1-9][0-9]{0,17}\}$/;
+
+/** Whether one path may be sent to 剧变 with `POST`.
+ * @param {string} path Path and query after the base.
+ * @returns {boolean} True only for a whole match of one {@link JUBIAN_POST_READ_PATHS} entry.
+ */
+export function isJubianPostReadPath(path){return typeof path==='string'&&JUBIAN_POST_READ_PATHS.some(pattern=>pattern.test(path));}
+
 const text=(value,limit)=>typeof value==='string'&&value.length?value.slice(0,limit):typeof value==='number'&&Number.isFinite(value)?String(value).slice(0,limit):null;
 const id=value=>{const number=typeof value==='string'&&/^\d{1,17}$/.test(value)?Number(value):value;return Number.isSafeInteger(number)&&number>0?number:null;};
 const count=value=>{const number=typeof value==='string'&&/^\d{1,15}$/.test(value)?Number(value):value;return Number.isSafeInteger(number)&&number>=0?number:null;};
+// A length in seconds: a positive number or decimal string up to an hour.
+const seconds=value=>{const number=typeof value==='number'?value:typeof value==='string'&&/^\d{1,4}(\.\d{1,3})?$/.test(value.trim())?Number(value):null;return number!==null&&Number.isFinite(number)&&number>0&&number<=3600?number:null;};
 // 剧变 writes money as a number or a decimal string, in yuan.
 const money=value=>{const number=typeof value==='number'?value:typeof value==='string'&&/^-?\d{1,15}(\.\d{1,8})?$/.test(value.trim())?Number(value):null;return number!==null&&Number.isFinite(number)?Math.round(number*10000)/10000:null;};
 // 剧变 writes times as `YYYY-MM-DD HH:mm:ss` in Beijing time.
@@ -70,7 +89,7 @@ const dataOf=value=>value&&typeof value==='object'&&!Array.isArray(value)&&'data
 /** Create the reader.
  * @param {object} [options] `base` (no trailing slash), `timeoutMs`, `maxBytes` per API reply, `maxFileBytes` per manuscript file,
  *  `minIntervalMs` between request starts across the whole gateway, optional `fetch`, `now` and `sleep`.
- * @returns {object} `me`, `balance`, `projects`, `episodes`, `storyboards`, `tasks`, `assets`, `manuscripts`, `manuscript`, `manuscriptFile`,
+ * @returns {object} `me`, `balance`, `imageCatalog`, `projects`, `episodes`, `storyboards`, `tasks`, `subtasks`, `assets`, `manuscripts`, `manuscript`, `manuscriptFile`,
  *  `download` and `test`; each resolves with `{value, bytes}`.
  */
 export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxBytes=8*1024*1024,maxFileBytes=20*1024*1024,minIntervalMs=1000,
@@ -96,14 +115,16 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
   if(bytes.byteLength>limit)throw new ConnectorUpstreamError('failed',response.status);
   return bytes;
  }
- async function get(token,path,{signal}={}){
-  if(!isJubianReadPath(path))throw Error('剧变 path not allowed');
+ // `body` is set only for the one POST read: the path must be in JUBIAN_POST_READ_PATHS and the body exactly `{"aigcVideoTaskId":<id>}`.
+ async function send(token,path,{signal,body}={}){
+  const post=body!==undefined;
+  if(post?!isJubianPostReadPath(path)||typeof body!=='string'||!POST_READ_BODY.test(body):!isJubianReadPath(path))throw Error('剧变 path not allowed');
   if(typeof token!=='string'||!token||/[\s\x00-\x1f\x7f]/.test(token))throw new ConnectorUpstreamError('unauthorized');
   return paced(async()=>{
    let response;
    try{
-    response=await fetcher(base+path,{method:'GET',redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs),
-     headers:{authorization:'Bearer '+token,accept:'application/json'}});
+    response=await fetcher(base+path,{method:post?'POST':'GET',redirect:'manual',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs),
+     headers:{authorization:'Bearer '+token,accept:'application/json',...post?{'content-type':'application/json'}:{}},...post?{body}:{}});
    }catch(error){throw new ConnectorUpstreamError('failed');}
    const bytes=await bounded(response,maxBytes);
    if(response.status===401)throw new ConnectorUpstreamError('unauthorized',401);
@@ -117,6 +138,7 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
    return {value,bytes:bytes.byteLength};
   });
  }
+ const get=(token,path,options)=>send(token,path,options);
  const page=(number,size)=>{
   if(!Number.isSafeInteger(number)||number<1||!Number.isSafeInteger(size)||size<1||size>100)throw Error('bad page');
   return `pageNum=${number}&pageSize=${size}`;
@@ -154,6 +176,8 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
    if(available===null)throw new ConnectorUpstreamError('failed',200);
    return {value:{source:'userAvailable',total:null,remaining:null,withheld:null,available,company:null,main_dept:null,second_dept:null},bytes:(first?.bytes??0)+second.bytes};
   },
+  /** The image model catalogue as 剧变 answers it (parsed by gen-image-catalog.mjs). */
+  async imageCatalog(token,options){const result=await get(token,'/model/charge/getSelectList?taskType=2',options);return {value:result.value,bytes:result.bytes};},
   /** One page of the projects this token sees. */
   async projects(token,number,size,options){
    const result=await get(token,`/aigc/script/list?${page(number,size)}`,options),{rows,total}=rowsOf(result.value);
@@ -174,6 +198,21 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
    return {value:{total,rows:rows.map(row=>({task_id:id(row.id??row.taskId),name:text(row.taskName,200),status:text(row.taskStatus,40),task_type:count(row.taskType),
     model:text(row.modelId,100),real_cost:money(row.realCost),episode_id:id(row.episodeId),storyboard_id:id(row.storyboardId),created_at:time(row.createTime),updated_at:time(row.updateTime)}))
     .filter(row=>row.task_id!==null)},bytes:result.bytes};
+  },
+  /** One page of a task's child results (one task, `pageSize` up to 100): the model, resolution, length and storyboard that the task list
+   * does not carry. Sent with `POST`; the body is `{"aigcVideoTaskId": <task id>}` made here, never a caller's. Only rows that name this task are kept.
+   * @param {string} token The person's 剧变 token.
+   * @param {number} taskId 剧变 task id.
+   * @param {number} number Page, from 1.
+   * @param {number} size Rows per page, 1–100.
+   * @param {object} [options] `signal`.
+   * @returns {Promise<{value:{total:number|null,rows:{task_id:number,storyboard_id:number|null,status:string|null,model:string|null,resolution:string|null,duration:number|null,gen_num:number|null}[]},bytes:number}>} The page.
+   */
+  async subtasks(token,taskId,number,size,options){
+   const body=JSON.stringify({aigcVideoTaskId:need(taskId)});
+   const result=await send(token,`/admin/aigc/video/task/sub/list?${page(number,size)}`,{...options,body}),{rows,total}=rowsOf(result.value);
+   return {value:{total,rows:rows.map(row=>({task_id:id(row.aigcVideoTaskId),storyboard_id:id(row.storyboardId),status:text(row.taskStatus,40),model:text(row.modelId,100),
+    resolution:text(typeof row.resolution==='string'?row.resolution.trim():row.resolution,20),duration:seconds(row.duration),gen_num:count(row.genNum)})).filter(row=>row.task_id===taskId)},bytes:result.bytes};
   },
   /** One page of a project's parent assets of one kind. `status` follows the desktop's reading: 剧变's `hsAssetStatus`, else
    * `Processing` while a hosting id exists, else `Failed` when a failure reason exists; the preview address, the failure text

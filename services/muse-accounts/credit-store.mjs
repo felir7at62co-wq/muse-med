@@ -40,6 +40,60 @@ const kindOf=id=>id==='company'?'company':{d:'dept',g:'group',p:'person'}[id[0]]
 const transferNote=reason=>reason===null?null:label(String(reason).slice(0,100));
 const transferLeg=row=>({from:row.from_id,to:row.to_id,micros:Number(row.micros)});
 
+const DAY_MS=86_400_000,BEIJING_MS=28_800_000,LAST_MS=8.64e15;
+/** Epoch ms of the Beijing midnight at or before `ms` (clamped to the times a `Date` can hold). */
+const beijingDay=ms=>{const at=Math.min(Math.max(ms,-LAST_MS),LAST_MS);return at-((at+BEIJING_MS)%DAY_MS+DAY_MS)%DAY_MS;};
+const beijingDaySql=at=>`${at}-((${at}+${BEIJING_MS})%${DAY_MS}+${DAY_MS})%${DAY_MS}`;
+const unitsSql=(kind,json)=>`CASE ${kind} WHEN 'chat' THEN COALESCE(json_extract(${json},'$.input'),0)+COALESCE(json_extract(${json},'$.output'),0)
+ WHEN 'image' THEN json_extract(${json},'$.images') WHEN 'search' THEN json_extract(${json},'$.searches') WHEN 'embedding' THEN json_extract(${json},'$.tokens')
+ ELSE json_extract(${json},'$.seconds') END`;
+// What one charge row (columns prefixed `t`) adds to each summary column; `charge_days` and `totals` both use these.
+const SUMS=['calls','micros','held','estimated','priced','unpriced','units','units_n'];
+const sumsSql=t=>{
+ const units=unitsSql(t+'kind',t+'units_json'),settled=`${t}state IN ('estimated','exact')`;
+ return ['1',`COALESCE(${t}micros,0)`,t+'held',`${t}state='estimated'`,`(${t}basis IS NOT 'unpriced' AND ${settled})`,`(${t}basis IS 'unpriced' AND ${settled})`,units,`(${units}) IS NOT NULL`];
+};
+const chargeDayUpsert=(t,sign)=>`INSERT INTO charge_days(day,account,kind,${SUMS.join(',')})
+ VALUES(${beijingDaySql(t+'created_at')},${t}account,${t}kind,${sumsSql(t).map(sql=>sign+'('+sql+')').join(',')})
+ ON CONFLICT(day,account,kind) DO UPDATE SET ${SUMS.filter(name=>name!=='units').map(name=>`${name}=${name}+excluded.${name}`).join(',')},
+ units=CASE WHEN units_n+excluded.units_n=0 THEN NULL WHEN excluded.units IS NULL THEN units ELSE COALESCE(units,0)+excluded.units END;`;
+// After a charge leaves its day (deleted, or its day, person or kind changed) that day's row goes when no charge is left in it.
+const chargeDayEmptied=`DELETE FROM charge_days WHERE day=${beijingDaySql('OLD.created_at')} AND account=OLD.account AND kind=OLD.kind AND calls=0;`;
+const CHARGE_DAYS=`CREATE TABLE IF NOT EXISTS charge_days(day INTEGER NOT NULL,account TEXT NOT NULL,kind TEXT NOT NULL,calls INTEGER NOT NULL,micros INTEGER NOT NULL,held INTEGER NOT NULL,
+  estimated INTEGER NOT NULL,priced INTEGER NOT NULL,unpriced INTEGER NOT NULL,units,units_n INTEGER NOT NULL,PRIMARY KEY(day,account,kind)) WITHOUT ROWID;
+ DROP TRIGGER IF EXISTS charge_days_insert;DROP TRIGGER IF EXISTS charge_days_update;DROP TRIGGER IF EXISTS charge_days_delete;
+ CREATE TRIGGER charge_days_insert AFTER INSERT ON charges BEGIN ${chargeDayUpsert('NEW.','')} END;
+ CREATE TRIGGER charge_days_update AFTER UPDATE OF account,kind,state,held,micros,units_json,basis,created_at ON charges BEGIN ${chargeDayUpsert('OLD.','-')}${chargeDayUpsert('NEW.','')}${chargeDayEmptied} END;
+ CREATE TRIGGER charge_days_delete AFTER DELETE ON charges BEGIN ${chargeDayUpsert('OLD.','-')}${chargeDayEmptied} END;
+ DELETE FROM charge_days;
+ INSERT INTO charge_days(day,account,kind,${SUMS.join(',')}) SELECT ${beijingDaySql('created_at')},account,kind,${sumsSql('').map(sql=>`sum(${sql})`).join(',')} FROM charges GROUP BY 1,2,3;`;
+
+/**
+ * Pieces of the window `[from, to)` for a summary from `charge_days`: one run of whole Beijing days (`days`, or null) and
+ * charge time ranges added (`sign` '') or taken away ('-'). A partial day at either end is scanned directly, or taken
+ * whole minus the rest of that day, whichever spans less time. Times outside the dates a `Date` can hold are scanned directly.
+ * @param {number} from Window start in ms (inclusive).
+ * @param {number} to Window end in ms (exclusive).
+ * @returns {{days:{from:number,to:number}|null,ranges:Array<{from:number,to:number,sign:''|'-'}>}} Day run and charge ranges.
+ */
+function splitDays(from,to){
+ const ranges=[],lo=Math.min(Math.max(from,0),LAST_MS),hi=Math.max(Math.min(to,LAST_MS),lo);
+ if(from<lo)ranges.push({from,to:Math.min(to,lo),sign:''});
+ if(hi<to)ranges.push({from:Math.max(from,hi),to,sign:''});
+ if(lo>=hi)return {days:null,ranges};
+ // The part [a, b) of the day starting at `day`: true when that day is read from charge_days.
+ const edge=(day,a,b)=>{
+  if(b-a<=DAY_MS/2){ranges.push({from:a,to:b,sign:''});return false;}
+  if(a>day)ranges.push({from:day,to:a,sign:'-'});
+  if(b<day+DAY_MS)ranges.push({from:b,to:day+DAY_MS,sign:'-'});
+  return true;
+ };
+ const first=beijingDay(lo),last=beijingDay(hi-1);let start=first,end=last+DAY_MS;
+ if(first===last){if(!edge(first,lo,hi))return {days:null,ranges};}
+ else{if(!edge(first,lo,first+DAY_MS))start+=DAY_MS;if(!edge(last,last,hi))end-=DAY_MS;}
+ return {days:start<end?{from:start,to:end}:null,ranges};
+}
+
 /**
  * Open the ledger, creating its private directory (0700) and file (0600) when missing.
  * @param {string} file Absolute database path, for example `<accounts dir>/credit/credit.sqlite`.
@@ -97,9 +151,18 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
    db.prepare("INSERT INTO meta(key,value) VALUES('basis_backfill',?)").run(String(now()));
   });
+  // `charge_days`: per person, Beijing day of creation and kind, the sums `totals` takes over charges, kept by triggers in
+  // the transaction of every charge write from any connection. Built from all charges once per `charge_days_build` mark,
+  // in the transaction that creates the triggers (one full scan); removing the mark rebuilds it on the next open.
+  atomic(()=>{
+   if(db.prepare("SELECT 1 FROM meta WHERE key='charge_days_build'").get())return;
+   db.exec(CHARGE_DAYS);
+   db.prepare("INSERT INTO meta(key,value) VALUES('charge_days_build',?)").run(String(now()));
+  });
  }
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
+ const chargeDaysBuilt=db.prepare("SELECT 1 FROM meta WHERE key='charge_days_build'");
  const transferRows=db.prepare(`SELECT t.*,m.value AS request_hash FROM transfers t
   LEFT JOIN meta m ON m.key='transfer_request:'||t.request_key WHERE t.request_key=? ORDER BY t.leg`);
  const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
@@ -242,33 +305,42 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
     .all(account,from,to,before,...beforeKey===undefined?[]:[beforeKey],...kind===undefined?[]:[kind],Math.min(Math.max(limit,1),200)).map(chargeView);
   },
   /**
-   * Totals of settled and held money in a range. Corrections use their booking date and original charge labels.
+   * Totals of settled and held money in a range: every charge created in it, plus every correction booked in it under
+   * its original charge's labels. Grouped by account or kind, whole Beijing days come from `charge_days` and only the
+   * charges of a partial first or last day are scanned; other groupings scan the range's charges.
    * @param {object} input `{accounts?:string[], by:'account'|'kind'|'model'|'bot'|'day'|'group_id'|'dept_id', from, to}` (accounts null for everyone).
-   * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number,priced:number,unpriced:number,units?:number}>} All groups, largest first. Units are summed when grouped by kind.
+   * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number,priced:number,unpriced:number,units?:number}>} All groups, largest `micros + held` first, then by key descending. Units are summed when grouped by kind.
    */
   totals({accounts=null,by,from=0,to=Number.MAX_SAFE_INTEGER}){
-   const column={account:'account',kind:'kind',model:'COALESCE(model_answered,model_requested)',bot:'COALESCE(bot_name,bot_id)',day:"strftime('%Y-%m-%d',(created_at+28800000)/1000,'unixepoch')",group_id:'group_id',dept_id:'dept_id'}[by];
-   if(!column)throw new CreditError('invalid_group_by');
+   const key={account:t=>t+'account',kind:t=>t+'kind',model:t=>`COALESCE(${t}model_answered,${t}model_requested)`,bot:t=>`COALESCE(${t}bot_name,${t}bot_id)`,
+    day:(t,at)=>`strftime('%Y-%m-%d',(${at}+28800000)/1000,'unixepoch')`,group_id:t=>t+'group_id',dept_id:t=>t+'dept_id'}[by];
+   if(!key)throw new CreditError('invalid_group_by');
    if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
-   const one=accounts?.length===1,filter=one?' AND account=?':accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
-   const correctionFilter=one?' AND k.account=?':accounts?' AND k.account IN (SELECT value FROM json_each(?))':'';
+   const one=accounts?.length===1,among=column=>one?` AND ${column}=?`:accounts?` AND ${column} IN (SELECT value FROM json_each(?))`:'';
    const selected=one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[];
-   const units=by==='kind'?`,sum(CASE kind
-     WHEN 'chat' THEN COALESCE(json_extract(units_json,'$.input'),0)+COALESCE(json_extract(units_json,'$.output'),0)
-     WHEN 'image' THEN json_extract(units_json,'$.images')
-     WHEN 'search' THEN json_extract(units_json,'$.searches')
-     ELSE json_extract(units_json,'$.seconds') END) units`:'';
-   return db.prepare(`WITH ledger_events AS (
-     SELECT account,kind,model_answered,model_requested,bot_name,bot_id,group_id,dept_id,created_at,micros,held,state,basis,units_json,1 calls
-      FROM charges WHERE created_at>=? AND created_at<?${filter}
-     UNION ALL
-     SELECT k.account,k.kind,k.model_answered,k.model_requested,k.bot_name,k.bot_id,k.group_id,k.dept_id,c.created_at,c.micros,0,NULL,NULL,NULL,0
-      FROM corrections c JOIN charges k ON k.key=c.charge_key WHERE c.created_at>=? AND c.created_at<?${correctionFilter}
-    ) SELECT ${column} AS key,sum(calls) calls,COALESCE(sum(micros),0) micros,sum(held) held,
-     count(*) FILTER(WHERE state='estimated') estimated,
-     count(*) FILTER(WHERE basis='unpriced' AND state IN ('estimated','exact')) unpriced,
-     count(*) FILTER(WHERE basis IS NOT 'unpriced' AND state IN ('estimated','exact')) priced${units}
-    FROM ledger_events GROUP BY 1 ORDER BY micros+held DESC,key DESC`).all(from,to,...selected,from,to,...selected)
+   const units=by==='kind',fast=(by==='account'||units)&&chargeDaysBuilt.get()!==undefined;
+   const {days,ranges}=fast?splitDays(from,to):{days:null,ranges:[{from,to,sign:''}]};
+   const parts=[],params=[];
+   if(days){
+    parts.push(`SELECT ${key('')},calls,${(units?SUMS:[...SUMS.slice(0,6),'NULL','0']).join(',')} FROM charge_days WHERE day>=? AND day<?${among('account')}`);
+    params.push(days.from,days.to,...selected);
+   }
+   for(const range of ranges){
+    // Without named accounts the charges index (account, created_at) is reached through the accounts charged in the range.
+    const everyone=fast&&!accounts,sums=sumsSql('');
+    parts.push(`SELECT ${key('','created_at')},${range.sign}1,${(units?sums:[...sums.slice(0,6),'NULL','0']).map(sql=>range.sign+'('+sql+')').join(',')}
+     FROM charges WHERE created_at>=? AND created_at<?${everyone?' AND account IN (SELECT account FROM charge_days WHERE day>=? AND day<?)':among('account')}`);
+    params.push(range.from,range.to,...everyone?[beijingDay(range.from),range.to]:selected);
+   }
+   // CROSS JOIN keeps the small corrections table outermost; otherwise named accounts lead SQLite through all their charges.
+   const correctionUnits=unitsSql('k.kind','NULL');
+   parts.push(`SELECT ${key('k.','c.created_at')},1,0,c.micros,0,0,0,0,${units?`${correctionUnits},(${correctionUnits}) IS NOT NULL`:'NULL,0'}
+    FROM corrections c CROSS JOIN charges k ON k.key=c.charge_key WHERE c.created_at>=? AND c.created_at<?${among('k.account')}`);
+   params.push(from,to,...selected);
+   return db.prepare(`WITH ledger_events(key,events,${SUMS.join(',')}) AS (${parts.join(' UNION ALL ')})
+    SELECT key,sum(calls) calls,sum(micros) micros,sum(held) held,sum(estimated) estimated,sum(unpriced) unpriced,sum(priced) priced,
+     CASE WHEN sum(units_n)>0 THEN sum(units) END units
+    FROM ledger_events GROUP BY key HAVING sum(events)>0 ORDER BY sum(micros)+sum(held) DESC,key DESC`).all(...params)
     .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated),
      priced:Number(row.priced),unpriced:Number(row.unpriced),...row.units==null?{}:{units:Number(row.units)}}));
   },

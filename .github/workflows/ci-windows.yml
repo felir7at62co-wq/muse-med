@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
       # Checkout removes the gitignored duration history, so restore it from
       # the GitHub cache before coverage and save the updated one afterwards.
@@ -238,7 +238,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh

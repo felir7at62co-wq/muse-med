@@ -65,7 +65,7 @@ jobs:
       # Fetch complete history so the archive gate can read the trusted PR base from a reused shallow checkout.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           fetch-depth: 0
           persist-credentials: false
 
@@ -106,8 +106,8 @@ jobs:
 
       - name: Run static gates
         env:
-          DSH_ARCHIVE_BASE_REF: ${{ '01bb7baa5a34c30e404a46f48b06ffdd14a5414e' }}
-          DSH_SNAPSHOT_DRIFT_BASE_REF: ${{ '01bb7baa5a34c30e404a46f48b06ffdd14a5414e' }}
+          DSH_ARCHIVE_BASE_REF: ${{ '48654abb7e0c437fe6e8b73fb655704f44dc49ad' }}
+          DSH_SNAPSHOT_DRIFT_BASE_REF: ${{ '48654abb7e0c437fe6e8b73fb655704f44dc49ad' }}
         run: pnpm run check:ci:static
 
   node-24-coverage:
@@ -144,7 +144,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
 
       - name: Restore coverage duration history
@@ -263,7 +263,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
@@ -318,7 +318,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0
@@ -400,7 +400,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
 
       # Redirect the Node compile cache (enabled by pnpm and TypeScript) off
@@ -613,7 +613,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
+          ref: 4b79b8881fd6b1d727999df4bef40f8c6969b859
           persist-credentials: false
 
       # Shared hosts keep version installs and generated caches inside runner temp.
