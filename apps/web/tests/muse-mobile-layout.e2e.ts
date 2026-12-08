@@ -17,57 +17,61 @@ for (const engine of engines) {
 
     beforeAll(async () => {
       const bundled = await build({
-        stdin: {
-          contents: `import { SHELL_CSS, CONVERSATION_CSS } from './third_party/plugins/ds-bot/src/client/styles.js';
-import { closePhoneSidebar } from './third_party/plugins/ds-bot/src/client/phone-navigation.js';
-const style = document.createElement('style');
-style.textContent = SHELL_CSS + CONVERSATION_CSS;
-document.head.append(style);
-document.getElementById('open-chat')?.addEventListener('click', () => closePhoneSidebar({ toggleSidebar() {
-  document.getElementById('frame').setAttribute('data-sidebar-collapsed', '');
-  document.getElementById('frame').dataset.toggles = String(Number(document.getElementById('frame').dataset.toggles || 0) + 1);
-} }));`,
-          resolveDir: root,
-          sourcefile: 'mobile-layout-fixture.js',
-        },
+        entryPoints: [join(root, 'apps/web/tests/fixtures/muse-mobile-layout.js')],
         nodePaths: [join(root, 'node_modules/.pnpm/node_modules')],
         bundle: true,
         platform: 'browser',
+        plugins: [{
+          name: 'shell-primitives',
+          setup(builder) {
+            // TeamSidebar delegates the shell's primitives to Web. This fixture only mounts its own controls.
+            builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({ path: 'primitives', namespace: 'fixture' }))
+            builder.onLoad({ filter: /^primitives$/, namespace: 'fixture' }, () => ({ contents: 'module.exports = {}', loader: 'js' }))
+          },
+        }],
         format: 'iife',
         write: false,
       })
       script = bundled.outputFiles[0]!.text
       browser = await engine.launch()
-      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' })
       page = await context.newPage()
     })
 
     afterAll(async () => { await browser?.close() })
 
-    it('collapses the expanded sidebar on a phone after opening a conversation', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="frame"><div class="fixture_sidebarCol"><button id="open-chat">Open conversation</button></div></div>')
-      await page.addScriptTag({ content: script })
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBe('')
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
+    it('closes the phone conversation drawer after a row is picked and keeps the desktop column open', async () => {
+      const content = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="navigation-fixture"></div>'
+      const navigation = page.locator('#navigation-fixture')
+      const row = page.getByRole('button', { name: 'Open conversation', exact: true })
 
+      await page.setContent(content)
+      await page.addScriptTag({ content: script })
+      await page.getByRole('button', { name: 'Expand sidebar', exact: true }).tap()
+      expect(await page.locator('.bt-leftcol[data-left="drawer"]').isVisible()).toBe(true)
+      await row.tap()
+      await row.waitFor({ state: 'hidden' })
+      expect(await navigation.getAttribute('data-opened')).toBe('writer')
+
+      await page.goto('about:blank')
       await page.setViewportSize({ width: 1280, height: 850 })
-      await page.locator('#frame').evaluate((node) =>{  node.removeAttribute('data-sidebar-collapsed') })
-      await page.getByRole('button', { name: 'Open conversation' }).click()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBeNull()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
+      await page.setContent(content)
+      await page.addScriptTag({ content: script })
+      await row.click()
+      expect(await page.locator('.bt-leftcol[data-left="open"]').isVisible()).toBe(true)
+      expect(await navigation.getAttribute('data-opened')).toBe('writer')
     })
 
     it('keeps a long confirmation scrollable with reachable touch controls in both themes', async () => {
       await page.setViewportSize({ width: 390, height: 844 })
-      const options = Array.from({ length: 18 }, (_, index) => `<button type="button" class="bt-q-opt"><span class="bt-q-body"><span class="bt-q-label">Candidate ${index + 1}: review this source before continuing</span></span></button>`).join('')
-      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:var(--bt-main);color:var(--bt-ink);font-family:system-ui}#conversation{width:calc(100vw - 56px);margin-left:56px;padding:16px;box-sizing:border-box}.bt-q{box-sizing:border-box}</style>
-<main id="conversation"><div class="bt-q-dock"><form class="bt-q bt-q-raised"><div class="bt-q-head"><div class="bt-q-text"><p class="bt-q-title">Confirm the selected candidates</p></div><button type="button" class="bt-q-x" aria-label="Dismiss">×</button></div><div class="bt-q-list">${options}</div><textarea class="bt-q-input" aria-label="Your answer"></textarea><div class="bt-q-foot"><button class="bt-q-submit" type="button">Confirm</button></div></form></div></main>`)
-      await page.addScriptTag({ content: script })
-      await page.getByRole('button', { name: 'Confirm', exact: true }).evaluate((button) =>{  button.addEventListener('click', () =>{  button.setAttribute('data-confirmed', 'true') }) })
+      const content = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="confirmation-fixture"></div>'
+      const option = 'Candidate 1: review this source before continuing'
+      const output = join(root, '.playwright-mcp/mobile-layout')
+      await mkdir(output, { recursive: true })
       for (const dark of [false, true]) {
+        await page.goto('about:blank')
+        await page.setContent(content)
+        await page.addScriptTag({ content: script })
         await page.locator('body').evaluate((body, on) => body.toggleAttribute('data-ds-dark-theme', on), dark)
         const geometry = await page.locator('.bt-q-dock').evaluate(node => ({
           height: node.getBoundingClientRect().height,
@@ -79,18 +83,16 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
         expect(geometry.scroll).toBe(true)
         expect(geometry.overflow).toBe(false)
         expect(geometry.fieldFont).toBe('16px')
-        const submit = page.getByRole('button', { name: 'Confirm', exact: true })
+        await page.getByRole('button', { name: option, exact: true }).tap()
+        const submit = page.getByRole('button', { name: 'Submit', exact: true })
         await submit.scrollIntoViewIfNeeded()
         const bounds = await submit.boundingBox()
         expect(bounds!.height).toBeGreaterThanOrEqual(44)
         expect(bounds!.width).toBeGreaterThanOrEqual(44)
+        if (dark) await page.screenshot({ path: join(output, engine.name() + '-confirmation.png') })
         await submit.tap()
-        await expect.poll(() => submit.getAttribute('data-confirmed')).toBe('true')
-        await submit.evaluate((button) =>{  button.removeAttribute('data-confirmed') })
+        await expect.poll(() => page.locator('#confirmation-fixture').getAttribute('data-confirmed')).toBe(option)
       }
-      const output = join(root, '.playwright-mcp/mobile-layout')
-      await mkdir(output, { recursive: true })
-      await page.screenshot({ path: join(output, `${engine.name()}-confirmation.png`) })
     })
 
     it('keeps the installed shortcut on the selected computer mount', async () => {
@@ -110,21 +112,38 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
       expect(manifest.display).toBe('standalone')
     })
 
-    it('reserves the desktop banner and safe area only on remote pages', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><main>Conversation</main>')
-      await page.addScriptTag({ content: script })
-      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
-      await page.addStyleTag({ content: 'body{padding-top:36px!important;box-sizing:border-box}#muse-desktop-context{position:fixed;top:0;height:36px}' })
-      await page.locator('body').evaluate((body) => {
-        const banner = document.createElement('nav')
-        banner.id = 'muse-desktop-context'
-        body.append(banner)
+    it('keeps the remote computer switch below the chat header and within the phone viewport', async () => {
+      await page.goto('about:blank')
+      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main>Conversation</main>')
+      expect(await page.locator('#muse-desktop-context').count()).toBe(0)
+
+      const mount = 'http://muse-mobile.invalid/desktop/fixture/'
+      const presence = await readFile(join(root, 'services/muse-accounts/desktop-presence.js'), 'utf8')
+      await page.route('http://muse-mobile.invalid/**', (route) => {
+        switch (route.request().url()) {
+          case mount:
+            return route.fulfill({
+              contentType: 'text/html; charset=utf-8',
+              body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><div id="root"><header style="height:36px">Conversation toolbar</header><main>Conversation</main></div><script src="desktop-presence.js" data-name="Editing computer" defer></script>',
+            })
+          case mount + 'desktop-presence.js':
+            return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: presence })
+          case mount + 'api/desktop/status':
+            return route.fulfill({ json: { state: 'online' } })
+          default:
+            return route.fulfill({ status: 404 })
+        }
       })
-      const rules = await page.evaluate(() => Array.from(document.styleSheets).flatMap(sheet => Array.from(sheet.cssRules)).filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule).filter(rule => rule.selectorText.includes('muse-desktop-context')).map(rule => ({ selector: rule.selectorText, top: rule.style.top, paddingTop: rule.style.paddingTop, priority: rule.style.getPropertyPriority('padding-top') })))
-      expect(rules).toContainEqual({ selector: 'body:has(> #muse-desktop-context)', top: '', paddingTop: 'calc(36px + env(safe-area-inset-top,0px))', priority: 'important' })
-      expect(rules).toContainEqual({ selector: 'body > #muse-desktop-context', top: 'env(safe-area-inset-top,0px)', paddingTop: '', priority: '' })
-      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('36px')
-      expect(await page.locator('#muse-desktop-context').evaluate(banner => getComputedStyle(banner).top)).toBe('0px')
+      await page.goto(mount)
+      const bubble = page.getByRole('link', { name: '切换电脑：Editing computer', exact: true })
+      await bubble.waitFor()
+      const geometry = await bubble.evaluate((node) => {
+        const banner = node.getBoundingClientRect()
+        const header = document.querySelector('#root header')!.getBoundingClientRect()
+        return { gap: banner.top - header.bottom, fits: banner.left >= 0 && banner.right <= innerWidth }
+      })
+      expect(geometry).toEqual({ gap: 8, fits: true })
+      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
     })
   })
 }
