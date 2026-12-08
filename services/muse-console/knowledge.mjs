@@ -26,7 +26,7 @@ export const GRAPH_PAGES=400;
 const WRITING='apps/desktop-host/skills/screenplay-format/references/writing-quality.md';
 const NOVEL='apps/desktop-host/skills/novel-to-script/SKILL.md';
 const RULES=new Map([
- ['rule-platform',{title:'平台规则',body:'番茄小说 IP 成稿只上红果，每集 600–800 个汉字，至少 45 秒。自制剧每集 800–1000 字，至少 1 分钟。忠实转写沿用原片分集。',source:WRITING,section:'分集与篇幅',quote:'番茄小说 IP 剧只上红果，每集不少于 45 秒、600–800 字；其他一律每集 1 分钟以上，自制剧各平台都上，每集 800–1000 字，对白多的集偏长。'}],
+ ['rule-platform',{title:'平台规则',body:'番茄小说 IP 成稿只上红果，每集 600–800 字，至少 45 秒。自制剧每集 800–1000 字，至少 1 分钟。字数不含标点（字母和数字算，标点、符号、空白不算）。忠实转写沿用原片分集。',source:WRITING,section:'分集与篇幅',quote:'番茄小说 IP 剧只上红果，每集不少于 45 秒、600–800 字；其他一律每集 1 分钟以上，自制剧各平台都上，每集 800–1000 字，对白多的集偏长。'}],
  ['rule-quality',{title:'剧本写作质量',body:'分集跟随剧情和人物选择。集尾属于本集已经发生的正文，下集承接后果、反应和新行动。改变集界或伏笔后，核对受影响的前后集。',source:WRITING,section:'分集与篇幅',quote:'集尾属于本集已经发生的正文；下集接后果、反应和新行动，不重置人物、道具或换词重演上集后半段。'}],
  ['rule-fanqie',{title:'番茄小说 IP 流程',body:'取原文，再做受众卡和分集表。分集表按集记录对应章节、事件与集尾钩子。交付记录书名、作者、番茄书号和实读章节。没有授权记录时标「授权：待办」。',source:NOVEL,section:'番茄小说 IP 剧',quote:'`qa/来源.md` 记书名、作者、番茄书号和实际读过的章节；版权授权由用户方落实，没有授权记录时在交付说明里写「授权：待办」。'}],
 ]);

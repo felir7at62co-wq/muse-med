@@ -8,6 +8,7 @@ import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'no
 import {join} from 'node:path';
 import {transaction} from './state.mjs';
 import {MUSE as MUSE_BOT} from './who.mjs';
+import {wordsOfEpisodes} from './words.mjs';
 import {DEFAULT_CATEGORIES,categoryId} from './categories.mjs';
 
 /** Chars per minute of video below which a script counts as thin (the standard is about 600). */
@@ -69,6 +70,25 @@ export function parseInfo(text){
   info[field.key]=value;
  }
  return info;
+}
+
+/**
+ * Fill in `words` for every version saved before it was kept, and for the script from its current version.
+ * @param {DatabaseSync} db Database with `scriptsSchema` columns.
+ * @returns {void}
+ */
+function backfillWords(db){
+ const missing=db.prepare('SELECT script_id,number FROM script_versions WHERE words IS NULL').all();
+ if(missing.length){
+  const own=!db.isTransaction;
+  if(own)db.exec('BEGIN IMMEDIATE');
+  try{
+   const read=db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?'),write=db.prepare('UPDATE script_versions SET words=? WHERE script_id=? AND number=?');
+   for(const row of missing)write.run(wordsOfEpisodes(JSON.parse(read.get(row.script_id,row.number).episodes_json)),row.script_id,row.number);
+   if(own)db.exec('COMMIT');
+  }catch(error){if(own)db.exec('ROLLBACK');throw error;}
+ }
+ db.exec('UPDATE scripts SET words=(SELECT words FROM script_versions v WHERE v.script_id=scripts.id AND v.number=scripts.current_version) WHERE words IS NULL');
 }
 
 /**
@@ -398,7 +418,10 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // orders that differ from the version before it (JSON array; null for a first version) and the Bot a Muse hand-in came
  // from (who.mjs names it 「人名 · Bot名」).
  const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
- for(const [column,type] of [['account','TEXT'],['changed_json','TEXT'],['bot','TEXT'],['reminders_json','TEXT'],['allowed_by','TEXT']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['account','TEXT'],['changed_json','TEXT'],['bot','TEXT'],['reminders_json','TEXT'],['allowed_by','TEXT'],['words','INTEGER']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
+ // 字数 (letters and digits, owner 12-08) of each version and of the current one, next to `chars` (every character).
+ if(!have.has('words'))db.exec('ALTER TABLE scripts ADD COLUMN words INTEGER');
+ backfillWords(db);
  // Hand-ins saved before the column kept their Bot only on the script, for its current version.
  if(!versionColumns.has('bot'))db.exec("UPDATE script_versions SET bot=(SELECT source_ref FROM scripts s WHERE s.id=script_id AND s.current_version=number) WHERE source='muse'");
  db.exec('CREATE INDEX IF NOT EXISTS script_versions_account ON script_versions(account)');
@@ -448,7 +471,7 @@ export function changedOrders(before,after){
  */
 export function addVersion(db,{scriptKey,meta,episodes,submittedBy,account,bot,submittedAt,source,sourceRef,number,keepFinal=false}){
  if(typeof scriptKey!=='string'||!scriptKey||typeof meta?.title!=='string'||!meta.title)throw new Error('scriptKey and meta.title are required');
- const list=normalize(episodes),sha=episodesSha256(list),chars=list.reduce((sum,episode)=>sum+[...episode.content].length,0);
+ const list=normalize(episodes),sha=episodesSha256(list),chars=list.reduce((sum,episode)=>sum+[...episode.content].length,0),words=wordsOfEpisodes(list);
  const own=!db.isTransaction;
  if(own)db.exec('BEGIN IMMEDIATE');
  try{
@@ -474,10 +497,10 @@ export function addVersion(db,{scriptKey,meta,episodes,submittedBy,account,bot,s
   }
   const before=db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number<? ORDER BY number DESC LIMIT 1').get(script.id,version);
   const changed=before?JSON.stringify(changedOrders(JSON.parse(before.episodes_json),list)):null;
-  db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,sha256,submitted_by,submitted_at,source,account,changed_json,bot) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,sha,submittedBy??null,submittedAt,source??null,account??null,changed,bot??null);
+  db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,words,sha256,submitted_by,submitted_at,source,account,changed_json,bot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,words,sha,submittedBy??null,submittedAt,source??null,account??null,changed,bot??null);
   if(version>=(latest?.number??0)){
-   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=CASE WHEN ? AND final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
-    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,keepFinal?1:0,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
+   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=CASE WHEN ? AND final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,words=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
+    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,keepFinal?1:0,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,words,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
   }else db.prepare('UPDATE scripts SET updated_at=max(updated_at,?) WHERE id=?').run(submittedAt,script.id);
   if(own)db.exec('COMMIT');
   return {id:script.id,version,created:true};
@@ -801,7 +824,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  const lineageOf=lineageReader(db),tagsOf=tagReader(db);
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,final_by,final_basis,final_version,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,words,status,final_by,final_basis,final_version,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
   .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null,
    lineage:lineageOf(row.id),tags:tagsOf(row.id)}))
   .filter(row=>(!source||row.lineage.origin.source===source)&&(!method||row.lineage.method?.value===method)&&(!pending||row.lineage.pending!==null)&&(!sourceClass||sourceClassOf(row.lineage)===sourceClass))
@@ -809,7 +832,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
    &&(archived==='only'?row.archived:!row.archived||!!q||all));
  const order=SORTS.includes(sort)?sort:'finished';
  rows.sort((a,b)=>(b.id===pin)-(a.id===pin)||officialRank(b.kind)-officialRank(a.kind)||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
-  :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
+  :order==='chars'?(b.words??0)-(a.words??0)||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
  const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
  return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null,offset,size,total:rows.length};
 }
@@ -886,13 +909,13 @@ export function familyOf(db,id){
 /**
  * Page header figures over all scripts.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @returns {{final:number,episodes:number,chars:number,sample:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, how many scripts have a duration, median chars/min and how many of those fall under LOW_DENSITY.
+ * @returns {{final:number,episodes:number,chars:number,words:number,sample:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, how many scripts have a duration, median chars/min and how many of those fall under LOW_DENSITY.
  */
 export function scriptStats(db){
- const rows=db.prepare('SELECT status,episodes,chars,duration_seconds FROM scripts').all();
+ const rows=db.prepare('SELECT status,episodes,chars,words,duration_seconds FROM scripts').all();
  const cpms=rows.map(row=>charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds})).filter(value=>value!==null).sort((a,b)=>a-b);
  const mid=cpms.length>>1;
- return {final:rows.filter(row=>row.status==='final').length,episodes:rows.reduce((sum,row)=>sum+row.episodes,0),chars:rows.reduce((sum,row)=>sum+row.chars,0),
+ return {final:rows.filter(row=>row.status==='final').length,episodes:rows.reduce((sum,row)=>sum+row.episodes,0),chars:rows.reduce((sum,row)=>sum+row.chars,0),words:rows.reduce((sum,row)=>sum+(row.words??0),0),
   sample:cpms.length,medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
 }
 
@@ -905,7 +928,7 @@ export function scriptStats(db){
 export function getScript(db,id){
  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
  if(!script)return null;
- const versions=db.prepare(`SELECT number,chars,sha256,submitted_by,account,CASE WHEN number=? AND source='muse' THEN coalesce(bot,?) ELSE bot END bot,changed_json,reminders_json,allowed_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC`).all(script.current_version,script.source_ref,script.id)
+ const versions=db.prepare(`SELECT number,chars,words,sha256,submitted_by,account,CASE WHEN number=? AND source='muse' THEN coalesce(bot,?) ELSE bot END bot,changed_json,reminders_json,allowed_by,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC`).all(script.current_version,script.source_ref,script.id)
   .map(({changed_json,reminders_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null,reminders:reminders_json?JSON.parse(reminders_json):null}));
  const children=db.prepare('SELECT id,title,kind,parent_version version,coalesce(parent_inferred,0) inferred FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id).map(row=>({...row,inferred:!!row.inferred}));
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}

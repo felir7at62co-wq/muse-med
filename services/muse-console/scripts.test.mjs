@@ -253,6 +253,28 @@ test('folder sync: a new README transcript is 定稿 on its record or 待查 wit
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('a version keeps its 字数 (letters and digits) next to its characters, an older database gets them filled in, and the library sorts and totals by 字数',()=>{
+ const {db}=store();
+ const add=(key,text)=>addVersion(db,{scriptKey:key,meta:{title:key,kind:'transcribe',status:'checking'},episodes:[{order:1,title:'',content:text}],submittedAt:1,source:'muse'});
+ const long=add('长',  '一二三四五，六七八九十。').id,wordy=add('标点多','好！！！！？？？……好').id;
+ let rows=db.prepare('SELECT title,chars,words FROM scripts ORDER BY id').all();
+ assert.deepEqual(rows.map(row=>[row.title,row.chars,row.words]),[['长',12,10],['标点多',11,2]],'chars is every character, words only letters and digits');
+ assert.equal(db.prepare('SELECT words FROM script_versions WHERE script_id=?').get(long).words,10);
+ // A database from before the column: every version and the script get it from the episodes.
+ db.exec('UPDATE script_versions SET words=NULL');db.exec('UPDATE scripts SET words=NULL');
+ scriptsSchema(db);
+ rows=db.prepare('SELECT title,words FROM scripts ORDER BY id').all();
+ assert.deepEqual(rows.map(row=>row.words),[10,2]);
+ assert.deepEqual(db.prepare('SELECT words FROM script_versions ORDER BY script_id').all().map(row=>row.words),[10,2]);
+ // The library lists, sorts and totals by 字数 and not by characters.
+ assert.deepEqual(listScripts(db,{sort:'chars',all:true}).rows.map(row=>[row.title,row.words]),[['长',10],['标点多',2]]);
+ add('第三',  'abc 123');
+ assert.deepEqual(listScripts(db,{sort:'chars',all:true}).rows.map(row=>row.title),['长','第三','标点多']);
+ const stats=scriptStats(db);
+ assert.equal(stats.words,10+2+6);assert.equal(stats.chars,12+11+7);
+ assert.equal(getScript(db,long).versions[0].words,10);
+});
+
 const SHELL={title:'盛夏芬德拉',status:'final',source:'shell',kind:'official',shellId:'shell-77',originalTitle:'《盛夏 芬德拉》',onlineTitle:'盛夏芬德拉',spendYuan:612345.5,spendThrough:'2026-11-27',importedAt:'2026-11-28T06:00:00Z',episodesSplit:false,files:[{name:'盛夏.docx',sha256:'a'.repeat(64),bytes:1234}],extra:1};
 
 test('the 剧壳 import 说明.json follows its contract',()=>{

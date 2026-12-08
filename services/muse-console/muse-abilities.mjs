@@ -367,7 +367,7 @@ export function abilitiesFor(reach){
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
   summary:'找一本先用 `q`（书名或作者里的字），翻页用 `cursor`；只要清单传 `brief:true`，只回编号、书名、做法、集数、状态和谁在做，要详情再用 scripts.read。'
-   +'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
+   +'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数（不含标点，`words`，生产标准的口径）、字符数（含标点，`chars`）、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
    +'有没有人做（`hold`：null 是没人做，可以用 scripts.claim 认下，就是页面上的「我来做」；有人做时是 `group` 组、`groupName` 组名、`account` 谁选的、`name`、`bot` 替他选的 Bot（本人在网页点的是 null）、'
    +'`who` 页面上的「人名 · Bot名」、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工、'
    +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
@@ -388,7 +388,7 @@ export function abilitiesFor(reach){
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf(args)})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
   summary:'一本剧本的详情：作者、集数、状态、有没有人做和下一步（`hold`，字段同 scripts.list，含 `nextStep` 和 `progress`）、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
-   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
+   +'正文一次最多 20 集，`from` 往后翻；每集带字数 `words`（不含标点，生产标准按它算；`han` 只数汉字、`chars` 含标点，都不是生产口径，不要拿它们对篇幅）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
    +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
  }
@@ -629,7 +629,7 @@ add({name:'scripts.unfinal',kind:'change',title:'剧本：撤回定稿',asker:'o
 
 add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',card:false,
  summary:'改一集的正文，存成新的一版。版本要填你读到的那个 `version`；这期间别人存过就回 conflict，不覆盖。'+DIRECT,
- args:{id:'剧本编号',order:'第几集，从 1 开始',content:'这一集的全文，最多 200 万字',version:'读到的那一版'},
+ args:{id:'剧本编号',order:'第几集，从 1 开始',content:'这一集的全文，最多 200 万字符（含标点）',version:'读到的那一版'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');

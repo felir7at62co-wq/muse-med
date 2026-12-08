@@ -11,6 +11,7 @@
  * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam`, the entry's sentence,
  * instead of its text.
  */
+import {wordCount} from './words.mjs';
 import {usageData,personData,recordsData,recordsSpend,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
 import {quotaPeople,quotaQuery,filterQuotaPeople,walletWords} from './quota-people.mjs';
 import {manages,canSee} from './access.mjs';
@@ -263,8 +264,8 @@ export const answers={
   // A script under exam answers its details without any episode: `episodes` is null and `exam` says why.
   const exam=heldFor(ctx)(id);
   const part=exam!==null?null:getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
-  // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
-  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
+  // Each episode's 字数 (`words`: letters and digits, no punctuation, the count the production standards use), beside its Chinese characters alone (`han`) and its whole length.
+  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,words:wordCount(episode.content),han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,claim,...shown}=script;
   return {script:{...shown,...unconfirmedFinal({...shown,final_by})?{final_unconfirmed:true}:{},...versionsAfterFinal(shown)>0?{versions_after_final:versionsAfterFinal(shown)}:{},...statusNote({...shown,final_by})===null?{}:{status_note:statusNote({...shown,final_by})},hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,

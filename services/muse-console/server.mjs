@@ -229,7 +229,7 @@ export function contextOf(viewer,deps){
  const LIBRARY_BACK=/^\/scripts(?:\/\d{1,9})?(?:\?[\w%=&.-]{0,600})?$/;
  const withParam=(address,name,value)=>{const at=address.indexOf('?'),search=new URLSearchParams(at<0?'':address.slice(at+1));search.delete('did');search.delete('e');search.set(name,value);return (at<0?address:address.slice(0,at))+'?'+search;};
  const ACTED=/^(select|release|upload|hold-task)\.(\d{1,9})$/,FAILED=/^([a-z_]{1,40})\.(\d{1,9})$/;
- const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字。',
+ const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字符（含标点）。',
   no_episodes:'没认出分集：每集要以「第1集」这样的一行开头。',drama_exists:'库里已经有这部剧了。',archived:'这部剧已经归档，先请组长、管理员或主人恢复。',group_required:'选一个组。',
   no_group:'你不在任何组里，不能直接选中。',script_not_found:'要加稿的那部剧找不到了。',claim_row_not_moved:'任务表这一行刚被别人改过，这次没有传成。请再点一次。'};
  function uploadRefusal(ctx,error,entry){
@@ -1195,7 +1195,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }catch(error){
    // Not saved: show the form again with what was typed, so nothing is lost; a newer version becomes the one edited.
    // A final script or someone else's drama keeps what was typed on the page too, with why it was not saved.
-   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字。',
+   const notice={version_changed:'这份剧本在你改的时候有了新版本。下面是你改的这一集，确认后再存。',invalid_content:'这一集不能是空的，也不能超过 10 万字符（含标点）。',
     final_locked:'这份剧本已经定稿，没有存。要改，先请组长、管理员或主人撤回定稿。',claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有存。`}[error?.message];
    if(!notice)throw error;
    // The page starts at the edited episode, so the form and the typed text are in view whatever moved in between.

@@ -2371,6 +2371,24 @@ test('the workbench of a drama with no video project promises nothing on the ove
  }finally{await app.close();}
 });
 
+test('the library and the script page call letters and digits 字数 (不含标点) and every character 字符数 (含标点), and never both 字',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:字数',meta:{title:'数字数的剧',platform:'hongguo',workId:'hongguo:wc',status:'checking',kind:'transcribe',durationSeconds:120},
+   episodes:[{order:1,title:'第1集',content:'今天，我们走。'},{order:2,title:'第2集',content:'AI 剧！16:9。'}],submittedAt:1,source:'folder'}).id;
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.match(list,/>字数（不含标点）<\/span>/);assert.match(list,/>字符\/分钟（含标点）<\/span>/);
+  assert.match(list,/<span class="sl">字数（不含标点）<span class="est">/,'the library total');
+  assert.match(list,/<span class="num">11<\/span>/,'the row shows the 字数 (5 + 6), not the 17 characters');
+  assert.doesNotMatch(list,/>字符数<\/span>|>字数<\/span>|<span class="sl">字数</,'no bare 字数 without saying what it leaves out');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/<b>11<\/b> 字数（不含标点）<\/span>/);assert.match(page,/<b>17<\/b> 字符数（含标点）<\/span>/);
+  assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">5 字数<\/span>/);assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">6 字数<\/span>/);
+  assert.doesNotMatch(page,/汉字<\/|\d 字<\/span>/,'no count is called 字 or 汉字 on the page');
+ }finally{await app.close();}
+});
+
 test('a downloaded script gives each episode one heading, and the download says it is Markdown',async()=>{
  const app=await serve();
  try{

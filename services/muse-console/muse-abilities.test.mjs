@@ -388,6 +388,19 @@ function seedScript(state,{title='导出太慢',episodes=3}={}){
  return {id:Number(stored.id??row.id),version:Number(row.current_version)};
 }
 
+test('scripts.read gives each episode its 字数 (letters and digits, the production count) beside its Chinese characters and its whole length',async()=>{
+ const fixture=await readFixture();
+ try{
+  const {id}=seedScript(fixture.state(),{title:'数字数',episodes:2});
+  const reader=fixture.contextOfViewer('u3'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const read=await abilities.get('scripts.read').run(reader,{id});
+  assert.deepEqual(read.episodes.episodes.map(episode=>[episode.words,episode.han,episode.content.length]),[[6,5,6],[6,5,6]],'第1集的正文: 6 letters and digits, 5 Chinese characters');
+  assert.equal(read.script.words,12);
+  assert.match(shown(abilities.get('scripts.read')).summary,/每集带字数 `words`（不含标点，生产标准按它算/);
+  assert.match(shown(abilities.get('scripts.list')).summary,/字数（不含标点，`words`，生产标准的口径）、字符数（含标点，`chars`）/);
+ } finally{fixture.close();}
+});
+
 test('a script change is planned from the drama and performed through the action\'s own rule',async()=>{
  const fixture=await readFixture();
  try{
