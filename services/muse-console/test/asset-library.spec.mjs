@@ -12,10 +12,13 @@ import {assetLibraryGroups} from '../asset-library-groups.mjs';
 import {CHARACTER_PREFIXES, characterImageUrl} from '../characters.mjs';
 import {createConsole, STATE_SCHEMAS} from '../server.mjs';
 import {SourceError} from '../sources.mjs';
+import {formToken} from '../forms.mjs';
 import {formSecret, openState} from '../state.mjs';
 
 const base = '/console';
 const account = {id: 'reader', name: 'Reader'};
+const owner = {id: 'owner', name: 'Owner'};
+const accounts = {reader: account, owner};
 
 async function serve(t, sources) {
   const state = openState(':memory:', {schemas: STATE_SCHEMAS});
@@ -27,16 +30,23 @@ async function serve(t, sources) {
       state.close();
     }
   });
+  const secret = formSecret(state);
   const app = createConsole({
     config: {basePath: base, loginPath: '/account', roles: {owner: 'owner', admins: []}},
-    gateway: {viewer: async cookie => cookie === 'fixture=reader' ? {state: 'signed-in', session: 'reader', account} : {state: 'anonymous'}},
-    state, secret: formSecret(state), sources, org: {current: () => ({members: [account], organization: {departments: []}})},
+    gateway: {viewer: async cookie => accounts[cookie?.slice('fixture='.length)] ? {state: 'signed-in', session: cookie.slice('fixture='.length), account: accounts[cookie.slice('fixture='.length)]} : {state: 'anonymous'}},
+    state, secret, sources, org: {current: () => ({members: [account, owner], organization: {departments: []}})},
     records: () => null, prices: {cost: () => null}, segments: {version: 'fixture', undecided: 'Unassigned', segments: []},
   });
   server = createServer(app).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const request = (path, {signedIn = true, method = 'GET'} = {}) => fetch(`http://127.0.0.1:${server.address().port}${path}`, {
-    method, headers: signedIn ? {cookie: 'fixture=reader'} : {}, redirect: 'manual', signal: AbortSignal.timeout(10_000),
+  const request = (path, {signedIn = true, method = 'GET', as = 'reader'} = {}) => fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method, headers: signedIn ? {cookie: 'fixture=' + as} : {}, redirect: 'manual', signal: AbortSignal.timeout(10_000),
+  });
+  // A form as the page sends it: the token is the one the console gives that session.
+  request.post = (path, fields, {as = 'reader'} = {}) => fetch(`http://127.0.0.1:${server.address().port}${base}${path}`, {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+    headers: {cookie: 'fixture=' + as, 'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({csrf: formToken(secret, as), ...fields}),
   });
   request.state = state;
   return request;
@@ -130,6 +140,68 @@ test('a category link, the search and the pager keep each other, and each narrow
   const none = await (await request(base + '/assets?q=' + encodeURIComponent('不存在的词'))).text();
   assert.match(none, /没有匹配的资产记录/u);
   assert.equal(rowIds(none).length, 0);
+});
+
+test('the page lets anyone edit a record that is not standard, keeps the standard ones for an administrator, and turns a stale or refused form back with the reason', async t => {
+  const request = await serve(t, {});
+  put(request.state, 'a', {caption: '月下候人', category: '女频', tags: ['古风']});
+  put(request.state, 's', {caption: '标准的', category: '男频', standard: true});
+  const page = async as => (await (await request(base + '/assets', {as})).text());
+  const row = (html, id) => html.match(new RegExp('<article[^>]* data-asset-row="' + id + '"[^>]*>[\\s\\S]*?</article>', 'u'))[0];
+  const member = await page('reader');
+  assert.match(row(member, 'a'), /<details class="asset-edit"><summary>编辑<\/summary><form method="post" action="\/console\/assets\/edit">/u);
+  assert.doesNotMatch(row(member, 's'), /asset-edit/u);
+  assert.doesNotMatch(member, /name="standard"/u);
+  const admin = await page('owner');
+  assert.match(row(admin, 's'), /name="standard" value="1" checked/u);
+  const fields = {id: 'a', revision: '1', caption: '月下候人 定妆', category: '女频', tags: '古风 甜宠', back: base + '/assets'};
+  const saved = await request.post('/assets/edit', fields);
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get('location'), base + '/assets?did=edited');
+  const after = await (await request(base + '/assets?did=edited')).text();
+  assert.match(after, /<p class="asset-note" data-asset-notice role="status">已保存<\/p>/u);
+  assert.match(row(after, 'a'), /月下候人 定妆/u);
+  assert.match(row(after, 'a'), /<span class="asset-tags"><span>古风<\/span><span>甜宠<\/span><\/span>/u);
+  assert.match(row(after, 'a'), /最近：edit/u);
+  const stale = await request.post('/assets/edit', {...fields, caption: '别人的'});
+  assert.equal(stale.headers.get('location'), base + '/assets?e=conflict');
+  assert.match(await (await request(base + '/assets?e=conflict')).text(), /class="asset-note bad"[^>]*>这一条已经被别人改过了/u);
+  const refused = await request.post('/assets/edit', {id: 's', revision: '1', caption: '偷改', category: '', tags: '', back: base + '/assets'});
+  assert.equal(refused.headers.get('location'), base + '/assets?e=forbidden');
+  assert.equal((await request.post('/assets/edit', {...fields, revision: '2', standard_set: '1', standard: '1'})).headers.get('location'), base + '/assets?e=forbidden', 'a member cannot mark one');
+  const unmark = await request.post('/assets/edit', {id: 's', revision: '1', caption: '标准的', category: '男频', tags: '', standard_set: '1', back: base + '/assets'}, {as: 'owner'});
+  assert.equal(unmark.headers.get('location'), base + '/assets?did=edited');
+  assert.doesNotMatch(row(await page('reader'), 's'), /asset-badge/u);
+  assert.equal((await request.post('/assets/edit', fields, {as: 'nobody'})).status, 401);
+  assert.equal((await request.post('/assets/edit', {...fields, back: 'https://evil.example/'})).headers.get('location').startsWith(base + '/assets'), true, 'the way back stays on the console');
+});
+
+test('an administrator takes a record out, finds it under 已移除, puts it back, and takes a change back once', async t => {
+  const request = await serve(t, {});
+  put(request.state, 'a', {caption: '一', category: '女频'});
+  put(request.state, 'b', {caption: '二', category: '女频'});
+  const ids = async path => rowIds(await (await request(base + path, {as: 'owner'})).text());
+  assert.equal((await request.post('/assets/remove', {id: 'a', revision: '1', back: base + '/assets'})).headers.get('location'), base + '/assets?e=forbidden', 'import-made records are an administrator\'s to remove');
+  const gone = await request.post('/assets/remove', {id: 'a', back: base + '/assets'}, {as: 'owner'});
+  assert.equal(gone.headers.get('location'), base + '/assets?did=removed');
+  assert.deepEqual(await ids('/assets'), ['b']);
+  const list = await (await request(base + '/assets', {as: 'owner'})).text();
+  assert.match(list, /href="\/console\/assets\?removed=1"[^>]*>已移除 1/u);
+  assert.deepEqual(await ids('/assets?removed=1'), ['a']);
+  const removed = await (await request(base + '/assets?removed=1', {as: 'owner'})).text();
+  assert.match(removed, /action="\/console\/assets\/restore"/u);
+  assert.match(removed, /回到资产库/u);
+  assert.equal((await request.post('/assets/remove', {id: 'a', back: base + '/assets'}, {as: 'owner'})).headers.get('location'), base + '/assets?e=conflict', 'already out');
+  assert.equal((await request.post('/assets/restore', {id: 'a', back: base + '/assets'}, {as: 'owner'})).headers.get('location'), base + '/assets?did=restored');
+  assert.deepEqual(await ids('/assets'), ['a', 'b']);
+  await request.post('/assets/edit', {id: 'b', revision: '1', caption: '二 改', category: '女频', tags: '', back: base + '/assets'}, {as: 'owner'});
+  const html = await (await request(base + '/assets', {as: 'owner'})).text();
+  const seq = html.match(/<article[^>]* data-asset-row="b"[^>]*>[\s\S]*?<\/article>/u)[0].match(/name="seq" value="(\d+)"/u)[1];
+  assert.match(html, /二 改/u);
+  assert.equal((await request.post('/assets/undo', {seq, back: base + '/assets'}, {as: 'owner'})).headers.get('location'), base + '/assets?did=undone');
+  assert.doesNotMatch(await (await request(base + '/assets', {as: 'owner'})).text(), /二 改/u);
+  assert.equal((await request.post('/assets/undo', {seq, back: base + '/assets'}, {as: 'owner'})).headers.get('location'), base + '/assets?e=undone');
+  assert.equal((await request.post('/assets/undo', {seq: '999', back: base + '/assets'}, {as: 'owner'})).headers.get('location'), base + '/assets?e=not_found');
 });
 
 test('a project output is signed for the viewer, and a record whose picture cannot be signed still shows its words', async t => {

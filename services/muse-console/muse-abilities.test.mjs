@@ -597,6 +597,63 @@ test('assets.library: anyone signed in lists and reads what is in it; the import
 });
 const listRecordsTotal=state=>state.prepare('SELECT COUNT(*) n FROM asset_records').get().n;
 
+test('assets.library writes ask no card: a member picks a project picture in and edits what is not standard, only an administrator touches standard ones, and every change can be taken back',async()=>{
+ const fixture=await readFixture();
+ try{
+  const ref='go_0123456789abcdef01234567_1',other='go_ffffffffffffffffffffffff_9';
+  const member=abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{}});
+  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{}});
+  const owner=fixture.contextOfViewer('u0'),u3=fixture.contextOfViewer('u3'),u4=fixture.contextOfViewer('u4');
+  const names=['add','edit','remove','restore','undo'].map(name=>'assets.library.'+name);
+  for(const name of names){assert.equal(shown(member.get(name)).confirm,'none',name);assert.match(member.get(name).summary,/不弹卡/,name);}
+  const run=async(abilities,ctx,name,args)=>{const ability=abilities.get('assets.library.'+name);return await ability.commit(ctx,await ability.plan(ctx,args));};
+  const refused=(promise,code,reason)=>assert.rejects(()=>promise,error=>failureOf(error).error===code&&(reason===undefined||error.reason===reason));
+  await refused(member.get('assets.library.add').plan(u4,{project:'proj-a',refs:[ref]}),'not_found');
+  await refused(member.get('assets.library.add').plan(u3,{project:'proj-a',refs:[other]}),'invalid','ref_not_in_project');
+  await refused(member.get('assets.library.add').plan(u3,{project:'proj-a',refs:[]}),'invalid','refs');
+  const added=await run(member,u3,'add',{project:'proj-a',refs:[ref],caption:'林小满',category:'女频',tags:['古风']});
+  assert.deepEqual(added,{id:'pick:'+ref,created:true,added:1,skipped:0});
+  assert.deepEqual(await run(member,u3,'add',{project:'proj-a',refs:[ref]}),{id:'pick:'+ref,created:false,added:0,skipped:1});
+  const id=added.id,list=args=>member.get('assets.library.list').run(u4,args);
+  const [item]=(await list({})).items;
+  assert.deepEqual([item.id,item.standard,item.source,item.images.map(image=>image.pointer)],[id,false,{kind:'project',project:'proj-a',who:'u3'},['go:'+ref]]);
+  assert.equal(item.images[0].url,undefined,'a project output is only an id; the gateway signs the link');
+  // Anyone edits a record that is not standard; the version it was read at protects a change someone else made since.
+  const edit=await run(member,u4,'edit',{id,addTags:['新标签'],removeTags:['古风'],caption:'林小满 定妆'});
+  assert.deepEqual([edit.changed,edit.revision],[true,2]);
+  assert.deepEqual((await member.get('assets.library.read').run(u4,{id})).tags,['新标签']);
+  const stale=member.get('assets.library.edit');
+  const planned=await stale.plan(u3,{id,revision:1,category:'男频'});
+  await refused(stale.commit(u3,planned),'conflict');
+  await refused(member.get('assets.library.edit').plan(u3,{id,standard:true}),'forbidden');
+  await refused(member.get('assets.library.edit').plan(u3,{id}),'invalid','nothing_to_change');
+  assert.deepEqual((await run(admin,owner,'edit',{id,standard:true})).changed,true);
+  await refused(member.get('assets.library.edit').plan(u3,{id,category:'男频'}),'forbidden');
+  await refused(member.get('assets.library.remove').plan(u3,{id}),'forbidden');
+  assert.deepEqual((await list({standard:true})).items.map(row=>row.id),[id]);
+  // The log names who and how; undo takes a change back for its author or an administrator, and is refused once a later change touched the same fields.
+  const log=(await member.get('assets.library.read').run(u4,{id})).log;
+  assert.deepEqual(log.map(line=>[line.action,line.who,line.via]),[['standard','主人','muse'],['edit','丁','muse'],['add','丙','muse']]);
+  await refused(member.get('assets.library.undo').plan(u3,{seq:edit.undo}),'forbidden');
+  await run(admin,owner,'edit',{id,standard:false});
+  await refused(run(member,u4,'undo',{seq:log[1].seq}).then(()=>run(member,u4,'undo',{seq:log[1].seq})),'conflict');
+  assert.deepEqual((await member.get('assets.library.read').run(u4,{id})).tags,['古风'],'the first undo put the tags and the caption back');
+  await refused(member.get('assets.library.undo').plan(u4,{seq:999}),'not_found');
+  // Removing keeps the record: it leaves the page and the list, shows under removed:true and comes back.
+  const gone=await run(member,u3,'remove',{id});
+  assert.equal((await list({})).total,0);
+  assert.deepEqual((await list({removed:'true'})).items.map(row=>row.id),[id]);
+  assert.equal((await member.get('assets.library.read').run(u4,{id})).removed,true);
+  await refused(member.get('assets.library.remove').plan(u3,{id}),'conflict');
+  await refused(member.get('assets.library.restore').plan(u4,{id}),'forbidden');
+  await run(member,u3,'restore',{id});
+  assert.equal((await list({})).total,1);
+  await refused(member.get('assets.library.restore').plan(u3,{id}),'conflict');
+  assert.equal(typeof gone.undo,'number');
+  assert.equal(fixture.state().prepare('SELECT COUNT(*) n FROM asset_log WHERE via=?').get('muse').n,7);
+ }finally{await fixture.close();}
+});
+
 test('tasks.candidates keeps one 风格 by id or by the names Muse writes: A 线 by its 剧种, C 线 by the library script\'s own, and says what it kept',async()=>{
  const fixture=await readFixture();
  try{
@@ -833,7 +890,8 @@ test('daily edits ask no card, while deleting, dropping a tag and the data stati
  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data},buildCandidates:async()=>({day:'2026-12-07',rows:0,gaps:[]})});
  const confirmOf=name=>shown(admin.get(name)).confirm;
  const daily=['scripts.claim','scripts.release','scripts.task','scripts.assign','scripts.shelve','scripts.finalize','scripts.unfinal','scripts.save','scripts.lineage',
-  'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive'];
+  'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive',
+  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo'];
  for(const name of daily){
   assert.equal(confirmOf(name),'none',name);
   assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);

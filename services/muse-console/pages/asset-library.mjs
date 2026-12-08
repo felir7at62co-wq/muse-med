@@ -2,6 +2,10 @@
 import {assetLibraryGroups} from '../asset-library-groups.mjs';
 import {escape, icon, number} from '../html.mjs';
 
+const hid = (name, value) => `<input type="hidden" name="${name}" value="${escape(String(value))}">`;
+const DID = {added: '已加进资产库', same: '这些图已经在资产库里了', edited: '已保存', unchanged: '没有改动', removed: '已移走，在「已移除」里能放回来', restored: '已放回资产库', undone: '已撤回'};
+const WHY = {forbidden: '你没有权限改这一条（标准图只有管理员能改）', conflict: '这一条已经被别人改过了，刷新后再改', not_found: '找不到这一条', invalid: '填的内容不对', superseded: '之后又改过同样的地方，不能撤回', undone: '这次改动已经撤回过了'};
+
 const searchIcon = '<circle cx="6.6" cy="6.6" r="4.3"/><path d="m10 10 3.3 3.3"/>';
 const css = `
 .asset-library{width:100%;max-width:1060px;min-width:0;margin-inline:auto}
@@ -21,6 +25,10 @@ const css = `
 .asset-categories a:hover{color:var(--ink)}
 .asset-categories a[aria-current=page]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
 .asset-categories small{font-size:11px;color:var(--ink2);font-weight:400}
+.asset-edit{margin-top:6px;font-size:12px}.asset-edit summary{cursor:pointer;color:var(--ink2);width:max-content}.asset-edit form{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.asset-edit input[type=text]{height:30px;min-width:0;padding:0 8px;border:.5px solid var(--line2);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}.asset-edit label{display:inline-flex;align-items:center;gap:4px;color:var(--ink2)}
+.asset-edit .asset-last{display:flex;gap:8px;align-items:center;margin-top:6px;color:var(--ink2)}.asset-edit .asset-last form{margin:0}
+.asset-note{margin:0 0 8px;padding:8px 12px;border-radius:10px;background:var(--soft);color:var(--ink)}.asset-note.bad{background:rgba(214,31,51,.1)}
 .asset-badge{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:11px;line-height:18px;font-weight:600;vertical-align:1px}
 .asset-tags{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:6px;vertical-align:middle}.asset-tags span{padding:0 6px;border-radius:4px;background:var(--tag);color:var(--ink2);font-size:11px;line-height:18px}
 .asset-groups{display:grid;border:1px solid var(--line2);border-radius:10px;background:var(--card)}
@@ -84,7 +92,18 @@ function imageGroup(images, column, text = '') {
   return `<div data-column="${column}"${notes ? ' class="asset-notes"' : ''}>${notes ? '<span>备注</span>' : ''}<div class="asset-media">${tiles}</div></div>`;
 }
 
-function assetRecord(row, base) {
+function editor(row, base, edit) {
+  if (!edit || !row.mayEdit && !row.mayRemove) return '';
+  const common = hid('csrf', edit.csrf) + hid('id', row.id) + hid('revision', row.revision) + hid('back', edit.back);
+  const post = (path, body) => `<form method="post" action="${escape(base + path)}">${common}${body}</form>`;
+  if (row.removed) return `<div class="asset-edit">${row.mayRemove ? post('/assets/restore', '<button class="btn" type="submit">放回资产库</button>') : ''}</div>`;
+  const last = row.last && row.last.seq ? `<div class="asset-last"><span>最近：${escape(row.last.action)}${row.last.who ? ' · ' + escape(row.last.who) : ''}</span>${row.last.undoable ? `<form method="post" action="${escape(base + '/assets/undo')}">${hid('csrf', edit.csrf)}${hid('seq', row.last.seq)}${hid('back', edit.back)}<button class="btn" type="submit">撤回</button></form>` : ''}</div>` : '';
+  const words = row.mayEdit ? post('/assets/edit', `<input type="text" name="caption" value="${escape(row.text)}" placeholder="说明" aria-label="说明" size="24"><input type="text" name="category" value="${escape(row.category ?? '')}" placeholder="分类" aria-label="分类" size="8"><input type="text" name="tags" value="${escape(row.tags.join(' '))}" placeholder="标签，空格隔开" aria-label="标签" size="20">${edit.admin ? `${hid('standard_set', 1)}<label><input type="checkbox" name="standard" value="1"${row.standard ? ' checked' : ''}>标准图</label>` : ''}<button class="btn" type="submit">保存</button>`) : '';
+  const gone = row.mayRemove ? post('/assets/remove', '<button class="btn" type="submit">移走</button>') : '';
+  return `<details class="asset-edit"><summary>编辑</summary>${words}${gone}${last}</details>`;
+}
+
+function assetRecord(row, base, edit) {
   const terms = [...row.tags, row.category, row.project, row.text, ...row.images.map(image => image.label)].join(' ');
   const first = row.images[0]?.label;
   const catalogDetails = row.images.length === 1 && row.text.startsWith(first + ' · ');
@@ -98,6 +117,7 @@ function assetRecord(row, base) {
     ${badge || project || caption || tagChips ? `<p class="asset-copy">${badge}${project}${project && caption ? ' · ' : ''}${escape(caption)}${tagChips}</p>` : ''}
     ${pictures}
     ${notes}
+    ${editor(row, base, edit)}
   </article>`;
 }
 
@@ -106,6 +126,7 @@ function libraryLink(base, filters, changes = {}) {
   const next = {...filters, ...changes};
   if (next.q) query.set('q', next.q);
   if (next.category) query.set('category', next.category);
+  if (next.removed) query.set('removed', '1');
   if (next.ap && next.ap > 1) query.set('ap', String(next.ap));
   const text = query.toString();
   return base + '/assets' + (text ? '?' + text : '');
@@ -118,11 +139,22 @@ function pageLinks(base, filters, {current = 1, pages = 1} = {}) {
 }
 
 /**
+ * The sentence for what a form on the page just did or why it did not.
+ * @param {string} did Code of what happened (`added`, `same`, `edited`, `unchanged`, `removed`, `restored`, `undone`), or ''.
+ * @param {string} why Code of the refusal (`forbidden`, `conflict`, `not_found`, `invalid`, `superseded`, `undone`), or ''.
+ * @returns {{text:string,bad:boolean}} The sentence and whether it is a refusal; empty text when there is nothing to say.
+ */
+export function assetNotice(did, why) {
+  if (why) return {text: WHY[why] ?? '没有改成', bad: true};
+  return {text: DID[did] ?? '', bad: false};
+}
+
+/**
  * Render the records of the asset library as a gallery with their images, tags and original-file previews.
- * @param {{base?:string,rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>,category?:string|null,standard?:boolean,project?:string}>,total?:number,counts?:{category:string|null,count:number}[],filters?:{q:string,category:string},page?:{current:number,pages:number},notice?:string}} data The records of this page, how many match, the matches per category, the search and category chosen, and the page.
+ * @param {{base?:string,edit?:{csrf:string,back:string,admin:boolean}|null,removedCount?:number,noticeBad?:boolean,rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>,category?:string|null,standard?:boolean,project?:string,revision?:number,removed?:boolean,mayEdit?:boolean,mayRemove?:boolean,last?:{seq:number,action:string,who:string|null,undoable:boolean}|null}>,total?:number,counts?:{category:string|null,count:number}[],filters?:{q:string,category:string,removed?:boolean},page?:{current:number,pages:number},notice?:string}} data The records of this page, how many match, the matches per category, the search and category chosen, and the page.
  * @returns {string} HTML body for the console layout.
  */
-export function assetLibraryBody({base='/console',rows,total=rows.length,counts=[],filters={q:'',category:''},page={current:1,pages:1},notice=''}) {
+export function assetLibraryBody({base='/console',rows,total=rows.length,counts=[],filters={q:'',category:'',removed:false},page={current:1,pages:1},notice='',noticeBad=false,edit=null,removedCount=0}) {
   const groups = assetLibraryGroups(rows);
   const imageCount = rows.reduce((count, row) => count + row.images.length, 0);
   const all = counts.reduce((sum, item) => sum + item.count, 0);
@@ -132,17 +164,17 @@ export function assetLibraryBody({base='/console',rows,total=rows.length,counts=
   const pager = pageLinks(base, filters, page);
   return `<style>${css}</style><section class="asset-library" data-asset-library>
     <header class="asset-heading"><div><h1 data-asset-title>资产库</h1><p class="asset-summary" data-asset-summary data-image-label="张图" aria-live="polite">${number(total)} 条记录${total > rows.length ? ` · 本页 ${number(rows.length)} 条` : ''} · ${number(imageCount)} 张图</p></div>
-      <div class="asset-heading-actions"><a class="btn" href="${escape(base+'/assets?tab=projects')}">按项目浏览</a><form class="asset-control asset-search" method="get" action="${escape(base+'/assets')}" role="search">${icon(searchIcon)}<input type="search" name="q" value="${escape(filters.q)}" placeholder="搜索标签、说明、分类或项目" aria-label="搜索标签、说明、分类或项目" data-asset-search>${chosen ? `<input type="hidden" name="category" value="${escape(chosen)}">` : ''}</form></div>
+      <div class="asset-heading-actions">${filters.removed ? `<a class="btn" href="${escape(base+'/assets')}">回到资产库</a>` : removedCount ? `<a class="btn" href="${escape(base+'/assets?removed=1')}">已移除 ${number(removedCount)}</a>` : ''}<a class="btn" href="${escape(base+'/assets?tab=projects')}">按项目浏览</a><form class="asset-control asset-search" method="get" action="${escape(base+'/assets')}" role="search">${icon(searchIcon)}<input type="search" name="q" value="${escape(filters.q)}" placeholder="搜索标签、说明、分类或项目" aria-label="搜索标签、说明、分类或项目" data-asset-search>${chosen ? `<input type="hidden" name="category" value="${escape(chosen)}">` : ''}${filters.removed ? '<input type="hidden" name="removed" value="1">' : ''}</form></div>
     </header>
     <nav class="asset-categories" data-asset-categories aria-label="资产分类">${nav}</nav>
-    <p class="asset-notice" data-asset-notice role="status"${notice ? '' : ' hidden'}>${escape(notice)}</p>
+    <p class="asset-note${noticeBad ? ' bad' : ''}" data-asset-notice role="status"${notice ? '' : ' hidden'}>${escape(notice)}</p>
     <div class="asset-groups" data-asset-groups>
       ${groups.map(group => `<section class="asset-group" data-asset-group="${group.id}"${group.title ? ` aria-labelledby="asset-group-${group.id}"` : ''}>
         ${group.title ? `<h2 id="asset-group-${group.id}">${escape(group.title)}</h2>` : ''}
-        <div data-asset-entries>${group.rows.map(row=>assetRecord(row,base)).join('')}</div>
+        <div data-asset-entries>${group.rows.map(row=>assetRecord(row,base,edit)).join('')}</div>
       </section>`).join('')}
     </div>
-    <p class="asset-empty" data-asset-empty${rows.length ? ' hidden' : ''}>${filters.q || chosen ? '没有匹配的资产记录' : '资产库里还没有图'}</p>
+    <p class="asset-empty" data-asset-empty${rows.length ? ' hidden' : ''}>${filters.q || chosen ? '没有匹配的资产记录' : filters.removed ? '没有被移走的记录' : '资产库里还没有图'}</p>
     <nav class="asset-page" data-asset-page aria-label="分页"${pager?'':' hidden'}>${pager}</nav>
     <dialog class="asset-dialog" data-asset-viewer aria-labelledby="asset-viewer-title"><header class="asset-dialog-head"><h2 class="asset-dialog-title" id="asset-viewer-title"></h2><div class="asset-dialog-tools"><button type="button" class="asset-control" data-original aria-pressed="false">原始尺寸</button><button type="button" class="asset-control" data-close autofocus>关闭</button></div></header>
       <figure><img alt="" referrerpolicy="no-referrer"></figure><div class="asset-dialog-actions"><button type="button" class="asset-control" data-previous>上一张</button><span data-position aria-live="polite"></span><button type="button" class="asset-control" data-next>下一张</button></div>

@@ -33,6 +33,7 @@ import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
 import {listRecords,getRecord,recordLog,knownPointers} from './asset-library-store.mjs';
+import * as libraryActions from './asset-library-actions.mjs';
 import {planImport,applyImport,IMPORT_NOTE} from './asset-library-import.mjs';
 import {MUSE} from './who.mjs';
 
@@ -77,7 +78,13 @@ export const ROUTES={
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
- '/assets':{abilities:['assets.list','assets.project','assets.characters','assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply']},
+ '/assets/add':{ability:'assets.library.add'},
+ '/assets/edit':{ability:'assets.library.edit'},
+ '/assets/remove':{ability:'assets.library.remove'},
+ '/assets/restore':{ability:'assets.library.restore'},
+ '/assets/undo':{ability:'assets.library.undo'},
+ '/assets':{abilities:['assets.list','assets.project','assets.characters','assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply',
+  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo']},
  '/asset-card':{never:'资产卡页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
  '/workbench':{never:'工作台是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
  '/workbench/clip':{never:'这是工作台播放片子的地址；Muse 用 video_project 拿片子。'},
@@ -709,13 +716,13 @@ add({name:'assets.library.list',kind:'read',title:'资产库：找图',asker:'ac
   +'`standard`：true 是组员挑的好看的图，做图和选图以它为准。`q` 搜说明、分类、标签、来源、图名和编号里的词（空格隔开多个词都要有）；这是按字找，不是按意思找。'
   +'`counts` 是搜出来的各分类各有几条（`category` 为 null 的是还没分类）。图：`tos:` 开头的是公共图库里的图，直接给了 `url`；`go:` 开头的是项目里做出来的图，只给编号，链接由网关签。只读。',
  args:{q:'要找的词，可空',category:'分类名；写 unset 只看还没分类的',tag:'一个标签',standard:'true 只看标准图',project:'来自哪个项目（项目名）',
-  source:'reference（导入的参考）、project（项目里挑的）、upload、agent、import',from:'从第几条开始，默认 0',limit:`一次几条，1–${LIBRARY_MAX}，默认 ${LIBRARY_PAGE}`},
+  source:'reference（导入的参考）、project（项目里挑的）、upload、agent、import',removed:'true 只看被移除的（assets.library.restore 能放回来）',from:'从第几条开始，默认 0',limit:`一次几条，1–${LIBRARY_MAX}，默认 ${LIBRARY_PAGE}`},
  run:async(ctx,args)=>{
   const text=value=>typeof value==='string'?value.trim().slice(0,100):'';
   const whole=(value,low,high,fallback)=>Number.isSafeInteger(value)&&value>=low&&value<=high?value:fallback;
   const from=whole(args.from,0,1_000_000,0),limit=whole(args.limit,1,LIBRARY_MAX,LIBRARY_PAGE);
   const found=listRecords(ctx.state,{q:text(args.q),category:text(args.category)||undefined,tag:text(args.tag)||undefined,standard:args.standard===true||args.standard==='true'?true:undefined,
-   project:text(args.project)||undefined,source:text(args.source)||undefined,offset:from,limit});
+   project:text(args.project)||undefined,source:text(args.source)||undefined,status:args.removed===true||args.removed==='true'?'removed':'active',offset:from,limit});
   return {total:found.total,from,counts:found.counts,items:found.rows.map(libraryItem),next:from+limit<found.total?from+limit:null};
  }});
 add({name:'assets.library.read',kind:'read',title:'资产库：一条',asker:'account',
@@ -723,8 +730,8 @@ add({name:'assets.library.read',kind:'read',title:'资产库：一条',asker:'ac
  args:{id:'记录编号（assets.library.list 给的 id）'},
  run:async(ctx,args)=>{
   const found=typeof args.id==='string'?getRecord(ctx.state,args.id.slice(0,200)):null;
-  if(found===null||found.record.status!=='active')throw fail('not_found');
-  return {...libraryItem(found),log:recordLog(ctx.state,found.record.id,10).map(line=>({seq:line.seq,at:line.at,who:line.actor?ctx.names.nameOf(line.actor):null,bot:line.bot,via:line.via,action:line.action,before:line.before,after:line.after}))};
+  if(found===null)throw fail('not_found');
+  return {...libraryItem(found),removed:found.record.status==='removed',log:recordLog(ctx.state,found.record.id,10).map(line=>({seq:line.seq,at:line.at,who:line.actor?ctx.names.nameOf(line.actor):null,bot:line.bot,via:line.via,action:line.action,before:line.before,after:line.after}))};
  }});
 const libraryImportOf=async ctx=>{
  if(!manages(ctx.scope))throw fail('forbidden');
@@ -760,6 +767,38 @@ add({name:'assets.library.import.apply',kind:'change',title:'资产库：把组�
   recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'asset',subject:'library-import',after:{source:IMPORT_NOTE,records:done.records,images:done.images,skipped:done.skipped}});
   return {records:done.records,images:done.images,skipped:done.skipped};
  }});
+// Writes to the library ask no card (owner 12-08, 「给数据不给门」): every change is a line of the library's log with the account that made it,
+// and assets.library.undo takes it back. The team's standard images are the bar the Agent measures by, so only an administrator changes those.
+// The rules are asset-library-actions.mjs's, shared with the page's own forms.
+add({name:'assets.library.add',kind:'change',title:'资产库：挑一张图进来',asker:'account',card:false,
+ summary:'把一个项目里做出来的图挑进资产库（项目里的图不会自己进库，要有人挑）。`project` 是项目名，`refs` 是这个项目里图的编号（assets.project 或 projects.detail 给的 ref），一次最多 '+libraryActions.PICK_MAX+' 张，同一条记录放几张一起的图；'
+  +'`caption` 说明这是什么（人物、场景、道具…），`category` 分类，`tags` 标签。只能挑这个账号在项目页上打开得到的项目里的图；视频不收。挑进来的不是标准图（标准图只有管理员能标）。已经在库里的图不会重复。'+DIRECT,
+ args:{project:'项目名，和资产页上的写法一字不差',refs:`这个项目里图的编号，1–${libraryActions.PICK_MAX} 个`,caption:'说明，可空',category:'分类，可空',tags:'标签列表，可空'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planPick(ctx,args);return {do:'assets.library.add',...plan,card:`把「${plan.project}」的 ${plan.images.length} 张图挑进资产库`};},
+ commit:async(ctx,plan)=>libraryActions.pick(ctx,plan,'muse')});
+add({name:'assets.library.edit',kind:'change',title:'资产库：改说明、分类、标签',asker:'account',card:false,
+ summary:'改资产库里一条记录：`caption` 说明、`category` 分类（写空字符串清掉）、`tags` 整个换成这个列表，或者用 `addTags` / `removeTags` 加减几个。`standard` 标成或取消标准图，只有管理员能做；'
+  +'标准图只有管理员能改，其余的谁都能改。`revision` 填读到的版本更稳：这条在你读过之后被别人改了就会拒绝，不会盖掉。改完说一句改了什么，`assets.library.undo` 能撤回。'+DIRECT,
+ args:{id:'记录编号（assets.library.list 给的 id）',caption:'新的说明',category:'新的分类，空字符串清掉',tags:'整个换成的标签列表',addTags:'要加的标签',removeTags:'要去掉的标签',standard:'true 标成标准图，false 取消（只有管理员）',revision:'读到的版本，可空'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planEdit(ctx,args);return {do:'assets.library.edit',...plan,card:`改资产库里的「${plan.title}」`};},
+ commit:async(ctx,plan)=>libraryActions.edit(ctx,plan,'muse')});
+add({name:'assets.library.remove',kind:'change',title:'资产库：移除一条',asker:'account',card:false,
+ summary:'把一条记录从资产库里移走：它不再出现在资产页和 assets.library.list 里，但留着（`removed:true` 能找到），assets.library.restore 或 assets.library.undo 能放回来，图本身不动。'
+  +'管理员能移除任何一条，其余人只能移除自己挑进来的、不是标准图的。'+DIRECT,
+ args:{id:'记录编号'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planStatus(ctx,args,true);return {do:'assets.library.remove',...plan,card:`把资产库里的「${plan.title}」移走（能放回来）`};},
+ commit:async(ctx,plan)=>libraryActions.setStatus(ctx,plan,'muse')});
+add({name:'assets.library.restore',kind:'change',title:'资产库：把移走的放回来',asker:'account',card:false,
+ summary:'把被移走的记录放回资产库（用 assets.library.list 的 `removed:true` 找）。能移除它的人能放回来。'+DIRECT,
+ args:{id:'记录编号'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planStatus(ctx,args,false);return {do:'assets.library.restore',...plan,card:`把「${plan.title}」放回资产库`};},
+ commit:async(ctx,plan)=>libraryActions.setStatus(ctx,plan,'muse')});
+add({name:'assets.library.undo',kind:'change',title:'资产库：撤回一次改动',asker:'account',card:false,
+ summary:'撤回资产库里的一次改动：`seq` 是 assets.library.read 的改动记录里那一条的编号（改完也会返回 `undo`）。只能撤回自己做的，管理员能撤回任何人的；'
+  +'那条之后别人又动了同样的字段就拒绝（`conflict`），不会覆盖。撤回本身也是一条记录。'+DIRECT,
+ args:{seq:'改动记录的编号'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planUndo(ctx,args);return {do:'assets.library.undo',...plan,card:`撤回资产库里「${plan.title}」的一次改动`};},
+ commit:async(ctx,plan)=>libraryActions.undo(ctx,plan,'muse')});
 const categoryPlanOf=ctx=>{
  if(!manages(ctx.scope))throw fail('forbidden');
  return planCategories(ctx.state);

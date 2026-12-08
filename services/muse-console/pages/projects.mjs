@@ -161,15 +161,23 @@ export function charactersBody({base,collection,page,size}){
 
 /**
  * One project's 资产: every asset picture; each opens in place with who made it, when, the model, the money and the prompt.
- * @param {{base:string,project:object,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,nameOf:(id:string)=>string}} data Project from `projectDetail`, signed previews and files, names.
+ * @param {{base:string,project:object,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,nameOf:(id:string)=>string,labels?:Map<string,string>,pick?:{csrf:string,back:string,inLibrary:Set<string>}|null,notice?:{text:string,bad:boolean}|null}} data Project from `projectDetail`, signed previews and files, names; with `pick`, each picture has a form that puts it into the asset library (`inLibrary`: the pictures already there), and `notice` says what the last form did.
  * @returns {string} Page body.
  */
-export function projectAssetsBody({base,project,thumbs,fulls,nameOf,labels=new Map()}){
+export function projectAssetsBody({base,project,thumbs,fulls,nameOf,labels=new Map(),pick=null,notice=null}){
+ const hid=(name,value)=>`<input type="hidden" name="${name}" value="${escape(String(value))}">`;
+ const pickForm=item=>{
+  if(!pick)return '';
+  if(pick.inLibrary.has('go:'+item.ref))return '<p class="note">已在资产库里</p>';
+  return `<form method="post" action="${escape(base+'/assets/add')}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">${hid('csrf',pick.csrf)}${hid('project',project.name)}${hid('refs',item.ref)}${hid('caption',(labels.get(item.ref)??'').slice(0,120))}${hid('back',pick.back)}`
+   +'<input type="text" name="category" placeholder="分类（可空）" aria-label="分类" size="8"><input type="text" name="tags" placeholder="标签，空格隔开（可空）" aria-label="标签" size="18"><button class="btn" type="submit">加入资产库</button></form>';
+ };
  const items=project.images.asset;
  const cards=items.map(item=>{const full=fulls.get(item.ref);return `<details class="ad"><summary class="tile">${picture(thumbs,item.ref,labels.get(item.ref)??(item.prompt||project.name))}<b>${escape(labels.get(item.ref)??(item.prompt||'—'))}</b><span class="by">${av(item.account,nameOf,'mini')}${escape(nameOf(item.account))} · ${escape(day(item.at))}</span></summary>
 <div class="adet">${full?`<a href="${escape(full.url)}" target="_blank" rel="noopener noreferrer"><img class="pic" src="${escape(full.url)}" alt="${escape(item.prompt||project.name)}" loading="lazy" referrerpolicy="no-referrer"></a>`:picture(thumbs,item.ref,item.prompt||project.name)}
-<div class="kv3"><span>谁出的</span><span>${escape(nameOf(item.account))}</span><span>时间</span><span>${escape(time(item.at))}</span><span>模型</span><span class="mono" style="color:var(--ink)">${escape(item.model)}</span>${item.fen!==null?`<span>花费</span><span>${fen(item.fen)}</span>`:''}${item.episode?`<span>集</span><span>第${number(item.episode)}集</span>`:''}<span>提示词</span><span class="pr2">${escape(item.prompt||'—')}</span></div></div></details>`;}).join('');
+<div class="kv3"><span>谁出的</span><span>${escape(nameOf(item.account))}</span><span>时间</span><span>${escape(time(item.at))}</span><span>模型</span><span class="mono" style="color:var(--ink)">${escape(item.model)}</span>${item.fen!==null?`<span>花费</span><span>${fen(item.fen)}</span>`:''}${item.episode?`<span>集</span><span>第${number(item.episode)}集</span>`:''}<span>提示词</span><span class="pr2">${escape(item.prompt||'—')}</span></div>${pickForm(item)}</div></details>`;}).join('');
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:false,href:projectHref(base,project.name)},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:true,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}</div>
 <div class="stats"><div class="stat"><span class="sl">资产图</span><span class="sv big">${number(items.length)}</span></div><div class="stat"><span class="sl">镜头</span><span class="sv">${number(project.images.shot.length)}</span></div><div class="stat"><span class="sl">海报</span><span class="sv">${number(project.images.poster.length)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(project.members.length)}</span></div></div>
+${notice?.text?`<p class="note" role="status"${notice.bad?' style="color:var(--danger)"':''}>${escape(notice.text)}</p>`:''}
 <div class="card"><div class="thumbs">${cards||'<p class="note" style="padding:4px 0">还没有资产图</p>'}</div></div>`;
 }

@@ -74,9 +74,10 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
-import {assetLibraryBody} from './pages/asset-library.mjs';
+import {assetLibraryBody,assetNotice} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
-import {assetLibrarySchema,listRecords} from './asset-library-store.mjs';
+import {assetLibrarySchema,listRecords,recordLog,knownPointers} from './asset-library-store.mjs';
+import * as libraryActions from './asset-library-actions.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHARACTER_PREFIXES} from './characters.mjs';
@@ -901,8 +902,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const address=(pointer,links)=>!pointer?undefined:pointer.startsWith('tos:')?characterImageUrl(pointer.slice(4)):pointer.startsWith('go:')?links.get(pointer.slice(3))?.url:undefined;
   return found.map(({record,images})=>{
    const shown=images.map(image=>({url:address(image.pointer,full),thumb:address(image.thumb??(image.pointer.startsWith('go:')?image.pointer:null),thumb),label:image.label,role:image.role})).filter(image=>image.url);
-   return {id:record.id,tags:record.tags,text:record.caption,category:record.category,standard:record.standard,project:record.source.project??'',
-    images:shown.filter(image=>image.role==='image'),notes:shown.filter(image=>image.role==='note')};
+   const mayEdit=libraryActions.mayEdit(ctx,record),mayRemove=libraryActions.mayRemove(ctx,record),line=mayEdit||mayRemove?recordLog(state,record.id,1)[0]:undefined;
+   const last=line?{seq:line.seq,action:line.action,who:line.actor?ctx.names.nameOf(line.actor):null,undoable:line.before!==null&&line.after!==null&&line.undoes===null&&(line.actor===ctx.me.id||manages(ctx.scope))}:null;
+   return {id:record.id,tags:record.tags,text:record.caption,category:record.category,standard:record.standard,project:record.source.project??'',revision:record.revision,
+    removed:record.status==='removed',mayEdit,mayRemove,last,images:shown.filter(image=>image.role==='image'),notes:shown.filter(image=>image.role==='note')};
   });
  }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
@@ -1324,9 +1327,42 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   else back({n:action==='remove'&&answer?.removed?.dtk!=='deleted'?'unconfirmed':{resume:'resumed',remove:'removed',repair:'repaired'}[action]},'douyin');
  }
 
+ // The asset library's forms (owner 12-08): pick a project's picture in, edit a record, take it out and back, take a change back. The rules
+ // are asset-library-actions.mjs's, the same as Muse's; a refusal goes back to the page with `e`, what happened with `did`.
+ const ASSET_BACK=/^\/(?:assets|project)(?:\?|$)/;
+ const assetsBack=value=>typeof value==='string'&&value.startsWith(base)&&ASSET_BACK.test(value.slice(base.length))?value:base+'/assets';
+ const ASSET_WORDS=['forbidden','conflict','not_found','superseded','undone'];
+ async function assetsPost(req,res,ctx,path){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const back=assetsBack(form.get('back')),words=value=>String(value??''),tagsOf=value=>words(value).split(/[\s,，、]+/).filter(Boolean);
+  const to=(name,value)=>{const at=back.indexOf('?'),search=new URLSearchParams(at<0?'':back.slice(at+1));search.delete('did');search.delete('e');search.set(name,value);return (at<0?back:back.slice(0,at))+'?'+search;};
+  let did;
+  try{
+   if(path==='/assets/add'){
+    const plan=libraryActions.planPick(ctx,{project:words(form.get('project')),refs:form.getAll('refs'),caption:words(form.get('caption')),category:words(form.get('category')),tags:tagsOf(form.get('tags'))});
+    did=libraryActions.pick(ctx,plan,'web').created?'added':'same';
+   }else if(path==='/assets/edit'){
+    const args={id:words(form.get('id')),revision:Number(form.get('revision')),caption:words(form.get('caption')),category:words(form.get('category')),tags:tagsOf(form.get('tags'))};
+    if(form.has('standard_set'))args.standard=form.get('standard')==='1';
+    did=libraryActions.edit(ctx,libraryActions.planEdit(ctx,args),'web').changed?'edited':'unchanged';
+   }else if(path==='/assets/undo'){
+    libraryActions.undo(ctx,libraryActions.planUndo(ctx,{seq:Number(form.get('seq'))}),'web');did='undone';
+   }else{
+    const remove=path==='/assets/remove';
+    libraryActions.setStatus(ctx,libraryActions.planStatus(ctx,{id:words(form.get('id'))},remove),'web');did=remove?'removed':'restored';
+   }
+  }catch(error){
+   const code=typeof error?.code==='string'?error.code:'';
+   const why=ASSET_WORDS.includes(code)?code:/^invalid|^no_image$|^not_undoable$/.test(code)?'invalid':null;
+   if(why===null)throw error;
+   redirect(res,to('e',why));return;
+  }
+  redirect(res,to('did',did));
+ }
  async function handlePost(req,res,ctx,path){
   if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
+  if(path==='/assets/add'||path==='/assets/edit'||path==='/assets/remove'||path==='/assets/restore'||path==='/assets/undo'){await assetsPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   // 选中, 放回, 进任务 and the rest of a drama's hold (owner 12-03). A plain form comes back to the page it was sent from
   // with what happened (`did`, or `e` with why not) and the row's anchor; a page script asking for JSON gets the same
@@ -1644,7 +1680,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(path==='/assets'){
      const refs=project.images.asset.map(item=>item.ref);
      const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})});return;
+     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope})),
+      pick:{csrf:formToken(secret,ctx.viewer.session),back:base+'/assets?p='+encodeURIComponent(project.name),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??'')})});return;
     }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
@@ -1680,10 +1717,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/assets'){
     // The library is one gallery for everyone signed in (owner 12-08); what is in it comes from the store, not from the projects.
     const pageNumber=/^[1-9][0-9]{0,5}$/.test(params.get('ap')??'')?Number(params.get('ap')):1;
-    const q=(params.get('q')??'').trim().slice(0,100),category=(params.get('category')??'').slice(0,20);
-    const found=listRecords(state,{q,category,offset:(pageNumber-1)*ASSET_RECORDS_PER_PAGE,limit:ASSET_RECORDS_PER_PAGE});
-    const body=assetLibraryBody({base,rows:await libraryRows(ctx,found.rows),total:found.total,counts:found.counts,filters:{q,category},
-     page:{current:pageNumber,pages:Math.max(1,Math.ceil(found.total/ASSET_RECORDS_PER_PAGE))}});
+    const q=(params.get('q')??'').trim().slice(0,100),category=(params.get('category')??'').slice(0,20),removed=params.get('removed')==='1';
+    const found=listRecords(state,{q,category,status:removed?'removed':'active',offset:(pageNumber-1)*ASSET_RECORDS_PER_PAGE,limit:ASSET_RECORDS_PER_PAGE});
+    const notice=assetNotice(params.get('did')??'',params.get('e')??'');
+    const query=new URLSearchParams([...params].filter(([key])=>['q','category','removed','ap'].includes(key)));
+    const body=assetLibraryBody({base,rows:await libraryRows(ctx,found.rows),total:found.total,counts:found.counts,filters:{q,category,removed},
+     page:{current:pageNumber,pages:Math.max(1,Math.ceil(found.total/ASSET_RECORDS_PER_PAGE))},notice:notice.text,noticeBad:notice.bad,
+     edit:{csrf:formToken(secret,ctx.viewer.session),back:base+'/assets'+(query.size?'?'+query:''),admin:manages(ctx.scope)},
+     removedCount:removed?found.total:listRecords(state,{status:'removed',limit:1}).total});
     picturePage(res,ctx,{active:'assets',title:'资产库',body,script:assetLibraryScript});return;
    }
    if(path==='/admin'){
