@@ -1,7 +1,7 @@
 /** The `muse` command a packaged Muse writes into its product home at each start, for its own shells and terminal tabs. */
 
 import { readFile } from 'node:fs/promises'
-import { dirname, join, win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** The command's entry inside the Desktop runtime directory, a client command of the Muse console (muse-account). */
@@ -36,7 +36,7 @@ export interface MuseCommandLauncher {
  * @returns The absolute launcher path.
  */
 export function museCommandFile(productHome: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? win32.join(productHome, 'bin', 'muse.cmd') : join(productHome, 'bin', 'muse')
+  return platform === 'win32' ? win32.join(productHome, 'bin', 'muse.cmd') : posix.join(productHome, 'bin', 'muse')
 }
 
 /** A POSIX shell word that keeps every character literal. */
@@ -79,14 +79,14 @@ export function museCommandLauncher(installation: MuseCommandInstallation): Muse
       ].join('\r\n'),
     }
   }
-  const entry = join(installation.runtimeDir, ...ENTRY)
+  const entry = posix.join(installation.runtimeDir, ...ENTRY)
   return {
-    directory: dirname(file),
+    directory: posix.dirname(file),
     file,
     content: [
       '#!/bin/sh',
       '# Written by Muse at each start; edits do not last.',
-      `[ -n "\${MUSE_SESSION_FILE:-}" ] || MUSE_SESSION_FILE=${shellWord(join(installation.productHome, ...SESSION))}`,
+      `[ -n "\${MUSE_SESSION_FILE:-}" ] || MUSE_SESSION_FILE=${shellWord(posix.join(installation.productHome, ...SESSION))}`,
       'export MUSE_SESSION_FILE',
       `ELECTRON_RUN_AS_NODE=1 MUSE_VERSION=${shellWord(installation.version)} exec ${shellWord(installation.executable)} ${shellWord(entry)} "$@"`,
       '',

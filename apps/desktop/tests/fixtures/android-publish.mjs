@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 
 const { ANDROID_FIXTURE } = process.env
 const {
-  objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown, previousCert, previousCode, previousPackage,
+  objects, server, apk, bash, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown, previousCert, previousCode, previousPackage,
 } = JSON.parse(ANDROID_FIXTURE)
 const { versionCode } = createRequire(import.meta.url)('../../../../third_party/muse-android/mobile/app.config.js')
 const feedKey = 'releases/feeds/android/download.json'
@@ -54,7 +54,8 @@ export function spawn(command, args, options) {
     '-o', 'ProxyCommand=/usr/bin/false', 'root@118.196.56.250'])
   const remote = args.at(-1)
   assert.ok(remote.includes(` ${downloadRoot} `))
-  return spawnProcess('/bin/bash', ['-c', remote.replace(` ${downloadRoot} `, ` '${server}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
+  const localDirectory = server.replaceAll('\\', '/').replaceAll("'", "'\\''")
+  return spawnProcess(bash, ['-c', remote.replace(` ${downloadRoot} `, ` '${localDirectory}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
 }
 
 /**
