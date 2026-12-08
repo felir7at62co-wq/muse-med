@@ -1,5 +1,5 @@
 /** The console's Muse interface on this computer: the ability list, a two-step change, and the token never leaving. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -12,6 +12,7 @@ const directories: string[] = []
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
@@ -74,7 +75,7 @@ it('streams the records export as CSV bytes, and refuses an answer that is not o
   const { client, fetcher } = await fixture(url => url.includes('/records/csv')
     ? new Response('时间,人\n甲\n', { headers: { 'content-type': 'text/csv; charset=utf-8' } })
     : new Response(JSON.stringify({ state: 'done' }), { headers: { 'content-type': 'application/json' } }))
-  const file = await client.recordsCsv({ range: 'today', limit: undefined })
+  const file = await client.recordsCsv({ range: 'today', limit: undefined, person: null })
   expect(await new Response(file.body).text()).toBe('时间,人\n甲\n')
   const [url, init] = fetcher.mock.calls[0] ?? []
   // The whole file is taken as a body, never read into the answer, and the token still travels only in the header.
@@ -135,6 +136,97 @@ it('refuses a reply that is not the shape the console promises', async () => {
 it('maps failures for the person, keeping the client\'s own categories', async () => {
   expect(museConsoleFailure(new MuseConsoleError('conflict')).code).toBe('conflict')
   expect(museConsoleFailure(new Error('boom')).code).toBe('unavailable')
+  const invalid = await fixture(() => json({ abilities: [] }))
+  expect((await invalid.client.abilities().catch(museConsoleFailure))).toMatchObject({ code: 'invalid-response' })
+})
+
+it('sets the declared CSV size and sends the saved account through the default HTTP transport', async () => {
+  const { sessionFile, fetcher } = await fixture(url => url.endsWith('/csv')
+    ? new Response('a,b\n', { headers: { 'content-type': 'text/csv', 'content-length': '4' } })
+    : json(abilities))
+  vi.stubGlobal('fetch', fetcher)
+  const client = new MuseConsoleClient({ baseUrl: origin, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000 })
+  expect(await client.abilities()).toMatchObject({ me: { role: 'admin' } })
+  const records = await client.recordsCsv({})
+  expect(records.declared).toBe(4)
+  expect(await new Response(records.body).text()).toBe('a,b\n')
+  expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('x-muse-account-token')).toBe(token)
+})
+
+it.each([403, 200])('handles a stream cancellation failure for a refused CSV with status %i', async (status) => {
+  const cancel = vi.fn(() => { throw new Error('Stream already interrupted') })
+  const { client } = await fixture(() => new Response(new ReadableStream({ cancel }), {
+    status, headers: { 'content-type': 'text/html' },
+  }))
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: status === 403 ? 'forbidden' : 'invalid-response' })
+  expect(cancel).toHaveBeenCalledTimes(1)
+})
+
+it('reports a CSV response with no body as unavailable', async () => {
+  const { client } = await fixture(() => new Response(null, { status: 204 }))
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+it.each(['TimeoutError', 'TypeError'])('reports a CSV transport failure named %s', async (name) => {
+  const { client } = await fixture(() => { throw Object.assign(new Error('private transport detail'), { name }) })
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: name === 'TimeoutError' ? 'timeout' : 'unavailable', reason: undefined })
+})
+
+it.each([
+  { status: 401, code: 'sign-in-required' },
+  { status: 429, code: 'rate-limited' },
+  { status: 501, code: 'unavailable' },
+])('preserves status $status when a console refusal has no JSON body', async ({ status, code }) => {
+  const { client } = await fixture(() => new Response('private gateway error text', { status }))
+  await expect(client.abilities()).rejects.toMatchObject({ code, reason: undefined })
+})
+
+it('keeps a missing-page error when the refusal stream is interrupted', async () => {
+  const { client } = await fixture(() => new Response(new ReadableStream({
+    pull: (stream) => { stream.error(new Error('Connection closed before the body arrived')) },
+  }), { status: 404 }))
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'not-found', reason: undefined })
+})
+
+it('does not expose credentials inside a syntactically valid refusal code', async () => {
+  const { client, sessionFile } = await fixture(() => json({ error: 'bad_testcredential' }, 400))
+  await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=testcredential' })
+  const failure = await client.abilities().catch(museConsoleFailure)
+  expect(failure).toMatchObject({ code: 'unavailable', reason: undefined })
+  expect(JSON.stringify(failure)).not.toContain('testcredential')
+})
+
+it('reports locally unreadable account state before contacting the console', async () => {
+  const { client, fetcher, sessionFile } = await fixture(() => json(abilities))
+  await writeFile(sessionFile, '{')
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it.each(['timeout', 'dispose'] as const)('ends a pending JSON request on %s', async (which) => {
+  const timer = new AbortController()
+  const entered = Promise.withResolvers<undefined>()
+  const { client } = await fixture(async (_url, init) => await new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => { reject(new Error('Console response aborted')) }, { once: true })
+    entered.resolve(undefined)
+  }))
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timer.signal)
+  const request = expect(client.abilities()).rejects.toMatchObject({ code: which === 'timeout' ? 'timeout' : 'unavailable' })
+  await entered.promise
+  if (which === 'timeout') timer.abort()
+  else client.dispose()
+  await request
+})
+
+it('posts a project asset card with the account token at the console asset route', async () => {
+  const { client, fetcher } = await fixture(() => json({ saved: true }))
+  const card = { project: '春山', items: [{ id: 'a1', name: '远山', category: 'character' }] }
+  await expect(client.putAssetCard(card)).resolves.toBeUndefined()
+  const [url, init] = fetcher.mock.calls[0] ?? []
+  expect(urlOf(url)).toBe(`${origin}/console/api/asset-cards`)
+  expect(init?.method).toBe('POST')
+  expect(JSON.parse(bodyOf(init))).toEqual(card)
+  expect(new Headers(init?.headers).get('x-muse-account-token')).toBe(token)
 })
 
 it('refuses a reply that simply is not JSON, without hanging', async () => {
