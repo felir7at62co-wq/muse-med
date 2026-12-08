@@ -10,8 +10,8 @@ import type {} from '@deepseek-ai/dsh-credentials'
 export const REDACTED_SECRET = '[redacted secret]'
 // A stored key shorter than this is left alone: masking a short common string would damage ordinary output.
 const MIN_KEY_LENGTH = 16
-// The gateway cookie as the session file stores it and as a command prints it; the captured part is the token.
-const MUSE_COOKIE = /__Host-muse=([A-Za-z0-9_-]{16,})/gu
+const MUSE_COOKIE_PREFIX = '__Host-muse='
+const MUSE_COOKIE = new RegExp(`${MUSE_COOKIE_PREFIX}[A-Za-z0-9_-]{16,}`, 'gu')
 
 /**
  * Replace every known token, and any Muse gateway cookie value, in one text.
@@ -24,7 +24,7 @@ export function maskSecrets(text: string, tokens: readonly string[]): string {
   for (const token of tokens) {
     if (result.includes(token)) result = result.split(token).join(REDACTED_SECRET)
   }
-  return result.replace(MUSE_COOKIE, `__Host-muse=${REDACTED_SECRET}`)
+  return result.replace(MUSE_COOKIE, `${MUSE_COOKIE_PREFIX}${REDACTED_SECRET}`)
 }
 
 /** Credential names, matched anywhere in a name and in any letter case, whose assigned value a diagnostic never shows. */
@@ -129,9 +129,7 @@ export function mountMuseSecretRedaction(
       // Signed out is the usual reason. Any other failure leaves the tokens already seen and the cookie pattern.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn('Muse sign-in file could not be read to mask its token in tool results.')
     }
-    for (const match of text.matchAll(MUSE_COOKIE)) {
-      if (match[1] !== undefined) seen.add(match[1])
-    }
+    for (const [cookie] of text.matchAll(MUSE_COOKIE)) seen.add(cookie.slice(MUSE_COOKIE_PREFIX.length))
     return [...seen]
   }
   let keys: readonly string[] = []
