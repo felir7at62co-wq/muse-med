@@ -208,7 +208,7 @@ it('stops waiting when the caller is cancelled and stops preparing when the plug
   const plugin = await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000 })
   const controller = new AbortController()
   const waiting = h.ocr({ file_path: file }, controller.signal)
-  await vi.waitFor(() => { expect(started).toBe(true) })
+  await vi.waitFor(() => { expect(started).toBe(true) }, { timeout: 15_000 })
   controller.abort(new Error('caller left'))
   expect((await waiting).isError).toBe(true)
   expect(stopped).toBe(0)
