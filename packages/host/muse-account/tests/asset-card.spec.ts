@@ -919,3 +919,56 @@ it('reads a saved portrait and leaves out one it cannot read, so the version is 
   for (const bad of [null, { char_id: 'x_1', status: 'pending', checked_at: 'now' }, { char_id: 'c_1', status: 'enrolling', checked_at: 'now' },
     { char_id: 'c_1', status: 'pending' }, { status: 'pending', checked_at: 'now' }]) expect(read(bad)).toBeUndefined()
 })
+
+it('posts the latest card after a temporary console publication failure', async () => {
+  const publish = vi.fn<(card: Record<string, unknown>) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('temporary console failure')).mockResolvedValue(undefined)
+  const f = await fixture('yes', undefined, publish)
+  await f.call('muse_asset_card', LIST)
+  await vi.waitFor(() => { expect(publish).toHaveBeenCalledTimes(1) }, { timeout: 5000 })
+  await f.call('muse_asset_card', { ...LIST, title: '新的项目名', items: [] })
+  await vi.waitFor(() => {
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ project: '新的项目名' }))
+  }, { timeout: 5000 })
+  expect((await f.card()).items).toHaveLength(3)
+})
+
+it('recovers from a temporary gateway read error without submitting a second generation job', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  f.client.job.mockRejectedValueOnce(new Error('temporary gateway failure'))
+    .mockResolvedValueOnce(job('job-1', 'done', { cost: { fen: 50, state: 'exact' } }))
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'recover-job' })
+  await vi.waitFor(async () => {
+    expect((await f.card()).items[0]?.versions[0]).toMatchObject({ state: 'done', cost_fen: 50, ref: 'ref-job-1' })
+  }, { timeout: 5000 })
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+  expect(f.client.job).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a generated image usable when the asset upload is refused', async () => {
+  const sync = fakeSync()
+  sync.upload.mockResolvedValueOnce({ state: 'refused', reason: '该项目暂时无法上传' })
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  f.client.job.mockResolvedValueOnce(job('job-1', 'done'))
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'refused-upload' })
+  await vi.waitFor(async () => {
+    expect((await f.card()).items[0]).toMatchObject({
+      picked: 1, versions: [{ state: 'done', jubian: { state: 'failed', reason: '该项目暂时无法上传' } }],
+    })
+  }, { timeout: 5000 })
+  expect(sync.publish).not.toHaveBeenCalled()
+})
+
+it('submits idle assets and skips assets already making a version', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', LIST)
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'started-job' })
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'another-request' }))
+    .toMatchObject({ state: 'nothing', skipped_making: ['a1'] })
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1', 'a2'], request_id: 'idle-job' }))
+    .toMatchObject({ state: 'submitted', submitted: 1, skipped_making: ['a1'] })
+  expect((await f.card()).items.map(item => item.versions.length)).toEqual([1, 1, 0])
+  expect(f.client.submit).toHaveBeenCalledTimes(2)
+})
