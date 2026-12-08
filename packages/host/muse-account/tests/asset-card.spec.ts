@@ -19,8 +19,8 @@ import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
-  assetCardFrom, assetProject, assetStem, gatewayPortraits, mountMuseAssetCard,
-  type AssetCard, type AssetPortraitOptions, type AssetPortraitService, type AssetSyncService,
+  assetCardFrom, assetProject, assetStem, gatewayPortraits, mountMuseAssetCard, webCardOf,
+  type AssetCard, type AssetPortraitOptions, type AssetPortraitService, type AssetSyncPublished, type AssetSyncService,
 } from '../src/asset-card.ts'
 import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
@@ -245,6 +245,7 @@ it('requires an image file in the asset folder and returns its own bytes', async
   await writeFile(join(assets, 'index.json'), '{}')
   await writeFile(join(assets, 'portrait.PNG'), PNG)
 
+  expect((await f.fetchRoute('/api/muse-asset/image')).status).toBe(400)
   for (const path of ['', 'assets/a\0.png']) {
     expect((await f.fetchRoute('/api/muse-asset/image', { query: { path } })).status).toBe(400)
   }
@@ -403,6 +404,58 @@ it('uses the workspace as the default project and distinguishes a missing folder
   await expect(assetProject(workspace, 'receipt.json')).rejects.toThrow('项目路径不是文件夹')
 })
 
+it('sends bounded asset metadata to the console without local paths, prompts or job identifiers', () => {
+  const versions = Array.from({ length: 52 }, (_, index) => ({
+    n: index + 1, state: 'done', at: '2026-12-08T00:00:00.000Z', quote_fen: 60, cost_fen: 80,
+    ref: 'output-ref', file: 'assets/local-only.png', job_id: 'private-job', reason: '画'.repeat(350),
+    jubian: index === 51 ? { state: 'done', asset_id: '42', script_id: 700, material_id: 900, url: 'https://media.example/poster' }
+      : { state: 'done', asset_id: null },
+  }))
+  const card = assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'poster', name: '海'.repeat(110),
+    prompt: 'private prompt', ratio: '9:16', picked: 52, versions }] })
+  const exposed = webCardOf(join('workspace', '雨夜便利店'), card)
+  expect(exposed).toMatchObject({ project: '雨夜便利店', items: [{ id: 'a1', name: '海'.repeat(100), picked: 52, ratio: '9:16' }] })
+  const entries = exposed['items'] as { versions: Record<string, unknown>[] }[]
+  expect(entries[0]?.versions).toHaveLength(50)
+  expect(entries[0]?.versions[0]).toMatchObject({ n: 3, reason: '画'.repeat(300), jubian: { state: 'syncing' } })
+  expect(entries[0]?.versions[0]?.['jubian']).not.toHaveProperty('asset_id')
+  expect(entries[0]?.versions.at(-1)).toMatchObject({ n: 52, ref: 'output-ref', jubian: { asset_id: '42' } })
+  expect(JSON.stringify(exposed)).not.toMatch(/private prompt|private-job|local-only/u)
+})
+
+it('selects a poster version locally and summarizes its recorded costs when an open asset has no quote', async () => {
+  const f = await fixture()
+  const assets = join(f.project, 'assets')
+  const at = '2026-12-08T00:00:00.000Z'
+  await mkdir(assets)
+  await writeFile(join(assets, 'asset-card.json'), JSON.stringify({ version: 1, items: [
+    { id: 'a1', category: 'poster', name: '主海报', prompt: '片名', casting_key: 'legacy', picked: 1, versions: [
+      { n: 1, state: 'done', at, quote_fen: null }, { n: 2, state: 'done', at, quote_fen: 20, file: 'assets/poster.png' },
+    ] },
+    { id: 'a2', category: 'scene', name: '前厅', prompt: '旧屋', versions: [] },
+  ] }))
+  const picked = await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 2 } })
+  expect(picked.status).toBe(200)
+  const card = await f.card()
+  expect(card.items[0]).toMatchObject({ picked: 2 })
+  expect(card.items[0]).not.toHaveProperty('casting_key')
+  expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ left_to_make: 1, left_quote_fen: null,
+    spent_fen: 20, items: [{ id: 'a1', image: 'assets/poster.png' }, { id: 'a2', state: 'not-made' }] })
+})
+
+it('reports missing asset selections and a missing workspace without starting a job', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', LIST)
+  const missing = await executeToolFixture(f.ctx, { name: 'muse_asset_card', arguments: {},
+    callId: ToolCallId('asset-no-workspace'), signal: new AbortController().signal })
+  expect(JSON.stringify(missing)).toContain('有工作目录')
+  const wrongId = { id: 'missing', category: 'poster', name: '主海报', prompt: '选定海报' }
+  expect(JSON.stringify(await f.raw('muse_asset_card', { project: 'drama', items: [wrongId] }))).toContain('资产卡里没有 missing')
+  expect(JSON.stringify(await f.raw('muse_asset_generate', { project: 'drama', ids: ['missing'], request_id: 'asset-test-id' })))
+    .toContain('资产卡里没有 missing')
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
 it('removes its tools and routes when unloaded', async () => {
   const f = await fixture()
   expect([...f.routes.keys()].sort()).toEqual(['/api/muse-asset/card', '/api/muse-asset/image', '/api/muse-asset/pick'])
@@ -513,6 +566,32 @@ it('publishes under the new category and keeps the old publication receipt', asy
   ])
   expect(cast[0]?.castingKey).not.toBe(cast[1]?.castingKey)
   expect(sync.publish).toHaveBeenCalledTimes(3)
+})
+
+it('keeps a late publication with its original category when the asset is reclassified', async () => {
+  const sync = fakeSync()
+  const pending = Promise.withResolvers<AssetSyncPublished>()
+  sync.publish.mockImplementationOnce(async () => await pending.promise)
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const saved = await f.card()
+  const at = new Date().toISOString()
+  await writeFile(join(f.project, 'assets', 'asset-card.json'), JSON.stringify({ ...saved, items: saved.items.map(item => ({
+    ...item, picked: 1, versions: [{ n: 1, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v1.png' }],
+  })) }))
+  try {
+    await f.card()
+    await vi.waitFor(() => { expect(sync.publish).toHaveBeenCalledTimes(1) }, { timeout: 5000 })
+    await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'scene', name: '前厅', prompt: '大厅' }] })
+  } finally {
+    pending.resolve({ state: 'matchable', scriptId: 2708, assetId: 52, materialId: 900, hsAssetId: 'hs-900' })
+  }
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect((await f.card()).items[0]).toMatchObject({ category: 'scene', picked: 1, versions: [
+    { jubian: { asset_id: '41', publish_category: 'scene', state: 'done' },
+      jubian_history: { character: { asset_id: '52', publish_category: 'character', state: 'done' } } },
+  ] })
+  expect(sync.publish.mock.calls.map(([request]) => request.kind)).toEqual(['character', 'scene'])
 })
 
 it('keeps the uploaded image after a failed publication and publishes it again under the same key when picked again', async () => {
