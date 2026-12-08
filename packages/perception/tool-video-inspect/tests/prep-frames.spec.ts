@@ -127,17 +127,23 @@ it('initializes preprocessing without a reusable scan when scan storage is disab
 
 it('keeps preprocessing available when the startup frame sweep fails', async () => {
   const h = await setup(REVIEW)
-  const prep = new VideoPrep(h.ctx, Config(REVIEW), h.prepDirectory, 'fixture', 'scan-fixture')
+  const config = Config(REVIEW)
+  const prep = new VideoPrep(h.ctx, config, h.prepDirectory, 'fixture', 'scan-fixture')
   const sweep = vi.spyOn(PrepFrameStore.prototype, 'sweep').mockRejectedValueOnce(new Error('fixture sweep unavailable'))
   const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   try {
     await expect(prep.prepare()).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalledWith('video preprocessing could not sweep frame images: fixture sweep unavailable')
     expect(await prep.hasRoom()).toBe(true)
+    const sweepInterval = Math.max(60_000, config.prepFrameTtlHours * 3_600_000 / 24)
+    await vi.advanceTimersByTimeAsync(sweepInterval)
+    expect(sweep).toHaveBeenCalledTimes(2)
   } finally {
+    await prep.dispose()
+    vi.useRealTimers()
     sweep.mockRestore()
     warn.mockRestore()
-    await prep.dispose()
   }
 })
 
