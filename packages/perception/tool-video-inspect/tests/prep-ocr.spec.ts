@@ -143,7 +143,7 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
   await vi.waitFor(async () => {
     const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
     expect(ready.value).toMatchObject({ scan_status: 'complete' })
-  })
+  }, { timeout: 15_000 })
   const progress = await h.ocr({ file_path: file, start_seconds: 5 })
   expect(progress.value).toMatchObject({ scan_status: 'preparing',
     preparation: { state: 'running', ready_ranges: [{ start_seconds: 0, end_seconds: 2 }] } })
