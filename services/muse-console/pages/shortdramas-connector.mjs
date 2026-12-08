@@ -8,17 +8,20 @@ export const SHORTDRAMAS_REASONS=Object.freeze({'login-expired':'短剧创作者
 const DONE={'shortdramas-saved':'短剧创作者中心凭证已加密保存','shortdramas-paused':'已暂停读取','shortdramas-resumed':'已恢复读取','shortdramas-probed':'试读完成，结果在下面',
  'shortdramas-nochange':'没有改动：Cookie 留空表示不更新'};
 const BAD_COOKIE='Cookie 格式不对（要整行 Cookie 请求头，或 Cookie-Editor 导出的 JSON），没有保存';
+/** The category sentences the station gives with a 400 (it never echoes what was sent); only these reach the notice, so the address cannot make the page say anything else. */
+export const SHORTDRAMAS_WHY=Object.freeze(['Cookie 是空的','Cookie 太长','Cookie 里有换行或控制字符','Cookie JSON 的格式不对','Cookie 里有格式不对的一段','Cookie 里没有可用的一段','请求内容不对']);
 const FAILED={400:BAD_COOKIE,invalid:BAD_COOKIE,403:'只有管理员可以改短剧创作者中心的设置',503:'短剧创作者中心凭证存储尚未配置'};
 
 /**
- * The notice the card shows after one of its forms: `n=<what was done>`, or `e=<status or code>` when the station refused.
+ * The notice the card shows after one of its forms: `n=<what was done>`, or `e=<status or code>` when the station refused, with `w=<its category sentence>` for a 400.
  * @param {URLSearchParams} params Query of the 连接器 page.
  * @returns {{text:string,bad:boolean}|null} Notice, or null.
  */
 export function shortdramasNotice(params){
  const done=DONE[params.get('n')];
  if(done)return {text:done,bad:false};
- const error=params.get('e');
+ const error=params.get('e'),why=params.get('w');
+ if(error==='400'&&SHORTDRAMAS_WHY.includes(why))return {text:why==='请求内容不对'?'没有生效：请求内容不对':`Cookie 没有保存：${why}`,bad:true};
  return error?{text:FAILED[error]??(['unavailable','timeout','unreachable','bad_response','504'].includes(error)?'数据站太久没回，没有确认是否生效，过一会儿刷新看看':'没成功，稍后再试'),bad:true}:null;
 }
 

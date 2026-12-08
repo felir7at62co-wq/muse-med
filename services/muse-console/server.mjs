@@ -47,7 +47,7 @@ import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,adxBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
-import {shortdramasNotice} from './pages/shortdramas-connector.mjs';
+import {shortdramasNotice,SHORTDRAMAS_WHY} from './pages/shortdramas-connector.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -1266,7 +1266,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     shortdramasProbe=await sources.data.probeShortdramas(viewer,origin);
     recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:'probe'}});
     here({n:'shortdramas-probed'});return;
-   }catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.status||error.code)});return;}
+   }catch(error){
+    if(error?.name!=='SourceError')throw error;
+    // What the station answered (`upstream`) is what the notice names; a refusal of the Cookie also carries its category sentence.
+    here({e:String(error.upstream||error.code),...error.upstream===400&&SHORTDRAMAS_WHY.includes(error.reason)?{w:error.reason}:{}});return;
+   }
   }
   if(path==='/data/lvpaopao/login'){
    try{await sources.data.lvpaopaoCommand(viewer,'start-login',origin);}

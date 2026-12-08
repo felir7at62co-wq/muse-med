@@ -282,7 +282,8 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
   /** Forward a write-only 短剧创作者中心 Cookie (a request-header line or a Cookie-Editor export) to the station as the signed-in administrator. */
   async saveShortdramasCredentials(viewer,{cookie},{origin:publicOrigin}){
    if(typeof publicOrigin!=='string'||!publicOrigin||typeof cookie!=='string'||!cookie.trim()||cookie.length>16_384)throw new SourceError('invalid');
-   return shortdramasState(await call('POST','/api/admin/shortdramas/credentials',{body:{cookie},headers:writeHeaders(viewer,publicOrigin)}));
+   // The station's refusal says which kind of Cookie it was without repeating it, so its words are kept for the card.
+   return shortdramasState(await call('POST','/api/admin/shortdramas/credentials',{body:{cookie},headers:writeHeaders(viewer,publicOrigin),reason:true}));
   },
   /** Pause or resume the station's reads of 短剧创作者中心. */
   async setShortdramasPaused(viewer,paused,{origin:publicOrigin}){

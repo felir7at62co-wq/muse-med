@@ -3301,15 +3301,24 @@ test('the 短剧创作者中心 card says what the last read did, and a refused 
   lastRead:{status:'failed',reason:'login-expired',finishedAt:'2026-12-08T03:00:00Z'},budget:{usedToday:12,limit:500}};
  let mode='status';
  const data={health:async()=>({ok:true}),shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
-  saveShortdramasCredentials:async()=>{throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:400});}};
+  saveShortdramasCredentials:async()=>{
+   if(mode==='station-400')throw Object.assign(new Error('rejected'),{name:'SourceError',code:'rejected',status:502,upstream:400,reason:'Cookie 太长'});
+   if(mode==='station-503')throw Object.assign(new Error('unavailable'),{name:'SourceError',code:'unavailable',status:502,upstream:503});
+   throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:400});}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
   const owner=await (await app.get('own','/console/connectors')).text();
   assert.match(owner,/已过期/);assert.match(owner,/短剧创作者中心登录已过期/);assert.match(owner,/重新复制 Cookie/);assert.match(owner,/今天已读取 12 次，上限 500 次/);
   const refused=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
-  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=shortdramas&e=400#shortdramas/);
+  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=shortdramas&e=invalid#shortdramas/,'a Cookie the console itself refuses never reaches the station');
   const shown=await (await app.get('own','/console/connectors?c=shortdramas&e=400')).text();
   assert.match(shown,/Cookie 格式不对/);assert.match(shown,/<details class="sdform" open>/);
+  mode='station-400';
+  const station=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
+  assert.match(station.headers.get('location'),/c=shortdramas&e=400&w=Cookie\+%E5%A4%AA%E9%95%BF#shortdramas/);
+  assert.match(await (await app.get('own','/console/connectors?c=shortdramas&e=400&w=Cookie+%E5%A4%AA%E9%95%BF')).text(),/Cookie 没有保存：Cookie 太长/);
+  mode='station-503';
+  assert.match((await app.post('own','/console/connectors/shortdramas',{cookie:'x'})).headers.get('location'),/c=shortdramas&e=503#shortdramas/);
   mode='down';
   const down=await (await app.get('own','/console/connectors')).text();
   assert.match(down,/暂不可用/);assert.match(down,/id="shortdramas"/,'a station that does not answer leaves the rest of the page');

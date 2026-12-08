@@ -63,6 +63,10 @@ test('the notice after a form names what was done or why the station refused',()
  assert.match(shortdramasNotice(new URLSearchParams('n=shortdramas-nochange')).text,/留空表示不更新/);
  assert.equal(shortdramasNotice(new URLSearchParams('n=shortdramas-paused')).text,'已暂停读取');
  assert.match(shortdramasNotice(new URLSearchParams('e=400')).text,/Cookie 格式不对/);
+ assert.deepEqual(shortdramasNotice(new URLSearchParams('e=400&w=Cookie 里有换行或控制字符')),{text:'Cookie 没有保存：Cookie 里有换行或控制字符',bad:true});
+ assert.equal(shortdramasNotice(new URLSearchParams('e=400&w=请求内容不对')).text,'没有生效：请求内容不对');
+ assert.match(shortdramasNotice(new URLSearchParams('e=400&w=任何别的话')).text,/Cookie 格式不对/,'a sentence the station did not give never reaches the page');
+ assert.match(shortdramasNotice(new URLSearchParams('e=503&w=Cookie 太长')).text,/凭证存储尚未配置/);
  assert.match(shortdramasNotice(new URLSearchParams('e=503')).text,/凭证存储尚未配置/);
  assert.match(shortdramasNotice(new URLSearchParams('e=403')).text,/只有管理员/);
  assert.match(shortdramasNotice(new URLSearchParams('e=timeout')).text,/没有确认是否生效/);

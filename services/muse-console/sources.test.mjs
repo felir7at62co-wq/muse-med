@@ -468,6 +468,9 @@ test('短剧创作者中心 status, Cookie, pause and trial read go to the stati
  await assert.rejects(source.shortdramasStatus(V('viewer')),{code:'bad_response'});
  answer={...station,lastRead:null,budget:undefined};
  assert.deepEqual(await source.shortdramasStatus(V('viewer')),{manageable:true,saved:true,updatedAt:'2026-12-08T10:00:00Z',cookieExpiresAt:null,paused:false,lastRead:null});
+ const refusing=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({error:'Cookie 里有换行或控制字符'},400)).fetch});
+ await assert.rejects(refusing.saveShortdramasCredentials(V('viewer'),{cookie:'a=1'},{origin:'https://muse.test'}),error=>error.upstream===400&&error.reason==='Cookie 里有换行或控制字符');
+ await assert.rejects(refusing.probeShortdramas(V('viewer'),{origin:'https://muse.test'}),error=>error.upstream===400&&error.reason===undefined,'only the Cookie save keeps the station\'s words');
  const noRoute=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({error:'x'},404)).fetch});
  assert.equal(await noRoute.shortdramasStatus(V('viewer')),null,'a station without the route is not an error');
  const broken=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({ok:true,reason:null,finishedAt:'x',returned:1,sample:[1,2,3,4].map(rank=>({rank,title:'t'}))})).fetch});
