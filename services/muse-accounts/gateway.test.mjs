@@ -5,9 +5,9 @@ import net from 'node:net';
 import {mkdtemp,writeFile,rm,stat,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir as systemTmpdir} from 'node:os';
-import {realpathSync as realpathOfTmpdir} from 'node:fs';
-// Private-directory checks compare real paths; the system temp directory can be reached through a link (macOS /var).
-const tmpdir=()=>realpathOfTmpdir(systemTmpdir());
+import {realpathSync} from 'node:fs';
+// Match the private-directory checks' native resolution for links and Windows short paths.
+const tmpdir=()=>realpathSync.native(systemTmpdir());
 import {openStore} from './store.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
