@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {ConnectorUpstreamError} from './connector-upstreams.mjs';
-import {JUBIAN_READ_PATHS,createJubianReads,isJubianReadPath} from './jubian-reads.mjs';
+import {JUBIAN_POST_READ_PATHS,JUBIAN_READ_PATHS,createJubianReads,isJubianPostReadPath,isJubianReadPath} from './jubian-reads.mjs';
 
 const BASE='https://jubian.example/prod-api',TOKEN='tok-jubian';
 
@@ -25,7 +25,8 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
  for(const path of ['/getInfo','/quota/account/listUser?userId=7&pageNum=1&pageSize=10','/quota/account/userAvailable?userId=7',
   '/aigc/script/list?pageNum=1&pageSize=100','/aigc/episode/list?scriptId=9&pageNum=1&pageSize=100','/aigc/storyboard/list?scriptId=9&pageNum=2&pageSize=100',
   '/admin/aigc/video/task/list?scriptId=9&pageNum=1&pageSize=20','/script/center/pool/list?pageNum=1&pageSize=50',
-  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12','/aigc/asset/list?scriptId=9&assetType=4&isParent=1&pageNum=1&pageSize=100'])assert.equal(isJubianReadPath(path),true,path);
+  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12','/aigc/asset/list?scriptId=9&assetType=4&isParent=1&pageNum=1&pageSize=100',
+  '/model/charge/getSelectList?taskType=2'])assert.equal(isJubianReadPath(path),true,path);
  for(const path of [
   // Money, quota settings, sign-in and sign-out.
   '/quota/account/transfer?fromUserId=1&toUserId=2&amount=1&description=x','/quota/account/transfer','/quota/user','/quota/company','/quota/deptUser/updateQuotaStatus',
@@ -41,15 +42,67 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
   // Asset lists only as the sync asks: one kind of 1–4, parent assets, in this parameter order.
   '/aigc/asset/list?scriptId=9&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=5&isParent=1&pageNum=1&pageSize=100',
   '/aigc/asset/list?scriptId=9&isParent=1&assetType=1&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=1&isParent=0&pageNum=1&pageSize=100',
+  // The model catalogue for images only.
+  '/model/charge/getSelectList?taskType=1','/model/charge/getSelectList','/model/charge/getSelectList?taskType=2&x=1',
  ])assert.equal(isJubianReadPath(path),false,path);
  assert.equal(Object.isFrozen(JUBIAN_READ_PATHS),true);
 });
 
-test('the module sends GET only: no other method is written anywhere in its source', async()=>{
+test('the module sends GET, and POST only for the one child-results read: no other method is written anywhere in its source', async()=>{
  const source=await readFile(new URL('./jubian-reads.mjs',import.meta.url),'utf8');
- assert.deepEqual([...source.matchAll(/method:\s*'([A-Z]+)'/g)].map(match=>match[1]),['GET','GET']);
- assert.doesNotMatch(source,/\b(POST|PUT|DELETE|PATCH)\b/);
- assert.doesNotMatch(source,/\bbody:/);
+ assert.deepEqual([...source.matchAll(/method:\s*'([A-Z]+)'/g)].map(match=>match[1]),['GET']);
+ assert.deepEqual([...source.matchAll(/'(POST|PUT|DELETE|PATCH)'/g)].map(match=>match[1]),['POST'],'one POST literal, in the transport');
+ assert.doesNotMatch(source,/\b(PUT|DELETE|PATCH)\b/);
+ assert.deepEqual([...source.matchAll(/POST_READ_BODY\.test|JSON\.stringify\(\{aigcVideoTaskId/g)].map(match=>match[0]),['POST_READ_BODY.test','JSON.stringify({aigcVideoTaskId'],'the body is made from a task id and checked in the transport');
+});
+
+test('the one POST read admits a single path with page parameters only; no GET path and no transfer path rides on it', ()=>{
+ assert.equal(isJubianPostReadPath('/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20'),true);
+ assert.equal(Object.isFrozen(JUBIAN_POST_READ_PATHS),true);
+ assert.equal(JUBIAN_POST_READ_PATHS.length,1);
+ for(const path of [
+  '/admin/aigc/video/task/sub/list','/admin/aigc/video/task/sub/list?','/admin/aigc/video/task/sub/list?pageNum=1','/admin/aigc/video/task/sub/list?pageSize=20&pageNum=1',
+  '/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20&orderBy=desc','/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20&amount=5&toUserId=2',
+  '/admin/aigc/video/task/sub/list?pageNum=0&pageSize=20','/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20#x','/admin/aigc/video/task/sub/list/9?pageNum=1&pageSize=20',
+  '/admin/aigc/video/task/sub/listing?pageNum=1&pageSize=20','//evil.example/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20',
+  // Every GET read, and the money, generation and sign-out paths, stay out of the POST list.
+  '/getInfo','/admin/aigc/video/task/list?scriptId=9&pageNum=1&pageSize=20','/quota/account/transfer?pageNum=1&pageSize=1','/quota/account/transfer','/aigc/storyboard/hdConversion',
+  '/admin/aigc/video/task/retry/5','/logout','',null,undefined,5,
+ ])assert.equal(isJubianPostReadPath(path),false,String(path));
+ // And the child-results path is not a GET read either: the GET list has no entry for it.
+ assert.equal(isJubianReadPath('/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20'),false);
+ for(const path of JUBIAN_READ_PATHS)assert.equal(JUBIAN_POST_READ_PATHS.some(pattern=>pattern.test(path.source)),false);
+});
+
+test('the child-results read sends one fixed POST body made from the task id; a caller cannot add to it, and bad ids or pages never leave', async()=>{
+ const {upstream,reads:r}=reads({'/admin/aigc/video/task/sub/list':{code:200,total:3,rows:[
+  {aigcVideoTaskId:51,storyboardId:'41',modelId:'doubao-seedance-2-5-260628',resolution:'720p',duration:5,genNum:1,taskStatus:'succeeded',videoMaterials:[{videoUrl:'https://tos.example/secret.mp4'}]},
+  {aigcVideoTaskId:'51',storyboardId:0,modelId:'',resolution:' ',duration:'4.5',genNum:'x',taskStatus:null},
+  {aigcVideoTaskId:52,modelId:'another task'}]}});
+ const page=(await r.subtasks(TOKEN,51,1,20,{body:'{"fromUserId":1,"toUserId":2,"amount":5}',method:'PUT'})).value;
+ assert.deepEqual(page,{total:3,rows:[
+  {task_id:51,storyboard_id:41,status:'succeeded',model:'doubao-seedance-2-5-260628',resolution:'720p',duration:5,gen_num:1},
+  {task_id:51,storyboard_id:null,status:null,model:null,resolution:null,duration:4.5,gen_num:null}]},'a row of another task is dropped and the video address is not kept');
+ assert.equal(upstream.sent.length,1);
+ const [request]=upstream.sent;
+ assert.equal(request.method,'POST');
+ assert.equal(request.url,BASE+'/admin/aigc/video/task/sub/list?pageNum=1&pageSize=20');
+ assert.equal(request.body,'{"aigcVideoTaskId":51}','the body is the one made here, whatever the caller passed');
+ assert.equal(request.authorization,'Bearer '+TOKEN);
+ assert.equal(request.redirect,'manual');
+ for(const bad of [0,-1,1.5,'51',NaN,Infinity,2**60,null,undefined,{}])await assert.rejects(r.subtasks(TOKEN,bad,1,20),/bad 剧变 id/,String(bad));
+ for(const [number,size] of [[0,20],[1,0],[1,101],[1.5,20],['1',20]])await assert.rejects(r.subtasks(TOKEN,51,number,size),/bad page/,`${number},${size}`);
+ await assert.rejects(r.subtasks('',51,1,20),error=>error instanceof ConnectorUpstreamError&&error.kind==='unauthorized');
+ assert.equal(upstream.sent.length,1,'nothing else was sent');
+});
+
+test('the child-results read maps 剧变 refusals like the GET reads do', async()=>{
+ for(const [routes,options,kind] of [[{},{},'not_found'],[{'/admin/aigc/video/task/sub/list':{code:200,rows:[]}},{status:500},'failed']]){
+  const {reads:r}=reads(routes,options);
+  await assert.rejects(r.subtasks(TOKEN,51,1,20),error=>error instanceof ConnectorUpstreamError&&error.kind===kind);
+ }
+ const {reads:expired}=reads({'/admin/aigc/video/task/sub/list':{code:401,msg:'认证失败'}});
+ await assert.rejects(expired.subtasks(TOKEN,51,1,20),error=>error instanceof ConnectorUpstreamError&&error.kind==='unauthorized');
 });
 
 test('every reader sends only allowed GETs with the token, and a file download sends no token', async()=>{

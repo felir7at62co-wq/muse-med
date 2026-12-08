@@ -17,6 +17,8 @@ const REASONS={
  connector_not_connected:'还没连接，请到 设置 → 连接器 填写 token',
  connector_expired:'token 已过期，请到 设置 → 连接器 重新连接',
  connector_changed:'连接凭证已变更，请重新读取操作状态',
+ token_not_replaced:'剧变不认这个令牌，原来的还能用',
+ token_not_tested:'剧变暂时连不上，原来的还能用，请稍后再存',
  connector_upstream_failed:'对方服务暂时连不上，请稍后再试',
  rate_limited:'查询太频繁，请稍后再试',
  invalid_request:'请求参数不对',
@@ -174,6 +176,15 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
     else{state='failed';reason='测试时连不上对方服务，稍后会再试';result='failed';}
    }
    if(!live()){res.destroy();return true;}
+   // A 剧变 token that 剧变 refuses never replaces a different one that is saved and works (an old copy of a token must not turn
+   // the person's good one expired), and one that could not be tested (剧变 unreachable) never replaces a saved one that works at all.
+   // The same token that 剧变 now refuses only has its state updated.
+   if(connector==='jubian'&&state!=='ready'){
+    let held=null;
+    try{held=store.credential(account,connector);}catch(error){void error;/* A saved token that cannot be read counts as none and is replaced as before. */}
+    const kept=held!==null&&held.state==='ready'&&(state==='failed'||held.token!==token);
+    if(kept){record(connector,'token-test',{},started,result,{bytes});fail(409,state==='failed'?'token_not_tested':'token_not_replaced');return true;}
+   }
    const view=store.save(account,connector,access?supplierAccessSecret({user,token}):token,{state,reason});
    forgetManageable();
    record(connector,'token-test',{},started,result,{bytes});
