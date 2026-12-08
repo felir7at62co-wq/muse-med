@@ -1,6 +1,6 @@
 /** `data_station_novel`: a book's original text from the data station, saved into the workspace without entering the context. */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,6 +10,12 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseDataError, type MuseDataNovelArtifact, type MuseDataNovelJob, type MuseDataNovelState } from '../src/data-station.ts'
 import { mountMuseNovelTool, type MuseNovelStation } from '../src/novel-tools.ts'
+
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, open: vi.fn(fs.open) }
+})
 
 const contexts: Context[] = []
 const directories: string[] = []
@@ -49,10 +55,11 @@ async function fixture(options = { waitMs: 50, pollMs: 10 }) {
   const cwd = await mkdtemp(join(tmpdir(), 'muse-novel-'))
   directories.push(cwd)
   let next = 0
-  const call = async (args: object, where: string | null = cwd) => (await executeToolFixture(ctx, {
-    name: 'data_station_novel', arguments: args, callId: ToolCallId(`novel-${++next}`), signal: new AbortController().signal,
-    ...where === null ? {} : { agent: { session: { header: { cwd: where } } } } as never })).value as Record<string, unknown>
-  return { ctx, fiber, station, cwd, call }
+  const run = async (args: object, where: string | null = cwd, signal = new AbortController().signal) => await executeToolFixture(ctx, {
+    name: 'data_station_novel', arguments: args, callId: ToolCallId(`novel-${++next}`), signal,
+    ...where === null ? {} : { agent: { session: { header: { cwd: where } } } } as never })
+  const call = async (args: object, where: string | null = cwd) => (await run(args, where)).value as Record<string, unknown>
+  return { ctx, fiber, station, cwd, call, run }
 }
 
 it('registers one deferred Chinese tool that names the search step, and removes it on unload', async () => {
@@ -155,4 +162,115 @@ it('refuses a book folder that is a symbolic link out of the workspace', async (
   f.station.novel.mockResolvedValue(state({ artifact: artifact() }))
   expect(await f.call({ id: ID })).toMatchObject({ state: 'error', code: 'write-failed' })
   expect(await readdir(outside)).toEqual([])
+})
+
+it('saves the verified cached book if the shelf and title metadata are unavailable', async () => {
+  const { call, cwd, station } = await fixture({ waitMs: 0, pollMs: 10 })
+  const newest = job({ state: 'running' })
+  station.novel.mockResolvedValueOnce(state({ artifact: artifact({ fileName: '...txt', chapterCount: 8 }), job: newest }))
+  station.work.mockRejectedValueOnce(new MuseDataError('unavailable'))
+  station.shelveNovel.mockRejectedValueOnce(new MuseDataError('forbidden'))
+  station.novelChapters.mockResolvedValueOnce([])
+  const fallback = ID.replace(':', '-')
+  const result = await call({ id: ID })
+  expect(result).toMatchObject({
+    state: 'saved', title: fallback, author: null, newerDownload: newest.id, toc: null,
+    path: join('原著', fallback, fallback + '.txt'),
+  })
+  expect(result.guidance).toContain('还有一次更新的下载')
+  expect(await readFile(join(cwd, '原著', fallback, fallback + '.txt'), 'utf8')).toBe(TEXT)
+  expect(station.fetchNovel).not.toHaveBeenCalled()
+})
+
+it('keeps the original text when an index path is already a directory', async () => {
+  const { call, cwd, station } = await fixture()
+  const directory = join(cwd, '原著', '真千金_归来')
+  await mkdir(join(directory, '目录.json'), { recursive: true })
+  station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  expect(await call({ id: ID })).toMatchObject({ state: 'saved', toc: null })
+  expect(await readFile(join(directory, '真千金_归来.txt'), 'utf8')).toBe(TEXT)
+  expect(await readdir(join(directory, '目录.json'))).toEqual([])
+})
+
+it('reports queued chapters when the total is unknown and a failed refresh still has a cached version', async () => {
+  const { call, station } = await fixture({ waitMs: 0, pollMs: 10 })
+  station.novel.mockResolvedValueOnce(state({ job: job({ totalChapters: 0 }) })).mockResolvedValueOnce(state({ artifact: artifact() }))
+  const pending = await call({ id: ID })
+  expect(pending).toMatchObject({ state: 'downloading', chapters: { done: 0, total: 0 } })
+  expect(pending.guidance).toContain('0/?')
+  station.fetchNovel.mockResolvedValueOnce(state({ job: job({ state: 'failed' }) }))
+  const refresh = await call({ id: ID, refresh: true })
+  expect(refresh).toMatchObject({ state: 'error', code: 'download-failed' })
+  expect(refresh.older).toContain('旧版本')
+  expect(station.novelText).not.toHaveBeenCalled()
+})
+
+it('rejects downloads without a job or a matching published version', async () => {
+  const { call, cwd, station } = await fixture()
+  station.novel.mockResolvedValueOnce(state())
+  station.fetchNovel.mockResolvedValueOnce(state())
+  expect(await call({ id: ID })).toMatchObject({ state: 'error', code: 'invalid-response' })
+  station.novel.mockResolvedValueOnce(state()).mockResolvedValueOnce(state({ artifact: artifact() }))
+  station.fetchNovel.mockResolvedValueOnce(state({ job: job({ state: 'ready', artifactId: '33333333-3333-4333-8333-333333333333' }) }))
+  expect(await call({ id: ID })).toMatchObject({ state: 'error', code: 'invalid-response' })
+  expect(station.novelText).not.toHaveBeenCalled()
+  expect(await readdir(cwd)).toEqual([])
+})
+
+it('rejects an unavailable workspace and data that is not UTF-8', async () => {
+  const { call, cwd, station } = await fixture()
+  expect(await call({ id: ID }, join(cwd, 'removed'))).toMatchObject({ state: 'error', code: 'workspace-required' })
+  expect(station.novel).not.toHaveBeenCalled()
+
+  const invalid = Uint8Array.of(0xff)
+  const supplied = artifact({ byteLength: invalid.byteLength, sha256: createHash('sha256').update(invalid).digest('hex') })
+  station.novel.mockResolvedValueOnce(state({ artifact: supplied }))
+  station.novelText.mockResolvedValueOnce(invalid)
+  expect(await call({ id: ID })).toMatchObject({ state: 'error', code: 'invalid-response' })
+  expect(await readdir(cwd)).toEqual([])
+})
+
+it('saves the text when the title index is unavailable and no headings can supply it', async () => {
+  const { call, cwd, station } = await fixture()
+  station.novel.mockResolvedValueOnce(state({ artifact: artifact({ chapterCount: 8 }) }))
+  expect(await call({ id: ID })).toMatchObject({ state: 'saved', toc: null, chapters: 8 })
+  expect(await readdir(join(cwd, '原著', '真千金_归来'))).toEqual(['真千金_归来.txt'])
+})
+
+it('removes the incomplete book when a write fails after opening its file', async () => {
+  const { call, cwd, station } = await fixture()
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const writeFailure = new Error('fixture write interrupted')
+  vi.mocked(open).mockImplementationOnce(async (...args) => {
+    const handle = await fs.open(...args)
+    const write = handle.writeFile.bind(handle)
+    const close = handle.close.bind(handle)
+    vi.spyOn(handle, 'writeFile').mockImplementationOnce(async () => {
+      await write('partial text')
+      throw writeFailure
+    })
+    vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+      await close()
+      throw new Error('fixture close reported a failure')
+    })
+    return handle
+  })
+  station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  expect(await call({ id: ID })).toMatchObject({ state: 'error', code: 'write-failed' })
+  expect(await readdir(join(cwd, '原著', '真千金_归来'))).toEqual([])
+  expect(station.shelveNovel).not.toHaveBeenCalled()
+})
+
+it('cancels a read if the caller aborts before the book is written', async () => {
+  const { run, cwd, station } = await fixture()
+  const controller = new AbortController()
+  station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  station.novelText.mockImplementationOnce(async () => {
+    controller.abort()
+    return bytes
+  })
+  const result = await run({ id: ID }, cwd, controller.signal)
+  expect(result.isError).toBe(true)
+  expect(await readdir(cwd)).toEqual([])
+  expect(station.shelveNovel).not.toHaveBeenCalled()
 })
