@@ -1,14 +1,14 @@
 /** Exit traces: the running file of a live Host, its collection after an unclean exit, retention and disposal. */
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, expect, it, vi } from 'vitest'
-import { collectExitTraces, mountExitTrace, type ExitTrace, type ExitTraceOptions } from '../src/exit-trace.ts'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { collectExitTraces, mountExitTrace, readExitTraceMemory, type ExitTrace, type ExitTraceOptions } from '../src/exit-trace.ts'
 import { summarizeArguments } from '../src/failure-trace.ts'
 
 const contexts: Context[] = []
@@ -47,8 +47,8 @@ function deadPid(): number {
 }
 
 function runningFile(pid: number, sampledAt: string, extra: object = {}) {
-  return JSON.stringify({ version: 1, pid, startedAt: '2026-11-29T08:00:00.000Z', sampledAt, memory, ...extra,
-    running: [{ sessionId: 'bot-3', callId: 'c-7', name: 'video_review', arguments: 'method=next', calledAt: '2026-11-29T08:59:58.000Z' }] })
+  return JSON.stringify({ version: 1, pid, startedAt: '2026-11-29T08:00:00.000Z', sampledAt, memory,
+    running: [{ sessionId: 'bot-3', callId: 'c-7', name: 'video_review', arguments: 'method=next', calledAt: '2026-11-29T08:59:58.000Z' }], ...extra })
 }
 
 it('keeps the calls still running in every Session and the memory reading in the running file, masked', async () => {
@@ -57,6 +57,7 @@ it('keeps the calls still running in every Session and the memory reading in the
   await mountExitTrace(ctx, options(folder, { secrets: async () => ['s3cr3t-value'] }))
   const first = ctx.sessions.create(SessionId('bot-1'), { meta: { cwd: folder } })
   const second = ctx.sessions.create(SessionId('bot-2'), { meta: { cwd: folder } })
+  first.append('turn/start', { turn: 1 })
   first.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('a'), name: 'video_review', arguments: JSON.stringify({ method: 'next' }) })
   first.append('tool/call', { turn: 1, step: 2, callId: ToolCallId('b'), name: 'read', arguments: JSON.stringify({ path: 'notes.md' }) })
   first.append('tool/result', { turn: 1, step: 2,
@@ -73,6 +74,84 @@ it('keeps the calls still running in every Session and the memory reading in the
   })
   expect(process.report).toMatchObject({ directory: folder, filename: `fatal-p${process.pid}.json`, reportOnFatalError: true,
     excludeEnv: true, excludeNetwork: true })
+})
+
+it('reports the process memory limit when it is below machine memory', () => {
+  const limit = 128 * 1024 ** 2
+  const constrained = vi.spyOn(process, 'constrainedMemory').mockReturnValue(limit)
+  try { expect(readExitTraceMemory()).toMatchObject({ total: limit }) }
+  finally { constrained.mockRestore() }
+})
+
+it('leaves a successful trace when the previous process had no active calls or fatal report', async () => {
+  const folder = await temporary()
+  const dead = deadPid(), sampledAt = new Date().toISOString()
+  await writeFile(join(folder, `running-p${dead}.json`), runningFile(dead, sampledAt, { running: [] }))
+  const ctx = await host()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+  await mountExitTrace(ctx, options(folder))
+  const file = `${sampledAt.replace(/[:.]/gu, '-')}-exit-p${dead}.json`
+  expect(JSON.parse(await readFile(join(folder, file), 'utf8'))).toMatchObject({ kind: 'exit', running: [] })
+  expect(warn.mock.calls[0]?.[0]).toBe(`Muse's previous run (process ${dead}) ended without a clean shutdown after ${sampledAt}`
+    + `; no tool call was running; JavaScript memory 3.9 GB of 4.0 GB, buffers 2.5 GB, resident 7.0 GB of 16.0 GB. Trace: ${file}`)
+})
+
+it('skips a disappeared running file and reports other filesystem errors', async () => {
+  const folder = await temporary()
+  const path = join(folder, `running-p${deadPid()}.json`)
+  const keep = { maxFiles: 10, maxAgeDays: 14 }
+  await symlink(join(folder, 'disappeared.json'), path, 'file')
+  await expect(collectExitTraces(folder, keep, Date.now())).resolves.toEqual([])
+  expect(await readdir(folder)).toEqual([])
+  await mkdir(path)
+  await expect(collectExitTraces(folder, keep, Date.now())).rejects.toMatchObject({ code: 'EISDIR' })
+  const file = join(folder, 'file.json')
+  await writeFile(file, '{}')
+  await expect(collectExitTraces(file, keep, Date.now())).rejects.toMatchObject({ code: 'ENOTDIR' })
+})
+
+it('starts a native memory trace when an earlier record cannot be read', async () => {
+  const folder = await temporary()
+  await mkdir(join(folder, `running-p${deadPid()}.json`))
+  const ctx = await host()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+  const constrained = vi.spyOn(process, 'constrainedMemory').mockReturnValue(0)
+  const { memory: _memory, ...config } = options(folder, { sampleMs: 600_000 })
+  try { await mountExitTrace(ctx, config) }
+  finally { constrained.mockRestore() }
+  expect(warn.mock.calls[0]?.[0]).toBe('muse exit trace: earlier exit traces could not be collected')
+  expect(JSON.parse(await readFile(join(folder, `running-p${process.pid}.json`), 'utf8')))
+    .toMatchObject({ memory: { total: totalmem() } })
+})
+
+it('reports a failed sample and keeps the Host running', async () => {
+  const folder = await temporary()
+  const ctx = await host()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+  const failure = new Error('secret reader closed')
+  const secrets = vi.fn(async () => []).mockResolvedValueOnce([]).mockRejectedValueOnce(failure)
+  await mountExitTrace(ctx, options(folder, { sampleMs: 600_000, secrets }))
+  expect(warn).toHaveBeenCalledExactlyOnceWith('muse exit trace: the running file could not be written', failure)
+  expect(await readdir(folder)).toEqual([])
+})
+
+it('waits for the active sample on disposal and skips overlapping samples', async () => {
+  const folder = await temporary()
+  const ctx = await host()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const release = Promise.withResolvers<readonly string[]>()
+  const secrets = vi.fn(async () => [])
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockImplementationOnce(async () => [...await release.promise])
+  await mountExitTrace(ctx, options(folder, { secrets }))
+  try {
+    await vi.advanceTimersByTimeAsync(80)
+    expect(secrets).toHaveBeenCalledTimes(3)
+  } finally {
+    release.resolve([])
+    await ctx.fiber.dispose()
+  }
+  expect(await readdir(folder)).toEqual([])
 })
 
 it('removes the running file and restores the diagnostic report settings on disposal, and keeps an unclean exit code', async () => {
