@@ -49,10 +49,9 @@ export function groupModelChoices(
     const providerName = provider.id === 'deepseek-account' ? accountName : provider.name
     for (const model of provider.models) {
       if (managed) {
-        const ownsCurrent = current?.provider === provider.id && current.model === model.id
         const currentElsewhere = current?.model === model.id && current.provider !== provider.id
           && catalog.some(other => other.id === current.provider && other.models.some(item => item.id === model.id))
-        if (listedManaged.has(model.id) || (currentElsewhere && !ownsCurrent)) continue
+        if (listedManaged.has(model.id) || currentElsewhere) continue
         listedManaged.add(model.id)
       }
       const idPart = model.id.slice(model.id.lastIndexOf('/') + 1).toLowerCase()

@@ -9,6 +9,8 @@ const group = (id: string, name: string, models: readonly string[]): ModelProvid
 const catalog = [
   group('muse-cloud-volcengine-ark', 'Muse', ['deepseek-v4.1-flash-261017', 'glm-5.3-flash']),
   group('muse-cloud-deepseek-official', 'Muse', ['deepseek-v4.1-flash-261017', 'deepseek-v4-pro']),
+  group('deepseek-account', 'Hosted account', ['account-model']),
+  group('muse-cloud-new', 'Muse', ['special-purpose']),
   group('personal', 'Personal', ['local-model']),
 ]
 
@@ -33,8 +35,19 @@ describe('groupModelChoices', () => {
     expect(rows(current).filter(row => row.model.id === current.model)).toHaveLength(1)
   })
 
+  it('keeps a shared model on a later route when that route is selected', () => {
+    const model = 'deepseek-v4.1-flash-261017'
+    expect(rows({ provider: 'muse-cloud-deepseek-official', model }).filter(row => row.model.id === model).map(row => row.provider.id))
+      .toEqual(['muse-cloud-deepseek-official'])
+    expect(rows({ provider: 'retired-route', model }).filter(row => row.model.id === model).map(row => row.provider.id))
+      .toEqual(['muse-cloud-volcengine-ark'])
+  })
+
   it('never labels a managed model with a route or supplier name', () => {
-    const labels = groupModelChoices(catalog, 'Account', 'Other models').filter(item => item.id.startsWith('maker/'))
+    const choices = groupModelChoices(catalog, 'Account', 'Other models')
+    expect(choices.find(item => item.id === 'deepseek-account')?.label).toBe('Account')
+    expect(choices.find(item => item.id === 'maker/other')?.models.map(row => row.model.id)).toEqual(['special-purpose'])
+    const labels = choices.filter(item => item.id.startsWith('maker/'))
     for (const item of labels) {
       expect(item.label).not.toMatch(/muse-cloud|volcengine|ark|official/iu)
       for (const row of item.models) expect(row.provider.name).toBe(item.label)
