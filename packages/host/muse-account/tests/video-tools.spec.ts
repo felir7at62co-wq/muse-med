@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import type { ApiSessionAgentResult } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -566,7 +565,7 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
   await f.fiber.dispose()
   await f.ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseVideoTools(scope, later, { maxEpisodes: 3, maxShots: 8 })
+    mountMuseVideoTools(scope, later, { maxEpisodes: 3, maxShots: 8 }, undefined)
   } }).await()
   const confirmations = f.spend.ask.mock.calls.length
   expect(await f.call('video_batch', { action: 'resume', batch_id: other.batch_id })).toMatchObject({ state: 'resumed' })
@@ -581,8 +580,8 @@ it('delivers a notice only when the controller can open its Session', async () =
   const notify = videoBatchNotifier(cold)
   const id = f.agent.session.id
   expect(await notify(id, 'first fixture notice', 'Update')).toBe(false)
-  const resolveAgent = vi.fn<(sessionId: SessionId) => Promise<ApiSessionAgentResult>>()
-    .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed') })
+  const resolveAgent = vi.fn<(sessionId: SessionId) => Promise<{ agent: Agent } | { error: RemoteError<'session/not-found'> }>>()
+    .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed', {}) })
     .mockResolvedValueOnce({ agent: f.agent })
   cold.provide('sessionController', { resolveAgent } as never)
   expect(await notify(id, 'failed fixture notice', 'Update')).toBe(false)
@@ -714,7 +713,7 @@ it('requires a workspace before confirming a batch that uses local image files',
   expect(f.gateway.client.submit).not.toHaveBeenCalled()
 })
 
-it('reports saved, existing and failed shots and refuses a batch blocked by the workspace policy', async () => {
+it('reports saved, existing and failed shots and stops when the workspace destination is refused', async () => {
   const result = (jobId: string) => ({
     job_id: brandString<MuseGenerationJobId>(jobId), ref: brandString<MuseGenerationRef>(`fixture-${jobId}`),
   })
@@ -740,6 +739,6 @@ it('reports saved, existing and failed shots and refuses a batch blocked by the 
     return { state: 'failed', job_id, files: [{ index: 1, ref, code: 'gone' }] }
   })
   expect(await f.call('video_batch', args)).toMatchObject({ state: 'failed', summary: '存好 0 个文件；2 个没存成' })
-  save.mockRejectedValueOnce(new MuseGenerationError('read-only'))
-  expect(await f.call('video_batch', args)).toMatchObject({ state: 'failed', code: 'read-only' })
+  save.mockRejectedValueOnce(new MuseGenerationError('invalid-input'))
+  expect(await f.call('video_batch', args)).toMatchObject({ state: 'failed', code: 'invalid-input' })
 })
