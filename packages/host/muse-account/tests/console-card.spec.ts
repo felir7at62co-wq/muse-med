@@ -150,3 +150,21 @@ it('draws a lead\'s quota from their group: its pool, what was used and each mem
   expect((await f.call({ board: 'quota' }) as { value: unknown }).value).toMatchObject({ figures: { monthFen: 7760, todayFen: null, poolsFen: 300_000,
     counts: { near: 1, stop: 0, unset: 0 }, holders: [{ name: '丙', usedFen: 7000, quotaFen: 8000 }, { name: '丁', usedFen: 760, quotaFen: null }] } })
 })
+
+it('uses account identifiers when names are absent and sorts equal team spending by tokens', async () => {
+  const people = [{ account: 'u1', totalFen: 120, tokens: 5 }, { account: 'u2', totalFen: 120, tokens: 14 }]
+  const read = vi.fn(async (ability: string): Promise<unknown> => {
+    if (ability === 'usage.overview') return { result: { people } }
+    if (ability === 'quota.view') {
+      return { result: { groups: [{ members: [{ account: 'u1', usedFen: 350, quotaFen: 500 }] }] } }
+    }
+    return { result: { kind: 'image', rows: [{ account: 'u2', model: 'image-model', state: 'done' }] } }
+  })
+  const f = await fixture(read)
+  const usage = await f.call({ board: 'usage' })
+  expect(usage).toMatchObject({ value: { figures: { top: [{ name: 'u2', tokens: 14 }, { name: 'u1', tokens: 5 }] } } })
+  const quota = await f.call({ board: 'quota' })
+  expect(quota).toMatchObject({ value: { figures: { holders: [{ name: 'u1', usedFen: 350, quotaFen: 500 }] } } })
+  const records = await f.call({ board: 'records', kind: 'image' })
+  expect(records).toMatchObject({ value: { figures: { rows: [{ name: 'u2', model: 'image-model', fen: null }] } } })
+})

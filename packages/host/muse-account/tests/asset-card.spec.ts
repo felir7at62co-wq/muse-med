@@ -349,10 +349,9 @@ it('reports a refused generation and a completed image whose bytes cannot be ret
   f.client.media.mockResolvedValue([])
   f.jobs.set('job-1', job('job-1', 'done'))
   await f.until(async () => (await f.card()).items.every(item => item.versions[0]?.state === 'failed'))
-  expect((await f.card()).items.map(item => item.versions[0])).toEqual([
-    expect.objectContaining({ n: 1, state: 'failed', reason: '无权生成' }),
-    expect.objectContaining({ n: 1, state: 'failed', reason: expect.stringContaining('出好了但没存下来') }),
-  ])
+  const versions = (await f.card()).items.map(item => item.versions[0])
+  expect(versions).toMatchObject([{ n: 1, state: 'failed', reason: '无权生成' }, { n: 1, state: 'failed' }])
+  expect(versions[1]?.reason).toContain('出好了但没存下来')
 })
 
 it('reconciles old, interrupted and canceled image jobs from a saved asset card', async () => {
@@ -376,11 +375,13 @@ it('reconciles old, interrupted and canceled image jobs from a saved asset card'
   })
 
   await f.until(async () => (await f.card()).items[0]?.versions.every(version => version.state !== 'making') === true)
-  expect((await f.card()).items[0]).toMatchObject({ picked: 3, versions: [
-    { state: 'failed', reason: expect.stringContaining('任务 expired') },
+  const item = (await f.card()).items[0]
+  expect(item).toMatchObject({ picked: 3, versions: [
+    { state: 'failed' },
     { state: 'failed', reason: '任务被取消了' },
     { state: 'done', file: 'assets/道具/钟-v3.png' },
   ] })
+  expect(item?.versions[0]?.reason).toContain('任务 expired')
   expect(imageReads).toBe(2)
   expect(f.client.job.mock.calls.map(([id]) => id)).not.toContain('expired')
 })
