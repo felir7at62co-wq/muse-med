@@ -9894,6 +9894,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseGenerationStats {\n    readonly window_days: number;\n    readonly jobs: number;\n    readonly done: number;\n    readonly failed: number;\n    readonly enough: boolean;\n    readonly fail_rate?: number | undefined;\n    readonly content_rejected?: number | undefined;\n    readonly avg_cost_yuan?: number | null | undefined;\n}',
   },
   {
+    name: 'MuseImageSpec',
+    declaration: 'export interface MuseImageSpec {\n    readonly ratio: string;\n    readonly resolution: string;\n    readonly size?: string | undefined;\n    readonly status: string;\n    readonly reason?: string | undefined;\n}',
+  },
+  {
     name: 'MuseJubianConsoleSave',
     declaration: 'export type MuseJubianConsoleSave = {\n    readonly state: \'idle\';\n} | {\n    readonly state: \'signed-out\';\n} | {\n    readonly state: \'saved\';\n    readonly connector: \'ready\' | \'expired\' | \'failed\';\n    readonly reason?: string;\n} | {\n    readonly state: \'failed\';\n    readonly code: string;\n    readonly reason?: string;\n};',
   },
@@ -9971,7 +9975,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseVideoModelView',
-    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly quality?: string | undefined;\n    readonly note?: string | undefined;\n    readonly stats?: MuseGenerationStats | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
+    declaration: 'export interface MuseVideoModelView {\n    readonly id: string;\n    readonly price?: MuseVideoPriceView | undefined;\n    readonly status?: \'available\' | \'failing\' | \'unknown\' | undefined;\n    readonly last_error_kind?: string | undefined;\n    readonly last_at?: string | undefined;\n    readonly ratios?: readonly string[] | undefined;\n    readonly counts?: readonly number[] | undefined;\n    readonly durations?: readonly number[] | undefined;\n    readonly resolutions?: readonly string[] | undefined;\n    readonly specs?: readonly MuseImageSpec[] | undefined;\n    readonly quality?: string | undefined;\n    readonly note?: string | undefined;\n    readonly stats?: MuseGenerationStats | undefined;\n    readonly unavailable?: {\n        readonly reason: string;\n    } | undefined;\n}',
   },
   {
     name: 'MuseVideoPriceView',
