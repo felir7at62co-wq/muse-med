@@ -12,7 +12,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
+import { MuseConnectorClient, MuseConnectorError, type MuseConnectorClientOptions, type MuseNexusDay } from '../src/connectors.ts'
 import { MuseNexusSpend } from '../src/nexus.ts'
 import { mountMuseConnectorTools } from '../src/connector-tools.ts'
 import { writeMuseSession } from '../src/session.ts'
@@ -35,13 +35,18 @@ const row = (drama: string, [sphd, sphmp, sphgx, adq, jl]: [number, number, numb
 const day = (date: string, rows: MuseNexusDay['rows'], patch: Partial<MuseNexusDay> = {}): MuseNexusDay =>
   ({ date, rows, summary: { matches: true, detail_total: 0, summary_total: 0 }, fetched_at: NOW, intraday: date === '2026-11-27', cached: false, ...patch })
 
-async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+async function client(
+  reply: (url: URL, init?: RequestInit) => Response | Promise<Response>, options: Partial<MuseConnectorClientOptions> = {},
+) {
   const home = await temp('muse-connectors-')
   const sessionFile = join(home, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=login-token-1' })
   const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(new URL(input instanceof Request ? input.url : input), init))
   return { fetcher,
-    client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes: 1_000_000, fetcher }) }
+    client: new MuseConnectorClient({
+      baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes: 1_000_000, fetcher, ...options,
+    }),
+  }
 }
 
 it('reads the gateway with the Muse login only, names the web page, and maps the gateway refusals', async () => {
@@ -359,4 +364,138 @@ it('says a drama under exam is held, without downloading, whether search marked 
   expect(await f.call('drama_script_download', { id: '9003', name: '新剧' })).toEqual({ state: 'exam', id: '9003', name: '新剧', guidance: EXAM, files: [] })
   expect(f.shellFileUrl).toHaveBeenCalledTimes(1)
   expect(await readdir(join(cwd, '剧本库', '剧壳', '新剧'))).toEqual([])
+})
+
+it('uses the expected connector routes for creating a drama and registering its files', async () => {
+  const requestId = 'fixture-create-request-1'
+  const create = { title: '海边邮局', episode_count: 3 }
+  const drama = { id: 'stage 1', title: create.title, episodes: 3, can_manage: true, group: '编剧组', status: null }
+  const file = { id: 'script 2', name: '第2集.md', resource_type: 'script', episode: 2, bytes: 15, md5: null, status: null }
+  const fileType = { file_name: file.name, resource_type: file.resource_type, content_type: 'text/markdown' }
+  const kind = { file_name: file.name, resource_type: file.resource_type, size: 15, file_md5: 'a'.repeat(32), episode_no: 2 }
+  const upload = { object_key: 'drama/script.md', upload_id: 'parts-fixture' }
+  const signed = 'https://storage.example/script.md'
+  const base = '/api/muse/connectors/drama-shell'
+  const path = base + '/dramas/' + encodeURIComponent(drama.id)
+  const { client: shell, fetcher } = await client(() => json(500, {}))
+  const cases: {
+    call: () => Promise<unknown>
+    path: string
+    method: string
+    payload?: object
+    reply: object
+    result?: unknown
+  }[] = [
+    { call: async () => await shell.shellMe(), path: base + '/me', method: 'GET', reply: { name: '编辑', team: '编剧组' } },
+    { call: async () => await shell.shellCreate(requestId, create), path: base + '/creates/' + requestId,
+      method: 'PUT', payload: create, reply: { request_id: requestId, created: true, drama } },
+    { call: async () => await shell.shellCreateStatus(requestId), path: base + '/creates/' + requestId,
+      method: 'GET', reply: { request_id: requestId, state: 'created', drama_id: drama.id } },
+    { call: async () => await shell.shellDrama(drama.id), path, method: 'GET', reply: drama },
+    { call: async () => await shell.shellScripts(drama.id), path: path + '/scripts', method: 'GET', reply: { items: [{ id: file.id, name: file.name }] } },
+    { call: async () => await shell.shellFileUrl(file.id), path: base + '/files/' + encodeURIComponent(file.id) + '/url', method: 'GET', reply: { url: signed } },
+    { call: async () => await shell.shellFiles(drama.id), path: path + '/files', method: 'GET', reply: { items: [file] }, result: [file] },
+    { call: async () => await shell.shellPresign(drama.id, fileType), path: path + '/files/presign', method: 'POST',
+      payload: fileType, reply: { upload_url: signed, headers: {}, object_key: upload.object_key, demo: false } },
+    { call: async () => await shell.shellRegister(drama.id, { ...kind, object_key: upload.object_key }), path: path + '/files',
+      method: 'POST', payload: { ...kind, object_key: upload.object_key }, reply: file },
+    { call: async () => await shell.shellInstant(drama.id, kind), path: path + '/files/instant',
+      method: 'POST', payload: kind, reply: { hit: true, file } },
+    { call: async () => await shell.shellMultipartInit(drama.id, { ...fileType, part_count: 1 }), path: path + '/files/multipart/init',
+      method: 'POST', payload: { ...fileType, part_count: 1 }, reply: { ...upload, part_urls: [signed] } },
+    { call: async () => await shell.shellMultipartComplete(drama.id, { ...kind, ...upload, parts: [{ part_number: 1, etag: 'sample-etag' }] }),
+      path: path + '/files/multipart/complete', method: 'POST', payload: { ...kind, ...upload, parts: [{ part_number: 1, etag: 'sample-etag' }] }, reply: file },
+  ]
+  for (const entry of cases) {
+    fetcher.mockResolvedValueOnce(json(200, entry.reply))
+    expect(await entry.call()).toEqual(entry.result ?? entry.reply)
+    const [url, init] = fetcher.mock.calls.at(-1) ?? []
+    expect(url instanceof Request ? url.url : url?.toString()).toBe(origin + entry.path)
+    expect(init?.method ?? 'GET').toBe(entry.method)
+    expect(init?.body).toBe(entry.payload === undefined ? undefined : JSON.stringify(entry.payload))
+  }
+  fetcher.mockResolvedValueOnce(json(200, { aborted: true }))
+  await shell.shellMultipartAbort(drama.id, upload)
+  const [abortUrl, abortInit] = fetcher.mock.calls.at(-1) ?? []
+  expect(abortUrl instanceof Request ? abortUrl.url : abortUrl?.toString()).toBe(origin + path + '/files/multipart/abort')
+  expect(abortInit).toMatchObject({ method: 'POST', body: JSON.stringify(upload) })
+})
+
+it('uses ordinary HTTP status codes when a gateway refusal sends no JSON object', async () => {
+  const { client: reads, fetcher } = await client(() => json(200, day('2026-11-26', [])))
+  expect(reads.pageUrl()).toBe(origin + '/console/connectors')
+  expect(await reads.nexusDay('2026-11-26')).toMatchObject({ date: '2026-11-26' })
+  for (const [status, code] of [[400, 'invalid-input'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'], [502, 'unavailable']]) {
+    fetcher.mockResolvedValueOnce(new Response('gateway refused', { status }))
+    await expect(reads.states()).rejects.toMatchObject({ code })
+  }
+  fetcher.mockRejectedValueOnce(new Error('fixture network error'))
+  await expect(reads.states()).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+it('refuses oversized and malformed connector responses', async () => {
+  const { client: reads, fetcher } = await client(() => json(200, {}), { maxReplyBytes: 20 })
+  fetcher.mockResolvedValueOnce(new Response('{}', { headers: { 'content-length': '21' } }))
+    .mockResolvedValueOnce(new Response(' '.repeat(21)))
+    .mockResolvedValueOnce(new Response('invalid JSON'))
+  for (const _ of [1, 2, 3]) {
+    await expect(reads.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  }
+})
+
+it('reports a deadline during either the gateway request or the response body read', async () => {
+  const waitForAbort = async (signal: AbortSignal | null | undefined): Promise<never> => {
+    if (signal == null) throw new Error('Expected a gateway deadline signal')
+    signal.throwIfAborted()
+    return await new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('fixture timeout')) }, { once: true })
+    })
+  }
+  const beforeReply = await client(async (_url, init) => await waitForAbort(init?.signal), { requestTimeoutMs: 15 })
+  await expect(beforeReply.client.states()).rejects.toMatchObject({ code: 'timeout' })
+  const duringBody = await client((_url, init) => {
+    const response = json(200, { connectors: [] })
+    vi.spyOn(response, 'arrayBuffer').mockImplementation(async () => await waitForAbort(init?.signal))
+    return response
+  }, { requestTimeoutMs: 15 })
+  await expect(duringBody.client.states()).rejects.toMatchObject({ code: 'timeout' })
+})
+
+it('requires a readable session and supports the default browser fetch implementation', async () => {
+  const directory = await temp('muse-missing-connector-session-')
+  const missing = await client(() => json(200, {}), { sessionFile: join(directory, 'missing.json') })
+  await expect(missing.client.states()).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(missing.fetcher).not.toHaveBeenCalled()
+  const inaccessible = await client(() => json(200, {}), { sessionFile: directory })
+  await expect(inaccessible.client.states()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(inaccessible.fetcher).not.toHaveBeenCalled()
+
+  const sessionFile = join(directory, 'valid.json')
+  await writeMuseSession(sessionFile, { baseUrl: origin, username: 'fixture', cookie: '__Host-muse=local-test-session' })
+  const defaultClient = new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5000, maxReplyBytes: 10_000 })
+  const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(200, { connectors: [] }))
+  try {
+    expect(await defaultClient.states()).toEqual([])
+    expect(globalFetch).toHaveBeenCalledTimes(1)
+  } finally {
+    globalFetch.mockRestore()
+  }
+})
+
+it('aborts the connector request when its owner is disposed', async () => {
+  const received = Promise.withResolvers<AbortSignal>()
+  const pending = await client(async (_url, init) => {
+    const signal = init?.signal
+    if (signal == null) throw new Error('Expected a connector request signal')
+    const reply = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('fixture request aborted')) }, { once: true })
+    })
+    received.resolve(signal)
+    return await reply
+  })
+  const failure = expect(pending.client.states()).rejects.toMatchObject({ code: 'unavailable' })
+  const signal = await received.promise
+  pending.client.dispose()
+  await failure
+  expect(signal.aborted).toBe(true)
 })
