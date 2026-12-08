@@ -1,4 +1,5 @@
 /** Per-episode literal structure facts and format violations of a video-sourced screenplay. */
+import { isOffscreenSpeech } from './manuscript-advisories.ts'
 import { manuscriptEpisodeIndex } from './manuscript-materials.ts'
 import { MANUSCRIPT_HOOK_MARKER } from './manuscript-presentation.ts'
 import { classifyScreenplayLine } from './manuscript-transcript-match.ts'
@@ -119,7 +120,8 @@ function assessEpisode(lines: readonly string[], range: { episode: number; start
       dialogues += 1
       speakers.set(kind.speaker, (speakers.get(kind.speaker) ?? 0) + 1)
       if (PLACEHOLDER_SPEAKER.test(kind.speaker)) errors.add(`第${number}行说话人「${kind.speaker}」是占位名，请按人物表写实际人物或稳定的未知声音标识。`)
-      else if (scene?.cast !== undefined && !NON_CAST_LABELS.has(kind.speaker) && !scene.cast.has(kind.speaker)) {
+      else if (scene?.cast !== undefined && !NON_CAST_LABELS.has(kind.speaker) && !scene.cast.has(kind.speaker)
+        && !isOffscreenSpeech(raw)) {
         errors.add(`第${number}行说话人「${kind.speaker}」不在本场「人物：」行里。`)
       }
     } else if (kind.kind === 'other') {

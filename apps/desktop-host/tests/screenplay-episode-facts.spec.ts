@@ -60,6 +60,17 @@ it.each([
   expect([...facts.errors, ...facts.episodes.flatMap(episode => episode.errors)].join('\n')).toContain(message)
 })
 
+it.each(['乙（VO）：进来。', '乙 VO：进来。', '乙（OS）：进来。', '乙（画外）：进来。', '乙（画外音）：进来。', '乙（电话里）：进来。', '乙(电话)：进来。',
+  '**乙（电话那头）**：进来。'])('does not report an off-screen speaker such as %s that the cast line leaves out', (line) => {
+  const facts = screenplayFacts(`第1集\n1-1 门口 日 外\n人物：甲\n▲甲开门。\n${line}`, limits)
+  expect(facts).toMatchObject({ error_count: 0, warning_count: 0 })
+})
+
+it('still reports a speaker outside the cast line whose label only carries a stage direction', () => {
+  const facts = screenplayFacts('第1集\n1-1 门口 日 外\n人物：甲\n▲甲开门。\n乙（冷笑）：进来。', limits)
+  expect(facts.errors.concat(facts.episodes.flatMap(episode => episode.errors)).join('\n')).toContain('说话人「乙」不在本场「人物：」行里')
+})
+
 it('keeps a hook marker followed by source content and non-cast labels such as subtitles', () => {
   const facts = screenplayFacts('第1集\n1-1 门口 夜 内\n人物：甲\n▲甲开门。\n字幕：三年后\n【下集钩子】甲：你回来了？', limits)
   expect(facts.error_count).toBe(0)
