@@ -129,6 +129,35 @@ it.each(['short-drama', 'standard'])('includes the product composition %s withou
   expect(await readFile(path, 'utf8')).toBe(before)
 })
 
+it('recovers a product preset containing a legacy subtitle row without a runtime', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-native-preset-subtitles-'))
+  const ctx = new Context()
+  const register = vi.fn(async () => async () => {})
+  const file = join(root, 'agent.cordis.yml')
+  const source = [
+    '- id: tool-episode-subtitles',
+    '  name: "@deepseek-ai/dsh-tool-episode-subtitles"',
+    '  config:',
+    '    maxChars: 9',
+    '- id: persona',
+    '  name: "@deepseek-ai/dsh-persona"',
+    '',
+  ].join('\n')
+  try {
+    await writeFile(file, source)
+    ctx.provide('agentPresets', { register })
+    await ctx.plugin(NativePreset, { id: 'short-drama-v2', directory: root })
+    expect(register).toHaveBeenCalledExactlyOnceWith({
+      id: 'short-drama-v2',
+      plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona' }],
+    })
+    expect(await readFile(file, 'utf8')).toBe(source)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('registers no preset for a directory that holds no composition', async () => {
   // The adapter's selected id IS a product directory; an id whose directory owns
   // no composition must register nothing rather than substitute another preset.

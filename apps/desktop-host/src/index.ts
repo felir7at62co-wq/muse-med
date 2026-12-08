@@ -289,6 +289,8 @@ async function main(): Promise<void> {
   await ctx.plugin(desktopOffice, {
     source: primarySource,
     docxReviewMode: 'advisory',
+    // The 480 px portrait subtitle layout leaves 432 px for 46 px text.
+    episodeSubtitles: { maxChars: 9 },
     // The edit card lists the same public music library the presets give bgm_match; no sound-effect library is chosen yet.
     museCut: { musicCatalogUrl: MUSIC_CATALOG_URL },
     ...(forceDraftSubtitleVisual && productSubtitleVisual !== undefined ? { jianyingDraft: {

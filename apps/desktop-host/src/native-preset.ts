@@ -84,10 +84,16 @@ export default class NativePreset {
     const plugins = parseYaml(readFileSync(join(directory, 'agent.cordis.yml'), 'utf8'), {
       customTags: [JS_EXPRESSION_TAG],
     }) as readonly unknown[]
+    // Desktop Office supplies the subtitle runtime for every product preset.
+    const scopedPlugins = plugins.filter(row => !(typeof row === 'object' && row !== null
+      && 'name' in row && row.name === '@deepseek-ai/dsh-tool-episode-subtitles'))
+    if (scopedPlugins.length !== plugins.length) {
+      this.ctx.logger.warn(`Desktop preset "${this.config.id}" delegates episode_subtitles to Desktop Office. Configure it there.`)
+    }
     const definition: PresetDefinition = {
       id: this.config.id,
       ...readMetadata(join(directory, 'preset.yml')),
-      plugins: plugins as PresetDefinition['plugins'],
+      plugins: scopedPlugins as PresetDefinition['plugins'],
     }
     yield await this.ctx.agentPresets.register(definition)
   }
