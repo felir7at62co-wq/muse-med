@@ -447,6 +447,7 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
   const f = await host({ recorded: false })
   const args = { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
   expect((await f.invoke(args)).isError).toBe(false)
+  // oxlint-disable-next-line typescript/unbound-method -- The decorator invokes the original with its actual receiver.
   const enroll = GenerationWatchRuntime.prototype.enroll
   const decorated = vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockImplementation(async function (this: GenerationWatchRuntime, ...args) {
     const result = await enroll.apply(this, args)
