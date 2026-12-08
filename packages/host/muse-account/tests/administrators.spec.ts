@@ -62,7 +62,7 @@ it('lists, prepares and confirms with the account token as a Bearer credential a
 })
 
 it('turns gateway refusals into fixed codes and never passes their bodies on', async () => {
-  const refuse = (status: number, gatewayCode: string) => async () => (await fixture(() => Response.json({ error: { code: gatewayCode, detail: 'x' } }, { status }))).client
+  const { client, fetcher } = await fixture(() => Response.json({}, { status: 500 }))
   const cases: [number, string, string][] = [
     [401, 'account_session_expired', 'sign-in-required'], [403, 'host_token_required', 'administrator-required'],
     [403, 'administrator_required', 'administrator-required'], [503, 'not_configured', 'not-configured'],
@@ -74,7 +74,7 @@ it('turns gateway refusals into fixed codes and never passes their bodies on', a
     [500, 'something_new', 'unavailable'],
   ]
   for (const [status, gatewayCode, expected] of cases) {
-    const client = await refuse(status, gatewayCode)()
+    fetcher.mockResolvedValueOnce(Response.json({ error: { code: gatewayCode, detail: 'private detail' } }, { status }))
     expect(await code(client.confirm({ confirmation: 'c'.repeat(48), password: 'secret' }))).toBe(expected)
   }
 })
