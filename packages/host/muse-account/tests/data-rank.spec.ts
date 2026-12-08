@@ -285,3 +285,45 @@ it('formats missing, zero and positive rank changes on a daily board', async () 
     '| 3 | 星港来信 | 300 | 30 | ↑2 |',
   ])
 })
+
+it('falls back to an offered list when the default is unavailable and explains empty results', async () => {
+  const { rank, station } = await fixture()
+  station.rankOptions.mockResolvedValue({
+    ...options, platforms: options.platforms.map(platform => ({ ...platform, defaultList: 'removed-list' })),
+  })
+  station.catalog.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 })
+  expect((await rank({ category: ' ' })).value).toMatchObject({
+    state: 'ok', works: [], pages: 1, guidance: '这组筛选下没有作品。换个日期或榜单再试。',
+  })
+  expect((await rank({ q: ' 诚实邮局 ' })).value).toMatchObject({
+    state: 'ok', works: [], guidance: '没有剧名或标签对得上 q 的作品，去掉 q 再试。',
+  })
+  expect(station.catalog).toHaveBeenLastCalledWith({ platform: 'hongguo', q: '诚实邮局', page: 1, limit: 20 })
+  station.catalog.mockRejectedValueOnce(new MuseDataError('invalid-input'))
+  expect((await rank({})).value).toMatchObject({
+    state: 'error', code: 'invalid-input', guidance: '数据站不接受这组筛选。换个榜单或日期再试。',
+  })
+})
+
+it('explains invalid and reversed date endpoints without a data request', async () => {
+  const { rank, station } = await fixture()
+  for (const args of [
+    { from: '2026-02-30' }, { from: '2026-12-01', to: '2026-12-05' }, { from: '2026-12-04', to: '2026-12-03' },
+  ]) {
+    expect((await rank(args)).value).toMatchObject({
+      state: 'error', code: 'invalid-input', guidance: 'from、to 写成 YYYY-MM-DD 或 MM-DD，from 不晚于 to，都不晚于今天。',
+    })
+  }
+  expect(station.catalog).not.toHaveBeenCalled()
+})
+
+it('ignores rank card metadata that cannot be restored', async () => {
+  const { ctx } = await fixture()
+  const tool = ctx.tools.get('data_station_rank')
+  expect(tool?.presentCall?.({})).toEqual({ card: 'generic', title: '红果 · 全部收录', kind: 'read' })
+  for (const meta of [null, {}, { kind: 'other', view: {} }, { kind: 'muse_rank_card' },
+    { kind: 'muse_rank_card', view: null }, { kind: 'muse_rank_card', view: {} }, { kind: 'muse_rank_card', view: { items: 'invalid' } },
+  ]) {
+    expect(tool?.presentResult?.({}, { meta, content: [], isError: false })).toBeUndefined()
+  }
+})

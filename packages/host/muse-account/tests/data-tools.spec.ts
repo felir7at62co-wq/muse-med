@@ -202,3 +202,21 @@ it('reports growth only when a clip has readings at distinct times', async () =>
   expect(result).toMatchObject({ clips: [{ clipId: '11', likes: 5 }] })
   expect(JSON.stringify(result)).not.toContain('likesGained')
 })
+
+it('handles clips without readings, blank summaries and missing collection notes', async () => {
+  const f = await fixture()
+  const context = { workId: 'hongguo:1', collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: null, note: null, comments: [], audience: null }
+  f.douyinClips.mockResolvedValueOnce({ ...context, clips: [{
+    platform: 'douyin', clipId: '21', url: 'https://www.douyin.com/video/21', title: '朱门', authorName: '作者',
+    publishedAt: null, durationMs: null, coverUrl: null, matchedBy: 'topic', firstSeenAt: context.collectedAt, latest: null, history: [],
+  }] }).mockResolvedValueOnce({ ...context, clips: [] })
+  expect(await f.clips({ id: 'hongguo:1', audience_summary: '  ' })).toMatchObject({
+    state: 'ok', clips: [{ clipId: '21', likes: null, comments: null, shares: null, saves: null, readAt: null }],
+  })
+  expect(f.saveAudience).not.toHaveBeenCalled()
+  expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1' }))
+    .toEqual({ card: 'generic', title: 'hongguo:1', kind: 'read' })
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ guidance: '上次收集没有认出这部剧的切片。' })
+  f.douyinClips.mockRejectedValueOnce(new MuseDataError('timeout'))
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ state: 'error', code: 'timeout' })
+})
