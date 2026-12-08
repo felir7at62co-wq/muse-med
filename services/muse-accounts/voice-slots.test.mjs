@@ -328,7 +328,7 @@ test('fixed-origin verifier checks project identity, provider status, response b
   const unavailable = createJubianVoiceVerifier({fetcher: async () => { throw Error('private-token upstream'); }}); await assert.rejects(unavailable.verifyProject({token: 'private-token', scriptId: 42}), error => error.status === 503 && !error.message.includes('private-token'));
   const bounded = createJubianVoiceVerifier({maximumBytes: 4, fetcher: async () => new Response(JSON.stringify({code: 200, data: {id: 42}}))}); await assert.rejects(bounded.verifyProject({token: 'token', scriptId: 42}), {status: 503});
   assert.equal(resolveVoiceSlotOptions({}), undefined);
-  assert.deepEqual(resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR: '/private/voices', MUSE_VOICE_SLOTS_LEASE_MS: '50'}), {root: '/private/voices', reservationLeaseMs: 50, lockWaitMs: 10000, lockPollMs: 25, timeoutMs: 10000});
+  assert.deepEqual(resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR: '/private/voices', MUSE_VOICE_SLOTS_LEASE_MS: '50'}), {root: '/private/voices', reservationLeaseMs: 50, lockWaitMs: 10000, lockPollMs: 25, timeoutMs: 10000, staleOwnMs: 1800000, staleOthersMs: 86400000});
 });
 
 async function httpFixture(t, options = {}) {
@@ -370,6 +370,15 @@ test('HTTP route accepts the pinned registration identity that Muse desktop 1.3.
   assert.equal(body.state, 'reserved'); assert.equal(body.owner_operation, true);
   assert.equal((await http.invoke(cookie, {registration_sha256: 'sha256:short'})).status, 400);
   assert.equal((await http.invoke(cookie, {action: 'read', registration_sha256: registration})).status, 400);
+});
+
+test('HTTP busy answers carry when and whose the blocking registration is and when a retry checks 剧变', async t => {
+  const f = await fixture(t, {listAudioAssets: async () => ({rows: [], total: 0})}), http = await httpFixture(t, {voiceSlots: f.service});
+  const lease = await claimed(f, 'someone-else'); await f.request('start', lease, 'someone-else');
+  const response = await http.invoke(await http.login('alice'), {operation_key: 'http-key'});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {script_id: 42, character_id: 'li-jun', voice_period_id: 'adult', state: 'busy', blocking_state: 'submitted',
+    blocked_since: 1000, same_account: false, reconcile_after: 1000 + 86400000});
 });
 
 test('HTTP revocation while project verification is pending prevents durable registration', async t => {
