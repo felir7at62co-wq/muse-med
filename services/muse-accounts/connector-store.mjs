@@ -19,6 +19,8 @@ export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search',
  'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url',
  // 剧变 reads (jubian-reads.mjs), made by the 剧变 sync (jubian-sync.mjs) with each person's own token.
  'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/project-assets','jubian/task-detail','jubian/manuscripts','jubian/manuscript-file',
+ // 剧变's image catalogue (gen-image-catalog.mjs), read with the owner's token.
+ 'jubian/image-catalog',
  // 剧变 personal-log reads with the owner's access token (supplier-charges.mjs), one record per complete read.
  'jubian-billing/log'];
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);

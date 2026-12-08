@@ -30,6 +30,7 @@ import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
 import {examFor,parseExamList} from './exam-list.mjs';
 import {createJubianReads} from './jubian-reads.mjs';
+import {createImageCatalogReader,resolveImageCatalogMinutes} from './gen-image-catalog.mjs';
 import {createJubianSync,openJubianDb} from './jubian-sync.mjs';
 import {openShellCreates} from './shell-creates.mjs';
 import {openAdminAccess} from './admin-access.mjs';
@@ -746,6 +747,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const jubianSync=jubianDb?createJubianSync({store:connectorStore,reads:jubianReads,db:jubianDb,root:connectorOptions.jubianImportRoot,
   secure:()=>String(connectorBases.jubian).startsWith('https://')||connectorOptions.plaintextAllowed.includes('jubian'),log:line=>console.error('[jubian-sync] '+line)}):undefined;
  const jubian=jubianReads?{reads:jubianReads,sync:jubianSync}:undefined;
+ // 剧变's image catalogue, read with the owner's saved 剧变 sign-in, opens the GPT image sizes beyond the built-in 1:1 and 2:3 (owner 12-07).
+ const imageCatalogMinutes=resolveImageCatalogMinutes(process.env);
+ if(genRelay&&jubianReads&&ownerId!==undefined)createImageCatalogReader({store:connectorStore,reads:jubianReads,owner:ownerId,onCatalog:result=>genRelay.setImageCatalog(result),
+  intervalMs:imageCatalogMinutes*60000,log:line=>console.error('[muse-gen] '+line)});
+ else if(genRelay)console.error('[muse-gen] 剧变 image catalogue is not read (needs the connector store and the owner account); GPT images keep their built-in sizes');
  // The console's 对照考试名单 (MUSE_EXAM_FILE, written by the console as MUSE_CONSOLE_EXAM_FILE): re-read when it changes.
  const examList=watchedJson(process.env.MUSE_EXAM_FILE,parseExamList);
  console.error(process.env.MUSE_EXAM_FILE?'[muse-connectors] exam list from '+process.env.MUSE_EXAM_FILE:'[muse-connectors] no exam list (MUSE_EXAM_FILE unset): no 剧壳 drama is held');

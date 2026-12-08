@@ -53,7 +53,15 @@ const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 const OLD_EXPLICIT_IMAGE=`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`;
 const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
 
-const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8});
+/** Image resolutions a request may name; one that names none gets 1K. */
+const IMAGE_RESOLUTIONS=['1K','2K','4K'];
+/** GPT image sizes beyond the built-in 1K 1:1 and 2:3, as 剧变's image catalogue listed them for its gpt-image rows (12-05). Each one is
+ * offered only while 剧变's catalogue (gen-image-catalog.mjs) lists that ratio and resolution for a model whose id starts with
+ * `catalogPrefix`, at the width and height it lists; the sizes here are what `/models` shows while it does not. */
+const GPT_SPECS=Object.freeze([{ratio:'3:2',resolution:'1K',size:'1536x1024'},{ratio:'9:16',resolution:'1K',size:'1152x2048'},{ratio:'16:9',resolution:'1K',size:'2048x1152'},
+ {ratio:'1:1',resolution:'2K',size:'2048x2048'},{ratio:'9:16',resolution:'2K',size:'1440x2560'},{ratio:'16:9',resolution:'2K',size:'2560x1440'},
+ {ratio:'9:16',resolution:'4K',size:'2160x3840'},{ratio:'16:9',resolution:'4K',size:'3840x2160'}]);
+const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,catalogPrefix:'gpt-image',specs:GPT_SPECS});
 /** Per-image usage a GPT image quote assumes by aspect ratio (settlement uses the usage 剧变 reports), with about 14% above the measured
  * output so a quote stays at or above the charge. gpt-image-2.6-sunburst output 1056 tokens at 1024×1024 and 1584 at 1024×1536 (12-07),
  * OpenAI's medium-quality counts; the sunburst and flare models without a measured charge are quoted with these counts. gpt-image-2-high keeps
@@ -70,8 +78,9 @@ const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],du
  * charged per image, for models missing from 剧变's price list or charged other than by it: on 12-05 剧变 charged gpt-image-2.5-flare ¥0.20 per
  * image whatever its tokens (four images with 229–515 output tokens), gemini-3.1-flash-lite-image ¥0.3999 (four images) and gemini-3.1-flash-image
  * ¥0.0807–0.0811 (two images); on 12-07 剧变 charged gpt-image-2.6-sunburst ¥0.20 per image too (three images, 1:1, 2:3 and an edit, settled
- * more than an hour after each call). The `quality` sentences are the owner's (12-07); the vertical 2:3-then-crop for 9:16 is done by the client. */
-const QUALITY=Object.freeze({gptImage:'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁',otherImage:'gpt-image 做不了时再用',
+ * more than an hour after each call). The `quality` sentences are the owner's (12-07); gpt-image's second half says it makes each listed
+ * ratio directly (owner 12-07: no cropping). */
+const QUALITY=Object.freeze({gptImage:'首选，平时就用它；要哪个比例就直接出那个比例，能出哪些看 specs，不用裁',otherImage:'gpt-image 做不了时再用',
  seedance25:'现在效果最好，不管什么画风基本都用它',seedance20:'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好',
  fast:'不稳定',resolutions:'480p 便宜，是常用的'});
 export const DEFAULT_GEN_MODELS=Object.freeze({
@@ -154,7 +163,9 @@ function applyByModel(table,values,name,apply){
  * @param {object} value Table with `image {chain, models}` (`chain`: the order `muse-image` picks its one model from), `video {models}`,
  *   `upscale {resolutions}` and optional `quotaPerYuan`. A table written for the former channel chain may still carry `cooldownMinutes` and
  *   `moveOn`; they are ignored. An image or video model may carry `quality`, a sentence on how its output compares with the others, and
- *   `video` may carry `resolutionNote`, a sentence on choosing a video resolution.
+ *   `video` may carry `resolutionNote`, a sentence on choosing a video resolution. An `openai` image model may carry `catalogPrefix` and
+ *   `specs` (up to 32 `{ratio, resolution: 1K|2K|4K, size}`, none repeating a 1K ratio of its own `ratios`): sizes it offers only while
+ *   剧变's image catalogue lists them for a model whose id starts with `catalogPrefix`.
  * @returns {object} Frozen copy with id maps.
  * @throws {Error} Any malformed or inconsistent entry.
  */
@@ -166,6 +177,15 @@ export function validateGenModels(value){
  for(const m of Array.isArray(value.image.models)?value.image.models:bad('image models')){
   if(!plain(m)||!MODEL_ID.test(m.id)||m.id===IMAGE_LOGICAL||image.has(m.id)||!['openai','gemini'].includes(m.protocol)||!subset(m.ratios,RATIOS)||!ints(m.counts,1,4)||!Number.isSafeInteger(m.maxRefs)||m.maxRefs<0||m.maxRefs>8)bad('image model');
   if(m.protocol==='openai'&&(!plain(m.sizes)||m.ratios.some(r=>typeof m.sizes[r]!=='string'||!/^\d{2,5}x\d{2,5}$/.test(m.sizes[r]))))bad('image sizes');
+  if(m.specs!==undefined||m.catalogPrefix!==undefined){
+   const seen=new Set(m.ratios.map(r=>r+'@1K'));
+   if(m.protocol!=='openai'||typeof m.catalogPrefix!=='string'||!/^[A-Za-z0-9._-]{1,64}$/.test(m.catalogPrefix)||!Array.isArray(m.specs)||m.specs.length>32)bad('image specs');
+   for(const spec of m.specs){
+    if(!plain(spec)||Object.keys(spec).some(key=>!['ratio','resolution','size'].includes(key))||!RATIOS.includes(spec.ratio)||!IMAGE_RESOLUTIONS.includes(spec.resolution)
+     ||typeof spec.size!=='string'||!/^\d{2,5}x\d{2,5}$/.test(spec.size)||seen.has(spec.ratio+'@'+spec.resolution))bad('image specs');
+    seen.add(spec.ratio+'@'+spec.resolution);
+   }
+  }
   if(m.protocol==='gemini'&&m.counts.some(n=>n!==1))bad('gemini counts');
   if(m.imageSize!==undefined&&!['1K','2K','4K'].includes(m.imageSize))bad('imageSize');
   if(m.fenPerImage!==undefined&&(!Number.isSafeInteger(m.fenPerImage)||m.fenPerImage<0))bad('fenPerImage');
@@ -346,7 +366,7 @@ function sniffImage(bytes){
  *  `probe(url)` reads a video like `probeVideo`: an uploaded upscale or erase source, to check Muse's own reading (without it only Muse's reading
  *  prices an upload, and an upload Muse sends no length for is refused with 422 `source_length_unknown`), and a finished upscale's stored output,
  *  whose frame rate and size set its price row (without it the quote's frame rate and the requested resolution do).
- * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `stopAdmission()`, `close()`, `status()`.
+ * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `setImageCatalog(read)`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
@@ -372,6 +392,23 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  // until `held_until`; a later success clears it. A content refusal and a rejected key (401) hold nothing.
  const heldUntil=id=>{const until=health.get(id)?.held_until;return until!==undefined&&until>now()?until:null;};
  const heldReason=until=>`供应商拒绝了这个模型，${new Date(until+8*3600000).toISOString().slice(5,16).replace('T',' ')} 后再试`;
+
+ // ---- 剧变's image catalogue (gen-image-catalog.mjs; memory only) ----
+ // The last catalogue read that succeeded stays in use when a later read fails; before the first one every catalogue size is unavailable.
+ let imageCatalog={specs:null,at:null,error:'剧变的生图目录还没读到'};
+ /** Each size an image model offers: its built-in 1K ratios, then its `specs`, each available while 剧变's catalogue lists it (at the
+  * catalogue's width and height) or unavailable with a reason. */
+ function specsOf(entry){
+  const own=entry.ratios.map(ratio=>({ratio,resolution:'1K',...entry.sizes?.[ratio]?{size:entry.sizes[ratio]}:{},available:true}));
+  const more=(entry.specs??[]).map(spec=>{
+   const listed=imageCatalog.specs?.find(item=>item.model.startsWith(entry.catalogPrefix)&&item.ratio===spec.ratio&&item.resolution===spec.resolution);
+   return listed?{ratio:spec.ratio,resolution:spec.resolution,size:`${listed.width}x${listed.height}`,available:true,catalogued:true}
+    :{ratio:spec.ratio,resolution:spec.resolution,size:spec.size,available:false,reason:imageCatalog.specs?'剧变的生图目录里没有这个规格':imageCatalog.error};
+  });
+  return [...own,...more];
+ }
+ const specFor=(entry,ratio,resolution)=>specsOf(entry).find(spec=>spec.ratio===ratio&&spec.resolution===resolution);
+ const pixelsOf=size=>{const [w,h]=size.split('x').map(Number);return w*h;};
 
  // ---- rate limits per account and bucket ----
  function rate(bucket,accountId,limit){
@@ -567,23 +604,31 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!plain(body))throw invalid('请求体要是 JSON 对象');
   const base=common(body,{quote});
   if(kind==='image'){
-   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','count','based_on','carded']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','resolution','count','based_on','carded']);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const requested=body.model===undefined?IMAGE_LOGICAL:body.model;
    if(typeof requested!=='string'||requested!==IMAGE_LOGICAL&&!models.image.models.has(requested))throw invalid('没有这个出图模型');
-   const ratio=body.ratio??'1:1',count=body.count??1;
-   if(!RATIOS.includes(ratio))throw invalid('比例不对');if(!Number.isSafeInteger(count)||count<1||count>4)throw invalid('count 要是 1–4');
+   const ratio=body.ratio??'1:1',resolution=body.resolution??'1K',count=body.count??1;
+   if(!RATIOS.includes(ratio))throw invalid('比例不对');if(!IMAGE_RESOLUTIONS.includes(resolution))throw invalid('resolution 要是 1K、2K 或 4K');
+   if(!Number.isSafeInteger(count)||count<1||count>4)throw invalid('count 要是 1–4');
    const refs=await resolveRefs(body.refs,session,'image',8);
    if(body.based_on!==undefined){if(refs.some(ref=>ref.ref===body.based_on))throw invalid('based_on 和参考图重复了');refs.unshift(await resolveRef(body.based_on,session,'image'));}
    const refBytes=refs.reduce((sum,ref)=>sum+ref.bytes,0);
-   const fits=m=>m.ratios.includes(ratio)&&m.counts.includes(count)&&refs.length<=m.maxRefs&&(m.protocol!=='gemini'||refBytes<=GEMINI_REF_BYTES);
+   const fits=m=>specFor(m,ratio,resolution)?.available===true&&m.counts.includes(count)&&refs.length<=m.maxRefs&&(m.protocol!=='gemini'||refBytes<=GEMINI_REF_BYTES);
    let first;
-   if(requested===IMAGE_LOGICAL){first=models.image.chain.find(id=>!models.image.models.get(id).unavailable&&fits(models.image.models.get(id)));if(first===undefined)throw invalid('没有出图模型支持这组比例、张数和参考图');}
-   else{if(models.image.models.get(requested).unavailable)throw notAvailable('出图',models.image.models.get(requested));if(!fits(models.image.models.get(requested)))throw invalid('这个模型不支持这组比例、张数或参考图');first=requested;}
-   const entry=models.image.models.get(first);
-   const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length,ratio});
+   if(requested===IMAGE_LOGICAL){first=models.image.chain.find(id=>!models.image.models.get(id).unavailable&&fits(models.image.models.get(id)));if(first===undefined)throw invalid('没有出图模型支持这组比例、清晰度、张数和参考图');}
+   else{
+    const named=models.image.models.get(requested),spec=specFor(named,ratio,resolution);
+    if(named.unavailable)throw notAvailable('出图',named);
+    if(spec&&!spec.available)throw invalid(`这个模型的 ${ratio} ${resolution} 现在出不了：${spec.reason}`);
+    if(!fits(named))throw invalid('这个模型不支持这组比例、清晰度、张数或参考图');first=requested;
+   }
+   // A catalogue size is fixed at submit (the catalogue may change before the job runs) and quoted by its pixel count.
+   const entry=models.image.models.get(first),spec=specFor(entry,ratio,resolution),pixels=spec.catalogued?pixelsOf(spec.size):undefined;
+   const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length,ratio,pixels});
    return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,
-    units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
+    units:{images:count,requested_model:requested,...resolution==='1K'?{}:{resolution}},
+    params:{prompt,ratio,resolution,...spec.size?{size:spec.size}:{},...pixels===undefined?{}:{pixels},count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
   if(kind==='video'){
    only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip',...quote?[]:['expected_quote_fen','confirm_portrait_fallback']]);
@@ -809,7 +854,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!entry)return finish(row,params,failure(row,params,'all_failed'));
   let refs,result;
   try{refs=await referenceHandles(params.refs??[],entry.protocol);}catch(error){void error;return finish(row,params,failure(row,params,'ref_missing'));}
-  try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});}
+  try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:params.size??entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});}
   catch(error){
    const kind=error instanceof JubianGenError?error.kind:'network';
    const attempts=[{model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{},...error instanceof JubianGenError&&error.requestId?{upstream_request_id:error.requestId}:{}}];
@@ -823,7 +868,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  async function completeImage(row,params,model,entry,result){
   const outputs=[],received=result.images.length;
   for(let index=0;index<received;index++){const item=result.images[index];result.images[index]=null;try{outputs.push(await storeImage(row,index,item));}catch(error){void error;console.error(`[muse-gen] job ${row.id} image ${index} not stored`);}}
-  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0,ratio:params.ratio});
+  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0,ratio:params.ratio,pixels:params.pixels});
   const cost=pricing.imageCost({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,usage,images:received,quoteFen:fallback.fen});
   const basis=Number.isSafeInteger(entry.fenPerImage)?`剧变 ${model}，按实测每张约 ${money(entry.fenPerImage)} 估算`
    :usage&&cost.fen!==null?`剧变 ${model}，按 token：输入 ${usage.input}、输出 ${usage.output}${cost.state==='estimated'?'（按价目倍率折算）':''}`
@@ -1210,10 +1255,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const chain=models.image.chain.filter(id=>visible(id)&&!models.image.models.get(id).unavailable),current=chain[0]??null;
   const imageModels=[...models.image.models.values()].filter(entry=>visible(entry.id));
   const union=(list,key)=>[...new Set(list.flatMap(entry=>entry[key]))];
-  const inChain=chain.map(id=>models.image.models.get(id));
+  // An image model's `ratios` and `resolutions` are the ones it can make now; `specs` lists every size with `available` or `unavailable` and why.
+  const offered=entry=>{
+   const specs=specsOf(entry),open=specs.filter(spec=>spec.available);
+   return {ratios:RATIOS.filter(r=>open.some(spec=>spec.ratio===r)),resolutions:IMAGE_RESOLUTIONS.filter(r=>open.some(spec=>spec.resolution===r)),
+    specs:specs.map(spec=>({ratio:spec.ratio,resolution:spec.resolution,...spec.size?{size:spec.size}:{},status:spec.available?'available':'unavailable',...spec.reason?{reason:spec.reason}:{}}))};
+  };
+  const inChain=chain.map(id=>({...models.image.models.get(id),...offered(models.image.models.get(id))}));
   answer(200,{
-   image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,switches:false,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
-    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},stats:statsOf('image',entry.id),ratios:entry.ratios,counts:entry.counts}))},
+   image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,switches:false,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),
+     resolutions:IMAGE_RESOLUTIONS.filter(r=>union(inChain,'resolutions').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
+    catalog:{read_at:imageCatalog.at===null?null:iso(imageCatalog.at),...imageCatalog.error?{reason:imageCatalog.error}:{}},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},stats:statsOf('image',entry.id),...offered(entry),counts:entry.counts}))},
    video:{...models.video.resolutionNote?{resolution_note:models.video.resolutionNote}:{},models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),...entry.note?{note:entry.note}:{},...entry.quality?{quality:entry.quality}:{},stats:statsOf('video',entry.id),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
    upscale:mediakit?{resolutions:models.upscale.resolutions,max_seconds:limits.mediakitMaxSeconds,price:upscalePrice(),
     prices:models.upscale.resolutions.map(resolution=>({resolution,yuan_per_unit:upscalePerSecond(resolution)}))}:null,
@@ -1312,6 +1365,13 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const row=store.byRequest(accountId,requestId);if(!row)return false;
    return store.update(row.id,{cost_fen:Math.ceil(micros/MICROS_PER_FEN),cost_state:'exact',cost_basis:quotedBasis(row.cost_basis)},['done','failed','canceled']);
   },
+  /**
+   * Take one read of 剧变's image catalogue (gen-image-catalog.mjs): the sizes it lists open the matching `specs`; a failed read keeps the
+   * last good catalogue and records why, which `/models` shows while no read has succeeded.
+   * @param {{specs?:{model:string,ratio:string,resolution:string,width:number,height:number}[], at?:number, error?:string}} result A read.
+   * @returns {void}
+   */
+  setImageCatalog({specs,at,error}){imageCatalog=Array.isArray(specs)?{specs,at,error:null}:{...imageCatalog,error:imageCatalog.specs?null:error??'剧变的生图目录这次没读到'};},
   /** Refuse new submits and uploads (shutdown begins). @returns {void} */
   stopAdmission(){admitting=false;},
   /** Stop timers, abort provider calls (unanswered paid calls become `uncertain`), wait briefly for writes, close the database. @returns {Promise<void>} */

@@ -415,7 +415,7 @@ test('a model\'s quality sentence comes from the table, is listed with the model
  const s=await setup(t,{jubian,models});
  const list=(await s.call('GET','/api/muse/gen/models')).body;
  assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').quality,BEST);
- assert.equal(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').quality,'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁','the built-in sentence where the test sets none');
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').quality,'首选，平时就用它；要哪个比例就直接出那个比例，能出哪些看 specs，不用裁','the built-in sentence where the test sets none');
  assert.equal(list.image.models.find(m=>m.id==='gpt-image-2-high').quality,'细节多，慢');
  const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'q1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(failed.error.kind,'upstream_unavailable');
@@ -432,7 +432,7 @@ test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 fi
  assert.equal(video('doubao-seedance-2-0-fast-260128'),'不稳定');
  assert.equal(video('doubao-seedance-2-5-flash-261115'),'不稳定');
  assert.equal(table.video.resolutionNote,'480p 便宜，是常用的');
- for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；不支持 9:16，竖屏出 2:3 再裁':'gpt-image 做不了时再用',id);
+ for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；要哪个比例就直接出那个比例，能出哪些看 specs，不用裁':'gpt-image 做不了时再用',id);
 });
 
 test('/models lists the measured results beside the quality sentence: no data, counts of a thin sample, rates from ten finished jobs; a failed video\'s alternatives carry them',async t=>{
@@ -717,7 +717,7 @@ test('models list the logical image model first, concrete models with price and 
  const s=await setup(t,{jubian,mediakit:{}});
  await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'x1',prompt:PROMPT,carded:false}})).body.job_id);
  const {body}=await s.call('GET','/api/muse/gen/models');
- assert.deepEqual(body.image.logical,{id:'muse-image',default:true,chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gemini-3.1-flash-image'],current:'gpt-image-2.6-sunburst',switches:false,ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1,2,3,4]});
+ assert.deepEqual(body.image.logical,{id:'muse-image',default:true,chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gemini-3.1-flash-image'],current:'gpt-image-2.6-sunburst',switches:false,ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],resolutions:['1K'],counts:[1,2,3,4]});
  const head=body.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
  assert.equal(head.status,'available');assert.ok(head.last_at);assert.equal(head.price.unit,'image');assert.equal(typeof head.price.yuan_per_unit,'number');
  assert.equal(body.image.models.some(m=>m.id==='gpt-image-2.5-flare'),false,'models 剧变 does not list are left out');
@@ -1236,4 +1236,59 @@ test('a batch estimate checks each item\'s portraits and answers one portrait_fa
  assert.equal(tooMany.status,400);assert.equal(tooMany.body.reason,'一次估价最多引用 100 个不同的人像');
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:items.slice(0,11)}})).status,200,'99 distinct portraits are allowed');
  assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
+});
+
+test('GPT image sizes beyond 1:1 and 2:3 open only while 剧变\'s image catalogue lists them, at its width and height; resolution picks 1K, 2K or 4K',async t=>{
+ const s=await setup(t);
+ // Before any catalogue read: the extra sizes are listed unavailable with the reason, an unnamed 16:9 goes to the first model that makes
+ // it (Gemini), and a GPT model named for 16:9 is refused with the reason.
+ let list=(await s.call('GET','/api/muse/gen/models')).body,gpt=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual([gpt.ratios,gpt.resolutions],[['1:1','2:3'],['1K']]);
+ assert.deepEqual(gpt.specs.find(spec=>spec.ratio==='16:9'&&spec.resolution==='1K'),{ratio:'16:9',resolution:'1K',size:'2048x1152',status:'unavailable',reason:'剧变的生图目录还没读到'});
+ assert.deepEqual(gpt.specs[0],{ratio:'1:1',resolution:'1K',size:'1024x1024',status:'available'});
+ assert.deepEqual(list.image.catalog,{read_at:null,reason:'剧变的生图目录还没读到'});
+ assert.equal((await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio:'16:9'}})).body.model,'gemini-3.1-flash-image');
+ let refused=await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.6-sunburst',prompt:PROMPT,ratio:'16:9'}});
+ assert.deepEqual([refused.status,refused.body.code,refused.body.reason],[400,'invalid_request','这个模型的 16:9 1K 现在出不了：剧变的生图目录还没读到']);
+ refused=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio:'16:9',resolution:'2K'}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'没有出图模型支持这组比例、清晰度、张数和参考图'],'Gemini makes 1K only');
+ refused=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,resolution:'8K'}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'resolution 要是 1K、2K 或 4K']);
+ // A catalogue read: gpt-image rows list 16:9 at 1K (at a size other than the table's) and 2K; other rows and malformed sizes count for nothing.
+ const at=Date.parse('2026-12-08T03:00:00Z');
+ s.relay.setImageCatalog({at,specs:[{model:'gpt-image-2',ratio:'16:9',resolution:'1K',width:1920,height:1080},{model:'gpt-image-2.5-sunburst-c',ratio:'16:9',resolution:'2K',width:2560,height:1440},
+  {model:'seedream-4',ratio:'9:16',resolution:'1K',width:1152,height:2048}]});
+ list=(await s.call('GET','/api/muse/gen/models')).body;gpt=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual([gpt.ratios,gpt.resolutions],[['1:1','2:3','16:9'],['1K','2K']]);
+ assert.deepEqual(gpt.specs.filter(spec=>spec.status==='available').map(spec=>`${spec.ratio} ${spec.resolution} ${spec.size}`),['1:1 1K 1024x1024','2:3 1K 1024x1536','16:9 1K 1920x1080','16:9 2K 2560x1440']);
+ assert.equal(gpt.specs.find(spec=>spec.ratio==='9:16'&&spec.resolution==='1K').reason,'剧变的生图目录里没有这个规格','a size listed only for another model family stays closed');
+ assert.deepEqual(list.image.catalog,{read_at:new Date(at).toISOString()});
+ assert.deepEqual(list.image.logical.resolutions,['1K','2K']);
+ // An unnamed 16:9 now runs on the default GPT model at the catalogue's size; 2K picks the 2K size; the job records the resolution.
+ const wide=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat1',prompt:PROMPT,ratio:'16:9',carded:false}})).body.job_id);
+ assert.equal(wide.model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.at(-1).input.size,'1920x1080');
+ const big=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat2',prompt:PROMPT,ratio:'16:9',resolution:'2K',carded:false}})).body.job_id);
+ assert.equal(big.state,'done');assert.equal(s.jubian.calls.at(-1).input.size,'2560x1440');
+ const square=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat3',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(square.state,'done');assert.equal(s.jubian.calls.at(-1).input.size,'1024x1024','the built-in sizes never depend on the catalogue');
+ // A token-priced model quotes a catalogue size by its pixels: 2K 16:9 (3.5 megapixels) above 1K 1:1.
+ const small=(await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT}})).body.fen;
+ const large=(await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT,ratio:'16:9',resolution:'2K'}})).body.fen;
+ assert.ok(large>small*2,`2K 16:9 ${large} fen against 1K 1:1 ${small} fen`);
+ // A failed later read keeps the last good catalogue.
+ s.relay.setImageCatalog({error:'剧变不认主人存的平台令牌'});
+ list=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.deepEqual(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').resolutions,['1K','2K']);assert.deepEqual(list.image.catalog,{read_at:new Date(at).toISOString()});
+});
+
+test('image specs in a model table are checked: GPT models only, a catalogue prefix, known ratios and resolutions, no size twice',()=>{
+ const withGpt=change=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.5-sunburst'?change(m):m)}});
+ assert.equal(validateGenModels(withGpt(m=>m)).image.models.get('gpt-image-2.5-sunburst').specs.length,8);
+ const {specs,catalogPrefix,...plainGpt}=DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gpt-image-2.5-sunburst');void specs;void catalogPrefix;
+ assert.equal(validateGenModels(withGpt(()=>plainGpt)).image.models.get('gpt-image-2.5-sunburst').specs,undefined,'a model without specs keeps its built-in sizes only');
+ for(const bad of [m=>({...m,catalogPrefix:undefined}),m=>({...m,specs:[{ratio:'1:1',resolution:'1K',size:'1024x1024'}]}),m=>({...m,specs:[{ratio:'16:9',resolution:'8K',size:'1x1'}]}),
+  m=>({...m,specs:[{ratio:'16:9',resolution:'2K',size:'2560x1440'},{ratio:'16:9',resolution:'2K',size:'2560x1440'}]}),m=>({...m,specs:[{ratio:'5:4',resolution:'1K',size:'1280x1024'}]}),
+  m=>({...m,specs:[{ratio:'16:9',resolution:'2K',size:'2560x1440',price:1}]})])assert.throws(()=>validateGenModels(withGpt(bad)),/image specs/);
+ const gemini=DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gemini-3.1-flash-image');
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m===gemini?{...m,catalogPrefix:'gemini',specs:[]}:m)}}),/image specs/);
 });

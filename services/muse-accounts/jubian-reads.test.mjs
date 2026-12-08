@@ -25,7 +25,8 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
  for(const path of ['/getInfo','/quota/account/listUser?userId=7&pageNum=1&pageSize=10','/quota/account/userAvailable?userId=7',
   '/aigc/script/list?pageNum=1&pageSize=100','/aigc/episode/list?scriptId=9&pageNum=1&pageSize=100','/aigc/storyboard/list?scriptId=9&pageNum=2&pageSize=100',
   '/admin/aigc/video/task/list?scriptId=9&pageNum=1&pageSize=20','/script/center/pool/list?pageNum=1&pageSize=50',
-  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12','/aigc/asset/list?scriptId=9&assetType=4&isParent=1&pageNum=1&pageSize=100'])assert.equal(isJubianReadPath(path),true,path);
+  '/script/center/pool/detail/12','/script/center/pool/manuscriptFile/12','/aigc/asset/list?scriptId=9&assetType=4&isParent=1&pageNum=1&pageSize=100',
+  '/model/charge/getSelectList?taskType=2'])assert.equal(isJubianReadPath(path),true,path);
  for(const path of [
   // Money, quota settings, sign-in and sign-out.
   '/quota/account/transfer?fromUserId=1&toUserId=2&amount=1&description=x','/quota/account/transfer','/quota/user','/quota/company','/quota/deptUser/updateQuotaStatus',
@@ -41,6 +42,8 @@ test('only fixed GET read paths are allowed; every write and sign-out path is re
   // Asset lists only as the sync asks: one kind of 1–4, parent assets, in this parameter order.
   '/aigc/asset/list?scriptId=9&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=5&isParent=1&pageNum=1&pageSize=100',
   '/aigc/asset/list?scriptId=9&isParent=1&assetType=1&pageNum=1&pageSize=100','/aigc/asset/list?scriptId=9&assetType=1&isParent=0&pageNum=1&pageSize=100',
+  // The model catalogue for images only.
+  '/model/charge/getSelectList?taskType=1','/model/charge/getSelectList','/model/charge/getSelectList?taskType=2&x=1',
  ])assert.equal(isJubianReadPath(path),false,path);
  assert.equal(Object.isFrozen(JUBIAN_READ_PATHS),true);
 });

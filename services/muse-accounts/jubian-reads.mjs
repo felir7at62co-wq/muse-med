@@ -36,6 +36,8 @@ export const JUBIAN_READ_PATHS=Object.freeze([
  new RegExp(`^/admin/aigc/video/task/list\\?scriptId=${ID}&${PAGE}$`),
  // A project's assets of one kind (1 character, 2 scene, 3 prop, 4 audio), parent assets only.
  new RegExp(`^/aigc/asset/list\\?scriptId=${ID}&assetType=[1-4]&isParent=1&${PAGE}$`),
+ // The image model catalogue (taskType 2) with the sizes 剧变 lists for each model.
+ /^\/model\/charge\/getSelectList\?taskType=2$/,
  // The script center: manuscripts, one manuscript, and its file address.
  new RegExp(`^/script/center/pool/list\\?${PAGE}$`),
  new RegExp(`^/script/center/pool/detail/${ID}$`),
@@ -87,7 +89,7 @@ const dataOf=value=>value&&typeof value==='object'&&!Array.isArray(value)&&'data
 /** Create the reader.
  * @param {object} [options] `base` (no trailing slash), `timeoutMs`, `maxBytes` per API reply, `maxFileBytes` per manuscript file,
  *  `minIntervalMs` between request starts across the whole gateway, optional `fetch`, `now` and `sleep`.
- * @returns {object} `me`, `balance`, `projects`, `episodes`, `storyboards`, `tasks`, `subtasks`, `assets`, `manuscripts`, `manuscript`, `manuscriptFile`,
+ * @returns {object} `me`, `balance`, `imageCatalog`, `projects`, `episodes`, `storyboards`, `tasks`, `subtasks`, `assets`, `manuscripts`, `manuscript`, `manuscriptFile`,
  *  `download` and `test`; each resolves with `{value, bytes}`.
  */
 export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxBytes=8*1024*1024,maxFileBytes=20*1024*1024,minIntervalMs=1000,
@@ -174,6 +176,8 @@ export function createJubianReads({base=JUBIAN_DEFAULT_BASE,timeoutMs=30000,maxB
    if(available===null)throw new ConnectorUpstreamError('failed',200);
    return {value:{source:'userAvailable',total:null,remaining:null,withheld:null,available,company:null,main_dept:null,second_dept:null},bytes:(first?.bytes??0)+second.bytes};
   },
+  /** The image model catalogue as 剧变 answers it (parsed by gen-image-catalog.mjs). */
+  async imageCatalog(token,options){const result=await get(token,'/model/charge/getSelectList?taskType=2',options);return {value:result.value,bytes:result.bytes};},
   /** One page of the projects this token sees. */
   async projects(token,number,size,options){
    const result=await get(token,`/aigc/script/list?${page(number,size)}`,options),{rows,total}=rowsOf(result.value);
