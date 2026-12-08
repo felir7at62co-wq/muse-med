@@ -408,8 +408,16 @@ test('a script change is planned from the drama and performed through the action
   assert.equal(listed.hold.progress,null);
   assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold.nextStep,listed.hold.nextStep,'scripts.read says the same');
   assert.equal((await script.get('scripts.list').run(claimer,{who:'free'})).rows.some(row=>row.id===id),false,'who=free leaves a held drama out');
-  // A second claim is refused as a plan, before anything is written.
-  await assert.rejects(()=>script.get('scripts.claim').plan(claimer,{id}),error=>error.code==='conflict');
+  // The same group choosing again (a retry, a repeat) gets the first answer back and nothing is written twice.
+  const again=await script.get('scripts.claim').plan(claimer,{id});
+  assert.match(again.card,/已经是.+选的（.+），没有再做一遍/);
+  const repeated=await script.get('scripts.claim').commit(claimer,again);
+  assert.equal(repeated.changed,false);
+  assert.equal(repeated.task,null,'no second task row');
+  assert.equal(repeated.claim.account,'u3');
+  // Another group's person is refused as a plan, before anything is written, and the answer says who holds it.
+  await assert.rejects(()=>script.get('scripts.claim').plan(fixture.contextOfViewer('u4'),{id}),error=>error.code==='conflict'&&/已经被.+选了/.test(error.reason));
+  assert.deepEqual(failureOf(Object.assign(Error('conflict'),{code:'conflict',reason:'已经被一组选了'})),{error:'conflict',reason:'已经被一组选了'});
   // After the claim, the claimant may change the script; someone outside the drama may not.
   assert.equal(await script.get('scripts.finalize').plan(claimer,{id,version}).then(plan=>plan.version),version);
   const outsider=fixture.contextOfViewer('u4');
@@ -658,6 +666,53 @@ test('a task change says what each field becomes and refuses a version someone e
   assert.match(undo.card,/撤回任务表的改动：1 批/);
   await list.get('tasks.undo').commit(user,undo);
   assert.equal(fixture.state().prepare('SELECT note FROM tasks WHERE id=?').get(task.id).note,'先做前六集');
+ } finally{fixture.close();}
+});
+
+test('tasks.list answers in pages, cuts a long note and says so, and gives the whole note on request',async()=>{
+ const fixture=await readFixture();
+ try{
+  const user=fixture.contextOfViewer('u2');
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const long='备'.repeat(300);
+  for(const title of ['甲戏','乙戏','丙戏'])await list.get('tasks.create').commit(user,await list.get('tasks.create').plan(user,{fields:{title,episodes:3,note:long}}));
+  const first=await list.get('tasks.list').run(user,{limit:2});
+  assert.equal(first.rows.length,2);
+  assert.ok(first.total>=3);
+  assert.equal(first.next,'2');
+  assert.equal(first.rows[0].note_more,true);
+  assert.equal(Array.from(first.rows[0].note).length,201,'200 characters and the cut mark');
+  const second=await list.get('tasks.list').run(user,{limit:2,cursor:first.next});
+  assert.equal(second.rows.length,Math.min(2,first.total-2));
+  assert.equal(new Set([...first.rows,...second.rows].map(row=>row.id)).size,first.rows.length+second.rows.length,'a page starts where the last ended');
+  const whole=await list.get('tasks.list').run(user,{limit:1,note_full:true});
+  assert.equal(whole.rows[0].note,long);
+  assert.equal(whole.rows[0].note_more,undefined);
+  const all=await list.get('tasks.list').run(user,{});
+  assert.equal(all.rows.length,all.total,'under the default page everything is there');
+  assert.equal(all.next,null);
+ } finally{fixture.close();}
+});
+
+test('scripts.list takes a page size and a brief form that keeps what picks a script out',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  for(const title of ['一号剧','二号剧','三号剧'])seedScript(state,{title});
+  const claimer=fixture.contextOfViewer('u3');
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const held=seedScript(state,{title:'有人做的剧'}).id;
+  await abilities.get('scripts.claim').commit(claimer,await abilities.get('scripts.claim').plan(claimer,{id:held}));
+  const page=await abilities.get('scripts.list').run(claimer,{limit:2,brief:true});
+  assert.equal(page.rows.length,2);
+  assert.ok(page.total>=4&&page.next==='2');
+  for(const row of page.rows)assert.deepEqual(Object.keys(row).sort(),['episodes','hold','id','kind','state','status','title']);
+  const mine=(await abilities.get('scripts.list').run(claimer,{brief:true,q:'有人做'})).rows;
+  assert.equal(mine.length,1);
+  assert.match(mine[0].hold.who,/ · Muse$/);
+  assert.equal(Object.hasOwn(mine[0].hold,'nextStep'),false,'brief leaves the next step to scripts.read');
+  const full=(await abilities.get('scripts.list').run(claimer,{q:'有人做'})).rows[0];
+  assert.ok(full.hold.nextStep,'the default list stays whole');
  } finally{fixture.close();}
 });
 

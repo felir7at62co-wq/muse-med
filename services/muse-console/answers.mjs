@@ -181,12 +181,15 @@ export const answers={
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
   // 没人做, 我们组的 and 商务购本, as the library's tabs (owner 12-03).
   const tab=ctx.params.get('who'),holdOf=holdReader(ctx);
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,free:tab==='free',groups:tab==='ours'?groupsOf(ctx).mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,free:tab==='free',groups:tab==='ours'?groupsOf(ctx).mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,limit:/^\d{1,3}$/.test(ctx.params.get('limit')??'')?Number(ctx.params.get('limit')):undefined,...libraryFilters(ctx.params,ctx.segments??null)});
   // `who` is who saved the current version, 「人名 · Bot名」 as the pages show it (who.mjs). A drama under exam stays
   // listed with `exam`, so Muse knows it exists and why it cannot be fetched.
   const who=whoFor(ctx),held=heldFor(ctx);
-  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
-   ...held(row.id)===null?{}:{exam:held(row.id)}})),next:listing.next};
+  const rows=listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
+   ...held(row.id)===null?{}:{exam:held(row.id)}}));
+  // `brief` keeps what picks a script out of the list: which one it is, how far it is, and who has it (the rest is in scripts.read).
+  const brief=({id,title,kind,episodes,state,status,hold,exam})=>({id,title,kind,episodes,state,status,hold:hold===null?null:{groupName:hold.groupName,who:hold.who},...exam===undefined?{}:{exam}});
+  return {stats:scriptStats(ctx.state),total:listing.total,rows:ctx.params.get('brief')==='1'?rows.map(brief):rows,next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;

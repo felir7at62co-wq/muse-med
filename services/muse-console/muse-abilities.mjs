@@ -169,7 +169,7 @@ const narrowNotice=readers=>'这一页'+readers+'：内容不要转述、引用�
 const LINKS_PAGE=50,LINKS_MAX=200;
 
 /** Coded failure of one ability call. */
-const fail=code=>Object.assign(Error(code),{code,status:STATUS[code]??400});
+const fail=(code,reason)=>Object.assign(Error(code),{code,status:STATUS[code]??400,...reason===undefined?{}:{reason}});
 
 /** An account id no organization member has, so a page limited to departments or named people is never this reader's. */
 const COMPANY_READER='audience:company';
@@ -329,10 +329,22 @@ export function abilitiesFor(reach){
   summary:'公司的每个服务（账号网关、数据站、云端 Muse 等）的状态、启动时间和版本，以及最近 24 小时每条模型线路的请求。'
    +'只有管理员能看。',
   args:{}}));
- add(twinRead('tasks',{name:'tasks.list',title:'任务表',
-  summary:'任务表的每一行：剧名、原作者、责任编辑、集数、出图出片数、组、周次、开始和交付日期、风格、版权、分镜表、'
+ add({name:'tasks.list',kind:'read',title:'任务表',asker:'account',
+  summary:'一次最多 100 行（`limit` 最多 300），`total` 是一共几行，`next` 是下一页的 `cursor`；`note` 超过 200 字会截断并带 `note_more`，要全文传 `note_full:true`。只看一个组或一个人用 `group`、`person`。'
+   +'任务表的每一行：剧名、原作者、责任编辑、集数、出图出片数、组、周次、开始和交付日期、风格、版权、分镜表、'
    +'剧本、项目、交付、现在做到哪个阶段、第几版；还有组和成员、标签。',
-  args:{}}));
+  args:{limit:'一页几行，1–300，默认 100',cursor:'上一页的 next',note_full:'true 时 `note` 给全文',
+   group:'只看一个组：回包 `groups` 里的 `lead`',person:'只看一个人（编辑、生成或资产师是他的行）：账号 id'},
+  run:async(ctx,args)=>{
+   const made=await answers.tasks({...ctx,params:paramsOf(args)});
+   const limit=Number.isInteger(Number(args.limit))&&Number(args.limit)>=1&&Number(args.limit)<=300?Number(args.limit):100;
+   const from=/^\d{1,9}$/.test(String(args.cursor??''))?Number(args.cursor):0,full=args.note_full===true||args.note_full==='true';
+   const cut=row=>{
+    const letters=typeof row.note==='string'?Array.from(row.note):[];
+    return full||letters.length<=200?row:{...row,note:letters.slice(0,200).join('')+'…',note_more:true};
+   };
+   return {...made,total:made.rows.length,next:from+limit<made.rows.length?String(from+limit):null,rows:made.rows.slice(from,from+limit).map(cut)};
+  }});
  add(twinRead('tasks/candidates',{name:'tasks.candidates',title:'任务表：候选',
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
@@ -354,7 +366,8 @@ export function abilitiesFor(reach){
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
-  summary:'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
+  summary:'找一本先用 `q`（书名或作者里的字），翻页用 `cursor`；只要清单传 `brief:true`，只回编号、书名、做法、集数、状态和谁在做，要详情再用 scripts.read。'
+   +'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
    +'有没有人做（`hold`：null 是没人做，可以用 scripts.claim 认下，就是页面上的「我来做」；有人做时是 `group` 组、`groupName` 组名、`account` 谁选的、`name`、`bot` 替他选的 Bot（本人在网页点的是 null）、'
    +'`who` 页面上的「人名 · Bot名」、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工、'
    +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
@@ -363,8 +376,9 @@ export function abilitiesFor(reach){
    +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
    +'风格（`category`：manju 漫剧、ai AI 剧、real 真人剧，null 是未分，是我们按什么风格去做，和数据榜的大类同一套；`category_by` 是谁定的，system 是按默认风格记的，`category_inferred` 为 1 是 Muse 推断的）。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
-  args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+  args:{q:'书名或作者里的字',cursor:'上一页的 next',limit:'一页几本，1–50，默认 50；回包 `total` 是一共几本',brief:'true 只回编号、书名、做法、集数、状态和谁在做',
+   status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
+   who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',sort:'finished、heat、chars',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
    category:'风格：漫剧、AI剧、真人剧（也可写 manju、ai、real）；unset 只看没分的',
    genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
@@ -511,12 +525,17 @@ const taskLine=(ctx,task)=>{
 };
 
 add({name:'scripts.claim',kind:'change',title:'剧本：我来做',asker:'owner',card:false,
- summary:'页面上的「我来做」：给你所在的组选中一部没人做的剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
+ summary:'参数：id。页面上的「我来做」：给你所在的组选中一部没人做的剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
   +'剧本不复制，任务只引用它。别的组已经选了就不行；你不在任何组也不行。'+DIRECT,
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id),claim=found.script.claim,group=groupOfPerson(ctx,ctx.me.id);
-  if(claim)throw fail('conflict');
+  // The group that already holds it choosing again changes nothing (claimScript), so say that instead of a conflict.
+  if(claim&&(claim.group===null?claim.account===ctx.me.id:claim.group===group)){
+   return {do:'scripts.claim',id:found.script.id,card:[`我来做：${found.script.title}`,
+    `已经是${groupNameOf(ctx,claim.group)??'你'}选的（${ctx.names.nameOf(claim.account)}），没有再做一遍，任务表也没有多一行。`].join('\n')};
+  }
+  if(claim)throw fail('conflict',`已经被${groupNameOf(ctx,claim.group)??ctx.names.nameOf(claim.account)}选了`);
   if(!group)throw fail('forbidden');
   return {do:'scripts.claim',id:found.script.id,card:[`我来做：${found.script.title}`,
    `现在没人做。选中以后归${groupNameOf(ctx,group)}，任务表多一行，记作「${ctx.names.nameOf(ctx.me.id)} · ${MUSE}」。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
@@ -525,7 +544,7 @@ add({name:'scripts.claim',kind:'change',title:'剧本：我来做',asker:'owner'
  commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id,bot:MUSE})})});
 
 add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',card:false,
- summary:'把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到没人做，30 天没人选会归档。'
+ summary:'参数：id。把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到没人做，30 天没人选会归档。'
   +'选的人、这个组的组长、管理员和主人能放回；有任务已开工（建了项目、开始日到了或标了交付）的，要先在任务表撤掉那一行。'+DIRECT,
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
@@ -541,7 +560,7 @@ add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',
  commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});
 
 add({name:'scripts.task',kind:'change',title:'剧本：进任务',asker:'owner',card:false,
- summary:'本组已选、但任务表里还没有它的一行的剧（比如从前认领下来的），给它在本组任务表建一行。这个组的人和管理员能做。'+DIRECT,
+ summary:'参数：id。本组已选、但任务表里还没有它的一行的剧（比如从前认领下来的），给它在本组任务表建一行。这个组的人和管理员能做。'+DIRECT,
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id),claim=found.script.claim;
@@ -553,7 +572,7 @@ add({name:'scripts.task',kind:'change',title:'剧本：进任务',asker:'owner',
  commit:async(ctx,plan)=>({...scriptActions.holdTaskDrama(ctx,{id:plan.id})})});
 
 add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'owner',card:false,
- summary:'把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。'+DIRECT,
+ summary:'参数：id，to 或 person（不填是收回）。把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。'+DIRECT,
  args:{id:'剧本编号',to:'接手人的账号 id；不填或空表示收回成没人认领',person:'接手人的名字，写全名；和 to 二选一'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
@@ -567,7 +586,7 @@ add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'ow
  commit:async(ctx,plan)=>({...scriptActions.assignDrama(ctx,{id:plan.id,to:plan.to})})});
 
 add({name:'scripts.shelve',kind:'change',title:'剧本：归档或恢复',asker:'owner',card:false,
- summary:'归档一部没人认领的剧（默认不显示，能搜、能恢复），或者把归档的恢复出来、30 天重新算。组长、管理员和主人能做。'+DIRECT,
+ summary:'参数：id，archive（true 归档，false 恢复）。归档一部没人认领的剧（默认不显示，能搜、能恢复），或者把归档的恢复出来、30 天重新算。组长、管理员和主人能做。'+DIRECT,
  args:{id:'剧本编号',archive:'true 归档，false 恢复'},
  plan:async(ctx,args)=>{
   if(typeof args.archive!=='boolean')throw fail('invalid');
@@ -583,7 +602,7 @@ add({name:'scripts.shelve',kind:'change',title:'剧本：归档或恢复',asker:
  commit:async(ctx,plan)=>({...scriptActions.shelveDrama(ctx,{id:plan.id,archive:plan.archive})})});
 
 add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner',card:false,
- summary:'把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。'+DIRECT,
+ summary:'参数：id，version（可不填）。把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。'+DIRECT,
  args:{id:'剧本编号',version:'定下来的那一版；不填是当前版本'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
@@ -597,7 +616,7 @@ add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner'
  commit:async(ctx,plan)=>({...scriptActions.finalize(ctx,{id:plan.id,version:plan.version})})});
 
 add({name:'scripts.unfinal',kind:'change',title:'剧本：撤回定稿',asker:'owner',card:false,
- summary:'把定稿撤回，剧本回到待查，可以继续改。组长、管理员和主人能做。'+DIRECT,
+ summary:'参数：id。把定稿撤回，剧本回到待查，可以继续改。组长、管理员和主人能做。'+DIRECT,
  args:{id:'剧本编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
@@ -1112,7 +1131,7 @@ export function failureOf(error){
   return {error:code,...error.detail===null?{}:{upstream:error.detail}};
  }
  const code=error?.code;
- if(typeof code==='string'&&Object.hasOwn(STATUS,code))return {error:code};
+ if(typeof code==='string'&&Object.hasOwn(STATUS,code))return {error:code,...typeof error.reason==='string'?{reason:error.reason}:{}};
  if(error?.message==='assignee_disabled')return {error:'assignee_disabled'};
  // The page data functions refuse with their own code and an HTTP status (`administrator_required` 403, `not_allowed`
  // 403, `not_found` 404); Muse reports what that status means instead of an unexplained failure.
