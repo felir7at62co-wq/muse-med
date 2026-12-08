@@ -140,7 +140,7 @@ it('reports the rotated dimensions of an EXIF-oriented image', async () => {
 it('skips image metadata with no usable dimensions', async () => {
   const h = await setup()
   const metadata = await sharp(join(h.root, h.images[0]!)).metadata()
-  vi.spyOn(sharp.prototype as sharp.Sharp, 'metadata').mockResolvedValueOnce({ ...metadata, width: 0 })
+  vi.spyOn(sharp.prototype as ReturnType<typeof sharp>, 'metadata').mockResolvedValueOnce({ ...metadata, width: 0 })
   const result = await h.sheet({ file_paths: h.images.slice(0, 2), ocr: false })
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(result.value).toMatchObject({ items: [{ error: 'Not a decodable image' }, { cell: 1, page: 1 }] })

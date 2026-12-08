@@ -8,9 +8,9 @@ import * as Media from '../src/media.ts'
 import { Config } from '../src/index.ts'
 import { VideoPrep } from '../src/prep.ts'
 import { PrepFrameStore, type PrepFrameInput } from '../src/prep-frame-store.ts'
-import { PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
+import { framesProcessingVersion, PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
 import { PrepStore } from '../src/prep-store.ts'
-import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
+import { cleanupPrepFixtures, clip, encodeClip, policy, setup, type PrepFixture } from './prep-fixture.ts'
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
@@ -138,6 +138,61 @@ it('keeps preprocessing available when the startup frame sweep fails', async () 
     sweep.mockRestore()
     warn.mockRestore()
     await prep.dispose()
+  }
+})
+
+it('requires frame decode identity to match and reports damaged bytes through preprocessing', async () => {
+  const h = await setup(REVIEW)
+  const config = Config(REVIEW)
+  const scanProcessing = 'scan-fixture'
+  const prep = new VideoPrep(h.ctx, config, h.prepDirectory, 'fixture', scanProcessing)
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  try {
+    await prep.prepare()
+    const processing = framesProcessingVersion({
+      scanProcessing, frameMaxDimension: config.frameMaxDimension,
+      frameFormat: config.frameFormat, frameJpegQuality: config.frameJpegQuality,
+    })
+    const store = new PrepFrameStore(h.prepDirectory, processing, config.frameFormat, () => {},
+      { maxBytes: config.prepFrameMaxBytes, ttlMs: 3_600_000, lockWaitMs: config.commandTimeoutMs })
+    const key = PrepKey('a'.repeat(64))
+    const frame = { id: 'F00001', time: 1, exposed: false, reasons: [], decode: { start_seconds: 0, frame_index: 12 } }
+    expect(await store.write(key, [{ frame, bytes: Buffer.from('stored preview'), decodedTime: 1 }])).toBe(true)
+    const mismatched = { ...frame, decode: { ...frame.decode, frame_index: 13 } }
+    expect(await prep.frameImages(key, [mismatched])).toEqual(new Map())
+    const available = await prep.frameImages(key, [frame])
+    expect(available.get(frame.id)).toMatchObject({ decodedTime: 1, bytes: Buffer.from('stored preview') })
+    const record = (await store.index(key))?.frames[0]
+    if (!record) throw new Error('Fixture frame index missing')
+    await writeFile(join(h.prepDirectory, key, 'frames', record.file), 'damaged preview')
+    expect(await prep.frameImages(key, [frame])).toEqual(new Map())
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('did not match its record'))
+  } finally {
+    warn.mockRestore()
+    await prep.dispose()
+  }
+})
+
+it('uses the same content key for a decoder version with or without a trailing line break', async () => {
+  const h = await setup()
+  await writeFile(join(h.root, 'source.mp4'), 'fixture video bytes')
+  const target = await h.ctx.fs.resolve('source.mp4')
+  const info = await h.ctx.fs.stat(target)
+  if (!info) throw new Error('Fixture source file missing')
+  const config = Config({})
+  const first = new VideoPrep(h.ctx, config, h.prepDirectory, 'fixture')
+  const second = new VideoPrep(h.ctx, config, h.prepDirectory, 'fixture')
+  const run = vi.spyOn(Media, 'runMedia')
+    .mockResolvedValueOnce({ bytes: Buffer.from('fixture ffmpeg'), diagnostic: '' })
+    .mockResolvedValueOnce({ bytes: Buffer.from('fixture ffmpeg\nsecond line'), diagnostic: '' })
+  try {
+    const signal = new AbortController().signal
+    const firstKey = await first.keyOf(target, info, 2, policy(h.root), signal)
+    expect(await second.keyOf(target, info, 2, policy(h.root), signal)).toBe(firstKey)
+    expect(run).toHaveBeenCalledTimes(2)
+  } finally {
+    run.mockRestore()
+    await Promise.all([first.dispose(), second.dispose()])
   }
 })
 
