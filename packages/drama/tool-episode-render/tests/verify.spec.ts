@@ -1,10 +1,10 @@
 /** `verify`: the delivery verdict, the two detection passes, and the subtitle bounds. */
 
-import { readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, rmdir, symlink } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
-import { sourceRecordPathFor } from '../src/source-record.ts'
+import { sourceRecordPathFor, type DeliverySourceRecord } from '../src/source-record.ts'
 import { createMediaToolkit } from '../src/ffmpeg.ts'
 import { NO_MEDIA } from '../src/report.ts'
 import { resolveSettings } from '../src/index.ts'
@@ -22,8 +22,8 @@ import {
   verifyEpisode,
 } from '../src/verify.ts'
 import {
-  cleanup, decodeHandler, probeHandler, srtDocument, stubChannel, tempProject, timelineJson, writePlaceholder,
-  type StubHandler,
+  cleanup, decodeHandler, isProbe, outputPath, probeHandler, probeJson, srtDocument, stubChannel, tempProject,
+  timelineJson, writePlaceholder, type ProbeSpec, type StubHandler,
 } from './harness.ts'
 
 const temporary: string[] = []
@@ -342,6 +342,124 @@ describe('verifyEpisode', () => {
     }))
     return { project, output, timeline, subtitle }
   }
+
+  async function pictureDelivery(configured = true) {
+    const files = await delivered()
+    const first = join(files.project, 'video', '02', 'shot_001.mp4')
+    const second = join(files.project, 'video', '02', 'shot_002.mp4')
+    await writePlaceholder(first, 'first prepared body shot')
+    await writePlaceholder(second, 'second prepared body shot')
+    if (configured) await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({
+      project_bible: { delivery: { min_source_short_edge_px: 1080 } },
+    }))
+    const recordPath = sourceRecordPathFor(files.output)
+    const record = JSON.parse(await readFile(recordPath, 'utf8')) as DeliverySourceRecord
+    const videos = [{ shot: 1, sha256: await fileSha256(first) }, { shot: 2, sha256: await fileSha256(second) }]
+    const writeRecord = async (selections: unknown = videos, episode = '02') => {
+      await writePlaceholder(recordPath, JSON.stringify({ ...record, episode,
+        delivery_inputs: { timeline_sha256: await fileSha256(files.timeline), videos: selections },
+      }))
+    }
+    await writeRecord()
+    const verify = async (firstProbe: ProbeSpec = { video: { width: 1080, height: 1918 } },
+      beforeProbe?: StubHandler, episode = '02') => {
+      const media = stubChannel([
+        ...(beforeProbe === undefined ? [] : [beforeProbe]),
+        probeHandler({ [files.output]: { durationSeconds: 116.733332, video: {}, audio: {} },
+          [first]: firstProbe, [second]: { video: { width: 1080, height: 1918 } } }),
+        decodeHandler(), () => ({}),
+      ])
+      const report = await verifyEpisode({
+        toolkit: createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: media.channel }),
+        settings: resolveSettings({}), project: files.project, episode,
+        output: files.output, timelinePath: files.timeline, subtitleSrt: files.subtitle,
+      })
+      return { report, check: report.checks.find(check => check.id === 'source_picture_resolution'),
+        probes: media.calls.filter(isProbe).map(outputPath) }
+    }
+    return { ...files, first, second, recordPath, videos, writeRecord, verify }
+  }
+
+  it.each([{ width: 480, height: 854, ok: false }, { width: 1080, height: 1918, ok: true }])(
+    'reports $width×$height for a bound source independently of the 1440×2560 export', async ({ width, height, ok }) => {
+      const f = await pictureDelivery()
+      const { report, check, probes } = await f.verify({ video: { width, height } })
+      expect(report.ok).toBe(true)
+      expect(report.media).toMatchObject({ width: 1440, height: 2560 })
+      expect(check).toMatchObject({ severity: 'warning', ok })
+      expect(check?.detail).toContain(`镜头 1 ${width}×${height}`)
+      expect(check?.detail).toContain('镜头 2 1080×1918')
+      expect(check?.detail).toContain('短边目标 1080')
+      expect(probes).toEqual([f.output, f.first, f.second])
+    })
+
+  it('omits the source picture check for an unconfigured project even when the receipt has digests', async () => {
+    const f = await pictureDelivery(false)
+    const { report, check, probes } = await f.verify()
+    expect(report.ok).toBe(true)
+    expect(check).toBeUndefined()
+    expect(probes).toEqual([f.output])
+  })
+
+  it.each(['missing', 'different episode', 'bad shape', 'wrong number', 'duplicate', 'invalid requested episode'] as const)(
+    'reports unverified source dimensions without probing when the output binding is %s', async (variant) => {
+      const f = await pictureDelivery()
+      let episode = '02'
+      if (variant === 'missing') await rm(f.recordPath)
+      if (variant === 'different episode') await f.writeRecord(f.videos, '03')
+      if (variant === 'bad shape') await f.writeRecord({ videos: f.videos })
+      if (variant === 'wrong number') await f.writeRecord([f.videos[0]])
+      if (variant === 'duplicate') await f.writeRecord([f.videos[0], f.videos[0]])
+      if (variant === 'invalid requested episode') {
+        episode = '../02'
+        await f.writeRecord(f.videos, episode)
+      }
+      const { report, check, probes } = await f.verify(undefined, undefined, episode)
+      expect(report.ok).toBe(variant !== 'different episode')
+      expect(check).toMatchObject({ severity: 'warning', ok: false })
+      expect(check?.detail).toContain('镜头 1 尺寸未核实')
+      expect(check?.detail).toContain('镜头 2 尺寸未核实')
+      expect(probes).toEqual([f.output])
+    })
+
+  it.each(['missing', 'hash changed', 'directory', 'other shot', 'no picture', 'changes during probe'] as const)(
+    'reports the individually unverified source when the prepared shot is %s', async (variant) => {
+      const f = await pictureDelivery()
+      if (variant === 'missing') await rm(f.first)
+      if (variant === 'hash changed') await writePlaceholder(f.first, 'different bytes at the same path')
+      if (variant === 'directory') {
+        await rm(f.first)
+        await mkdir(f.first)
+      }
+      if (variant === 'other shot') await f.writeRecord([{ ...f.videos[0], shot: 99 }, f.videos[1]])
+      const changing: StubHandler | undefined = variant === 'changes during probe' ? call =>
+        isProbe(call) && outputPath(call) === f.first ? { stdout: probeJson({ video: { width: 1080, height: 1918 } }),
+          after: () => writePlaceholder(f.first, 'replaced while ffprobe ran') } : undefined : undefined
+      const { report, check, probes } = await f.verify(variant === 'no picture' ? { audio: {} } : undefined, changing)
+      expect(report.ok).toBe(true)
+      expect(check).toMatchObject({ severity: 'warning', ok: false })
+      expect(check?.detail).toContain('镜头 1 尺寸未核实')
+      expect(check?.detail).toContain('镜头 2 1080×1918')
+      const inspectedFirst = variant === 'no picture' || variant === 'changes during probe'
+      expect(probes).toEqual([f.output, ...(inspectedFirst ? [f.first] : []), f.second])
+    })
+
+  it('does not probe a prepared path redirected into another episode even if bytes match', async () => {
+    const f = await pictureDelivery()
+    const otherEpisode = join(f.project, 'video', '03')
+    const prepared = dirname(f.first)
+    for (const source of [f.first, f.second]) {
+      await writePlaceholder(join(otherEpisode, basename(source)), await readFile(source, 'utf8'))
+    }
+    await rm(f.first)
+    await rm(f.second)
+    await rmdir(prepared)
+    await symlink(otherEpisode, prepared, 'junction')
+    const { check, probes } = await f.verify()
+    expect(check).toMatchObject({ severity: 'warning', ok: false })
+    expect(check?.detail).toContain('镜头 1 尺寸未核实')
+    expect(probes).toEqual([f.output])
+  })
 
   it.each(['animation_3d', 'photorealistic'] as const)('verifies duration and geometry using a %s snapshot', async (visualMedium) => {
     const files = await delivered()

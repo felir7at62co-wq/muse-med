@@ -114,6 +114,8 @@ export interface TimelineDelivery {
   readonly visual_medium?: VisualMedium
   /** Require current content and selected media evidence before publishing a candidate. */
   readonly require_source_review?: boolean
+  /** Optional target for the short edge of source video pixels, independent of output size. */
+  readonly min_source_short_edge_px?: number
   /** Delivered pixel width. */
   readonly width: number
   /** Delivered pixel height. */

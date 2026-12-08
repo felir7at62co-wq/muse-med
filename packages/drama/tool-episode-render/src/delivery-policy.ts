@@ -209,12 +209,18 @@ export function parseTimelineDelivery(
   if (Object.hasOwn(row, 'require_source_review') && typeof row.require_source_review !== 'boolean') {
     throw new Error(`${path}.require_source_review 必须是布尔值。`)
   }
+  const minSourceShortEdge = Object.hasOwn(row, 'min_source_short_edge_px')
+    ? positive(row.min_source_short_edge_px, `${path}.min_source_short_edge_px`) : undefined
+  if (minSourceShortEdge !== undefined && minSourceShortEdge > 16384) {
+    throw new Error(`${path}.min_source_short_edge_px 不得超过 16384。`)
+  }
   const selectedSubtitle = Object.hasOwn(row, 'subtitle')
     ? subtitle(row.subtitle, `${path}.subtitle`, height, ignoreSubtitleStyles) : undefined
   const delivery: TimelineDelivery = {
     ...(Object.hasOwn(row, 'visual_medium') ? { visual_medium: medium(row.visual_medium, `${path}.visual_medium`) } : {}),
     width, height, fps,
     ...(typeof row.require_source_review === 'boolean' ? { require_source_review: row.require_source_review } : {}),
+    ...(minSourceShortEdge === undefined ? {} : { min_source_short_edge_px: minSourceShortEdge }),
     ...(selectedSubtitle === undefined ? {} : { subtitle: selectedSubtitle }),
     ...(!ignoreSubtitleStyles && Object.hasOwn(row, 'subtitle_visual')
       ? { subtitle_visual: parseSubtitleVisual(row.subtitle_visual, `${path}.subtitle_visual`) } : {}),
@@ -269,6 +275,7 @@ export async function readProjectDelivery(
     ...(Object.hasOwn(geometry, 'height') ? { height: geometry.height } : {}),
     ...(Object.hasOwn(geometry, 'fps') ? { fps: geometry.fps } : {}),
     ...(Object.hasOwn(geometry, 'require_source_review') ? { require_source_review: geometry.require_source_review } : {}),
+    ...(Object.hasOwn(geometry, 'min_source_short_edge_px') ? { min_source_short_edge_px: geometry.min_source_short_edge_px } : {}),
     ...(Object.hasOwn(geometry, 'subtitle') ? { subtitle: geometry.subtitle } : {}),
     ...(!enforced && Object.hasOwn(geometry, 'subtitle_visual') ? { subtitle_visual: geometry.subtitle_visual } : {}),
     ...((enforced || (!Object.hasOwn(geometry, 'subtitle_visual') && !Object.hasOwn(geometry, 'subtitle'))) && visual !== undefined
@@ -333,6 +340,8 @@ export async function resolveDeliveryPolicy(
     ...(visualMedium === undefined ? {} : { visual_medium: visualMedium }),
     ...(snapshot?.require_source_review !== undefined || current.require_source_review === undefined
       ? {} : { require_source_review: current.require_source_review }),
+    ...(snapshot?.min_source_short_edge_px !== undefined || current.min_source_short_edge_px === undefined
+      ? {} : { min_source_short_edge_px: current.min_source_short_edge_px }),
     ...(snapshot?.subtitle !== undefined || current.subtitle === undefined ? {} : { subtitle: current.subtitle }),
     ...(snapshot?.subtitle_visual !== undefined || current.subtitle_visual === undefined
       ? {} : { subtitle_visual: current.subtitle_visual }),
