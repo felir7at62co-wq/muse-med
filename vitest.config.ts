@@ -267,6 +267,8 @@ export default defineConfig({
       exclude: [
         'packages/*/*/src/types.ts',
         'packages/*/*/src/bin.ts',
+        // The nested Muse launcher is exercised as a real process by cli.spec.ts.
+        'packages/host/muse-account/src/cli/bin.ts',
         'packages/*/*/src/worker.ts',
         // The built Node entry invokes the independently covered process bootstrap through fd 7.
         'packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts',

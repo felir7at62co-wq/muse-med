@@ -158,7 +158,7 @@ function quotaSentence(message: string): string {
   if (!rest.startsWith('{')) return rest
   let body: { message?: unknown; code?: unknown }
   // Valid JSON beginning with '{' is an object.
-  try { body = JSON.parse(rest) } catch (_unreadable) { return '' }
+  try { body = JSON.parse(rest) as typeof body } catch (_unreadable) { return '' }
   return typeof body.message === 'string' && body.code === 'quota_exhausted' ? body.message.trim() : ''
 }
 

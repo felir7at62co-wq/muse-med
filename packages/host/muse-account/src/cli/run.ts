@@ -22,7 +22,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { CONSOLE_FAILURES, MuseConsoleClient, MuseConsoleError, museConsoleFailure, type MuseConsoleAbilities, type MuseConsoleFailure } from '../console.ts'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { CONSOLE_FAILURES, MuseConsoleClient, museConsoleFailure, type MuseConsoleAbilities, type MuseConsoleFailure } from '../console.ts'
 import { museGatewayOrigin } from '../gateway.ts'
 import { beijingDay, MuseCliUsageError, type MuseCliArg } from './commands.ts'
 import { parseMuseCli, type MuseCliRequest } from './parse.ts'
@@ -184,7 +185,6 @@ function turnStop(refusal: MuseTurnRefusal): Stop {
  * @returns The stop.
  */
 const readStop = (error: unknown): Stop => {
-  if (error instanceof Stop) return error
   if (error instanceof MuseTurnRefusal) return turnStop(error)
   return consoleStop(error)
 }
@@ -267,11 +267,11 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
     case 'read': {
       const item = entryOf(list, request.ability)
       const declared = new Set(Object.keys(item?.args ?? {}))
-      for (const arg of Object.keys(request.args)) {
+      for (const [arg, flag] of Object.entries(request.filledBy)) {
         const waiting = request.line.command.pending?.[arg]
         if (waiting !== undefined && !declared.has(arg)) {
           throw new Stop({ code: 'not-yet', exit: MUSE_CLI_EXIT.refused,
-            guidance: `${request.filledBy[arg] ?? arg} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
+            guidance: `${flag} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
         }
       }
       const me = list.me
@@ -286,10 +286,8 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
       const answer: MuseCliSuccess = { do: request.ability, at, args: request.args, ...unit, result, ...next === undefined ? {} : { next } }
       return { answer, text: tableText(request.line, result, next) }
     }
-    default: {
-      const never: never = request
-      throw new Error(`muse: unknown request ${String(never)}`)
-    }
+    /* v8 ignore next 2 -- command-line parsing returns the closed request union. */
+    default: return assertNever(request, 'Muse CLI request')
   }
 }
 
@@ -368,7 +366,6 @@ export async function runMuseCli(io: MuseCliIo): Promise<number> {
   } catch (error) {
     if (error instanceof Stop) return fail(error.failure)
     if (error instanceof MuseCliUsageError) return fail({ code: 'usage', guidance: error.message, exit: MUSE_CLI_EXIT.usage })
-    if (error instanceof MuseConsoleError || error instanceof MuseTurnRefusal) return fail(readStop(error).failure)
     // An unexpected failure's message may quote what it read, so only its kind is shown.
     return fail({ code: 'unavailable', guidance: `命令行出错了（${error instanceof Error ? error.name : 'unknown'}），什么都没改。`, exit: MUSE_CLI_EXIT.unreachable })
   }

@@ -268,7 +268,7 @@ it('uses kilobytes for a sub-megabyte request limit', async () => {
     yield { type: 'finish', reason: { kind: 'error', failure: { code: 'REQUEST_TOO_LARGE',
       message: 'Request too large (limit 51200 bytes)', status: 413 } } }
   }
-  expect(await collect(safeMuseModelStream(source, ignore))).toMatchObject([{
-    reason: { failure: { message: expect.stringContaining('50 KB'), status: 413 } },
-  }])
+  const [finish] = await collect(safeMuseModelStream(source, ignore))
+  expect(finish).toHaveProperty('reason.failure.status', 413)
+  expect(finish).toHaveProperty('reason.failure.message', expect.stringContaining('50 KB'))
 })

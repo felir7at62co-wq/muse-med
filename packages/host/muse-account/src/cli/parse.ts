@@ -66,7 +66,7 @@ function globalsOf(argv: readonly string[]): { globals: MuseCliGlobals; help: bo
   let session: string | undefined
   const rest: string[] = []
   for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] ?? ''
+    const token = argv[index] as string
     if (token === '--json') json = true
     else if (token === '--help' || token === '-h') help = true
     else if (token === '--version' || token === '-v') version = true
@@ -89,7 +89,7 @@ function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine
   const written = new Map<string, string | true>()
   let positional: string | undefined
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index] ?? ''
+    const token = tokens[index] as string
     if (!token.startsWith('--')) {
       if (command.positional === undefined || positional !== undefined) {
         throw new MuseCliUsageError(`muse ${command.words.join(' ')} 不认「${token}」。muse help ${command.words.join(' ')} 看它的写法。`)
@@ -101,7 +101,7 @@ function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine
     const flag = command.flags.find(item => item.name === name)
     if (flag === undefined) {
       const known = command.flags.map(item => `--${item.name}`).join(' ')
-      throw new MuseCliUsageError(`muse ${command.words.join(' ')} 没有 --${name}。${known === '' ? '它不带参数。' : `能用：${known}`}`)
+      throw new MuseCliUsageError(`muse ${command.words.join(' ')} 没有 --${name}。能用：${known}`)
     }
     if (written.has(name)) throw new MuseCliUsageError(`--${name} 写了两次。`)
     if (flag.kind === 'switch') {
@@ -135,7 +135,7 @@ function readOf(line: MuseCliLine, day: MuseCliDay): Extract<MuseCliRequest, { k
     filledBy[arg] = by
   }
   if (line.positional !== undefined && command.positional !== undefined) {
-    set(command.positional.arg, command.positional.read?.(line.positional) ?? line.positional, command.positional.name)
+    set(command.positional.arg, command.positional.read(line.positional), command.positional.name)
   }
   for (const flag of command.flags) {
     const value = line.written.get(flag.name)
