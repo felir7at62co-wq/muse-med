@@ -30,7 +30,7 @@ function publisherFixture(home: string) {
     original: () => readFileSync(apk, 'utf8'),
     run(version: string, code: number, { dry = false, gateway = productionGateway, packageName = 'cn.aigcpipeline.muse',
       replacement = '', advancedFeed = '', contents = 'verified bytes', releasedAt = releaseTime, masterDown = false,
-      serverAddress = 'env' as 'env' | 'file' | 'none', previousCert = undefined as string | undefined, previousCode = undefined as number | undefined,
+      serverAddress = 'env', previousCert = undefined as string | undefined, previousCode = undefined as number | undefined,
       previousPackage = undefined as string | undefined } = {}) {
       writeFileSync(apk, contents)
       const cert = 'a'.repeat(64)
