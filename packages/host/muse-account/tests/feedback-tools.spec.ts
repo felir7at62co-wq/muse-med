@@ -138,7 +138,7 @@ async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger
 }
 
 it('saves relative to the Session working directory after a directory change', async () => {
-  const { ctx, agent, client, cwd, run } = await attachmentFixture()
+  const { ctx, agent, client, cwd, run } = await attachmentFixture('danger-full-access')
   const child = join(cwd, 'child')
   await mkdir(child)
   await ctx.workingDirectory.set(agent, 'child')
@@ -167,7 +167,7 @@ it('refuses to save if the Session working directory changes during transfer', a
   expect(await readdir(child)).toEqual([])
 })
 
-it('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
+it.skipIf(process.platform === 'win32')('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   const confine = vi.spyOn(ctx.sandbox, 'confine'), spawn = vi.spyOn(ctx.subprocess, 'spawn')
   const originalPolicy = ctx.sandboxPolicy.resolve()
@@ -194,7 +194,7 @@ it('saves the exact attachment bytes under the generated name and keeps them out
   expect(await readdir(cwd)).toEqual([attachmentPath])
 })
 
-it('reports a generated path to check if the managed helper loses its publication report', async () => {
+it.skipIf(process.platform === 'win32')('reports a generated path to check if the managed helper loses its publication report', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   const data = Buffer.from('private attachment line\n'), mime = 'application/octet-stream'
   client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
@@ -214,6 +214,18 @@ it('reports a generated path to check if the managed helper loses its publicatio
   expect(await readFile(join(cwd, attachmentPath))).toEqual(data)
   expect(await readdir(cwd)).toEqual([attachmentPath])
   expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' })
+})
+
+it.runIf(process.platform === 'win32')('leaves the workspace untouched when the Windows ACL backend cannot fully confine the publisher', async () => {
+  const { ctx, cwd, client, run } = await attachmentFixture()
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  const data = Buffer.from('attachment\n'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+  expect(spawn).not.toHaveBeenCalled()
+  expect(await readdir(cwd)).toEqual([])
 })
 
 it.skipIf(process.platform === 'win32')('leaves an existing workspace symlink untouched', async () => {

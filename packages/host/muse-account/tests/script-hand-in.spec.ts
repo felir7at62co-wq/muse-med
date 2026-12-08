@@ -149,7 +149,8 @@ it('names the expanded file and, when its folder is not there, the folder, so a 
   expect(folder).toContain('精修組')
   expect(folder).toContain('目录 精修組 不存在，检查目录名')
   const padded = await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{nn}集.md', from: 1, to: 2 } }, cwd)
-  expect(padded.value).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`找不到第 1 集的文件 ${join('精修', '第01集.md')}。`) })
+  expect(padded.value).toHaveProperty('state', 'refused')
+  expect(padded.value).toHaveProperty('guidance', expect.stringContaining(`找不到第 1 集的文件 ${join('精修', '第01集.md')}。`))
   expect(client.handIn).not.toHaveBeenCalled()
 })
 
@@ -419,16 +420,17 @@ it('hands in files from a configured folder outside the working folder, and from
   expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
   expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
   const refused = await run(ctx, from(join(beside, '第1集.md')), cwd)
-  expect(refused.value).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`只能交当前工作目录和 ${shared} 里的文件。`) })
+  expect(refused.value).toHaveProperty('state', 'refused')
+  expect(refused.value).toHaveProperty('guidance', expect.stringContaining(`只能交当前工作目录和 ${shared} 里的文件。`))
   // The configured folder itself is not a file.
   expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
   expect(client.handIn).toHaveBeenCalledTimes(2)
   // A configured folder that is gone refuses every hand-in, saying which one.
   const gone = join(beside, '没有')
   const missing = await setup({ options: { roots: [gone] } })
-  expect((await run(missing.ctx, refine, cwd)).value).toMatchObject({
-    state: 'refused', guidance: expect.stringContaining(`交稿目录 ${gone} 找不到了`),
-  })
+  const missingRoot = await run(missing.ctx, refine, cwd)
+  expect(missingRoot.value).toHaveProperty('state', 'refused')
+  expect(missingRoot.value).toHaveProperty('guidance', expect.stringContaining(`交稿目录 ${gone} 找不到了`))
   expect(missing.client.handIn).not.toHaveBeenCalled()
 })
 

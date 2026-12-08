@@ -220,8 +220,9 @@ describe('organizeMethod', () => {
     onTestFinished(() => { write.mockRestore() })
     const { client, calls } = stubClient()
 
-    await expect(organizeMethod(client, { script_id: 2708, project_dir: project }, { naming: NAMING }))
-      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED', detail: expect.stringContaining('未知错误') })
+    const index = organizeMethod(client, { script_id: 2708, project_dir: project }, { naming: NAMING })
+    await expect(index).rejects.toHaveProperty('code', 'CONTRACT_CHANGED')
+    await expect(index).rejects.toHaveProperty('detail', expect.stringContaining('未知错误'))
     expect(write).toHaveBeenCalledOnce()
     expect(calls.every(call => call.method === 'GET')).toBe(true)
   })

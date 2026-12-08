@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { rename } from 'node:fs/promises'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { fileSha256 } from '../src/cache.ts'
 import { episodePaths } from '../src/paths.ts'
@@ -102,10 +102,9 @@ it('keeps an unreviewed separate sound available for a working preview while ref
 it('identifies the selected video if the evidence provider rejects with plain text', async () => {
   const f = await fixture()
   const reason = 'the observation record was withdrawn'
-  const verifier = (): Promise<void> => Promise.reject(reason)
+  const verifier = vi.fn<typeof verifiedSourceQaFixture>().mockRejectedValue(reason)
+  const approval = verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier)
 
-  await expect(verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier)).rejects.toMatchObject({
-    cause: reason,
-    message: expect.stringContaining(`${f.video}：${reason}`),
-  })
+  await expect(approval).rejects.toThrow(`${f.video}：${reason}`)
+  await expect(approval).rejects.toHaveProperty('cause', reason)
 })
