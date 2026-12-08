@@ -2,6 +2,15 @@
    font-weight: 500 in this UI — non-variable webfonts snap intermediate
    weights unpredictably across platforms. */
 body {
+  /* Platform marks retain their paired ink across both palettes. */
+  --dsw-alias-muse-data-hongguo: #c8423a;
+  --dsw-alias-muse-data-douyin: #596575;
+  --dsw-alias-muse-data-lvpaopao: #23804a;
+  --dsw-alias-muse-data-fanqie: #e07b39;
+  --dsw-alias-muse-data-qimao: #c99a2e;
+  --dsw-alias-muse-data-mark-ink-light: #fff;
+  --dsw-alias-muse-data-mark-ink-dark: #15151a;
+  --dsw-alias-muse-data-live: var(--dsw-static-blue-600);
   --dsw-static-amber-100: rgb(254, 245, 231);
   --dsw-static-amber-400: rgb(247, 173, 49);
   --dsw-static-amber-500: rgb(245, 158, 11);

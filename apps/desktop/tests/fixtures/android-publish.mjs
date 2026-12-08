@@ -54,7 +54,12 @@ export function spawn(command, args, options) {
     '-o', 'ProxyCommand=/usr/bin/false', 'root@118.196.56.250'])
   const remote = args.at(-1)
   assert.ok(remote.includes(` ${downloadRoot} `))
-  return spawnProcess('/bin/bash', ['-c', remote.replace(` ${downloadRoot} `, ` '${server}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
+  const serverPath = process.platform === 'win32' ? server.replaceAll('\\', '/') : server
+  const quoted = "'" + serverPath.replaceAll("'", "'\\''") + "'"
+  const script = remote.replace(` ${downloadRoot} `, ` ${quoted} `)
+  return spawnProcess(process.env.MUSE_ANDROID_FIXTURE_BASH ?? '/bin/bash', ['-c', script], {
+    ...options, env: { SystemRoot: process.env.SystemRoot, PATH: '/usr/bin:/bin' },
+  })
 }
 
 /**

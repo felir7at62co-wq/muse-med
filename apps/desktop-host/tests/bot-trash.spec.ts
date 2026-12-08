@@ -1,18 +1,26 @@
 /** The Bot recycle bin: the rules, the clear-out, and a real `bash -c` going through the replacement `rm`. */
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import Agents from '@deepseek-ai/dsh-agent'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
 import * as ShellEnv from '@deepseek-ai/dsh-shell-env'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as BotTrash from '../src/bot-trash.ts'
 import { DEFAULT_POLICY, classify, dayAge, dayName, parseRmArgs, readLogLine, trashPath } from '../src/bot-trash-rule.ts'
 import { appendLog, insideRoot, moveToTrash, purge, readLog, restore, sizeUpTo } from '../src/bot-trash-store.ts'
+import { parse } from 'yaml'
 
 const cleanups: Array<() => unknown> = []
 const originalPath = process.env['PATH']
@@ -460,10 +468,81 @@ describe('the plugin', () => {
     }
   })
 
+  it('is mounted a second time, as a second preset mounts it, as one contributor that lasts until the last mount is gone', async () => {
+    const t = await boot()
+    const second = t.ctx.plugin(BotTrash, {})
+    await second.await()
+    const root = async (): Promise<string> => (await t.sh('printf "%s" "$DSH_TRASH_ROOT"')).out
+
+    expect(t.ctx.shellEnv.list().filter(variable => variable.key === 'DSH_TRASH_ROOT')).toHaveLength(1)
+    expect(process.env['PATH']?.split(':').filter(directory => directory === join(import.meta.dirname, '..', 'bot-trash'))).toHaveLength(1)
+    expect(await root()).toBe(t.root)
+    await t.fiber.dispose()
+    expect(await root()).toBe(t.root)
+    await second.dispose()
+    expect(t.ctx.shellEnv.list()).toEqual([])
+    expect(await root()).toBe('')
+  })
+
   it('removes its variables when it is disposed', async () => {
     const t = await boot()
     expect(t.ctx.shellEnv.list()).not.toEqual([])
     await t.fiber.dispose()
     expect(t.ctx.shellEnv.list()).toEqual([])
+  })
+})
+
+describe('two presets that list the plugin, as the Host\'s presets do', () => {
+  const BOT_TRASH = '@deepseek-ai/dsh-desktop-host/bot-trash'
+
+  /** The `muse-bot-trash` row of one shipped preset, as the registry reads it. */
+  async function shippedRow(preset: string): Promise<{ id: string; name: string }> {
+    const source = await readFile(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8')
+    const rows = parse(source, { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => ({ __jsExpr: value }) }] }) as Array<{ id: string; name: string }>
+    const row = rows.find(candidate => candidate.id === 'muse-bot-trash')
+    expect(row, `${preset} lists the recycle bin`).toBeDefined()
+    return { id: 'muse-bot-trash', name: row?.name ?? '' }
+  }
+
+  it('mounts in both presets and gives every Agent of either preset the facts the replacement reads', async () => {
+    const root = temp('muse-bot-trash-presets-')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await ctx.plugin(Loader)
+    await ctx.plugin(SessionProjections)
+    await ctx.plugin(Agents)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(Tools)
+    await ctx.plugin(ShellEnv)
+    await ctx.plugin(AgentPresets, { default: 'short-drama' })
+    ctx.loader.internal = { version: 'v2', loadCache: new Map(),
+      register() { throw new Error('Unexpected loader hooks') },
+      getOrCreateModuleJob() { throw new Error('Unexpected loader job') },
+      resolveSync() { throw new Error('Unexpected loader resolution') },
+      load() { throw new Error('Unexpected loader load') }, async import(specifier: string) {
+        if (specifier !== BOT_TRASH) throw new Error(`Unexpected module ${specifier}`)
+        return BotTrash
+      } }
+    const [rowOfV1, rowOfV2] = [await shippedRow('short-drama'), await shippedRow('short-drama-v2')]
+    expect([rowOfV1.name, rowOfV2.name]).toEqual([BOT_TRASH, BOT_TRASH])
+
+    const unregisterV1 = await ctx.agentPresets.register({ id: 'short-drama', plugins: [rowOfV1] })
+    const unregisterV2 = await ctx.agentPresets.register({ id: 'short-drama-v2', plugins: [rowOfV2] })
+    expect(await ctx.agentPresets.resolve('short-drama')).not.toHaveProperty('broken')
+    expect(await ctx.agentPresets.resolve('short-drama-v2')).not.toHaveProperty('broken')
+
+    const bots = [await ctx.agentPresets.acquireScope('short-drama-v2'), await ctx.agentPresets.acquireScope('short-drama-v2'),
+      await ctx.agentPresets.acquireScope('short-drama')]
+    const asBot = (id: string): never => ({ agent: { session: { header: { id, cwd: root } } } }) as never
+    expect(ctx.shellEnv.list().filter(variable => variable.key === 'DSH_TRASH_ROOT')).toHaveLength(1)
+    for (const id of ['bot-a', 'bot-b', 'bot-c']) expect(ctx.shellEnv.collect(asBot(id)).DSH_TRASH_ROOT, id).toBe(root)
+
+    // One preset going away leaves the other mount, and the Agents still holding its revision, with the facts.
+    await unregisterV2()
+    expect(ctx.shellEnv.collect(asBot('bot-a')).DSH_TRASH_ROOT).toBe(root)
+    await unregisterV1()
+    for (const bot of bots) await bot[Symbol.asyncDispose]()
+    expect(ctx.shellEnv.list()).toEqual([])
+    expect(ctx.shellEnv.collect(asBot('bot-a'))).not.toHaveProperty('DSH_TRASH_ROOT')
   })
 })

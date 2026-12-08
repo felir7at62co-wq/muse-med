@@ -262,3 +262,13 @@ it('keeps the account gateway\'s money-ledger sentence for its 402 and fixed tex
   if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
   expect(policy.retryableCodes).not.toContain(MUSE_QUOTA_EXHAUSTED)
 })
+
+it('uses kilobytes for a sub-megabyte request limit', async () => {
+  async function* source(): AsyncGenerator<StreamChunk> {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'REQUEST_TOO_LARGE',
+      message: 'Request too large (limit 51200 bytes)', status: 413 } } }
+  }
+  expect(await collect(safeMuseModelStream(source, ignore))).toMatchObject([{
+    reason: { failure: { message: expect.stringContaining('50 KB'), status: 413 } },
+  }])
+})

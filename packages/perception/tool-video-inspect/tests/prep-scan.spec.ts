@@ -127,7 +127,7 @@ it('a rescan maps every earlier frame number to the new frame at the same source
   expect(after.frame_map).toMatchObject({ from_review_id: before.review_id, source_changed: false, changed: [],
     unchanged: before.total, unmatched: [] })
   const archive = after.frame_map?.file ?? ''
-  expect(archive).toContain(`frame-maps/${after.review_id}.json`)
+  expect(archive).toContain(join('frame-maps', `${after.review_id}.json`))
   const archivePath = isAbsolute(archive) ? archive : join(h.root, archive)
   const archived = JSON.parse(await readFile(archivePath, 'utf8')) as { to_review_id: string; pairs: Pair[] }
   expect(archived.to_review_id).toBe(after.review_id)

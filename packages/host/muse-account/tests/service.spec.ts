@@ -634,14 +634,23 @@ it('reads video batches, their estimates and the video models through the batche
     stop: vi.fn(async () => 'dropped' as const),
     estimate: vi.fn(async () => view),
     models: vi.fn(async () => [{ id: 'seedance-2', status: 'available' }]),
+    listing: vi.fn(async (): Promise<{ models: object[]; resolution_note?: string }> =>
+      ({ models: [{ id: 'seedance-2', status: 'available' }], resolution_note: '480p 便宜，是常用的' })),
   }
   await context.plugin(MuseAccountService, { controller, videoBatches: batches as never })
   const service = context.get('museAccount') as MuseAccountService
   expect(await service.videoModels()).toEqual([{ id: 'seedance-2', status: 'available' }])
+  // A card that shows the gateway's resolution remark reads it with the models.
+  expect(await service.videoModelListing()).toEqual({ models: [{ id: 'seedance-2', status: 'available' }], resolution_note: '480p 便宜，是常用的' })
+  batches.listing.mockResolvedValueOnce({ models: [] })
+  expect(await service.videoModelListing()).toEqual({ models: [] })
   expect(await service.videoBatch('vb0123456789', '3')).toBe(view)
   expect(batches.view).toHaveBeenCalledWith('vb0123456789', '3')
   expect(await service.videoEstimate('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })).toBe(view)
   expect(batches.estimate).toHaveBeenCalledWith('vb0123456789', { ratio: '9:16', from_episode: '1', to_episode: '10' })
+  // A card that still sends a sound choice has it dropped: sound is the model's own.
+  expect(await service.videoEstimate('vb0123456789', { model: 'seedance-2', resolution: '480p', audio: false } as never)).toBe(view)
+  expect(batches.estimate).toHaveBeenLastCalledWith('vb0123456789', { model: 'seedance-2', resolution: '480p' })
   await expect(service.videoEstimate('vb0123456789', { ratio: '5:4' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   await expect(service.videoBatch('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
   expect(await service.videoBatchActivity([SessionId('chat-1'), SessionId('part-1')])).toBe(activities)
@@ -649,16 +658,42 @@ it('reads video batches, their estimates and the video models through the batche
   await service.videoBatchStop('vb0123456789')
   expect(batches.stop).toHaveBeenCalledWith('vb0123456789')
   await expect(service.videoBatchStop('not-a-batch')).rejects.toMatchObject({ code: 'muse-gen/invalid-input' })
-  expect(await service.videoModelSettings({ model: 'old', ratio: '9:16', seconds: 'script', saved_at: 'x' }, 'seedance-2'))
-    .toEqual({ model: 'seedance-2', ratio: '9:16', seconds: 'script', saved_at: expect.any(String) as string })
-  await expect(service.videoModelSettings(undefined, 'kling-9')).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
-    details: { reason: '网关现在没有视频模型 kling-9。能用的：seedance-2。' } })
   const without = new Context()
   contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).videoModels()).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
-  await expect((without.get('museAccount') as MuseAccountService).videoModelSettings(undefined, 'seedance-2'))
+  await expect((without.get('museAccount') as MuseAccountService).saveVideoSettings('chat-1', { model: 'seedance-2' }))
     .rejects.toMatchObject({ code: 'muse-gen/not-offered' })
+})
+
+it('saves the video settings the person picked as the Bot\'s, and refuses a pick the gateway does not offer or a Session of no Bot', async () => {
+  const context = new Context()
+  contexts.push(context)
+  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
+  const controller = { status, logout: status, login: async () => { throw new Error('Unused fixture login') }, details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
+  const batches = { models: vi.fn(async () => [{ id: 'seedance-2', status: 'available', resolutions: ['480p', '720p'] }]) }
+  await context.plugin(MuseAccountService, { controller, videoBatches: batches as never })
+  const service = context.get('museAccount') as MuseAccountService
+  await expect(service.saveVideoSettings('chat-1', { model: 'seedance-2' })).rejects.toMatchObject({ code: 'muse-gen/unavailable' })
+  let stored: unknown = { model: 'old', ratio: '9:16', seconds: 'script', saved_at: 'x' }
+  const settings = { get: vi.fn(async () => stored),
+    set: vi.fn(async (_session: string, _name: string, value: unknown) => { stored = value }) }
+  context.provide('museBotSettings', settings)
+  const time = expect.any(String) as string
+  expect(await service.saveVideoSettings('chat-1', { model: 'seedance-2', resolution: '720p' }))
+    .toEqual({ model: 'seedance-2', resolution: '720p', ratio: '9:16', seconds: 'script', saved_at: time })
+  expect(settings.get).toHaveBeenCalledWith('chat-1', 'video')
+  expect(settings.set).toHaveBeenCalledWith('chat-1', 'video', { model: 'seedance-2', resolution: '720p', ratio: '9:16', seconds: 'script', saved_at: time })
+  await expect(service.saveVideoSettings('chat-1', { model: 'kling-9' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
+    details: { reason: '网关现在没有视频模型 kling-9。能用的：seedance-2。' } })
+  await expect(service.saveVideoSettings('chat-1', { model: 'seedance-2', resolution: '1080p' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
+    details: { reason: 'seedance-2 没有 1080p，可选 480p、720p。' } })
+  expect(settings.set).toHaveBeenCalledTimes(1)
+  settings.set.mockRejectedValueOnce(Object.assign(new Error('not a Bot'), { code: 'bot/not-a-bot' }))
+  await expect(service.saveVideoSettings('plain-1', { model: 'seedance-2' })).rejects.toMatchObject({ code: 'muse-gen/invalid-input',
+    details: { reason: '这个对话不属于任何 Bot，存不了视频设置。' } })
+  settings.set.mockRejectedValueOnce(new Error('disk full'))
+  await expect(service.saveVideoSettings('chat-1', { model: 'seedance-2' })).rejects.toMatchObject({ code: expect.stringMatching(/^muse-gen\//u) as string })
 })
 
 it.each([

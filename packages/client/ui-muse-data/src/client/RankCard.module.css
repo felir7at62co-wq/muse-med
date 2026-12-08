@@ -1,13 +1,15 @@
-.card { display:flex; flex-direction:column; gap:10px; max-width:640px; padding:12px 14px; border:1px solid var(--dsw-alias-border-default,var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2))); border-radius:16px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; }
+.card { display:flex; flex-direction:column; gap:10px; max-width:640px; padding:12px 14px; border:0.5px solid var(--dsw-alias-border-default,var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2))); border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:13px; }
 .head { display:flex; flex-direction:column; gap:6px; }
 .title { display:flex; align-items:center; gap:8px; min-height:28px; }
 .title strong { font-size:14px; font-weight:500; }
-.edited { padding:2px 8px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; }
+.edited { padding:2px 8px; border-radius:999px; corner-shape:round; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); font-size:12px; }
 .filters { display:flex; flex-wrap:wrap; gap:6px; }
 .filters button { height:28px; padding:0 8px 0 12px; font-size:12.5px; }
-.menu { flex-wrap:wrap; padding:8px; border-radius:12px; background:var(--dsw-alias-bg-layer-2); }
+.menu { flex-wrap:wrap; padding:8px; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-2); }
 .menu button { background:var(--dsw-alias-bg-layer-1); }
 .foot { display:flex; align-items:center; gap:8px; padding-top:4px; }
 .space { flex:1 1 auto; }
-.open { display:inline-flex; align-items:center; height:28px; padding:0 12px; border:1px solid var(--dsw-alias-border-default,var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2))); border-radius:999px; color:var(--dsw-alias-label-primary); font-size:12.5px; text-decoration:none; white-space:nowrap; }
-.open:hover { background:var(--dsw-alias-bg-layer-2); }
+.open { display:inline-flex; align-items:center; height:28px; padding:0 12px; border:0.5px solid var(--dsw-alias-border-default,var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2))); border-radius:999px; corner-shape:round; color:var(--dsw-alias-label-primary); font-size:12.5px; text-decoration:none; white-space:nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .open:hover { background:var(--dsw-alias-bg-layer-2); }
+}
