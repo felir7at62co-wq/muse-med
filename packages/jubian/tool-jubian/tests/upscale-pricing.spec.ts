@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { JubianClient, JubianLedger, readProjectBudget, updateUpscaleBatchBudget } from '@deepseek-ai/dsh-jubian'
+import { JubianClient, JubianLedger, readProjectBudget, reconcileUpscaleBatchCharges, updateUpscaleBatchBudget } from '@deepseek-ai/dsh-jubian'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MuseMediaPostprocessJobKey, MuseMediaPostprocessStatus, MuseMediaPostprocessSubmission } from '@deepseek-ai/dsh-muse-account'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -56,6 +56,7 @@ async function fixture(options: {
   orderStatus?: string
   secondOrder?: boolean
   failAccounting?: boolean
+  refreshHistory?: { status: 'succeeded' | 'failed'; realCost?: string; denyDetail?: boolean; currentOrderAppears?: boolean }
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-upscale-price-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
@@ -77,18 +78,29 @@ async function fixture(options: {
         if (options.catalogueOverflow) return new Response(JSON.stringify({ code: 200, data: [SEED_ROW] })
           .replace('"unitPrice":1', '"unitPrice":1e400'), { status: 200 })
         data = options.catalogue ?? [MEDIAKIT_ROW, SEED_ROW]
-      } else if (call.method === 'GET' && call.path === '/admin/aigc/video/task/42') {
-        data = { id: 42, taskType: 1, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      } else if (call.method === 'GET' && (call.path === '/admin/aigc/video/task/42'
+        || options.refreshHistory && call.path === '/admin/aigc/video/task/41')) {
+        data = { id: Number(url.pathname.split('/').at(-1)), taskType: 1, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
       } else if (url.pathname === '/admin/aigc/video/task/list' || url.pathname.startsWith('/admin/aigc/video/task/42900')) {
         const order = { id: 429001, taskType: 20, scriptId: 2708, episodeId: 46744, parentResultId: 123,
           taskStatus: options.orderStatus ?? 'running', estimatedCost: '1.6' }
-        const rows = options.existingOrder ? [order] : []
+        const old = { ...order, id: 429000, parentResultId: 321,
+          taskStatus: options.refreshHistory?.status ?? 'running', realCost: options.refreshHistory?.realCost }
+        if (url.pathname.endsWith('/429000') && options.refreshHistory?.denyDetail) {
+          return new Response(JSON.stringify({ code: 403, msg: 'denied' }), { status: 200 })
+        }
+        const reads = calls.filter(row => row.path.startsWith('/admin/aigc/video/task/list?')).length
+        const rows = options.existingOrder || (options.refreshHistory?.currentOrderAppears && reads >= 3) ? [order] : []
+        if (options.refreshHistory) rows.push(old)
         if (options.secondOrder) rows.push({ ...order, id: 429002 })
-        data = url.pathname.endsWith('/list') ? { rows, total: rows.length } : { ...order, id: Number(url.pathname.split('/').at(-1)) }
+        data = url.pathname.endsWith('/list') ? { rows, total: rows.length }
+          : url.pathname.endsWith('/429000') ? old : { ...order, id: Number(url.pathname.split('/').at(-1)) }
       } else if (call.method === 'POST' && url.pathname === '/admin/aigc/video/task/sub/list') {
-        data = call.body?.aigcVideoTaskId !== 42 ? { rows: [], total: 0 } : { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
-          duration: options.duration ?? 13.5, firstResultId: 123, parentResultId: 456,
-          resultList: [{ tosVideoUrl: options.sourceUrl?.() ?? 'https://media.example.test/source.mp4' }] }] }
+        const source = call.body?.aigcVideoTaskId
+        const rows = source === 42 || options.refreshHistory && source === 41 ? [{ id: 990, aigcVideoTaskId: source, taskStatus: 'succeeded',
+          duration: options.duration ?? 13.5, firstResultId: source === 42 ? 123 : 321, parentResultId: source === 42 ? 456 : 654,
+          resultList: [{ tosVideoUrl: options.sourceUrl?.() ?? 'https://media.example.test/source.mp4' }] }] : []
+        data = { rows, total: rows.length }
       } else if (call.method === 'POST' && call.path === '/aigc/storyboard/hdConversion') {
         if (options.submitInterrupted) throw new Error('Simulated provider interruption')
         if (options.failAccounting) await writeFile(join(root, '.authorization.lock'), 'concurrent accounting writer')
@@ -101,6 +113,18 @@ async function fixture(options: {
 }
 
 const pilotJobKey = brandString<MuseMediaPostprocessJobKey>('c'.repeat(64))
+
+async function reserveEarlierUpscale(ledger: JubianLedger, outcome: 'accepted' | 'unknown' = 'accepted') {
+  const initial = await readProjectBudget(ledger, 2708)
+  await updateUpscaleBatchBudget(ledger, { script_id: 2708, batch_id: 'two-joined-sources', source_task_ids: [41, 42], limit_cny: '2.00',
+    expected_revision: initial.revision, authorization: { kind: 'user-answer', reference: 'input/1', text: '高清专项2元，来源任务[41,42]' } })
+  const key = 'earlier-upscale'
+  await ledger.begin({ idempotencyKey: key, method: 'video_upscale', requestSha256: 'earlier-request', scriptId: 2708,
+    quotedAmount: '1.50', quoteUnit: 'CNY', upscaleSourceTaskId: 41, upscaleBatchId: 'two-joined-sources' })
+  await ledger.settle(key, { httpStatus: 200, applicationCode: 200, responseSha256: null, outcome })
+  await reconcileUpscaleBatchCharges(ledger, { script_id: 2708, batch_id: 'two-joined-sources',
+    charges: [{ source_task_id: 41, order_id: '429000', actual_cny: null, ledger_key: key }] })
+}
 
 function mediaKit(accepted: MuseMediaPostprocessSubmission, queried: MuseMediaPostprocessStatus,
   resolution: '720p' | '1080p' = '1080p') {
@@ -164,6 +188,65 @@ describe('approved MediaKit upscale pilot', () => {
     await expect(videoMethod(client, ledger, { ...args, idempotency_key: 'second-key' })).rejects.toThrow('原片已有本地高清预留')
     expect(paidCalls()).toHaveLength(1)
     expect(gateway.attempts().submissions).toBe(0)
+  })
+
+  it.each([{ status: 'succeeded', realCost: '0.225' }, { status: 'failed', realCost: '0' }] as const)(
+    'reconciles one stale accepted reservation with provider status $status before concurrent retries', async (refreshHistory) => {
+      const { client, ledger, calls, paidCalls } = await fixture({ refreshHistory: { ...refreshHistory, currentOrderAppears: true } })
+      await reserveEarlierUpscale(ledger)
+      const args = { ...ARGS, upscale_provider: 'jubian' as const }
+      const results = await Promise.all([videoMethod(client, ledger, args), videoMethod(client, ledger, args)])
+      expect(results).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'existing_order', submitted: false })]))
+      expect(paidCalls()).toHaveLength(0)
+      expect(calls.filter(call => call.path === '/admin/aigc/video/task/429000')).toHaveLength(1)
+      const batch = (await readProjectBudget(ledger, 2708)).upscale_batches?.[0]
+      expect(batch).toMatchObject({ limit_cny: '2.00', reserved_cny: '0.00' })
+      expect(Number(batch?.actual_cny)).toBe(Number(refreshHistory.realCost))
+    },
+  )
+
+  it('submits once under the requested key when the refreshed order leaves enough allowance', async () => {
+    const { client, ledger, calls, paidCalls } = await fixture({ refreshHistory: { status: 'succeeded', realCost: '0.225' } })
+    await reserveEarlierUpscale(ledger)
+    const args = { ...ARGS, upscale_provider: 'jubian' as const }
+    const results = await Promise.all([videoMethod(client, ledger, args), videoMethod(client, ledger, args)])
+    expect(results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ outcome: 'accepted', replayed: false }), expect.objectContaining({ outcome: 'accepted', replayed: true }),
+    ]))
+    expect(await ledger.find(ARGS.idempotency_key)).toMatchObject({ upscale_source_task_id: 42, upscale_batch_id: 'two-joined-sources' })
+    expect(paidCalls()).toHaveLength(1)
+    expect(calls.filter(call => call.path === '/admin/aigc/video/task/429000')).toHaveLength(1)
+  })
+
+  it.each([{ status: 'failed' }, { status: 'succeeded', denyDetail: true }, { status: 'succeeded', realCost: '1.4' }] as const)(
+    'preserves the budget refusal after one unresolved, failed or insufficient reconciliation', async (refreshHistory) => {
+      const { client, ledger, calls, paidCalls } = await fixture({ refreshHistory })
+      await reserveEarlierUpscale(ledger)
+      await expect(videoMethod(client, ledger, { ...ARGS, upscale_provider: 'jubian' })).rejects.toMatchObject({
+        code: 'BUDGET_EXCEEDED', message: expect.stringContaining('realCost' in refreshHistory ? '0.60 元' : 'refresh_upscale_batch'),
+      })
+      expect(calls.filter(call => call.path === '/admin/aigc/video/task/429000')).toHaveLength(1)
+      expect(paidCalls()).toHaveLength(0)
+      expect(await ledger.find(ARGS.idempotency_key)).toBeUndefined()
+    },
+  )
+
+  it('does not refresh a genuinely insufficient first-order budget without an accepted reservation', async () => {
+    const { client, ledger, calls, paidCalls } = await fixture()
+    const before = await readProjectBudget(ledger, 2708)
+    await updateUpscaleBatchBudget(ledger, { script_id: 2708, batch_id: 'first-source', source_task_ids: [42], limit_cny: '1.00',
+      expected_revision: before.revision, authorization: { kind: 'user-answer', reference: 'input/1', text: '高清专项1元' } })
+    await expect(videoMethod(client, ledger, { ...ARGS, upscale_provider: 'jubian' })).rejects.toThrow('高清报价超过专项剩余额度 1.00 元。')
+    expect(calls.filter(call => call.path.startsWith('/admin/aigc/video/task/list?'))).toHaveLength(1)
+    expect(paidCalls()).toHaveLength(0)
+  })
+
+  it('leaves an unconfirmed local reservation untouched without treating it as an accepted order', async () => {
+    const { client, ledger, calls, paidCalls } = await fixture({ refreshHistory: { status: 'succeeded', realCost: '0.225' } })
+    await reserveEarlierUpscale(ledger, 'unknown')
+    await expect(videoMethod(client, ledger, { ...ARGS, upscale_provider: 'jubian' })).rejects.toThrow('高清报价超过专项剩余额度 0.50 元。')
+    expect(calls.filter(call => call.path === '/admin/aigc/video/task/429000')).toHaveLength(0)
+    expect(paidCalls()).toHaveLength(0)
   })
 
   it('retains the returned cloud task during a post-acceptance budget refresh failure', async () => {

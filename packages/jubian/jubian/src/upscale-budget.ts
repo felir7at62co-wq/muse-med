@@ -212,7 +212,21 @@ export function checkUpscale(batches: Record<string, UpscaleBatch>, project: num
     return refused('原视频已有高清单或收费预留，请沿原单查进度和结果。')
   }
   if (quote?.unit !== 'CNY' || !quote.amount || money(quote.amount) <= 0n) return refused('高清专项缺少正数人民币报价。')
-  if (money(quote.amount) > money(balance.remaining_cny)) return refused('高清报价超过专项剩余额度 ' + balance.remaining_cny + ' 元。')
+  if (money(quote.amount) > money(balance.remaining_cny)) {
+    const reason = '高清报价超过专项剩余额度 ' + balance.remaining_cny + ' 元。'
+    if (money(balance.reserved_cny) === 0n) return refused(reason)
+    const acceptedHold = records.some((row) => {
+      const original = row.upscale_source_task_id
+      return row.script_id === project && row.method === 'video_upscale' && row.upscale_batch_id === id
+        && row.outcome === 'accepted' && original !== undefined && batch.source_task_ids.includes(original)
+        && row.quote_unit === 'CNY' && row.quoted_amount !== null && money(row.quoted_amount) > 0n
+        && !batch.charges?.some(charge => charge.source_task_id === original && charge.actual_cny !== null)
+    })
+    if (!acceptedHold) return refused(reason)
+    const refresh = { action: 'refresh_upscale_batch', script_id: project, batch_id: id }
+    return { ...refused(reason + `可用 jubian_budget ${JSON.stringify(refresh)} 核对本批原单，再沿原幂等键重试。`),
+      upscaleBatchId: id, upscaleBalance: balance }
+  }
   return { status: 'authorized', reason: '', chargedAmount: quote.amount, chargedUnit: 'CNY',
     settledCents: 0, reservedCents: 0, upscaleBatchId: id, upscaleBalance: balance }
 }
