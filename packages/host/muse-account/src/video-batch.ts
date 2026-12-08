@@ -344,8 +344,14 @@ const round = (value: number): number => Math.round(value * 1000) / 1000
 const now = (): string => new Date().toISOString()
 const yuan = (amount: number): string => (amount / 100).toFixed(2)
 const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
-const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
-  values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+function sumOrNull(values: ReadonlyArray<number | null>): number | null {
+  let total = 0
+  for (const value of values) {
+    if (value === null) return null
+    total += value
+  }
+  return total
+}
 /** What a shot has cost so far: its job's reported cost and earlier failed attempts. */
 const spentOf = (shot: ShotRecord): number => (shot.cost?.fen ?? 0) + shot.earlier_fen
 /** Spending the spending line counts: what the shots cost so far, with a done shot the gateway did not price counted at its estimate. */

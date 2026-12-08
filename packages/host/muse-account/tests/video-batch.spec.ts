@@ -1,5 +1,5 @@
 /** Video batches: planning and the gateway estimate, the background runner, stopping, resuming, restarts and the read model. */
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -949,20 +949,21 @@ it('uploads a first frame from the workspace and preserves an output with unknow
   expect(submitted[0]?.body).toMatchObject({ first_frame: 'up-frame.png', model: 'seedance-2.5' })
   expect(submitted[0]?.body).not.toHaveProperty('ratio')
   expect(submitted[0]?.body).not.toHaveProperty('resolution')
-  expect((await onDisk(folder, initial.batch_id))[0]?.outputs).toEqual([{ ref: output.ref }])
+  await vi.waitFor(async () => {
+    expect((await onDisk(folder, initial.batch_id))[0]?.outputs).toEqual([{ ref: output.ref }])
+  })
 })
 
-it('stops locally when a shot needs an uploaded file but the turn has no workspace', async () => {
+it('rejects a file-backed draft if the confirming turn has no workspace', async () => {
   const { client } = gateway()
   const { batches, upload } = await setup(client)
   const draft = await batches.plan({
     batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
     episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
   })
-  const view = await batches.start(draft, { sessionId: 'fixture-session', cwd: null })
-  const stopped = await settled(batches, view.batch_id)
-  expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '序章' } })
-  expect(stopped.stop?.text).toContain('工作目录')
+  const failure = await batches.start(draft, { sessionId: 'fixture-session' }).catch((error: unknown) => error)
+  expect(failure).toMatchObject({ code: 'invalid-input' })
+  expect(JSON.stringify(failure)).toContain('工作目录')
   expect(upload).not.toHaveBeenCalled()
   expect(client.submit).not.toHaveBeenCalled()
 })
@@ -975,4 +976,66 @@ it('keeps a shot uncertain when the gateway cannot confirm an accepted job', asy
     state: 'stopped', totals: { uncertain: 1 },
     stop: { reason: 'uncertain', episode: '序章', text: '网关不确定供应商是否受理了这个镜头。' },
   })
+})
+
+it('keeps a named batch stable without a conversation', () => {
+  expect(videoBatchId(undefined, 'workspace-preview')).toBe(videoBatchId(undefined, 'workspace-preview'))
+  expect(videoBatchId(undefined, 'workspace-preview')).not.toBe(videoBatchId('another-session', 'workspace-preview'))
+})
+
+it('does not submit an unconfirmed draft after its service has closed', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5])] })
+  await batches.dispose()
+  await expect(batches.quote(draft)).rejects.toMatchObject({ code: 'unavailable' })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps the completed batch when its end notification fails', async () => {
+  const { client } = gateway()
+  const { batches, notify, warn, folder } = await setup(client)
+  const failure = new Error('fixture conversation no longer reachable')
+  notify.mockRejectedValueOnce(failure)
+  const view = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith('muse-account: the end of video batch ' + view.batch_id + ' could not be told to its conversation', failure)
+  })
+  expect(batches.view(view.batch_id).state).toBe('done')
+  expect((await onDisk(folder, view.batch_id))[0]?.state).toBe('done')
+})
+
+it('warns when the host cannot start a batch runner', async () => {
+  const { client } = gateway()
+  const failure = new Error('fixture worker unavailable')
+  const { batches, warn } = await setup(client, { detach: async () => { throw failure } })
+  const view = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith('muse-account: the runner of video batch ' + view.batch_id + ' failed', failure)
+  })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('warns if a batch cannot be saved after the storage folder changes', async () => {
+  const { client } = gateway()
+  const { batches, folder, warn } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await rmdir(folder)
+  await writeFile(folder, 'fixture file in place of directory')
+  await batches.quote(draft)
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(warn.mock.calls[0]?.[0]).toContain('was not written')
+  expect(await readFile(folder, 'utf8')).toBe('fixture file in place of directory')
+})
+
+it('persists progress while the gateway job is still running', async () => {
+  const { client } = gateway(() => ({ state: 'running', progress: 0.45 }))
+  const { batches, folder } = await setup(client)
+  const initial = await started(batches, [episode('1', [5])])
+  await vi.waitFor(async () => {
+    expect((await onDisk(folder, initial.batch_id))[0]).toMatchObject({ state: 'running', progress: 0.45 })
+  }, { timeout: 5000 })
+  await batches.dispose()
 })
