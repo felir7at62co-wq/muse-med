@@ -192,3 +192,126 @@ test('summaries book refunds when made and keep original call and service counts
  assert.equal(s.charge('chat:paid').micros,2*Y);
  assert.deepEqual(s.totals({accounts:[],by:'day'}),[]);
 });
+
+const DAY=86_400_000,bj=time=>Date.parse(time+'+08:00'),NOW=bj('2026-12-07T15:00:00');
+/** A ledger up to 2026-12-07 15:00 Beijing: last month, six days of this month, today, re-settles, a release, a running hold and corrections. */
+function monthLedger(){
+ const clock={t:0},db=new DatabaseSync(':memory:'),s=createCreditStore(db,{migrate:true,now:()=>clock.t});
+ const at=(time,work)=>{clock.t=bj(time);work();};
+ at('2026-11-10T10:00:00',()=>s.settle({key:'chat:eve',micros:900,account:'eve',kind:'chat',units:{input:9,output:1}}));
+ at('2026-11-20T10:00:00',()=>s.settle({key:'chat:nov',micros:1000,account:'ann',kind:'chat',units:{input:10,output:5}}));
+ // Held just before midnight on the last day of November, settled after it, then re-settled at 剧变's amount two days later.
+ at('2026-11-30T23:59:30',()=>s.hold({key:'gen:late',account:'bob',kind:'video',micros:5000}));
+ at('2026-12-01T00:00:30',()=>s.settle({key:'gen:late',micros:4000,units:{seconds:5}}));
+ at('2026-12-01T00:45:00',()=>s.settle({key:'chat:early',micros:50,account:'cat',kind:'chat',units:{input:5,output:5}}));
+ at('2026-12-01T09:00:00',()=>s.settle({key:'chat:d1',micros:2000,account:'ann',kind:'chat',units:{input:100,output:50},labels:{basis:'list'}}));
+ at('2026-12-01T23:59:50',()=>s.hold({key:'gen:img',account:'ann',kind:'image',micros:3000}));
+ at('2026-12-02T00:00:10',()=>s.settle({key:'gen:img',micros:2500,units:{images:2}}));
+ at('2026-12-02T12:00:00',()=>s.settle({key:'search:u',micros:0,account:'cat',kind:'search',units:{searches:1},labels:{basis:'unpriced'}}));
+ at('2026-12-02T13:00:00',()=>s.hold({key:'chat:fail',account:'bob',kind:'chat',micros:800}));
+ at('2026-12-02T13:00:05',()=>s.release('chat:fail'));
+ at('2026-12-02T14:00:00',()=>s.settle({key:'chat:zero',micros:300,account:'bob',kind:'chat',units:{input:40,output:0}}));
+ at('2026-12-03T09:00:00',()=>s.settle({key:'gen:late',micros:4500,state:'exact'}));
+ at('2026-12-03T10:00:00',()=>s.settle({key:'asr:1',micros:1500,account:'cat',kind:'asr',units:{seconds:95.5}}));
+ at('2026-12-03T11:00:00',()=>s.settle({key:'gen:vid',micros:7000,account:'ann',kind:'video'}));
+ at('2026-12-03T21:00:00',()=>s.settle({key:'asr:late',micros:70,account:'dave',kind:'asr',units:{seconds:12.25}}));
+ at('2026-12-04T10:00:00',()=>s.settle({key:'gen:img',micros:2600,state:'exact',labels:{basis:'supplier'}}));
+ at('2026-12-05T10:00:00',()=>s.correct({correctionId:'fix-1',chargeKey:'chat:d1',micros:-500,reason:'refund'}));
+ at('2026-12-06T09:00:00',()=>s.correct({correctionId:'fix-2',chargeKey:'chat:nov',micros:300,reason:'back-charge'}));
+ at('2026-12-06T09:30:00',()=>s.correct({correctionId:'fix-3',chargeKey:'gen:late',micros:200,reason:'back-charge'}));
+ at('2026-12-06T10:00:00',()=>assert.equal(s.refundZeroOutput({correctionId:'zero-1',chargeKey:'chat:zero',before:clock.t,reason:'no output'}),-300));
+ at('2026-12-07T08:00:00',()=>s.settle({key:'chat:today',micros:100,account:'ann',kind:'chat',units:{input:7,output:3}}));
+ at('2026-12-07T14:00:00',()=>s.hold({key:'gen:running',account:'bob',kind:'image',micros:900}));
+ at('2026-12-07T14:30:00',()=>{s.hold({key:'chat:cat',account:'cat',kind:'chat',micros:600});s.settle({key:'chat:cat',micros:250,units:{input:20,output:9}});});
+ at('2026-12-07T14:40:00',()=>s.correct({correctionId:'fix-4',chargeKey:'asr:1',micros:-200,reason:'refund'}));
+ at('2026-12-07T14:59:00',()=>s.settle({key:'chat:dave',micros:10,account:'dave',kind:'chat',units:{input:1,output:1}}));
+ clock.t=NOW;
+ return {db,s,clock};
+}
+
+/** The summary as a plain scan: every charge created in [from, to) and every correction booked in it, summed from the raw rows. */
+function scanTotals(db,{accounts=null,by,from=0,to=Number.MAX_SAFE_INTEGER}){
+ const charges=new Map(db.prepare('SELECT * FROM charges').all().map(row=>[row.key,row])),groups=new Map();
+ const unitsOf=(kind,units)=>kind==='chat'?(units.input??0)+(units.output??0):units[{image:'images',search:'searches'}[kind]??'seconds']??null;
+ const add=(row,at,sums)=>{
+  if(at<from||at>=to||accounts&&!accounts.includes(row.account))return;
+  const key=by==='day'?new Date(at+28_800_000).toISOString().slice(0,10):row[by];
+  const group=groups.get(key)??{key,calls:0,micros:0,held:0,estimated:0,priced:0,unpriced:0,units:null};
+  for(const [name,value] of Object.entries(sums))group[name]=name!=='units'?group[name]+value:value===null?group.units:(group.units??0)+value;
+  groups.set(key,group);
+ };
+ for(const row of charges.values()){
+  const settled=row.state==='estimated'||row.state==='exact';
+  add(row,row.created_at,{calls:1,micros:row.micros??0,held:row.held,estimated:Number(row.state==='estimated'),priced:Number(settled&&row.basis!=='unpriced'),
+   unpriced:Number(settled&&row.basis==='unpriced'),units:unitsOf(row.kind,JSON.parse(row.units_json))});
+ }
+ for(const fix of db.prepare('SELECT * FROM corrections').all()){const row=charges.get(fix.charge_key);add(row,fix.created_at,{micros:fix.micros,units:unitsOf(row.kind,{})});}
+ const descending=(a,b)=>a===b?0:a===null?1:b===null?-1:a<b?1:-1;
+ return [...groups.values()].sort((a,b)=>b.micros+b.held-a.micros-a.held||descending(a.key,b.key))
+  .map(({units,...group})=>by==='kind'&&units!==null?{...group,units}:group);
+}
+
+const WINDOWS=[
+ ['this month',bj('2026-12-01T00:00:00'),NOW+1],['last month',bj('2026-11-01T00:00:00'),bj('2026-12-01T00:00:00')],['everything',undefined,undefined],
+ ['7 days',NOW-7*DAY,NOW+1],['31 days',NOW+1-31*DAY,NOW+1],['long partial first and last days',bj('2026-12-01T02:00:00'),bj('2026-12-03T20:00:00')],
+ ['short partial first and last days',bj('2026-12-01T20:00:00'),bj('2026-12-03T03:00:00')],['a short part of one day',bj('2026-12-02T11:00:00'),bj('2026-12-02T13:30:00')],
+ ['most of one day',bj('2026-12-02T01:00:00'),bj('2026-12-02T23:00:00')],['one whole day',bj('2026-12-02T00:00:00'),bj('2026-12-03T00:00:00')],
+ ['corrections only',bj('2026-12-05T00:00:00'),bj('2026-12-06T00:00:00')],['across midnight',bj('2026-11-30T23:00:00'),bj('2026-12-01T01:00:00')],['empty',NOW,NOW],
+];
+const PEOPLE=[null,['ann'],['bob','cat'],['eve'],[]];
+/** Assert every window, grouping and account selection against the scan; returns how many groups were compared. */
+function matchesScan(s,db,groupings=['account','kind','day']){
+ let groups=0;
+ for(const [name,from,to] of WINDOWS)for(const by of groupings)for(const accounts of PEOPLE){
+  const query={accounts,by,...from===undefined?{}:{from,to}},expected=scanTotals(db,query);
+  assert.deepEqual(s.totals(query),expected,`${name} by ${by} for ${JSON.stringify(accounts)}`);groups+=expected.length;
+ }
+ return groups;
+}
+
+test('summaries by account and kind equal a scan of every charge and correction in the window',()=>{
+ const {db,s}=monthLedger();
+ assert.ok(matchesScan(s,db)>=250,'the 195 summaries compared are mostly not empty');
+ const month={from:bj('2026-12-01T00:00:00'),to:NOW+1};
+ assert.deepEqual(s.totals({...month,by:'account'}).map(row=>[row.key,row.micros,row.held,row.calls]),
+  [['ann',11500,0,4],['cat',1600,0,4],['bob',200,900,3],['dave',80,0,2]]);
+ assert.deepEqual(s.totals({...month,by:'kind'}).find(row=>row.key==='image'),{key:'image',calls:2,micros:2600,held:900,estimated:0,priced:1,unpriced:0,units:2});
+});
+
+test('summaries read whole days from charge_days only while its build mark is present',()=>{
+ const {db,s}=monthLedger(),month={by:'account',from:bj('2026-12-01T00:00:00'),to:NOW+1};
+ db.exec("UPDATE charge_days SET micros=micros+1 WHERE account='ann' AND day="+bj('2026-12-03T00:00:00'));
+ assert.equal(s.totals(month).find(row=>row.key==='ann').micros,11501);
+ db.exec("DELETE FROM meta WHERE key='charge_days_build'");
+ assert.equal(s.totals(month).find(row=>row.key==='ann').micros,11500);
+ matchesScan(s,db,['account','kind']);
+});
+
+test('charge_days kept by the triggers through every write equals a fresh build from the charges',()=>{
+ const {db,clock}=monthLedger(),rows=()=>db.prepare('SELECT * FROM charge_days ORDER BY day,account,kind').all().map(row=>({...row}));
+ db.exec("DELETE FROM charges WHERE key='chat:dave'");
+ const kept=rows();
+ assert.ok(kept.some(row=>row.units===null&&row.units_n===0),'a day whose charges carry no units keeps units null');
+ db.exec("DELETE FROM meta WHERE key='charge_days_build'");createCreditStore(db,{migrate:true,now:()=>clock.t});
+ assert.deepEqual(rows(),kept);
+});
+
+test('a ledger without charge_days is summarized by scanning until a migrating open builds it, once per mark',()=>{
+ const {db,s,clock}=monthLedger();
+ db.exec("DROP TRIGGER charge_days_insert;DROP TRIGGER charge_days_update;DROP TRIGGER charge_days_delete;DROP TABLE charge_days;DELETE FROM meta WHERE key='charge_days_build'");
+ clock.t=NOW+60_000;s.settle({key:'gen:running',micros:850,units:{images:1}});s.settle({key:'chat:new',micros:20,account:'eve',kind:'chat',units:{input:2,output:2}});
+ matchesScan(createCreditStore(db),db,['account','kind']);
+ const gateway=createCreditStore(db,{migrate:true,now:()=>clock.t});
+ matchesScan(gateway,db,['account','kind']);
+ db.exec("UPDATE charge_days SET calls=calls+1 WHERE account='eve'");
+ createCreditStore(db,{migrate:true,now:()=>clock.t});
+ assert.equal(db.prepare("SELECT sum(calls) n FROM charge_days WHERE account='eve'").get().n,4,'a second migrating open does not rebuild');
+});
+
+test('daily books corrections and later re-settles on the Beijing day the charge was created; summaries book corrections when made',()=>{
+ const {s}=monthLedger();
+ assert.deepEqual(s.spending({account:'ann'}).byDay,[{day:'2026-11-20',micros:1300},{day:'2026-12-01',micros:4100},{day:'2026-12-03',micros:7000},{day:'2026-12-07',micros:100}]);
+ assert.deepEqual(s.spending({account:'bob'}),{byKind:[{kind:'video',calls:1,micros:4700},{kind:'chat',calls:1,micros:0}],byDay:[{day:'2026-11-30',micros:4700},{day:'2026-12-02',micros:0}]});
+ assert.deepEqual(s.totals({accounts:['ann'],by:'day'}).map(row=>[row.key,row.micros]).sort(),
+  [['2026-11-20',1000],['2026-12-01',4600],['2026-12-03',7000],['2026-12-05',-500],['2026-12-06',300],['2026-12-07',100]]);
+});
