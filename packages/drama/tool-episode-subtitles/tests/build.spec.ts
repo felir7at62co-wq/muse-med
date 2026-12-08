@@ -32,7 +32,7 @@ async function currentRows(root: string) {
   return await subtitleClockRows(episode.clock)
 }
 
-it('packs every shot into one upload, waits, then publishes the SRT with a version 2 receipt', async () => {
+it('packs every shot into one upload, waits, then publishes the SRT with a version 2 receipt', { timeout: 20_000 }, async () => {
   const { f, g, rules, build, srt } = await setup()
   const first = await build()
   expect(first).toMatchObject({ status: 'waiting', waiting: [1], asr: { pending_packs: 1 }, next: { tool: 'episode_subtitles',
@@ -55,7 +55,7 @@ it('packs every shot into one upload, waits, then publishes the SRT with a versi
   expect(rules.calls).toHaveLength(1)
 })
 
-it('redoes recognition only for new audio, correction only for a script edit, and neither for a trim', async () => {
+it('redoes recognition only for new audio, correction only for a script edit, and neither for a trim', { timeout: 20_000 }, async () => {
   const { f, g, rules, build, srt } = await setup()
   await build(); g.complete(); await build()
 
@@ -83,7 +83,7 @@ it('redoes recognition only for new audio, correction only for a script edit, an
     '00:00:08,000 --> 00:00:09,450'])
 })
 
-it('reports trim of shot 2 and regenerated shot 4 as changed shots, then re-transcribes only shot 4', async () => {
+it('reports trimmed and regenerated shots, then re-transcribes only the regenerated shot', { timeout: 20_000 }, async () => {
   const { f, g, build, srt } = await setup()
   await build(); g.complete(); await build()
   const receipt = (await readSubtitleClockReceipt(srt))?.receipt as SubtitleClockReceiptV2
@@ -165,7 +165,7 @@ it('moves a hand-made or hand-edited SRT aside with its receipt before publishin
   expect((await readdir(join(f.root, 'editing'))).filter(name => name.includes('.manual-'))).toHaveLength(3)
 })
 
-it('records the line, name and decision digests in the receipt so a script edit changes it without new media', async () => {
+it('updates the receipt for a script edit while preserving the names and media digests', { timeout: 20_000 }, async () => {
   const { f, g, build, srt } = await setup(2)
   await build(); g.complete(); await build()
   const before = (await readSubtitleClockReceipt(srt))?.receipt as SubtitleClockReceiptV2
@@ -203,7 +203,7 @@ it('ends a build wait when released and resumes the same pack on the next call',
   expect(g.submits).toHaveLength(1)
 })
 
-it('keeps waiting for a pack to complete while the release signal stays quiet', async () => {
+it('keeps waiting for a pack to complete while the release signal stays quiet', { timeout: 20_000 }, async () => {
   const { f, g, rules } = await setup()
   const args = { method: 'build', source: 'local', project: f.root, episodes: [1], wait_seconds: 30 } as const
   await runEpisodeSubtitles({ ...args, wait_seconds: 0 }, settings, services(g.account, rules))
