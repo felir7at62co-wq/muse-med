@@ -831,6 +831,71 @@ it('does not create when an upload is active or the journal changes before confi
   expect(f.spend.ask).toHaveBeenCalledTimes(1)
 })
 
+it('recovers a completed drama creation after the journal write fails', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  const rename = vi.spyOn(fs, 'rename')
+  onTestFinished(() => { rename.mockRestore() })
+  f.client.shellCreate.mockImplementationOnce(async (requestId) => {
+    rename.mockRejectedValueOnce(new Error('Fixture could not replace the journal'))
+    return { request_id: requestId, created: true, drama: drama() }
+  })
+  const first = await f.call({ folder: '样片' })
+  expect(first).toMatchObject({ state: 'error', code: 'record-not-written', drama: { id: '88' } })
+  expect(f.fetcher).not.toHaveBeenCalled()
+  const request = (await f.record('样片')).create
+  if (request === null) throw new Error('Expected the prior creation request')
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: request.requestId, state: 'created', drama_id: '88' })
+  expect(await f.call({ folder: '样片' })).toMatchObject({ state: 'ok', drama: { id: '88' } })
+  expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
+  expect(f.client.shellRegister).toHaveBeenCalledTimes(1)
+})
+
+it.each(['none', 'uncertain', 'created'] as const)('checks a lost creation reply against the gateway state (%s)', async (state) => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  let queries = 0
+  f.client.shellCreateStatus.mockImplementation(async (requestId) => {
+    const reported = queries++ === 0 ? 'none' : state
+    return { request_id: requestId, state: reported, drama_id: reported === 'created' ? '88' : null }
+  })
+  f.client.shellCreate.mockRejectedValueOnce(new Error('Fixture lost the creation reply'))
+  const result = await f.call({ folder: '样片' })
+  if (state === 'none') expect(result).toMatchObject({ code: 'upstream-failed' })
+  if (state === 'uncertain') expect(result).toMatchObject({ code: 'create-uncertain' })
+  if (state === 'created') expect(result).toMatchObject({ state: 'ok', drama: { id: '88' } })
+  expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
+  expect(f.client.shellRegister).toHaveBeenCalledTimes(state === 'created' ? 1 : 0)
+  expect((await f.record('样片')).create === null).toBe(state !== 'uncertain')
+})
+
+it('uses the connector file list to recover after a registration could not be recorded locally', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  const rename = vi.spyOn(fs, 'rename')
+  onTestFinished(() => { rename.mockRestore() })
+  const register = f.client.shellRegister.getMockImplementation()
+  if (register === undefined) throw new Error('Expected a registration fixture')
+  f.client.shellRegister.mockImplementationOnce(async (...args) => {
+    const item = await register(...args)
+    rename.mockRejectedValueOnce(new Error('Fixture could not replace the journal'))
+    return item
+  })
+  const args = { folder: '样片', drama_id: '88' }
+  expect(await f.call(args)).toMatchObject({
+    state: 'error', code: 'record-not-written', uploaded: [{ name: '第1集.mp4' }],
+  })
+  expect(await f.call(args)).toMatchObject({ state: 'ok', alreadyInShell: 1, uploaded: [] })
+  expect(f.client.shellRegister).toHaveBeenCalledTimes(1)
+  expect(f.fetcher).toHaveBeenCalledTimes(1)
+})
+
 it('an answer 剧壳 refused before acting is a failure, not a doubt', async () => {
   const f = await fixture()
   await dramaFolder(f.cwd)
