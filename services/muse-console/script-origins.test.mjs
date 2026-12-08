@@ -156,7 +156,7 @@ test('上线平台 and 授权 hold one code each, share the tag log with undo, n
  assert.deepEqual([row.release,row.license],['hongguo',null]);
 });
 
-test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 授权, and the script page counts each episode\'s Chinese characters',()=>{
+test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 授权, and the script page counts each episode\'s 字数 (letters and digits, no punctuation)',()=>{
  const lineage={source:{value:'hongguo_video',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
  const made={source:null,method:{value:'换梗',by:'u3',inferred:false},parent:{id:1,title:'甲',version:2,inferred:true},root:{id:1,title:'甲'},origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
  const tags={audience:[{value:'熟龄女性·家庭婚姻',by:'system'}],genre:[{value:'都市',by:'u3'}],custom:[]};
@@ -176,8 +176,8 @@ test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 
  const page=scriptBody({base:'/console',script:{id:1,title:'甲',kind:'transcribe',status:'checking',current_version:1,episodes:2,chars:20,cpm:null,claim:null},versions:[],version:1,episodes,
   tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:true,csrf:'t'});
  assert.doesNotMatch(page,/上线平台|choice_release/);
- assert.match(page,/<span class="ec" title="汉字">10 字<\/span>/,'punctuation is not counted');
- assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
+ assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">10 字数<\/span>/,'punctuation is not counted');
+ assert.match(page,/<span title="字数（不含标点），生产标准按它算">每集 <b>7<\/b> 字数 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
 
 test('a version that went in with reminders says so on the script page, with who allowed it and what the reminders were',()=>{

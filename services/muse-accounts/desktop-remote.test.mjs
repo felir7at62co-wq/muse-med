@@ -20,11 +20,24 @@ async function fixture(t){
  const cookie=login.headers.get('set-cookie').split(';')[0];return {base,origin,cookie,account,store,cloudStarts:()=>cloudStarts};
 }
 
-test('desktop website login opens the workbench and an offline computer list without starting a cloud agent',async t=>{
+test('desktop website login opens the console home and an offline computer list without starting a cloud agent',async t=>{
  const f=await fixture(t);const home=await fetch(f.base+'/',{headers:{cookie:f.cookie},redirect:'manual'});
- assert.equal(home.status,303);assert.equal(home.headers.get('location'),'/workbench');
+ assert.equal(home.status,303);assert.equal(home.headers.get('location'),'/console/');
  const response=await fetch(f.base+'/computers',{headers:{cookie:f.cookie}});
  assert.equal(response.status,200);assert.match(await response.text(),/您的电脑上的 Muse 未启动/);assert.equal(f.cloudStarts(),0);
+});
+
+test('the retired organization overview page leads to the console home while its JSON stays for the console and the host',async t=>{
+ const f=await fixture(t);const get=(path,init={})=>fetch(f.base+path,{headers:{cookie:f.cookie},redirect:'manual',...init});
+ for(const path of ['/workbench','/workbench?scope=organization&q=a&from=2026-12-01&to=2026-12-07']){
+  const old=await get(path);assert.equal(old.status,303,path);assert.equal(old.headers.get('location'),'/console/',path);
+ }
+ assert.equal((await get('/workbench',{method:'POST',headers:{cookie:f.cookie,origin:f.origin}})).status,405);
+ const unknown=await get('/no-such-file.js');assert.notEqual(unknown.status,200);
+ for(const path of ['/workbench.js','/workbench.css']){const asset=await get(path);assert.equal(asset.status,unknown.status,path);}
+ const answer=await get('/api/workbench?scope=self');assert.equal(answer.status,200);
+ const model=await answer.json();assert.equal(model.me.id,f.account.id);assert.deepEqual(model.members.map(member=>member.id),[f.account.id]);
+ assert.equal(Object.hasOwn(model,'links'),false);assert.equal(f.cloudStarts(),0);
 });
 
 test('desktop status and computer list require login and start no cloud agent',async t=>{

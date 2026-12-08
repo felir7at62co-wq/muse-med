@@ -10,6 +10,9 @@ import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
+// The built-in table prices gpt-image-2.6-sunburst at 剧变's flat ¥0.20; tests of token pricing price the head model by its tokens.
+const TOKEN_PRICED=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id!=='gpt-image-2.6-sunburst'?m:
+ (({fenPerImage:_flat,...rest})=>({...rest,quoteTokens:{input:300,output:{'1:1':1200,'2:3':1800},perRef:1100}}))(m))}});
 import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createCredit} from './credit.mjs';
 import {createCreditStore, MICROS_PER_YUAN} from './credit-store.mjs';
@@ -95,10 +98,15 @@ test('ffprobe reads a source over HTTPS with the MOV demuxer only; every failure
 test('model table and settings validate strictly',()=>{
  const table=validateGenModels(DEFAULT_GEN_MODELS);
  assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
- assert.equal(table.image.cooldownMs,900000);
- // GPT image models without measured charges quote the high-quality figure; flare and the Gemini models quote what 剧变 charged per image on 12-05.
- assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[6300,6300,6300,6300]);
- assert.deepEqual(['gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,40,9]);
+ assert.deepEqual(Object.keys(table.image),['chain','models'],'no cool-down or move-on list: an image job never changes models');
+ // GPT image models quote output tokens by size: the medium-quality counts measured on gpt-image-2.6-sunburst (12-07) with a margin, and
+ // gpt-image-2-high the high-quality counts; flare and the Gemini models quote what 剧变 charged per image on 12-05.
+ const MEDIUM={'1:1':1200,'2:3':1800},HIGH={'1:1':4200,'2:3':6300};
+ assert.deepEqual(['gpt-image-2.5-sunburst','gpt-image-2-high','gpt-image-2.6-flare'].map(id=>table.image.models.get(id).quoteTokens.output),[MEDIUM,HIGH,MEDIUM]);
+ const withOutput=output=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.5-sunburst'?{...m,quoteTokens:{...m.quoteTokens,output}}:m)}});
+ assert.equal(validateGenModels(withOutput(5000)).image.models.get('gpt-image-2.5-sunburst').quoteTokens.output,5000,'one count for every ratio still loads');
+ for(const bad of [{},{'16:9':1200},{'1:1':-1},{'1:1':1.5},'1200'])assert.throws(()=>validateGenModels(withOutput(bad)),/quoteTokens/,JSON.stringify(bad));
+ assert.deepEqual(['gpt-image-2.6-sunburst','gpt-image-2.5-flare','gemini-3.1-flash-lite-image','gemini-3.1-flash-image'].map(id=>table.image.models.get(id).fenPerImage),[20,20,40,9]);
  const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
  assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
  for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
@@ -133,7 +141,8 @@ test('model table and settings validate strictly',()=>{
  assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
  assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
- assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
+ const former=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,cooldownMinutes:15,moveOn:['content_rejected']}});
+ assert.deepEqual(Object.keys(former.image),['chain','models'],'a table written for the channel chain still loads; its cool-down and move-on list are ignored');
  assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
@@ -142,8 +151,17 @@ test('model table and settings validate strictly',()=>{
  for(const bad of ['101','-1','5.5',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT/);
 });
 
-test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
+test('gpt-image-2.6-sunburst is quoted and charged 剧变\'s flat ¥0.20 per image whatever its size and tokens',async t=>{
  const s=await setup(t);
+ for(const ratio of ['1:1','2:3']){const quote=(await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio}})).body;assert.deepEqual([quote.model,quote.fen],['gpt-image-2.6-sunburst',20],ratio);}
+ const done=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'flat-1',prompt:PROMPT,ratio:'2:3',carded:false}})).body.job_id);
+ assert.deepEqual(done.cost,{fen:20,yuan:'0.20',state:'estimated',basis:'剧变 gpt-image-2.6-sunburst，按实测每张约 ¥0.20 估算'},'the reported tokens do not change it');
+ const listed=(await s.call('GET','/api/muse/gen/models')).body.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').price;
+ assert.equal(listed.yuan_per_unit,0.2);
+});
+
+test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
+ const s=await setup(t,{models:TOKEN_PRICED});
  const body={request_id:'batch1-0',project:'剧A',purpose:'shot',episode:3,prompt:PROMPT,carded:false};
  const first=await s.call('POST','/api/muse/gen/image',{body});
  assert.equal(first.status,202);assert.equal(first.body.state,'queued');assert.equal(first.body.request_id,'batch1-0');assert.match(first.body.job_id,/^gj_[0-9a-f]{24}$/);
@@ -187,35 +205,53 @@ test('an image submit answers 202 at once, copies the URL result into our bucket
  assert.equal(unlabeled.project,null);assert.equal(unlabeled.purpose,null);assert.equal(unlabeled.episode,null);
 });
 
-test('muse-image walks the chain on supplier failures, sticks to the last good channel and returns to the head after the cool-down',async t=>{
+test('muse-image runs one default model; its failure is final, lists other models with their price per image, and nothing sticks',async t=>{
  const failing=new Set(['gpt-image-2.6-sunburst']);
  const jubian=fakeJubian({images:async input=>{if(failing.has(input.model))throw new JubianGenError('upstream_quota',{status:403});return {images:[{b64:png(1024,1536).toString('base64')}],usage:{input:100,output:6000,image:0,cached:0}};}});
  const s=await setup(t,{jubian});
  const one=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c1',prompt:PROMPT,ratio:'2:3',carded:true}});
- const done=await s.settled(one.body.job_id);
- assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.5-sunburst');
- assert.deepEqual(done.attempts,[{model:'gpt-image-2.6-sunburst',error_kind:'upstream_quota'}]);
- assert.deepEqual(done.outputs,[{ref:`go_${one.body.job_id.slice(3)}_0`,kind:'image',w:1024,h:1536}]);
- assert.deepEqual(done.cost,{fen:19,yuan:'0.19',state:'exact',basis:'剧变 gpt-image-2.5-sunburst，按 token：输入 100、输出 6000'});
- assert.equal(s.jubian.calls[1].input.size,'1024x1536');
- const stored=[...s.tos.objects.entries()].find(([key])=>key.includes(one.body.job_id));assert.equal(stored[1].contentType,'image/png');assert.match(stored[0],/0\.png$/);
+ const failed=await s.settled(one.body.job_id);
+ assert.equal(failed.state,'failed');assert.equal(failed.model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.length,1,'no other model is tried');
+ assert.deepEqual(failed.attempts,[{model:'gpt-image-2.6-sunburst',error_kind:'upstream_quota'}]);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ assert.equal(failed.error.text,'出图模型 gpt-image-2.6-sunburst 现在不能用（余额或额度不足），没有自动换别的模型；要换就点名一个模型再试');
+ assert.deepEqual({fen:failed.cost.fen,state:failed.cost.state},{fen:0,state:'exact'});
+ const offered=failed.error.alternatives;
+ assert.equal(offered.some(item=>item.id==='gpt-image-2.6-sunburst'),false,'the failing model is not offered');
+ const {stats:flareStats,...flare}=offered.find(item=>item.id==='gpt-image-2.5-flare');assert.equal(typeof flareStats,'object','an alternative lists its measured stats');
+ assert.deepEqual(flare,{id:'gpt-image-2.5-flare',price:{unit:'image',yuan_per_unit:0.2,basis:'按剧变实际扣费估算：每张约 ¥0.20'},status:'unknown',quality:DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gpt-image-2.5-flare').quality});
+ assert.ok(offered.length>=4&&offered.every(item=>item.price.unit==='image'),'each other image model with its price per image');
  const quote=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT}});
- assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.5-sunburst','the quote names the channel tried first');assert.equal(quote.body.fen,20);assert.equal(quote.body.yuan,'0.20');
+ assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.6-sunburst','an unnamed request still gets the default after a failure');assert.equal(quote.body.fen,20);
+ const flat=await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT}});
+ assert.equal(flat.body.fen,4);assert.equal(flat.body.yuan,'0.04');
+ const tall=await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT,ratio:'2:3'}});
+ assert.ok(tall.body.fen>flat.body.fen,'a 2:3 image is quoted above a 1:1 one');
+ const listed=(await s.call('GET','/api/muse/gen/models')).body.image.models.find(m=>m.id==='gpt-image-2.5-sunburst').price;
+ assert.equal(listed.yuan_per_unit,0.04,'the list prices one 1:1 image');assert.match(listed.basis,/^按剧变价目估算：1:1 每张约 ¥0\.04，2:3 每张约 ¥0\.\d\d，出图后按实际用量结算$/);
  const models=(await s.call('GET','/api/muse/gen/models')).body;
- assert.equal(models.image.logical.current,'gpt-image-2.5-sunburst');
+ assert.equal(models.image.logical.current,'gpt-image-2.6-sunburst');assert.equal(models.image.logical.switches,false);assert.equal(models.image.logical.cooldown_min,undefined);
  assert.deepEqual(models.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').status,'failing');
- const two=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c2',prompt:PROMPT,carded:false}});await s.settled(two.body.job_id);
- assert.equal(s.jubian.calls.at(-1).model,'gpt-image-2.5-sunburst');assert.equal(s.jubian.calls.length,3,'sticky channel tried first');
- s.offset.ms+=15*60000;failing.clear();
- const three=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c3',prompt:PROMPT,carded:false}});
- assert.equal((await s.settled(three.body.job_id)).model,'gpt-image-2.6-sunburst','after the cool-down the head is tried again');
- const nine=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c4',prompt:PROMPT,ratio:'9:16',carded:false}});
- assert.equal((await s.settled(nine.body.job_id)).model,'gemini-3.1-flash-image','channels that cannot do the ratio are skipped');
+ const two=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'c2',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(two.state,'failed');assert.equal(s.jubian.calls.at(-1).model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.length,2);
+ // The agent names another model itself.
+ const named=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'c3',model:'gpt-image-2.5-sunburst',prompt:PROMPT,ratio:'2:3',carded:true}})).body.job_id);
+ assert.equal(named.state,'done');assert.equal(named.model,'gpt-image-2.5-sunburst');assert.equal(named.attempts,undefined);
+ assert.deepEqual(named.outputs,[{ref:`go_${named.job_id.slice(3)}_0`,kind:'image',w:1024,h:1536}]);
+ assert.deepEqual(named.cost,{fen:19,yuan:'0.19',state:'exact',basis:'剧变 gpt-image-2.5-sunburst，按 token：输入 100、输出 6000'});
+ assert.equal(s.jubian.calls.at(-1).input.size,'1024x1536');
+ const stored=[...s.tos.objects.entries()].find(([key])=>key.includes(named.job_id));assert.equal(stored[1].contentType,'image/png');assert.match(stored[0],/0\.png$/);
+ failing.clear();
+ const three=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c4',prompt:PROMPT,carded:false}});
+ assert.equal((await s.settled(three.body.job_id)).model,'gpt-image-2.6-sunburst','a success elsewhere moves nothing');
+ // The default is the first model that can do the ratio, count and references, chosen once at submit.
+ const nine=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c5',prompt:PROMPT,ratio:'9:16',carded:false}});
+ assert.equal((await s.settled(nine.body.job_id)).model,'gemini-3.1-flash-image');
  assert.equal(s.jubian.calls.at(-1).input.aspect,'9:16');
- assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'c5',prompt:PROMPT,ratio:'9:16',count:2,carded:false}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'c6',prompt:PROMPT,ratio:'9:16',count:2,carded:false}})).status,400);
 });
 
-test('image timeouts move on with a possible double charge; refusals, explicit models and a fully failing chain do not',async t=>{
+test('an image timeout stays uncertain on its model; refusals and supplier failures end the job after one try, named or not',async t=>{
  let mode;
  const jubian=fakeJubian({images:async input=>{
   if(mode==='timeout'&&input.model==='gpt-image-2.6-sunburst')throw new JubianGenError('timeout');
@@ -226,9 +262,9 @@ test('image timeouts move on with a possible double charge; refusals, explicit m
  const s=await setup(t,{jubian});
  mode='timeout';
  const a=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t1',prompt:PROMPT,carded:false}})).body.job_id);
- assert.equal(a.state,'done');assert.equal(a.model,'gpt-image-2.5-sunburst');
+ assert.equal(a.state,'uncertain');assert.equal(a.model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.length,1,'a timeout is not retried on another model');
  assert.deepEqual(a.attempts,[{model:'gpt-image-2.6-sunburst',error_kind:'timeout',possible_double_charge:true}]);
- assert.match(a.cost.basis,/另有 1 次超时的尝试可能也扣了费/);assert.equal(a.cost.state,'estimated','no usage: the quote stands');
+ assert.equal(a.error.kind,'uncertain');assert.equal(a.error.alternatives,undefined);assert.match(a.cost.basis,/结果不确定，可能已扣费/);
  mode='content';let before=s.jubian.calls.length;
  const b=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t2',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(b.state,'failed');assert.equal(b.error.kind,'content_rejected');assert.equal(s.jubian.calls.length-before,1);
@@ -236,15 +272,18 @@ test('image timeouts move on with a possible double charge; refusals, explicit m
  mode='down';before=s.jubian.calls.length;
  const c=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t3',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(c.state,'failed');assert.equal(s.jubian.calls.length-before,1,'a named model is never switched');
- assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'出图模型 gpt-image-2.5-flare 现在不能用（请求太多）'},'names the model and why, and points at no other channel');
+ assert.equal(c.error.kind,'upstream_unavailable');assert.equal(c.error.text,'出图模型 gpt-image-2.5-flare 现在不能用（请求太多），没有自动换别的模型；要换就点名一个模型再试');
+ assert.equal(c.error.alternatives.some(item=>item.id==='gpt-image-2.5-flare'),false);
  // A job stored before 12-06 kept a sentence that pointed at muse-image and no reason; it reads back as the plain sentence.
  const stored=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
  try{stored.exec('PRAGMA busy_timeout=5000');stored.prepare('UPDATE generations SET error_text=? WHERE id=?').run('这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',c.job_id);}finally{stored.close();}
- assert.deepEqual((await s.job(c.job_id)).error,{kind:'upstream_unavailable',text:'这个模型现在不能用'});
+ assert.equal((await s.job(c.job_id)).error.text,'这个模型现在不能用');
  before=s.jubian.calls.length;
  const d=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t4',prompt:PROMPT,carded:false}})).body.job_id);
- assert.equal(s.jubian.calls.length-before,5);assert.equal(d.error.text,'所有出图渠道暂时都不可用，请稍后再试');assert.equal(d.error.hint,undefined);
- assert.equal(d.attempts.length,5);assert.deepEqual({fen:d.cost.fen,state:d.cost.state},{fen:0,state:'exact'});
+ assert.equal(s.jubian.calls.length-before,1,'an unnamed job tries its one model');assert.equal(d.model,'gpt-image-2.6-sunburst');assert.equal(d.error.hint,undefined);
+ assert.equal(d.error.text,'出图模型 gpt-image-2.6-sunburst 现在不能用（请求太多），没有自动换别的模型；要换就点名一个模型再试');
+ assert.deepEqual(d.error.alternatives.map(item=>item.id).filter(id=>['gpt-image-2.6-sunburst','gpt-image-2.5-flare'].includes(id)),[],'failing models are not offered');
+ assert.equal(d.attempts.length,1);assert.deepEqual({fen:d.cost.fen,state:d.cost.state},{fen:0,state:'exact'});
 });
 
 test('the quota stop refuses submits with its reason and leaves reads alone',async t=>{
@@ -364,6 +403,73 @@ test('a model note is listed with the model and nowhere else',async t=>{
  assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').status==='unavailable',false);
 });
 
+test('a model\'s quality sentence comes from the table, is listed with the model and travels with a failed video\'s alternatives',async t=>{
+ const BEST='现在效果最好的模型',WEAKER='效果没有 2.5 好';
+ const withQuality=(video,image={})=>({...DEFAULT_GEN_MODELS,
+  video:{...DEFAULT_GEN_MODELS.video,models:DEFAULT_GEN_MODELS.video.models.map(m=>video[m.id]===undefined?m:{...m,quality:video[m.id]})},
+  image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>image[m.id]===undefined?m:{...m,quality:image[m.id]})}});
+ const models=validateGenModels(withQuality({'doubao-seedance-2-5-260628':BEST,'doubao-seedance-2-0-260128':WEAKER},{'gpt-image-2-high':'细节多，慢'}));
+ for(const bad of ['',' 好',`好${'\n'}`,'x'.repeat(201),7])assert.throws(()=>validateGenModels(withQuality({'doubao-seedance-2-5-260628':bad})),/quality/,JSON.stringify(bad));
+ assert.equal(validateGenModels(withQuality({'doubao-seedance-2-5-260628':'一，二=三'})).video.models.get('doubao-seedance-2-5-260628').quality,'一，二=三','commas and = are fine in the table');
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});},status:async()=>({state:'running'})});
+ const s=await setup(t,{jubian,models});
+ const list=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.equal(list.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').quality,BEST);
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').quality,'首选，平时就用它；要哪个比例就直接出那个比例，能出哪些看 specs，不用裁','the built-in sentence where the test sets none');
+ assert.equal(list.image.models.find(m=>m.id==='gpt-image-2-high').quality,'细节多，慢');
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'q1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ assert.equal(failed.error.alternatives.find(item=>item.id==='doubao-seedance-2-5-260628').quality,BEST);
+ assert.equal(failed.error.alternatives.some(item=>item.id==='doubao-seedance-2-0-260128'),false);
+ assert.equal(list.video.resolution_note,'480p 便宜，是常用的');
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{...DEFAULT_GEN_MODELS.video,resolutionNote:' '}}),/resolutionNote/);
+});
+
+test('the built-in table carries the owner\'s quality sentences: Seedance 2.5 first, 2.0 retired, fast and 2.5 flash unstable, gpt-image preferred',()=>{
+ const table=validateGenModels(DEFAULT_GEN_MODELS),video=id=>table.video.models.get(id).quality,image=id=>table.image.models.get(id).quality;
+ assert.equal(video('doubao-seedance-2-5-260628'),'现在效果最好，不管什么画风基本都用它');
+ assert.equal(video('doubao-seedance-2-0-260128'),'老模型，已被 2.5 淘汰；只在用户特别要省预算，或者要 2.0 的画风时用；有观众反映 2.0 的 3D 画风更好');
+ assert.equal(video('doubao-seedance-2-0-fast-260128'),'不稳定');
+ assert.equal(video('doubao-seedance-2-5-flash-261115'),'不稳定');
+ assert.equal(table.video.resolutionNote,'480p 便宜，是常用的');
+ for(const id of table.image.models.keys())assert.equal(image(id),id.startsWith('gpt-image')?'首选，平时就用它；要哪个比例就直接出那个比例，能出哪些看 specs，不用裁':'gpt-image 做不了时再用',id);
+});
+
+test('/models lists the measured results beside the quality sentence: no data, counts of a thin sample, rates from ten finished jobs; a failed video\'s alternatives carry them',async t=>{
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});},status:async()=>({state:'running'})});
+ const s=await setup(t,{jubian});
+ const stats=async(kind,id)=>(await s.call('GET','/api/muse/gen/models')).body[kind].models.find(m=>m.id===id).stats;
+ const NONE={window_days:30,jobs:0,done:0,failed:0,enough:false};
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),NONE,'a model nothing was measured for says so');
+ assert.deepEqual(await stats('image','gpt-image-2-high'),NONE);
+ let count=0;
+ const add=(kind,model,status,fields={})=>{
+  const at=Date.now()+s.offset.ms,id='gj_'+String(++count).padStart(24,'0');
+  assert.ok(s.store.insert({id,account_id:'acct',request_id:'m'+count,params_hash:'h',kind,provider:'jubian',model,status,cost_state:'exact',units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,
+   created_at:at,started_at:at,finished_at:at,...fields}));
+ };
+ for(let i=0;i<4;i++)add('video','doubao-seedance-2-5-260628','done',{cost_fen:700});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'content_rejected',cost_fen:0});
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),{window_days:30,jobs:5,done:4,failed:1,enough:false},'five finished jobs are too few for a rate');
+ for(let i=0;i<4;i++)add('video','doubao-seedance-2-5-260628','done',{cost_fen:800});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'upstream_unavailable',cost_fen:0});
+ add('video','doubao-seedance-2-5-260628','failed',{error_kind:'interrupted'});
+ s.offset.ms+=1000;
+ assert.equal((await stats('video','doubao-seedance-2-5-260628')).jobs,5,'the answer is kept for a minute');
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('video','doubao-seedance-2-5-260628'),{window_days:30,jobs:10,done:8,failed:2,enough:true,fail_rate:0.2,content_rejected:1,avg_cost_yuan:7.5});
+ for(let i=0;i<10;i++)add('image','gpt-image-2-high','done',{cost_fen:20});
+ add('image','gpt-image-2-high','done',{finished_at:Date.now()+s.offset.ms-31*86400000});
+ s.offset.ms+=61000;
+ assert.deepEqual(await stats('image','gpt-image-2-high'),{window_days:30,jobs:10,done:10,failed:0,enough:true,fail_rate:0,content_rejected:0,avg_cost_yuan:0.2},'a job finished before the window is not counted');
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'st1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ const next=failed.error.alternatives.find(item=>item.id==='doubao-seedance-2-5-260628');
+ assert.equal(next.stats.jobs,10,'an alternative carries its measured results');
+ assert.equal(next.stats.fail_rate,0.2);
+});
+
 test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
  let mode;
  const jubian=fakeJubian({submit:async()=>{if(mode==='quota')throw new JubianGenError('upstream_quota',{status:402});if(mode==='timeout')throw new JubianGenError('timeout');return {taskId:'cgt-9'};},
@@ -374,6 +480,7 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  assert.equal(a.state,'failed');assert.equal(a.error.kind,'upstream_unavailable');
  assert.equal(a.error.text,'出视频模型 doubao-seedance-2-0-260128 暂时不可用（余额或额度不足），可以换一个模型再试');
  assert.ok(a.error.alternatives.length>=1);assert.ok(a.error.alternatives.every(item=>item.id!=='doubao-seedance-2-0-260128'&&item.price.unit==='second'));
+ assert.ok(a.error.alternatives.every(item=>item.price.by_resolution!==null&&typeof item.price.by_resolution==='object'),'each alternative carries its price per resolution');
  assert.deepEqual({fen:a.cost.fen,state:a.cost.state},{fen:0,state:'exact'});
  mode='timeout';
  const b=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w2',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
@@ -605,12 +712,12 @@ test('the list shows one person newest first, pages with a bound cursor, filters
  for(const query of ['?limit=51','?state=bogus','?who=a&who=b','?sort=x','?from=2026-01-01','?q='+'x'.repeat(51)])assert.equal((await s.call('GET','/api/muse/gen/jobs'+query)).status,400,query);
 });
 
-test('models list the logical image channel first, concrete models with price and live status, and concrete video models only',async t=>{
+test('models list the logical image model first, concrete models with price and live status, and concrete video models only',async t=>{
  const jubian=fakeJubian({images:success(),models:ALL_IDS.filter(id=>id!=='gpt-image-2.5-flare')});
  const s=await setup(t,{jubian,mediakit:{}});
  await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'x1',prompt:PROMPT,carded:false}})).body.job_id);
  const {body}=await s.call('GET','/api/muse/gen/models');
- assert.deepEqual(body.image.logical,{id:'muse-image',default:true,chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gemini-3.1-flash-image'],current:'gpt-image-2.6-sunburst',cooldown_min:15,ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1,2,3,4]});
+ assert.deepEqual(body.image.logical,{id:'muse-image',default:true,chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gemini-3.1-flash-image'],current:'gpt-image-2.6-sunburst',switches:false,ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],resolutions:['1K'],counts:[1,2,3,4]});
  const head=body.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
  assert.equal(head.status,'available');assert.ok(head.last_at);assert.equal(head.price.unit,'image');assert.equal(typeof head.price.yuan_per_unit,'number');
  assert.equal(body.image.models.some(m=>m.id==='gpt-image-2.5-flare'),false,'models 剧变 does not list are left out');
@@ -618,7 +725,13 @@ test('models list the logical image channel first, concrete models with price an
  assert.equal(body.video.logical,undefined);
  const seedance=body.video.models.find(m=>m.id==='doubao-seedance-2-0-260128');
  assert.equal(seedance.status,'unknown');assert.equal(seedance.price.unit,'second');assert.match(seedance.price.basis,/720p 每秒约/);assert.deepEqual(seedance.resolutions,['480p','720p','1080p']);
+ // `by_resolution` carries the basis sentence's figures as numbers (yuan per second), one per priced resolution; the 480p one is the unit price.
+ const byResolution=seedance.price.by_resolution,said=Object.fromEntries([...seedance.price.basis.matchAll(/(\d+p) 每秒约 ¥([\d.]+)/g)].map(([,r,y])=>[r,y]));
+ assert.deepEqual(Object.keys(byResolution),Object.keys(said));assert.ok(Object.keys(byResolution).includes('480p'));
+ for(const [resolution,yuan] of Object.entries(byResolution)){assert.equal(typeof yuan,'number');assert.equal(yuan.toFixed(2),said[resolution]);}
+ assert.equal(seedance.price.yuan_per_unit,byResolution['480p']);
  assert.equal(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.yuan_per_unit,null);
+ assert.deepEqual(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.by_resolution,{},'a model 剧变 does not price has no figures');
  // Upscale is listed per resolution (standard tool, ≤30 fps), its single price at the resolution a submit without one gets; erase is ¥1 a minute.
  assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],max_seconds:600,
   price:{unit:'second',yuan_per_unit:0.025,basis:'标准版每分钟 ¥0.75 × 分辨率系数，30 帧以内：720p 每秒 ¥0.0125，1080p 每秒 ¥0.025，2k 每秒 ¥0.05，4k 每秒 ¥0.1；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 1080p；按实际输出结算'},
@@ -629,12 +742,15 @@ test('models list the logical image channel first, concrete models with price an
 test('batch video estimates add up per item and name the item that cannot be priced, recording nothing',async t=>{
  const s=await setup(t);
  const ok=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',resolution:'720p',duration_sec:5,shots:3},{model:'doubao-seedance-2-0-fast-260128',duration_sec:5,shots:2}]}});
- assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1503);assert.equal(ok.body.items[1].fen,2*Math.ceil(108900*37/1e6*100-1e-9));assert.equal(ok.body.fen,1503+ok.body.items[1].fen);
+ assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1503);assert.equal(ok.body.fen,1503+ok.body.items[1].fen);
+ // An item without a resolution is priced at 480p (owner 12-07: cheap and the common choice).
+ const at480=(await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-fast-260128',resolution:'480p',duration_sec:5,shots:2}]}})).body;
+ assert.equal(ok.body.items[1].fen,at480.items[0].fen);assert.ok(ok.body.items[1].fen<2*Math.ceil(108900*37/1e6*100-1e-9),'cheaper than 720p');
  assert.equal(ok.body.items[0].cap_fen,1656);assert.equal(ok.body.cap_fen,ok.body.items[0].cap_fen+ok.body.items[1].cap_fen);
  const single=(await s.call('POST','/api/muse/gen/video/quote',{body:{model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5}})).body;
  assert.deepEqual([single.fen,single.cap_fen,single.cap_yuan],[233,233,'2.33']);
  const missing=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1},{model:'doubao-seedance-2-5-260628',duration_sec:5,shots:1}]}});
- assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,501);
+ assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,233,'480p, as the single 480p quote');
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:Array(201).fill({model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1})}})).status,400);
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'muse-video',duration_sec:5,shots:1}]}})).status,400);
  assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
@@ -701,7 +817,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce',supplierUnmatchedMs:600000,onSupplierSettled:charge=>relay.current.supplierSettled(charge)});
  credit.transfer({actor:'acct',requestId:'fund-supplier',from:'company',to:'p:acct',fen:10000,via:'console'});
- const s=await setup(t,{credit,jubian:fakeJubian({images:success({requestId:upstream})})});relay.current=s.relay;
+ const s=await setup(t,{credit,models:TOKEN_PRICED,jubian:fakeJubian({images:success({requestId:upstream})})});relay.current=s.relay;
  t.after(()=>ledger.close());
  const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'supplier-1',prompt:PROMPT,carded:false}});
  const estimate='剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）';
@@ -725,7 +841,7 @@ test('剧变\'s own charge for an image reaches its job as exact micro-yuan with
  assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
  assert.equal(s.relay.supplierQuoted({key:'gen:acct:supplier-2',micros:200000}),true);
  const quoted=s.store.get(second.body.job_id);
- assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按报价结算']);
+ assert.deepEqual([quoted.cost_fen,quoted.cost_state,quoted.cost_micros,quoted.cost_basis],[20,'exact',null,estimate+'；剧变一直没回实扣，按出图时的估价结算']);
  assert.equal(s.relay.supplierQuoted({key:'chat:supplier-2',micros:1}),false);assert.equal(s.relay.supplierQuoted({key:'gen:acct:unknown',micros:1}),false);
  await s.relay.close();
  assert.equal(s.relay.supplierSettled({key:'gen:acct:supplier-1',micros:1}),false,'a closed relay records nothing');
@@ -737,7 +853,7 @@ test('a hold above the actual cost settles at the actual cost: ledger, wallet an
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
  credit.transfer({actor:'acct',requestId:'fund-hold',from:'company',to:'p:acct',fen:10000,via:'console'});
  const mediakit={async submitUpscale(){return {taskId:'mk-1'};},async submitErase(){return {taskId:'mk-2'};},async status(){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:12.4};}};
- const s=await setup(t,{credit,mediakit});
+ const s=await setup(t,{credit,mediakit,models:TOKEN_PRICED});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'e'.repeat(64)}});
  s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:5_000_000,contentType:'video/mp4'});
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'hold-1',source:upload.body.ref,source_seconds:12.4,carded:false}})).body.job_id);
@@ -1120,4 +1236,59 @@ test('a batch estimate checks each item\'s portraits and answers one portrait_fa
  assert.equal(tooMany.status,400);assert.equal(tooMany.body.reason,'一次估价最多引用 100 个不同的人像');
  assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:items.slice(0,11)}})).status,200,'99 distinct portraits are allowed');
  assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
+});
+
+test('GPT image sizes beyond 1:1 and 2:3 open only while 剧变\'s image catalogue lists them, at its width and height; resolution picks 1K, 2K or 4K',async t=>{
+ const s=await setup(t);
+ // Before any catalogue read: the extra sizes are listed unavailable with the reason, an unnamed 16:9 goes to the first model that makes
+ // it (Gemini), and a GPT model named for 16:9 is refused with the reason.
+ let list=(await s.call('GET','/api/muse/gen/models')).body,gpt=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual([gpt.ratios,gpt.resolutions],[['1:1','2:3'],['1K']]);
+ assert.deepEqual(gpt.specs.find(spec=>spec.ratio==='16:9'&&spec.resolution==='1K'),{ratio:'16:9',resolution:'1K',size:'2048x1152',status:'unavailable',reason:'剧变的生图目录还没读到'});
+ assert.deepEqual(gpt.specs[0],{ratio:'1:1',resolution:'1K',size:'1024x1024',status:'available'});
+ assert.deepEqual(list.image.catalog,{read_at:null,reason:'剧变的生图目录还没读到'});
+ assert.equal((await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio:'16:9'}})).body.model,'gemini-3.1-flash-image');
+ let refused=await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.6-sunburst',prompt:PROMPT,ratio:'16:9'}});
+ assert.deepEqual([refused.status,refused.body.code,refused.body.reason],[400,'invalid_request','这个模型的 16:9 1K 现在出不了：剧变的生图目录还没读到']);
+ refused=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,ratio:'16:9',resolution:'2K'}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'没有出图模型支持这组比例、清晰度、张数和参考图'],'Gemini makes 1K only');
+ refused=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT,resolution:'8K'}});
+ assert.deepEqual([refused.status,refused.body.reason],[400,'resolution 要是 1K、2K 或 4K']);
+ // A catalogue read: gpt-image rows list 16:9 at 1K (at a size other than the table's) and 2K; other rows and malformed sizes count for nothing.
+ const at=Date.parse('2026-12-08T03:00:00Z');
+ s.relay.setImageCatalog({at,specs:[{model:'gpt-image-2',ratio:'16:9',resolution:'1K',width:1920,height:1080},{model:'gpt-image-2.5-sunburst-c',ratio:'16:9',resolution:'2K',width:2560,height:1440},
+  {model:'seedream-4',ratio:'9:16',resolution:'1K',width:1152,height:2048}]});
+ list=(await s.call('GET','/api/muse/gen/models')).body;gpt=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual([gpt.ratios,gpt.resolutions],[['1:1','2:3','16:9'],['1K','2K']]);
+ assert.deepEqual(gpt.specs.filter(spec=>spec.status==='available').map(spec=>`${spec.ratio} ${spec.resolution} ${spec.size}`),['1:1 1K 1024x1024','2:3 1K 1024x1536','16:9 1K 1920x1080','16:9 2K 2560x1440']);
+ assert.equal(gpt.specs.find(spec=>spec.ratio==='9:16'&&spec.resolution==='1K').reason,'剧变的生图目录里没有这个规格','a size listed only for another model family stays closed');
+ assert.deepEqual(list.image.catalog,{read_at:new Date(at).toISOString()});
+ assert.deepEqual(list.image.logical.resolutions,['1K','2K']);
+ // An unnamed 16:9 now runs on the default GPT model at the catalogue's size; 2K picks the 2K size; the job records the resolution.
+ const wide=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat1',prompt:PROMPT,ratio:'16:9',carded:false}})).body.job_id);
+ assert.equal(wide.model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.at(-1).input.size,'1920x1080');
+ const big=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat2',prompt:PROMPT,ratio:'16:9',resolution:'2K',carded:false}})).body.job_id);
+ assert.equal(big.state,'done');assert.equal(s.jubian.calls.at(-1).input.size,'2560x1440');
+ const square=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'cat3',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(square.state,'done');assert.equal(s.jubian.calls.at(-1).input.size,'1024x1024','the built-in sizes never depend on the catalogue');
+ // A token-priced model quotes a catalogue size by its pixels: 2K 16:9 (3.5 megapixels) above 1K 1:1.
+ const small=(await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT}})).body.fen;
+ const large=(await s.call('POST','/api/muse/gen/image/quote',{body:{model:'gpt-image-2.5-sunburst',prompt:PROMPT,ratio:'16:9',resolution:'2K'}})).body.fen;
+ assert.ok(large>small*2,`2K 16:9 ${large} fen against 1K 1:1 ${small} fen`);
+ // A failed later read keeps the last good catalogue.
+ s.relay.setImageCatalog({error:'剧变不认主人存的平台令牌'});
+ list=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.deepEqual(list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').resolutions,['1K','2K']);assert.deepEqual(list.image.catalog,{read_at:new Date(at).toISOString()});
+});
+
+test('image specs in a model table are checked: GPT models only, a catalogue prefix, known ratios and resolutions, no size twice',()=>{
+ const withGpt=change=>({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id==='gpt-image-2.5-sunburst'?change(m):m)}});
+ assert.equal(validateGenModels(withGpt(m=>m)).image.models.get('gpt-image-2.5-sunburst').specs.length,8);
+ const {specs,catalogPrefix,...plainGpt}=DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gpt-image-2.5-sunburst');void specs;void catalogPrefix;
+ assert.equal(validateGenModels(withGpt(()=>plainGpt)).image.models.get('gpt-image-2.5-sunburst').specs,undefined,'a model without specs keeps its built-in sizes only');
+ for(const bad of [m=>({...m,catalogPrefix:undefined}),m=>({...m,specs:[{ratio:'1:1',resolution:'1K',size:'1024x1024'}]}),m=>({...m,specs:[{ratio:'16:9',resolution:'8K',size:'1x1'}]}),
+  m=>({...m,specs:[{ratio:'16:9',resolution:'2K',size:'2560x1440'},{ratio:'16:9',resolution:'2K',size:'2560x1440'}]}),m=>({...m,specs:[{ratio:'5:4',resolution:'1K',size:'1280x1024'}]}),
+  m=>({...m,specs:[{ratio:'16:9',resolution:'2K',size:'2560x1440',price:1}]})])assert.throws(()=>validateGenModels(withGpt(bad)),/image specs/);
+ const gemini=DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gemini-3.1-flash-image');
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m===gemini?{...m,catalogPrefix:'gemini',specs:[]}:m)}}),/image specs/);
 });

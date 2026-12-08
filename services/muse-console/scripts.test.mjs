@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 import {originsSchema,choicesOf,markOf,setTags} from './script-origins.mjs';
@@ -161,7 +161,7 @@ test('pages escape values and show warnings',()=>{
 
 const README='# 盛夏芬德拉\n\n- hongguo 编号：hongguo:7550544718799588376\n- 完成集数：82 集（全剧）\n- 转写 Bot：转写1\n- 入库日期：2026-11-26\n- 说明：按集定稿的分场剧本。\n';
 
-test('a cloud library folder with README.md and unpadded episode names is listed as final and read in order',()=>{
+test('a cloud library folder with README.md and unpadded episode names is listed as 待查 without an acceptance record and read in order',()=>{
  const root=tmp();
  try{
   mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),README);
@@ -169,7 +169,7 @@ test('a cloud library folder with README.md and unpadded episode names is listed
   const lib=createFolderLibrary({root});
   const [row]=lib.list();
   assert.deepEqual({title:row.info.title,platform:row.info.platform,workId:row.info.workId,episodesDone:row.info.episodesDone,episodesTotal:row.info.episodesTotal,by:row.info.by,status:row.info.status},
-   {title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:7550544718799588376',episodesDone:82,episodesTotal:82,by:'转写1',status:'final'});
+   {title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:7550544718799588376',episodesDone:82,episodesTotal:82,by:'转写1',status:'checking'});
   assert.equal(Date.parse(row.info.finalizedAt),Date.parse('2026-11-25T16:00:00Z'));
   assert.deepEqual(lib.orders('盛夏芬德拉'),[1,2,9,10]);
   assert.deepEqual(lib.episodes('盛夏芬德拉',0,20).map(item=>item.content),['第1集.md','第002集.md','第9集.md','第10集.md'],'the padded name wins when both exist');
@@ -181,7 +181,98 @@ test('a cloud library folder with README.md and unpadded episode names is listed
 
 test('parseReadme falls back to the folder name and leaves unknown fields empty',()=>{
  const info=parseReadme('没有标题的说明\n- 完成集数：12 集\n',"家里家外");
- assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'final']);
+ assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'checking']);
+});
+
+test('a 定稿 records which version it was, a later version shows as after it, taking it back out forgets it, and one finalized before this was kept is worked out',()=>{
+ const {db}=store();
+ const add=(key,at,text)=>addVersion(db,{scriptKey:key,meta:{title:key,kind:'transcribe',status:'checking'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
+ const {id}=add('甲',1000,'一');
+ add('甲',2000,'二');
+ finalizeScript(db,{id,account:'u1',now:2500,version:2,force:true});
+ let row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.deepEqual([row.status,row.final_version,versionsAfterFinal(row)],['final',2,0]);
+ add('甲',3000,'三');
+ add('甲',4000,'四');
+ row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.equal(row.final_version,2,'the final version stays what it was');
+ assert.equal(versionsAfterFinal(row),2);
+ assert.match(statusNote(row),/（定稿的是第 2 版），之后又多了 2 个新版本；你的修改记成新版本，等复核/);
+ unfinalizeScript(db,{id,account:'u1',now:5000});
+ row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.deepEqual([row.status,row.final_version,versionsAfterFinal(row)],['checking',null,0]);
+ assert.doesNotMatch(statusNote(row),/定稿后|之后又多了/,'nothing about versions after a 定稿 that is gone');
+ // Finalized before the version was recorded: the last version saved before its time; an import's own 定稿: its first version.
+ const old=add('乙',1000,'一').id;add('乙',2000,'二');add('乙',9000,'三');
+ db.prepare("UPDATE scripts SET status='final',final_by='u1',final_at=2500,final_version=NULL WHERE id=?").run(old);
+ const imported=addVersion(db,{scriptKey:'folder:丙',meta:{title:'丙',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'一'}],submittedAt:1,source:'folder'}).id;
+ addVersion(db,{scriptKey:'folder:丙',meta:{title:'丙',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'改'}],submittedAt:2,source:'folder'});
+ db.prepare('UPDATE scripts SET final_version=NULL WHERE id=?').run(imported);
+ scriptsSchema(db);
+ assert.equal(db.prepare('SELECT final_version v FROM scripts WHERE id=?').get(old).v,2);
+ assert.equal(db.prepare('SELECT final_version v FROM scripts WHERE id=?').get(imported).v,1);
+ assert.equal(versionsAfterFinal(db.prepare('SELECT * FROM scripts WHERE id=?').get(imported)),1,'the folder\'s later copy shows as after the 定稿');
+ assert.equal(versionsAfterFinal({status:'checking',current_version:5,final_version:1}),0,'only a final script has versions after it');
+});
+
+test('a README with an acceptance record is 定稿 on it and names who accepted; one without is 待查',()=>{
+ const reviewed=parseReadme('# 甲\n- 完成集数：3 集（全剧）\n\n## 验收记录（2026-11-28，主编1 独立复核）\n逐集核过\n','甲');
+ assert.deepEqual([reviewed.status,reviewed.review],['final',{heading:'验收记录（2026-11-28，主编1 独立复核）',by:'主编1'}]);
+ assert.deepEqual(parseReadme('# 乙\n## 验收结论\n通过\n','乙').review,{heading:'验收结论',by:null},'a record that names nobody still counts');
+ assert.equal(parseReadme('# 丙\n## 本剧的验收口径\n只数汉字\n','丙').status,'checking','how to accept is not an acceptance');
+ assert.equal(parseReadme('# 丁\n## 需原音复核清单\n','丁').review,null);
+ assert.equal(parseReadme('# 戊\n## 放行条\n放行\n','戊').status,'final');
+});
+
+test('folder sync: a new README transcript is 定稿 on its record or 待查 without one, and a script already there keeps its status',()=>{
+ const {db}=store(),root=tmp();
+ try{
+  originsSchema(db);
+  const folder=(name,readme,body='正文')=>{mkdirSync(join(root,name));writeFileSync(join(root,name,'README.md'),readme);writeFileSync(join(root,name,'第1集.md'),body);};
+  const row=title=>db.prepare('SELECT id,status,final_by,final_at,final_basis FROM scripts WHERE title=?').get(title);
+  // An older import: 定稿 by the old rule, nobody behind it, and a README that does have a record.
+  folder('旧入库','# 旧入库\n## 验收记录（主编1 实跑）\n');
+  db.exec("CREATE TABLE IF NOT EXISTS folder_sync(folder TEXT PRIMARY KEY,mtime INTEGER NOT NULL)");
+  addVersion(db,{scriptKey:'folder:旧入库',meta:{title:'旧入库',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'正文'}],submittedAt:1,source:'folder'});
+  folder('旧无记录','# 旧无记录\n');
+  addVersion(db,{scriptKey:'folder:旧无记录',meta:{title:'旧无记录',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'正文'}],submittedAt:1,source:'folder'});
+  folder('新有记录','# 新有记录\n## 验收结论\n通过\n');
+  folder('新无记录','# 新无记录\n');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  assert.deepEqual([row('新有记录').status,row('新有记录').final_by,row('新有记录').final_basis],['final',null,'README.md「验收结论」']);
+  assert.equal(row('新无记录').status,'checking');
+  assert.equal(row('旧入库').status,'final');assert.deepEqual([row('旧入库').final_by,row('旧入库').final_basis],['主编1','README.md「验收记录（主编1 实跑）」'],'an import that was already 定稿 gets its basis, and the status stays');
+  assert.equal(row('旧无记录').status,'final','nothing is taken back out in bulk');
+  assert.equal([row('旧无记录').final_by,row('旧无记录').final_basis].filter(Boolean).length,0);
+  // The folder changes: a status a script already has is kept, and one a lead took back out is not put back.
+  unfinalizeScript(db,{id:row('旧无记录').id,account:'u1',now:5});
+  for(const name of ['旧无记录','新无记录','新有记录']){writeFileSync(join(root,name,'第1集.md'),'改过的正文');utimesSync(join(root,name,'第1集.md'),new Date(Date.now()+8000),new Date(Date.now()+8000));}
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  assert.equal(row('旧无记录').status,'checking','taken back out stays out when its folder changes');
+  assert.equal(row('新无记录').status,'checking');assert.equal(row('新有记录').status,'final');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('a version keeps its 字数 (letters and digits) next to its characters, an older database gets them filled in, and the library sorts and totals by 字数',()=>{
+ const {db}=store();
+ const add=(key,text)=>addVersion(db,{scriptKey:key,meta:{title:key,kind:'transcribe',status:'checking'},episodes:[{order:1,title:'',content:text}],submittedAt:1,source:'muse'});
+ const long=add('长',  '一二三四五，六七八九十。').id,wordy=add('标点多','好！！！！？？？……好').id;
+ let rows=db.prepare('SELECT title,chars,words FROM scripts ORDER BY id').all();
+ assert.deepEqual(rows.map(row=>[row.title,row.chars,row.words]),[['长',12,10],['标点多',11,2]],'chars is every character, words only letters and digits');
+ assert.equal(db.prepare('SELECT words FROM script_versions WHERE script_id=?').get(long).words,10);
+ // A database from before the column: every version and the script get it from the episodes.
+ db.exec('UPDATE script_versions SET words=NULL');db.exec('UPDATE scripts SET words=NULL');
+ scriptsSchema(db);
+ rows=db.prepare('SELECT title,words FROM scripts ORDER BY id').all();
+ assert.deepEqual(rows.map(row=>row.words),[10,2]);
+ assert.deepEqual(db.prepare('SELECT words FROM script_versions ORDER BY script_id').all().map(row=>row.words),[10,2]);
+ // The library lists, sorts and totals by 字数 and not by characters.
+ assert.deepEqual(listScripts(db,{sort:'chars',all:true}).rows.map(row=>[row.title,row.words]),[['长',10],['标点多',2]]);
+ add('第三',  'abc 123');
+ assert.deepEqual(listScripts(db,{sort:'chars',all:true}).rows.map(row=>row.title),['长','第三','标点多']);
+ const stats=scriptStats(db);
+ assert.equal(stats.words,10+2+6);assert.equal(stats.chars,12+11+7);
+ assert.equal(getScript(db,long).versions[0].words,10);
 });
 
 const SHELL={title:'盛夏芬德拉',status:'final',source:'shell',kind:'official',shellId:'shell-77',originalTitle:'《盛夏 芬德拉》',onlineTitle:'盛夏芬德拉',spendYuan:612345.5,spendThrough:'2026-11-27',importedAt:'2026-11-28T06:00:00Z',episodesSplit:false,files:[{name:'盛夏.docx',sha256:'a'.repeat(64),bytes:1234}],extra:1};

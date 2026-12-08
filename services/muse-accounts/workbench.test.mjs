@@ -28,6 +28,16 @@ test('organization members carry job title, manager name, manager open_id and ma
  for(const member of unavailable.members)assert.deepEqual(person(member),{jobTitle:null,managerName:null,managerOpenId:null,managerAccountId:null});
 });
 
+test('the read model carries accounts, departments, usage and online computers, and none of the retired task or production board fields',()=>{
+ const deviceId='4f837d19-df71-4505-ab17-da4be5e2f9e2';
+ const desktopRelay={devices:({id})=>id===writer.id?[{id:deviceId,name:'剪辑电脑',platform:'win32',state:'online'}]:[]};
+ const view=createWorkbench({store:{list:()=>[admin,writer,newcomer]},desktopRelay,orgSnapshot:snapshot,now:()=>Date.parse('2026-11-26T08:00:00.000Z')}).read(session(writer),{view:'production'});
+ assert.deepEqual(Object.keys(view).sort(),['administrator','counts','filters','me','members','organization','scope','serverTime','usage']);
+ assert.deepEqual(Object.keys(view.filters).sort(),['department','from','q','scope','to']);
+ assert.deepEqual(Object.keys(view.members[0].devices[0]).sort(),['canOpenRemote','connectionState','id','name','platform','remotePath','role','viewerOwnsDevice']);
+ assert.equal(view.counts.onlineDevices,1);
+});
+
 test('the organization view keeps its administrator-only permission; the self view shows only the signed-in account',()=>{
  assert.throws(()=>workbench().read(session(writer),{scope:'organization'}),{status:403});
  const own=workbench().read(session(writer),{});

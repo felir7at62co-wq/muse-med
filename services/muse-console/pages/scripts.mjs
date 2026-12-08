@@ -8,7 +8,8 @@
  */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from '../html.mjs';
 import {MUSE,whoReader,whoText} from '../who.mjs';
-import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
+import {wordCount} from '../words.mjs';
+import {unconfirmedFinal,versionsAfterFinal,LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 import {DEFAULT_CATEGORIES} from '../categories.mjs';
 
@@ -101,7 +102,8 @@ export const SCRIPTS_CSS=`.head .acts{display:flex;align-items:center;gap:8px;ma
 details.ep>summary{list-style:none;cursor:pointer}details.ep>summary::-webkit-details-marker{display:none}
 details.ep[open]>summary .pv{display:none}
 .text{padding:12px 16px 16px 102px;border-top:.5px solid var(--line);white-space:pre-wrap;line-height:22px;font-size:13px;max-width:780px;overflow-wrap:anywhere}
-.sf input{height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.sf{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sf input{height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.backlink{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:28px;padding:0 10px 0 6px;margin:0 0 4px -6px;border-radius:999px;font-size:13px;color:var(--ink2);text-decoration:none}.backlink:hover{background:var(--hover);color:var(--ink)}
 .btn.sm{height:28px;padding:0 12px;font-size:12px}.btn.ghost{background:none;color:var(--ink2);padding:0 10px}.btn.dark{background:var(--ink);color:var(--main)}.btn.dark:hover{background:color-mix(in srgb,var(--ink) 86%,var(--main))}
 .head form{display:contents}.text .btn{float:right;margin:0 0 8px 12px;white-space:nowrap}
 .edit{display:flex;flex-direction:column;gap:8px;padding:12px 16px 16px 102px;border-top:.5px solid var(--line)}
@@ -220,9 +222,10 @@ function audienceChips(tags,category=''){
 // 来源, 做法, 受众, 标签, 组, the original drama's spend and 待补; each select's first option names it and means 不限.
 function filterForm({base,status,sort,q,tab,filters,options}){
  const select=(name,label,pairs)=>`<select name="${name}" aria-label="${escape(label)}"><option value="">${escape(label)}</option>${pairs.map(([value,text])=>`<option value="${escape(value)}"${filters[name]===value?' selected':''}>${escape(text)}</option>`).join('')}</select>`;
- const keep=Object.entries({status,sort,q,who:tab==='all'?'':tab}).filter(([,value])=>value).map(([name,value])=>`<input type="hidden" name="${name}" value="${escape(value)}">`).join('');
+ // The search box belongs to this form (see scriptsBody), so a typed word goes with the filters and a filter goes with Enter in the box.
+ const keep=Object.entries({status,sort,who:tab==='all'?'':tab,category:filters.category??''}).filter(([,value])=>value).map(([name,value])=>`<input type="hidden" name="${name}" value="${escape(value)}">`).join('');
  const any=['source','method','audience','group','tag','spend','pending'].some(name=>filters[name]);
- return `<form class="flt" method="get" action="${escape(base+'/scripts')}">${keep}${select('source','来源',Object.entries(SOURCES))}${select('method','做法',(options.methods??[]).map(name=>[name,name]))}${select('audience','受众',[...(options.audiences??[]).map(name=>[name,name]),['unset','受众未定']])}
+ return `<form class="flt" id="scripts-filter" method="get" action="${escape(base+'/scripts')}">${keep}${select('source','来源',Object.entries(SOURCES))}${select('method','做法',(options.methods??[]).map(name=>[name,name]))}${select('audience','受众',[...(options.audiences??[]).map(name=>[name,name]),['unset','受众未定']])}
 ${options.tags.length?select('tag','标签',options.tags.map(name=>[name,name])):''}${options.groups.length?select('group','组',options.groups.map(name=>[name,name])):''}${select('spend','原剧消耗',SPENDS)}<label><input type="checkbox" name="pending" value="1"${filters.pending?' checked':''}>只看待补</label>
 <button class="btn sm" type="submit">筛选</button>${any?`<a class="btn ghost sm" href="${escape(base+'/scripts'+query({status,sort,q,who:tab==='all'?null:tab}))}">清除</a>`:''}</form>`;
 }
@@ -398,14 +401,14 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  if(signed)meta.push(escape(signed)+(row.submitted_account&&disabledOf(row.submitted_account)?' '+STOPPED:''));
  if(stamp)meta.push(escape(stamp));
  // Title, who holds it, what to do, then the script's own line.
- return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
+ return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${unconfirmedFinal(row)?chip('gray','入库定稿·未人工确认'):''}${versionsAfterFinal(row)>0?chip('gray',`定稿后有 ${versionsAfterFinal(row)} 个新版本`):''}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]},categoryChip(row,categories))}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
-<span class="num">${number(row.chars)}</span>
+<span class="num">${row.words===null||row.words===undefined?'—':number(row.words)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
 ${pill(state,label)}
 <span class="note">${rank?'#'+number(rank):'—'}</span>
-<a href="${escape(base+'/scripts/'+id+'/download')}" aria-label="下载">${icon(ICONS.download)}</a>${claim&&may.release&&!hold?.started?releaseBox({base,id,tasks:release,csrf:hidden,back,cancel:'#s'+id,nameOf}):''}</div>`;
+<a href="${escape(base+'/scripts/'+id+'/download')}" aria-label="下载 Markdown" title="下载 Markdown 文件">${icon(ICONS.download)}</a>${claim&&may.release&&!hold?.started?releaseBox({base,id,tasks:release,csrf:hidden,back,cancel:'#s'+id,nameOf}):''}</div>`;
 }
 
 const UPLOAD_LABELS={purchase:'商务购本',original:'自写',shell:'剧壳导入',other:'其他'};
@@ -450,17 +453,17 @@ export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats
  // 风格 (owner 12-07): 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with how many each holds under the other choices; a chosen 风格 links to its 榜 and its 候选.
  const styled=categoryCounts?`${seg([{label:`全部 ${number(categoryCounts.all)}`,on:!filters.category,href:link({category:null,page:null,cursor:null})},...categories.map(item=>({label:`${escape(item.label)} ${number(categoryCounts[item.id]??0)}`,on:filters.category===item.id,href:link({category:item.id,page:null,cursor:null})})),{label:`未分 ${number(categoryCounts.unset)}`,on:filters.category==='unset',href:link({category:'unset',page:null,cursor:null})}],'风格')}${categories.some(item=>item.id===filters.category)?`<span class="note"><a href="${escape(base+'/data?category='+filters.category)}">这类的榜</a> · <a href="${escape(base+'/tasks?view=candidates&category='+filters.category)}">这类的候选</a></span>`:''}`:'';
  const stat=(label,value,cls='',note='全部剧本内')=>`<div class="stat"><span class="sl">${label}<span class="est">${note}</span></span><span class="sv${cls}">${value}</span></div>`;
- const sample=stats.sample,cpmNote='有字/分钟数据的剧本内';
- const cpmStat=sample>=3?stat('字/分钟 中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)),'',cpmNote)
-  :stat('字/分钟 中位数','样本不足','',cpmNote);
+ const sample=stats.sample,cpmNote='有字符/分钟数据的剧本内';
+ const cpmStat=sample>=3?stat('字符/分钟（含标点）中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)),'',cpmNote)
+  :stat('字符/分钟（含标点）中位数','样本不足','',cpmNote);
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(title)}</h1><span class="sp"></span>${seg(SORTS.map(([id,text])=>({label:text,on:sort===id,href:link({sort:id})})),'排序')}${exams||upload?`<span class="acts">${exams?`<a class="btn sm outlined" href="${escape(exams)}">${icon(ICONS.exams)}对照考试</a>`:''}${upload?`<a class="btn sm dark" href="#upload" data-open="upload">上传剧本</a>`:''}</span>`:''}</div>
 ${upload?uploadPanel({base,csrf,...upload}):''}
-<div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数',number(stats.chars))}${cpmStat}</div>
+<div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数（不含标点）',number(stats.words))}${cpmStat}</div>
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}
 ${seg(WHO_TABS.map(([id,text])=>({label:text,on:tab===id,href:link({who:id==='all'?null:id,page:null,cursor:null})})),'谁在做')}${styled}
-<form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
+<div class="sf"><input type="search" name="q" form="scripts-filter" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></div></div>
 ${filterForm({base,status,sort,q,tab,filters,options})}
-<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
+<p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right" title="字数：只数汉字、字母和数字，不数标点和空白">字数（不含标点）</span><span style="text-align:right" title="按字符数（含标点）算的">字符/分钟（含标点）</span><span>状态</span><span>热度</span><span></span></div>
 <div class="lvc" data-live-part="rows" data-live="scripts,tasks" data-live-every="10">${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有剧本</span></div>'}</div></div>
 ${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>
 <p class="sr" aria-live="polite" data-said></p><script src="${escape(scriptSrc)}" defer></script>`;
@@ -482,23 +485,24 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,vers
   const signed=who.version(item),meta=[];
   if(signed)meta.push(escape(signed)+(item.account&&disabledOf(item.account)?' '+STOPPED:''));
   if(VERSION_SOURCES[item.source])meta.push(escape(VERSION_SOURCES[item.source]));
+  // Which one was 定稿 and which came after it (owner 12-08).
+  if(script.status==='final'&&Number.isInteger(script.final_version)){if(item.number===script.final_version)meta.push('定稿的版本');else if(item.number>script.final_version)meta.push('定稿之后');}
   const changed=changedText(item.changed);if(changed)meta.push(escape(changed));
   // A version that went in with reminders says so, with what they were and who said it could go in (owner 12-07).
   if(item.reminders?.length)meta.push(`<details class="rem"><summary>带提醒交的 · ${escape(item.allowed_by?'谁让交的：'+item.allowed_by:'没写谁让交的')}</summary>${item.reminders.map(text=>`<div class="note">${escape(text)}</div>`).join('')}</details>`);
-  return `<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${meta.join(' · ')}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`;
+  return `<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${item.words===null||item.words===undefined?'—':number(item.words)}</span><span class="note">${meta.join(' · ')}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`;
  });
  // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.
  const plainTitle=(n,title)=>!title||title===`第${n}集`;
- // 每集字数 counts Chinese characters only, as the production standards do (换梗方案: 800–1000, B 线 600–800 per episode);
- // the script's own 字数 counts everything.
- const han=text=>(String(text).match(/\p{Script=Han}/gu)??[]).length;
- const hanOf=new Map(episodes.map(episode=>[episode.order,han(episode.content)]));
- const counts=[...hanOf.values()],perEpisode=counts.length?{avg:Math.round(counts.reduce((sum,value)=>sum+value,0)/counts.length),min:Math.min(...counts),max:Math.max(...counts)}:null;
+ // 每集字数 is 字数 as the production standards count it (换梗方案: 800–1000, B 线 600–800 per episode; letters and digits, no
+ // punctuation, owner 12-08); 字符数 counts every character.
+ const wordsOf=new Map(episodes.map(episode=>[episode.order,wordCount(episode.content)]));
+ const counts=[...wordsOf.values()],perEpisode=counts.length?{avg:Math.round(counts.reduce((sum,value)=>sum+value,0)/counts.length),min:Math.min(...counts),max:Math.max(...counts)}:null;
  const lines=episodes.map(episode=>{
   const n=episode.order,chars=[...episode.content].length,editing=editable&&edit===n;
   const body=editing?`<form class="edit" method="post" action="${escape(here+'/episodes/'+n)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><input type="hidden" name="from" value="${escape(String(from||0))}">${notice?`<p class="err" role="alert">${escape(notice)}</p>`:''}<textarea name="content" aria-label="${escape(episode.title)}" autofocus>\n${escape(draft??episode.content)}</textarea><div class="rowb"><button class="btn sm dark" type="submit">存成 v${number(script.current_version+1)}</button><a class="btn ghost sm" href="${escape(back(n))}">算了</a></div></form>`
    :`<div class="text">${editable&&chars<=WEB_EPISODE_MAX?`<a class="btn sm" href="${escape(here+query({from:from||'',edit:n})+'#e'+n)}">改这一集</a>`:''}${escape(episode.content)}</div>`;
-  return `<section class="ep" id="e${n}" data-ep="${n}"><h2><span class="en">${number(n)}</span><span class="et">${escape(plainTitle(n,episode.title)?`第 ${number(n)} 集`:episode.title)}</span><span class="ec" title="汉字">${number(hanOf.get(n))} 字</span></h2>${body}</section>`;
+  return `<section class="ep" id="e${n}" data-ep="${n}"><h2><span class="en">${number(n)}</span><span class="et">${escape(plainTitle(n,episode.title)?`第 ${number(n)} 集`:episode.title)}</span><span class="ec" title="字数（不含标点），生产标准按它算">${number(wordsOf.get(n))} 字数</span></h2>${body}</section>`;
  });
  const listItems=episodes.map(episode=>`<a href="#e${episode.order}" data-ep="${episode.order}"><span class="en">${number(episode.order)}</span><span class="et">${escape(plainTitle(episode.order,episode.title)?'':episode.title)}</span></a>`);
  const finalForm=canEdit&&script.status!=='final'&&script.status!=='missing'?`<form method="post" action="${escape(here+'/final')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="version" value="${escape(String(script.current_version))}"><button class="btn" type="submit">定稿</button></form>`:'';
@@ -521,14 +525,14 @@ ${mayRestore?`<form method="post" action="${escape(here+'/restore')}">${hidden}<
 ${claim&&mayRelease&&!hold?.started?`<a class="btn ghost sm scr-act" href="#rel-${script.id}" data-open="rel-${script.id}">放回</a>`:''}
 ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<select name="to" aria-label="改给谁"><option value="">— 谁都还没有 —</option>${assignees.map(([id,name])=>`<option value="${escape(id)}"${claim?.account===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn ghost sm" type="submit">改给</button></form>`:''}</div>${said?`<p class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</p>`:''}${claim&&mayRelease&&!hold?.started?releaseBox({base,id:script.id,tasks:release,csrf:hidden,back:here,cancel:'#s'+script.id,nameOf}):''}</div>`;
  const all=script.episodes_total||script.episodes;
- const factLine=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span><b>${number(script.chars)}</b> 字</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字/分钟</span>${perEpisode?`<span>每集 <b>${number(perEpisode.avg)}</b> 字 · <b>${number(perEpisode.min)}</b>–<b>${number(perEpisode.max)}</b></span>`:''}<span>v<b>${number(version)}</b>${current?'':' · 不是最新'}</span>${originFacts(script.origin,script.title,script.kind)}${!OFFICIAL_KINDS.includes(script.kind)?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
+ const factLine=`<div class="facts"><span><b>${number(script.episodes)}/${all?number(all):'—'}</b> 集</span><span title="字数：只数汉字、字母和数字，不数标点和空白"><b>${script.words===null||script.words===undefined?'—':number(script.words)}</b> 字数（不含标点）</span><span title="全部字符：汉字、标点、数字、换行都算"><b>${number(script.chars)}</b> 字符数（含标点）</span><span><b>${script.cpm===null||script.cpm===undefined?'—':number(Math.round(script.cpm))}</b> 字符/分钟（含标点）</span>${perEpisode?`<span title="字数（不含标点），生产标准按它算">每集 <b>${number(perEpisode.avg)}</b> 字数 · <b>${number(perEpisode.min)}</b>–<b>${number(perEpisode.max)}</b></span>`:''}<span>v<b>${number(version)}</b>${current?'':' · 不是最新'}</span>${originFacts(script.origin,script.title,script.kind)}${!OFFICIAL_KINDS.includes(script.kind)?related.map(item=>`<span>正版 <a class="t" href="${escape(base+'/scripts/'+item.id)}"><b>${escape(item.title)}</b></a></span>`).join(''):''}</div>`;
  // An official script lists the other source's official script of the same drama, then its transcriptions.
  const relatedCard=(heading,items)=>items.length?`<div class="card"><div class="tw"><div class="row rel th"><span>${heading}</span><span class="r">集数</span><span>状态</span></div>${items.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b>${OFFICIAL_KINDS.includes(item.kind)?kindChip(item.kind):''}</span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
  const transcriptions=OFFICIAL_KINDS.includes(script.kind)?relatedCard('正版',related.filter(item=>OFFICIAL_KINDS.includes(item.kind)))+relatedCard('转写版',related.filter(item=>!OFFICIAL_KINDS.includes(item.kind))):'';
- const versionCard=`<div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
+ const versionCard=`<div class="card" id="versions"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right" title="字数：只数汉字、字母和数字，不数标点和空白">字数（不含标点）</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
  // Three columns (owner 11-29): what the script is | its episodes | the text. On a narrow window the first two fold.
- return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${facts?.method?methodChip(facts.method.value):sourceChip(facts?.source?.value)}${archived?chip('gray','已归档'):''}${state==='ok'&&script.status==='final'?`<span title="定稿了，不能直接改；组长、管理员或主人可以撤回">${pill(state,label)}</span>`:pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
-${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(feishuScheduleHref)}">从此版本建排期</a>`:''}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
+ return `<style>${SCRIPTS_CSS}</style><a class="backlink" data-list href="${escape(base+'/scripts')}">${icon(ICONS.left)}剧本库</a><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${unconfirmedFinal(script)?chip('gray','入库定稿·未人工确认'):''}${versionsAfterFinal(script)>0?`<a class="tg c-gray" href="#versions">定稿后有 ${versionsAfterFinal(script)} 个新版本</a>`:''}${facts?.method?methodChip(facts.method.value):sourceChip(facts?.source?.value)}${archived?chip('gray','已归档'):''}${state==='ok'&&script.status==='final'?`<span title="定稿了，不能直接改；组长、管理员或主人可以撤回">${pill(state,label)}</span>`:pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
+${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(feishuScheduleHref)}">从此版本建排期</a>`:''}<a class="btn" href="${escape(here+'/download?version='+version)}" title="一个 Markdown 文件，每集一个标题">${icon(ICONS.download)}下载 Markdown</a></div>
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${factLine}

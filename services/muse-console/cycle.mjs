@@ -16,7 +16,7 @@ import {clearMovedQuotas,stopListDocument,queueNoCardNotices} from './quota.mjs'
 import {mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
-import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
+import {dramaKey,setOrigin,consoleEpisodes,recordFolderReview} from './scripts.mjs';
 import {fillCategory,SYSTEM} from './script-origins.mjs';
 
 /**
@@ -118,6 +118,8 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
  for(const {folder,info,mtime} of library.list()){
   if(shell&&!info)continue;
   const syncKey=(shell?'shell/':'')+folder;
+  // A script already 定稿 on the import alone gets who accepted it and where the README says so, whether or not its folder changed.
+  if(!shell&&info?.review)recordFolderReview(state,{key:'folder:'+folder,review:info.review});
   const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(syncKey)?.mtime;
   // Times are stored in whole milliseconds; compare the same way, or every folder is read again on every pass.
   if(seen!==undefined&&Number(seen)>=Math.floor(mtime))continue;
@@ -127,14 +129,16 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
   if(episodes.length){
    const jubian=shell&&info.source==='jubian',by=jubian?'剧变':'剧壳导入';
    const scriptKey=jubian?'jubian:'+info.jubianId:shell?'shell:'+info.shellId:'folder:'+folder;
-   const known=!!state.prepare('SELECT 1 FROM scripts WHERE script_key=?').get(scriptKey);
+   const existing=state.prepare('SELECT status FROM scripts WHERE script_key=?').get(scriptKey),known=!!existing;
+   // A README folder is 定稿 on its acceptance record and 待查 without one when it is new to the library (owner 12-08); a script already there keeps its status, which a person may have taken back out.
+   const kept=!shell&&info?.review!==undefined&&known&&existing.status!=='missing';
    const meta=jubian
     ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'jubian',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
      origin:{jubianId:info.jubianId,originalTitle:info.originalTitle,projects:info.projects,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :shell
     ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'shell',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
-    :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
+    :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:kept?undefined:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
    const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
    // Episodes a person or Muse changed in the console keep their console text over every folder copy.
    const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
@@ -150,8 +154,11 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
    if(info?.category)fillCategory(state,{id:result.id,value:info.category,actor:(shell?by:info.by)||'folder',action:'folder',now});
    else if(!known&&defaultCategory)fillCategory(state,{id:result.id,value:defaultCategory,actor:SYSTEM,action:'default',now});
    // A person's 定稿 on the web stays whatever the folder's description says.
-   state.prepare('UPDATE scripts SET status=CASE WHEN final_at IS NOT NULL THEN status ELSE ? END,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
-    .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);
+   state.prepare('UPDATE scripts SET status=CASE WHEN final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
+    .run(meta.status??null,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);
+   // The version this import made final: kept when later versions come, so they show as after it.
+   state.prepare("UPDATE scripts SET final_version=current_version WHERE script_key=? AND status='final' AND final_version IS NULL").run(scriptKey);
+   if(!shell&&info?.review)recordFolderReview(state,{key:scriptKey,review:info.review});
   }
   state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(syncKey,Math.floor(mtime));
  }
