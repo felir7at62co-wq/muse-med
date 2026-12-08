@@ -16,7 +16,7 @@ import type { OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { parseShotManifest, verifyPreparedSubtitleClock } from './prepare.ts'
 import { readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs, type DeliverySourceRecord } from './source-record.ts'
 import { episodeReviewDirectory, localTimingCorrection, recordEpisodeReview } from './episode-review-status.ts'
-import { reviewSpeechCoverage } from './speech-coverage.ts'
+import { reviewSpeechCoverage, type SpeechCoverageReport } from './speech-coverage.ts'
 import { subtitleClockPath } from './subtitle-clock.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
 import { parseSrtDocument } from './subtitles.ts'
@@ -520,6 +520,35 @@ async function recoverSourceRecord(input: VerifyInput): Promise<boolean> {
   } finally { await rm(staged, { force: true }); await rmdir(temp) }
 }
 
+/** Only equal-length substitutions anchored to both current audio and the same cue may wait for listening. */
+function scopedSpeechRepairs(coverage: SpeechCoverageReport) {
+  const findings = coverage.findings
+  const anchoredCues = new Set(coverage.matches.map(match => match.cue_index))
+  const cues = new Map<number, { printed: typeof findings[number][]; heard: typeof findings[number][] }>()
+  for (const finding of findings) {
+    const [index] = finding.cue_indexes
+    if (finding.kind !== 'subtitle_without_recognition' || index === undefined || !anchoredCues.has(index)) continue
+    const cue = cues.get(index) ?? { printed: [], heard: [] }
+    cue.printed.push(finding)
+    cues.set(index, cue)
+  }
+  for (const finding of findings) {
+    if (finding.kind !== 'recognized_without_subtitle') continue
+    const candidates = [...cues.values()].filter(({ printed: [cue] }) => cue !== undefined
+      && Math.round(finding.start_seconds * 1000) >= Math.round(cue.start_seconds * 1000)
+      && Math.round(finding.end_seconds * 1000) <= Math.round(cue.end_seconds * 1000))
+    if (candidates.length === 1) candidates[0]?.heard.push(finding)
+  }
+  const deferred = new Set<string>()
+  const length = (items: typeof findings) => items.reduce((total, finding) => total + [...finding.text].length, 0)
+  for (const { printed, heard } of cues.values()) {
+    if (length(printed) === length(heard)) {
+      for (const finding of [...printed, ...heard]) deferred.add(finding.id)
+    }
+  }
+  return findings.filter(finding => finding.review?.decision === 'adjust_subtitle' || !deferred.has(finding.id))
+}
+
 /** Compare against current source-bound word evidence before publishing a strict candidate. */
 async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: DeliveryRenderInputs,
   timeline: ReturnType<typeof parseTimelineDocument>, prepared: Awaited<ReturnType<typeof checkPreparedSources>>, outputSha: string) {
@@ -555,11 +584,15 @@ async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: Deliv
     throw new Error('严格声文检查缺少与当前音轨和烧录字幕一致的完整词级证据。'
       + (coverage.warnings.length ? ` ${coverage.warnings.join('；')}` : ''))
   }
-  const pending = coverage.findings.filter(finding => finding.review?.decision !== 'keep' && finding.review?.decision !== 'asr_error')
+  const scoped = input.settings.deferListening === true && input.settings.unattendedReview !== true
+  // A background task's caller-provided decisions do not prove human listening.
+  const pending = scoped ? coverage.findings
+    : coverage.findings.filter(finding => finding.review?.decision !== 'keep' && finding.review?.decision !== 'asr_error')
   const describe = (finding: typeof pending[number]) =>
     `${finding.start_seconds.toFixed(3)}–${finding.end_seconds.toFixed(3)} 秒「${finding.text}」(${finding.kind})`
-  const hard = pending.filter(finding => finding.kind === 'timing_mismatch' || finding.review?.decision === 'adjust_subtitle')
-  if (input.settings.unattendedReview === true && hard.length > 0) {
+  const hard = scoped ? scopedSpeechRepairs(coverage)
+    : pending.filter(finding => finding.kind === 'timing_mismatch' || finding.review?.decision === 'adjust_subtitle')
+  if ((scoped || input.settings.unattendedReview === true) && hard.length > 0) {
     const directory = await episodeReviewDirectory(input.project, input.episode)
     const text = await readBoundText(input.subtitleSrt, render.subtitle_sha256)
     const corrected = localTimingCorrection(parseSrtDocument(text, input.subtitleSrt), coverage, hard)
@@ -593,7 +626,7 @@ async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: Deliv
       + (repairSubtitle === undefined ? '请核对并局修上述时段字幕。' : `已自动局修并复验字幕候选 ${repairSubtitle}。`)
       + '使用修订字幕重新生成同集草稿、渲染和 stage_delivery 复验，其他集继续制作。')
   }
-  if (pending.length > 0 && input.settings.unattendedReview !== true) {
+  if (pending.length > 0 && !scoped && input.settings.unattendedReview !== true) {
     throw new Error(`严格声文检查还有 ${String(pending.length)} 项字幕或发声待核：${pending.slice(0, 5).map(describe).join('；')}。`
       + '请用 speech_coverage 定位，修正并重做同集成片与草稿，或提供与本次证据匹配的逐项核听声明。')
   }

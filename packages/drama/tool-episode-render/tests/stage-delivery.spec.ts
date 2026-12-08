@@ -771,6 +771,51 @@ describe('stageEpisodeDelivery', () => {
     expect(receipt).not.toHaveProperty('speech_pending')
   })
 
+  it.each([
+    { heard: '现在煮饭', decision: undefined, candidate: true },
+    { heard: '现在煮饭', decision: 'asr_error', candidate: true },
+    { heard: '现在煮饭', decision: 'adjust_subtitle', candidate: false },
+    { heard: '现在做饭啦', decision: 'asr_error', candidate: false },
+    { heard: '现在做', decision: undefined, candidate: false },
+    { heard: '现在做饭', decision: 'keep', candidate: false },
+  ])('keeps scoped speech differences for real review: %j', async ({ heard, decision, candidate }) => {
+    const f = await reviewedFixture(true, true)
+    const wordsPath = join(f.project, 'transcript/raw/reviewed-v1.json')
+    const start = decision === 'keep' ? 1.575 : 1
+    const end = start + 1
+    await writeFile(wordsPath, JSON.stringify([{ start, end, words: [{ text: heard, start, end }] }]))
+    const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+      sources: new Map([[1, f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
+    expect(coverage.evidence_complete).toBe(true)
+    const decisionsPath = join(f.project, 'scoped-decisions.json')
+    if (decision !== undefined) await writePlaceholder(decisionsPath, JSON.stringify({
+      schema_version: 1, evidence_sha256: coverage.evidence_sha256,
+      decisions: coverage.findings.map(item => ({ item_id: item.id, decision, reason: 'caller statement',
+        observed_text: item.text, reviewed_start_seconds: item.start_seconds, reviewed_end_seconds: item.end_seconds })),
+    }))
+
+    if (decision === undefined) {
+      await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('字幕或发声待核')
+      await expectNoDelivery(f)
+    }
+    const input = { ...f.input, settings: { ...f.input.settings, deferListening: true },
+      ...(decision === undefined ? {} : { decisionsPath }) }
+    const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+    if (!candidate) {
+      await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('严格声文检查还有')
+      expect(JSON.parse(await readFile(report, 'utf8'))).toHaveProperty('status', 'repair_required')
+      await expectNoDelivery(f)
+      return
+    }
+    const staged = await stageEpisodeDelivery(input, f.draft)
+    const pending = ['1.000–2.000 秒「煮」(recognized_without_subtitle)',
+      '1.000–2.000 秒「做」(subtitle_without_recognition)']
+    expect(staged.delivery_package).toMatchObject({ status: 'candidate' })
+    expect(staged.warnings).toEqual(expect.arrayContaining(pending.map(item => '待人工复核：' + item)))
+    expect(JSON.parse(await readFile(f.receipt, 'utf8'))).toMatchObject({ status: 'candidate', speech_pending: pending })
+    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'needs_review', pending })
+  })
+
   it('archives and reuses an unattended candidate with human listening still pending', async () => {
     const f = await reviewedFixture(true, true)
     const input: Parameters<typeof stageEpisodeDelivery>[0] = { ...f.input, contentReviewVerifier: async (binding) => {
