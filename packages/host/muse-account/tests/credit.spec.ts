@@ -9,7 +9,10 @@ import { museSessionIdentity, readMuseSession, writeMuseSession } from '../src/s
 const origin = 'https://muse.test'
 const cookie = '__Host-muse=credit-session-private'
 const homes: string[] = []
-afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true }))) })
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true })))
+})
 
 async function fixture(answer: (url: URL, init: RequestInit | undefined) => Response | Promise<Response>, signedIn = true) {
   const home = await mkdtemp(join(tmpdir(), 'muse-credit-')); homes.push(home)
@@ -41,6 +44,40 @@ it('asks for a summary with its grouping, whom it covers and its range', async (
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])
   const summaryUrl = fetcher.mock.calls[0]?.[0]
   expect(summaryUrl instanceof URL ? summaryUrl.href : summaryUrl).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
+})
+
+it('uses the session with the default transport and preserves a ledger response without group metadata', async () => {
+  const { sessionFile, fetcher } = await fixture(() => Response.json({
+    mode: 'off', total_fen: 0, used_fen: 0, left_fen: 0, by_kind: [], week_fen: 0, admin: true,
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  const client = new MuseCreditClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000 })
+  expect(await client.me()).toEqual({ mode: 'off', total_fen: 0, used_fen: 0, left_fen: 0, by_kind: [], week_fen: 0,
+    admin: true, lead_name: null, group: null, dept: null, dept_name: null, days_left: null })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('defaults to a personal summary and reads wallet names and receipts when the gateway has them', async () => {
+  const wallet = { id: 'p:li', received_fen: 100, given_fen: 0, spent_fen: 20, held_fen: 5, left_fen: 75 }
+  const { client, request, fetcher } = await fixture((url) => {
+    if (url.pathname.endsWith('/summary')) return Response.json({ by: 'account', from: 1, to: 2, rows: [{ key: 'li', name: '小李', calls: 1, fen: 20 }] })
+    if (url.pathname.endsWith('/wallets')) return Response.json({ mode: 'enforce', items: [wallet, { ...wallet, id: 'g:wang', name: '王组' }] })
+    return Response.json({ wallet: url.searchParams.get('wallet') ?? 'p:li', items: [
+      { from: 'g:wang', to: 'p:li', requestKey: request.requestId, fen: 100, actor_name: '小王', reason: '制作预算', via: 'muse', at: 80 },
+      { from: 'd:7', to: 'p:li', requestKey: 'mt-1234567890', fen: 70, via: 'console', at: 70 },
+    ] })
+  })
+  expect((await client.summary({ by: 'account' })).rows).toEqual([{ key: 'li', name: '小李', calls: 1, fen: 20 }])
+  expect((await client.wallets()).items).toMatchObject([{ id: 'p:li', left_fen: 75 }, { id: 'g:wang', name: '王组', left_fen: 75 }])
+  const personal = await client.transfers(undefined)
+  expect(personal).toMatchObject({ wallet: 'p:li', items: [
+    { request_key: request.requestId, actor: '小王', reason: '制作预算', fen: 100 },
+    { request_key: 'mt-1234567890', actor: null, reason: null, fen: 70 },
+  ] })
+  expect((await client.transfers('g:wang', undefined, request.expectedLogin)).wallet).toBe('g:wang')
+  expect(fetcher.mock.calls.map(([url]) => (url instanceof URL ? url.search : ''))).toEqual([
+    '?by=account&who=me', '', '', '?wallet=g%3Awang',
+  ])
 })
 
 it('sends one transfer as Muse and reports what it booked', async () => {
@@ -122,11 +159,51 @@ it('names a refusal the gateway gave with its own sentence', async () => {
   }
 })
 
+it.each([
+  { status: 401, answer: null, code: 'sign-in-required' },
+  { status: 303, answer: null, code: 'sign-in-required' },
+  { status: 429, answer: { reason: '' }, code: 'rate-limited' },
+  { status: 404, answer: {}, code: 'invalid' },
+  { status: 409, answer: { reason: '原因'.repeat(100) }, code: 'invalid' },
+  { status: 413, answer: {}, code: 'invalid' },
+])('reports a ledger refusal with HTTP $status during a read', async ({ status, answer, code }) => {
+  const { client } = await fixture(() => Response.json(answer, { status }))
+  await expect(client.me()).rejects.toMatchObject({ code, reason: answer?.reason ? answer.reason.slice(0, 160) : undefined })
+})
+
+it.each([
+  { name: 'an HTTP outage with no JSON', answer: () => new Response('down', { status: 502 }), code: 'unavailable' },
+  { name: 'a transport error', answer: () => { throw new Error('private network error') }, code: 'unavailable' },
+  { name: 'a success response with invalid JSON', answer: () => new Response('{'), code: 'invalid-response' },
+  { name: 'a success response with invalid fields', answer: () => Response.json({ mode: 'legacy' }), code: 'invalid-response' },
+])('returns a safe read error for $name', async ({ answer, code }) => {
+  const { client, fetcher } = await fixture(answer)
+  await expect(client.me()).rejects.toMatchObject({ code, reason: undefined })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('aborts a pending read on caller cancellation and refuses reads after disposal', async () => {
+  const entered = Promise.withResolvers<undefined>()
+  const { client, fetcher } = await fixture((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => { reject(new DOMException('Ledger read cancelled', 'AbortError')) }, { once: true })
+    entered.resolve(undefined)
+  }))
+  const stop = new AbortController()
+  const read = expect(client.me(stop.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  await entered.promise
+  stop.abort()
+  await read
+  client.dispose()
+  await expect(client.me()).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it('refuses what the gateway would refuse before sending, and needs a saved login', async () => {
   const { client, fetcher, request } = await fixture(() => Response.json(me))
-  for (const invalid of [{ requestId: 'short' }, { from: 'bank' }, { fen: 1.5 }, { fen: 0 }]) {
+  for (const invalid of [{ requestId: 'short' }, { from: 'bank' }, { to: 'bank' }, { fen: 1.5 }, { fen: 0 }]) {
     await expect(client.transfer({ ...request, ...invalid })).rejects.toMatchObject({ code: 'invalid' })
   }
+  await expect(client.transfers('bank')).rejects.toMatchObject({ code: 'invalid' })
   expect(fetcher).not.toHaveBeenCalled()
   const signedOut = await fixture(() => Response.json(me), false)
   await expect(signedOut.client.me()).rejects.toMatchObject({ code: 'sign-in-required' })
@@ -137,5 +214,9 @@ it('reads the ledger refusal of other routes only when it reads as the gateway\'
   expect(ledgerRefusalSentence({ error: 'Insufficient Balance', error_code: 'quota_exhausted' })).toBeUndefined()
   expect(ledgerRefusalSentence({ error: '你的额度用完了', error_code: 'daily_quota' })).toBeUndefined()
   expect(ledgerRefusalSentence('额度')).toBeUndefined()
+  expect(ledgerRefusalSentence(null)).toBeUndefined()
+  expect(ledgerRefusalSentence({ error_code: 'quota_exhausted' })).toBeUndefined()
+  expect(readableQuotaSentence('')).toBe(false)
+  expect(readableQuotaSentence('额度\n已用完')).toBe(false)
   expect(readableQuotaSentence(`${'额度'.repeat(100)}了`)).toBe(false)
 })
