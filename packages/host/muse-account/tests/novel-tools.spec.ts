@@ -1,5 +1,6 @@
 /** `data_station_novel`: a book's original text from the data station, saved into the workspace without entering the context. */
 import { createHash } from 'node:crypto'
+import * as files from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,9 +12,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MuseDataError, type MuseDataNovelArtifact, type MuseDataNovelJob, type MuseDataNovelState } from '../src/data-station.ts'
 import { mountMuseNovelTool, type MuseNovelStation } from '../src/novel-tools.ts'
 
+vi.mock('node:fs/promises', { spy: true })
+
 const contexts: Context[] = []
 const directories: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
@@ -49,10 +53,11 @@ async function fixture(options = { waitMs: 50, pollMs: 10 }) {
   const cwd = await mkdtemp(join(tmpdir(), 'muse-novel-'))
   directories.push(cwd)
   let next = 0
-  const call = async (args: object, where: string | null = cwd) => (await executeToolFixture(ctx, {
-    name: 'data_station_novel', arguments: args, callId: ToolCallId(`novel-${++next}`), signal: new AbortController().signal,
-    ...where === null ? {} : { agent: { session: { header: { cwd: where } } } } as never })).value as Record<string, unknown>
-  return { ctx, fiber, station, cwd, call }
+  const execute = async (args: object, where: string | null = cwd, signal = new AbortController().signal) => executeToolFixture(ctx, {
+    name: 'data_station_novel', arguments: args, callId: ToolCallId(`novel-${++next}`), signal,
+    ...where === null ? {} : { agent: { session: { header: { cwd: where } } } } as never })
+  const call = async (args: object, where: string | null = cwd) => (await execute(args, where)).value as Record<string, unknown>
+  return { ctx, fiber, station, cwd, call, execute }
 }
 
 it('registers one deferred Chinese tool that names the search step, and removes it on unload', async () => {
@@ -101,16 +106,22 @@ it('starts a download when the station has none, follows it, and saves the finis
   f.station.fetchNovel.mockResolvedValue(state({ job: job() }))
   f.station.novelJob.mockResolvedValueOnce(job({ state: 'running', completedChapters: 1 }))
     .mockResolvedValueOnce(job({ state: 'ready', completedChapters: 2, artifactId: artifact().id }))
-  expect(await f.call({ id: ID })).toMatchObject({ state: 'saved', chapters: 2 })
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+  try {
+    expect(await f.call({ id: ID })).toMatchObject({ state: 'saved', chapters: 2 })
+  } finally {
+    clock.mockRestore()
+  }
   expect(f.station.fetchNovel).toHaveBeenCalledWith(ID)
+  expect(f.station.novelJob).toHaveBeenCalledTimes(2)
 })
 
 it('reports progress when the download outlasts the call, and reuses the running job on the next call', async () => {
-  const f = await fixture({ waitMs: 15, pollMs: 10 })
+  const f = await fixture({ waitMs: 0, pollMs: 10 })
   f.station.novel.mockResolvedValue(state({ job: job({ state: 'running', completedChapters: 40, totalChapters: 120 }) }))
-  f.station.novelJob.mockResolvedValue(job({ state: 'running', completedChapters: 41, totalChapters: 120 }))
   const result = await f.call({ id: ID })
-  expect(result).toMatchObject({ state: 'downloading', chapters: { done: 41, total: 120 } })
+  expect(result).toMatchObject({ state: 'downloading', chapters: { done: 40, total: 120 } })
+  expect(f.station.novelJob).not.toHaveBeenCalled()
   expect(String(result.guidance)).toContain('再调用')
   expect(f.station.fetchNovel).not.toHaveBeenCalled()
 })
@@ -155,4 +166,85 @@ it('refuses a book folder that is a symbolic link out of the workspace', async (
   f.station.novel.mockResolvedValue(state({ artifact: artifact() }))
   expect(await f.call({ id: ID })).toMatchObject({ state: 'error', code: 'write-failed' })
   expect(await readdir(outside)).toEqual([])
+})
+
+it('uses the book id if metadata is unavailable and reports a newer download beside the saved version', async () => {
+  const f = await fixture({ waitMs: 0, pollMs: 10 })
+  const newer = job({ state: 'running', totalChapters: 0 })
+  f.station.novel.mockResolvedValue(state({ artifact: artifact({ fileName: '....txt' }), job: newer }))
+  f.station.work.mockRejectedValueOnce(new MuseDataError('not-found'))
+  f.station.shelveNovel.mockRejectedValueOnce(new MuseDataError('unavailable'))
+  f.station.novelChapters.mockResolvedValueOnce([])
+  const name = ID.replace(':', '-')
+  expect(await f.call({ id: ID })).toMatchObject({
+    state: 'saved', title: name, author: null, newerDownload: newer.id, toc: join('原著', name, '目录.json'),
+  })
+  expect(await readFile(join(f.cwd, '原著', name, name + '.txt'), 'utf8')).toBe(TEXT)
+  const next = await f.call({ id: ID, refresh: true })
+  expect(next).toMatchObject({ state: 'downloading', chapters: { done: 0, total: 0 } })
+  expect(String(next.guidance)).toContain('0/?')
+})
+
+it('keeps verified text even though a complete or writable chapter index is unavailable', async () => {
+  const f = await fixture()
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact({ chapterCount: 3 }) }))
+  expect(await f.call({ id: ID })).toMatchObject({ state: 'saved', toc: null, chapters: 3 })
+  const directory = join(f.cwd, '原著', '真千金_归来')
+  await mkdir(join(directory, '目录.json'))
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  expect(await f.call({ id: ID })).toMatchObject({ state: 'saved', toc: null, alreadyThere: true })
+  expect(await readdir(join(directory, '目录.json'))).toEqual([])
+})
+
+it('refuses invalid encoding, a missing workspace, and a download with missing or mismatched records', async () => {
+  const f = await fixture()
+  const request = { id: ID }
+  expect(await f.call(request, join(f.cwd, 'missing'))).toMatchObject({ state: 'error', code: 'workspace-required' })
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  f.station.novelText.mockResolvedValueOnce(new Uint8Array([0xff, 0xfe]))
+  expect(await f.call(request)).toMatchObject({ state: 'error', code: 'invalid-response' })
+
+  f.station.novel.mockResolvedValueOnce(state())
+  f.station.fetchNovel.mockResolvedValueOnce(state())
+  expect(await f.call(request)).toMatchObject({ state: 'error', code: 'invalid-response' })
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  f.station.fetchNovel.mockResolvedValueOnce(state({ job: job({ state: 'failed' }) }))
+  expect(await f.call({ ...request, refresh: true })).toHaveProperty('older')
+  for (const wrong of [null, artifact({ id: '11111111-1111-4111-8111-222222222222' })]) {
+    f.station.novel.mockResolvedValueOnce(state()).mockResolvedValueOnce(state({ artifact: wrong }))
+    f.station.fetchNovel.mockResolvedValueOnce(state({ job: job({ state: 'ready', artifactId: artifact().id }) }))
+    expect(await f.call(request)).toMatchObject({ state: 'error', code: 'invalid-response' })
+  }
+  expect(await readdir(f.cwd)).toEqual([])
+})
+
+it('removes a partially written book when writing and closing its file both fail', async () => {
+  const f = await fixture()
+  const { open: actualOpen } = await vi.importActual<typeof files>('node:fs/promises')
+  vi.spyOn(files, 'open').mockImplementationOnce(async (...args) => {
+    const handle = await actualOpen(...args)
+    const close = handle.close.bind(handle)
+    vi.spyOn(handle, 'writeFile').mockImplementationOnce(async () => { throw new Error('Fixture write interrupted') })
+    vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+      await close()
+      throw new Error('Fixture close interrupted')
+    })
+    return handle
+  })
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  expect(await f.call({ id: ID })).toMatchObject({ state: 'error', code: 'write-failed' })
+  expect(await readdir(join(f.cwd, '原著', '真千金_归来'))).toEqual([])
+})
+
+it('leaves the workspace empty when the call stops as the station returns the bytes', async () => {
+  const f = await fixture()
+  const stop = new AbortController()
+  f.station.novel.mockResolvedValueOnce(state({ artifact: artifact() }))
+  f.station.novelText.mockImplementationOnce(async () => {
+    stop.abort(new Error('User left the download'))
+    return bytes
+  })
+  const result = await f.execute({ id: ID }, f.cwd, stop.signal)
+  expect(result.isError).toBe(true)
+  expect(await readdir(f.cwd)).toEqual([])
 })
