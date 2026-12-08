@@ -155,6 +155,45 @@ def frame_index(root, ep):
     return index
 
 
+TIME_IN_NAME = re.compile(r"_(\d+\.\d+)(?:_|\.)")
+
+
+def frame_key(name):
+    """(letters, number) of a frame picture's name, ignoring case and zero padding: `F00001.jpg`, `f0001.jpg` and
+    `f001_0000.00_s.jpg` are all ("f", 1). None for a name without a frame number, and for a name that is a time
+    (`f0000.50.jpg` is 0.50 s, not frame 0)."""
+    base = os.path.basename(name)
+    if NAMED_TIME.match(base):
+        return None
+    stem = base.rsplit(".", 1)[0] if base.lower().endswith((".jpg", ".jpeg", ".png")) else base
+    found = re.match(r"^([A-Za-z]{0,6})[_\-]?0*(\d+)(?=$|[_.\-])", stem)
+    return (found.group(1).lower(), int(found.group(2))) if found else None
+
+
+def pictures_by_number(index):
+    """{(letters, number): [(lower name, path), ...]} of the pictures an episode has on disk."""
+    out = {}
+    for name, path in sorted(index.items()):
+        key = frame_key(name)
+        if key is not None:
+            out.setdefault(key, []).append((name, path))
+    return out
+
+
+def by_number(index, wanted, at=None):
+    """The picture of frame `wanted` ((letters, number)) among the episode's pictures, or None: the letters must agree unless
+    the record gave only a number; with several the one whose time in its name is nearest `at`, else none (not guessed)."""
+    letters, number = wanted
+    found = [item for (l, n), items in pictures_by_number(index).items() if n == number and (not letters or l == letters) for item in items]
+    if len(found) == 1:
+        return found[0][1]
+    if found and at is not None:
+        timed = [(abs(float(m.group(1)) - at), path) for name, path in found for m in [TIME_IN_NAME.search(name)] if m]
+        if timed:
+            return min(timed)[1]
+    return None
+
+
 def locate(root, ep, row, index):
     """Path of the row's picture, or None."""
     if row["jpg"]:
@@ -173,7 +212,21 @@ def locate(root, ep, row, index):
         for name in names:
             if name in index:
                 return index[name]
+    # not by the exact name: by the frame number, case and zero padding ignored (the record says f0001.jpg, the disk has
+    # F00001.jpg or f001_0000.00_s.jpg)
+    for text in (row["jpg"], row["number"] and f"{row['number']}.jpg"):
+        key = frame_key(text) if text else None
+        if key is not None:
+            found = by_number(index, key, row.get("time"))
+            if found:
+                return found
     return None
+
+
+def locate_why(index, row):
+    """Why `locate` found no picture: "no_pictures" (the episode has none on disk at all) or "name_mismatch" (it has some,
+    none of them for this frame)."""
+    return "name_mismatch" if index else "no_pictures"
 
 
 def ffmpeg_path():

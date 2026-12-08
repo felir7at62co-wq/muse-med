@@ -28,6 +28,7 @@ lists and how many there are in all, the last line carries the exact totals, and
 """
 import argparse
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -68,13 +69,50 @@ def rows_of(path):
     return out
 
 
+GAPS = {"matched": 0, "unmatched": 0, "skipped": 0}
+
+
+def gap_rows(drama, ep, record, have):
+    """Rows of one frame record that the table gives no picture name for, which `rows_of` cannot use. A row with a frame number
+    is matched to a picture of the episode by that number (and its time when several fit): (matched rows, unmatched, skipped).
+    `unmatched` has a frame number but no picture on disk; `skipped` has no frame number to go by."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import subtitle_band_check as band
+    try:
+        rows, _ = band.read_record(record)
+    except OSError:
+        return [], 0, 0
+    index = band.frame_index(drama, ep)
+    matched, unmatched, skipped = [], 0, 0
+    for r in rows:
+        if r["jpg"] or r["line"] in have:
+            continue
+        if not r["number"]:
+            skipped += 1
+            continue
+        found = band.locate(drama, ep, r, index)
+        if not found:
+            unmatched += 1
+            continue
+        matched.append({"line": r["line"], "jpg": os.path.basename(found), "time": r["time"], "desc": r["desc"],
+                        "change": r["change"]})
+    return matched, unmatched, skipped
+
+
 def load(drama):
     frames = os.path.join(drama, "frames")
     eps = {}
+    GAPS.update(matched=0, unmatched=0, skipped=0)
     for name in os.listdir(frames):
         m = EP.match(name)
         if m:
-            eps[int(m.group(1))] = rows_of(os.path.join(frames, name))
+            ep = int(m.group(1))
+            rows = rows_of(os.path.join(frames, name))
+            matched, unmatched, skipped = gap_rows(drama, ep, os.path.join(frames, name), {r["line"] for r in rows})
+            GAPS["matched"] += len(matched)
+            GAPS["unmatched"] += unmatched
+            GAPS["skipped"] += skipped
+            eps[ep] = sorted(rows + matched, key=lambda r: r["line"])
     return eps
 
 
@@ -145,6 +183,11 @@ def where(drama, r):
     path = os.path.join(folder, r["jpg"])
     if os.path.exists(path):
         return path, None
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import subtitle_band_check as band
+    elsewhere = band.frame_index(drama, r["ep"]).get(os.path.basename(r["jpg"]).lower())
+    if elsewhere:
+        return elsewhere, None
     ffmpeg = os.environ.get("DSH_FFMPEG_PATH") or os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or "ffmpeg"
     src = os.path.join(drama, "原片", f"{r['ep']:04d}.mp4")
     gone = tos_note.archived(drama, r["ep"]) if tos_note else None
@@ -212,6 +255,22 @@ def spread(items, n):
     return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)] if n > 1 else items[:1]
 
 
+WHY_TEXT = {"no_pictures": "这一集根本没有图", "name_mismatch": "名字对不上"}
+
+
+def declared_cuts(record):
+    """Frames the record head declares as cut points (`切点帧：c001、c004`), lower case, without the extension."""
+    try:
+        with open(record, encoding="utf-8", errors="replace") as handle:
+            head = handle.read(4000)
+    except OSError:
+        return set()
+    found = re.search(r"切点帧[：:]\s*([^\n]+)", head)
+    if not found:
+        return set()
+    return {re.sub(r"\.(?:jpg|jpeg|png)$", "", n.strip().lower()) for n in re.split(r"[、，,；;\s]+", found.group(1)) if n.strip()}
+
+
 def must_check(drama, only):
     """Per episode: the frames that must be opened, and the name problems."""
     import subtitle_band_check as band
@@ -243,6 +302,12 @@ def must_check(drama, only):
             add(hit, "首次出场", name)
         for r in spread([r for r in rows if SCENE_CHANGE.search(r["change"] or "")], 3):
             add(r, "换场后")
+        cuts = declared_cuts(os.path.join(frames, f))
+        if cuts:   # the record head names its cut points: they count as 换场后 too, whatever the change column says
+            named = [r for r in rows if {re.sub(r"\.(?:jpg|jpeg|png)$", "", (r["jpg"] or "").lower()), (r["number"] or "").lower()} & cuts]
+            for r in spread(named, 6):
+                if "换场后" not in picked.get(r["line"], {"kinds": []})["kinds"]:
+                    add(r, "换场后")
         for r in spread([r for r in rows if PRONOUN.search(r["desc"]) or r["desc"].startswith("同前")], 3):
             add(r, "没写名字")
         listed = []
@@ -250,7 +315,8 @@ def must_check(drama, only):
             r = entry["row"]
             path = band.locate(drama, ep, r, index)
             listed.append({"line": line, "frame": os.path.basename(path) if path else (r["jpg"] or r["number"]), "time": r["time"],
-                           "kinds": entry["kinds"], "desc": r["desc"], "image": path})
+                           "kinds": entry["kinds"], "desc": r["desc"], "image": path,
+                           "why": None if path else band.locate_why(index, r)})
         mentioned = " ".join(r["desc"] for r in rows)
         unknown = [n for n in cast if table and n not in known]
         extras = declared_extras(drama, ep)
@@ -276,6 +342,111 @@ def verify_review(drama, result):
     return missing
 
 
+SAYS_NOTHING = {"", "对", "同前", "同上", "一致", "无误", "没问题"}
+
+
+def plain(text):
+    return re.sub(r"[\s，。！？、；：,.!?;:\"“”‘’「」『』（）()—…\-*`|]+", "", text or "")
+
+
+def review_data(drama, result):
+    """Numbers about `qa/第N集-回帧核对.md`, for a person to read; nothing here judges, fails or changes anything. A file is read
+    only where its table has the columns this knows (帧 first; 记录 / 实看 / 判定 or 结论 by their header words): the rest is
+    reported as unread, never as an error.
+      needed       frames listed for the episodes
+      exact        listed frames that are the first cell of a table row whose verdict is not empty
+      identical    rows whose 实看 cell is the 记录写的 cell word for word (looked again? or copied)
+      says_nothing rows whose verdict is empty or only 对 / 同前 / 同上 / 一致
+      unread       episodes with no file, or a file without such a table"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import subtitle_band_check as band
+    out = {"needed": 0, "exact": 0, "identical": 0, "says_nothing": 0, "unread": [], "examples": []}
+    for e in result:
+        listed = {re.sub(r"\.(?:jpg|jpeg|png)$", "", str(x["frame"]).lower()) for x in e["frames"]}
+        out["needed"] += len(listed)
+        path = os.path.join(drama, "qa", f"第{e['episode']}集-回帧核对.md")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            out["unread"].append(e["episode"])
+            continue
+        read = False
+        exact = set()
+        for header, rows in band.tables(text):
+            frame_col = next((n for n, h in enumerate(header) if h.startswith("帧")), None)
+            verdict_col = next((n for n, h in enumerate(header) if "判定" in h or "结论" in h), None)
+            if frame_col is None or verdict_col is None:
+                continue
+            read = True
+            record_col = next((n for n, h in enumerate(header) if "记录" in h), None)
+            seen_col = next((n for n, h in enumerate(header) if "实看" in h), None)
+            for _line, cells in rows:
+                if max(frame_col, verdict_col) >= len(cells):
+                    continue
+                name = re.sub(r"\.(?:jpg|jpeg|png)$", "", cells[frame_col].lower())
+                verdict = cells[verdict_col]
+                if name in listed and plain(verdict):
+                    exact.add(name)
+                same = (record_col is not None and seen_col is not None and max(record_col, seen_col) < len(cells)
+                        and plain(cells[seen_col]) and plain(cells[seen_col]) == plain(cells[record_col]))
+                empty = plain(verdict) in SAYS_NOTHING
+                out["identical"] += 1 if same else 0
+                out["says_nothing"] += 1 if empty else 0
+                if (same or empty) and len(out["examples"]) < 3:
+                    out["examples"].append(f"第{e['episode']}集 {name}（{'实看与记录逐字相同' if same else '判定没有信息'}）")
+        out["exact"] += len(exact)
+        if not read:
+            out["unread"].append(e["episode"])
+    return out
+
+
+def review_lines(data):
+    lines = [f"回帧核对.md（只报数，不判）：必检 {data['needed']} 帧，表格首列精确对上且判定不空 {data['exact']} 帧"]
+    if data["identical"] or data["says_nothing"]:
+        lines.append(f"  {data['identical']} 行「实看」与「记录写的」逐字相同；{data['says_nothing']} 行判定没有信息（只写「对」或没写）；例：{'、'.join(data['examples'])}")
+    if data["unread"]:
+        shown = "、".join(f"第{n}集" for n in data["unread"][:10]) + ("…" if len(data["unread"]) > 10 else "")
+        lines.append(f"  {len(data['unread'])} 集的回帧核对.md 不在或没认出固定列（帧／判定或结论），这些集没数：{shown}")
+    return lines
+
+
+def list_fingerprint(result):
+    """Short fingerprint of the listed frames (episode, record line, frame): it changes when the list does."""
+    items = sorted(f"{e['episode']}:{x['line']}:{x['frame']}" for e in result for x in e["frames"])
+    return hashlib.sha256("\n".join(items).encode("utf-8")).hexdigest()[:12]
+
+
+def fingerprint_note(drama, result, save):
+    """One line saying whether the list of frames to open is the same as the last run's, and the run's fingerprint is kept in
+    `work/证据-suspect_frames-清单指纹.json` (unless `save` is false). A list that shrinks because a record's wording changed
+    was not noticed before; now the line says so."""
+    state = os.path.join(drama, "work", "证据-suspect_frames-清单指纹.json")
+    now = {"fingerprint": list_fingerprint(result), "frames": sum(len(e["frames"]) for e in result),
+           "episodes": {str(e["episode"]): len(e["frames"]) for e in result}}
+    try:
+        with open(state, encoding="utf-8") as handle:
+            old = json.load(handle)
+    except (OSError, ValueError):
+        old = None
+    if save:
+        try:
+            os.makedirs(os.path.dirname(state), exist_ok=True)
+            with open(state, "w", encoding="utf-8") as handle:
+                json.dump({**now, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}, handle, ensure_ascii=False)
+        except OSError:
+            pass
+    if not isinstance(old, dict) or "fingerprint" not in old:
+        return f"必检帧清单指纹 {now['fingerprint']}（共 {now['frames']} 帧；这是第一次记录，没有上次可比）"
+    if old["fingerprint"] == now["fingerprint"]:
+        return f"必检帧清单指纹 {now['fingerprint']}：和上次相同（{now['frames']} 帧）"
+    moved = [f"第{ep}集 {old['episodes'].get(ep, 0)}→{now['episodes'].get(ep, 0)} 帧" for ep in sorted(set(old.get("episodes", {})) | set(now["episodes"]), key=int)
+             if old.get("episodes", {}).get(ep, 0) != now["episodes"].get(ep, 0)]
+    return (f"必检帧清单指纹 {old['fingerprint']}→{now['fingerprint']}：**和上次不同**，上次 {old.get('frames', '?')} 帧，这次 {now['frames']} 帧"
+            + (f"（{'、'.join(moved[:6])}{'…' if len(moved) > 6 else ''}）" if moved else "（帧数没变，换了哪几帧）")
+            + "；常见原因：记录里「变化」列的措辞改了，换场帧挑得不一样")
+
+
 def saved_phrase(saved):
     """The end of the first line: where the complete list is saved, or why it is not."""
     if saved is None:
@@ -291,10 +462,22 @@ def must_totals(result, missing):
             "first_seen": kinds["首次出场"], "after_scene_change": kinds["换场后"], "no_name": kinds["没写名字"],
             "not_in_table": sum(len(e["not_in_table"]) for e in result), "exempt": sum(len(e["exempt"]) for e in result),
             "not_in_record": sum(len(e["not_in_record"]) for e in result),
-            "missing_frames": sum(len(v) for v in missing.values()), "missing_episodes": len(missing)}
+            "missing_frames": sum(len(v) for v in missing.values()), "missing_episodes": len(missing),
+            "image_found": sum(1 for e in result for x in e["frames"] if x["image"]),
+            "no_pictures": sum(1 for e in result for x in e["frames"] if x.get("why") == "no_pictures"),
+            "name_mismatch": sum(1 for e in result for x in e["frames"] if x.get("why") == "name_mismatch")}
 
 
-def must_check_lines(drama, result, missing, saved):
+def image_cell(drama, episode, x):
+    """The 图 column: the picture, or why there is none (archived to TOS, the episode has no pictures, the name does not match)."""
+    if x["image"]:
+        return x["image"]
+    gone = tos_note.archived(drama, episode) if tos_note else None
+    why = WHY_TEXT.get(x.get("why") or "")
+    return "图已不在盘上" + (f"（{why}）" if why else "") + ("（本集帧图已归档到 TOS，不是丢失）" if gone else "")
+
+
+def must_check_lines(drama, result, missing, saved, review=None, fingerprint=None):
     """The printed list: first line how many frames are listed of how many, every episode, and the exact totals last."""
     t = must_totals(result, missing)
     out = [f"本次列出 {t['frames']} 帧，完整 {t['frames']} 帧，{saved_phrase(saved)}",
@@ -306,7 +489,7 @@ def must_check_lines(drama, result, missing, saved):
         out.append("| --- | --- | --- | --- | --- | --- |")
         for x in e["frames"]:
             tm = f"{x['time']:.2f}s" if x["time"] is not None else "-"
-            out.append(f"| {'；'.join(x['kinds'])} | {x['line']} | {x['frame']} | {tm} | {x['desc'].replace('|', '／')[:100]} | {x['image'] or '图已不在盘上'} |")
+            out.append(f"| {'；'.join(x['kinds'])} | {x['line']} | {x['frame']} | {tm} | {x['desc'].replace('|', '／')[:100]} | {image_cell(drama, e['episode'], x)} |")
         if e["not_in_table"]:
             out.append(f"- 人物行里有、人物表里没有：{'、'.join(e['not_in_table'])}（表外，要补进人物表，或改成表里的名字）")
         if e["exempt"]:
@@ -316,9 +499,16 @@ def must_check_lines(drama, result, missing, saved):
         if e["episode"] in missing:
             out.append(f"- qa/第{e['episode']}集-回帧核对.md 里还没有这几帧：{'、'.join(map(str, missing[e['episode']]))}")
         out.append("")
+    if fingerprint:
+        out.append(fingerprint)
+    if t["frames"] > t["image_found"]:
+        out.append(f"无图的帧 {t['frames'] - t['image_found']} 帧：{WHY_TEXT['no_pictures']} {t['no_pictures']} 帧，{WHY_TEXT['name_mismatch']} {t['name_mismatch']} 帧（每帧的原因在上面「图」一列；只报数，不判不过）")
+    if review is not None:
+        out.extend(review_lines(review))
     out.append(f"合计：共 {t['episodes']} 集，要打开 {t['frames']} 帧（首次出场 {t['first_seen']}、换场后 {t['after_scene_change']}、没写名字 {t['no_name']}）｜"
                f"人物行表外 {t['not_in_table']} 个名字｜表里有记录没写 {t['not_in_record']} 个名字｜已声明豁免 {t['exempt']} 个名字（不计）｜"
-               f"回帧核对.md 缺 {t['missing_frames']} 帧（{t['missing_episodes']} 集）")
+               f"回帧核对.md 缺 {t['missing_frames']} 帧（{t['missing_episodes']} 集）｜图命中 {t['image_found']}/{t['frames']} 帧"
+               + (f"｜qa 覆盖 {t['episodes'] - t['missing_episodes']}/{t['episodes']} 集（回帧核对.md 里每个必检帧都有一行）" if review is not None else ""))
     return out
 
 
@@ -334,14 +524,17 @@ def main_must_check(a):
     if not result:
         sys.exit(f"{drama}/frames 下没有要查的 第N集-逐帧记录.md")
     missing = verify_review(drama, result) if a.verify else {}
+    review = review_data(drama, result) if a.verify else None
+    note = fingerprint_note(drama, result, not a.no_save)
     if a.json:
-        print(json.dumps({"episodes": result, "missing_review": missing, "totals": must_totals(result, missing)}, ensure_ascii=False, indent=1))
+        print(json.dumps({"episodes": result, "missing_review": missing, "totals": must_totals(result, missing),
+                          "review_data": review, "fingerprint": note}, ensure_ascii=False, indent=1))
     else:
         saved = None
         if not a.no_save:
             here = band.evidence_path(drama, "suspect_frames")
-            saved = band.save_evidence(drama, "suspect_frames", "\n".join(must_check_lines(drama, result, missing, (here, None))))
-        print_must_check(drama, result, missing, saved)
+            saved = band.save_evidence(drama, "suspect_frames", "\n".join(must_check_lines(drama, result, missing, (here, None), review, note)))
+        print("\n".join(must_check_lines(drama, result, missing, saved, review, note)))
     return 1 if missing else 0
 
 
@@ -372,7 +565,11 @@ def main():
                           for k, r in items], ensure_ascii=False, indent=1))
         return
     print(f"# 抽帧核真清单：{os.path.basename(drama)}（第 {a.round} 轮）")
-    print(f"共 {len(eps)} 集、{len(flat)} 帧；随机 {len(randoms)} 帧，可疑 {len(susp)} 帧。每帧打开图看，记录写的和图对不上就算错。\n")
+    print(f"共 {len(eps)} 集、{len(flat)} 帧；随机 {len(randoms)} 帧，可疑 {len(susp)} 帧。每帧打开图看，记录写的和图对不上就算错。")
+    if GAPS["unmatched"] or GAPS["skipped"] or GAPS["matched"]:
+        print(f"表里没写图名的行：{GAPS['unmatched']} 行无图可对位（写了帧号，盘上找不到对应的图）／{GAPS['skipped']} 行已跳过（连帧号都没有）；"
+              f"另有 {GAPS['matched']} 行按帧号对上了盘上的图、已算进上面的帧数里。")
+    print()
     print("| # | 类 | 集 | 行 | 帧 | 记录写的 | 为什么挑它 | 图 |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for i, (k, r) in enumerate(items, 1):
