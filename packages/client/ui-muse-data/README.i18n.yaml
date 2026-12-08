@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
 /:
-  en: 8bef0c8345bef36b
-  zh: 0aee80283f8c7ece
+  en: 24c69acdb5e8da47
+  zh: a55b210f2ea15d72
 /deepseek-ai-dsh-client-ui-muse-data:
   en: 9aa0ed4855cd4fa4
   zh: a620824ee442db79
 /deepseek-ai-dsh-client-ui-muse-data/summary:
-  en: f878a8ac783cbe35
-  zh: 0e25557b0fe6cda8
+  en: 01fda8018db08835
+  zh: ce3d7039726b7d8a
 /deepseek-ai-dsh-client-ui-muse-data/table-of-contents:
   en: d4e9596852e22009
   zh: b400ee6889b06318
 /deepseek-ai-dsh-client-ui-muse-data/use-this-package:
-  en: ee70b0bb3e364266
-  zh: bcfc90cc9e5f4237
+  en: 6d613d17a964e7d0
+  zh: 764bb6833a0aab7d
 /deepseek-ai-dsh-client-ui-muse-data/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -24,8 +24,8 @@
   en: 1574e8fee0b4e6dc
   zh: d803700cf142ead0
 /deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/what-the-model-sees:
-  en: 1df50c41f254f456
-  zh: a3b50a694893143b
+  en: 96eb11e4b2684cd5
+  zh: 8aeca8aefd5d6100
 /deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/token-effect:
   en: 0322725f3683b710
   zh: 37454d8b1c59bc65
@@ -45,8 +45,8 @@
   en: 385fc3d2e4d1cd92
   zh: 0baf2d79c6cab71b
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:
-  en: 4332f52a7b81029f
-  zh: 7ce939384b4b8919
+  en: bb0733bc309da197
+  zh: 405642fcf2ce9415
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work/dev-note:
   en: 45ec51258109208a
   zh: df6c6297ba72dc14
