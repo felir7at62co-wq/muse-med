@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-shortdramas-read
+profile: headless
+composition: muse-shortdramas-read
+recording: authored
+header:
+  class: muse-shortdramas-read
+  pin: true

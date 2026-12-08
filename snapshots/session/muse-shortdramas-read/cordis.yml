@@ -1,0 +1,17 @@
+- id: agent-default-model
+  config:
+    provider: shortdramas-read-fixture
+    model: shortdramas-test-model
+- id: llm-deepseek
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-result-pruner
+  disabled: true
+- id: tool-web
+  disabled: true
+- insert:
+    - id: shortdramas-read-fixture
+      name: ./read-fixture.mjs
