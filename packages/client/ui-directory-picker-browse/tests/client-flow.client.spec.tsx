@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -18,6 +18,7 @@ usePinnedBrowserLanguages('zh-CN')
 afterEach(cleanup)
 
 const HOLES = ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow'] as const
+const ENVIRONMENT_FLOW = 'workspace.environment.directoryFlow'
 
 const HOME = '/home/u'
 const homeListing: DirectoryListing = {
@@ -38,7 +39,7 @@ async function bench() {
   const slots = ctx.get('slots') as SlotRegistry
   const declare = () => slots.register({
     name: 'root',
-    children: Object.fromEntries(HOLES.map(name => [name, { kind: 'single', scope: 'root' }])),
+    children: Object.fromEntries([...HOLES, ENVIRONMENT_FLOW].map(name => [name, { kind: 'single', scope: 'root' }])),
   } as never, () => null)
   return { ctx, slots, listDirectory, createDirectory, declare }
 }
@@ -54,6 +55,19 @@ function owner(overrides: Partial<DirectoryFlowOwnerProps> = {}): DirectoryFlowO
 describe('directory-picker-browse client half', () => {
   it('declares the services it drives', () => {
     expect(inject).toEqual(['slots', 'uiWorkspace', 'locale'])
+  })
+
+  it('provides the environment picker when its outlet mounts and removes the picker on unload', async () => {
+    const b = await bench()
+    onTestFinished(() => b.ctx.fiber.dispose())
+    const plugin = b.ctx.plugin({ inject: [...inject], apply })
+    await plugin.await()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(0)
+
+    b.declare()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(1)
+    await plugin.dispose()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(0)
   })
 
   it('fills both directory-flow holes for declarations before or after apply, and leaves with its fiber', async () => {
