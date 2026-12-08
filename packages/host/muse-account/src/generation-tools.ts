@@ -1545,7 +1545,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   // This plugin owns the paid tools, so it names them as the ones whose spending is asked under every permission mode.
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.approval
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
     for (const name of MUSE_GENERATION_PAID_TOOLS) {
       scope.effect(() => approval.allowMoneyAsks(name), `muse-account: ${name} asks spending under every policy`)
     }

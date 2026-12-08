@@ -804,7 +804,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
   }))
 
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.approval
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
     scope.effect(() => approval.allowMoneyAsks(SHELL_UPLOAD_TOOL), `muse-account: ${SHELL_UPLOAD_TOOL} asks under every policy`)
   })
 }
