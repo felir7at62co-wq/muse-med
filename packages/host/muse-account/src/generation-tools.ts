@@ -557,6 +557,7 @@ interface Settled {
     | { readonly save_failed: { readonly code: string; readonly reason?: string } } | undefined
 }
 
+const UNSAVED = 'Items in unsaved had not finished within the wait, so nothing of them is in dir yet: once generation_job get shows them done, save them with generation_job save, their job_ids and the same dir. Until then they are still being made, not saved.'
 const SAVED_IN_CALL = 'With dir, a finished item\'s result.saved lists the files this call wrote, with paths relative to the working folder; present shows a saved file to the person. A file with a code was not saved (exists means a file is already there, gone means the stored result expired), and save_failed carries the code of a save that wrote nothing; generation_job save with the job_id and another or the same dir retries either. Items that had not finished are saved later with generation_job save.'
 
 /** One item of a submitting call as run() reports it: accepted with a job ID, or failed with a code and its guidance. */
@@ -646,8 +647,10 @@ function tally(of: number, accepted: readonly Submitted[], acceptedFen: number |
  * before submission and which may have been accepted, each failure's guidance once, and what the agent can do next.
  */
 function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen: number | null }>, total: number | null,
-  carded: boolean, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number, images: boolean): object {
+  carded: boolean, finished: ReadonlyMap<number, Settled> | undefined, waitMs: number, images: boolean, dir?: string): object {
   const accepted = outcomes.filter(item => item.job_id !== undefined)
+  // With dir, an accepted item that had not ended within the wait has nothing in dir yet.
+  const unsaved = dir === undefined ? [] : accepted.flatMap(item => finished?.has(item.index - 1) === true ? [] : [item.index])
   const uncertain = outcomes.flatMap(item => item.code === 'uncertain' ? [item.index] : [])
   const refused = outcomes.flatMap(item => item.job_id === undefined && item.code !== 'uncertain' ? [item.index] : [])
   const acceptedFen = sum(accepted.map(item => priced[item.index - 1]?.fen ?? null))
@@ -663,16 +666,17 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   })
   const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
-  const saving = [...finished?.values() ?? []].some(settled => settled.save !== undefined)
+  const saving = dir !== undefined || [...finished?.values() ?? []].some(settled => settled.save !== undefined)
   const guidance = [SUBMITTED[state],
     refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
     uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW, saving ? SAVED_IN_CALL : '',
+    unsaved.length === 0 ? '' : UNSAVED,
     images && accepted.length > 0 ? IMAGE_CHECK : '']
   return { state, summary: tally(outcomes.length, accepted, acceptedFen, refused.length, uncertain.length, priced, finished, waitMs),
     ...(accepted.length === 0 && uncertain.length === 0 ? {} : unpricedNote(priced, 'submitted')),
     accepted: accepted.length, of: outcomes.length, fen: total, accepted_fen: acceptedFen, carded,
     ...(refused.length === 0 ? {} : { not_submitted: refused }), ...(uncertain.length === 0 ? {} : { uncertain }),
-    jobs, ...(noted.shared.length === 0 ? {} : { shared_notes: noted.shared }),
+    ...(unsaved.length === 0 ? {} : { unsaved }), jobs, ...(noted.shared.length === 0 ? {} : { shared_notes: noted.shared }),
     ...(failures.size === 0 ? {} : { failures: Object.fromEntries(failures) }),
     guidance: guidance.filter(text => text !== '').join(' ') }
 }
@@ -1063,7 +1067,7 @@ export function mountMuseGenerationTools(ctx: Context,
       catch (error) { if (!stopped()) throw error }
     }
     if (finished !== undefined && dir !== undefined && !stopped()) finished = await saveFinished(exec, finished, dir)
-    const result = { ...submission(outcomes, priced, total, carded, finished, options.imageWaitMs, operation === 'image'), ...rule }
+    const result = { ...submission(outcomes, priced, total, carded, finished, options.imageWaitMs, operation === 'image', dir), ...rule }
     // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
     if (stopped()) throw new GenerationStopped(result)
     return generationResult(result)

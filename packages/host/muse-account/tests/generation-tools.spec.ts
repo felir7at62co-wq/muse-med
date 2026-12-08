@@ -547,6 +547,20 @@ it('saves the images done within the wait into dir in the same call, and reports
   expect(stopped.content[0]!.text).not.toContain('"saved"')
 })
 
+it('says which items have nothing in dir yet when they had not finished within the wait', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) }, { imageWaitMs: 50 })
+  const running: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-1'), kind: 'image', state: 'running', outputs: [] }
+  f.client.quote.mockResolvedValue({ fen: 9, basis: '按张' })
+  f.client.submit.mockImplementation(async (_kind, key) => receipt(key.endsWith('-2') ? 'job-2' : 'job-1', key))
+  f.client.job.mockResolvedValue(running)
+  const made = await f.callAs('image_generate', { request_id: 'wash', dir: '洗图', items: [{ prompt: '高清修复 1' }, { prompt: '高清修复 2' }] })
+  expect(made).toMatchObject({ state: 'submitted', unsaved: [1, 2], jobs: [{ job_id: 'job-1' }, { job_id: 'job-2' }] })
+  expect(String(made.guidance)).toContain('Items in unsaved had not finished within the wait, so nothing of them is in dir yet')
+  expect(String(made.guidance)).toContain('Items that had not finished are saved later with generation_job save.')
+  // Without dir nothing is promised in a folder, so nothing is listed as unsaved.
+  expect(await f.callAs('image_generate', { request_id: 'plain', items: [{ prompt: '高清修复 1' }] })).not.toHaveProperty('unsaved')
+})
+
 it('says which channels a job that made nothing tried, keeps network breaks apart from timeouts, and how to redo it', async () => {
   const f = await fixture()
   const failed: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-8'), kind: 'image', state: 'failed', model: 'gpt-image-2.5-sunburst',
