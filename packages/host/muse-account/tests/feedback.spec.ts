@@ -11,7 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MuseFeedbackId } from '../src/types.ts'
 import type { MessageId, Message } from '@deepseek-ai/dsh-llm'
-import { MuseFeedbackClient, feedbackSecrets } from '../src/feedback.ts'
+import { MuseFeedbackClient, MuseFeedbackDownloadError, feedbackSecrets } from '../src/feedback.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as DeepSeekApiKey from '../../../llm/llm-deepseek-api-key/src/index.ts'
@@ -114,6 +114,7 @@ it('uses authenticated detail and attachment routes, allowing server-authorized 
 
 it.each([
   ['missing', Response.json({ ...detail, attachments: [] }), 'NOT_FOUND'],
+  ['malformed JSON', new Response('{', { headers: { 'content-type': 'application/json' } }), 'UNAVAILABLE'],
   ['wrong ID', Response.json({ ...detail, id: 'b'.repeat(32) }), 'INVALID_ATTACHMENT'],
   ['oversized metadata', Response.json({ ...detail, attachments: [{ ...attachment, size: 2 * 1024 * 1024 + 1 }] }), 'FILE_TOO_LARGE'],
   ['server refusal', new Response('private details', { status: 403 }), 'NOT_FOUND'],
@@ -129,7 +130,11 @@ it.each([
 
 it.each([
   ['short body', logResponse('short'), 'INVALID_ATTACHMENT'],
+  ['missing body', new Response(null, { headers: { 'content-type': logType } }), 'INVALID_ATTACHMENT'],
   ['unexpected content type', new Response(attachmentData, { headers: { 'content-type': 'text/html' } }), 'INVALID_ATTACHMENT'],
+  ['oversized length header', new Response(attachmentData, { headers: {
+    'content-type': logType, 'content-length': String(2 * 1024 * 1024 + 1),
+  } }), 'FILE_TOO_LARGE'],
   ['oversized body without a length header', logResponse('x'.repeat(2 * 1024 * 1024 + 1)), 'FILE_TOO_LARGE'],
   ['download redirect', new Response(null, { status: 307, headers: { location: 'https://outside.test' } }), 'UNAVAILABLE'],
 ] as const)('refuses a %s without invoking local save', async (_label, response, code) => {
@@ -139,6 +144,38 @@ it.each([
     .rejects.toMatchObject({ code: 'MUSE_FEEDBACK_' + code })
   expect(fetcher).toHaveBeenCalledTimes(2)
   expect(save).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['image/png', 'claimed.txt', 'png'], [logType, 'notes.TXT', 'txt'], [logType, 'archive.zip', 'bin'],
+] as const)('chooses the local extension for %s attachment %s', async (type, name, extension) => {
+  const { options } = await fixture()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ ...detail, attachments: [{ ...attachment, type, name }] }))
+    .mockResolvedValueOnce(new Response(attachmentData, { headers: { 'content-type': type } }))
+  const save = vi.fn(async () => `feedback.${extension}`)
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, new AbortController().signal))
+    .resolves.toMatchObject({ path: `feedback.${extension}`, mime: type })
+  expect(save).toHaveBeenCalledExactlyOnceWith({ data: Buffer.from(attachmentData), extension, mime: type })
+})
+
+it('leaves the workspace unchanged if the download is cancelled before saving', async () => {
+  const { options } = await fixture(), save = vi.fn(), caller = new AbortController()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(detail)).mockImplementationOnce(async () => {
+    caller.abort()
+    return logResponse()
+  })
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, caller.signal))
+    .rejects.toMatchObject({ code: 'MUSE_FEEDBACK_CANCELLED' })
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('preserves a save result requiring verification when cancellation arrives during publication', async () => {
+  const { options } = await fixture(), caller = new AbortController()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(logResponse())
+  const failure = new MuseFeedbackDownloadError('unconfirmed', undefined, 'feedback.log')
+  const save = vi.fn(async () => { caller.abort(); throw failure })
+  await expect(new MuseFeedbackClient({ ...options, fetcher }).download(downloadId, 0, save, caller.signal)).rejects.toBe(failure)
+  expect(save).toHaveBeenCalledOnce()
 })
 
 it('refuses to save downloaded bytes when the account changes before publication', async () => {
