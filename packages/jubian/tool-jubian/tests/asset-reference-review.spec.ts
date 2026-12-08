@@ -74,6 +74,17 @@ describe('reviewAssetReferences', () => {
     expect(review).toMatchObject({ status: 'review', off_episode: [{ name: '天台', type: '场景', episodes: ['05'] }] })
   })
 
+  it('groups costumes of a legacy asset without merging it with another category', async () => {
+    const root = await project({ assets: [
+      { type: 'virtual_actor', name: '小羽（夏装）' },
+      { type: 'virtual_actor', name: '小羽（冬装）' },
+      { type: 'prop', name: '小羽', aliases: ['手偶'] },
+    ] })
+    const review = await reviewAssetReferences(root, '@[小羽（冬装）](actor) 手偶在桌上。', () => 2)
+
+    expect(review.unmentioned).toEqual([{ name: '小羽', type: 'prop', found: '手偶' }])
+  })
+
   it.each([
     ['missing', undefined, undefined],
     ['malformed', undefined, '{'],

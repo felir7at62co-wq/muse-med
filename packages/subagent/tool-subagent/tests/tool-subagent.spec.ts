@@ -629,6 +629,14 @@ describe('dsh-tool-subagent', () => {
     })).rejects.toThrow('subagent maxDepth must be a non-negative safe integer')
   })
 
+  it.each([{ denyTools: [] }, { denyTools: [''] }])('rejects an empty deny list or tool name during direct initialization: %j', async ({ denyTools }) => {
+    const ctx = await projectedContext()
+    try {
+      await expect(tool.apply(ctx, { provider: 'unused', denyTools }))
+        .rejects.toThrow('denyTools must name at least one non-empty tool')
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each([
     { persona: 'Child persona' },
     { toolFilter: { deny: ['subagent'] } },

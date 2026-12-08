@@ -19,14 +19,24 @@ for (const engine of engines) {
       const bundled = await build({
         stdin: {
           contents: `import { SHELL_CSS, CONVERSATION_CSS } from './third_party/plugins/ds-bot/src/client/styles.js';
-import { closePhoneSidebar } from './third_party/plugins/ds-bot/src/client/phone-navigation.js';
+import { frameLayout, switchColumn } from './third_party/plugins/ds-bot/src/client/frame-layout.js';
 const style = document.createElement('style');
 style.textContent = SHELL_CSS + CONVERSATION_CSS;
 document.head.append(style);
-document.getElementById('open-chat')?.addEventListener('click', () => closePhoneSidebar({ toggleSidebar() {
-  document.getElementById('frame').setAttribute('data-sidebar-collapsed', '');
-  document.getElementById('frame').dataset.toggles = String(Number(document.getElementById('frame').dataset.toggles || 0) + 1);
-} }));`,
+const frame = document.getElementById('frame');
+if (frame) {
+  let selection = { pref: 'open', drawer: false };
+  function update() {
+    const layout = frameLayout({ viewport: window.innerWidth, sidebarWidth: 270, ...selection });
+    frame.dataset.mode = layout.left;
+    frame.dataset.room = String(layout.room);
+  }
+  frame.querySelector('button').addEventListener('click', () => {
+    selection = switchColumn({ viewport: window.innerWidth, shown: 'open', ...selection });
+    update();
+  });
+  update();
+}`,
           resolveDir: root,
           sourcefile: 'mobile-layout-fixture.js',
         },
@@ -44,23 +54,27 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
 
     afterAll(async () => { await browser?.close() })
 
-    it('collapses the expanded sidebar on a phone after opening a conversation', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="frame"><div class="fixture_sidebarCol"><button id="open-chat">Open conversation</button></div></div>')
+    it('keeps the phone drawer clear of the conversation and returns to the desktop column', async () => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="frame"><button>Toggle conversation list</button></div>')
       await page.addScriptTag({ content: script })
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBe('')
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
+      const frame = page.locator('#frame'), toggle = page.getByRole('button', { name: 'Toggle conversation list' })
+      expect(await frame.getAttribute('data-mode')).toBe('hidden')
+      await toggle.tap()
+      expect(await frame.getAttribute('data-mode')).toBe('drawer')
+      expect(await frame.getAttribute('data-room')).toBe('390')
+      await toggle.tap()
+      expect(await frame.getAttribute('data-mode')).toBe('hidden')
 
       await page.setViewportSize({ width: 1280, height: 850 })
-      await page.locator('#frame').evaluate((node) =>{  node.removeAttribute('data-sidebar-collapsed') })
-      await page.getByRole('button', { name: 'Open conversation' }).click()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBeNull()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
+      await toggle.click()
+      expect(await frame.getAttribute('data-mode')).toBe('rail')
+      await toggle.click()
+      expect(await frame.getAttribute('data-mode')).toBe('open')
+      expect(await frame.getAttribute('data-room')).toBe('1010')
     })
 
-    it('keeps a long confirmation scrollable with reachable touch controls in both themes', async () => {
+    it('keeps the bottom action of a long Bot confirmation reachable by touch in both themes', async () => {
       await page.setViewportSize({ width: 390, height: 844 })
       const options = Array.from({ length: 18 }, (_, index) => `<button type="button" class="bt-q-opt"><span class="bt-q-body"><span class="bt-q-label">Candidate ${index + 1}: review this source before continuing</span></span></button>`).join('')
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:var(--bt-main);color:var(--bt-ink);font-family:system-ui}#conversation{width:calc(100vw - 56px);margin-left:56px;padding:16px;box-sizing:border-box}.bt-q{box-sizing:border-box}</style>
@@ -69,14 +83,14 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
       await page.getByRole('button', { name: 'Confirm', exact: true }).evaluate((button) =>{  button.addEventListener('click', () =>{  button.setAttribute('data-confirmed', 'true') }) })
       for (const dark of [false, true]) {
         await page.locator('body').evaluate((body, on) => body.toggleAttribute('data-ds-dark-theme', on), dark)
-        const geometry = await page.locator('.bt-q-dock').evaluate(node => ({
-          height: node.getBoundingClientRect().height,
-          scroll: node.scrollHeight > node.clientHeight,
+        const geometry = await page.locator('.bt-q-dock').evaluate(() => ({
+          canScrollToBottom: document.documentElement.scrollHeight > innerHeight,
           overflow: document.documentElement.scrollWidth > innerWidth,
           fieldFont: getComputedStyle(document.querySelector('.bt-q-input')!).fontSize,
         }))
-        expect(geometry.height).toBeLessThanOrEqual(844 * 0.52 + 1)
-        expect(geometry.scroll).toBe(true)
+        // The Bot card scrolls with its conversation. The resident question
+        // composer's internal scrollport is covered by question-composer.e2e.ts.
+        expect(geometry.canScrollToBottom).toBe(true)
         expect(geometry.overflow).toBe(false)
         expect(geometry.fieldFont).toBe('16px')
         const submit = page.getByRole('button', { name: 'Confirm', exact: true })
@@ -110,21 +124,40 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
       expect(manifest.display).toBe('standalone')
     })
 
-    it('reserves the desktop banner and safe area only on remote pages', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><main>Conversation</main>')
-      await page.addScriptTag({ content: script })
-      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
-      await page.addStyleTag({ content: 'body{padding-top:36px!important;box-sizing:border-box}#muse-desktop-context{position:fixed;top:0;height:36px}' })
-      await page.locator('body').evaluate((body) => {
-        const banner = document.createElement('nav')
-        banner.id = 'muse-desktop-context'
-        body.append(banner)
+    it('keeps the remote computer selector below the header without shifting the phone page', async () => {
+      const origin = 'http://muse-layout.test'
+      const presence = await readFile(join(root, 'services/muse-accounts/desktop-presence.js'), 'utf8')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.route(origin + '/**', async (route) => {
+        const path = new URL(route.request().url()).pathname
+        if (path === '/desktop/presence.js') {
+          await route.fulfill({ contentType: 'text/javascript', body: presence })
+        } else if (path === '/desktop/api/desktop/status') {
+          await route.fulfill({ json: { state: 'online' } })
+        } else {
+          const remote = path === '/desktop/'
+          await route.fulfill({ contentType: 'text/html',
+            body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}header{height:40px}</style><div id="root"><header>Conversation</header></div>'
+              + (remote ? '<script src="/desktop/presence.js" data-name="Fixture computer"></script>' : '') })
+        }
       })
-      const rules = await page.evaluate(() => Array.from(document.styleSheets).flatMap(sheet => Array.from(sheet.cssRules)).filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule).filter(rule => rule.selectorText.includes('muse-desktop-context')).map(rule => ({ selector: rule.selectorText, top: rule.style.top, paddingTop: rule.style.paddingTop, priority: rule.style.getPropertyPriority('padding-top') })))
-      expect(rules).toContainEqual({ selector: 'body:has(> #muse-desktop-context)', top: '', paddingTop: 'calc(36px + env(safe-area-inset-top,0px))', priority: 'important' })
-      expect(rules).toContainEqual({ selector: 'body > #muse-desktop-context', top: 'env(safe-area-inset-top,0px)', paddingTop: '', priority: '' })
-      expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('36px')
-      expect(await page.locator('#muse-desktop-context').evaluate(banner => getComputedStyle(banner).top)).toBe('0px')
+      await page.goto(origin + '/local/')
+      const selector = page.locator('#muse-desktop-context')
+      expect(await selector.count()).toBe(0)
+      await page.goto(origin + '/desktop/?mobile=1')
+      await selector.waitFor()
+      const position = await selector.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const header = document.querySelector('#root header')!.getBoundingClientRect()
+        return {
+          belowHeader: box.top - header.bottom,
+          rightGutter: innerWidth - box.right,
+          bodyPadding: getComputedStyle(document.body).paddingTop,
+        }
+      })
+      expect(position).toEqual({ belowHeader: 8, rightGutter: 12, bodyPadding: '0px' })
+      expect(await selector.getAttribute('href')).toBe('/computers?mobile=1')
+      expect(await selector.getAttribute('target')).toBe('_blank')
     })
   })
 }

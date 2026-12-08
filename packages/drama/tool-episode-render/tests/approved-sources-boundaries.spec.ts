@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { rename } from 'node:fs/promises'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { fileSha256 } from '../src/cache.ts'
 import { episodePaths } from '../src/paths.ts'
@@ -97,4 +97,14 @@ it('keeps an unreviewed separate sound available for a working preview while ref
   expect(preview[0]).not.toHaveProperty('audioSha256')
   expect(preview[0]!.sourceQa).toHaveProperty('sha256')
   await expect(verifySelectedSourceReviews(f.paths, [row], true, true, verifiedSourceQaFixture)).rejects.toThrow(/缺少已审核的独立原声/u)
+})
+
+it('identifies the selected video if the evidence provider rejects with plain text', async () => {
+  const f = await fixture()
+  const reason = 'the observation record was withdrawn'
+  const verifier = vi.fn<typeof verifiedSourceQaFixture>().mockRejectedValue(reason)
+  const approval = verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier)
+
+  await expect(approval).rejects.toThrow(`${f.video}：${reason}`)
+  await expect(approval).rejects.toHaveProperty('cause', reason)
 })

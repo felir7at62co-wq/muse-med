@@ -458,6 +458,11 @@ describe('audio marker classification', () => {
       .toThrow(/audio markers="音频1"\("lead"\), "声线"\("guest"\)/)
     expect(() => buildSubjectSelection(input)).toThrow('audio_preview/audio_apply')
   })
+
+  it('keeps the first audio label when the same key has several names', () => {
+    expect(() => buildSubjectSelection(withPrompt('@[声线甲](lead) @[声线乙](lead)')))
+      .toThrow(/audio markers="声线甲"\("lead"\); bind them/u)
+  })
 })
 
 

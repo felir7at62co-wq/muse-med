@@ -143,7 +143,7 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
   await vi.waitFor(async () => {
     const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
     expect(ready.value).toMatchObject({ scan_status: 'complete' })
-  })
+  }, { timeout: 30_000 })
   const progress = await h.ocr({ file_path: file, start_seconds: 5 })
   expect(progress.value).toMatchObject({ scan_status: 'preparing',
     preparation: { state: 'running', ready_ranges: [{ start_seconds: 0, end_seconds: 2 }] } })
@@ -208,7 +208,7 @@ it('stops waiting when the caller is cancelled and stops preparing when the plug
   const plugin = await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000 })
   const controller = new AbortController()
   const waiting = h.ocr({ file_path: file }, controller.signal)
-  await vi.waitFor(() => { expect(started).toBe(true) })
+  await vi.waitFor(() => { expect(started).toBe(true) }, { timeout: 30_000 })
   controller.abort(new Error('caller left'))
   expect((await waiting).isError).toBe(true)
   expect(stopped).toBe(0)

@@ -85,6 +85,56 @@ describe('explicit activation storage', () => {
     expect(selected[0]?.release.id).toBe(value.first.release.id)
   })
 
+  it('surfaces an unreadable archive when its default revision still matches', async () => {
+    const value = await fixture()
+    await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    await rm(join(value.root, 'packages', value.first.release.id, 'publication.zip'))
+    const commit = vi.fn()
+    await expect(value.local.captureDefaults(commit)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(commit).not.toHaveBeenCalled()
+  })
+
+  it('captures the replacement when a writer removes the old default during verification', async () => {
+    const value = await fixture()
+    const writer = new MuseMarketLocal({ root: value.root, limits })
+    await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const verify = value.local.verify.bind(value.local)
+    const verification = vi.spyOn(value.local, 'verify').mockImplementationOnce(async (release) => {
+      await writer.setDefault({ skillName: 'fixture-skill', expected: release.id, target: value.second.release.id })
+      await writer.remove(release.id)
+      return await verify(release)
+    })
+    try {
+      const captured = await value.local.captureDefaults()
+      expect(captured.map(entry => entry.release.id)).toEqual([value.second.release.id])
+      expect(verification.mock.calls.map(([release]) => release.id)).toEqual([value.first.release.id, value.second.release.id])
+    } finally { verification.mockRestore() }
+  })
+
+  it.each(['verified', 'unreadable'] as const)('bounds retries when defaults keep changing during %s verification', async (mode) => {
+    const value = await fixture()
+    const writer = new MuseMarketLocal({ root: value.root, limits })
+    await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const verify = value.local.verify.bind(value.local)
+    const verification = vi.spyOn(value.local, 'verify').mockImplementation(async (release) => {
+      const replacement = release.id === value.first.release.id ? value.second.release.id : value.first.release.id
+      const bytes = await verify(release)
+      await writer.setDefault({ skillName: 'fixture-skill', expected: release.id, target: replacement })
+      if (mode === 'unreadable') throw new Error('Archive could not be read during replacement')
+      return bytes
+    })
+    const commit = vi.fn()
+    try {
+      await expect(value.local.captureDefaults(commit)).rejects.toThrow('defaults-changing')
+      expect(verification).toHaveBeenCalledTimes(3)
+      expect(commit).not.toHaveBeenCalled()
+      expect(await writer.defaults()).toMatchObject({ revision: 4, defaults: [{ releaseId: value.second.release.id }] })
+    } finally { verification.mockRestore() }
+  })
+
   // Feedback c14d4fcd: subagents dispatched together each bind the defaults as they start; verifying them under the
   // writer lock made the later ones wait past the lock's 2 s and stop before their first model request.
   it('lets Sessions that start together capture the defaults without waiting on each other\'s verification', async () => {

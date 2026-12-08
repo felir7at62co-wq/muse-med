@@ -28,9 +28,21 @@ describe('groupModelChoices', () => {
   })
 
   it('keeps the shared id on the route the session runs on', () => {
-    const current = { provider: 'muse-cloud-volcengine-ark', model: 'deepseek-v4.1-flash-261017' }
+    const current = { provider: 'muse-cloud-deepseek-official', model: 'deepseek-v4.1-flash-261017' }
     expect(rows(current).find(row => row.model.id === current.model)?.provider.id).toBe(current.provider)
     expect(rows(current).filter(row => row.model.id === current.model)).toHaveLength(1)
+  })
+
+  it('keeps an available model when the saved route disappears', () => {
+    const current = { provider: 'muse-cloud-unavailable', model: 'deepseek-v4.1-flash-261017' }
+    expect(rows(current).find(row => row.model.id === current.model)?.provider.id).toBe('muse-cloud-volcengine-ark')
+  })
+
+  it('groups unknown managed model makers under the supplied display label', () => {
+    const catalog = [group('muse-cloud-provider', 'Vendor', ['general-model-v1'])]
+    expect(groupModelChoices(catalog, 'Account', 'Other models')).toMatchObject([
+      { id: 'maker/other', label: 'Other models', models: [{ model: { id: 'general-model-v1' } }] },
+    ])
   })
 
   it('never labels a managed model with a route or supplier name', () => {

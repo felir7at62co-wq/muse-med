@@ -2153,7 +2153,7 @@ test('the asset library shows 人物参考 read-only, one collection at a time, 
  const characters={page:async(collection,options)=>{asked.push([collection,options.from]);return {items:[item('a1',collection)],total:50,from:options.from,next:options.from+24,truncated:false};}};
  const app=await serve({characters});
  try{
-  const projects=await (await app.get('c','/console/assets')).text();
+  const projects=await (await app.get('c','/console/assets?tab=projects')).text();
   assert.match(projects,/href="\/console\/assets\?tab=refs"/);assert.deepEqual(asked,[],'the projects tab does not read the store');
   const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24');
   const html=await response.text();

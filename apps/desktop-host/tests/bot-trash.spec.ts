@@ -497,7 +497,14 @@ describe.skipIf(process.platform === 'win32')('the POSIX shell plugin', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('two presets that list the plugin, as the Host\'s presets do', () => {
+it.runIf(process.platform === 'win32')('leaves Windows PATH and the shell environment unchanged', async () => {
+  const path = process.env['PATH']
+  const t = await boot()
+  expect(process.env['PATH']).toBe(path)
+  expect(t.ctx.shellEnv.list()).toEqual([])
+})
+
+describe.skipIf(process.platform === 'win32')('two POSIX presets that list the plugin', () => {
   const BOT_TRASH = '@deepseek-ai/dsh-desktop-host/bot-trash'
 
   /** The `muse-bot-trash` row of one shipped preset, as the registry reads it. */

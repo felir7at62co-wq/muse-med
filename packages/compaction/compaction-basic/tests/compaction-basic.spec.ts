@@ -4,7 +4,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { compactSurfaceRegion, selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
-import { frameSummary } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
+import { frameSummary, SummaryWindowError } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import { pressureSelectionKey, selectPressureRange } from '@deepseek-ai/dsh-compaction-basic/src/pressure.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
 import { CompactionId, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
@@ -868,6 +868,22 @@ describe('pressure measurement and retention', () => {
 
     await expect(compactIfNeeded(compact, conversation(4))).rejects.toBe(stop)
     expect(measure).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([0, 1])('keeps the original history when the summary window excludes node %d of the selected range', async (offset) => {
+    const compact = service(compactConfig)
+    const session = conversation(4)
+    const before = session.surface.nodes.slice()
+    const message = 'The summary route has no room for a useful checkpoint'
+    const summarize = vi.spyOn(compact, 'compactRegion').mockImplementationOnce(async (start) => {
+      const firstExcludedSeq = before[before.indexOf(start) + offset]
+      expect(firstExcludedSeq).toBeDefined()
+      throw new SummaryWindowError(message, firstExcludedSeq)
+    })
+
+    await expect(compactIfNeeded(compact, session)).rejects.toThrow(message)
+    expect(summarize).toHaveBeenCalledOnce()
+    expect(session.surface.nodes).toEqual(before)
   })
 
   it('bounds retries when a shrinking checkpoint remains above threshold', async () => {

@@ -48,8 +48,8 @@ it('keeps text that fits and otherwise shows its start and end around a note nam
   expect((unsaved[0] as { text: string }).text).toContain('The complete report could not be saved.]')
 })
 
-it('never cuts a surrogate pair where the text is shortened', async () => {
-  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], 11, async () => undefined)
+it.each([9, 11])('keeps both ends of a Unicode report well-formed at a cap of %i', async (cap) => {
+  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], cap, async () => undefined)
   const text = (bounded[0] as { text: string }).text
   expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u)
   expect(text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u)
@@ -93,7 +93,7 @@ it('delivers a long report shortened, with the whole report saved in the parent 
     expect(saved).toHaveLength(1)
     const path = join(cwd, '.muse', 'subagent-reports', saved[0]!)
     expect(await readFile(path, 'utf8')).toBe(report)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect(delivered).toContain(`The complete report is saved at ${path.replaceAll('\\', '\\\\')}`)
   } finally {
     await rm(cwd, { recursive: true, force: true })

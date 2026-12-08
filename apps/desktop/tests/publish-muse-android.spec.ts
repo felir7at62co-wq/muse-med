@@ -2,7 +2,7 @@
  * The Android publish archives the APK on TOS, copies it to the gateway's download folder and writes the
  * manifest the download page and the app read, only for a release-signed APK of that version.
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,7 +15,10 @@ const sha256 = 'c'.repeat(64)
 const productionGateway = 'https://muse.aigc-pipeline.cn'
 const releaseTime = '2026-12-02T06:00:00Z'
 const publisher = fileURLToPath(new URL('../scripts/publish-muse-android.mjs', import.meta.url))
-const preload = fileURLToPath(new URL('./fixtures/android-publish.mjs', import.meta.url))
+const preload = new URL('./fixtures/android-publish.mjs', import.meta.url).href
+const bash = process.platform === 'win32'
+  ? join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '..', '..', '..', 'bin', 'bash.exe')
+  : '/bin/bash'
 
 function publisherFixture(home: string) {
   const sdk = join(home, 'sdk'), objects = join(home, 'objects'), server = join(home, 'server'), apk = join(home, 'candidate.apk')
@@ -43,7 +46,7 @@ function publisherFixture(home: string) {
         MUSE_TOS_PUBLIC_BASE_URL: 'https://muse.tos-cn-beijing.volces.com', MUSE_TOS_PREFIX: 'releases',
         VOLCENGINE_ACCESS_KEY_ID: 'fixture', VOLCENGINE_SECRET_ACCESS_KEY: 'fixture',
         ANDROID_FIXTURE: JSON.stringify({
-          objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown,
+          objects, server, apk, bash, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown,
           previousCert, previousCode, previousPackage,
         }),
       }

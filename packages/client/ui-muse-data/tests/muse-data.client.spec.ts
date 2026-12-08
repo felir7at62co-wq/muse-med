@@ -5,8 +5,17 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as museData from '../src/client/index.ts'
+import * as museDataHost from '../src/index.ts'
+
+it('loads as a Host plugin without mounting client tabs', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await ctx.plugin(museDataHost).await()
+  expect(ctx.get('sidebarRightTabs')).toBeUndefined()
+})
 
 it('opens and removes the workspace tab with the plugin', async () => {
   const ctx = new Context()
@@ -29,9 +38,25 @@ it('opens and removes the workspace tab with the plugin', async () => {
   await vi.waitFor(() => {
     expect(ctx.sidebarRightTabs.guide().map(entry => [entry.kind, entry.title()])).toEqual([['muse-workspace', '工作间']])
   })
+  expect(ctx.sidebarRightTabs.guide()[0]?.description?.()).toBe('查看当前工作间或添加文件夹。')
   const entry = slots.entries('sidebar.right.pane.tab')[0]
   expect(entry?.options).toMatchObject({ key: ctx.sidebarRightTabs.get('muse-workspace')?.id })
-  const injected = entry?.inject?.() as { addWorkspace(path: string): Promise<void> }
+  const injected = entry?.inject?.() as {
+    hooks: { directoryFlow: HostObservable<boolean> }
+    addWorkspace(path: string): Promise<void>
+  }
+  const picker = injected.hooks.directoryFlow
+  const notified = vi.fn()
+  const unsubscribe = picker.subscribe(notified)
+  expect(picker.getSnapshot()).toBe(false)
+  const removePicker = slots.register({ name: 'workspace.environment.directoryFlow' } as never, () => null)
+  expect(picker.getSnapshot()).toBe(true)
+  await vi.waitFor(() => { expect(notified).toHaveBeenCalled() })
+  notified.mockClear()
+  removePicker()
+  expect(picker.getSnapshot()).toBe(false)
+  await vi.waitFor(() => { expect(notified).toHaveBeenCalled() })
+  unsubscribe()
   await injected.addWorkspace('/workspace/story')
   expect(create).toHaveBeenCalledExactlyOnceWith({ path: '/workspace/story' })
   expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('new-workspace')
@@ -64,7 +89,8 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
     dataRush: vi.fn(async (workId: string) => (workId === 'hongguo:1' ? { ok: true as const, value: {} } : { ok: false as const, error: new Error('refused') })),
   }
   ctx.provide('resources', { register })
-  ctx.provide('remote', { $on: () => () => {}, museAccount: api })
+  const onRemote = vi.fn<(_event: string, callback: () => void) => () => void>(() => () => {})
+  ctx.provide('remote', { $on: onRemote, museAccount: api })
   ctx.provide('remote.museAccount', api)
   await vi.waitFor(() => { expect(slots.entries('bot.drawer.data')).toHaveLength(1) })
   const entries = register.mock.calls.map(([entry]) => entry)
@@ -108,6 +134,11 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
   const cards = (['bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name)[0])
   expect(cards.map(card => card?.options.key)).toEqual(['data_station_rank', 'data_station_rank'])
   expect(cards.map(card => Object.keys(card!.inject!().hooks as object))).toEqual([['accountEpoch'], ['accountEpoch']])
+  const accountEpoch = (cards[0]!.inject!().hooks as { accountEpoch: HostObservable<number> }).accountEpoch
+  expect(accountEpoch.getSnapshot()).toBe(0)
+  expect(onRemote).toHaveBeenCalledExactlyOnceWith('muse-account/session-changed', expect.any(Function))
+  onRemote.mock.calls[0]![1]()
+  expect(accountEpoch.getSnapshot()).toBe(1)
   await active.dispose()
   expect((['bot.drawer.data', 'bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).length)).toEqual([0, 0, 0])
 })

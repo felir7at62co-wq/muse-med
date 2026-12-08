@@ -38,6 +38,30 @@ it('says once that the gateway list could not be read, and leaves a catalogue al
   expect(await withGatewayVideoFacts(scope(async () => gateway), odd)).toBe(odd)
 })
 
+it('preserves catalogue cards without pricing fields and rejects non-second prices', async () => {
+  const ctx = scope(async () => [{ id: 'unpriced' }, { id: 'per-request', price: { unit: 'request', yuan_per_unit: 2 } }])
+  const catalogue = { models: [{ modelId: 'unpriced' }, { modelId: 'per-request' }, { modelName: 'No ID' }, []] }
+  expect((await withGatewayVideoFacts(ctx, catalogue)).models).toEqual([
+    { modelId: 'unpriced', price_per_second: NO_PRICE }, { modelId: 'per-request', price_per_second: NO_PRICE },
+    { modelName: 'No ID', price_per_second: NO_PRICE }, [],
+  ])
+  const prepare = (modelId: string, resolution?: string) =>
+    ({ payload: { modelConfig: JSON.stringify({ modelId, duration: 5, resolution }) } })
+  expect((await withPriceEstimate(ctx, prepare('unpriced', '480p'))).price_estimate).toMatchObject({ yuan: NO_PRICE })
+  expect((await withPriceEstimate(ctx, prepare('per-request'))).price_estimate).toEqual({
+    yuan: NO_PRICE, reason: '公司网关没有 per-request 的每秒价钱。',
+  })
+})
+
+it('reports an unreadable preparation with no model configuration', async () => {
+  const ctx = scope(async () => gateway)
+  for (const prepared of [{}, { payload: {} }, { payload: { modelConfig: 'null' } }]) {
+    expect((await withPriceEstimate(ctx, prepared)).price_estimate).toEqual({
+      yuan: NO_PRICE, reason: '这张卡的模型或时长读不出来。',
+    })
+  }
+})
+
 it('estimates a prepared card from its seconds and the gateway\'s price at its resolution, and says 没有价钱 otherwise', async () => {
   const card = (config: Record<string, unknown>) => ({ preview_path: '/p.json', payload: { modelConfig: JSON.stringify(config) } })
   const ctx = scope(async () => gateway)

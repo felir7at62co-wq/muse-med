@@ -207,10 +207,9 @@ export class ShellEnvRegistry extends Service {
       this.contributors.set(name, oldest.contributor)
       return
     }
-    const contributor = this.contributors.get(name)
     this.contributors.delete(name)
     this.sharedRegistrations.delete(name)
-    for (const key of Object.keys(contributor?.variables ?? {})) this.keyOwners.delete(key as DshEnvironmentKey)
+    for (const key of Object.keys(leaving.contributor.variables)) this.keyOwners.delete(key as DshEnvironmentKey)
   }
 
   /**

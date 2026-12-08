@@ -107,12 +107,16 @@ export function consolePagePath(request: ConsoleCardRequest): string {
   }
 }
 
-/** The page of one tab of a project; the console names projects by their drama name. */
-function projectPath(request: ConsoleCardRequest): string {
-  const name = request.project?.trim() ?? ''
+function projectName(input: string | undefined): string {
+  const name = input?.trim() ?? ''
   if (name === '') fail('board=project 要给 project（项目名）。')
   if (Array.from(name).length > 100) fail('project 最长 100 个字。')
-  const query = new URLSearchParams({ p: name })
+  return name
+}
+
+/** The page of one tab of a project; the console names projects by their drama name. */
+function projectPath(request: ConsoleCardRequest): string {
+  const query = new URLSearchParams({ p: projectName(request.project) })
   switch (request.tab ?? 'overview') {
     case 'overview': return `/project?${query}`
     case 'assets': return `/assets?${query}`
@@ -157,7 +161,7 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
     origin: options.origin,
     current: async () => {
       const saved = await readMuseSession(options.sessionFile, options.origin)
-      return saved === null ? null : saved.cookie.slice('__Host-muse='.length) || null
+      return saved === null ? null : saved.cookie.slice('__Host-muse='.length)
     },
   }
   ctx.effect(() => ctx.provide('museConsoleSession', session), 'muse-account: console login for the desktop')
@@ -193,15 +197,18 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
       title: { type: 'string', description: 'Card heading; the page\'s own name when omitted.' },
     },
     output: {
-      schema: { type: 'object', additionalProperties: true },
+      schema: { type: 'object', additionalProperties: false, properties: {
+        board: { type: 'string', required: true }, url: { type: 'string', required: true }, title: { type: 'string', required: true },
+        shown: { type: 'string', required: true }, figures: { type: 'json' },
+      } },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }],
-      presentationMeta: (_args, result) => ({ kind: CONSOLE_CARD_TOOL, board: result['board'] ?? null, url: result['url'] ?? null, title: result['title'] ?? null,
-        ...(result['figures'] === undefined ? {} : { figures: result['figures'] }) }),
+      presentationMeta: (_args, result) => ({ kind: CONSOLE_CARD_TOOL, board: result.board, url: result.url, title: result.title,
+        ...(result.figures === undefined ? {} : { figures: result.figures }) }),
     },
     execute: async (args) => {
       const board = args.board
       let path = consolePagePath({ ...args, board })
-      const heading = board === 'project' ? `${args.project?.trim() ?? ''} · ${TAB_WORDS[args.tab ?? 'overview']}` : HEADINGS[board]
+      const heading = board === 'project' ? `${projectName(args.project)} · ${TAB_WORDS[args.tab ?? 'overview']}` : HEADINGS[board]
       const title = Array.from(args.title?.trim() || heading).slice(0, 60).join('')
       if (!FIGURE_BOARDS.has(board)) {
         return { board, title, url: `${options.origin}${options.pagesPath}${path}`, shown: 'The card is in the chat; the person works in it directly.' }
