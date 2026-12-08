@@ -127,6 +127,64 @@ it('refuses unbounded columns, rows and tile width before reading an image', asy
   }
 })
 
+it('uses the displayed orientation and reports a source that changes while it is being read', async () => {
+  const h = await setup()
+  const rotated = 'rotated.jpg', changed = h.images[0]!, unmeasured = h.images[1]!
+  await sharp({ create: { width: 24, height: 16, channels: 3, background: 'purple' } })
+    .withMetadata({ orientation: 6 }).jpeg().toFile(join(h.root, rotated))
+  const fs = h.ctx.fs, read = fs.readBytes.bind(fs), stat = fs.stat.bind(fs)
+  vi.spyOn(fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
+    const bytes = await read(target, signal, maxBytes)
+    if (target.displayPath.endsWith(changed)) await writeFile(join(h.root, changed), 'source changed during read')
+    return bytes
+  })
+  vi.spyOn(fs, 'stat').mockImplementation(async (target, signal) => {
+    const info = await stat(target, signal)
+    if (!target.displayPath.endsWith(unmeasured) || info === undefined) return info
+    const { size: _size, ...withoutSize } = info
+    return withoutSize
+  })
+  const result = await h.sheet({ file_paths: [rotated, changed, unmeasured], ocr: false })
+  expect(result.isError).toBe(false)
+  expect(result.value).toHaveProperty(['items', 0], expect.objectContaining({ width: 16, height: 24, page: 1 }))
+  expect(result.value).toHaveProperty(['items', 1, 'error'], 'Image changed while it was read')
+  expect(result.value).toHaveProperty(['items', 2, 'error'], expect.stringContaining('maxContactImageBytes'))
+})
+
+it('reports a decoding failure even when the reader supplied no Error object', async () => {
+  const h = await setup()
+  vi.spyOn(h.ctx.fs, 'readBytes').mockRejectedValueOnce('Failed to read an image')
+  const decoder = sharp(join(h.root, h.images[1]!))
+  const valid = await decoder.metadata()
+  const prototype = Object.getPrototypeOf(decoder) as Pick<sharp.Sharp, 'metadata'>
+  vi.spyOn(prototype, 'metadata').mockResolvedValueOnce({ ...valid, width: 0 })
+  const result = await h.sheet({ file_paths: h.images.slice(0, 3), ocr: false })
+  expect(result.isError).toBe(false)
+  expect(result.value).toHaveProperty(['items', 0, 'error'], 'Failed to read an image')
+  expect(result.value).toHaveProperty(['items', 1, 'error'], 'Not a decodable image')
+  expect(result.value).toHaveProperty(['items', 2, 'page'], 1)
+})
+
+it.each([
+  [{ maxContactPixels: 1 }, 'Grid dimensions exceed image limits'],
+  [{ maxContactBytes: 1024 }, 'Complete contact-sheet output exceeds maxContactBytes'],
+] as const)('enforces the grid budget before returning image pages: %j', async (limits, message) => {
+  const h = await setup(limits)
+  const result = await h.sheet({ file_paths: h.images, ocr: false })
+  expect(result.isError).toBe(true)
+  expect(result.content.at(0)).toMatchObject({ type: 'text', text: expect.stringContaining(message) })
+})
+
+it('refuses an invocation with no model route before reading an image', async () => {
+  const h = await setup()
+  const read = vi.spyOn(h.ctx.fs, 'readBytes')
+  const result = await executeModelToolFixture(h.ctx, { callId: ToolCallId('no-image-route'), name: 'image_contact_sheet',
+    arguments: { file_paths: h.images }, signal: new AbortController().signal })
+  expect(result.isError).toBe(true)
+  expect(result.content.at(0)).toMatchObject({ type: 'text', text: expect.stringContaining('requires a resolved image-capable model route') })
+  expect(read).not.toHaveBeenCalled()
+})
+
 it('returns bounded recognized text per image and reports an unavailable engine without failing', async () => {
   const h = await setup({ maxContactOcrCharacters: 8 })
   vi.mocked(Os.platform).mockReturnValue('darwin')
@@ -148,6 +206,9 @@ it('returns bounded recognized text per image and reports an unavailable engine 
   expect(worker.closed).toBe(1)
   expect(result.value).toMatchObject({ ocr: { status: 'ok', language_used: 'en-US' },
     items: [{ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true }, { ocr_text: [] }] })
+  const exact = await setup({ maxContactOcrCharacters: 5 })
+  const capped = await exact.sheet({ file_paths: exact.images.slice(0, 1) })
+  expect(capped.value).toMatchObject({ items: [{ ocr_text: ['HELLO'], ocr_truncated: true }] })
   const unavailable = await setup({ ocrEngine: 'windows-native' })
   const missing = await unavailable.sheet({ file_paths: unavailable.images.slice(0, 1) })
   expect(missing.isError).toBe(false)
