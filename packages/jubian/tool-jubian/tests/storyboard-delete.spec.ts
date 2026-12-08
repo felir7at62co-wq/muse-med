@@ -250,6 +250,7 @@ it.each([
   { snapshot_hash: 7 }, { tasks: 'unreadable' }, { active_generation: null }, { has_generated_media: null },
   { tasks: [false] }, { storyboard_id: 0 }, { unverified_generation: 'unknown' }, { unverified_generation: [false] },
   { tasks: [{ id: 1, status: 5 }] }, { unverified_generation: [{ id: 1, status: 5 }] },
+  { tasks: [{ id: ' ', status: 'failed', result_id: null }] },
 ])('refuses corrupted persisted inspected targets: %j', async (change) => {
   const plan = await preview()
   const targets = plan.targets as Record<string, unknown>[]
@@ -300,6 +301,38 @@ it('keeps the preview fingerprint stable when linked task rows arrive in another
   const first = await preview()
   linked = [linked[1]!, linked[0]!]
   expect((await preview()).fingerprint).toBe(first.fingerprint)
+})
+
+it('keeps legacy numeric, text and unknown task evidence stable across ordering and duplicate rows', async () => {
+  const children = [
+    { id: ' z ', taskStatus: 'failed', resultList: [{ firstResultId: ' b ' }] },
+    { id: 3.5, resultList: ['unreadable'] },
+    { id: ' ', resultList: [{ resultStatus: ' ', lastResultId: 4.5 }] },
+    { id: ' a ', taskStatus: 'succeeded', resultList: [{ firstResultId: ' 3 ' }] },
+    { id: ' a ', taskStatus: 'failed', resultList: [{ firstResultId: ' 4 ' }] },
+    { id: ' a ', taskStatus: 'failed', resultList: [{ firstResultId: ' ' }] },
+    { id: ' a ', taskStatus: 'failed', resultList: [{ firstResultId: 9 }] },
+    { id: 4, taskStatus: 'failed' },
+  ]
+  linked = [{ id: 7, taskStatus: 'succeeded', subTaskList: children }]
+  const first = await preview({ include_generated_media: true })
+  const tasks = (first.targets as { tasks: unknown[] }[])[0]!.tasks
+  expect(tasks).toEqual([
+    { id: 4, status: 'failed', result_id: null },
+    { id: 7, status: 'succeeded', result_id: null },
+    { id: 'a', status: 'failed', result_id: 9 },
+    { id: 'a', status: 'failed', result_id: '4' },
+    { id: 'a', status: 'failed', result_id: null },
+    { id: 'a', status: 'succeeded', result_id: '3' },
+    { id: 'z', status: 'failed', result_id: 'b' },
+    { id: null, status: '', result_id: null },
+  ])
+
+  linked = [{ ...linked[0], subTaskList: [...children].reverse() }]
+  const second = await preview({ include_generated_media: true })
+  expect(second.fingerprint).toBe(first.fingerprint)
+  await expect(apply(second)).rejects.toThrow('task unknown')
+  expect(deletes).toEqual([])
 })
 
 it.each([

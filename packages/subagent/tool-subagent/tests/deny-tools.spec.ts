@@ -86,6 +86,12 @@ function requestTools(adapter: MockAdapter, index: number): string[] {
 }
 
 describe('tool-subagent denyTools', () => {
+  it.each([{ denyTools: [] }, { denyTools: [''] }])('rejects an empty restriction in a direct application (%j)', async ({ denyTools }) => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await expect(tool.apply(ctx, { provider: 'spawn', denyTools })).rejects.toThrow('denyTools must name at least one non-empty tool')
+  })
+
   it('hides a configured tool from the child and records the restriction in its descriptor', async () => {
     const { ctx, adapter, parent } = await setup({ provider: 'spawn', denyTools: ['bash'] }, [textResponse('child done')])
 

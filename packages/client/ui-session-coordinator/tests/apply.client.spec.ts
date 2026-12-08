@@ -148,6 +148,46 @@ it('switches an open Router to the next signed-in account and preserves an ordin
   expect(m.opened).toHaveLength(count)
 })
 
+it('keeps the current Main Session when an account refresh returns its identity or fails', async () => {
+  const main = SessionId('main')
+  const openMain = vi.fn<() => Promise<Ok<SessionId>>>()
+    .mockResolvedValueOnce({ ok: true, value: main })
+    .mockResolvedValueOnce({ ok: true, value: main })
+    .mockResolvedValueOnce({ ok: false })
+  const m = await mount({ openMain })
+  await m.openMain()
+  const notify = m.accountChanges[0]!
+
+  await notify()
+  expect(m.opened).toEqual([main])
+  expect(m.hidden).toEqual([main])
+  expect(m.notice()).toBeNull()
+  await notify()
+  expect(m.notice()).toMatchObject({ key: 'failedMain', success: false })
+  expect(m.opened).toEqual([main])
+  await m.dispose()
+})
+
+it('keeps the result of the newer account refresh when an earlier refresh finishes late', async () => {
+  const main = SessionId('main'), newer = SessionId('newer')
+  const earlier = Promise.withResolvers<Ok<SessionId>>()
+  const openMain = vi.fn<() => Promise<Ok<SessionId>>>()
+    .mockResolvedValueOnce({ ok: true, value: main })
+    .mockReturnValueOnce(earlier.promise)
+    .mockResolvedValueOnce({ ok: true, value: newer })
+  const m = await mount({ openMain })
+  await m.openMain()
+  const notify = m.accountChanges[0]!
+  void notify()
+  await notify()
+
+  earlier.resolve({ ok: true, value: SessionId('stale') })
+  await earlier.promise
+  expect(m.opened).toEqual([main, newer])
+  expect(m.hidden).toEqual([main, newer])
+  await m.dispose()
+})
+
 it('declares the Browser services it uses before mounting', () => {
   expect(inject).toEqual(expect.arrayContaining(['slots', 'locale', 'remote', 'resources', 'uiWorkspace', 'remoteAccess', 'uiConversation', 'sidebarRight']))
 })

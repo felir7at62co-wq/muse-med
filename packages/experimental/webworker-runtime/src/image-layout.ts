@@ -30,10 +30,11 @@ export const IMAGE_HOME_DIRECTORY = 'home'
 /**
  * Config fields the Worker requires on Loader rows, by row id. The packer writes them into the image's home patch
  * (`home/cordis.patch.yml`) over each row's composed config: the Worker carries no Zstandard codec, so JSONL Session
- * logs stay plaintext.
+ * logs stay plaintext. The browser uses its own clock and disables the session controller's Node event-loop load report.
  */
 export const PLATFORM_ENTRY_CONFIG: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   'session-persistence-jsonl': { compression: 'none' },
+  'session-controller': { loadReportIntervalMs: 0 },
 }
 
 /** Working directories the host tree expects to exist, empty. */

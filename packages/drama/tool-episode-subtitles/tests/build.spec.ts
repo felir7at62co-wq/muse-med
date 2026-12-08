@@ -1,11 +1,12 @@
 /** The build reuses transcripts by audio digest, corrections by content key, and lays out the clock on every call. */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { changedShots, readSubtitleClockReceipt, subtitleClockRows, type SubtitleClockReceiptV2 } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import { HashCache } from '../src/hash-cache.ts'
+import { localEpisodeSelection } from '../src/selection.ts'
 import { localSource } from '../src/shots.ts'
-import { runEpisodeSubtitles } from '../src/tool.ts'
+import { runEpisodeSubtitles, type EpisodeSubtitlesArgs } from '../src/tool.ts'
 import { fakeRules, gateway, project, services, settings, toolkit } from './fixture.ts'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -16,7 +17,7 @@ async function setup(shots = 4) {
   cleanups.push(f.cleanup)
   const g = gateway(f.root, f.script)
   const rules = fakeRules()
-  const build = (episodes = [1]) => runEpisodeSubtitles({ method: 'build', source: 'local', project: f.root, episodes }, settings, services(g.account, rules))
+  const build = (episodes = [1]) => runEpisodeSubtitles({ source: 'local', project: f.root, episodes }, settings, services(g.account, rules))
   return { f, g, rules, build, srt: join(f.root, 'editing', '01.srt') }
 }
 
@@ -30,6 +31,45 @@ async function currentRows(root: string) {
   if (episode?.kind !== 'ok') throw new Error('episode is not resolved')
   return await subtitleClockRows(episode.clock)
 }
+
+it('rejects invalid subtitle requests before creating a job or accessing project outputs', async () => {
+  const { f, g, rules } = await setup(1)
+  const base: EpisodeSubtitlesArgs = { source: 'local', project: f.root, episodes: [1] }
+  const invalid: [Partial<EpisodeSubtitlesArgs>, string][] = [
+    [{ episodes: [] }, 'episodes must list'], [{ episodes: [1, 2, 3] }, 'episodes must list'],
+    [{ episodes: [0] }, 'positive integers'], [{ episodes: [1.5] }, 'positive integers'],
+    [{ episodes: [1, 1] }, 'must not repeat'], [{ wait_seconds: Number.NaN }, 'wait_seconds must be'],
+    [{ wait_seconds: -1 }, 'wait_seconds must be'], [{ wait_seconds: 31 }, 'wait_seconds must be'],
+    [{ method: 'review', offset: 0.5 }, 'non-negative integer'], [{ method: 'review', offset: -1 }, 'non-negative integer'],
+    [{ offset: 0 }, 'belong to method review'], [{ decisions: [] }, 'belong to method review'],
+    [{ project: ' ' }, 'must name a project'], [{ project: basename(f.root) }, 'has no workspace'],
+  ]
+  for (const [input, message] of invalid) {
+    await expect(runEpisodeSubtitles({ ...base, ...input }, { ...settings, maxEpisodes: 2 }, services(g.account, rules)))
+      .rejects.toThrow(message)
+  }
+  expect(g.submits).toEqual([])
+  expect(await readdir(f.root)).not.toContain('subtitles')
+})
+
+it('uses the Session workspace for a relative project and returns blocked reviews without starting recognition', async () => {
+  const { f, g, rules } = await setup(1)
+  const request: EpisodeSubtitlesArgs = { source: 'local', project: basename(f.root), episodes: [2], method: 'review',
+    decisions: [{ id: 'missing', action: 'heard' }] }
+  const signal = new AbortController().signal
+  const saved = await runEpisodeSubtitles(request, settings, { account: g.account, rules, cwd: dirname(f.root) }, signal)
+  expect(saved).toEqual({ pending: 0, items: [], applied: 0, unknown: ['missing'],
+    blocked: [{ episode: 2, reason: 'package_missing', shots: [] }] })
+  expect(g.submits).toEqual([])
+})
+
+it('leaves decisions unapplied on an approved episode without a review file', async () => {
+  const { f, g, rules } = await setup(1)
+  const result = await runEpisodeSubtitles({ source: 'local', project: f.root, episodes: [1], method: 'review',
+    decisions: [{ id: 'prior-review', action: 'script' }] }, settings, services(g.account, rules))
+  expect(result).toMatchObject({ pending: 0, items: [], applied: 0, unknown: ['prior-review'] })
+  expect(g.submits).toEqual([])
+})
 
 it('packs every shot into one upload, waits, then publishes the SRT with a version 2 receipt', async () => {
   const { f, g, rules, build, srt } = await setup()
@@ -98,8 +138,27 @@ it('reports trim of shot 2 and regenerated shot 4 as changed shots, then re-tran
 it('blocks an episode whose package has no approved selection or changed after approval', async () => {
   const { f, build } = await setup(2)
   await import('node:fs/promises').then(fs => fs.rm(join(f.root, 'reviews', 'ep01-p02.json')))
+  await expect(localEpisodeSelection(f.root, 1, toolkit))
+    .resolves.toMatchObject({ kind: 'blocked', reason: 'selection_missing', shots: [2] })
   expect(await build()).toMatchObject({ status: 'blocked', blocked: [{ episode: 1, reason: 'selection_missing', shots: [2] }] })
   expect(await build([1, 2])).toMatchObject({ blocked: [{ episode: 1, reason: 'selection_missing' }, { episode: 2, reason: 'package_missing' }] })
+})
+
+it('reports the current subtitle inputs to a draft builder after a script edit', async () => {
+  const { f } = await setup(2)
+  const original = await localEpisodeSelection(f.root, 1, toolkit)
+  if (original.kind !== 'ok') throw new Error('Expected an approved episode')
+  expect(original.manifest).toBe(join(f.root, 'editing', '01-shots.json'))
+  expect(original.clock).toHaveLength(2)
+  expect(original.inputs.rules_sha256).toMatch(/^[a-f0-9]{64}$/)
+
+  await f.editLine(2, '第二句经审核更新')
+  const revised = await localEpisodeSelection(f.root, 1, toolkit)
+  if (revised.kind !== 'ok') throw new Error('Expected the edited episode to stay approved')
+
+  expect(revised.inputs.lines_sha256).not.toBe(original.inputs.lines_sha256)
+  expect(revised.inputs).toMatchObject({ rules_sha256: original.inputs.rules_sha256,
+    names_sha256: original.inputs.names_sha256, decisions_sha256: original.inputs.decisions_sha256 })
 })
 
 it('pages review items and rebuilds with decisions without new recognition', async () => {
@@ -118,6 +177,25 @@ it('pages review items and rebuilds with decisions without new recognition', asy
   expect(rules.calls.at(-1)?.map(shot => shot.decisions)).toEqual([[{ id, action: 'drop' }]])
   expect(await readFile(srt, 'utf8')).toContain('你在\n')
   expect((await readSubtitleClockReceipt(srt))?.receipt).toMatchObject({ review_pending: 0 })
+})
+
+it('paginates only open review items and retains multiple decisions in one episode', async () => {
+  const { f, g, rules, build } = await setup(2)
+  await f.speak(1, '你还好吗')
+  await f.speak(2, '吃饭了吗')
+  await build()
+  g.complete()
+  expect(await build()).toMatchObject({ status: 'needs_review', needs_review: { 1: 2 } })
+  const review = (extra: Partial<EpisodeSubtitlesArgs> = {}) => runEpisodeSubtitles({
+    source: 'local', method: 'review', project: f.root, episodes: [1], ...extra,
+  }, { ...settings, reviewPageSize: 1 }, services(g.account, rules))
+  const start = await review({ decisions: [] }), following = await review({ offset: 1 })
+  expect(start).toMatchObject({ pending: 2, items: [{ shot: 1 }], next_offset: 1, applied: 0 })
+  expect(following).toMatchObject({ pending: 2, items: [{ shot: 2 }] })
+  const first = (start.items as { id: string }[])[0]!, second = (following.items as { id: string }[])[0]!
+  expect(await review({ decisions: [{ id: first.id, action: 'drop' }, { id: second.id, action: 'drop' }] }))
+    .toMatchObject({ pending: 0, items: [], applied: 2, status: 'ready' })
+  expect(g.submits).toHaveLength(1)
 })
 
 it('moves a hand-made or hand-edited SRT aside with its receipt before publishing and reports where it went', async () => {

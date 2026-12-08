@@ -82,6 +82,8 @@ Muse Desktop 随安装包提供此私有插件，在 Office 组合中挂载它�
 
 </details>
 
+Linux 和 Windows 的源码覆盖率作业通过 `MUSE_SUBTITLE_RULES_PYTHON` 指定隔离的解释器，并安装主运行时锁定哈希的 wheel。端到端测试使用该解释器和运行器上的 FFmpeg。[CI 解释器配置](../../../scripts/prepare-ci-subtitle-rules.ts)
+
 -----
 
 <a id="further-exploration"></a>

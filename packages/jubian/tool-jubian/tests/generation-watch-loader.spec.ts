@@ -912,7 +912,9 @@ it.each(['watch', 'workspace'] as const)('reconciles the exact single video key 
 
 it.each(['submit_video', 'submit_video_batch'] as const)('keeps blocked %s requests without a replay path from sending', async (method) => {
   const h = await originalVideoFixture([], undefined, true)
-  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
+  const blocked = new GenerationWorkspaceBusy(method === 'submit_video' ? [] : ['the generation watch continuation for task 42'])
+  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(blocked)
+  if (method === 'submit_video') expect(blocked.message).toContain('held by another operation')
   onTestFinished(() => { failure.mockRestore() })
   const { preview_path, idempotency_key } = h.originalRequest
   const args = method === 'submit_video'

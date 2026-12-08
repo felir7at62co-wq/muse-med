@@ -107,12 +107,14 @@ function hasSettingsActions(face: Record<string, unknown> | undefined):
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it.each([
-  ['dsh-app://app/', 'http://127.0.0.1:5684', true],
-  ['dsh-app://app/', undefined, false],
-  ['https://example.invalid/', 'http://127.0.0.1:5684', false],
-] as const)('registers the studio sidebar only for the opt-in Muse desktop document (%s, %s)', async (url, standaloneStudioOrigin, expected) => {
+  ['dsh-app://app/', 'muse-med', 'http://127.0.0.1:5684', true],
+  ['dsh-app://app/', 'muse-med', undefined, false],
+  ['https://example.invalid/', 'muse-med', 'http://127.0.0.1:5684', false],
+  ['dsh-app://other/', 'muse-med', 'http://127.0.0.1:5684', false],
+  ['dsh-app://app/', 'deepseek-harness', 'http://127.0.0.1:5684', false],
+] as const)('registers the studio sidebar only for the opt-in Muse desktop document (%s, %s)', async (url, productName, standaloneStudioOrigin, expected) => {
   vi.stubGlobal('location', new URL(url))
-  vi.stubGlobal('dshDesktop', { productName: 'muse-med', standaloneStudioOrigin })
+  vi.stubGlobal('dshDesktop', { productName, standaloneStudioOrigin })
   const { ctx, slots } = await bench()
   try {
     const release = slots.register({

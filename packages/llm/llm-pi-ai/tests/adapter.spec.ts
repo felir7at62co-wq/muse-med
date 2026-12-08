@@ -492,6 +492,7 @@ describe('PiAiAdapter provider routing', () => {
   it.each([
     [401, 'AUTH'],
     [400, 'INVALID_REQUEST'],
+    [402, 'QUOTA'],
     [429, 'RATE_LIMIT'],
     [500, 'SERVER'],
   ] as const)('maps HTTP %s failures to %s', async (status, code) => {
@@ -526,6 +527,20 @@ describe('PiAiAdapter provider routing', () => {
       ...status === 429 ? { providerRetryAfterMs: 2000 } : {},
     })
     expect(server.paths).toEqual(['/chat/completions'])
+  })
+
+  it('classifies a connection timeout from the transport even when the SDK reports only a timeout message', async () => {
+    const ctx = await harness('https://transport.invalid')
+    const cause = Object.assign(new Error('Connection establishment timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Request timed out', { cause }))
+    try {
+      const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'TRANSPORT' } })
+      expect(request).toHaveBeenCalledOnce()
+    } finally {
+      request.mockRestore()
+    }
   })
 
   it('retains response facts when no diagnostics observer is installed', async () => {

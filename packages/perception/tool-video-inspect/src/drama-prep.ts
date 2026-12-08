@@ -82,8 +82,10 @@ interface Drama {
   readonly skipped: readonly DramaSkippedFile[]
   /** Highest episode a caller has read. */
   read: number
-  /** Highest episode handed to the scheduler. */
+  /** Highest episode queued or marked failed. */
   queuedThrough: number
+  /** The last requested extension for this directory. */
+  extension: Promise<void>
   pausedForDisk: boolean
   pausedForCapacity: boolean
 }
@@ -95,7 +97,7 @@ interface Drama {
 export class DramaReadAhead {
   private readonly dramas = new Map<string, Drama>()
   private readonly episodes = new Map<string, { drama: Drama; index: number }>()
-  private readonly background = new Set<Promise<void>>()
+  private readonly extensions = new Set<Promise<void>>()
   private readonly lifetime = new AbortController()
 
   /**
@@ -106,7 +108,7 @@ export class DramaReadAhead {
   constructor(private readonly ctx: Context, private readonly config: Config, private readonly prep: VideoPrep) {}
 
   /**
-   * Register one drama directory, or return the status of an unchanged registration, and extend its read-ahead.
+   * Register a drama directory and extend its read-ahead in episode order, including during concurrent calls.
    * @param directory - Resolved directory the caller named.
    * @param files - Admitted episodes in natural name order.
    * @param skipped - Video-named files that were not admitted, with the reason for each.
@@ -124,7 +126,7 @@ export class DramaReadAhead {
         const other = skipped.at(index)
         return other !== undefined && file.name === other.name && file.reason === other.reason
       })
-    const drama = unchanged ? previous : { display: directory.displayPath, policy, read: 0, queuedThrough: 0,
+    const drama = unchanged ? previous : { display: directory.displayPath, policy, read: 0, queuedThrough: 0, extension: Promise.resolve(),
       pausedForDisk: false, pausedForCapacity: false, skipped,
       episodes: files.map((file, index) => ({ index: index + 1, name: file.name, target: file.target })) }
     if (!unchanged) {
@@ -144,19 +146,30 @@ export class DramaReadAhead {
     const found = this.episodes.get(target.targetKey)
     if (found === undefined || found.index <= found.drama.read) return
     found.drama.read = found.index
-    const work = this.extend(found.drama, this.lifetime.signal).catch((error: unknown) => {
+    void this.extend(found.drama, this.lifetime.signal).catch((error: unknown) => {
       if (!this.lifetime.signal.aborted) this.ctx.logger.warn(`video preprocessing read-ahead failed: ${String(error)}`)
-    }).finally(() => { this.background.delete(work) })
-    this.background.add(work)
+    })
   }
 
   /** Stop extending read-ahead windows and await steps in progress. */
   async dispose(): Promise<void> {
     this.lifetime.abort(new Error('Video preprocessing disposed'))
-    await Promise.all([...this.background])
+    await Promise.allSettled([...this.extensions])
   }
 
   private async extend(drama: Drama, signal: AbortSignal): Promise<void> {
+    const active = AbortSignal.any([signal, this.lifetime.signal])
+    active.throwIfAborted()
+    const queue = async (): Promise<void> => { await this.queueWindow(drama, active) }
+    const work = drama.extension.then(queue, queue)
+    drama.extension = work
+    this.extensions.add(work)
+    try { await work }
+    finally { this.extensions.delete(work) }
+  }
+
+  private async queueWindow(drama: Drama, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
     const through = Math.min(drama.episodes.length, Math.max(1, drama.read) + this.config.prepLookaheadEpisodes)
     if (drama.queuedThrough >= through) return
     drama.pausedForDisk = await this.prep.freeBytes() < this.config.prepMinFreeBytes
@@ -164,17 +177,19 @@ export class DramaReadAhead {
     if (drama.pausedForDisk || drama.pausedForCapacity) return
     for (let index = drama.queuedThrough + 1; index <= through; index += 1) {
       const episode = drama.episodes[index - 1] as Episode
-      drama.queuedThrough = index
       try {
         const source = await this.inspect(episode.target, drama.policy, signal)
+        const key = await this.prep.key(source, signal)
+        signal.throwIfAborted()
+        this.prep.request(key, source, index)
         episode.durationSeconds = source.metadata.duration_seconds
-        episode.key = await this.prep.key(source, signal)
-        this.prep.request(episode.key, source, index)
+        episode.key = key
       } catch (error) {
-        // Removal stops the window here; any other failure is this episode's own and the next one is still queued.
+        // A cancelled inspection leaves this episode for the next extension.
         signal.throwIfAborted()
         episode.reason = error instanceof Error ? error.message : String(error)
       }
+      drama.queuedThrough = index
     }
   }
 

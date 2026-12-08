@@ -89,13 +89,13 @@ export function attachPunctuation(text: string, words: readonly { readonly text:
     if (at < 0) return words.map(row => row.text)
     const between = text.slice(cursor, at)
     if (CONTENT.test(between)) return words.map(row => row.text)
-    if (index > 0) out[index - 1] = (out[index - 1] ?? '') + between
+    if (index > 0) out[index - 1] = (out[index - 1] as string) + between
     out[index] = token
     cursor = at + token.length
   }
   const rest = text.slice(cursor)
   if (CONTENT.test(rest)) return words.map(row => row.text)
-  if (out.length > 0) out[out.length - 1] = (out[out.length - 1] ?? '') + rest
+  if (out.length > 0) out[out.length - 1] = (out[out.length - 1] as string) + rest
   return out
 }
 
@@ -129,13 +129,12 @@ export function splitPack(segments: readonly MuseAsrSegment[], pack: Pick<PackPl
   for (const [seg, segment] of segments.entries()) {
     const timed = segment.words !== undefined && segment.words.length > 0
       ? (() => { const texts = attachPunctuation(segment.text, segment.words)
-        return segment.words.map((word, index) => ({ start: word.start, end: word.end, text: texts[index] ?? word.text })) })()
+        return segment.words.map((word, index) => ({ start: word.start, end: word.end, text: texts[index] as string })) })()
       : [{ start: segment.start, end: segment.end, text: segment.text }]
     for (const word of timed) {
       if (!word.text.trim()) continue
       const { span, inGap } = owner((word.start + word.end) / 2)
-      const target = out.get(span.member.audio_sha256)
-      if (target === undefined) continue
+      const target = out.get(span.member.audio_sha256) as MemberWords
       const length = span.end - span.start
       const start = Math.min(Math.max(word.start - span.start, 0), length)
       const end = Math.min(Math.max(word.end - span.start, start), length)

@@ -1,4 +1,5 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -117,7 +118,8 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
-  const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
+  const watchRoot = join(root, 'jubian', 'generation-watches')
+  const store = new GenerationWatchStore(watchRoot)
   const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, false)
   if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
@@ -130,7 +132,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber }
+  return { ctx: current, root, requests, agent, store, watchRoot, ledger, plan, invoke, workspace, directoryFiber }
 }
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
@@ -167,6 +169,25 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
     owner_run: `${'d'.repeat(12)}…`, reconcile_with: 'jubian_storyboard reconcile_video' })
   expect(await f.ledger.records()).toEqual([])
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
+})
+
+it('keeps the original key available for reconciliation when its watch cannot be decoded', async () => {
+  const f = await host({ recorded: false })
+  const key = f.plan.idempotencyKey
+  const runId = createHash('sha256').update(JSON.stringify([f.agent.id, [key]])).digest('hex')
+  const checkpoint = `${runId}.json`
+  const path = join(f.watchRoot, checkpoint)
+  await mkdir(f.watchRoot, { recursive: true })
+  await writeFile(path, '{incomplete')
+
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [{ preview_path: f.plan.preview_path, idempotency_key: key }] })
+
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ status: 'reconcile_required', put_sent: false, conflicting_keys: [key], unreadable_watch: checkpoint })
+  expect(result.value).not.toHaveProperty('owner_session')
+  expect(await readFile(path, 'utf8')).toBe('{incomplete')
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {

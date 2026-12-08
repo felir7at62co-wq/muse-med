@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleHoldCheck, ScheduleSkippedDelivery } from '../src/types.ts'
-import { createAtScheduleRecord, createEveryScheduleRecord, ScheduleId } from '../src/domain.ts'
+import { createAtScheduleRecord, createEveryScheduleRecord, createRRuleScheduleRecord, ScheduleId } from '../src/domain.ts'
 import type { ScheduleTask } from '../src/storage.ts'
 import { agentFor, boundTask, harness } from './harness.ts'
 
@@ -18,7 +18,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function setup(tasks: ScheduleTask[], holdOf: ScheduleHoldCheck, skipped: (skip: ScheduleSkippedDelivery) => void = () => {}) {
+async function setup(tasks: ScheduleTask[], holdOf: ScheduleHoldCheck, skipped?: (skip: ScheduleSkippedDelivery) => void) {
   const test = await harness(); tests.push(test)
   const agent = agentFor(test.ctx)
   test.resolve.mockResolvedValue({ agent })
@@ -174,6 +174,33 @@ it('never skips a one-shot reminder, however long it is held', async () => {
   expect(skips).toEqual([])
   expect(tasks[0]!.status).toBe('active')
   expect(test.runtime.heldDelivery(ScheduleId('once'))?.skipped).toBeUndefined()
+})
+
+it('ends an exhausted held recurrence even without a skip observer or a stored update time', async () => {
+  const id = ScheduleId('last-occurrence')
+  const record = createRRuleScheduleRecord(id, 'Last patrol', 'Check the desk',
+    'DTSTART:20260916T000001Z\nRRULE:FREQ=DAILY;COUNT=1', Date.now())
+  const tasks = [boundTask(TARGET, record, { updatedAt: undefined })]
+  const test = await setup(tasks, () => 'waiting for an answer')
+  test.runtime.requestDrive()
+
+  await vi.advanceTimersByTimeAsync(LIMITS.heldSkipMs + 1_000)
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  expect(tasks[0]).toMatchObject({ status: 'ended', record: { scheduledAt: record.scheduledAt }, updatedAt: new Date().toISOString() })
+  expect(test.runtime.heldDelivery(id)).toMatchObject({ skipped: 1 })
+})
+
+it('ignores a recheck from a hold provider after the schedule service stops', async () => {
+  const test = await harness(); tests.push(test)
+  await test.ctx.fiber.dispose()
+  const drive = vi.spyOn(ScheduleRuntime.prototype, 'requestDrive')
+  try {
+    test.service.recheckHeld()
+
+    expect(drive).not.toHaveBeenCalled()
+  } finally {
+    drive.mockRestore()
+  }
 })
 
 it('advances other held reminders for the same Session when saving one skipped round fails', async () => {

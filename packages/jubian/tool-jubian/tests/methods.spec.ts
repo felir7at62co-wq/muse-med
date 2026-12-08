@@ -8,6 +8,7 @@ import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, reso
 import type { MethodArgs, MethodDeps } from '../src/methods.ts'
 import type { ExcludedImageRow } from '../src/image.ts'
 import * as Native from '../src/native.ts'
+import { storyboardCreateReadback } from '../src/storyboard-create-readback.ts'
 import { bodyHash, requireArguments } from '../src/write.ts'
 import { buildImageRequest } from '@deepseek-ai/dsh-jubian-api'
 
@@ -2732,6 +2733,21 @@ describe('jubian_storyboard', () => {
       expect(calls.filter(call => call.method === 'POST')).toHaveLength(2)
       expect(calls.some(call => call.method === 'PUT')).toBe(false)
     })
+
+  it.each([
+    ['unstructured', 'private ledger details', 'string'],
+    ['typed', new JubianError('CONTRACT_CHANGED', 'private ledger details'), 'CONTRACT_CHANGED'],
+  ])('returns only the category of a %s ledger failure during storyboard reconciliation', async (_kind, error, category) => {
+    const { client, calls } = stubClient(() => null)
+    const lookup = vi.spyOn(ledger, 'find').mockRejectedValueOnce(error)
+    onTestFinished(() => { lookup.mockRestore() })
+    const readback = storyboardCreateReadback(client, ledger, 2708, { pageSize: 10, pageLimit: 1 })
+
+    await expect(readback('unsaved-card', createBody)).resolves.toEqual({
+      status: 'reconcile_required', storyboard_id: null, reason: `readback_unavailable:${category}`,
+    })
+    expect(calls).toEqual([])
+  })
 
   it('submits prepared storyboard bodies concurrently and keeps replay keys per item', async () => {
     let active = 0

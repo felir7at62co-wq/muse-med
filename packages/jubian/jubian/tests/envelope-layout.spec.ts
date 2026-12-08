@@ -160,4 +160,12 @@ describe('JubianClient unreadable-response diagnostics', () => {
       .request({ method: 'POST', path: '/paid' }).catch((error: unknown) => error)
     expect((other as JubianError).code).toBe('CONTRACT_CHANGED')
   })
+
+  it('recognizes a balance refusal in the alternate message field when it contains text', async () => {
+    const refusal = { code: 500, message: 'insufficient credit', data: null }
+    await expect(client(async () => jsonResponse(refusal)).request({ method: 'POST', path: '/paid' }))
+      .rejects.toMatchObject({ code: 'INSUFFICIENT_BALANCE' })
+    await expect(client(async () => jsonResponse({ ...refusal, message: { text: refusal.message } }))
+      .request({ method: 'POST', path: '/paid' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  })
 })

@@ -32,6 +32,11 @@ it('finds a jump between two still shots and ignores a slow fade and steady moti
     .toEqual([])
 })
 
+it('accepts a cut at the last thumbnail when a short interval has no neighboring jump', () => {
+  expect(differenceCuts(thumbnails([100]), config, 10, 10.25)).toEqual([])
+  expect(differenceCuts(thumbnails([100, 130]), config, 10, 10.5)).toEqual([10.25])
+})
+
 const frame = (reasons: string[], time = 0): ReviewFrame => ({ id: `F${time}`, time, reasons, exposed: false })
 
 it('reports an episode of at least 30 seconds with fewer scene cuts a minute than configured', () => {

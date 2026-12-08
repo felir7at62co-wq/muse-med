@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 926dc99082981da26fc0a78371d39750f1bc3403
+          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 926dc99082981da26fc0a78371d39750f1bc3403
+          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
           persist-credentials: false
       # Checkout removes the gitignored duration history, so restore it from
       # the GitHub cache before coverage and save the updated one afterwards.
@@ -203,6 +203,12 @@ jobs:
             & $binary -version
             if ($LASTEXITCODE -ne 0) { throw "$name version probe failed: $LASTEXITCODE" }
           }
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Prepare the locked subtitle rules interpreter
+        shell: pwsh
+        run: pnpm exec tsx scripts/prepare-ci-subtitle-rules.ts
       # The coverage gate builds its required artifacts before starting readers,
       # including compiled CLI loader smokes and the real Web scaffold tests.
       - name: Run Windows coverage
@@ -232,7 +238,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 926dc99082981da26fc0a78371d39750f1bc3403
+          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh

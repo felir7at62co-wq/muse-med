@@ -132,6 +132,20 @@ describe('TaskRow', () => {
     expect(trash()).toBeDefined()
   })
 
+  it('discards a late pause response after its row is replaced', async () => {
+    const pending = Promise.withResolvers<'saved'>()
+    const onToggle = vi.fn<TaskRowProps['onToggle']>(() => pending.promise)
+    const { view } = mount(active, { onToggle })
+    fireEvent.click(pause())
+    view.unmount()
+    const next = mount(paused)
+
+    await act(async () => { pending.resolve('saved'); await pending.promise })
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(active)
+    expect(next.onToggle).not.toHaveBeenCalled()
+    expect(resume(en, paused.title).getAttribute('aria-disabled')).toBeNull()
+  })
+
   it('takes the question back after the delay, so a later first press asks again', () => {
     vi.useFakeTimers()
     const { onDelete } = mount(active)

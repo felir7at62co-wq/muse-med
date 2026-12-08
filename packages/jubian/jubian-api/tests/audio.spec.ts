@@ -140,6 +140,19 @@ describe('reference audio bytes', () => {
     }
     expect(childAudioUrls({ audioMaterials: [] })).toEqual([])
   })
+
+  it('redacts URL-like reference keys and limits long file labels in rejection details', () => {
+    const prefix = 'x'.repeat(40)
+    const detail = detailOf(() => validateAudioMaterial({
+      materialType: 'image', materialKey: 'https://media.example.invalid/reference?token=fixture',
+      fileName: prefix + 'omit-this-tail', sortOrder: 1,
+    }))
+
+    expect(detail).toContain('materialKey=<url-like>')
+    expect(detail).toContain(`fileName="${prefix}…"`)
+    expect(detail).not.toContain('token=fixture')
+    expect(detail).not.toContain('omit-this-tail')
+  })
 })
 
 /** All references share one duration allowance; backgrounds do not alter byte-based timing. */

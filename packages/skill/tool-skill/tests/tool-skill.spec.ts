@@ -1274,7 +1274,7 @@ describe('dsh-tool-skill', () => {
     await scope.dispose()
   })
 
-  it('validates the catalog description cap', async () => {
+  it('rejects invalid catalog and task-skill limits before exposing the skill tool', async () => {
     const home = await tempDir('tool-invalid-catalog-cap')
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx, home)
@@ -1287,6 +1287,11 @@ describe('dsh-tool-skill', () => {
     await ctx.plugin(SkillFileSystem, { dshHome: join(home, '.dsh'), museHome: join(home, '.muse'), agentsHome: join(home, '.agents'), watch: false })
 
     await expect(ctx.plugin(toolSkill, { catalogDescriptionMaxLength: 2 })).rejects.toThrow('greater than or equal to 3')
+    await expect(ctx.plugin(toolSkill, { taskSkills: ['Bad_Name'] })).rejects.toThrow('invalid task skill name')
+    expect(() => toolSkill.apply(ctx, { initialCatalogRetries: 11 })).toThrow('0 through 10')
+    expect(() => toolSkill.apply(ctx, { initialCatalogRetryDelayMs: 10_001 })).toThrow('must not exceed 10000')
+    expect(() => toolSkill.apply(ctx, { taskSkillLimit: 17 })).toThrow('must not exceed 16')
+    expect(ctx.tools.get('skill')).toBeUndefined()
   })
 
   it('loads a skill for the calling agent cwd', async () => {

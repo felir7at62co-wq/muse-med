@@ -82,6 +82,8 @@ Draft builders read an episode's current approved selection, measured clock and 
 
 </details>
 
+Linux and Windows source coverage set `MUSE_SUBTITLE_RULES_PYTHON` to an isolated interpreter with the primary runtime's hash-locked wheel. The end-to-end test uses that interpreter and the runner's FFmpeg. [CI interpreter setup](../../../scripts/prepare-ci-subtitle-rules.ts)
+
 -----
 
 <a id="further-exploration"></a>

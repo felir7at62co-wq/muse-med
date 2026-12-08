@@ -1,6 +1,6 @@
 /** Both short-drama presets configure prepared video OCR, and their directory expression follows the product home. */
 import { readFile } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { posix } from 'node:path'
 import { evaluate } from '@deepseek-ai/cordis-plugin-loader/src/config/utils.ts'
 import { describe, expect, it } from 'vitest'
 import Augment from 'yaml'
@@ -58,5 +58,5 @@ it('the expression yields an absolute directory for an absolute product home', a
   const source = await expression('short-drama')
   const resolved = resolveWith(source, { DSH_HOME: '/home/muse/.muse' })
   expect(typeof resolved).toBe('string')
-  expect(isAbsolute(resolved as string)).toBe(true)
+  expect(posix.isAbsolute(resolved as string)).toBe(true)
 })

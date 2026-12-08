@@ -6,7 +6,7 @@
 
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   cleanCompletedUpdateResidue,
@@ -252,7 +252,9 @@ describe('updater cache directory', () => {
     expect(updaterCacheDirectory('muse-med', 'darwin', {}, '/Users/example'))
       .toBe('/Users/example/Library/Caches/muse-med-updater')
     expect(updaterCacheDirectory('muse-med', 'win32', { LOCALAPPDATA: 'C:\\Users\\example\\AppData\\Local' }, 'C:\\Users\\example'))
-      .toBe(win32.join('C:\\Users\\example\\AppData\\Local', 'muse-med-updater'))
+      .toBe('C:\\Users\\example\\AppData\\Local\\muse-med-updater')
+    expect(updaterCacheDirectory('muse-med', 'win32', {}, 'C:\\Users\\example'))
+      .toBe('C:\\Users\\example\\AppData\\Local\\muse-med-updater')
     expect(updaterCacheDirectory('muse-med', 'linux', { XDG_CACHE_HOME: '/home/example/.cache' }, '/home/example'))
       .toBe('/home/example/.cache/muse-med-updater')
     expect(updaterCacheDirectory('muse-med', 'linux', {}, '/home/example'))

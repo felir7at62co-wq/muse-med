@@ -81,6 +81,17 @@ describe('reviewAssetReferences', () => {
     expect(await reviewAssetReferences(root, '@[远山礼服](dress)出现。', () => 4)).toMatchObject({ status: 'ok' })
   })
 
+  it('groups a legacy actor’s costumes and checks a prop with the same name separately', async () => {
+    const root = await project({ assets: [
+      { type: 'virtual_actor', name: '小羽（夏装）' },
+      { type: 'virtual_actor', name: '小羽（冬装）' },
+      { type: 'prop', name: '小羽', aliases: ['手偶'] },
+    ] })
+    const review = await reviewAssetReferences(root, '@[小羽（冬装）](actor) 手偶在桌上。', () => 2)
+
+    expect(review.unmentioned).toEqual([{ name: '小羽', type: 'prop', found: '手偶' }])
+  })
+
   it.each([
     ['missing', undefined, undefined],
     ['malformed', undefined, '{'],
