@@ -1233,7 +1233,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'adx',...query})+'#adx');
    try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??''),
     vpnConfig:String(form.get('vpnConfig')??''),vpnCa:String(form.get('vpnCa')??''),vpnCert:String(form.get('vpnCert')??''),vpnKey:String(form.get('vpnKey')??'')},origin);}
-   catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.status||error.code)});return;}
+   catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.upstream||error.code)});return;}
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'adx',after:{action:'save'}});
    here({n:'adx-saved'});return;
   }

@@ -175,7 +175,7 @@ test('the ADX card on 连接器 says what the last collections did, and a refuse
  const board={configured:true,latest:{boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:99,pagesRead:2},entries:[]},
   lastAttempt:{status:'failed',reason:'login-expired',finishedAt:'2026-12-07T03:00:00Z',detail:null}};
  const data={health:async()=>({ok:true}),adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
-  saveAdxCredentials:async()=>{throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:422});}};
+  saveAdxCredentials:async()=>{throw new SourceError('rejected',422);}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
   const owner=await (await app.get('own','/console/connectors')).text();
