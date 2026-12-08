@@ -166,13 +166,9 @@ export async function reconcileEpisodeDownloads(client: JubianClient,
     const storyboardId = Number(row.id)
     const name = typeof row.storyboardName === 'string' && row.storyboardName.trim() !== '' ? row.storyboardName : null
     const found = await readVideoSources(client, { script_id: args.script_id, storyboard_id: storyboardId }, sourceOptions, signal)
-    const seen = new Set<string>()
     const sources: EpisodeCardDownload['sources'] = []
     const files: EpisodeCardDownload['files'] = []
     for (const source of found.sources) {
-      const pair = `${String(source.task_id)}:${String(source.subtask_id)}`
-      if (seen.has(pair)) continue
-      seen.add(pair)
       // The current file comes first, so a receipt for a URL that is both is current.
       const urls: Array<[string, EpisodeDownloadVersion]> = [[source.video_url, 'current'],
         ...source.base_video_url === null || source.base_video_url === source.video_url ? []
