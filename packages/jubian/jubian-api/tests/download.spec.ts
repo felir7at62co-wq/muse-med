@@ -53,6 +53,23 @@ describe('downloadMedia', () => {
       { kind: 'image', fetch: transport(PNG) })).rejects.toThrow()
   })
 
+  it('downloads a video from the Jubian Southeast Asia media origin', async () => {
+    const fetch = vi.fn(transport(mp4()))
+    const url = 'https://jubian-drama.tos-ap-southeast-1.volces.com/prod/media/fixture.mp4'
+    await expect(downloadMedia(url, { kind: 'video', fetch })).resolves.toMatchObject({ media_type: 'video/mp4' })
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ credentials: 'omit', redirect: 'error' }))
+  })
+
+  it('reports an unsupported media origin before sending a download request', async () => {
+    const fetch = vi.fn(transport(mp4()))
+    await expect(downloadMedia('https://fixture.tos-ap-southeast-1.volces.com/fixture.mp4', { kind: 'video', fetch }))
+      .rejects.toMatchObject({
+        code: 'CONTRACT_CHANGED',
+        detail: 'This Jubian media origin is not supported. No download request was sent.',
+      })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('refuses a payload whose header contradicts the requested kind', async () => {
     await expect(downloadMedia(`${CDN}/v.mp4`, { kind: 'video', fetch: transport(PNG) })).rejects.toThrow()
     await expect(downloadMedia(`${CDN}/a.png`, { kind: 'image', fetch: transport(mp4()) })).rejects.toThrow()
@@ -194,6 +211,26 @@ describe('downloadMedia', () => {
     await expect(downloadMedia(`${CDN}/file.png`, { kind: 'image', signal: controller.signal,
       fetch: async (_url, init) => { expect(init?.signal?.aborted).toBe(true); throw controller.signal.reason } }))
       .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  })
+
+  it.each(['before headers', 'while reading video'] as const)('reports an elapsed transfer deadline %s', async (phase) => {
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      const signal = init?.signal
+      if (!signal) throw new Error('Missing transfer deadline')
+      if (phase === 'before headers') {
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => { reject(new Error('fixture transport aborted')) }, { once: true })
+        })
+      }
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(mp4())
+          signal.addEventListener('abort', () => { controller.error(new Error('fixture body aborted')) }, { once: true })
+        },
+      }))
+    }
+    await expect(downloadMedia(`${CDN}/fixture.mp4`, { kind: 'video', timeoutMs: 20, fetch }))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR', detail: 'the media download timed out before completion' })
   })
 
   it('uses the native fetch entry when the deployment supplies no transport override', async () => {

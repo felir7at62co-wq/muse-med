@@ -52,7 +52,7 @@ const model = { platformId: 'YU_DIAN', modelId: 'doubao-seedance-2-0-260128', st
   modelGenerationTypeId: 7, videoStandardId: 91, duration: 8, ratio: '9:16', resolution: '720p', genNum: 1,
   materialList: [], backupModelList: [], prompt: '@[Lead](lead) crosses a quiet street.' }
 const image = 'https://cdn.invalid/lead.png'
-const video = 'https://jubian-aigc.tos-cn-beijing.volces.com/test/episode-43-pack-1.mp4'
+const video = 'https://jubian-drama.tos-ap-southeast-1.volces.com/prod/media/episode-43-pack-1.mp4'
 const board = { id: 1, scriptId: 2708, isGenerate: 1, storyboardName: 'EP43-P1',
   modelConfig: JSON.stringify(model), storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285,
     fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: image, sortOrder: 1 }] }

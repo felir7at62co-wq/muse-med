@@ -13,7 +13,11 @@ import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 
 /** The origins this plugin accepts media from; never read from the URL being fetched. */
-export const MEDIA_ALLOWED_ORIGINS = ['https://jubian-aigc.tos-cn-beijing.volces.com', 'https://101.aigc.jubianai.net'] as const
+export const MEDIA_ALLOWED_ORIGINS = [
+  'https://jubian-aigc.tos-cn-beijing.volces.com',
+  'https://101.aigc.jubianai.net',
+  'https://jubian-drama.tos-ap-southeast-1.volces.com',
+] as const
 
 /** Byte ceilings per media kind, matching the product's own hard limits. */
 export const MEDIA_LIMITS = { image: 64 * 1024 * 1024, video: 512 * 1024 * 1024 } as const
@@ -53,6 +57,7 @@ const DETAIL = {
   noBody: 'the response carried no readable body',
   notMedia: 'the body is not a supported image or video',
   broken: 'the media stream failed before the body ended',
+  timedOut: 'the media download timed out before completion',
 } as const
 
 /**
@@ -88,7 +93,9 @@ function parseOrigin(source: string, origins: readonly string[]): URL {
   let url: URL
   try { url = new URL(source) } catch { return reject() }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) reject()
-  if (!origins.includes(url.origin)) reject()
+  if (!origins.includes(url.origin)) {
+    throw new JubianError('CONTRACT_CHANGED', 'This Jubian media origin is not supported. No download request was sent.')
+  }
   return url
 }
 
@@ -140,7 +147,7 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
   let response: Response
   try {
     response = await transport(url.href, { method: 'GET', credentials: 'omit', redirect: 'error', signal })
-  } catch { throw new JubianError('NETWORK_ERROR') }
+  } catch { throw new JubianError('NETWORK_ERROR', timeout.aborted ? DETAIL.timedOut : undefined) }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     // The download is credential-free, so the status classifies the transfer, not this account.
@@ -162,6 +169,7 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
   } catch (error) {
     await reader.cancel().catch(() => {})
     if (exceeded) throw new JubianError('CONTRACT_CHANGED', overflow(maximum, options.kind))
+    if (timeout.aborted) throw new JubianError('NETWORK_ERROR', DETAIL.timedOut)
     throw error instanceof JubianError ? error : new JubianError('CONTRACT_CHANGED', DETAIL.broken)
   } finally { reader.releaseLock() }
   const merged = new Uint8Array(size)
