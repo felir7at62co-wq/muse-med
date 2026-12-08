@@ -1,4 +1,5 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -167,6 +168,25 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
     owner_run: `${'d'.repeat(12)}…`, reconcile_with: 'jubian_storyboard reconcile_video' })
   expect(await f.ledger.records()).toEqual([])
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
+})
+
+it('keeps the original key available for reconciliation when its watch cannot be decoded', async () => {
+  const f = await host({ recorded: false })
+  const key = f.plan.idempotencyKey
+  const runId = createHash('sha256').update(JSON.stringify([f.agent.id, [key]])).digest('hex')
+  const checkpoint = `${runId}.json`
+  const path = join(f.store.root, checkpoint)
+  await mkdir(f.store.root, { recursive: true })
+  await writeFile(path, '{incomplete')
+
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [{ preview_path: f.plan.preview_path, idempotency_key: key }] })
+
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ status: 'reconcile_required', put_sent: false, conflicting_keys: [key], unreadable_watch: checkpoint })
+  expect(result.value).not.toHaveProperty('owner_session')
+  expect(await readFile(path, 'utf8')).toBe('{incomplete')
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {
