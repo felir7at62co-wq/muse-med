@@ -539,11 +539,14 @@ it('mounts only the requested knowledge and generation tools without enabling th
   await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
   await ctx.plugin(SandboxLocal)
   await apply(ctx, Config({ baseUrl, accountHome: home, knowledgeTool: true, generationTools: true,
-    assetCard: false, videoGeneration: false }))
+    assetCard: false, videoGeneration: false, adminConsole: false, administrators: false, generationRecords: false }))
   expect(ctx.tools.get('muse_kb')).toBeDefined()
   expect(ctx.tools.get('image_generate')).toBeDefined()
   expect(ctx.tools.get('muse_console_read')).toBeUndefined()
   expect(ctx.tools.get('muse_asset_card')).toBeUndefined()
+  await expect(account(ctx).adminSystems()).rejects.toMatchObject({ code: 'muse-admin/unavailable' })
+  await expect(account(ctx).adminAdministrators()).rejects.toMatchObject({ code: 'muse-admin/unavailable' })
+  await expect(account(ctx).generationJobs({})).rejects.toMatchObject({ code: 'muse-gen/not-offered' })
 })
 
 it('binds cached drama spend to the saved login and clears it on account changes', async () => {
@@ -643,7 +646,7 @@ it.each(['http', 'no-cookie', 'not-listening', 'https', 'invalid-host'] as const
   const port = ctx.webServer.port
   const listening = failure === 'not-listening' ? vi.spyOn(ctx.webServer, 'port', 'get').mockReturnValue(undefined) : undefined
   const protocol = failure === 'https' ? vi.spyOn(ctx.webServer, 'protocol', 'get').mockReturnValue('https:') : undefined
-  const address = failure === 'invalid-host' ? vi.spyOn(ctx.webServer, 'host', 'get').mockReturnValue('invalid address') : undefined
+  const address = failure === 'invalid-host' ? vi.spyOn(ctx.webServer, 'host', 'get').mockReturnValue('fe80::1%fixture') : undefined
   await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
   let failed = true
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
@@ -875,6 +878,11 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
     if (target.pathname === '/api/desktop-models/providers') return Response.json({ providers: [] })
     if (!target.pathname.startsWith('/station/data/')) throw Error('Unexpected fixture request')
     requests.push({ url: target.href, headers: new Headers(init?.headers) })
+    if (target.pathname.endsWith('/rank/options')) return Response.json({
+      categories: [], platforms: [{ id: 'hongguo', label: '红果', categories: false, defaultList: 'all',
+        lists: [{ id: 'all', label: '全部收录', kind: 'collected', category: null }] }],
+      defaults: { platform: 'hongguo', list: 'all' }, maxRangeDays: 90,
+    })
     return Response.json({ state: 'online', label: '已连接', message: '' })
   }))
   ctx.loader.builtins['data-account'] = { inject: accountInject, Config, apply }
@@ -889,6 +897,10 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   expect(requests[0]?.headers.get('x-muse-account-token')).toBe(token)
   expect(requests[0]?.headers.has('origin')).toBe(false)
   expect(ctx.tools.get('data_station_rank')?.deferLoading).toBe(true)
+  const ranking = await executeToolFixture(ctx, { name: 'data_station_rank', arguments: { date: '13-08' },
+    callId: ToolCallId('fixture-station-rank'), signal: new AbortController().signal })
+  expect(ranking.value).toMatchObject({ state: 'error', code: 'invalid-input' })
+  expect(requests.at(-1)?.url).toBe(`${baseUrl}/station/data/rank/options`)
   expect(ctx.tools.get('data_station_search')?.deferLoading).toBe(true)
   expect(ctx.tools.get('data_station_requeue')?.deferLoading).toBe(true)
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)?.deferLoading).toBe(true)
