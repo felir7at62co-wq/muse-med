@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
@@ -209,6 +210,26 @@ describe('AgentRegistry', () => {
       log.mockRestore()
       await ctx.fiber.dispose()
     }
+  })
+
+  it('records disposal listener failures from another JavaScript realm without needing a local stack', async () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    const warnings: string[] = []
+    ctx.logger.warn = ((message: unknown) => { warnings.push(String(message)) }) as typeof ctx.logger.warn
+    ctx.on('agent/disposed', () => { void runInNewContext('throw new Error("disposal from another realm")') })
+
+    const detach = ctx.agents.register(stubAgent('cross-realm'))
+    await detach
+    await detach()
+
+    expect(ctx.agents.list()).toEqual([])
+    expect(warnings).toEqual([
+      'agent "cross-realm": agent/disposed listener threw: Error: disposal from another realm',
+      'agent "cross-realm": agent/disposed listener failure site (first of "Error: disposal from another realm"): no stack',
+    ])
   })
 
   it('awaits each creation listener before the next listener and registration completion', async () => {

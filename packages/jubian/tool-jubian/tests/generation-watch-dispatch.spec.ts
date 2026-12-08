@@ -31,7 +31,7 @@ import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as WorkspaceOwned from '../../../../apps/desktop-host/src/workspace-owned-storage.ts'
-import { acquireGenerationSessionBinding, captureGenerationSessionBinding } from '../src/generation-binding.ts'
+import { acquireGenerationSessionBinding, captureGenerationSessionBinding, GenerationSessionBindings, GenerationWorkspaceBusy } from '../src/generation-binding.ts'
 import { ReactLoopAgent } from '../../../core/agent-loop/src/agent.ts'
 import { inboxProjectionDefinition } from '../../../core/agent-loop/src/inbox.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
@@ -298,7 +298,7 @@ it('does not acquire a binding for a different or unregistered native Session', 
     .rejects.toThrow('does not name the live native Session')
 })
 
-it('returns no binding when a capability unloads while workspace capture is in flight', async () => {
+it.each(['single', 'shared'] as const)('returns no %s binding when a capability unloads during workspace capture', async (kind) => {
   const f = await host()
   const capture = f.ctx.generationWorkspaceAuthority.capture.bind(f.ctx.generationWorkspaceAuthority)
   vi.spyOn(f.ctx.generationWorkspaceAuthority, 'capture').mockImplementationOnce(async (...args) => {
@@ -306,7 +306,11 @@ it('returns no binding when a capability unloads while workspace capture is in f
     await f.directoryFiber.dispose()
     return identity
   })
-  expect(await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')).toBeUndefined()
+  const signal = new AbortController().signal
+  const captured = kind === 'single'
+    ? await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
+    : await new GenerationSessionBindings(f.ctx).capture(f.agent, signal, 'test operation')
+  expect(captured).toBeUndefined()
 })
 
 it.each(['agent', 'session'] as const)('rechecks an advanced native %s owner before a side effect', async (owner) => {
@@ -338,6 +342,54 @@ it('revokes the native lease synchronously when its announced Session directory 
   expect(captured.lease.signal.aborted).toBe(true)
   expect(() => { captured.lease.assertCurrent() }).toThrow()
   captured.lease.release()
+})
+
+it('rejects a guarded submission when the directory changes before the change reaches its lease', async () => {
+  const f = await host()
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')
+  if (!captured) throw new Error('Expected owned native binding')
+  const cwd = vi.spyOn(f.ctx.workingDirectory, 'get').mockReturnValue(join(f.root, 'moved'))
+  try {
+    expect(() => { captured.lease.assertCurrent() }).toThrow('generation working directory changed')
+  } finally {
+    cwd.mockRestore()
+    captured.lease.release()
+  }
+})
+
+it('releases the workspace and reports a failed owner cleanup', async () => {
+  const f = await host()
+  const register = f.agent.ctx.effect.bind(f.agent.ctx)
+  const effect = vi.spyOn(f.agent.ctx, 'effect').mockImplementation((execute, label) => {
+    const detach = register(execute, label)
+    if (label !== 'generation.executionBinding') return detach
+    return Object.assign(async () => {
+      await detach()
+      throw new Error('owner shutdown failed')
+    }, detach)
+  })
+  const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
+  const signal = new AbortController().signal
+  try {
+    const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
+    if (!captured) throw new Error('Expected owned native binding')
+    captured.lease.release()
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith('generation binding cleanup failed: Error: owner shutdown failed')
+    })
+    const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal,
+      { owner: f.agent, describe: () => 'next operation' })
+    workspace.release()
+  } finally {
+    warn.mockRestore()
+    effect.mockRestore()
+  }
+})
+
+it('reports a busy workspace even when the other holder has no description', () => {
+  const failure = new GenerationWorkspaceBusy([])
+  expect(failure.message).toBe('workspace Session is already held by another operation')
+  expect(failure.holders).toEqual([])
 })
 
 it('does not allow a subagent to inherit an ordinary Session generation binding', async () => {

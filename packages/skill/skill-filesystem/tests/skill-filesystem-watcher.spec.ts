@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { renameSync, type Stats } from 'node:fs'
-import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import * as files from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 
@@ -775,6 +776,71 @@ describe('skill-filesystem recursive watch strategy', () => {
       expect(watcherHarness.watchFiles.some(control => control.path === native.path)).toBe(true)
     })
     await dispose()
+  })
+
+  it('keeps the existing watcher when a root stat still identifies the same directory', async () => {
+    const home = await tempDir('skill-watch-same-root')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
+    await ctx.skills.list()
+    const native = watcherHarness.nativeWatches[0]!
+    const observed = await stat(root)
+    const rootWatch = watcherHarness.watchFiles.find(control => control.path === native.path)!
+    const changed = vi.fn()
+    ctx.on('skills/change', changed)
+
+    rootWatch.listener(observed, observed)
+    await quiet()
+
+    expect(watcherHarness.nativeWatches).toHaveLength(1)
+    expect(native.closeCalls).toBe(0)
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('discards a native observation that finishes after its provider is disposed', async () => {
+    const home = await tempDir('skill-watch-disposed-observation')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    await ctx.skills.list()
+    const started = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const readFileInfo = files.lstat
+    const read = vi.spyOn(files, 'lstat').mockImplementationOnce(async (...args) => {
+      started.resolve(undefined)
+      await release.promise
+      return await readFileInfo(...args)
+    })
+    onTestFinished(async () => { release.resolve(undefined); read.mockRestore(); await dispose() })
+    const changed = vi.fn()
+    ctx.on('skills/change', changed)
+    const native = watcherHarness.nativeWatches[0]!
+
+    native.listener('change', join('retained-skill', 'SKILL.md'))
+    await started.promise
+    await dispose()
+    const changesAfterRemoval = changed.mock.calls.length
+    release.resolve(undefined)
+    await quiet()
+
+    expect(native.closeCalls).toBe(1)
+    expect(changed).toHaveBeenCalledTimes(changesAfterRemoval)
+  })
+
+  it('recovers the recursive watch after an observation fails for reasons other than a missing entry', async () => {
+    const home = await tempDir('skill-watch-unreadable-observation')
+    await writeSkill(join(home, '.dsh/skills'), 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
+    await ctx.skills.list()
+    const native = watcherHarness.nativeWatches[0]!
+    const read = vi.spyOn(files, 'lstat').mockRejectedValueOnce(Object.assign(new Error('File stat refused'), { code: 'EACCES' }))
+    onTestFinished(() => { read.mockRestore() })
+
+    native.listener('change', join('retained-skill', 'SKILL.md'))
+    await vi.waitFor(() => { expect(watcherHarness.nativeWatches).toHaveLength(2) })
+    expect(native.closeCalls).toBe(1)
   })
 
   it('reattaches when a recursive root is replaced while the native watcher opens', async () => {

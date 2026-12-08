@@ -175,6 +175,70 @@ it('propagates an unexpected local failure in channel validation after retaining
   expect((await book.find(`${version.key}-confirm`))?.outcome).toBe('accepted')
 })
 
+it('uses a saved confirmation without a request body when the original cast already succeeded', async () => {
+  const p = provider(), book = await ledger()
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700,
+    url: 'https://cdn.example/old.png', castingKey: 'original-confirm' }
+  await book.begin({ idempotencyKey: saved.castingKey, method: 'confirm_casting', scriptId: saved.scriptId,
+    requestSha256: bodyHash(undefined) })
+  await book.settle(saved.castingKey, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+  await expect(selectImageAssetVersion(p.client, book, saved, options()))
+    .resolves.toMatchObject({ state: 'matchable', materialId: 700 })
+  expect(p.calls.some(call => call.path.startsWith('/aigc/material/confirm/'))).toBe(false)
+})
+
+it('refuses an image that already has a version and leaves the saved version alone', async () => {
+  const p = provider(), book = await ledger()
+  const url = 'https://cdn.example/old.png'
+  await expect(publishImageAsset(p.client, book, { ...version, url }, options())).rejects.toThrow('已存在这张图的版本')
+  expect(p.versions).toHaveLength(1)
+  expect(p.calls.some(call => call.method === 'POST')).toBe(false)
+})
+
+it('refuses unrelated project rows and duplicate material IDs before confirming a saved version', async () => {
+  const p = provider(), book = await ledger()
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700,
+    url: 'https://cdn.example/old.png', castingKey: 'saved-version' }
+  p.versions.push({ materialId: 700, assetId: 41, scriptId: 9999, materialUrl: 'https://cdn.example/unrelated.png' })
+  await expect(selectImageAssetVersion(p.client, book, saved, options())).rejects.toThrow('含有其他资产或项目的记录')
+  p.versions[1]!.scriptId = 2708
+  await expect(selectImageAssetVersion(p.client, book, saved, options())).rejects.toThrow('多个版本是同一张图')
+  expect(p.calls.some(call => call.path.startsWith('/aigc/material/confirm/'))).toBe(false)
+})
+
+it('reads a waiting saved version from the provider’s alternate material fields', async () => {
+  const p = provider(), book = await ledger()
+  const url = 'https://cdn.example/pending.png'
+  p.versions.push({ materialId: 801, assetId: 41, scriptId: 2708, materialUrl: url, hsAssetId: 'pending' })
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 801, url, castingKey: 'waiting' }
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: 'pending' })
+  p.versions[1]!.url = url
+  delete p.versions[1]!.materialUrl
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: 'pending' })
+  p.versions[1]!.hsAssetStatus = 'Failed'
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'refused', materialId: 801, hsAssetId: null })
+  p.versions.pop()
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: null })
+})
+
+it('keeps the prior publication reservation and refuses an unreadable marker', async () => {
+  const p = provider(), book = await ledger()
+  const target = bodyHash({ scriptId: version.scriptId, assetId: 41, url: version.url }).slice('sha256:'.length)
+  const dir = join(book.root, 'asset-publication-targets')
+  const marker = join(dir, `${target}.v1`)
+  await mkdir(marker, { recursive: true })
+  await expect(publishImageAsset(p.client, book, version, options())).rejects.toThrow('无法读取发布记录')
+  expect(p.calls.some(call => call.method === 'POST')).toBe(false)
+  await rmdir(marker)
+  await writeFile(marker, `${bodyHash({ key: version.key })}\n`)
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+})
+
 it('makes a new asset through registration and does not confirm a version that is already cast', async () => {
   const p = provider(), book = await ledger()
   p.assets.set(601, { id: 601, scriptId: 2708, assetType: 3, delFlag: '0', url: 'https://cdn.example/clip.png' })
@@ -188,6 +252,9 @@ it('makes a new asset through registration and does not confirm a version that i
   expect(p.calls.some(call => call.path.startsWith('/aigc/material/confirm/'))).toBe(false)
   const unverified = vi.fn(async () => ({ status: 'ambiguous', created_asset_id: null }))
   expect(await publishImageAsset(p.client, book, { ...request, key: 'publish-clip-2' }, options({ register: unverified })))
+    .toMatchObject({ state: 'refused', assetId: null, reason: containing('不要换 key') })
+  const missingId = vi.fn(async () => ({ status: 'verified', created_asset_id: null }))
+  expect(await publishImageAsset(p.client, book, { ...request, key: 'publish-clip-3' }, options({ register: missingId })))
     .toMatchObject({ state: 'refused', assetId: null, reason: containing('不要换 key') })
 })
 

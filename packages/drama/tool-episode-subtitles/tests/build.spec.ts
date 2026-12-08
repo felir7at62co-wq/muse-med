@@ -217,7 +217,8 @@ it('moves a hand-made or hand-edited SRT aside with its receipt before publishin
   await build(); g.complete()
   const first = await build()
   const kept = (first.manual_srt_kept as Record<string, string>)['1']!
-  expect(kept.replaceAll('\\', '/')).toMatch(/^editing\/01\.srt\.manual-\d{8}T\d{9}Z$/u)
+  expect(dirname(kept)).toBe('editing')
+  expect(basename(kept)).toMatch(/^01\.srt\.manual-\d{8}T\d{9}Z$/u)
   expect(await readFile(join(f.root, kept), 'utf8')).toBe(manual)
   expect(await readFile(srt, 'utf8')).not.toContain('用户手改过的字幕')
 
