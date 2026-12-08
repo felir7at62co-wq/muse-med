@@ -191,11 +191,22 @@ class Report(unittest.TestCase):
         self.assertTrue(lines[-1].startswith('FAIL'))
         self.assertTrue(any('primary-runtime-9' in l and 'accept_stat.py' in l for l in lines))
 
-    def test_the_whole_episode_column_counts_every_han_character(self):
+    def test_the_whole_episode_column_counts_letters_and_numbers_and_no_punctuation(self):
+        import unicodedata
         self.frames_and_record()
         _, lines = self.run_main()
         row = next(l for l in lines if l.startswith('1 '))
-        self.assertIn(f'{len([c for c in self.text if chr(0x4e00) <= c <= chr(0x9fff)]):>5}', row)
+        expected = len([c for c in self.text if unicodedata.category(c)[0] in 'LN'])
+        self.assertIn(f'{expected:>5}', row)
+        self.assertGreater(expected, len([c for c in self.text if chr(0x4e00) <= c <= chr(0x9fff)]))   # the scene numbers count now
+
+    def test_the_count_basis_is_stated_and_a_latin_word_or_a_number_is_a_character_but_a_comma_is_not(self):
+        self.assertEqual(self.m.chars('5G，A股。 "你好"！'), 6)          # 5 G A 股 你 好
+        self.assertEqual(self.m.chars('，。！？……'), 0)
+        self.frames_and_record()
+        _, lines = self.run_main()
+        self.assertTrue(lines[0].startswith('口径 v1.6'))
+        self.assertIn('字数（不含标点）', lines[0])
 
     def test_a_python_without_docx_runs_the_script_again_under_the_runtime_python_once(self):
         calls = []

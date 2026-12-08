@@ -1,4 +1,4 @@
-"""ruku_check words step: ▲ lines that hold a shot-size word, from the drama's own list or the default one (feedback 6c2cb246)."""
+"""ruku_check words step: ▲ lines that hold a shot-size word, from the drama's own list or the default one; listed for a person, never a failure (feedback 6c2cb246, 主脑 12-08)."""
 from __future__ import annotations
 
 import importlib.util
@@ -34,16 +34,16 @@ class WordsStep(unittest.TestCase):
 
     def test_default_list_finds_prefixes_and_other_shot_words_in_triangle_lines_only_with_line_numbers(self):
         status, lines = self.m.step_words(str(self.root), [1], {1: EPISODE})
-        self.assertEqual(status, 'fail')
+        self.assertEqual(status, 'review')
         self.assertTrue(lines[0].startswith('▲ 含景别词 2 处（词表：默认词表'))
-        self.assertIn('第1集 第4行：含「远景」', lines[1])
+        self.assertIn('第1集 第4行：含「远景」（待人核）', lines[1])
         self.assertIn('第1集 第6行：含「空镜」', lines[2])
         self.assertFalse(any('特写' in line for line in lines[1:]))   # a dialogue line is not a ▲ line
 
     def test_the_dramas_own_list_replaces_the_default(self):
         (self.root / 'work' / '禁用词.txt').write_text('# 主编维护\n特写\n\n全城\n', encoding='utf-8')
         status, lines = self.m.step_words(str(self.root), [1], {1: EPISODE})
-        self.assertEqual(status, 'fail')
+        self.assertEqual(status, 'review')
         self.assertTrue(lines[0].startswith('▲ 含景别词 1 处（词表：work/禁用词.txt，2 个词）'))
         self.assertIn('第1集 第4行：含「全城」', lines[1])
 

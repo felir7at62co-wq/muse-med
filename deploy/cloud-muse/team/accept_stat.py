@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-# accept_stat.py v1.5 (2026-12-07)
+# accept_stat.py v1.6 (2026-12-08)
 # 统一验收口径：一集一行，口径固定，改口径必须升版本号。
 #
+# v1.6（2026-12-08，主人定；意见 4f5b2874）：
+#   字数口径改成「字数（不含标点）」：只算汉字、字母、数字（Unicode 的字母和数字，空白和标点都不算），和宿主 episode_check 的
+#   lettersAndNumbers 同一个定义。以前只数汉字，所以台词里的英文和数字、「5G」「A 股」「2 点」不算字，同一集在两边报数不一样。
+#   台词正文、台词整行、整集、▲ 字全部按这个口径；输出里写「字数（不含标点）」；写作规范里写「汉字」的字数门槛一律按这个口径数。
 # v1.5（2026-12-07，意见 d6ff5eb1）：
 #   移除：本机 python 没有 docx 时静默跳过 md↔docx（v1.4 的第 4 条，那样会把没核的当成过）。
 #   新增：1. 没有 docx 的 python 会自动换成云上运行时的 python 重跑；换不了就把 md↔docx 记 FAIL，并给可复制的命令。
@@ -28,9 +32,9 @@
 #
 # 口径（v1.0）：
 #   台词行   = 含全角冒号「：」的行，且不以 ▲ 开头、不是「人物：」行、不是场次行（^\d+-\d+ ）
-#   台词正文 = 台词行里全角冒号之后的汉字数（说话人标签与括注不算）
-#   台词整行 = 台词行整行的汉字数（含标签与括注）
-#   ▲行/字   = 以 ▲ 开头的行及其汉字数
+#   台词正文 = 台词行里全角冒号之后的字数（不含标点；说话人标签与括注不算）
+#   台词整行 = 台词行整行的字数（不含标点；含标签与括注）
+#   ▲行/字   = 以 ▲ 开头的行及其字数（不含标点）
 #   比值     = ▲字 / 台词正文
 #   场次     = 场次行条数，首段必须是本集集号
 #   md↔docx  = 非空行逐段字符串比对
@@ -39,6 +43,7 @@
 import os
 import re
 import sys
+import unicodedata
 
 JPG = re.compile(r'((?:[\w.\-]+/)*[\w.\-]+\.jpg)', re.I)
 SEPARATOR = re.compile(r'^\s*\|?[\s:|-]{3,}\|?\s*$')
@@ -46,7 +51,11 @@ TIME_CELL = re.compile(r'^[≈~约]?\s*(?:\d+:)?\d{1,2}:\d{2}(?:\.\d+)?$|^[≈~�
 _TREE = {}
 
 BAN = ('近景', '特写', '全景', '中景', '镜头', '机位', '待核', '暂称', '表外')
-HAN = re.compile(r'[\u4e00-\u9fff]')
+
+
+def chars(text):
+    """字数（不含标点）：汉字、字母、数字各算一个，标点和空白不算（Unicode 类别 L*、N*，同宿主 episode_check 的 lettersAndNumbers）。"""
+    return sum(1 for ch in text if unicodedata.category(ch)[0] in 'LN')
 
 
 def md_lines(p):
@@ -168,10 +177,10 @@ def stat(root, ep):
     talk = [l for l in md if '：' in l and not l.startswith('▲')
             and not l.startswith('人物：') and not re.match(r'^\d+-\d+ ', l)]
     act = [l for l in md if l.startswith('▲')]
-    ft = sum(len(HAN.findall(l.split('：', 1)[1])) for l in talk)
-    wh = sum(len(HAN.findall(l)) for l in talk)
-    whole_all = len(HAN.findall('\n'.join(md)))
-    fa = sum(len(HAN.findall(l)) for l in act)
+    ft = sum(chars(l.split('：', 1)[1]) for l in talk)
+    wh = sum(chars(l) for l in talk)
+    whole_all = chars('\n'.join(md))
+    fa = sum(chars(l) for l in act)
     sc = [l for l in md if re.match(r'^\d+-\d+ ', l)]
     bad = []
     if not sc or not sc[0].startswith(f'{ep}-'):
@@ -201,7 +210,7 @@ def stat(root, ep):
     hit += [w for w in BAN[6:] if (f'（{w}）' in full or f'({w})' in full)]
     if hit:
         bad.append('禁词:' + ','.join(hit))
-    # ▲ 上限：写作规范 7.3，▲ 汉字 ≤ max(台词正文×2, 150)；只报数，压稿以 episode_check 为准
+    # ▲ 上限：写作规范 7.3，▲ 字数 ≤ max(台词正文×2, 150)（字数＝不含标点）；只报数，压稿以 episode_check 为准
     cap = max(ft * 2, 150)
     relaxed = bool(ft) and fa > ft * 2 and fa <= cap
     if ft and fa > cap:
@@ -221,9 +230,10 @@ def main():
                  if (m := re.match(r'第(\d+)集\.md$', f)))
     lo = int(sys.argv[2]) if len(sys.argv) > 2 else (eps[0] if eps else 1)
     hi = int(sys.argv[3]) if len(sys.argv) > 3 else (eps[-1] if eps else 0)
-    print(f'口径 v1.5  {root}｜v1.5 移除：docx 读不了时的静默跳过；新增：整集列、未检查清单、末行 ALL OK 的条件、没有 docx 时自动换运行时 python'
+    print(f'口径 v1.6  {root}｜v1.6 起「字数」＝字数（不含标点）：只算汉字、字母、数字，和 episode_check 同口径；'
+          'v1.5 移除：docx 读不了时的静默跳过；新增：整集列、未检查清单、末行 ALL OK 的条件、没有 docx 时自动换运行时 python'
           '（v1.4 移除：帧数对帧数、「配乐集」名；新增：按名字对帧、规范 7.3 的 ▲ 上限算式）')
-    print('只数台词正文、▲ 字和比值，只读；整集字数和压稿以 episode_check（整集所有汉字）为准，「整集」列只供趋势，本脚本不判「需压稿」。')
+    print('只数台词正文、▲ 字和比值，只读；整集字数和压稿以 episode_check（整集所有字数，不含标点）为准，「整集」列只供趋势，本脚本不判「需压稿」。')
     print('集  台词行 台词正文 整行  整集  ▲行 ▲字  比   场次  ▲上限  结论')
     fails = 0
     reviews = 0

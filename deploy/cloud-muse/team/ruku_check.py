@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One entry point for the checks before a transcribed drama goes into the script library (feedback ba7a9111, fa31775f, f483fe7e).
 
-  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,words,body,qa] [--lib <library folder>] [--json]
+  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,words,whole,body,qa] [--lib <library folder>] [--json]
 
 It runs, in this order, and prints one report:
   frames   verify_frames.py: records against pictures, both ways (when that script is beside this one)
@@ -14,7 +14,11 @@ It runs, in this order, and prints one report:
            declares as extras ("群演类不进表：…「A／B」…") are listed apart as 已声明豁免 and do not count against the step
   words    ▲ lines that hold a shot-size word (feedback 6c2cb246): the drama's own `work/禁用词.txt` (one word a line, # starts a comment;
            the editor keeps it, the checker and the writers read the same one), else the default list. Each hit is listed with its line
-           number, and one or more hits fail the step: "▲ 含景别词 N 处"
+           number and marked 待人核; nothing fails (主脑 12-08: a check lists, the agent decides): "▲ 含景别词 N 处"
+  whole    the whole-drama Word and the merged script (feedback d15fcfea, 主脑 12-08): the standard names are
+           `final/合并/<剧名>-全N集.docx` and `<剧工作区>/合并稿-全N集.md` (N = the number of episodes). A missing standard name is
+           reported as "没找到标准名，找到的是 X" with a rename suggestion, never a failure; when both are found it reports the numbers
+           (non-empty paragraphs of the Word, non-empty lines of the episodes added up, non-empty lines of the merged script)
   body     ▲ lines against the frame record: names and a short list of main actions that one side has and the other lacks
   qa       qa/第N集-待核.md against the episode text: quoted lines that are not in the text, line references that do not exist,
            and the sentences that count things ("还有 N 处", "全部", "无一处") listed for a person to check
@@ -40,7 +44,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXIT_ARCHIVED = 4  # verify_frames.py: nothing wrong, but the frames of some episodes are archived to TOS (tos_note.py)
 WORKSPACE = "/var/lib/muse-cloud/workspace"
-STEPS = ("frames", "library", "accept", "band", "must", "words", "body", "qa")
+STEPS = ("frames", "library", "accept", "band", "must", "words", "whole", "body", "qa")
 # shot-size words that must not be in a ▲ line (the same list the feedback named); a drama's work/禁用词.txt replaces it
 DEFAULT_BAN = ("近景", "中景", "远景", "全景", "特写", "景别", "机位", "空镜")
 ACTIONS = ("巴掌", "耳光", "拥抱", "摔门", "敬酒", "下跪", "泼酒", "泼水", "撕毁", "掐住", "亲吻")
@@ -233,16 +237,83 @@ def ban_words(root):
 
 
 def step_words(root, eps, episodes):
-    """▲ lines that hold a word of the ban list, with their line numbers; any hit fails the step."""
+    """▲ lines that hold a word of the ban list, with their line numbers, for a person to look at; never a failure."""
     words, source = ban_words(root)
     hits = []
     for ep in eps:
         for number, line in enumerate(episodes.get(ep, "").splitlines(), 1):
             found = [w for w in words if line.startswith("▲") and w in line]
             if found:
-                hits.append(f"第{ep}集 第{number}行：含「{'、'.join(found)}」（{line[:36]}…）")
+                hits.append(f"第{ep}集 第{number}行：含「{'、'.join(found)}」（待人核）{line[:36]}…")
     summary = f"▲ 含景别词 {len(hits)} 处（词表：{source}，{len(words)} 个词）"
-    return ("fail" if hits else "ok"), [summary] + hits[:40] + ([f"（只列了前 40 处，实际 {len(hits)} 处）"] if len(hits) > 40 else [])
+    return ("review" if hits else "ok"), [summary] + hits[:40] + ([f"（只列了前 40 处，实际 {len(hits)} 处）"] if len(hits) > 40 else [])
+
+
+def lines_of_text(text):
+    return sum(1 for line in text.splitlines() if line.strip())
+
+
+def docx_paragraphs(path):
+    """Non-empty paragraphs of a Word file, or None when no python here can read it."""
+    code = "import docx, sys; print(sum(1 for p in docx.Document(sys.argv[1]).paragraphs if p.text.strip()))"
+    try:
+        status, out = run([docx_python(), "-c", code, path], timeout=120)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    last = out.strip().splitlines()[-1:]
+    return int(last[0]) if status == 0 and last and last[0].isdigit() else None
+
+
+def whole_candidates(root, kind):
+    """Files that look like the whole-drama Word (kind "docx") or the merged script (kind "md"), whatever they are called."""
+    found = []
+    if kind == "docx":
+        patterns = ("final/合并/*.docx", "整剧/*.docx", "*.docx", "final/*.docx")
+        keep = lambda name: not re.match(r"^第\d+(?:-\d+)?集\.docx$", name) and not name.startswith("_")
+    else:
+        patterns = ("*合并*.md", "合并/*.md", "整剧/*.md", "final/合并/*.md", "*全*集*.md")
+        keep = lambda name: not name.startswith("_") and name not in ("README.md",)
+    for pattern in patterns:
+        for path in sorted(glob.glob(os.path.join(root, pattern))):
+            if os.path.isfile(path) and keep(os.path.basename(path)) and path not in found:
+                found.append(path)
+    return found
+
+
+def step_whole(root, eps, episodes):
+    """The whole-drama Word and the merged script: where they are, under which name, and a few numbers; lists only."""
+    drama = re.sub(r"-\d+$", "", os.path.basename(root))
+    total = len(episodes)
+    lines, wanted = [], {}
+    for kind, standard in (("docx", os.path.join("final", "合并", f"{drama}-全{total}集.docx")), ("md", f"合并稿-全{total}集.md")):
+        label = "整剧 Word" if kind == "docx" else "合并稿"
+        if os.path.isfile(os.path.join(root, standard)):
+            wanted[kind] = os.path.join(root, standard)
+            continue
+        others = [os.path.relpath(p, root) for p in whole_candidates(root, kind)]
+        if others:
+            lines.append(f"{label}：没找到标准名「{standard}」，找到的是 {'、'.join(others[:3])}；建议改名：mv '{others[0]}' '{standard}'（报数用这个文件）")
+            wanted[kind] = os.path.join(root, others[0])
+        else:
+            lines.append(f"{label}：没找到标准名「{standard}」，也没找到像它的文件（要有的话按这个名字放）")
+    fine = bool(wanted) and not lines
+    sums = sum(lines_of_text(text) for text in episodes.values())
+    word = docx_paragraphs(wanted["docx"]) if "docx" in wanted else None
+    merged = None
+    if "md" in wanted:
+        with open(wanted["md"], encoding="utf-8", errors="replace") as handle:
+            merged = lines_of_text(handle.read())
+    parts = [f"各集 md 非空行加起来 {sums}（{total} 集）"]
+    if "docx" in wanted:
+        parts.insert(0, f"整剧 Word 非空段 {word if word is not None else '没数（这台机器的 python 读不了 docx）'}")
+    if merged is not None:
+        parts.append(f"合并稿非空行 {merged}")
+    if word is not None:
+        parts.append(f"整剧 Word 比各集 md 多 {word - sums} 段（若每集加一行集标题，应多 {total}）")
+    if word is not None and merged is not None:
+        parts.append(f"整剧 Word 与合并稿相差 {word - merged}")
+    lines.append("数：" + "；".join(parts) if wanted else "（两样都没找到，没有可数的）")
+    return ("ok" if fine and (word is None or word - sums in (0, total)) and (merged is None or word is None or word == merged or word - merged in (0, total)) else "review"), lines
 
 
 def step_body(root, eps, episodes):
@@ -316,6 +387,8 @@ def report(root, eps, args, episodes):
                 status, lines = step_qa(root, eps, episodes)
             elif step == "words":
                 status, lines = step_words(root, eps, episodes)
+            elif step == "whole":
+                status, lines = step_whole(root, eps, episodes)
             else:
                 status, lines, *rest = step_script(step, root, eps, args)
         except (subprocess.TimeoutExpired, OSError) as error:
