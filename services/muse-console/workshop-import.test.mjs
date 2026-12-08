@@ -12,7 +12,8 @@ import {episodesSha256} from './scripts.mjs';
 test('known checksum vector',()=>{
  // json.dumps([{"order":1,"title":"t","content":"a"}],ensure_ascii=False,sort_keys=True,separators=(",",":")) is [{"content":"a","order":1,"title":"t"}]
  assert.equal(pythonJsonDumps([{order:1,title:'t',content:'a'}]),'[{"content":"a","order":1,"title":"t"}]');
- assert.equal(episodesSha256([{order:1,title:'t',content:'a'}]),execFileSync('python3',['-I','-c','import hashlib;print(hashlib.sha256(b\'[{"content":"a","order":1,"title":"t"}]\').hexdigest(),end="")'],{encoding:'utf8'}));
+ const python=process.platform==='win32'?'python':'python3';
+ assert.equal(episodesSha256([{order:1,title:'t',content:'a'}]),execFileSync(python,['-I','-c','import hashlib;print(hashlib.sha256(b\'[{"content":"a","order":1,"title":"t"}]\').hexdigest(),end="")'],{encoding:'utf8'}));
 });
 
 function fixture(){

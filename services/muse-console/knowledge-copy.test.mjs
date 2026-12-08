@@ -9,6 +9,7 @@ import {createKnowledgePages,parseKnowledgeSources} from './knowledge-pages.mjs'
 
 const script=fileURLToPath(new URL('./deploy/knowledge-copy.sh',import.meta.url));
 const me=userInfo().username;
+const posixOnly={skip:process.platform==='win32'&&'requires POSIX shell, user and filesystem semantics'};
 
 // A stand-in for `mv --exchange -T` and `mv -T` where the system mv has neither (macOS, coreutils before 9.5); the swap
 // itself is the real mv's job on the server.
@@ -39,7 +40,7 @@ function fixture(t){
  return {dir,repo,base,copy,bin,env,git,write,run,authors};
 }
 
-test('the copy holds the committed history only, belongs to no configuration of the source, and changes only when HEAD moves',t=>{
+test('the copy holds the committed history only, belongs to no configuration of the source, and changes only when HEAD moves',posixOnly,t=>{
  const f=fixture(t);
  f.git(['init','-q','-b','master']);
  let out=f.run();
@@ -81,7 +82,7 @@ test('the copy holds the committed history only, belongs to no configuration of 
  assert.deepEqual(readdirSync(f.base),['company'],'the bundle, the clone and the replaced copy are gone');
 });
 
-test('a source that is not a readable repository fails and leaves the copy as it is',t=>{
+test('a source that is not a readable repository fails and leaves the copy as it is',posixOnly,t=>{
  const f=fixture(t);
  f.git(['init','-q','-b','master']);
  f.write('a.md','---\ntitle: a\n---\n');
@@ -98,7 +99,7 @@ test('a source that is not a readable repository fails and leaves the copy as it
  assert.match(usage.stderr,/usage:/);
 });
 
-test('another user runs git through setpriv with that user\'s ids and a clean environment, and the clone is handed to the console user',t=>{
+test('another user runs git through setpriv with that user\'s ids and a clean environment, and the clone is handed to the console user',posixOnly,t=>{
  const f=fixture(t);
  f.git(['init','-q','-b','master']);
  f.write('a.md','---\ntitle: a\n---\n');

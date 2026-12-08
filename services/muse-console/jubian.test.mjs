@@ -14,9 +14,15 @@ const A='aaaaaaaaaaaaaaaa',B='bbbbbbbbbbbbbbbb',C='cccccccccccccccc';
 const day=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
 
 async function fixture(t){
- const dir=mkdtempSync(join(tmpdir(),'muse-console-jubian-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const source=await openJubianDb(join(dir,'connectors'));t.after(()=>source.close());
- const target=openExport(join(dir,'export.sqlite'));t.after(()=>target.close());
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-jubian-'));
+ let source,target;
+ t.after(()=>{
+  target?.close();
+  source?.close();
+  rmSync(dir,{recursive:true,force:true});
+ });
+ source=await openJubianDb(join(dir,'connectors'));
+ target=openExport(join(dir,'export.sqlite'));
  const person=(account,user,name,available)=>source.prepare(`INSERT INTO jubian_people(account_id,jubian_user_id,nick_name,total,remaining,withheld,available,balance_source,balance_at,synced_at)
   VALUES(?,?,?,?,?,?,?,?,?,?)`).run(account,user,name,1000,available+10,10,available,'listUser',NOW-60000,NOW-60000);
  person(A,7,'甲',300);person(B,8,'乙',50);person(C,9,'丙',5);

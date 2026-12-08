@@ -25,14 +25,14 @@ function bucket(files,{pageSize=3}={}){
 const library=n=>Object.fromEntries(Array.from({length:n},(_,i)=>['c'+String(i).padStart(2,'0'),i]).flatMap(([id])=>[[A+id+'/metadata.json',meta(id)],[A+id+'/'+id+'.png','png']]));
 
 test('a collection is listed over continuation tokens and a page reads only its own metadata',async()=>{
- const files={...library(7),[U+'u1/metadata.json']:meta('u1',{style:undefined})};
+ const files={...library(7),[U+'u1/metadata.json']:meta('u1',{style:undefined}),[U+'u1/u1.png']:'png'};
  const {fetcher,calls}=bucket(files);
  const source=createCharacterSource({fetch:fetcher});
  const first=await source.page('ancient',{from:0,limit:3});
  assert.deepEqual(first.items.map(item=>item.id),['c00','c01','c02']);
  assert.equal(first.total,7);assert.equal(first.next,3);assert.equal(first.truncated,false);
  assert.equal(first.items[0].imageKey,A+'c00/c00.png');
- assert.equal(calls.filter(call=>call.startsWith('/?')).length,5,'ten objects of metadata and images, three per listing page');
+ assert.equal(calls.filter(call=>call.startsWith('/?')).length,5,'fourteen objects of metadata and images, three per listing page');
  assert.equal(calls.filter(call=>call.endsWith('metadata.json')).length,3,'only the shown characters');
  const last=await source.page('ancient',{from:6,limit:3});
  assert.deepEqual(last.items.map(item=>item.id),['c06']);assert.equal(last.next,null);
@@ -63,7 +63,8 @@ test('a store that cannot be read is a SourceError, and a failure is not retried
 test('oversized or malformed answers are refused and a bad character is left out',async()=>{
  const big=createCharacterSource({fetch:async()=>new Response('x'.repeat(1024*1024+1))});
  await assert.rejects(()=>big.page('ancient'),error=>error.code==='bad_response');
- const files={[A+'ok/metadata.json']:meta('ok'),[A+'bad/metadata.json']:'{nope',[A+'other/metadata.json']:meta('different')};
+ const files={[A+'ok/metadata.json']:meta('ok'),[A+'ok/ok.png']:'png',[A+'bad/metadata.json']:'{nope',
+  [A+'other/metadata.json']:meta('different'),[A+'missing/metadata.json']:meta('missing')};
  const {fetcher}=bucket(files);
  assert.deepEqual((await createCharacterSource({fetch:fetcher}).page('ancient')).items.map(item=>item.id),['ok']);
 });

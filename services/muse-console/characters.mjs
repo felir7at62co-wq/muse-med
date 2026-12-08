@@ -4,8 +4,8 @@
  * The library lives in a public Volcengine TOS bucket that allows anonymous list and get on two fixed prefixes, so no
  * credential is involved here. Rules (key shape, byte bounds, metadata layouts) are copied from
  * `packages/drama/character-library-tos` and `packages/drama/character-asset-catalog`: one `metadata.json` per character
- * directory, the image named by the metadata next to it. Listings and metadata are cached in memory for a few minutes, a
- * page only reads the metadata of the characters it shows, and every request is bounded in time and bytes. Failures
+ * directory, the image named by the metadata next to it. Listings refresh after 30 seconds. The listed object revision
+ * identifies cached metadata and image URLs. A page only reads the metadata it shows and bounds each request in time and bytes. Failures
  * become `SourceError`; the page words them.
  */
 import {SourceError} from './sources.mjs';
@@ -14,7 +14,7 @@ import {SourceError} from './sources.mjs';
 export const CHARACTER_ORIGIN='https://muse.tos-cn-beijing.volces.com';
 /** The two reviewed prefixes by collection. */
 export const CHARACTER_PREFIXES={ancient:'assets/reference/characters/stylized/ancient/ancient/',urban:'assets/reference/characters/stylized/urban/urban/'};
-/** Collection labels as the desktop shows them. */
+/** Labels used by direct links to the collection views. */
 export const CHARACTER_LABELS={ancient:'古装',urban:'都市'};
 const BUCKET='muse',LIST_BYTES=1024*1024,META_BYTES=256*1024,LIST_PAGE=128,LIST_PAGES=8,CONCURRENCY=6;
 const UNSAFE=/[\\?#%:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u,ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/,IMAGE=/\.(?:png|jpe?g|webp)$/iu;
@@ -25,9 +25,84 @@ const text=value=>typeof value==='string'&&value.trim()?value:null;
 /**
  * The image URL of a key the reader produced.
  * @param {string} key Object key inside one of the two prefixes.
+ * @param {string} [revision] Revision from the TOS object listing.
  * @returns {string} https URL on the bucket's origin.
  */
-export const characterImageUrl=key=>CHARACTER_ORIGIN+'/'+key.split('/').map(encodeURIComponent).join('/');
+export const characterImageUrl=(key,revision)=>CHARACTER_ORIGIN+'/'+key.split('/').map(encodeURIComponent).join('/')+
+ (revision?'?'+new URLSearchParams({v:revision}):'');
+
+/**
+ * Combine imported row layout with the public character catalog. Completed prefixes determine membership.
+ * During incomplete reads, preserve the previously observed entries for that prefix.
+ * @param {ReturnType<typeof createCharacterSource>|undefined} source Reader of the reviewed public object prefixes.
+ * @returns {(imported:object[])=>Promise<{rows:object[],notice:string}>} Assemble the table from current images and the supplied groups.
+ */
+export function createCharacterLibraryReader(source){
+ const snapshots=new Map();
+ let pending;
+ async function readPrefix(collection,prefix){
+  const observed=new Map();
+  const signal=AbortSignal.timeout(15_000);
+  let from=0,incomplete=false;
+  try{
+   do{
+    const page=await source.page(collection,{from,limit:60,signal});
+    for(const item of page.items)observed.set(prefix+item.id+'/metadata.json',item);
+    incomplete ||= page.truncated;
+    const next=page.next;
+    if(next!==null&&(signal.aborted||!Number.isSafeInteger(next)||next<=from||next>=LIST_PAGE*LIST_PAGES||next>=page.total)){
+     incomplete=true;
+     break;
+    }
+    from=next;
+   }while(from!==null);
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   incomplete=true;
+  }
+  const previous=snapshots.get(prefix);
+  const items=incomplete && previous?new Map([...previous.items,...observed]):observed;
+  const snapshot={prefix,items,incomplete,hasComplete:!incomplete || Boolean(previous?.hasComplete)};
+  snapshots.set(prefix,snapshot);
+  return snapshot;
+ }
+ return async function readLibrary(imported){
+  if(!source)return {rows:imported,notice:''};
+  pending??=Promise.all(Object.entries(CHARACTER_PREFIXES).map(([collection,prefix])=>readPrefix(collection,prefix)))
+   .finally(()=>{pending=undefined;});
+  const catalogs=await pending;
+  const live=new Map(catalogs.flatMap(catalog=>[...catalog.items]));
+  const grouped=new Set();
+  const rows=[];
+  for(const row of imported){
+   const images=[],tags=new Set();
+   let keepLocalTags=false;
+   for(const image of row.images){
+    const item=live.get(image.sourceKey);
+    if(item){
+     images.push({url:characterImageUrl(item.imageKey,item.imageRevision),label:image.label});
+     item.tags.forEach(tag=>tags.add(tag));
+     grouped.add(image.sourceKey);
+    }else{
+     const catalog=image.sourceKey && catalogs.find(entry=>image.sourceKey.startsWith(entry.prefix));
+     if(catalog?.hasComplete || !image.url)continue;
+     images.push(image);
+     keepLocalTags=true;
+    }
+   }
+   if(row.images.length && !images.length)continue;
+   if(keepLocalTags || !row.images.length)row.tags.forEach(tag=>tags.add(tag));
+   rows.push({...row,images,tags:[...tags]});
+  }
+  for(const [key,item] of live){
+   if(grouped.has(key))continue;
+   const url=characterImageUrl(item.imageKey,item.imageRevision);
+   rows.push({id:item.imageKey,tags:[...new Set([...item.tags,...item.era,item.style].filter(Boolean))],
+    images:[{url,label:item.id}],text:[item.id,item.category,item.gender,...item.appearance,item.status].filter(Boolean).join(' · '),notes:[]});
+  }
+  return {rows,notice:catalogs.some(catalog=>catalog.incomplete)?'部分资产记录未能读取，已保留上次可用图片。':''};
+ };
+}
 
 async function readBounded(response,limit){
  const reader=response.body?.getReader();
@@ -78,14 +153,14 @@ export function parseCharacter(json,prefix,key){
 /**
  * Build the reader.
  * @param {{fetch?:typeof fetch,now?:()=>number,timeoutMs?:number,deadlineMs?:number,ttlMs?:number,failTtlMs?:number}} [options] Carrier, clock, per-request and per-page time limits, cache lifetimes.
- * @returns {{page:(collection:'ancient'|'urban',options?:{from?:number,limit?:number})=>Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>}} Reader.
+ * @returns {{page:(collection:'ancient'|'urban',options?:{from?:number,limit?:number,signal?:AbortSignal})=>Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>}} Reader.
  */
-export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.now,timeoutMs=12_000,deadlineMs=15_000,ttlMs=300_000,failTtlMs=30_000}={}){
+export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.now,timeoutMs=12_000,deadlineMs=15_000,ttlMs=30_000,failTtlMs=30_000}={}){
  const lists=new Map(),metas=new Map(),pending=new Map();
  // One cache for listings and metadata: values and failures keep their time, and a call already under way is shared.
- const cached=(map,id,load)=>{
+ const cached=(map,id,load,versioned=false)=>{
   const hit=map.get(id),at=now();
-  if(hit&&at-hit.at<(hit.error?failTtlMs:ttlMs)){if(hit.error)throw hit.error;return hit.value;}
+  if(hit&&at-hit.at<(hit.error?failTtlMs:versioned&&hit.value!==null?Infinity:ttlMs)){if(hit.error)throw hit.error;return hit.value;}
   return (async()=>{
    if(pending.has(id))return pending.get(id);
    const task=load().then(value=>{map.set(id,{at:now(),value});return value;},error=>{map.set(id,{at:now(),error});throw error;}).finally(()=>pending.delete(id));
@@ -104,7 +179,7 @@ export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.n
  };
  // Every metadata key of one prefix, sorted; the walk follows continuation tokens up to a fixed number of pages.
  async function keysOf(collection,signal){
-  const prefix=CHARACTER_PREFIXES[collection],keys=[],seen=new Set();
+  const prefix=CHARACTER_PREFIXES[collection],metadata=new Map(),images=new Map();
   let cursor,truncated=false;
   for(let pageNumber=0;pageNumber<LIST_PAGES;pageNumber++){
    const query=new URLSearchParams({'list-type':'2',prefix,'max-keys':String(LIST_PAGE),...cursor?{'continuation-token':cursor}:{}});
@@ -116,7 +191,11 @@ export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.n
     const key=plain(item)?item.Key:null;
     if(typeof key!=='string'||key.length>1024||!key.startsWith(prefix)||UNSAFE.test(key))throw new SourceError('bad_response',200);
     const rest=key.slice(prefix.length).split('/');
-    if(rest.length===2&&ID.test(rest[0])&&rest[1]==='metadata.json'&&!seen.has(key)&&Number.isSafeInteger(item.Size)&&item.Size<=META_BYTES){seen.add(key);keys.push(key);}
+    if(rest.length!==2||!ID.test(rest[0])||!Number.isSafeInteger(item.Size)||item.Size<0)continue;
+    const revision=typeof item.ETag==='string'&&item.ETag.length<=256&&item.ETag?item.ETag
+     :typeof item.LastModified==='string'&&item.LastModified.length<=64&&item.LastModified?item.LastModified+'/'+item.Size:undefined;
+    if(rest[1]==='metadata.json'&&item.Size<=META_BYTES)metadata.set(key,revision);
+    if(IMAGE.test(rest[1]))images.set(key,revision);
    }
    const next=value.NextContinuationToken;
    if(!value.IsTruncated){cursor=undefined;break;}
@@ -124,27 +203,33 @@ export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.n
    cursor=next;
    if(pageNumber===LIST_PAGES-1)truncated=true;
   }
-  return {keys:keys.sort(),truncated:truncated&&cursor!==undefined};
+  return {keys:[...metadata.keys()].sort(),metadata,images,truncated:truncated&&cursor!==undefined};
  }
  return {
   /**
-   * One page of one collection. A character whose metadata is missing or does not parse is left out, as the desktop does.
+   * One page of character metadata. A complete listing also omits characters whose named image is absent.
    * @param {'ancient'|'urban'} collection Which prefix.
-   * @param {{from?:number,limit?:number}} [options] Offset into the sorted list and page size (at most 60).
+   * @param {{from?:number,limit?:number,signal?:AbortSignal}} [options] Offset into the sorted list, page size (at most 60), and optional overall deadline.
    * @returns {Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>} Characters, how many there are, the next offset, and whether the listing was cut at the page bound.
    */
-  async page(collection,{from=0,limit=24}={}){
-   if(!(collection in CHARACTER_PREFIXES))throw new SourceError('invalid');
+  async page(collection,{from=0,limit=24,signal:overall}={}){
+   if(!Object.hasOwn(CHARACTER_PREFIXES,collection))throw new SourceError('invalid');
    const start=Number.isSafeInteger(from)&&from>0?Math.min(from,100_000):0,size=Number.isSafeInteger(limit)&&limit>0?Math.min(limit,60):24;
-   const signal=AbortSignal.timeout(deadlineMs),prefix=CHARACTER_PREFIXES[collection];
+   const deadline=AbortSignal.timeout(deadlineMs),prefix=CHARACTER_PREFIXES[collection];
+   const signal=overall?AbortSignal.any([overall,deadline]):deadline;
    const listing=await cached(lists,collection,()=>keysOf(collection,signal));
    const wanted=listing.keys.slice(start,start+size),items=[];
    for(let at=0;at<wanted.length;at+=CONCURRENCY){
-    const found=await Promise.all(wanted.slice(at,at+CONCURRENCY).map(key=>cached(metas,key,async()=>{
-     const body=await get(CHARACTER_ORIGIN+'/'+key.split('/').map(encodeURIComponent).join('/'),META_BYTES,signal);
-     return body===null?null:parseCharacter(body,prefix,key);
-    })));
-    items.push(...found.filter(Boolean));
+    const found=await Promise.all(wanted.slice(at,at+CONCURRENCY).map(key=>{
+     const revision=listing.metadata.get(key);
+     return cached(metas,key+'\0'+(revision??''),async()=>{
+      const body=await get(characterImageUrl(key,revision),META_BYTES,signal);
+      return body===null?null:parseCharacter(body,prefix,key);
+     },Boolean(revision));
+    }));
+    for(const item of found){
+     if(item&&(listing.truncated||listing.images.has(item.imageKey)))items.push({...item,imageRevision:listing.images.get(item.imageKey)});
+    }
    }
    if(metas.size>2000)for(const [key,entry] of metas)if(now()-entry.at>=ttlMs)metas.delete(key);
    const end=start+wanted.length;

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
 import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError,dataViewer} from './sources.mjs';
 import {createServer} from 'node:http';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -239,8 +241,10 @@ test('hits reads the reserve board with the viewer cookie',async()=>{
  await assert.rejects(source.hits(V('t'),{filter:'x'}),{code:'invalid'});
 });
 
-test('on the station socket the console names the viewer and role, sends no cookie and no Origin, and a stopped station is unreachable',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'ds-')),path=join(dir,'s.sock'),seen=[];
+test('on the station socket the console names the viewer and role, sends no cookie and no Origin, and a stopped station is unreachable',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ds-')),seen=[];
+ const path=process.platform==='win32'?`\\\\.\\pipe\\muse-station-${randomUUID()}`:join(dir,'s.sock');
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
  const server=createServer((req,res)=>{let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
   seen.push({method:req.method,url:req.url,headers:req.headers,body});
   const reply=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
@@ -251,7 +255,7 @@ test('on the station socket the console names the viewer and role, sends no cook
   if(req.url==='/api/admin/lvpaopao/login-screen'){res.writeHead(200,{'content-type':'image/png'});res.end(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0xff,0xfe,0x80]));return;}
   reply({intervalHours:3});
  });});
- await new Promise(done=>server.listen(path,done));
+ const listening=once(server,'listening');server.listen(path);await listening;
  try{
   const source=createDataSource({socketPath:path,cookieName:'c'});
   assert.equal(source.socket,true);
@@ -275,11 +279,9 @@ test('on the station socket the console names the viewer and role, sends no cook
   const small=createDataSource({socketPath:path,cookieName:'c',fetch:(await import('./sources.mjs')).socketFetch(path,{maxBytes:100})});
   await assert.rejects(small.collectors(owner),{code:'bad_response'},'an answer over the limit is not read');
  }finally{await new Promise(done=>server.close(done));}
- try{
-  const gone=createDataSource({socketPath:path,cookieName:'c'});
-  await assert.rejects(gone.boards(dataViewer({viewer:{session:'s'},me:{id:'a',name:''},scope:{role:'member'}}),{platform:'hongguo'}),{code:'unreachable'});
-  await assert.rejects(gone.health(),{code:'unreachable'});
- }finally{rmSync(dir,{recursive:true,force:true});}
+ const gone=createDataSource({socketPath:path,cookieName:'c'});
+ await assert.rejects(gone.boards(dataViewer({viewer:{session:'s'},me:{id:'a',name:''},scope:{role:'member'}}),{platform:'hongguo'}),{code:'unreachable'});
+ await assert.rejects(gone.health(),{code:'unreachable'});
 });
 
 test('market catalog is public and cached; pending is admin-only',async()=>{
