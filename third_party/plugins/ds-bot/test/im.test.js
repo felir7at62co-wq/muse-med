@@ -2191,6 +2191,26 @@ test('a group attachment uploads under the group current Session, not the id it 
   assert.deepEqual(s.prompts[0].content.at(-1), { type: 'file', receiptId: 'receipt-plan.txt' })
 })
 
+test('a picture a person sends is kept in the Bot\u2019s folder and the message names the file (feedback e326b849)', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const conn = await add(s)
+  await pairAll(s, conn, 'u1')
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+  await dm(s, 'u1', 'redo this one', { images: [{ mediaType: 'image/png', data: png.toString('base64') }, { mediaType: 'image/jpeg', data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9]).toString('base64') }] })
+  const prompt = s.prompts.at(-1)
+  assert.deepEqual(prompt.content.map(block => block.type), ['text', 'image', 'image', 'text'])
+  const paths = prompt.content[3].text.replace(/^[^:]*: /u, '').split(', ')
+  assert.match(prompt.content[3].text, /^The pictures are also saved in your folder, where a file tool can open them: /u)
+  assert.equal(paths.length, 2)
+  assert.match(paths[0], /收到的图片[\\/]\d{8}-\d{6}-[0-9a-f]{8}\.png$/u)
+  assert.match(paths[1], /\.jpg$/u)
+  assert.deepEqual(await readFile(paths[0]), png)
+  // Messages without a picture carry no note.
+  await dm(s, 'u1', 'thanks')
+  assert.deepEqual(s.prompts.at(-1).content.map(block => block.type), ['text'])
+})
+
 test('a message the adapter could not read gets one reply saying so, and a log line with only the platform, chat kind and type', async (t) => {
   const s = await start()
   t.after(s.stop)
@@ -3037,8 +3057,10 @@ test('dsh-im: Settings → IM lists an account of any channel, a Bot picks it up
   })
   const prompt = s.prompts.at(-1)
   assert.equal(prompt.sessionId, s.rt.chatOf(chatBot))
-  assert.deepEqual(prompt.content.map(block => block.type), ['text', 'image'])
+  // The picture is also kept in the Bot's folder, and the message says where (feedback e326b849).
+  assert.deepEqual(prompt.content.map(block => block.type), ['text', 'image', 'text'])
   assert.equal(prompt.content[1].mediaType, 'image/png')
+  assert.match(prompt.content[2].text, /^The picture is also saved in your folder, where a file tool can open it: .*收到的图片.*\.png$/u)
   s.emitEvent(prompt.sessionId, 'turn/start', { turn: s.prompts.length })
   for (const source of CONTEXT_BEFORE_IM) s.emitEvent(prompt.sessionId, 'user/message', context(source))
   s.emitEvent(prompt.sessionId, 'user/message', { source: { kind: 'user', rpcId: prompt.requestId }, content: [{ type: 'text', text: 'look at this' }] })
@@ -3167,7 +3189,7 @@ test('dsh-im Feishu with the rich consumer: groups register on connect, posts, f
     mentions: [{ key: '@_user_1', id: 'ou_bot', name: 'bot' }],
     post: { title: 'Episode 3', content: [[{ tag: 'at', user_id: '@_user_1' }, { tag: 'text', text: ' see ' }, { tag: 'a', href: 'https://example.com/o', text: 'outline' }], [{ tag: 'img', image_key: 'img_1' }]] },
   }), inbound)
-  assert.deepEqual(s.prompts.at(-1).content.map(block => block.type), ['text', 'image'])
+  assert.deepEqual(s.prompts.at(-1).content.map(block => block.type), ['text', 'image', 'text'])
   assert.equal(s.prompts.at(-1).content[0].text, 'Episode 3\nsee [outline](https://example.com/o)')
   assert.equal(s.prompts.at(-1).content[1].mediaType, 'image/png')
   // A file, and a voice message where dsh-im turns no speech into text, reach the Bot as files.
