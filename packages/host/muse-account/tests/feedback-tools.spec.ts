@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Writable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,7 +9,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountMuseFeedbackTools } from '../src/feedback-tools.ts'
-import { MuseFeedbackError } from '../src/feedback.ts'
+import { MuseFeedbackDownloadError, MuseFeedbackError } from '../src/feedback.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
@@ -228,6 +229,65 @@ it.runIf(process.platform === 'win32')('leaves the workspace untouched when the 
   expect(await readdir(cwd)).toEqual([])
 })
 
+it.each([
+  { output: 'published\ncleaned\n', exitCode: 0, expected: { state: 'downloaded', path: attachmentPath }, cleanup: false },
+  { output: 'exists\ncleaned\n', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' }, cleanup: false },
+  { output: 'unsafe-path\ncleaned\n', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' }, cleanup: false },
+  { output: '', exitCode: 0, expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED', path: attachmentPath }, cleanup: true },
+  { output: '', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_WRITE_FAILED' }, cleanup: true },
+])('interprets the managed publisher result $expected with exit code $exitCode', async ({ output, exitCode, expected, cleanup }) => {
+  const { ctx, client, run } = await attachmentFixture()
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+  vi.spyOn(ctx.sandbox, 'confine').mockImplementation(async argv => ({ argv, enforcement: 'full',
+    denialSignatures: [], runnerFailureRules: [] }))
+  const chunks: Buffer[] = []
+  const waitForExit = vi.fn(async () => true), terminate = vi.fn()
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
+    const publishing = spec.stdio.stdin === 'pipe'
+    const text = publishing ? output : 'cleaned\n'
+    return {
+      stdin: publishing ? new Writable({ write(chunk: Buffer, _encoding, done) { chunks.push(chunk); done() } }) : undefined,
+      stdout: undefined, stderr: undefined, control: undefined,
+      collected: { stdout: { readFrom: () => ({ text, nextOffset: Buffer.byteLength(text), lossy: false }) } },
+      done: Promise.resolve({ exitCode: publishing ? exitCode : 0, signal: null }),
+      terminate, waitForExit,
+    }
+  })
+  expect((await run()).value).toMatchObject(expected)
+  expect(Buffer.concat(chunks)).toEqual(data)
+  expect(spawn).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+  expect(terminate).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+  expect(waitForExit).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+})
+
+it('reports a lost download acknowledgement without inventing a destination path', async () => {
+  const { client, run } = await attachmentFixture('danger-full-access')
+  client.download.mockRejectedValueOnce(new MuseFeedbackDownloadError('unconfirmed'))
+  const result = (await run()).value
+  expect(result).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED' })
+  expect(result).not.toHaveProperty('path')
+})
+
+it('reports an unexpected transport failure with fixed download guidance', async () => {
+  const { client, run } = await attachmentFixture('danger-full-access')
+  client.download.mockRejectedValueOnce(new Error('fixture transport context'))
+  const result = (await run()).value
+  expect(result).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNAVAILABLE' })
+  expect(JSON.stringify(result)).not.toContain('fixture transport context')
+})
+
+it('rechecks the writable policy when attachment bytes arrive', async () => {
+  const { ctx, client, cwd, run } = await attachmentFixture()
+  vi.spyOn(ctx.sandboxPolicy, 'resolve').mockReturnValueOnce({ mode: 'danger-full-access', workspaceRoot: cwd })
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' })
+  expect(await readdir(cwd)).toEqual([])
+})
+
 it.skipIf(process.platform === 'win32')('leaves an existing workspace symlink untouched', async () => {
   const { cwd, client, run } = await attachmentFixture()
   const data = Buffer.from('private attachment line\n'), mime = 'application/octet-stream'
@@ -239,6 +299,18 @@ it.skipIf(process.platform === 'win32')('leaves an existing workspace symlink un
   expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' })
   expect(await readdir(outside)).toEqual([])
   expect(await readdir(cwd)).toEqual([attachmentPath])
+})
+
+it('requires workspace services even if the Session carries an absolute path', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-feedback-no-filesystem-'))
+  roots.push(cwd)
+  const { ctx, client } = await setup(true)
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const agent = await driver.create(SessionId('feedback-no-filesystem'), {}, { cwd })
+  const result = await executeToolFixture(ctx, { agent, name: 'muse_feedback_download', callId: ToolCallId('no-filesystem'),
+    signal: new AbortController().signal, arguments: { id: attachmentId, index: 0 } })
+  expect(result.value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_WORKSPACE_REQUIRED' })
+  expect(client.download).not.toHaveBeenCalled()
 })
 
 it('refuses a read-only workspace before requesting the attachment', async () => {
