@@ -74,6 +74,20 @@ Install once, after `activate` of the first release whose `services/muse-account
 
 `systemctl disable --now muse-connector-keepalive.timer` stops it. A rollback to a release without the file makes every run fail at Node's module lookup; disable the timer before such a rollback.
 
+<a id="spend-audit"></a>
+## Spend audit
+
+[`spend-audit/`](spend-audit/) holds `muse-spend-audit.service` and `.timer`, which run [`spend-audit.mjs`](../../services/muse-accounts/README.md#spend-audit) every day at 04:30 Shanghai time over the previous day. The script imports only Node built-ins and runs from `/opt/muse/platform/spend-audit/spend-audit.mjs`, a copy of one main commit's file, so it does not follow gateway releases and needs no gateway restart. The service runs as root only to read the ledger, the generation store and the cloud Muse session logs; `ProtectSystem=strict` leaves only `/var/lib/muse/spend-audit` writable, `PrivateTmp=yes` gives the copies a private `/var/tmp` that disappears with the run, and `PrivateNetwork=yes` takes away the network.
+
+Install, once the owner has agreed:
+
+1. Copy `services/muse-accounts/spend-audit.mjs` from the commit to `/opt/muse/platform/spend-audit/` (mode 0644) and write that commit to `COMMIT` beside it; create `/var/lib/muse/spend-audit` with mode 0700.
+2. Copy both units to `/etc/systemd/system/` and run `systemctl daemon-reload`.
+3. Run `systemctl start muse-spend-audit.service`. `systemctl show -p Result muse-spend-audit.service` must print `success`, `journalctl -u muse-spend-audit.service -n 5` must show one `[spend-audit]` line ending in 「账本和生成库副本已删」, and the report folder must hold the day's `.md` and `.json`.
+4. Run `systemctl enable --now muse-spend-audit.timer` and log the change in the gateway change queue.
+
+`systemctl disable --now muse-spend-audit.timer` stops it; the reports stay. To update the script, copy the new file over the old one and change `COMMIT`.
+
 ## Settings for the next release
 
 [`next-release.conf`](next-release.conf) lists the `Environment=` lines the next gateway release writes into its own drop-in. The release scripts copy them into the new drop-in, and the release then empties this file back to `[Service]`.

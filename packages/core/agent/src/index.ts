@@ -534,8 +534,23 @@ export class AgentRegistry extends Service {
         })
       } catch (error: unknown) {
         this.ctx.logger.warn(`agent "${entry.id}": agent/disposed listener threw: ${String(error)}`)
+        this.logFailureSite(entry.id, error)
       }
     }
+  }
+
+  /** Most distinct disposal-listener failures whose first stack frame is logged. */
+  private static readonly FAILURE_SITES_LOGGED = 50
+  /** Failure messages whose first stack frame was already logged. */
+  private readonly failureSites = new Set<string>()
+
+  /** Name where a disposal listener failed, once for each distinct message, so a failure that repeats for every Agent can be traced. */
+  private logFailureSite(id: string, error: unknown): void {
+    const message = String(error)
+    if (this.failureSites.has(message) || this.failureSites.size >= AgentRegistry.FAILURE_SITES_LOGGED) return
+    this.failureSites.add(message)
+    const frame = error instanceof Error ? error.stack?.split('\n').find(line => line.trimStart().startsWith('at ')) : undefined
+    this.ctx.logger.warn(`agent "${id}": agent/disposed listener failure site (first of "${message.slice(0, 80)}"): ${frame?.trim() ?? 'no stack'}`)
   }
 
   /**

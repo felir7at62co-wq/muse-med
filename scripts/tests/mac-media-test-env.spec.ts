@@ -39,7 +39,7 @@ function source(shell: string, media: string) {
     const separator = line.indexOf('=')
     return separator === -1 ? [] : [[line.slice(0, separator), line.slice(separator + 1)] as const]
   })
-  const values = Object.fromEntries(entries)
+  const values: Record<string, string | undefined> = Object.fromEntries(entries)
   return { status: values.status, stderr: result.stderr, values }
 }
 

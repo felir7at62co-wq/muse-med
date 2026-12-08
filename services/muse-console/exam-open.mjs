@@ -1,7 +1,7 @@
 /**
  * 考完开放: root's command that opens 对照考试名单 entries once their exam is over (owner 12-04: each drama is examined once and
  * then opened), so Muse reads their families again and the gateway's 剧壳 connector follows.
- * `node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>] [--actor <name>] (--entry <id>... | --list)`
+ * `node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>] [--guard-file <path>] [--actor <name>] (--entry <id>... | --list)`
  *
  * It opens entries of either category (`openExamAsRoot` in exams.mjs) and records the change under `--actor` (default
  * `exam-open`), with `opened_at`, so exam-audit.mjs still checks an entry's calls from its addition to its opening. Which
@@ -14,21 +14,24 @@
  * `MUSE_CONSOLE_EXAM_FILE`) it then writes the gateway's copy, which the gateway reads within 30 seconds; without it the
  * console's next write, at most 10 minutes later, carries the change. `--exam-file` needs `--records` (the console's
  * `MUSE_CONSOLE_EXPORT_DB`): without the spend table's other names the copy would stop holding a drama still under exam
- * by its 上线剧名 until the console's next write.
+ * by its 上线剧名 until the console's next write. `--guard-file` (the console's `MUSE_CONSOLE_EXAM_GUARD_FILE`, also with
+ * `--records`) writes the 考题 fingerprints the same way, so the knowledge base takes the opened exam's pages at once.
  *
  * Output is one JSON line: per entry its id, category, what it hides, the state (`opened`, `already`, `missing`, or `listed`
  * for `--list`), when it was added and opened and by whom, why it is open (`open` as `examFamilies` gives it, so a 学习 entry
  * opened by its hand-in shows the script and version though `openedAt` stays null), and its family's library scripts (count
- * and ascending ids); then whether the exam file was written. It never prints names, 剧壳 ids or script text. Exit code 0 when every entry is open (`opened` or
- * `already`); 1 when an entry is not on the list or the command failed, with the reason on stderr; 2 on a usage error.
+ * and ascending ids); then whether the exam file and the fingerprint file were written. It never prints names, 剧壳 ids or
+ * script text. Exit code 0 when every entry is open (`opened` or `already`); 1 when an entry is not on the list or the
+ * command failed, with the reason on stderr; 2 on a usage error.
  */
 import {realpathSync,statSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {examFamilies,openExamAsRoot,writeExamFile} from './exams.mjs';
+import {writeExamGuardFile} from './exam-guard.mjs';
 
-const USAGE='usage: node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>, with --records] [--actor <name>] (--entry <id>... | --list)';
+const USAGE='usage: node exam-open.mjs --db <state.sqlite> [--records <export.sqlite>] [--exam-file <path>, with --records] [--guard-file <path>, with --records] [--actor <name>] (--entry <id>... | --list)';
 /** Who the change record names when `--actor` is not given. */
 export const ACTOR='exam-open';
 // A name such as `exam-open` or `root:exam_ops`.
@@ -42,16 +45,16 @@ function becomeOwnerOf(path){
 }
 
 /**
- * Open the given entries, or list every entry, and write the gateway's copy.
- * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,examFile?:string|null,actor?:string,
- *  entries?:number[]|null,now:number}} input State database, export database (spend names), the exam file, who opens, the entries
- *  to open (null lists every entry without opening any), and the time.
+ * Open the given entries, or list every entry, and write the gateway's copy and the fingerprints.
+ * @param {{db:import('node:sqlite').DatabaseSync,records?:import('node:sqlite').DatabaseSync|null,examFile?:string|null,guardFile?:string|null,
+ *  actor?:string,entries?:number[]|null,now:number}} input State database, export database (spend names), the exam file, the
+ *  fingerprint file, who opens, the entries to open (null lists every entry without opening any), and the time.
  * @returns {{entries:Array<{id:number,category:string,hide:string,state:'opened'|'already'|'missing'|'listed',addedAt:number|null,
  *  openedAt:number|null,openedBy:string|null,open:ReturnType<typeof examFamilies>[number]['open'],scripts:number|null,
- *  scriptIds:number[]|null}>,wroteFile:boolean}} Per entry asked (or listed), what happened and its fields after; a missing entry
- *  has only its id and state. `wroteFile` is false without an exam file or when nothing opened.
+ *  scriptIds:number[]|null}>,wroteFile:boolean,wroteGuard:boolean}} Per entry asked (or listed), what happened and its fields after; a missing entry
+ *  has only its id and state. `wroteFile` and `wroteGuard` are false without that file or when nothing opened.
  */
-export function openExams({db,records=null,examFile=null,actor=ACTOR,entries=null,now}){
+export function openExams({db,records=null,examFile=null,guardFile=null,actor=ACTOR,entries=null,now}){
  const states=new Map((entries??[]).map(id=>[id,openExamAsRoot(db,{id,actor,now}).state]));
  const families=new Map(examFamilies(db,{records}).map(family=>[family.entry.id,family]));
  const rows=(entries??[...families.keys()]).map(id=>{
@@ -62,7 +65,8 @@ export function openExams({db,records=null,examFile=null,actor=ACTOR,entries=nul
    scripts:family.scripts.size,scriptIds:[...family.scripts].sort((a,b)=>a-b)};
  });
  const opened=[...states.values()].includes('opened');
- return {entries:rows,wroteFile:opened&&writeExamFile({config:{examFile},state:db,records:()=>records,now})};
+ const write=(file,config)=>opened&&file({config,state:db,records:()=>records,now});
+ return {entries:rows,wroteFile:write(writeExamFile,{examFile}),wroteGuard:write(writeExamGuardFile,{examGuardFile:guardFile})};
 }
 
 /**
@@ -73,15 +77,16 @@ export function openExams({db,records=null,examFile=null,actor=ACTOR,entries=nul
  */
 export function main(args=process.argv.slice(2)){
  const {values}=parseArgs({args,options:{db:{type:'string'},records:{type:'string'},'exam-file':{type:'string'},actor:{type:'string'},
-  entry:{type:'string',multiple:true},list:{type:'boolean'}}});
+  'guard-file':{type:'string'},entry:{type:'string',multiple:true},list:{type:'boolean'}}});
  const asked=values.entry??[],actor=values.actor??ACTOR;
  if(!values.db||!ACTOR_ID.test(actor)||!values.list===!asked.length||asked.some(id=>!/^[1-9]\d{0,11}$/.test(id))
-  ||(values['exam-file']!==undefined&&(!values['exam-file'].startsWith('/')||!values.records)))throw Object.assign(Error(USAGE),{usage:true});
+  ||['exam-file','guard-file'].some(name=>values[name]!==undefined&&(!values[name].startsWith('/')||!values.records)))throw Object.assign(Error(USAGE),{usage:true});
  becomeOwnerOf(values.db);
  const db=new DatabaseSync(values.db),records=values.records?new DatabaseSync(values.records,{readOnly:true}):null;
  try{
   db.exec('PRAGMA busy_timeout=5000');
-  const result=openExams({db,records,examFile:values['exam-file']??null,actor,entries:values.list?null:[...new Set(asked.map(Number))],now:Date.now()});
+  const result=openExams({db,records,examFile:values['exam-file']??null,guardFile:values['guard-file']??null,actor,
+   entries:values.list?null:[...new Set(asked.map(Number))],now:Date.now()});
   process.stdout.write(JSON.stringify(result)+'\n');
   const missing=result.entries.filter(row=>row.state==='missing').map(row=>row.id);
   if(missing.length)process.stderr.write(`exam-open: not on the list: ${missing.join(', ')}\n`);

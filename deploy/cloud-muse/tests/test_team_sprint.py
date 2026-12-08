@@ -229,3 +229,130 @@ def test_a_finished_step_is_named_whatever_it_changed(tmp_path):
     assert team.step_label({'op': 'capability-save', 'name': 'frame-truth-check', 'body': {'name': 'frame-truth-check'}}) == 'frame-truth-check'
     assert team.step_label({'op': 'schedule-recreate', 'old': {'title': '晨报'}, 'new': {'title': '晨报'}}) == '晨报'
     assert team.step_label({'op': 'update-bot', 'bot': '转写9'}) == '转写9'
+
+
+def _schedules(monitor_after=None):
+    """A live() stand-in: the new task is marked from the `monitor_after`-th read on (None: never)."""
+    reads = {'n': 0}
+    bots = {'巡查专家': {'id': 'bot-1', 'name': '巡查专家', 'sessionId': 'session-bot-1'}}
+
+    def live_fn():
+        reads['n'] += 1
+        marked = monitor_after is not None and reads['n'] >= monitor_after
+        task = {'id': 'schedule-aaaa-bbbbccccdddd', 'title': '每小时巡逻', 'status': 'active', 'botId': 'bot-1', 'sessionId': 'session-bot-1',
+                'createdAt': '2026-12-07T03:20:18.000Z', **({'monitor': True} if marked else {})}
+        old = {'id': 'schedule-old-11112222', 'title': '每小时巡逻', 'status': 'ended', 'botId': 'bot-1', 'sessionId': 'session-bot-1',
+               'createdAt': '2026-12-07T01:49:36.000Z', 'monitor': True}
+        return {}, {'tasks': [old, task]}, bots
+    return live_fn
+
+
+def test_a_recreated_task_that_was_marked_is_marked_again_by_its_bot_and_read_back(tmp_path):
+    team = load_module(tmp_path)
+    sent = []
+    result = team.remark_monitor(['每小时巡逻'], '2026-12-07T03:19:00', live_fn=_schedules(monitor_after=3),
+                                 send=lambda endpoint, body: sent.append((endpoint, body)), sleep=lambda s: None)
+    assert result == {'每小时巡逻': True}
+    assert len(sent) == 1 and sent[0][0] == 'send' and sent[0][1]['sessionId'] == 'session-bot-1'
+    assert 'schedule_monitor' in sent[0][1]['text'] and '「每小时巡逻」' in sent[0][1]['text'] and 'bbbbccccdddd'[-8:] in sent[0][1]['text']
+
+
+def test_a_mark_that_does_not_come_back_in_time_is_reported_not_hidden(tmp_path, capsys):
+    team = load_module(tmp_path)
+    slept = []
+    result = team.remark_monitor(['每小时巡逻'], '2026-12-07T03:19:00', live_fn=_schedules(), send=lambda *a: None, wait=20, poll=10,
+                                 sleep=slept.append)
+    assert result == {'每小时巡逻': False} and slept == [10, 10]
+    assert '20 秒内没标上' in capsys.readouterr().out
+
+
+def test_only_a_task_made_since_the_apply_is_asked_and_an_already_marked_one_is_left_alone(tmp_path, capsys):
+    team = load_module(tmp_path)
+    sent = []
+    result = team.remark_monitor(['每小时巡逻'], '2026-12-07T03:30:00', live_fn=_schedules(monitor_after=1),
+                                 send=lambda *a: sent.append(a), sleep=lambda s: None)
+    assert result == {'每小时巡逻': False} and not sent
+    assert '找不到这次新建的任务' in capsys.readouterr().out
+    result = team.remark_monitor(['每小时巡逻'], '2026-12-07T03:19:00', live_fn=_schedules(monitor_after=1),
+                                 send=lambda *a: sent.append(a), sleep=lambda s: None)
+    assert result == {'每小时巡逻': True} and not sent
+
+
+def test_marks_to_restore_are_the_recreated_tasks_that_were_marked_or_are_listed(tmp_path):
+    team = load_module(tmp_path)
+    steps = [
+        {'op': 'schedule-recreate', 'old': {'title': 'A', 'monitor': True}, 'new': {'title': 'A'}},
+        {'op': 'schedule-recreate', 'old': {'title': 'B'}, 'new': {'title': 'B'}},
+        {'op': 'schedule-create', 'new': {'title': 'C'}},
+        {'op': 'schedule-create', 'new': {'title': 'D'}},
+        {'op': 'update-bot', 'bot': 'E'},
+    ]
+    assert team.marks_to_restore(steps, {'monitor': ['C']}) == ['A', 'C']
+    assert team.marks_to_restore(steps, {}) == ['A']
+
+
+def test_the_plan_says_which_recreated_tasks_lose_their_mark_and_who_is_asked(tmp_path):
+    team = load_module(tmp_path)
+    bots = {'巡查专家': {'id': 'bot-1', 'name': '巡查专家', 'sessionId': 'session-bot-1'}}
+    steps = [{'op': 'schedule-recreate', 'old': {'title': '每小时巡逻', 'monitor': True, 'botId': 'bot-1', 'sessionId': 'session-bot-1'},
+              'new': {'title': '每小时巡逻'}},
+             {'op': 'schedule-recreate', 'old': {'title': '别的', 'botId': 'bot-1'}, 'new': {'title': '别的'}}]
+    lines = team.monitor_plan_lines(steps, bots)
+    assert len(lines) == 1 and '每小时巡逻' in lines[0] and '巡查专家' in lines[0] and '标记会丢' in lines[0]
+
+
+def token_world(team, tmp_path, run='run-A', journal=None, journal_reads=None):
+    """Point the launch token lookup at a temporary cache and fake systemd and journal answers."""
+    team.TOKEN_CACHE = str(tmp_path / 'exam' / 'launch-token')
+    team.muse_cloud_property = lambda name: run if name == 'InvocationID' else 'Sat 2026-12-05 14:15:17 CST'
+
+    def read(since):
+        if journal_reads is not None:
+            journal_reads.append(since)
+        return journal
+
+    team.journal_launch_token = read
+    return team
+
+
+def test_a_token_kept_for_this_run_is_used_without_reading_the_journal(tmp_path):
+    team = token_world(load_module(tmp_path), tmp_path, run='run-A', journal=None)
+    cache = pathlib.Path(team.TOKEN_CACHE)
+    cache.parent.mkdir()
+    cache.write_text('run-A kept-token\n', encoding='utf-8')
+    assert team.token() == 'kept-token'
+
+
+def test_the_journals_token_is_kept_for_the_run_in_a_root_only_file(tmp_path):
+    reads = []
+    team = token_world(load_module(tmp_path), tmp_path, run='run-A', journal='from-journal', journal_reads=reads)
+    assert team.token() == 'from-journal' and reads == ['2026-12-05 14:15:17']
+    cache = pathlib.Path(team.TOKEN_CACHE)
+    assert cache.read_text(encoding='utf-8') == 'run-A from-journal\n'
+    assert oct(cache.stat().st_mode & 0o777) == '0o600' and oct(cache.parent.stat().st_mode & 0o777) == '0o700'
+    assert [p.name for p in cache.parent.iterdir()] == ['launch-token']
+    reads.clear()
+    assert team.token() == 'from-journal' and reads == []
+
+
+def test_a_token_kept_for_an_earlier_run_is_never_used(tmp_path):
+    team = token_world(load_module(tmp_path), tmp_path, run='run-B', journal=None)
+    cache = pathlib.Path(team.TOKEN_CACHE)
+    cache.parent.mkdir()
+    cache.write_text('run-A old-token\n', encoding='utf-8')
+    try:
+        team.token()
+    except SystemExit as stop:
+        assert 'none kept for this run' in str(stop)
+    else:
+        raise AssertionError('an earlier run\'s token was used')
+    team.journal_launch_token = lambda since: 'new-token'
+    assert team.token() == 'new-token' and cache.read_text(encoding='utf-8') == 'run-B new-token\n'
+
+
+def test_a_cache_that_cannot_be_written_does_not_stop_the_call(tmp_path):
+    team = token_world(load_module(tmp_path), tmp_path, run='run-A', journal='from-journal')
+    blocker = tmp_path / 'exam'
+    blocker.write_text('a file where the folder should be', encoding='utf-8')
+    assert team.token() == 'from-journal'
+    assert blocker.read_text(encoding='utf-8') == 'a file where the folder should be'

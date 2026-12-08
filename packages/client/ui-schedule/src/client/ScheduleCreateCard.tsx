@@ -1,8 +1,9 @@
-import { Button, IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { ScheduleId, ScheduleRecord } from '@deepseek-ai/dsh-schedule/client'
-import { formatScheduleFrequency, taskName } from './schedule-format.ts'
+import { formatScheduleFrequency, nextRunParts, taskName } from './schedule-format.ts'
+import { useRelativeClock } from './relative-clock.ts'
+import { taskNextRunAt } from './task-record.ts'
 import { scheduleCreateCardModel } from './schedule-create-card.ts'
 import css from './ScheduleCreateCard.module.css'
 
@@ -33,15 +34,15 @@ export type ScheduleCreateCardInput = Pick<ScheduleCreateCardProps,
   'callId' | 'toolName' | 'block' | 'openTaskDetail' | 't' | 'currentTask'>
 
 /**
- * Render one `schedule_create` call as the created task's card.
+ * Render one `schedule_create` call as one line of text: the created task's title, its localized
+ * frequency, and when it runs next.
  *
- * A settled result yields the task's title, its localized frequency, and the
- * button that opens that task's right-Sidebar detail. A running call, a failed
- * creation, or a replayed result with no complete task renders its title and
- * raw result text with no open action, so the card never presents an identity
- * it does not have.
+ * A settled result opens that task's right-Sidebar detail from the title. A running call, a failed
+ * creation, or a replayed result with no complete task renders its title and raw result text with no
+ * open action, so the line never presents an identity it does not have. A task the catalog no longer
+ * holds says it was deleted in place of its rule, and a paused or ended task has no next time.
  * @param props - the settled card payload, injected task navigation, and copy.
- * @returns the created task's transcript card.
+ * @returns the created task's transcript line.
  */
 export function ScheduleCreateCard({ block, toolName, openTaskDetail, t, currentTask }: ScheduleCreateCardInput) {
   const model = scheduleCreateCardModel(block, toolName)
@@ -49,35 +50,28 @@ export function ScheduleCreateCard({ block, toolName, openTaskDetail, t, current
   const deleted = currentTask === null
   const title = currentTask === undefined || currentTask === null ? model.title : taskName(currentTask)
   const openable = task !== undefined && !deleted
+  // The next time states how long remains, so it follows the shared ticking clock.
+  const now = useRelativeClock()
+  const next = task !== undefined && !deleted && (!('status' in task) || task.status === 'active')
+    ? nextRunParts(taskNextRunAt(task), t('time.locale'), now, t) : undefined
   return (
-    <div className={css.card} data-tool="schedule_create">
-      {openable
-        ? (
-          <button
-            type="button"
-            className={css.cardOpen}
-            aria-label={t('card.openLabel', { title })}
-            onClick={() => { openTaskDetail(task.id) }}
-          />
-        )
-        : null}
-      <div className={css.row}>
-        <span className={css.leading}><IconClockOutlineRegular size={18} /></span>
-        <span className={css.body}>
-          <span className={css.title}>{title}</span>
-          {task !== undefined
-            ? <span className={css.frequency}>{deleted ? t('card.deleted') : formatScheduleFrequency(task, t)}</span>
-            : null}
-        </span>
+    <div className={css.line} data-tool="schedule_create">
+      <div className={css.text}>
         {openable
           ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className={css.openButton}
+            <button
+              type="button"
+              className={css.titleButton}
+              aria-label={t('card.openLabel', { title })}
               onClick={() => { openTaskDetail(task.id) }}
-            >{t('card.open')}</Button>
+            >{title}</button>
           )
+          : <span className={css.title}>{title}</span>}
+        {task !== undefined
+          ? <span className={css.meta}>{deleted ? t('card.deleted') : formatScheduleFrequency(task, t)}</span>
+          : null}
+        {next !== undefined
+          ? <span className={css.meta}>{t('card.next', { time: `${next.absolute} ${next.relative}` })}</span>
           : null}
       </div>
       {task === undefined && model.output !== null ? <pre className={css.fallback}>{model.output}</pre> : null}

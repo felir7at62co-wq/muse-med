@@ -23293,21 +23293,6 @@ nav:has([class*="_marks"]) button[class*="Active"]::before{background:var(--bt-i
 .bt-uimages{display:block;font-size:12px;opacity:.7}
 .bt-utime{margin-top:-4px;font-size:11px;line-height:14px;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bt-earlier .bt-event{margin:4px 0}
-.bt-agent-sessions-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.bt-agent-sessions-new{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:2px 6px;border-radius:6px;font-size:12px;color:var(--bt-ink-2);cursor:pointer}
-.bt-agent-sessions-new:hover{background:var(--bt-hover);color:var(--bt-ink-1,inherit)}
-.bt-agent-sessions-new svg{width:12px;height:12px}
-.bt-agent-sessions{display:flex;flex-direction:column;border:1px solid var(--bt-line-2);border-radius:10px;overflow:hidden}
-.bt-agent-sessions-warn{display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--bt-warn) 40%,transparent);border-left:3px solid var(--bt-warn);border-radius:10px;background:color-mix(in srgb,var(--bt-warn) 13%,var(--bt-card));color:var(--bt-warn);font-size:13px;line-height:17px;font-weight:500}
-.bt-agent-sessions-warn svg{flex:none;width:15px;height:15px;margin-top:1px}
-.bt-agent-session{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:9px 12px;border:0;border-top:1px solid var(--bt-line-2);background:none;text-align:left;font-size:13px;color:var(--bt-ink-1,inherit);cursor:pointer}
-.bt-agent-session:first-child{border-top:0}
-.bt-agent-session:hover:not(:disabled){background:var(--bt-hover)}
-.bt-agent-session.is-current{background:var(--bt-hover);cursor:default;font-weight:600}
-.bt-agent-session-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.bt-agent-session-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
-.bt-agent-session-model{font-size:12px;font-weight:400;color:var(--bt-ink-2)}
-.bt-agent-session-meta{flex:0 0 auto;font-size:12px;font-weight:400;color:var(--bt-ink-3,var(--bt-ink-2))}
 .bt-agent-activity{display:flex;flex-direction:column;gap:2px;margin:4px 0 6px;max-width:100%}
 .bt-agent-act{display:flex;align-items:center;gap:8px;min-height:22px;font-size:12.5px;line-height:18px;color:var(--bt-ink-2);min-width:0}
 .bt-agent-act-mark{flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:var(--bt-ink-3,currentColor);opacity:.55}
@@ -46468,73 +46453,6 @@ function GroupOverview({ room: room2, roster, actions, usage: usage2, useWork, o
     ) : null
   ];
 }
-function BotSessions({ bot, part, roster, run: run2, useSessions, actions, running, readOnly, openCurrent }) {
-  const runningOf = (id) => running?.[id] === true;
-  const assignment = (entry) => roster.autoModels === true && entry.taskModel ? { model: entry.taskModel, effort: entry.taskEffort } : void 0;
-  const open = (bot.openParts ?? []).map((entry) => ({ id: entry.sessionId, open: true, running: runningOf(entry.sessionId), task: assignment(entry) }));
-  const backgroundRunning = open.some((entry) => entry.running);
-  const entries2 = [
-    { id: part, current: true, running: runningOf(part), task: assignment(bot) },
-    ...open,
-    ...(bot.parts ?? []).filter((id) => id !== part && !open.some((entry) => entry.id === id)).reverse().map((id) => ({ id }))
-  ];
-  const rows2 = useSessions((list) => entries2.map((entry) => list.byId?.[entry.id]), rowsEqual);
-  const total = entries2.length;
-  const openPart = (entry) => {
-    if (entry.current) return openCurrent;
-    return () => run2(actions.openPart(bot.id, entry.id, entry.running));
-  };
-  return (0, import_react61.createElement)(
-    "div",
-    { className: "bt-drawer-model" },
-    (0, import_react61.createElement)(
-      "div",
-      { className: "bt-agent-sessions-head" },
-      (0, import_react61.createElement)("div", { className: "bt-section-title" }, t("Sessions")),
-      (0, import_react61.createElement)("button", { type: "button", className: "bt-agent-sessions-new", disabled: readOnly, onClick: () => run2(actions.newPart(bot.id)) }, (0, import_react61.createElement)(PlusIcon), t("New session"))
-    ),
-    backgroundRunning ? (0, import_react61.createElement)(
-      "div",
-      { className: "bt-agent-sessions-warn", role: "status" },
-      (0, import_react61.createElement)(AlertIcon),
-      (0, import_react61.createElement)("span", null, t("A running session keeps using model calls in the background."))
-    ) : null,
-    (0, import_react61.createElement)("div", { className: "bt-agent-sessions" }, entries2.map((entry, index) => {
-      const row = rows2[index];
-      const when3 = row?.updatedAt ?? row?.createdAt;
-      const label = row?.title && row.title.trim() !== "" ? row.title : t("Session {number}", { number: total - index });
-      const title = entry.current ? t("Current session") : entry.open && entry.running ? t("Open this running session") : entry.open ? t("Open this session") : t("Open this earlier session");
-      const model = entry.task === void 0 ? void 0 : modelOf(entry.task, roster);
-      const effort = entry.task?.effort;
-      const thinking = model && (roster.models ?? []).find((candidate) => candidate.ref === model.ref)?.reasoning?.efforts;
-      const selection = model ? `${model.name} · ${effort === void 0 ? t("Default") : thinking?.find((level) => level.id === effort)?.name ?? effort}` : void 0;
-      return (0, import_react61.createElement)(
-        "button",
-        {
-          key: entry.id,
-          type: "button",
-          "aria-current": entry.current || void 0,
-          disabled: readOnly && !entry.current,
-          className: `bt-agent-session${entry.current ? " is-current" : ""}${entry.running ? " is-running" : ""}`,
-          title,
-          onClick: openPart(entry)
-        },
-        selection === void 0 ? (0, import_react61.createElement)("span", { className: "bt-agent-session-name" }, label) : (0, import_react61.createElement)(
-          "span",
-          { className: "bt-agent-session-copy" },
-          (0, import_react61.createElement)("span", { className: "bt-agent-session-name" }, label),
-          (0, import_react61.createElement)("span", { className: "bt-agent-session-name bt-agent-session-model", title: selection }, selection)
-        ),
-        (0, import_react61.createElement)(
-          "span",
-          { className: "bt-agent-session-meta" },
-          entry.running ? (0, import_react61.createElement)("span", { className: "bt-agent-session-run", role: "status" }, t("Running")) : entry.current ? t("Current") : when3 ? new Date(when3).toLocaleString(void 0, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""
-        )
-      );
-    }))
-  );
-}
-var rowsEqual = (a, b2) => a.length === b2.length && a.every((row, index) => row?.title === b2[index]?.title && row?.updatedAt === b2[index]?.updatedAt && row?.createdAt === b2[index]?.createdAt);
 var DetailsCard = ({ children }) => (0, import_react61.createElement)("div", { className: "bt-set-card bt-dsec" }, children);
 function LookPicker({ bot, actions, run: run2, children }) {
   const [editing, setEditing] = (0, import_react61.useState)(false);
@@ -46760,21 +46678,6 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
           (0, import_react61.createElement)("div", { className: "bt-section-title" }, t("Waiting for")),
           (0, import_react61.createElement)("ul", { className: "bt-bot-waits" }, waitRows.map((row) => (0, import_react61.createElement)("li", { key: row.key }, row.label, Number.isFinite(row.since) ? (0, import_react61.createElement)(Elapsed, { at: row.since }) : null)))
         ),
-        (0, import_react61.createElement)(BotSessions, {
-          key: "sessions",
-          bot,
-          part,
-          roster,
-          run: run2,
-          useSessions,
-          actions,
-          running: roster.partsRunning,
-          readOnly: roster.readOnly,
-          openCurrent: () => {
-            close();
-            actions.openSession(part ?? sessionId);
-          }
-        }),
         (0, import_react61.createElement)(RunStats, { key: "stats", bot, part, running, actions }),
         (0, import_react61.createElement)(
           "div",

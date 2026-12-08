@@ -24,7 +24,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { callBotOf } from './call-labels.ts'
 import { CONSOLE_FAILURES, museConsoleFailure, type MuseConsoleClient } from './console.ts'
 import {
-  abilitiesInTurn, notThePersonsTurnText, OUTSIDE_UNREADABLE, readInTurn, SELECTION_READS, turnOf, type TurnAbilities,
+  abilitiesInTurn, notThePersonsTurnText, OUTSIDE_READS, OUTSIDE_UNREADABLE, readInTurn, turnOf, type TurnAbilities,
 } from './console-tools.ts'
 import { MUSE_SOCKET_ENV, MUSE_TURN_ENV, TURN_REQUEST_MAX_BYTES, turnRequest } from './cli/turn-wire.ts'
 
@@ -125,7 +125,7 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       switch (outcome.kind) {
         case 'not-your-turn':
           return { ok: false, code: 'not-your-turn', guidance: notThePersonsTurnText('读管理台的数据', '什么都没读。',
-            `选题用的只读数据照样能读：muse rank、muse rank douyin、muse rank reserve、muse tasks candidates（能力 ${[...SELECTION_READS].join('、')}）。`) }
+            `选题和剧本库的只读数据照样能读，不带人名：muse rank、muse rank douyin、muse rank reserve、muse tasks candidates、muse scripts、muse script（能力 ${[...OUTSIDE_READS].join('、')}）。`) }
         case 'missing': return { ok: false, code: 'not-found', guidance: `没有 ${request.do} 这一项。muse abilities 看能用的。什么都没读。` }
         case 'unavailable': return { ok: false, code: 'not-available', guidance: outcome.reason ?? `${request.do} 现在不能用。` }
         case 'change': return { ok: false, code: 'change-not-in-v1', guidance: `${request.do} 是改东西的。第一版命令行只读，什么都没改。` }

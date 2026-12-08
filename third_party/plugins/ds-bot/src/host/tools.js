@@ -24,6 +24,23 @@ import { checkShownView, showViewDescription, showViewParameters } from 'deep-vi
 export const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] }
 // Longest message im_send passes to a chat; the platform adapters split long text further.
 const IM_SEND_MAX = 4000
+// Muse: what message_bot takes besides its text, and the obvious names a model puts the text under instead of `message`
+// (12-07: 90 of one Bot's 227 calls, 78 of them under "message_bot", 6 under "command"). Only these string keys are read.
+const MESSAGE_KEYS = new Set(['to', 'message', 'quote', 'reply_to', 'when', 'request_id', 'task_difficulty', 'task_model', 'task_card', 'task_effort', 'routing_reason'])
+const MESSAGE_ALIASES = ['message_bot', 'text', 'content']
+/**
+ * Let a message_bot call whose text came under an obvious alias go on as if it had come in `message`, and say so in the
+ * reply. DSH's schema check cannot do this: it runs before the tool, so `message` is not required in the schema.
+ * @param execute - the tool's own execute.
+ * @returns the execute that reads the alias.
+ */
+const messageFromAlias = execute => async (args, exec) => {
+  if (args.message !== undefined) return execute(args, exec)
+  const key = MESSAGE_ALIASES.find(name => typeof args[name] === 'string' && args[name].trim() !== '')
+  if (key === undefined) return execute(args, exec)
+  const result = await execute({ ...args, message: args[key] }, exec)
+  return typeof result === 'string' ? `${result} (Your text was read from "${key}", not "message". Put it in "message" next time.)` : result
+}
 const IM_SEND_FILES_MAX = 5
 export const GROUP_REF = { type: 'string', required: true, description: 'Exact group chat name from list_bots' }
 const BLOCKING_QUESTION_TOOL = 'ask_user_question'
@@ -322,19 +339,22 @@ export function install(rt) {
   // work it is kept as what the Bot said for that work (handoffs.js answerText). That
   // answer goes to whoever asked for the work, also when the target is further up.
   const upstreamRefusal = (exec, sender, target, said, args) => {
-    const plain = `Not sent: ${target.name} is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back.`
+    const waiting = `${target.name} is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back.`
+    const plain = `Not sent: ${waiting}`
+    // Feedback 9c62388a: where the message is not kept either, say so, or "your answer reaches it by itself" reads like success.
+    const dropped = `Not sent: nothing was delivered. ${waiting}`
     const turn = rt.live.get(exec.agent?.id)
     const work = rt.workOf(turn?.info)
     const asker = rt.ownsWork(sender.id, work) ? rt.botOf(state.works[work].from) : undefined
     // A request that joined the turn is answered in a later turn, and a queued or
     // user-facing message is not an answer to this work.
     const answers = asker !== undefined && args.reply_to !== 'user' && args.when !== 'queue' && rt.upstreamOf([work]).has(target.id)
-    if (!answers) return `${plain} Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
+    if (!answers) return `${dropped} This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
     const to = asker.id === target.id ? target.name : `${asker.name} as your answer, and reaches ${target.name} with ${asker.name}'s answer`
     // The turn's reply is all the text it wrote, so text from before this call goes up
     // in place of a kept message.
     if (turn.texts.slice(turn.shown ?? 0).join('').trim() !== '') {
-      return `${plain} Your message was not kept: this turn already wrote text, and that goes up to ${to}. Write the message in your final answer.`
+      return `${dropped} Your message was not kept: this turn already wrote text, and that goes up to ${to}. Write the message in your final answer.`
     }
     // Messages refused in one turn add up, as the turn's texts do; a later turn's
     // replace what an earlier turn kept, as its reply would.
@@ -361,7 +381,7 @@ export function install(rt) {
     description: 'Send a message to another Bot on the team. If that Bot is working, it reads your message at its next step and can change course, then answers once that work is done; if it is idle, it starts on it right away. Its reply arrives later as a new message to you; with reply_to "user" it answers the user in its own chat instead. Do not message a Bot that is waiting for the result of the work you are doing (the Bot that asked you for it, or one above that): your answer reaches it by itself once you end your turn and everything you handed on is back. In a group chat it reaches only members of that group, as writing "@Name" there does. With request_id you name the request yourself: a repeat of that name with the same message is not sent again, but gives the receipt of the first call back.',
     parameters: {
       to: { type: 'string', required: true, description: 'Exact Bot name from list_bots' },
-      message: { type: 'string', required: true, description: 'Self-contained message; the other Bot cannot see this conversation' },
+      message: { type: 'string', description: 'Required. Self-contained message; the other Bot cannot see this conversation. The text goes in this parameter, named "message".' },
       quote: {
         type: 'object',
         additionalProperties: false,
@@ -405,13 +425,20 @@ export function install(rt) {
       }),
     },
     output,
-    async execute(args, exec) {
+    execute: messageFromAlias(async (args, exec) => {
       await rt.load()
       const sender = callerBot(exec)
       if (sender === undefined) return 'Only Bots on the team can use message_bot.'
       const target = rt.findBot(args.to)
       if (target === undefined) return `No Bot named ${args.to}. Team: ${Object.values(state.bots).map(bot => bot.name).join(', ')}`
       if (target.id === sender.id) return 'You cannot message yourself.'
+      // `message` is not required in the schema (messageFromAlias): a call without it, and without an alias, is refused
+      // with what it had, key names only.
+      if (args.message === undefined) {
+        const strays = Object.keys(args).filter(key => !MESSAGE_KEYS.has(key) && typeof args[key] === 'string')
+        const had = strays.length === 0 ? `. Keys received: ${Object.keys(args).join(', ') || 'none'}` : `, but has ${strays.map(key => `"${key}"`).join(' and ')}`
+        refuse(`Not sent: nothing was delivered. The text to send goes in "message", and this call has none${had}. Put the text in "message" and call again.`)
+      }
       if (String(args.message ?? '').trim() === '') return 'Write a message to send.'
       const name = typeof args.request_id === 'string' ? args.request_id.trim() : ''
       if (name.length > NAME_MAX) return `The request_id is ${name.length} characters long; a request name is at most ${NAME_MAX}.`
@@ -557,12 +584,16 @@ export function install(rt) {
           if (!joins && rt.botOf(target.id) === undefined) rt.dropWork(exchangeId)
           throw error
         }
+        // A message is never an interruption; what stops a working Bot at once is stop_bot, which only a Main Bot has.
+        const stopNote = rt.isMain(sender.id)
+          ? ' To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions.'
+          : ' To stop its current work now instead, ask the Main Bot or the user to stop it.'
         const sent = toUser
           ? `Delivered to ${target.name}. It will answer the user in its own chat; nothing comes back to you, so point the user to ${target.name}'s chat instead of relaying.`
           : working && steer
-            ? `Delivered to ${target.name} while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it.`
+            ? `Delivered to ${target.name} while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it.${stopNote}`
             : working
-              ? `Queued for ${target.name}: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it.`
+              ? `Queued for ${target.name}: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it.${stopNote}`
               : `Delivered to ${target.name}. Its reply will arrive later as a new message; do not wait for it.`
         const asker = rt.ownsWork(sender.id, work) ? rt.botOf(state.works[work].from)?.name : undefined
         const notes = [
@@ -578,10 +609,10 @@ export function install(rt) {
         const elsewhere = activeSessions(target.id).running.filter(sessionId => sessionId !== chat)
         if (elsewhere.length === 0) return out
         const stop = rt.isMain(sender.id) ? ' If it must not go on there, use stop_bot.' : ''
-        return `${out} Your message does not reach its work in ${elsewhere.map(whereOf).join(' and ')}.${stop}`
+        return `${out} It was delivered to its own chat only: its work in ${elsewhere.map(whereOf).join(' and ')} is a separate turn and does not see this request.${stop}`
       }
       return request === undefined ? await send() : answer(await rt.admitRequest(request, send))
-    },
+    }),
   }))
 
   if (rt.taskRouting !== undefined) rt.teamTools.push(defineTool({
@@ -651,10 +682,10 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'im_send',
-    description: 'Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach the chats whose messages come to you and every chat on a connection you own. Replies go to the Bot assigned to that chat.',
+    description: 'Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach every chat registered on a chat app connection, yours or another Bot\'s, groups and private chats. Replies go to the Bot assigned to that chat. A chat that is not yours is the user\'s to decide: before you write to one, say here which chat and what you will send, and ask first unless the user named it.',
     parameters: {
       text: { type: 'string', description: `Plain text or Markdown, up to ${IM_SEND_MAX} characters. Required when files are omitted` },
-      chat: { type: 'string', description: 'Chat name or its listed key. Omit it to use your one own chat. If a name is shared, use the name with its key' },
+      chat: { type: 'string', description: 'Chat name or its listed key. Omit it to use your one own chat; name it for any other. If a name is shared, use the name with its key' },
       files: {
         type: 'array',
         items: { type: 'string' },
@@ -697,19 +728,14 @@ export function install(rt) {
       }
       if (result.error === 'none') {
         if (!result.connections) refuse('This Muse has no chat app connection yet, so there is nowhere to send this. The user adds one in Muse Settings → IM; until then, tell the user in Muse.')
-        const others = result.others ?? []
-        const listed = others.slice(0, 20).map(chat => `${chat.name} (${chat.platform}${chat.answeredBy ? `, answered by ${chat.answeredBy}` : ', no Bot yet'})`)
-        const more = others.length > 20 ? `, and ${others.length - 20} more` : ''
-        refuse(`No chat app chat is assigned to you, so there is nowhere to send this. The user assigns a chat to a Bot in Muse Settings → IM, on that chat's row. ${listed.length > 0
-          ? `Chats on this Muse: ${listed.join('; ')}${more}. Ask the Bot that answers one to send there, or ask the user to assign one to you.`
-          : 'No chat has written to the connection yet; a chat is listed once someone writes to it.'}`)
+        refuse('No chat has written to a chat app connection yet, so there is nowhere to send this; a chat is listed once someone writes to it. Tell the user in Muse.')
       }
       if (result.error === 'reply-only') refuse('This chat\'s connection can only answer messages that arrive there. Tell the user in Muse instead.')
       if (result.error === 'offline') refuse('That chat\'s connection is offline right now; try again later or tell the user in Muse.')
       if (result.error === 'noFiles') {
         throw new HarnessError(`${result.platform} cannot take files here. Send the text alone, or use a Feishu chat that accepts files.`, 'IM_FILE_DELIVERY_UNSUPPORTED')
       }
-      refuse(`${result.error === 'which' ? 'You have several chats; name one' : 'No chat by that name'}. Your chats: ${result.chats.join(', ')}`)
+      refuse(`${result.error === 'which' ? 'Name the chat to send to' : 'No chat by that name'}. Chats: ${result.chats.slice(0, 30).join(', ')}${result.chats.length > 30 ? `, and ${result.chats.length - 30} more` : ''}`)
     },
   }))
 
@@ -1792,6 +1818,19 @@ export function install(rt) {
     setTimeout(() => void blockGoal(id), 0)
   })
 
+  // Config `capabilitySkillWrites`: `bots` (the default) lets a Bot change skills with the four capability tools; `owner` leaves
+  // skills to the owner's pages and the owner API, so those tools refuse anything that is a skill or a pack that lists one.
+  // The Bot's own learning (`host/learning.js`) saves a skill only after the user approves its card and is not one of these tools.
+  const skillWrites = rt.config?.capabilitySkillWrites ?? 'bots'
+  if (!['bots', 'owner'].includes(skillWrites)) throw new Error(`ds-bot: capabilitySkillWrites must be one of bots, owner, not ${skillWrites}`)
+  const SKILL_WRITES_REFUSED = 'Skills are changed by the administrators, not by Bots. 改技能请走意见箱：用 muse_feedback_submit（category 选 suggestion），标题以「【技能改法】<技能名>」开头，正文写技能名、要换的老段、新段、为什么、证据。'
+  const heldSkill = name => {
+    const item = rt.own(state.capabilities?.items ?? {}, String(name ?? ''))
+    return item?.kind === 'skill' || (item?.kind === 'pack' && (item.items ?? []).some(child => rt.own(state.capabilities?.items ?? {}, child)?.kind === 'skill'))
+  }
+  const refusesSkillWrite = (args, { listed = false } = {}) => skillWrites === 'owner'
+    && (heldSkill(args.name) || args.kind === 'skill' || (listed && args.kind === 'pack' && (args.items ?? []).some(child => heldSkill(child))))
+
   rt.teamTools.push(defineTool({
     name: 'list_capabilities',
     description: 'List shared MCP servers, skills, and packs, plus the capabilities attached to you.',
@@ -1837,6 +1876,7 @@ export function install(rt) {
       await rt.load()
       const self = rt.selfOf(exec.agent?.id)
       if (!rt.botOf(self)) return 'Only Bots on the team can use save_capability.'
+      if (refusesSkillWrite(args, { listed: true })) return SKILL_WRITES_REFUSED
       try {
         const item = await rt.capabilitySave(args, { botId: self })
         const approval = item.kind === 'mcp' && item.transport === 'stdio' && !item.approved
@@ -1855,6 +1895,7 @@ export function install(rt) {
       await rt.load()
       const self = rt.selfOf(exec.agent?.id)
       if (!rt.botOf(self)) return 'Only Bots on the team can use delete_capability.'
+      if (refusesSkillWrite(args)) return SKILL_WRITES_REFUSED
       try {
         await rt.capabilityDelete(args.name, { botId: self })
         return `Deleted ${args.name}; it was removed from every Bot and pack. The change applies from their next message.`
@@ -1874,6 +1915,7 @@ export function install(rt) {
         await rt.load()
         const self = rt.selfOf(exec.agent?.id)
         if (!rt.botOf(self)) return `Only Bots on the team can use ${name}.`
+        if (refusesSkillWrite(args)) return SKILL_WRITES_REFUSED
         try {
           const result = await rt.changeCapabilityAttachment(endpoint, args, self)
           const attached = rt.own(state.capabilities.items, args.name)

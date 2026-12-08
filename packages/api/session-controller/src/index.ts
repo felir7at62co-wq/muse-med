@@ -21,6 +21,7 @@ import {
   type ApiSessionAgentResult,
 } from './agent.ts'
 import type { AgentResidencyPolicy } from './agent-residency.ts'
+import { mountLoadReport } from './load-report.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
@@ -126,6 +127,13 @@ export interface Config {
   /** Positive integral milliseconds between idle Agent sweeps. */
   readonly idleSweepIntervalMs?: number
   /**
+   * Positive integral count of Agents one sweep disposes for idleness; the rest wait for the next sweep, oldest first.
+   * Agents above `maxResidentAgents` are disposed regardless.
+   */
+  readonly maxIdleEvictionsPerSweep?: number
+  /** Integral milliseconds between one-line load reports in the log (event loop delay and what the controller counted); `0` logs none. */
+  readonly loadReportIntervalMs?: number
+  /**
    * Positive integral count of Web Agents kept resident; idle Agents above it
    * are disposed least recently used first. Unbounded when omitted.
    */
@@ -137,6 +145,8 @@ type ResolvedConfig = Config & {
   readonly listWorkSliceMs: number
   readonly idleAgentTtlMs: number
   readonly idleSweepIntervalMs: number
+  readonly maxIdleEvictionsPerSweep: number
+  readonly loadReportIntervalMs: number
 }
 
 /** Host integrations replaceable by direct unit tests. */
@@ -177,6 +187,8 @@ export class SessionController extends TypertRemoteService {
     listWorkSliceMs: z.natural().min(1).default(16),
     idleAgentTtlMs: z.natural().default(1_800_000),
     idleSweepIntervalMs: z.natural().min(1).default(60_000),
+    maxIdleEvictionsPerSweep: z.natural().min(1).default(8),
+    loadReportIntervalMs: z.natural().default(60_000),
     maxResidentAgents: z.natural().min(1),
   })
 
@@ -196,6 +208,8 @@ export class SessionController extends TypertRemoteService {
   private readonly videoConfig: Config['video']
   private readonly listWorkSliceMs: number
   private readonly residency: AgentResidencyPolicy
+  private readonly loadReportIntervalMs: number
+  private listCalls = 0
   private readonly promotions = new Set<Promise<void>>()
   private readonly reuseFilters = new Set<{ readonly accepts: (id: SessionId, preset: string | undefined) => boolean }>()
 
@@ -229,9 +243,11 @@ export class SessionController extends TypertRemoteService {
     super(ctx, 'sessionController', { namespace: 'session' })
     const resolved = SessionController.Config(config)
     this.listWorkSliceMs = resolved.listWorkSliceMs
+    this.loadReportIntervalMs = resolved.loadReportIntervalMs
     this.residency = {
       idleTtlMs: resolved.idleAgentTtlMs,
       sweepIntervalMs: resolved.idleSweepIntervalMs,
+      maxIdleEvictions: resolved.maxIdleEvictionsPerSweep,
       ...resolved.maxResidentAgents === undefined ? {} : { maxResident: resolved.maxResidentAgents },
     }
     this.videoConfig = resolved.video
@@ -248,6 +264,11 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx, this.residency)
     this.agents.initialize()
+    mountLoadReport(ctx, this.loadReportIntervalMs, () => {
+      const listCalls = this.listCalls
+      this.listCalls = 0
+      return { evictions: this.agents.takeEvictions(), listCalls }
+    })
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd(),
       (id, preset) => this.canReuseBlank(id, preset))
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
@@ -340,6 +361,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('list')
   async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
+    this.listCalls += 1
     const items = await this.listState.list(signal)
     const remoteAccess = this.ctx.remoteAccess
     return { items: items.filter(item => remoteAccess.allows({ kind: 'session', id: item.sessionId })) }

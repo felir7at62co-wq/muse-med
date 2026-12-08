@@ -4,7 +4,7 @@
  */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -52,6 +52,10 @@ interface Setup {
   readonly noVideo?: boolean
   /** Job IDs asked for without sound. */
   readonly silent?: readonly string[]
+  readonly ffprobePath?: string
+  readonly commandTimeoutMs?: number
+  /** Leave the subprocess provider out. */
+  readonly noSubprocess?: boolean
 }
 
 /** The gateway's model list: two gpt-image channels and one other image model, in channel order. */
@@ -67,7 +71,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-save-'))); roots.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(SubprocessLocal)
+  if (setup.noSubprocess !== true) await ctx.plugin(SubprocessLocal)
   await ctx.plugin(SandboxPolicy, { mode: setup.mode ?? 'danger-full-access', workspaceRoot: cwd })
   if (gate !== undefined) ctx.provide('museSpend', gate)
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
@@ -77,8 +81,8 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   const quiet = setup.silent
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageFamily: 'gpt-image', imageWaitMs: setup.imageWaitMs ?? 0, pollMs: 10, jobWaitMs: 1_000, maxItems: 3, concurrency: 2, directory: 'source/media/generated',
-      maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe',
-      commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true,
+      maxDownloadBytes: setup.maxDownloadBytes ?? 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg', ffprobePath: setup.ffprobePath ?? 'ffprobe',
+      commandTimeoutMs: setup.commandTimeoutMs ?? 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: setup.noVideo !== true,
       ...(quiet === undefined ? {} : { silentJobs: { silent: (id: MuseGenerationJobId) => quiet.includes(id) } }) })
   } })
   await fiber.await()
@@ -446,7 +450,13 @@ it('names one gpt-image model per item for its quote, the money card and its sub
   const [first, second] = MODELS.image.models
   f.client.models.mockResolvedValue({ ...MODELS, image: { ...MODELS.image,
     models: [{ ...first!, status: 'failing' }, second!, { id: 'gemini-3.1-flash-image', ratios: ['1:1'], counts: [1] }] } })
-  await f.call('image_generate', { request_id: 'pick', items: [{ prompt: 'a', ratio: '3:4', count: 2 }] })
+  const rule = '没点名模型：每一项用网关出图通道顺序里第一个能用、最近一次没出错、支持这一项比例和张数的 gpt-image 模型（就是各项的 model）；'
+    + '用 gpt-image 以外的模型前先问对方。'
+  expect(await f.call('image_generate', { quote: true, items: [{ prompt: 'a', ratio: '3:4', count: 2 }] }))
+    .toMatchObject({ state: 'quote', items: [{ model: 'gpt-image-2.5-sunburst' }], model_rule: rule })
+  f.client.quote.mockClear()
+  expect(await f.call('image_generate', { request_id: 'pick', items: [{ prompt: 'a', ratio: '3:4', count: 2 }] }))
+    .toMatchObject({ state: 'submitted', model_rule: rule })
   expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
   expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ model: 'gpt-image-2.5-sunburst' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: '生图（gpt-image-2.5-sunburst），共 1 条，报价 ¥0.60。计价：按张。' })
@@ -471,7 +481,8 @@ it('names one gpt-image model per item for its quote, the money card and its sub
   expect(bare).not.toHaveProperty('alternatives')
   // A named model is sent as named, without reading the model list.
   f.client.models.mockClear()
-  await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: 'd' }] })
+  expect(await f.call('image_generate', { quote: true, model: 'gemini-3.1-flash-image', items: [{ prompt: 'd' }] }))
+    .not.toHaveProperty('model_rule')
   expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ model: 'gemini-3.1-flash-image' })
   expect(f.client.models).not.toHaveBeenCalled()
 })
@@ -756,7 +767,7 @@ it('puts the price and how it is worked out on the money card, or the most it ca
     basis: 'MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）' })
   expect(await f.call('video_upscale', { request_id: 'up-1', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: 13 })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: 13,
-    reason: '画质提升（mediakit-upscale），共 1 条，报价 ¥0.13。计价：MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）。' })
+    reason: '画质提升（mediakit-upscale），共 1 条，按 10 秒计，报价 ¥0.13。计价：MediaKit 画质提升，标准版 10 秒 × 每分钟 ¥0.75 × 系数 1（720p）。' })
   const measured = await f.call('video_upscale', { quote: true, source: 'out-1' })
   expect(measured).toMatchObject({ fen: 13, items: [{ fen: 13, cap_fen: 13, source_seconds: 10 }] })
   expect(measured).not.toHaveProperty('cap_fen')
@@ -779,6 +790,79 @@ it('puts the price and how it is worked out on the money card, or the most it ca
   gate.confirm.mockClear()
   await f.call('image_generate', { request_id: 'mixed', items: [{ prompt: 'a' }, { prompt: 'b' }] })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined, reason: '生图，共 2 条，报价 未定价。' })
+})
+
+it('reads a working-folder source\'s length, and for an upscale its frame rate, and sends them with the quote and the submission', { timeout: 60_000 }, async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  await writeFile(join(f.cwd, 'clip.mp4'), silent)
+  f.client.upload.mockResolvedValue(ref('gu_clip'))
+  f.client.quote.mockResolvedValue({ fen: 1, yuan: '0.01', source_seconds: 0.6, model: 'mediakit-upscale', basis: '按秒' })
+  f.client.submit.mockResolvedValue(receipt('job-u', 'up-file'))
+  expect(await f.callAs('video_upscale', { quote: true, file: 'clip.mp4' })).toMatchObject({ state: 'quote', items: [{ source_seconds: 0.6 }] })
+  expect(f.client.quote.mock.calls[0]![1]).toEqual({ source: 'gu_clip', source_seconds: 0.6, source_fps: 5 })
+  expect(await f.callAs('video_upscale', { request_id: 'up-file', file: 'clip.mp4', resolution: '1080p' })).toMatchObject({ state: 'submitted' })
+  expect(f.client.submit.mock.calls[0]![2]).toEqual({ source: 'gu_clip', resolution: '1080p', source_seconds: 0.6, source_fps: 5 })
+  expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ reason: '画质提升（mediakit-upscale），共 1 条，按 0.6 秒计，报价 ¥0.01。计价：按秒。' })
+  // An erase is priced by length alone, and the gateway measures a result ref itself.
+  const region = { x: 0, y: 0.8, w: 1, h: 0.2 }
+  await f.callAs('subtitle_erase', { quote: true, file: 'clip.mp4', region })
+  expect(f.client.quote.mock.calls[2]![1]).toEqual({ source: 'gu_clip', region, source_seconds: 0.6 })
+  await f.callAs('video_upscale', { quote: true, source: 'out-1' })
+  expect(f.client.quote.mock.calls[3]![1]).toEqual({ source: 'out-1' })
+})
+
+it('leaves the length to the gateway when FFprobe cannot read the file, and passes on the refusal when neither side can', { timeout: 60_000 }, async () => {
+  const gate = { confirm: vi.fn().mockResolvedValue({ go: true, asked: true }) }
+  const f = await fixture(gate)
+  await writeFile(join(f.cwd, 'broken.mp4'), 'not a video')
+  f.client.upload.mockResolvedValue(ref('gu_broken'))
+  f.client.quote.mockResolvedValue({ fen: 1, basis: '按秒' })
+  await f.callAs('video_upscale', { quote: true, file: 'broken.mp4' })
+  expect(f.client.quote.mock.calls[0]![1]).toEqual({ source: 'gu_broken' })
+  f.client.quote.mockRejectedValue(new MuseGenerationError('source-length-unknown', '量不出这段视频的时长，换个文件试试'))
+  const refused = await f.callAs('subtitle_erase', { request_id: 'erase-broken', file: 'broken.mp4' })
+  expect(refused).toMatchObject({ state: 'failed', code: 'source-length-unknown', reason: '量不出这段视频的时长，换个文件试试' })
+  expect(refused['guidance']).toContain('do not retry')
+  expect(gate.confirm).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('sends no length when FFprobe is missing or cannot be confined, or the Host runs no subprocesses', { timeout: 60_000 }, async () => {
+  for (const setup of [{ ffprobePath: 'muse-no-such-ffprobe' }, { mode: 'workspace-write' as const }, { noSubprocess: true }]) {
+    const f = await fixture({ confirm: vi.fn() }, setup)
+    await writeFile(join(f.cwd, 'clip.mp4'), silent)
+    f.client.upload.mockResolvedValue(ref('gu_clip'))
+    f.client.quote.mockResolvedValue({ fen: 1, basis: '按秒' })
+    expect(await f.callAs('video_upscale', { quote: true, file: 'clip.mp4' })).toMatchObject({ state: 'quote' })
+    expect(f.client.quote.mock.calls[0]![1]).toEqual({ source: 'gu_clip' })
+  }
+})
+
+it.skipIf(process.platform === 'win32')('takes each value FFprobe reports, the base frame rate when the average is 0/0, and nothing from a slow or unreadable report', { timeout: 60_000 }, async () => {
+  const script = async (name: string, body: string) => {
+    const path = join(media, name)
+    await writeFile(path, `#!/bin/sh\n${body}\n`)
+    await chmod(path, 0o755)
+    return path
+  }
+  const reports: Array<[string, object]> = [
+    ['{"format":{"duration":"N/A"},"streams":[{"avg_frame_rate":"0/0","r_frame_rate":"30000/1001"}]}', { source_fps: 29.97 }],
+    ['{"streams":[{"r_frame_rate":"25/1"}]}', { source_fps: 25 }],
+    ['{"format":{"duration":"0.0004"}}', {}]]
+  const cases: Array<[Setup, object]> = [
+    ...await Promise.all(reports.map(async ([report, fields], index): Promise<[Setup, object]> =>
+      [{ ffprobePath: await script(`report-${index}.sh`, `echo '${report}'`) }, fields])),
+    [{ ffprobePath: await script('text.sh', 'echo not-json') }, {}],
+    [{ ffprobePath: await script('slow.sh', 'exec sleep 30'), commandTimeoutMs: 300 }, {}]]
+  for (const [setup, fields] of cases) {
+    const f = await fixture({ confirm: vi.fn() }, setup)
+    await writeFile(join(f.cwd, 'clip.mp4'), silent)
+    f.client.upload.mockResolvedValue(ref('gu_clip'))
+    f.client.quote.mockResolvedValue({ fen: 1, basis: '按秒' })
+    await f.callAs('video_upscale', { quote: true, file: 'clip.mp4' })
+    expect(f.client.quote.mock.calls[0]![1]).toEqual({ source: 'gu_clip', ...fields })
+  }
 })
 
 it('keeps reading jobs every poll interval when get is given wait_seconds, returning when they end or the longest wait runs out', async () => {

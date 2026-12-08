@@ -106,7 +106,8 @@ it('finds a shot video in the sources manifest when it was not copied into video
   await expect(shotVideos(root, 6, [{ shot: 1, durationUs: 1 }])).rejects.toThrow(/不是项目里的视频文件/)
 })
 
-it('lists an episode whose shot video name holds a line break as not ready, rather than joining it', async () => {
+// Windows cannot create this filename. The concat parser rejection is tested on every platform below.
+it.skipIf(process.platform === 'win32')('lists an episode whose shot video name holds a line break as not ready, rather than joining it', async () => {
   const root = await project()
   const calls: string[][] = []
   // The manifest names a file whose name would add an instruction of its own to the join list; the copied shot videos are gone, so

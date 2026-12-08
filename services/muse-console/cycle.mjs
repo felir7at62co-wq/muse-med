@@ -2,19 +2,22 @@
  * Background work of the console process:
  * - every minute, the stop list the gateway reads (always empty) and the reminder queue;
  * - at least every 10 minutes and after every role or organization change, the viewers file, the money-tree file and the
- *   对照考试名单 file the gateway reads (the list also writes its file at once when it changes, exams.mjs).
+ *   对照考试名单 file the gateway reads, and the 考题 fingerprints the cloud Muse reads (the list also writes both at once when it
+ *   changes, exams.mjs and exam-guard.mjs).
  * All files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
  */
 import {statSync} from 'node:fs';
 import {viewersDocument,writeAtomic} from './access.mjs';
 import {moneyTreeDocument,assignmentsOf} from './money-tree.mjs';
 import {writeExamFile} from './exams.mjs';
+import {writeExamGuardFile} from './exam-guard.mjs';
 import {effectivePeople} from './people.mjs';
 import {clearMovedQuotas,stopListDocument,queueNoCardNotices} from './quota.mjs';
 import {mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
 import {dramaKey,setOrigin,consoleEpisodes} from './scripts.mjs';
+import {fillCategory,SYSTEM} from './script-origins.mjs';
 
 /**
  * Groups and lead links from the stored organization copy and the assigned departments, with the groups, leads and
@@ -39,8 +42,8 @@ export const currentLeads=deps=>currentPeople(deps).leads;
 export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,state}).groups].filter(([id])=>id!==owner).map(([id,group])=>[id,new Set(group.people.keys())]));
 
 /**
- * Write the viewers file now, after the money-tree and exam files; a failed money-tree or exam write is logged and does
- * not stop the others. The exam file follows the library too: a script added since names more of a held drama.
+ * Write the viewers file now, after the money-tree, exam and fingerprint files; a failed one of those is logged and does
+ * not stop the others. The exam files follow the library too: a script added since names more of a held drama.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,records?:()=>import('node:sqlite').DatabaseSync,now:number}} deps
  *  Configuration, stores and time; `records` (the export database) gives the exam file the spend table's 剧目 and 上线剧名.
  * @returns {boolean} False when no viewers file is configured.
@@ -48,6 +51,7 @@ export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,sta
 export function writeViewers({config,org,state,records,now}){
  try{writeMoneyTree({config,org,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'money_tree_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  try{writeExamFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
+ try{writeExamGuardFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_guard_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
  writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
  return true;
@@ -108,7 +112,7 @@ export function fileAge(path,now){
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
-export function syncFolders({state,library,addVersion,shell=false,now=Date.now()}){
+export function syncFolders({state,library,addVersion,shell=false,defaultCategory=null,now=Date.now()}){
  state.exec('CREATE TABLE IF NOT EXISTS folder_sync(folder TEXT PRIMARY KEY,mtime INTEGER NOT NULL)');
  let read=0,versions=0;
  for(const {folder,info,mtime} of library.list()){
@@ -123,6 +127,7 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
   if(episodes.length){
    const jubian=shell&&info.source==='jubian',by=jubian?'剧变':'剧壳导入';
    const scriptKey=jubian?'jubian:'+info.jubianId:shell?'shell:'+info.shellId:'folder:'+folder;
+   const known=!!state.prepare('SELECT 1 FROM scripts WHERE script_key=?').get(scriptKey);
    const meta=jubian
     ?{title:info.title,platform:info.platform??undefined,workId:info.workId??undefined,status:'final',kind:'jubian',episodesTotal:info.episodesTotal??undefined,dramaKey:dramaKey(info.originalTitle??info.title),
      origin:{jubianId:info.jubianId,originalTitle:info.originalTitle,projects:info.projects,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
@@ -141,6 +146,9 @@ export function syncFolders({state,library,addVersion,shell=false,now=Date.now()
     ?{drama_title:info.originalTitle??info.title,drama_platform:info.platform,drama_work_id:info.workId,made_by_bot:by,episodes_scope:'whole',
      spend_fen:typeof info.spendYuan==='number'?Math.round(info.spendYuan*100):null,spend_through:info.spendThrough,spend_fetched_at:info.importedAt?Date.parse(info.importedAt):null}
     :{drama_title:info?.title??folder,drama_platform:info?.platform??(info?.workId?.includes(':')?info.workId.split(':')[0]:null),drama_work_id:info?.workId,made_by_bot:info?.by,episodes_scope:'whole'},now);
+   // 风格 (owner 12-07): the one the description names, by whoever wrote it, else the default for a script new to the library; only while nobody has set one.
+   if(info?.category)fillCategory(state,{id:result.id,value:info.category,actor:(shell?by:info.by)||'folder',action:'folder',now});
+   else if(!known&&defaultCategory)fillCategory(state,{id:result.id,value:defaultCategory,actor:SYSTEM,action:'default',now});
    // A person's 定稿 on the web stays whatever the folder's description says.
    state.prepare('UPDATE scripts SET status=CASE WHEN final_at IS NOT NULL THEN status ELSE ? END,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
     .run(meta.status,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);

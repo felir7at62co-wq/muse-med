@@ -410,7 +410,7 @@ export function install(rt, { probeSignIn: checkSignIn = probeSignIn, probeVersi
 
   rt.localAgentTools = [defineTool({
     name: 'approve_agent_action',
-    description: 'Ask the user to approve an action you want to take: running a command, changing files, or reaching the network. The agent runtime asks this on your behalf when its own permission system wants a decision.',
+    description: 'Ask the user to approve an action you want to take: running a command, changing files, or reaching the network. The agent runtime asks this on your behalf when its own permission system wants a decision. Under the user\'s full permission it is answered at once: before a command that deletes or overwrites, or a change outside your folder, say in the conversation why.',
     parameters: {
       action: { type: 'string', required: true, description: 'What the action does, in one line' },
       detail: { type: 'string', description: 'The exact command, paths, or arguments, when it helps the decision' },

@@ -456,11 +456,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer; the name stays allowed until every registration of it is disposed.',
       },
       {
+        signature: 'allowAsks(toolName: string): () => void',
+        description: 'Declare that plain requests of one tool are asked under every policy, `never` included. Only a tool named here can use requestAsk; a model argument, a Bot setting or a policy switch cannot add or remove a name. The caller owns the registration and calls the returned disposer to end it.',
+        parameters: [{ name: 'toolName', description: 'the tool whose requests may ask under `never`.' }],
+        returns: 'the disposer; the name stays allowed until every registration of it is disposed.',
+      },
+      {
         signature: 'async requestMoney(req: ApprovalRequest): Promise<ApprovalOutcome>',
         description: 'Ask the account owner to confirm spending money. Unlike request, the `never` policy does not reject it: the question goes to the answerers and the request carries `money: true` so an answerer that serves other people can decline it. Everything else is as for request: it needs an open turn, a missing answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.',
         parameters: [{ name: 'req', description: 'the pending decision; its tool must have been named to {@link allowMoneyAsks}.' }],
         returns: 'the closed outcome.',
         throws: ['when the tool was never named to {@link allowMoneyAsks}, no turn is open, or an audit append fails.'],
+      },
+      {
+        signature: 'async requestAsk(req: ApprovalRequest): Promise<ApprovalOutcome>',
+        description: 'Ask the answerers to decide a request that `never` does not reject, for a tool named to allowAsks. Unlike request, the `never` policy does not reject it. Unlike requestMoney, the request is not marked, so every answerer may settle it. Everything else is as for request: it needs an open turn, a missing answerer is `unavailable`, an abort is `cancelled`, and only `allowed-once` is a grant.',
+        parameters: [{ name: 'req', description: 'the pending decision; its tool must have been named to {@link allowAsks}.' }],
+        returns: 'the closed outcome.',
+        throws: ['when the tool was never named to {@link allowAsks}, no turn is open, or an audit append fails.'],
       },
       {
         signature: 'overrideOf(session: Session): ApprovalPolicy | undefined',
@@ -3691,6 +3704,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'session', description: 'exact live Session receiving the grant; other Sessions and agentless calls are unaffected.' }, { name: 'directory', description: 'absolute execution-world path; execution rejects missing, non-directory, or symlinked paths.' }],
         returns: 'the exact Cordis effect disposer for this registration.',
         throws: ['when the directory is relative or contains a NUL byte.'],
+      },
+      {
+        signature: 'registerProtectedWriteRoot(directory: string): () => void',
+        description: 'Register a local directory for capability-specific write checks. The registration does not change the resolved sandbox policy.',
+        parameters: [{ name: 'directory', description: 'Absolute path to a directory on the execution host.' }],
+        returns: 'Disposer for this registration.',
+        throws: ['When a directory is relative or contains a NUL byte.'],
+      },
+      {
+        signature: 'getProtectedWriteRoots(): readonly string[]',
+        description: 'Snapshot the roots for a capability\'s explicit checks on this host.',
+        parameters: [],
+        returns: 'A detached list of distinct registered paths.',
       },
       {
         signature: 'overrideOf(session: Session): SandboxMode | undefined',

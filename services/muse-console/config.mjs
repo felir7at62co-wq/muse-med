@@ -2,6 +2,7 @@
 import {isAbsolute} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {loadKnowledgeSources} from './knowledge-pages.mjs';
+import {categoryId} from './categories.mjs';
 
 const fail=message=>{throw Error('Invalid console configuration: '+message);};
 
@@ -100,6 +101,15 @@ function wholeNumber(env,name,fallback,min,max){
  return value;
 }
 
+// 默认风格 (owner 12-07): the 大类 (`manju`, `ai`, `real`, or its name) a new script takes when nothing names one; empty or unset: none, 未分.
+function categoryChoice(env,name){
+ const raw=env[name]?.trim();
+ if(!raw)return null;
+ const id=categoryId(raw);
+ if(id===null)fail(`${name} must be manju, ai, real or empty`);
+ return id;
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -175,6 +185,8 @@ export function loadConfig(env=process.env){
   moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
   // The 对照考试名单 the gateway's 剧壳 connector reads (exams.mjs).
   examFile:optionalPath(env,'MUSE_CONSOLE_EXAM_FILE'),
+  // The 考题 fingerprints the cloud Muse checks a write into its 知识库/ against (exam-guard.mjs).
+  examGuardFile:optionalPath(env,'MUSE_CONSOLE_EXAM_GUARD_FILE'),
   graphExtras:graphExtras(env),
   // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
   knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),
@@ -194,5 +206,8 @@ export function loadConfig(env=process.env){
   connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),
   // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
   candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
+  // The 风格 a new script takes when its hand-in, transcription folder, import or upload names none (owner 12-07: ai, set in deploy/console/console.env);
+  // unset or empty, a new script is 未分. Scripts already in the library are not touched by it (scripts.categories.apply does that, on a card).
+  defaultCategory:categoryChoice(env,'MUSE_CONSOLE_DEFAULT_CATEGORY'),
  });
 }

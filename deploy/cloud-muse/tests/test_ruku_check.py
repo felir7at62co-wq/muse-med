@@ -1,6 +1,7 @@
 """ruku_check: one entry for the checks before a drama goes into the script library."""
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import pathlib
@@ -107,3 +108,90 @@ class RukuCheck(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def args(self, **options):
+        return argparse.Namespace(**{'eps': None, 'skip': set(), 'lib': None, 'json': False, **options})
+
+    def library_world(self):
+        ws = pathlib.Path(self.tmp.name) / 'ws'
+        (ws / '剧本库' / '复燃-v2').mkdir(parents=True)
+        self.m.WORKSPACE = str(ws)
+        self.m.find_tool = lambda name: f'/tools/{name}'
+        calls = []
+        self.m.run = lambda cmd, timeout=900: calls.append(cmd) or (0, '✅ 库与源逐集一致')
+        root = pathlib.Path(self.tmp.name) / '复燃-7641538994336975897'
+        root.mkdir()
+        return ws, root, calls
+
+    def test_a_library_folder_that_is_not_there_is_reported_as_not_in_the_library_never_as_zero_episodes(self):
+        ws, root, calls = self.library_world()
+        status, lines = self.m.step_script('library', str(root), [], self.args())
+        text = '\n'.join(lines)
+        self.assertEqual(status, 'skip')
+        self.assertIn(f'未入库（未找到该路径：{ws / "剧本库" / "复燃"}）', text)
+        self.assertIn('名字相近的有：复燃-v2', text)
+        self.assertNotIn('库内 0 集', text)
+        self.assertEqual(calls, [])
+
+    def test_the_library_step_checks_the_library_folder_not_the_workspace_folder(self):
+        ws, root, calls = self.library_world()
+        lib = ws / '剧本库' / '复燃'
+        lib.mkdir()
+        (lib / '第1集.md').write_text('正文', encoding='utf-8')
+        status, _ = self.m.step_script('library', str(root), [], self.args())
+        self.assertEqual((status, calls), ('ok', [[sys.executable, '/tools/verify_library.py', str(lib)]]))
+        other = ws / '剧本库' / '复燃-v2'
+        (other / '第2集.md').write_text('正文', encoding='utf-8')
+        self.m.step_script('library', str(root), [], self.args(lib=str(other)))
+        self.assertEqual(calls[-1], [sys.executable, '/tools/verify_library.py', str(other)])
+
+    def test_a_library_folder_with_no_episode_files_is_empty_not_missing(self):
+        ws, root, calls = self.library_world()
+        (ws / '剧本库' / '复燃').mkdir()
+        status, lines = self.m.step_script('library', str(root), [], self.args())
+        self.assertEqual(status, 'review')
+        self.assertIn('里面没有 第N集.md', lines[0])
+        self.assertIn('不是没入库', lines[0])
+        self.assertEqual(calls, [])
+
+    def must_data(self, **episode):
+        e = {'episode': 1, 'frames': [], 'not_in_table': [], 'exempt': [], 'not_in_record': [], **episode}
+        return {'episodes': [e], 'missing_review': {}, 'totals': {'episodes': 1, 'frames': 6}}
+
+    def run_must(self, data):
+        self.m.find_tool = lambda name: '/tools/suspect_frames.py'
+        self.m.run = lambda cmd, timeout=900: (0, json.dumps(data))
+        return self.m.step_script('must', str(self.root), [], self.args())
+
+    def test_declared_extras_are_listed_apart_and_do_not_make_the_must_step_unfinished(self):
+        status, lines, exempt = self.run_must(self.must_data(exempt=['竞标者若干', '评委若干']))
+        self.assertEqual(status, 'ok')
+        self.assertTrue(lines[0].startswith('合计：共 1 集，要打开 6 帧') and '已声明豁免 2 个名字（不计入）' in lines[0])
+        self.assertEqual(len(exempt), 1)
+        self.assertIn('竞标者若干、评委若干', exempt[0])
+        self.assertIn('豁免（群演）', exempt[0])
+        status, lines, exempt = self.run_must(self.must_data(exempt=['评委若干'], not_in_table=['路人甲']))
+        self.assertEqual(status, 'review')
+        self.assertIn('人物行里有、人物表里没有：路人甲', '\n'.join(lines))
+
+    def test_the_must_step_prints_exact_totals_when_it_cuts_its_list(self):
+        missing = {str(n): [f'f{n:04d}.jpg'] for n in range(1, 21)}
+        data = self.must_data()
+        data['missing_review'] = missing
+        status, lines, _ = self.run_must(data)
+        self.assertEqual(status, 'fail')
+        self.assertIn('回帧核对.md 缺 20 帧（20 集）', lines[0])
+        self.assertIn('缺帧的集只列了前 16 集，实际 20 集', '\n'.join(lines))
+        self.assertEqual(len([l for l in lines if '还没有 1 帧' in l]), 16)
+
+    def test_the_band_step_keeps_the_first_line_and_the_totals_when_the_list_is_cut(self):
+        out = '\n'.join(['本次列出 12 条，完整 131 条，完整清单见 /x/work/证据-subtitle_band_check-20261207.txt', '字幕带自检  d  阈值 100（弱 60）']
+                        + [f'   疑似  第{n}集 记录第 {n} 行  1.00s  f{n}.jpg  得分 120' for n in range(1, 30)]
+                        + ['合计：共 55 集｜查 900 行｜疑似 40 条（20 集）｜弱 91 条（30 集）｜检不了 3 行｜时间对不上 0 条', '结论：有疑似。逐帧打开列出的图'])
+        self.m.find_tool = lambda name: '/tools/subtitle_band_check.py'
+        self.m.run = lambda cmd, timeout=900: (1, out)
+        status, lines = self.m.step_script('band', str(self.root), [], self.args())
+        self.assertEqual(status, 'fail')
+        self.assertTrue(lines[0].startswith('本次列出 12 条，完整 131 条'))
+        self.assertTrue(any(l.startswith('合计：共 55 集') for l in lines))
+        self.assertTrue(lines[-1].startswith('结论：有疑似'))

@@ -9,11 +9,13 @@
  */
 import {createHash} from 'node:crypto';
 import http from 'node:http';
+import {CATEGORIES} from './categories.mjs';
 
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
 const PERIODS=['day','week','month'];
-const RANK_CATEGORIES=['manju','ai','real'],RANK_KINDS=['collected','board','douyin-gain','douyin-collected'];
+// 大类 ids are the library's 风格 ids too (categories.mjs), so the station's list is written once here.
+const RANK_CATEGORIES=CATEGORIES,RANK_KINDS=['collected','board','douyin-gain','douyin-collected'];
 const DAY=/^20\d{2}-\d{2}-\d{2}$/;
 // A range of Beijing dates: both ends or neither when `closed`, otherwise either end alone; never backwards.
 const rangeOK=(from,to,closed)=>(from===undefined||DAY.test(from))&&(to===undefined||DAY.test(to))&&(!closed||(from===undefined)===(to===undefined))&&!(from&&to&&from>to);
@@ -396,7 +398,7 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * One page of Douyin's 全部收录: every drama seen in the daily topic readings or in a member's Douyin search.
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{sort:'heat'|'gain'|'recent',page:number,limit:number,category?:string|null,from?:string,to?:string,q?:string}} query Order, page and size (1–100), 大类, first-collected dates (either end may be left out) and a search over drama, topic and 合集 names.
-   * @returns {Promise<{items:object[],total:number,page:number,limit:number}|null>} The station's `DouyinCollectionPage`, or null when the station reads no topics (503).
+   * @returns {Promise<{items:object[],total:number,page:number,limit:number,latestReadingDay?:string|null}|null>} The station's `DouyinCollectionPage` (`latestReadingDay` is the newest topic reading day), or null when the station reads no topics (503).
    */
   async douyinCollection(viewer,{sort,page,limit,category=null,from,to,q=''}){
    if(!['heat','gain','recent'].includes(sort)||!pageOK(page,limit)||category!==null&&!RANK_CATEGORIES.includes(category)||!rangeOK(from,to,false)||typeof q!=='string'||q.length>200)throw new SourceError('invalid');

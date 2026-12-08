@@ -10,6 +10,7 @@ import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from
 import {MUSE,whoReader,whoText} from '../who.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
+import {DEFAULT_CATEGORIES} from '../categories.mjs';
 
 /** Marks the name of an account the organization copy lists as 已停用; its past work keeps the name. */
 const STOPPED='<span class="tag">已停用</span>';
@@ -203,9 +204,17 @@ function originCell(base,facts){
 
 // 受众 first (owner 11-30), then 题材 and 标签; a kind only the system filled says so.
 const systemOnly=list=>list.length&&list.every(tag=>tag.by===SYSTEM)?'<span class="sys">系统</span>':'';
-function audienceChips(tags){
+// 风格 (owner 12-07): the data board's 大类, shown with the station's names; 「默认」 says it took the configured default, 「推断」 that Muse inferred it.
+const CATEGORY_COLOR={manju:'teal',ai:'blue',real:'green'};
+function categoryChip(row,categories=DEFAULT_CATEGORIES){
+ const found=row.category?categories.find(item=>item.id===row.category):null;
+ if(!found)return '<span class="tg c-gray">风格未分</span>';
+ const mark=row.category_inferred?'<span class="sys">推断</span>':row.category_by===SYSTEM?'<span class="sys" title="新剧本没写风格，按配置的默认风格记的，人改了就不再动">默认</span>':'';
+ return `${chip(CATEGORY_COLOR[found.id],found.label)}${mark}`;
+}
+function audienceChips(tags,category=''){
  const audience=tags.audience.length?tags.audience.map(tag=>`<span class="tg aw">${escape(tag.value)}</span>`).join('')+systemOnly(tags.audience):'<span class="tg c-gray">受众未定</span>';
- return `<span class="aud">${audience}${tags.genre.map(tag=>chip('gray',tag.value)).join('')}${tags.custom.map(tag=>chip('blue',tag.value)).join('')}</span>`;
+ return `<span class="aud">${category}${audience}${tags.genre.map(tag=>chip('gray',tag.value)).join('')}${tags.custom.map(tag=>chip('blue',tag.value)).join('')}</span>`;
 }
 
 // 来源, 做法, 受众, 标签, 组, the original drama's spend and 待补; each select's first option names it and means 不限.
@@ -276,17 +285,18 @@ function originCard({base,here,origin,initialVersion,facts,canEdit,csrf,nameOf,w
  return `<div class="card sec" id="origin"><h3>来源 · 做法</h3><div class="kv3">${rows.join('')}</div>${edit}</div>`;
 }
 
-const ACTIONS={set:'改',guess:'系统猜',hand_in:'Muse 交稿',undo:'撤回',restore:'恢复',migrate:'按旧字段填',infer:'Muse 推断'};
+const ACTIONS={set:'改',guess:'系统猜',hand_in:'Muse 交稿',undo:'撤回',restore:'恢复',migrate:'按旧字段填',infer:'Muse 推断',default:'按默认风格记',folder:'说明文件写的',decide:'主人定'};
 const listText=(kind,values)=>values.length?values.map(value=>valueLabel(kind,value)).join('、'):'（空）';
 const kindLabel=kind=>TAG_KIND_LABELS[kind]??CHOICE_LABELS[kind]??LINEAGE_LABELS[kind]??(kind===SEGMENT_KIND?SEGMENT_LABEL:'');
 
 // 受众与标签 (owner 11-30): 受众 first, as plain text (common ones are suggested, any other is fine), then 题材 and 标签.
 // 记录 lists every change of these and of 来源 · 做法, with 撤回 (while it still holds) and 恢复.
-function tagsCard({here,tags,tagLog,canEdit,csrf,nameOf,audiences=[]}){
+function tagsCard({here,tags,tagLog,canEdit,csrf,nameOf,audiences=[],category=null,categories=DEFAULT_CATEGORIES}){
  if(!tags)return '';
  const marks=list=>{const people=[...new Set(list.map(tag=>tag.by===SYSTEM?'系统':nameOf(tag.by)))];return people.length?`<span class="sys">${escape(people.join('、'))}</span>`:'';};
- const view=`<div class="aud">${tags.audience.length?tags.audience.map(tag=>`<span class="tg aw">${escape(tag.value)}</span>`).join('')+marks(tags.audience):'<span class="tg c-gray">受众未定</span>'}</div>${tags.genre.length||tags.custom.length?`<div class="aud">${tags.genre.map(tag=>chip('gray',tag.value)).join('')}${tags.custom.map(tag=>chip('blue',tag.value)).join('')}${marks([...tags.genre,...tags.custom])}</div>`:''}`;
- const edit=canEdit?`<details><summary class="btn ghost sm">改</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}${['audience','genre','custom'].map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><input type="text" name="values_${kind}" value="${escape(tags[kind].map(tag=>tag.value).join('、'))}" aria-label="${TAG_KIND_LABELS[kind]}">`).join('')}${audiences.length?`<span></span><span class="hint">常用受众：${escape(audiences.join('、'))}；也可以直接写别的</span>`:''}<span></span><span><button class="btn sm dark" type="submit">保存</button></span></form></details>`:'';
+ const style=categoryChip({category:category?.value??null,category_by:category?.by??null,category_inferred:category?.inferred?1:0},categories);
+ const view=`<div class="aud"><span class="note">风格</span>${style}</div><div class="aud">${tags.audience.length?tags.audience.map(tag=>`<span class="tg aw">${escape(tag.value)}</span>`).join('')+marks(tags.audience):'<span class="tg c-gray">受众未定</span>'}</div>${tags.genre.length||tags.custom.length?`<div class="aud">${tags.genre.map(tag=>chip('gray',tag.value)).join('')}${tags.custom.map(tag=>chip('blue',tag.value)).join('')}${marks([...tags.genre,...tags.custom])}</div>`:''}`;
+ const edit=canEdit?`<details><summary class="btn ghost sm">改</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}<span>风格</span><select name="choice_category" aria-label="风格"><option value="">未分</option>${categories.map(item=>`<option value="${item.id}"${category?.value===item.id?' selected':''}>${escape(item.label)}</option>`).join('')}</select>${['audience','genre','custom'].map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><input type="text" name="values_${kind}" value="${escape(tags[kind].map(tag=>tag.value).join('、'))}" aria-label="${TAG_KIND_LABELS[kind]}">`).join('')}${audiences.length?`<span></span><span class="hint">常用受众：${escape(audiences.join('、'))}；也可以直接写别的</span>`:''}<span></span><span><button class="btn sm dark" type="submit">保存</button></span></form></details>`:'';
  const who=actor=>actor===SYSTEM?'系统':escape(nameOf(actor));
  const log=tagLog.length?`<details><summary class="btn ghost sm">记录</summary><div class="tw tlog">${tagLog.map(entry=>`<div class="row"><span class="note">${escape(time(entry.at))}</span><span>${who(entry.actor)}</span><span>${kindLabel(entry.kind)}</span><span>${entry.undone?'<s>':''}${escape(ACTIONS[entry.action]??entry.action)}：${escape(listText(entry.kind,entry.before))} → ${escape(listText(entry.kind,entry.after))}${entry.undone?'</s>':''}</span><span>${canEdit?(entry.canUndo?`<form method="post" action="${escape(here+'/tags/undo')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">撤回</button></form>`:'')+`<form method="post" action="${escape(here+'/tags/restore')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">恢复</button></form>`:''}</span></div>`).join('')}</div></details>`:'';
  return `<div class="card sec" id="tags"><h3>受众与标签</h3>${view}<div class="flt">${edit}${log}</div></div>`;
@@ -370,7 +380,7 @@ const actForm=({base,id,action,act,label,cls,csrf,back,button='btn sm scr-act'})
  *  holding group), so an action never changes the row's height.
  * @returns {string} The row, keyed `s<id>` for live updates, with its 放回 box when the viewer may put it back.
  */
-export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={select:false,release:false,holdTask:false},release=[],csrf='',back='',did=null,error=null,nameOf,disabledOf=()=>false,exam=false}){
+export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={select:false,release:false,holdTask:false},release=[],csrf='',back='',did=null,error=null,nameOf,disabledOf=()=>false,exam=false,categories=DEFAULT_CATEGORIES}){
  const [state,label]=STATUS[row.state??row.status]??['off',row.status];
  const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
  const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
@@ -389,7 +399,7 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  if(stamp)meta.push(escape(stamp));
  // Title, who holds it, what to do, then the script's own line.
  return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
-${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]})}
+${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]},categoryChip(row,categories))}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
@@ -433,10 +443,12 @@ const WHO_TABS=[['all','全部'],['free','没人做'],['ours','我们组的'],['
  *  对照考试 page (null hides its button), and the address of the page script (versioned by the server).
  * @returns {string} Page body.
  */
-export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),tab='all',nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},disabledOf=()=>false,facts=row=>({claim:claimOf(row.claim)}),csrf='',back='',did=null,error=null,upload=null,exams=null,title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
+export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),tab='all',nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},disabledOf=()=>false,facts=row=>({claim:claimOf(row.claim)}),csrf='',back='',did=null,error=null,upload=null,exams=null,title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]},categories=DEFAULT_CATEGORIES,categoryCounts=null}){
  const keep=tab==='all'?null:tab;
  const link=changes=>base+'/scripts'+query({status,sort,q,who:keep,...filters,...changes});
- const lines=rows.map(row=>scriptRow(row,{base,heat,who,nameOf,disabledOf,csrf,back,...facts(row),did:did?.id===row.id?did.kind:null,error:error?.id===row.id?error.code:null}));
+ const lines=rows.map(row=>scriptRow(row,{base,heat,who,nameOf,disabledOf,csrf,back,categories,...facts(row),did:did?.id===row.id?did.kind:null,error:error?.id===row.id?error.code:null}));
+ // 风格 (owner 12-07): 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with how many each holds under the other choices; a chosen 风格 links to its 榜 and its 候选.
+ const styled=categoryCounts?`${seg([{label:`全部 ${number(categoryCounts.all)}`,on:!filters.category,href:link({category:null,page:null,cursor:null})},...categories.map(item=>({label:`${escape(item.label)} ${number(categoryCounts[item.id]??0)}`,on:filters.category===item.id,href:link({category:item.id,page:null,cursor:null})})),{label:`未分 ${number(categoryCounts.unset)}`,on:filters.category==='unset',href:link({category:'unset',page:null,cursor:null})}],'风格')}${categories.some(item=>item.id===filters.category)?`<span class="note"><a href="${escape(base+'/data?category='+filters.category)}">这类的榜</a> · <a href="${escape(base+'/tasks?view=candidates&category='+filters.category)}">这类的候选</a></span>`:''}`:'';
  const stat=(label,value,cls='',note='全部剧本内')=>`<div class="stat"><span class="sl">${label}<span class="est">${note}</span></span><span class="sv${cls}">${value}</span></div>`;
  const sample=stats.sample,cpmNote='有字/分钟数据的剧本内';
  const cpmStat=sample>=3?stat('字/分钟 中位数 · '+number(stats.lowDensity)+' 部偏薄',stats.medianCpm===null?'—':number(Math.round(stats.medianCpm)),'',cpmNote)
@@ -445,7 +457,7 @@ export function scriptsBody({base,scriptSrc=base+'/assets/library.js',rows,stats
 ${upload?uploadPanel({base,csrf,...upload}):''}
 <div class="stats">${stat('定稿',number(stats.final),' big')}${stat('集数',number(stats.episodes))}${stat('字数',number(stats.chars))}${cpmStat}</div>
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}
-${seg(WHO_TABS.map(([id,text])=>({label:text,on:tab===id,href:link({who:id==='all'?null:id,page:null,cursor:null})})),'谁在做')}
+${seg(WHO_TABS.map(([id,text])=>({label:text,on:tab===id,href:link({who:id==='all'?null:id,page:null,cursor:null})})),'谁在做')}${styled}
 <form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
 ${filterForm({base,status,sort,q,tab,filters,options})}
 <p class="swipehint" aria-hidden="true">${icon(ICONS.right)}左右滑动看其余列</p><div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
@@ -461,7 +473,7 @@ ${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null,feishuScheduleHref?:string|null,disabledOf?:(account:string)=>boolean}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it, a line saying why it was not saved, and a draft link for authorized managers when enabled. Disabled accounts, which `disabledOf` names, keep their names marked 已停用.
  * @returns {string} Page body.
  */
-export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,hold=null,release=[],mayHoldTask=false,did=null,error=null,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),disabledOf=()=>false,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
+export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,hold=null,release=[],mayHoldTask=false,did=null,error=null,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],category=null,categories=DEFAULT_CATEGORIES,tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),disabledOf=()=>false,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
  const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
@@ -471,6 +483,8 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,vers
   if(signed)meta.push(escape(signed)+(item.account&&disabledOf(item.account)?' '+STOPPED:''));
   if(VERSION_SOURCES[item.source])meta.push(escape(VERSION_SOURCES[item.source]));
   const changed=changedText(item.changed);if(changed)meta.push(escape(changed));
+  // A version that went in with reminders says so, with what they were and who said it could go in (owner 12-07).
+  if(item.reminders?.length)meta.push(`<details class="rem"><summary>带提醒交的 · ${escape(item.allowed_by?'谁让交的：'+item.allowed_by:'没写谁让交的')}</summary>${item.reminders.map(text=>`<div class="note">${escape(text)}</div>`).join('')}</details>`);
   return `<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${meta.join(' · ')}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`;
  });
  // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.
@@ -518,7 +532,7 @@ ${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${factLine}
-${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,initialVersion:versions.at(-1),facts,canEdit,csrf:hidden,nameOf,who,disabledOf,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
+${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,initialVersion:versions.at(-1),facts,canEdit,csrf:hidden,nameOf,who,disabledOf,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences,category,categories})}${transcriptions}${versionCard}</div></details>
 <details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
 <div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
 ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>

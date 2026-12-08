@@ -154,7 +154,9 @@ test('supplier refusal remains uncertain and writes only approved diagnostic fie
  const env=await fixture(t,async()=>{throw new AsrProviderError('flash','http',new Response('synthetic-secret-body',{status:429,headers:{'X-Api-Status-Code':'45000081'}}));});
  const job=await env.submit();await env.service.idle();const result=await env.service.get('alice',job.id),saved=(await receipts(env.root))[0].job;
  assert.equal(result.status,'uncertain');assert.equal(result.error_code,'provider_rejected');
- assert.deepEqual(saved.providerFailure,{code:'provider_rejected',operation:'flash',reason:'http',httpStatus:429,providerCode:'45000081'});
+ const {attempts,firstFailedAtMs,lastFailedAtMs,...failure}=saved.providerFailure;
+ assert.deepEqual(failure,{code:'provider_rejected',operation:'flash',reason:'http',httpStatus:429,providerCode:'45000081'});
+ assert.equal(attempts,1);assert.ok(Number.isFinite(firstFailedAtMs));assert.equal(lastFailedAtMs,firstFailedAtMs);
  assert.doesNotMatch(JSON.stringify({result,saved}),/synthetic-secret-body|accessToken|apiKey|stack|cause/);
  assert.equal(result.poolId,undefined);assert.equal(result.appId,undefined);assert.equal(result.quotaGroup,undefined);
 });

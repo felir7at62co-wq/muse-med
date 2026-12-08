@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { ScheduleId, ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule/client'
@@ -10,7 +10,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { ScheduleCreateCard, type ScheduleCreateCardProps } from '../src/client/ScheduleCreateCard.tsx'
 import { narrowScheduleRecord, scheduleCreateCardModel } from '../src/client/schedule-create-card.ts'
-import { zoneLabel } from '../src/client/schedule-format.ts'
+import { nextRunParts, zoneLabel } from '../src/client/schedule-format.ts'
 import { en, zh } from '../src/client/task-manager-locales.ts'
 
 type ToolBlock = ToolCallViewProps['block']
@@ -44,7 +44,19 @@ const hostTask = { kind: 'rrule',
   updatedAt: '2026-10-01T00:00:00.000Z',
 }
 
-afterEach(cleanup)
+const NOW = Date.parse('2026-09-30T12:00:00.000Z')
+beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(NOW) })
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/** The card's next-run text for a task that runs at `scheduledAt`, on the pinned clock. */
+function nextText(scheduledAt: string, dictionary: typeof en | typeof zh = en): string {
+  const translate = makeTranslate(dictionary)
+  const parts = nextRunParts(scheduledAt, translate('time.locale'), NOW, translate)
+  return translate('card.next', { time: `${parts.absolute} ${parts.relative}` })
+}
 
 /** One running call block carrying the model's own arguments. */
 function running(args: unknown = ARGS): ToolBlock {
@@ -204,17 +216,20 @@ describe('scheduleCreateCardModel', () => {
 })
 
 describe('ScheduleCreateCard', () => {
-  it('shows the task title, its frequency, and an open action carrying the exact task id', () => {
+  it('shows the task as one line: its title as the open action carrying the exact task id, its frequency, and its next run', () => {
     const openTaskDetail = vi.fn()
-    render(<ScheduleCreateCard {...props(settled(dailyTask), openTaskDetail)} />)
+    const view = render(<ScheduleCreateCard {...props(settled(dailyTask), openTaskDetail)} />)
     expect(screen.getByText('Check the deployment')).toBeDefined()
     expect(screen.getByText(`Daily at 23:00 (${zoneLabel('Asia/Shanghai', makeTranslate(en))})`)).toBeDefined()
+    expect(screen.getByText(nextText(dailyTask.scheduledAt))).toBeDefined()
+    // The title is the one control; nothing else on the line is a button, and no box draws it as a card.
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    expect(view.container.querySelector('[data-tool="schedule_create"]')?.textContent)
+      .toBe(`Check the deploymentDaily at 23:00 (${zoneLabel('Asia/Shanghai', makeTranslate(en))})${nextText(dailyTask.scheduledAt)}`)
     const open = screen.getByRole('button', { name: 'Open task details: Check the deployment' })
+    expect(open.textContent).toBe('Check the deployment')
     fireEvent.click(open)
     expect(openTaskDetail).toHaveBeenCalledExactlyOnceWith('task-daily' as ScheduleId)
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
-    expect(openTaskDetail).toHaveBeenCalledTimes(2)
-    expect(openTaskDetail).toHaveBeenLastCalledWith('task-daily' as ScheduleId)
   })
 
   it('renders a created cron task with its described sentence and opens that exact task', () => {
@@ -222,7 +237,7 @@ describe('ScheduleCreateCard', () => {
     render(<ScheduleCreateCard {...props(settled(cronTask), openTaskDetail)} />)
     expect(screen.getByText('Check the deployment')).toBeDefined()
     expect(screen.getByText(`Mon–Fri every 15 minutes during hours 09–17 (${zoneLabel('Asia/Shanghai', makeTranslate(en))})`)).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Open' })).toBeDefined()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Open task details: Check the deployment' }))
     expect(openTaskDetail).toHaveBeenCalledExactlyOnceWith('task-cron' as ScheduleId)
   })
@@ -252,7 +267,7 @@ describe('ScheduleCreateCard', () => {
   it('opens the task in the active locale', () => {
     render(<ScheduleCreateCard {...props(settled(dailyTask), vi.fn(), makeTranslate(zh))} />)
     expect(screen.getByRole('button', { name: '打开任务详情：Check the deployment' })).toBeDefined()
-    expect(screen.getByRole('button', { name: '打开' })).toBeDefined()
+    expect(screen.getByText(nextText(dailyTask.scheduledAt, zh))).toBeDefined()
   })
 
   it('shows the weekly frequency in the active locale', () => {
@@ -298,20 +313,38 @@ describe('ScheduleCreateCard', () => {
     expect(openTaskDetail).toHaveBeenCalledExactlyOnceWith('task-daily' as ScheduleId)
   })
 
-  it('keeps the delivery card text steps, icon frame, and box', () => {
+  it('states a paused or ended task without a next run, and an active one with it', () => {
+    const paused: ScheduleCatalogEntry = { ...changedTask, status: 'paused' }
+    const ended: ScheduleCatalogEntry = { ...changedTask, status: 'ended' }
+    const { rerender } = render(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={paused} />)
+    expect(screen.queryByText(/^Next: /)).toBeNull()
+    rerender(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={ended} />)
+    expect(screen.queryByText(/^Next: /)).toBeNull()
+    rerender(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={changedTask} />)
+    expect(screen.getByText(nextText(changedTask.scheduledAt))).toBeDefined()
+  })
+
+  it('shows no next run for a call that has no task yet, a failed creation, or a deleted task', () => {
+    render(<ScheduleCreateCard {...props(running())} />)
+    expect(screen.queryByText(/^Next: /)).toBeNull()
+    cleanup()
+    render(<ScheduleCreateCard {...props(settled(undefined, { text: 'failed' }))} />)
+    expect(screen.queryByText(/^Next: /)).toBeNull()
+    cleanup()
+    render(<ScheduleCreateCard {...props(settled(dailyTask))} currentTask={null} />)
+    expect(screen.queryByText(/^Next: /)).toBeNull()
+  })
+
+  it('draws the line as text: no box, fill, border, or icon tile, with the title in the primary 500 weight over a tertiary rule', () => {
     const stylesheet = readFileSync(resolve(import.meta.dirname, '../src/client/ScheduleCreateCard.module.css'), 'utf8')
-    expect(stylesheet).toMatch(/\.title\s*\{[^}]*font-size:\s*13px;[^}]*line-height:\s*20px;[^}]*font-weight:\s*500;/)
-    const frequency = /\.frequency\s*\{([^}]*)\}/.exec(stylesheet)?.[1] ?? ''
-    expect(frequency).toMatch(/color:\s*var\(--dsw-alias-label-tertiary\);/)
-    expect(frequency).toMatch(/font-size:\s*10px;/)
-    expect(frequency).toMatch(/line-height:\s*16px;/)
-    const card = /\.card\s*\{([^}]*)\}/.exec(stylesheet)?.[1] ?? ''
-    expect(card).toMatch(/padding:\s*8px 10px;/)
-    expect(card).toMatch(/border-radius:\s*var\(--dsw-radius-lg\);/)
-    expect(card).toMatch(/background:\s*var\(--card-fill\);/)
-    expect(stylesheet).toMatch(/\.card:has\(\.cardOpen\):hover\s*\{[^}]*background:\s*var\(--card-hover\);/)
-    expect(stylesheet).toMatch(/\.row\s*\{[^}]*min-height:\s*44px;/)
-    expect(stylesheet).toMatch(/\.cardOpen\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/)
-    expect(stylesheet).toMatch(/\.leading\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;[^}]*border-radius:\s*10px;/)
+    const rule = (name: string): string => new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? ''
+    expect(rule('line')).toMatch(/font-size:\s*13px;/)
+    expect(rule('line')).toMatch(/line-height:\s*20px;/)
+    expect(rule('line')).not.toMatch(/border|background|padding/)
+    expect(stylesheet).toMatch(/\.title,\s*\.titleButton\s*\{[^}]*font-weight:\s*500;/)
+    expect(rule('meta')).toMatch(/color:\s*var\(--dsw-alias-label-tertiary\);/)
+    expect(rule('meta')).toMatch(/font-size:\s*12px;/)
+    expect(stylesheet).toMatch(/\.meta \+ \.meta::before\s*\{[^}]*content:\s*"\\00b7";/)
+    expect(stylesheet).not.toMatch(/\.(card|cardOpen|leading|openButton)\b/)
   })
 })

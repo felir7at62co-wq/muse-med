@@ -345,7 +345,7 @@ test('root opens a 考题 once its exam is over with exam-open: it keeps when, t
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('the exam file is an optional absolute path',()=>{
+test('the exam file and the fingerprint file are optional absolute paths',()=>{
  const dir=mkdtempSync(join(tmpdir(),'muse-console-exam-config-'));
  try{
   const roles=join(dir,'roles.json'),services=join(dir,'services.json');
@@ -355,6 +355,9 @@ test('the exam file is an optional absolute path',()=>{
   assert.equal(loadConfig(env).examFile,null);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_EXAM_FILE:'/x/exams.json'}).examFile,'/x/exams.json');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_EXAM_FILE:'exams.json'}),/absolute/);
+  assert.equal(loadConfig(env).examGuardFile,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_EXAM_GUARD_FILE:'/x/exam-guard.json'}).examGuardFile,'/x/exam-guard.json');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_EXAM_GUARD_FILE:'exam-guard.json'}),/absolute/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -364,9 +367,9 @@ async function serve(){
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=accounts[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
- const examFile=join(dir,'exams.json');
+ const examFile=join(dir,'exams.json'),examGuardFile=join(dir,'exam-guard.json');
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},cookieName:'__Host-muse',
-  stopListFile:null,viewersFile:null,examFile};
+  stopListFile:null,viewersFile:null,examFile,examGuardFile};
  const secret=formSecret(state);
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -375,7 +378,7 @@ async function serve(){
  const page=(token,path)=>fetch(origin+'/console'+path,{redirect:'manual',headers:{cookie:'__Host-muse='+token}});
  const post=(token,path,fields)=>fetch(origin+'/console'+path,{method:'POST',redirect:'manual',
   headers:{cookie:'__Host-muse='+token,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,csrf:formToken(secret,token)}).toString()});
- return {state,api,page,post,examFile,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {state,api,page,post,examFile,examGuardFile,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('every Muse sees a held drama listed with its entry\'s sentence and no text, while people read it on the web as before',async()=>{
@@ -476,6 +479,7 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   const file=JSON.parse(readFileSync(app.examFile,'utf8'));
   assert.deepEqual(file.holds.map(group=>group.note),[examNote('learn','video')]);
   assert.ok(file.holds[0].names.includes(dramaKey('豪门爆款二')));
+  assert.deepEqual(JSON.parse(readFileSync(app.examGuardFile,'utf8')).entries,[],'the fingerprints are written beside it, and hold 考题 entries only');
   const shown=(await html('tok-adm',`/exams?done=added&id=${listed.id}&held=2`)).text;
   assert.match(shown,/已加入对照考试名单，Muse 现在读不到这一族的剧本。这一条拦下 2 个剧本/);assert.match(shown,new RegExp(`id="e${listed.id}" data-did="1"`));
   assert.match(shown,/2 个剧本/);assert.match(shown,/剧本和成片/);assert.match(shown,/《豪门模板》/);assert.match(shown,/标交卷/);assert.match(shown,/改编考试/);

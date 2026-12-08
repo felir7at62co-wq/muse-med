@@ -2919,8 +2919,50 @@ describe('defineTool validation (the runtime-validation Agent Note, part 1)', ()
     const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('c1'), name: 'reader', arguments: {} })
     expect(result.isError).toBe(true)
     expect(result.content[0]).toMatchObject({
-      text: 'Error: invalid arguments: missing required property "path"',
+      text: 'Error: invalid arguments: missing required property "path"; received no properties',
     })
+  })
+
+  it('names the properties that were sent when a required one is missing, without their values', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineContentToolFixture({
+      name: 'messenger',
+      description: 'sends a message',
+      parameters: { to: { type: 'string', required: true }, message: { type: 'string', required: true } },
+      async execute(args) {
+        return [{ type: 'text', text: args.message }]
+      },
+    }))
+    const run = async (args: Record<string, unknown>) => {
+      const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('c1'), name: 'messenger', arguments: args })
+      expect(result.isError).toBe(true)
+      return result.error?.message
+    }
+    expect(await run({ to: 'worker', content: 'continue' })).toBe(
+      'invalid arguments: missing required property "message"; received properties: "to" (string, length 6), "content" (string, length 8)')
+    expect(await run({ to: 'worker', list: ['x'], nothing: null, count: 3 })).toBe(
+      'invalid arguments: missing required property "message"; received properties: "to" (string, length 6), '
+      + '"list" (array), "nothing" (null), "count" (number)')
+    // A violation that is not a missing property keeps its original text: the properties are all present.
+    expect(await run({ to: 'worker', message: 3 })).toBe('invalid arguments: "message" must be a string')
+    const many = Object.fromEntries(Array.from({ length: 15 }, (_, index) => [`extra${index}`, index]))
+    const long = await run(many)
+    expect(long).toContain('"extra11" (number) and 3 more')
+    expect(long).not.toContain('extra12')
+    expect(await run({ ['x'.repeat(60)]: 'v' })).toContain(`"${'x'.repeat(40)}" (string, length 1)`)
+  })
+
+  it('keeps a nested missing property as it was, since the sent top-level properties would not help', () => {
+    const error = new ToolArgsError(['missing required property "request.expected_revision"'], { request: { x: 1 } })
+    expect(error.message).toBe('invalid arguments: missing required property "request.expected_revision"')
+    expect(new ToolArgsError(['missing required property "servers[1].host"'], { servers: [] }).message)
+      .toBe('invalid arguments: missing required property "servers[1].host"')
+  })
+
+  it('does not summarise arguments that are not an object', () => {
+    expect(new ToolArgsError(['missing required property "a"'], 'text').message).toBe('invalid arguments: missing required property "a"')
+    expect(new ToolArgsError(['missing required property "a"'], [1]).message).toBe('invalid arguments: missing required property "a"')
+    expect(new ToolArgsError(['missing required property "a"'], null).message).toBe('invalid arguments: missing required property "a"')
   })
 
   it('runs execute normally when args are valid', async () => {
@@ -2963,7 +3005,7 @@ describe('defineTool validation (the runtime-validation Agent Note, part 1)', ()
     const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: ToolCallId('c1'), name: 'reader', arguments: {} })
     expect(result.isError).toBe(true)
     expect(result.error).toEqual({
-      message: 'invalid arguments: missing required property "path"',
+      message: 'invalid arguments: missing required property "path"; received no properties',
       info: { name: 'ToolArgsError', code: 'INVALID_ARGS' },
     })
   })

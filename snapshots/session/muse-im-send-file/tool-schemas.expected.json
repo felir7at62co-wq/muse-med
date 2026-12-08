@@ -2,7 +2,7 @@
   "initial": [
     {
       "name": "im_send",
-      "description": "Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach the chats whose messages come to you and every chat on a connection you own. Replies go to the Bot assigned to that chat.",
+      "description": "Send a message or deliver a file to a chat app chat without waiting for someone to write first. You can reach every chat registered on a chat app connection, yours or another Bot's, groups and private chats. Replies go to the Bot assigned to that chat. A chat that is not yours is the user's to decide: before you write to one, say here which chat and what you will send, and ask first unless the user named it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -12,7 +12,7 @@
           },
           "chat": {
             "type": "string",
-            "description": "Chat name or its listed key. Omit it to use your one own chat. If a name is shared, use the name with its key"
+            "description": "Chat name or its listed key. Omit it to use your one own chat; name it for any other. If a name is shared, use the name with its key"
           },
           "files": {
             "type": "array",

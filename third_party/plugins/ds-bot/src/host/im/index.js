@@ -2487,17 +2487,19 @@ export function install(rt) {
     return [id, { state: status.state, ...(status.error !== undefined ? { error: status.error } : {}), at: status.at }]
   }))
 
-  // The chats a Bot can write to: those whose messages it answers (bound to it, or a
+  // The chats a Bot can read: those whose messages it answers (bound to it, or a
   // private chat that falls back to the connection's Bot) and, for the Bot a connection
   // belongs to, every chat registered on that connection, its groups and the owner's
-  // private chat included. Only connected ones can be written to. A chat goes by its
+  // private chat included. Muse (owner's 12-07 choice): with `everywhere` a Bot lists every chat
+  // registered on a connection, which is how `im_send` reaches the chats of other Bots; `own`
+  // still marks the chats it answers. Only connected ones can be written to. A chat goes by its
   // title; the key stands in where there is no title and is added where two share one.
   const ownsChat = (conn, chat, botId) => botId === conn.botId || resolveTarget(conn, chat)?.botId === botId
-  const chatsOfBot = (botId) => {
+  const chatsOfBot = (botId, { everywhere = false } = {}) => {
     const out = []
     for (const conn of Object.values(connections())) {
       for (const [chatKey, chat] of Object.entries(conn.chats ?? {})) {
-        if (!ownsChat(conn, chat, botId)) continue
+        if (!everywhere && !ownsChat(conn, chat, botId)) continue
         // A Bot's own chats: those it answers and, for the connection's Bot, the owner's private chat.
         const own = resolveTarget(conn, chat)?.botId === botId
           || (botId === conn.botId && chat.kind === 'direct' && chat.personId !== undefined && chat.personId === conn.paired?.[0]?.id)
@@ -2515,11 +2517,12 @@ export function install(rt) {
   // chat (so the main Bot reaches the owner), or its only chat; the rest of a connection's
   // chats are reached by name. A title two chats share picks neither: the listed names
   // tell them apart.
-  const pickChat = (chats, chatName) => {
+  // `fallback` is what an unnamed pick may choose from when the Bot has no chat of its own.
+  const pickChat = (chats, chatName, fallback = chats) => {
     const unnamed = chatName === undefined || chatName === ''
     const own = chats.filter(item => item.own)
     const matches = !unnamed ? chats.filter(item => item.name === chatName || item.chatKey === chatName || item.chat.title === chatName)
-      : own.length > 0 ? own : chats
+      : own.length > 0 ? own : fallback
     if (matches.length === 1) return { picked: matches[0] }
     return { error: unnamed || matches.length > 1 ? 'which' : 'unknown' }
   }
@@ -2540,18 +2543,11 @@ export function install(rt) {
     return richFeishu(conn) ? handle?.rich === true : handle?.canPush === true && chat.route !== undefined
   }
   const imSend = async (botId, chatName, body, files) => {
-    const chats = chatsOfBot(botId)
+    const chats = chatsOfBot(botId, { everywhere: true })
     const names = chats.map(item => item.name)
-    if (chats.length === 0) {
-      // Feedback 37abe00c: say what is missing and which chats there are, and who answers each.
-      const conns = Object.values(connections())
-      const others = conns.flatMap(conn => Object.entries(conn.chats ?? {}).map(([chatKey, chat]) => ({
-        name: chat.title || chatKey, platform: platformLabel(conn),
-        answeredBy: targetName(conn, resolveTarget(conn, chat)) ?? rt.botOf(conn.botId)?.name,
-      })))
-      return { error: 'none', chats: names, connections: conns.length, others }
-    }
-    const { picked, error } = pickChat(chats, chatName)
+    if (chats.length === 0) return { error: 'none', chats: names, connections: Object.keys(connections()).length }
+    // Without a name a Bot writes to its own chat; it does not pick one of the other chats on its own.
+    const { picked, error } = pickChat(chats, chatName, chats.filter(item => item.conn.botId === botId))
     if (picked === undefined) return { error, chats: names }
     const runner = runners.get(picked.conn.id)
     if (runner === undefined) return { error: 'offline', chats: names }
@@ -2572,7 +2568,7 @@ export function install(rt) {
       const current = conn?.chats?.[picked.chatKey]
       return accountId !== undefined && current !== undefined && conn.enabled !== false && conn.platform === picked.conn.platform
         && conn.account?.id === accountId && linkOf(conn) === legacy && conn.dshIm?.fingerprint === fingerprint
-        && ownsChat(conn, current, botId) && (legacy === undefined || canWriteFirst(conn, current))
+        && (legacy === undefined || canWriteFirst(conn, current))
     }
     const accepted = []
     const refused = []

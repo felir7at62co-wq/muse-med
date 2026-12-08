@@ -154,7 +154,7 @@ test('message_bot steers by default; on an idle Bot it opens the next turn', asy
   // Running: the message cuts into that turn instead of queuing.
   emit('b', 'turn/start', { turn: 1 })
   const busy = await tool('message_bot', { to: 'Writer', message: 'watch out' }, 'a')
-  assert.equal(busy, 'Delivered to Writer while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it. Writer now: working in its own chat for less than a minute, for the user; not read yet: 1 from Chief.')
+  assert.equal(busy, 'Delivered to Writer while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it. To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions. Writer now: working in its own chat for less than a minute, for the user; not read yet: 1 from Chief.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['steer', 'steer'])
 })
 
@@ -198,13 +198,26 @@ test('a quote\'s relative path starts from the working folder, and a private Bot
   assert.deepEqual(closed, { error: 'Not sent: Editor is a private Bot.' })
 })
 
+test('a message to a working Bot says how to stop it at once: stop_bot for a Main Bot, the Main Bot or the user otherwise', async (t) => {
+  const { emit, tool, stop } = await start(team())
+  t.after(stop)
+
+  emit('a', 'turn/start', { turn: 1 })
+  emit('b', 'turn/start', { turn: 1 })
+  const fromMain = await tool('message_bot', { to: 'Writer', message: 'hold on' }, 'a')
+  assert.match(fromMain, /To stop its current work now instead, use stop_bot; it can stop just one of the Bot's Sessions\./)
+  const fromWorker = await tool('message_bot', { to: 'Chief', message: 'hold on' }, 'b')
+  assert.match(fromWorker, /To stop its current work now instead, ask the Main Bot or the user to stop it\./)
+  assert.doesNotMatch(fromWorker, /stop_bot/)
+})
+
 test('message_bot when "queue" waits for the current work, and reply_to "user" always queues', async (t) => {
   const { agents, emit, tool, stop } = await start(team())
   t.after(stop)
 
   emit('b', 'turn/start', { turn: 1 })
   const queued = await tool('message_bot', { to: 'Writer', message: 'later', when: 'queue' }, 'a')
-  assert.equal(queued, 'Queued for Writer: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it. Writer now: working in its own chat for less than a minute, for the user.')
+  assert.equal(queued, 'Queued for Writer: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it. To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions. Writer now: working in its own chat for less than a minute, for the user.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['followup'])
 
   const toUser = await tool('message_bot', { to: 'Writer', message: 'tell them', reply_to: 'user', when: 'now' }, 'a')
@@ -221,14 +234,14 @@ test('a Bot busy in a group gets the message in its own chat, and the sender is 
 
   emit('gb', 'turn/start', { turn: 1 })
   const out = await tool('message_bot', { to: 'Writer', message: 'status?' }, 'a')
-  assert.equal(out, 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it. Writer now: working in group "Ops" for less than a minute. Your message does not reach its work in group "Ops". If it must not go on there, use stop_bot.')
+  assert.equal(out, 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it. Writer now: working in group "Ops" for less than a minute. It was delivered to its own chat only: its work in group "Ops" is a separate turn and does not see this request. If it must not go on there, use stop_bot.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['steer'])
   assert.equal(agents.get('gb'), undefined)
 
   // A non-Main sender gets no stop_bot hint.
   emit('ga', 'turn/start', { turn: 1 })
   const back = await tool('message_bot', { to: 'Chief', message: 'done' }, 'b')
-  assert.equal(back, 'Delivered to Chief. Its reply will arrive later as a new message; do not wait for it. Chief now: working in group "Ops" for less than a minute. Your message does not reach its work in group "Ops".')
+  assert.equal(back, 'Delivered to Chief. Its reply will arrive later as a new message; do not wait for it. Chief now: working in group "Ops" for less than a minute. It was delivered to its own chat only: its work in group "Ops" is a separate turn and does not see this request.')
 })
 
 test('a request steered into a running turn is recorded once and answered in a turn of its own', async (t) => {
@@ -502,7 +515,7 @@ test('message_bot names a running background part as another conversation', asyn
   t.after(stop)
   emit('b-bg', 'turn/start', { turn: 1 })
   const out = await tool('message_bot', { to: 'Writer', message: 'hi' }, 'a')
-  assert.match(out, /Your message does not reach its work in another of its conversations\. If it must not go on there, use stop_bot\.$/)
+  assert.match(out, /It was delivered to its own chat only: its work in another of its conversations is a separate turn and does not see this request\. If it must not go on there, use stop_bot\.$/)
 })
 
 test('stop_bot belongs to a Main Bot', async (t) => {
@@ -1000,7 +1013,7 @@ test('a message refused after the turn wrote text is not kept, and the refusal s
   turns.end('a')
   turns.take('b')
   emit('b', 'assistant/message', assistantText('Let me send Chief the summary.'))
-  assert.equal(await tool('message_bot', { to: 'Chief', message: 'The summary.' }, 'b'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was not kept: this turn already wrote text, and that goes up to Chief. Write the message in your final answer.')
+  assert.equal(await tool('message_bot', { to: 'Chief', message: 'The summary.' }, 'b'), 'Not sent: nothing was delivered. Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was not kept: this turn already wrote text, and that goes up to Chief. Write the message in your final answer.')
   assert.equal(Object.values(await worksIn(team)).find(work => work.to === 'b').held, undefined)
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
@@ -1016,7 +1029,7 @@ test('a queued or user-facing message to a Bot that waits for the result is not 
   await tool('message_bot', { to: 'Writer', message: 'write the summary' }, 'a')
   turns.end('a')
   turns.take('b')
-  const plain = 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Finish the work and end your turn; to ask Chief something, end your turn with the question.'
+  const plain = 'Not sent: nothing was delivered. Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask Chief something, end your turn with the question.'
   assert.equal(await tool('message_bot', { to: 'Chief', message: 'Unrelated: review doc Z later?', when: 'queue' }, 'b'), plain)
   assert.equal(await tool('message_bot', { to: 'Chief', message: 'Tell the user hi', reply_to: 'user' }, 'b'), plain)
   assert.equal(Object.values(await worksIn(team)).find(work => work.to === 'b').held, undefined)
@@ -1565,6 +1578,37 @@ test('message_bot turns down an empty message', async (t) => {
   for (const message of ['', '   \n\t ']) assert.equal(await tool('message_bot', { to: 'Writer', message }, 'a'), 'Write a message to send.')
   assert.deepEqual(agentOf('b').calls, [])
   assert.deepEqual(await exchanges(), [])
+})
+
+// 12-07: one Bot's calls came as { message_bot: text, to } (78 of 90 refused), under "command" (6) or with no text key (6),
+// and the schema check said only "missing property".
+test('message_bot reads the text from an obvious alias and says so, and refuses any other call without "message" with what it had', async (t) => {
+  const { agentOf, tool, exchanges, stop } = await start(team())
+  t.after(stop)
+  const said = 'Delivered to Writer. Its reply will arrive later as a new message; do not wait for it.'
+  for (const key of ['message_bot', 'text', 'content']) {
+    const out = await tool('message_bot', { to: 'Writer', [key]: `how are you (${key})` }, 'a')
+    assert.ok(out.startsWith('Delivered to Writer.'), out)
+    assert.ok(out.endsWith(` (Your text was read from "${key}", not "message". Put it in "message" next time.)`), out)
+  }
+  assert.deepEqual(agentOf('b').calls.map(([, message]) => textOf(message.content).split('\n')[1]), ['how are you (message_bot)', 'how are you (text)', 'how are you (content)'])
+  // "message" wins when it comes; a call that used it needs no remark.
+  const plain = await tool('message_bot', { to: 'Writer', message: 'from message', message_bot: 'from the tool name' }, 'a')
+  assert.ok(plain.startsWith(said) && !plain.includes('read from'), plain)
+  assert.match(textOf(agentOf('b').calls[3][1].content), /from message/)
+  const calls = agentOf('b').calls.length
+  const refused = (args, rest) => assert.rejects(tool('message_bot', args, 'a'), (error) => {
+    assert.equal(String(error.message ?? error), `Not sent: nothing was delivered. The text to send goes in "message", and this call has none${rest} Put the text in "message" and call again.`)
+    return true
+  })
+  await refused({ to: 'Writer', command: 'how are you' }, ', but has "command".')
+  await refused({ to: 'Writer', command: 'a', body: 'b' }, ', but has "command" and "body".')
+  await refused({ to: 'Writer', request_id: 'r1' }, '. Keys received: to, request_id.')
+  await refused({ to: 'Writer', message_bot: 7 }, '. Keys received: to, message_bot.')
+  await refused({ to: 'Writer', text: '  ' }, ', but has "text".')
+  await refused({ to: 'Writer' }, '. Keys received: to.')
+  assert.equal(agentOf('b').calls.length, calls)
+  assert.equal((await exchanges()).length, 4)
 })
 
 // A message between Bots is in the book of the pair, whole; state.json does not hold it.

@@ -220,6 +220,15 @@ export function install(rt) {
     keyOf,
   })
 
+  // Muse: a browser deletion is asked under every policy, full permission included (the owner's 12-07 choice), so the
+  // browser tools are named to the approval service (approvals.js asks through `approval.requestAsk`).
+  const askTools = (plugin.tools ?? plugin.toolDefs ?? []).map(tool => tool?.name).filter(name => typeof name === 'string')
+  if (typeof rt.ctx.inject === 'function') {
+    rt.ctx.inject(['approval'], (scope) => {
+      for (const name of askTools) scope.effect(() => scope.approval.allowAsks?.(name), `ds-bot: ${name} asks a browser deletion under every policy`)
+    })
+  }
+
   // A deleted Bot leaves no browser state behind: close its session and drop the profile dir.
   if (typeof rt.deleteBot === 'function') {
     const originalDelete = rt.deleteBot.bind(rt)

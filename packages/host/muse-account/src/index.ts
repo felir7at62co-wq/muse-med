@@ -35,11 +35,14 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { createExamTextCheck, mountKnowledgeGuard } from './knowledge-guard.ts'
+import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
 import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
 import { mountMuseConsoleCard } from './console-card.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
 import { mountMuseScriptHandIn } from './script-hand-in.ts'
+export type { ScriptFileReview, ScriptReviewEvidence, ScriptReviewGap } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseSecretRedaction } from './secret-redaction.ts'
@@ -229,7 +232,10 @@ export interface Config {
   readonly mediaNodePath: string
   /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
   readonly mediaFfmpegPath: string
-  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
+  /**
+   * FFprobe executable used to verify local media dimensions and duration, to read the length and frame rate of an upscale or
+   * subtitle-erase source file, and to find a sound source's audio stream.
+   */
   readonly mediaFfprobePath: string
   /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
   readonly mediaCommandGraceMs: number
@@ -288,10 +294,21 @@ export interface Config {
    */
   readonly consoleTools: boolean
   /**
+   * Absolute folders whose files `muse_script_hand_in` also hands in, besides the calling Session's working folder; a
+   * symbolic link that leads out of every allowed folder is refused. Cloud Muse lists its shared workspace and the Main
+   * Bot's own; Muse Desktop lists none.
+   */
+  readonly scriptHandInRoots: string[]
+  /**
    * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
    * account's rights for its own turns and only company-wide pages for every other turn.
    */
   readonly knowledgeTool: boolean
+  /**
+   * Refuse `write`, `edit` and `apply_patch` into a knowledge base folder when the lines they add repeat a held exam
+   * original or name a held exam drama, by the console's 考题 fingerprint file (knowledge-guard.ts). Off when absent.
+   */
+  readonly knowledgeGuard?: KnowledgeGuardConfig
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
@@ -446,7 +463,10 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
+  scriptHandInRoots: Schema.array(Schema.string()).default([]),
   knowledgeTool: Schema.boolean().default(false),
+  // A one-member union: a bare Schema.object defaults to {}, which would make root and fingerprints required everywhere.
+  knowledgeGuard: Schema.union([Schema.object({ root: Schema.string().required(), fingerprints: Schema.string().required() })]),
   generationRecords: Schema.boolean().default(true),
   connectors: Schema.boolean().default(false),
   connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
@@ -486,6 +506,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
   if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
+  if (config.scriptHandInRoots.some(root => !isAbsolute(root))) throw new Error('muse-account: scriptHandInRoots must be absolute paths')
   let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
     secrets = mountMuseSecretRedaction(ctx, {
@@ -696,6 +717,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
     admin = company
   }
+  // One read of the 考题 fingerprint file for every path that checks what a Bot writes or sends.
+  const examCheck = config.knowledgeGuard === undefined ? undefined : createExamTextCheck(ctx, config.knowledgeGuard.fingerprints)
   if (config.consoleTools || config.knowledgeTool) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
@@ -703,7 +726,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
       mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
-      mountMuseScriptHandIn(ctx, console_)
+      mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots, examCheck })
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)
       mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
@@ -711,6 +734,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
   }
+  if (config.knowledgeGuard !== undefined && examCheck !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard.root, examCheck)
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {
     const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),

@@ -49,7 +49,7 @@ const snapshot = snapshotJsonValue(input) as JsonValue
 
 ### 发布、比较或保留键控值
 
-`deepFreeze(value)` 原地冻结对象图并返回同一个值。它遍历可枚举字符串键的子项，并刻意让活跃 `AbortSignal` 对象保持可变。`deepEqualJson(a, b)` 按结构比较 JSON 兼容数组与记录；调用方必须先校验恶意或不受约束的值，再进行比较。
+`takeJsonWalkStats()` 返回并清零 `isJsonValue()` 与 `snapshotJsonValue()` 做过的遍历次数和耗时毫秒，Host 据此报告一分钟里有多少时间花在 JSON 校验上。`deepFreeze(value)` 原地冻结对象图并返回同一个值。它遍历可枚举字符串键的子项，并刻意让活跃 `AbortSignal` 对象保持可变。某次调用完整冻结过的 256 个及以上节点的子树会被记住，之后的调用再碰到同一棵子树时不再遍历；没有被任何一次调用完整冻结过的已冻结对象，其子项照旧会被冻结。`deepEqualJson(a, b)` 按结构比较 JSON 兼容数组与记录；调用方必须先校验恶意或不受约束的值，再进行比较。
 
 `WeakMapWithValues<Key, Value>` 组合弱对象键查找与强引用且保持插入顺序的 `values` set。每个 value 只属于一个 key。owner 必须在对应生命周期边界调用 `delete(key)` 或 `clear()`；该集合不执行自动清理。
 

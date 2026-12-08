@@ -24,12 +24,12 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
-function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,onSupplierSettled,db=new DatabaseSync(':memory:')}={}){
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,db=new DatabaseSync(':memory:')}={}){
  const store=createCreditStore(db,{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
- const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,onSupplierSettled,now:()=>clock.t});
+ const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,now:()=>clock.t});
  return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
@@ -227,6 +227,58 @@ test('an image made through 剧变 settles again at 剧变\'s amount; one withou
  assert.equal(booked.length,1,'a list-priced charge is never announced');
 });
 
+test('an image 剧变 logs at ¥0 waits for its amount up to the image wait, then is charged its quote with one journal line',t=>{
+ const errors=t.mock.method(console,'error',()=>{}),logs=t.mock.method(console,'log',()=>{});
+ const booked=[],quoted=[];
+ const {store,credit,clock}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge),onSupplierQuoted:charge=>quoted.push(charge)});give(credit,'p:ann',500);
+ const image=(id,upstream)=>{
+  credit.genHold({account:'ann',requestId:id,kind:'image',model:'gpt-image-2.5-flare',quoteFen:20});
+  credit.genSettle({account_id:'ann',request_id:id,model:'gpt-image-2.5-flare',units_json:'{}'},{status:'done',cost_fen:20,cost_state:'estimated',units_json:JSON.stringify({images:1,upstream_request_id:upstream})});
+ };
+ assert.equal(credit.supplierReachMs(),0,'no image waits yet');
+ image('f1','jubianflare01');image('f2','jubianflare02');
+ assert.equal(credit.supplierReachMs(),300000,'the reader reaches five minutes before the oldest waiting image');
+ // 剧变 logs both at ¥0 first: neither settles, and each first ¥0 is logged once.
+ assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:0},{requestId:'jubianflare02',micros:0}]),0);
+ assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:0}]),0);
+ for(const key of ['gen:ann:f1','gen:ann:f2']){const charge=store.charge(key);assert.deepEqual([charge.state,charge.micros,charge.basis],['estimated',200000,'quote']);}
+ assert.equal(logs.mock.calls.filter(call=>String(call.arguments[0]).includes('at ¥0; waiting up to 60 minutes')).length,2);
+ // The chat wait (10 minutes) passing does not end an image's wait.
+ clock.t+=600000;assert.equal(credit.supplierSweep(),0);assert.equal(store.charge('gen:ann:f1').state,'estimated');
+ assert.equal(credit.supplierReachMs(),900000);
+ // 剧变 fills in f1 forty minutes on: it settles at 剧变's charge.
+ clock.t+=1800000;assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:200000}]),1);
+ assert.deepEqual([store.charge('gen:ann:f1').state,store.charge('gen:ann:f1').micros,store.charge('gen:ann:f1').basis],['exact',200000,'supplier']);
+ assert.deepEqual(booked,[{key:'gen:ann:f1',micros:200000}]);
+ // f2 is still at ¥0 when the hour ends: it is charged its quote, final, and announced as quoted.
+ clock.t+=1199999;credit.supplierSweep();assert.equal(store.charge('gen:ann:f2').state,'estimated');
+ clock.t+=1;credit.supplierSweep();
+ assert.deepEqual([store.charge('gen:ann:f2').state,store.charge('gen:ann:f2').micros,store.charge('gen:ann:f2').basis],['exact',200000,'quote']);
+ assert.deepEqual(quoted,[{key:'gen:ann:f2',micros:200000}]);
+ assert.ok(errors.mock.calls.some(call=>call.arguments[0]==='[muse-credit] 剧变 logged image call jubianflare02 at ¥0 for 60 minutes; charged its quote of 200000 micro-yuan (gpt-image-2.5-flare)'));
+ assert.equal(credit.supplierReachMs(),0,'nothing waits any more');
+ assert.equal(credit.supplierCharges([{requestId:'jubianflare02',micros:200000}]),0,'an amount after the wait changes nothing');
+ assert.equal(store.charge('gen:ann:f2').micros,200000);
+ // An image whose ¥0 entry arrived before its charge waits the same way.
+ credit.supplierCharges([{requestId:'jubianflare03',micros:0}]);image('f3','jubianflare03');
+ assert.equal(store.charge('gen:ann:f3').state,'estimated');
+ assert.equal(credit.supplierCharges([{requestId:'jubianflare03',micros:150000}]),1);assert.equal(store.charge('gen:ann:f3').micros,150000);
+});
+
+test('after a restart an image still waiting within the image wait waits again; a chat charge older than the chat wait does not',t=>{
+ t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const db=new DatabaseSync(':memory:'),clock={t:Date.UTC(2026,11,4,7)};
+ const first=setup({db,clock,supplierUnmatchedMs:600000});give(first.credit,'p:ann',500);
+ first.credit.genHold({account:'ann',requestId:'f9',kind:'image',model:'gpt-image-2.5-flare',quoteFen:20});
+ first.credit.genSettle({account_id:'ann',request_id:'f9',model:'gpt-image-2.5-flare',units_json:'{}'},{status:'done',cost_fen:20,cost_state:'estimated',units_json:'{"images":1,"upstream_request_id":"jubianflare09"}'});
+ first.credit.chatBegin({account:'ann',requestId:'c9',model:'gem',bytes:3000,maxTokens:1000});first.credit.chatFinish({requestId:'c9',bytes:3000,record:gemRecord('jubianchat09')});
+ clock.t+=1200000;
+ const later=setup({db,clock,supplierUnmatchedMs:600000});
+ assert.equal(later.credit.supplierResume(),1,'only the image is still within its wait');
+ assert.equal(later.credit.supplierCharges([{requestId:'jubianflare09',micros:200000}]),1);assert.equal(later.store.charge('gen:ann:f9').state,'exact');
+ assert.equal(later.credit.supplierCharges([{requestId:'jubianchat09',micros:1}]),0);
+});
+
 test('without the call log, 剧变 entries change nothing and nothing waits',()=>{
  const {store,credit}=setup();give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
@@ -246,19 +298,24 @@ test('a chat request no model answered is released; an answer without usage char
  assert.equal(store.charge('chat:r2').micros,1000);assert.equal(store.charge('chat:r2').basis,'quote');
 });
 
-test('a generation job needs its whole quote, settles at its cost, and releases when it costs nothing',()=>{
+test('a generation job needs its whole quote, settles at its cost, and releases when it costs nothing; its charge names the price version',()=>{
  const {store,credit}=setup();give(credit,'p:ann',10);
  const refused=credit.genHold({account:'ann',requestId:'v1',kind:'video',model:'seedance',quoteFen:6000});
  assert.equal(refused.quota_kind,'not_enough');assert.equal(refused.need_fen,6000);assert.equal(refused.reason,'这一单要 ¥60.00，你只剩 ¥10.00；找组长 张组长 加');
- assert.equal(credit.genHold({account:'ann',requestId:'v2',kind:'video',model:'seedance',quoteFen:600,labels:{batch_id:'b1'}}),null);
+ assert.equal(credit.genHold({account:'ann',requestId:'v2',kind:'video',model:'seedance',quoteFen:600,labels:{batch_id:'b1',price_version:'list-a'}}),null);
+ assert.equal(store.charge('gen:ann:v2').price_version,'list-a','the hold names the quote\'s price');
  credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'uncertain'});
  assert.equal(store.charge('gen:ann:v2').state,'held');
- credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'done',cost_fen:550,cost_state:'exact',units_json:'{"seconds":5}'});
+ credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'done',cost_fen:550,cost_state:'exact',units_json:'{"seconds":5}',price_version:'list-b'});
  assert.equal(store.charge('gen:ann:v2').micros,5_500_000);assert.equal(store.charge('gen:ann:v2').batch_id,'b1');
+ assert.equal(store.charge('gen:ann:v2').price_version,'list-b','a cost priced again names that price');
  credit.genHold({account:'ann',requestId:'v3',kind:'image',model:'gpt-image-2',quoteFen:20});
  credit.genSettle({account_id:'ann',request_id:'v3',model:'gpt-image-2',units_json:'{}'},{status:'failed',cost_fen:0,cost_state:'estimated'});
  assert.equal(store.charge('gen:ann:v3').state,'released');
- assert.equal(store.wallet('p:ann').available,10*Y-5_500_000);
+ credit.genHold({account:'ann',requestId:'v4',kind:'image',model:'gpt-image-2',quoteFen:1,labels:{price_version:'list-a'}});
+ credit.genSettle({account_id:'ann',request_id:'v4',model:'gpt-image-2',units_json:'{}'},{status:'done',cost_fen:1,cost_state:'estimated',price_version:null});
+ assert.equal(store.charge('gen:ann:v4').price_version,'list-a','a standing quote keeps the hold\'s version');
+ assert.equal(store.wallet('p:ann').available,10*Y-5_500_000-10_000);
 });
 
 test('generation recovery settles only matching final jobs and retains active or missing outcomes',()=>{
@@ -310,12 +367,14 @@ test('generation recovery keeps an old unusable answer unpriced and charges a pr
 });
 
 test('transcription and search are checked before and charged after',()=>{
- const {store,credit}=setup();
+ const {store,credit,state}=setup();
  assert.equal(credit.check('ann').quota_kind,'unallocated');
  give(credit,'p:ann',1);
  assert.equal(credit.check('ann'),null);
  credit.asrSettle('ann',{id:'4f0c',duration:1800,serviceVersion:'standard-v2'});
  assert.equal(store.charge('asr:4f0c').micros,400000);
+ assert.deepEqual(['flash','standard-v1','standard-v2','nobody'].map(version=>credit.asrRate(version)),[4.5,2.3,0.8,null],'the rate a transcription answer quotes is the one charged');
+ state.mode='off';assert.equal(credit.asrRate('flash'),null,'a ledger that charges nothing quotes nothing');state.mode='enforce';
  credit.searchCharge('ann',{searchId:'s1',source:'deepseek'});
  credit.searchCharge('ann',{searchId:'s2',source:'gpt'});
  assert.equal(store.charge('search:s1').micros,5000);assert.equal(store.charge('search:s2').basis,'unpriced');

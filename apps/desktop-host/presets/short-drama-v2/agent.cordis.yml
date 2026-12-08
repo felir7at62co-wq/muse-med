@@ -46,6 +46,14 @@
     root: !!js >-
       process.env.MUSE_FILE_HISTORY_DIR !== undefined ? (process.env.MUSE_FILE_HISTORY_DIR || undefined)
         : process.env.DSH_HOME ? `${process.env.DSH_HOME}/file-history` : undefined
+# What a Bot deletes in its shell is moved into the recycle bin `.回收站` instead of being removed: of MUSE_BOT_TRASH_ROOT when
+# set, else of the Session's working directory. Deliverables stay 14 days, the rest 7, and what regenerates is deleted as
+# before. MUSE_BOT_TRASH=0 turns it off; the Windows PowerShell tool is not covered.
+- id: muse-bot-trash
+  name: '@deepseek-ai/dsh-desktop-host/bot-trash'
+  disabled: !!js process.env.MUSE_BOT_TRASH === '0' || process.platform === 'win32'
+  config:
+    root: !!js process.env.MUSE_BOT_TRASH_ROOT || undefined
 # The persona names no machine: this row probes it. A deployment describes its machine in MUSE_MACHINE_NOTE.
 # SSH host aliases and mounted volume names reach the model only where the deployment sets
 # MUSE_MACHINE_SSH_HOSTS=1 or MUSE_MACHINE_VOLUMES=1, such as the cloud host whose Bots reach the owner's Mac.
