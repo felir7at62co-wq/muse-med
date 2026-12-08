@@ -140,6 +140,15 @@ class VoiceprintTest(unittest.TestCase):
         self.assertEqual(run('enrol', self.root, '女主', '1:16-19.5')[0], 2)  # past the episode's end (18 s)
         self.assertFalse((self.root / '声纹' / '参考声.json').exists())
 
+    def test_a_later_failure_keeps_the_clips_already_written(self):
+        (self.root / '原片' / '0002.mp4').unlink()
+        code, _, err = run('enrol', self.root, '女主', '1:0-4', '2:12.5-16')
+        self.assertEqual(code, 2)
+        self.assertIn('原片不在', err)
+        refs = json.loads((self.root / '声纹' / '参考声.json').read_text(encoding='utf-8'))
+        self.assertEqual([c['id'] for c in refs['characters']['女主']], ['1-0.00-4.00'])
+        self.assertEqual(sorted(p.name for p in (self.root / '声纹' / '参考声' / '女主').iterdir()), ['1-0.00-4.00.wav'])
+
     def test_match_returns_every_number_and_saves_the_result(self):
         self.enrol_all()
         code, out, _ = run('match', self.root, 2, '--json')

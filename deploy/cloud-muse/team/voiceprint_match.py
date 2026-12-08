@@ -392,50 +392,61 @@ def enrol(root, name, specs, note):
     clips = [parse_clip(s) for s in specs]
     engine = make_engine()
     data_dir = safe_dir(root, DATA)
-    added = 0
+    added = []
     with Lock(data_dir):
         refs = load_refs(root)
-        cents = centroids(refs)
-        have = {c["id"] for c in refs["characters"].get(name, [])}
         by_ep = defaultdict(list)
         for ep, start, end in clips:
             by_ep[ep].append((start, end))
-        for ep in sorted(by_ep):
-            samples = engine.audio(video_path(root, ep))
-            length = engine.length(samples)
-            for start, end in by_ep[ep]:
-                cid = f"{ep}-{start:.2f}-{end:.2f}"
-                if cid in have:
-                    print(f"{name} {cid}：已经登记过，跳过")
-                    continue
-                if end > length + 0.05:
-                    raise InputError(f"第{ep}集只有 {length:.2f} 秒，片段 {start:.2f}–{end:.2f} 超出了")
-                vec = engine.embed(samples, start, end)
-                if vec is None:
-                    print(f"{name} {cid}：取不出声纹（声音太短或没声音），没登记")
-                    continue
-                near = sorted(((round(dot(vec, c), 3), other) for other, c in cents.items()), reverse=True)
-                clip_dir = safe_dir(root, DATA, "参考声", name)
-                write_file(clip_dir, cid + ".wav", engine.wav(samples, start, end))
-                refs["characters"].setdefault(name, []).append({
-                    "id": cid, "episode": ep, "start": round(start, 2), "end": round(end, 2), "seconds": round(end - start, 2),
-                    "file": f"参考声/{name}/{cid}.wav", "note": note or "",
-                    "added": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "vector": [round(x, 5) for x in vec]})
-                have.add(cid)
-                added += 1
-                close = "、".join(f"{other} {score:.2f}" for score, other in near) or "（还没有别的角色）"
-                print(f"登记 {name} 第{ep}集 {start:.2f}–{end:.2f}（{end - start:.2f} 秒）。和已登记各角色的相似度：{close}")
-                if near and name in cents and near[0][1] != name:
-                    print(f"   这一段更像 {near[0][1]}（{near[0][0]:.2f}），不像 {name} 已有的参考声"
-                          f"（{dict((o, s) for s, o in near)[name]:.2f}）")
-        if added:
-            save_refs(root, refs)
+        try:
+            enrol_clips(root, name, note, engine, by_ep, refs, added)
+        finally:
+            # When a later episode fails (its video is missing, a clip runs past its end), the clips already written stay
+            # recorded, so no WAV is left without its entry.
+            if added:
+                save_refs(root, refs)
     s = ref_summary(refs, MIN_REF).get(name)
     if s:
         print(f"{name} 现有参考声 {s['seconds']:.2f} 秒、{s['clips']} 段（第{'、'.join(map(str, s['episodes']))}集）"
               + (f"　参考声不足（不到 {MIN_REF:g} 秒）" if s["insufficient"] else ""))
     return 0 if added or s else 2
+
+
+def enrol_clips(root, name, note, engine, by_ep, refs, added):
+    """Cuts, embeds and records the clips episode by episode into `refs`, appending each new clip id to `added`. An episode's
+    clips are all checked against its length before any of them is written."""
+    cents = centroids(refs)
+    have = {c["id"] for c in refs["characters"].get(name, [])}
+    for ep in sorted(by_ep):
+        samples = engine.audio(video_path(root, ep))
+        length = engine.length(samples)
+        for start, end in by_ep[ep]:
+            if end > length + 0.05:
+                raise InputError(f"第{ep}集只有 {length:.2f} 秒，片段 {start:.2f}–{end:.2f} 超出了")
+        for start, end in by_ep[ep]:
+            cid = f"{ep}-{start:.2f}-{end:.2f}"
+            if cid in have:
+                print(f"{name} {cid}：已经登记过，跳过")
+                continue
+            vec = engine.embed(samples, start, end)
+            if vec is None:
+                print(f"{name} {cid}：取不出声纹（声音太短或没声音），没登记")
+                continue
+            near = sorted(((round(dot(vec, c), 3), other) for other, c in cents.items()), reverse=True)
+            clip_dir = safe_dir(root, DATA, "参考声", name)
+            write_file(clip_dir, cid + ".wav", engine.wav(samples, start, end))
+            refs["characters"].setdefault(name, []).append({
+                "id": cid, "episode": ep, "start": round(start, 2), "end": round(end, 2), "seconds": round(end - start, 2),
+                "file": f"参考声/{name}/{cid}.wav", "note": note or "",
+                "added": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "vector": [round(x, 5) for x in vec]})
+            have.add(cid)
+            added.append(cid)
+            close = "、".join(f"{other} {score:.2f}" for score, other in near) or "（还没有别的角色）"
+            print(f"登记 {name} 第{ep}集 {start:.2f}–{end:.2f}（{end - start:.2f} 秒）。和已登记各角色的相似度：{close}")
+            if near and name in cents and near[0][1] != name:
+                print(f"   这一段更像 {near[0][1]}（{near[0][0]:.2f}），不像 {name} 已有的参考声"
+                      f"（{dict((o, s) for s, o in near)[name]:.2f}）")
 
 
 def refs_command(root, remove, as_json, min_ref):
