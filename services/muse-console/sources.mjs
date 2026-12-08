@@ -194,7 +194,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -225,6 +225,37 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * @returns {Promise<object>} The station's health answer; throws `SourceError` when it does not answer.
    */
   health:()=>call('GET','/api/health'),
+  /** Read the latest ADX board under this viewer's station identity. */
+  async adxBoard(viewer){
+   const body=await call('GET','/api/adx/board',{headers:who(viewer)}),snapshot=body?.latest;
+   const metric=value=>value===null||typeof value==='string';
+   if(!record(body)||typeof body.configured!=='boolean'||!(body.lastAttempt===null||record(body.lastAttempt))
+    ||!(snapshot===null||record(snapshot)&&typeof snapshot.boardDate==='string'&&typeof snapshot.observedAt==='string'
+      &&record(snapshot.coverage)&&Number.isSafeInteger(snapshot.coverage.total)&&Number.isSafeInteger(snapshot.coverage.pagesRead)
+      &&Array.isArray(snapshot.entries)&&snapshot.entries.length<=1000&&snapshot.entries.every(item=>record(item)
+       &&Number.isSafeInteger(item.rank)&&typeof item.sourceId==='string'&&typeof item.title==='string'&&record(item.sourceMetrics)
+       &&metric(item.sourceMetrics.consumeNum)&&metric(item.sourceMetrics.totalConsumeNum)
+       &&(item.tags===null||Array.isArray(item.tags)&&item.tags.every(tag=>typeof tag==='string')))))throw new SourceError('bad_response',200);
+   return body;
+  },
+  /** Secret-free ADX credential status for an administrator. */
+  async adxCredentials(viewer){
+   let body;
+   try{body=await call('GET','/api/admin/adx/credentials',{headers:who(viewer)});}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+   if(!record(body)||typeof body.manageable!=='boolean'||typeof body.saved!=='boolean'||!(body.updatedAt===null||typeof body.updatedAt==='string')
+    ||!(body.cookieExpiresAt===undefined||body.cookieExpiresAt===null||typeof body.cookieExpiresAt==='string'))throw new SourceError('bad_response',200);
+   return body;
+  },
+  /** Forward a write-only ADX credential update (Cookie, VPN account, and the VPN profile with its three PEM files) to the station as the signed-in administrator. */
+  async saveAdxCredentials(viewer,{cookieJson,vpnUsername,vpnPassword,vpnConfig='',vpnCa='',vpnCert='',vpnKey=''},{origin:publicOrigin}){
+   const limits=[[vpnConfig,32_768],[vpnCa,16_384],[vpnCert,16_384],[vpnKey,16_384]],profile=limits.map(([text])=>typeof text==='string'&&text.trim()!=='');
+   if(typeof publicOrigin!=='string'||!publicOrigin||typeof cookieJson!=='string'||cookieJson.length>16_384
+    ||typeof vpnUsername!=='string'||vpnUsername.length>512||typeof vpnPassword!=='string'||vpnPassword.length>512
+    ||limits.some(([text,max])=>typeof text!=='string'||text.length>max)||profile.some(Boolean)&&!profile.every(Boolean)
+    ||Boolean(vpnUsername)!==Boolean(vpnPassword)||!cookieJson.trim()&&!vpnUsername&&!profile.every(Boolean))throw new SourceError('invalid');
+   return call('POST','/api/admin/adx/credentials',{body:{cookieJson,vpnUsername,vpnPassword,vpnConfig,vpnCa,vpnCert,vpnKey},headers:writeHeaders(viewer,publicOrigin)});
+  },
   /**
    * One board's day, week or month list. Without `board` the platform's default board is used.
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).

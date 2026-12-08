@@ -1,4 +1,4 @@
-/** Data-station model tools as the signed-in Muse account: rank lists (数据榜), whole-collection (全收录) search, 立即转写, Douyin curves. */
+/** Data-station model tools as the signed-in Muse account: rank lists (数据榜), the ADX heat board, 全收录 search, 立即转写, Douyin curves. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -75,11 +75,12 @@ function listed(work: MuseDataWorks['items'][number]) {
  * `data_station_requeue`, which puts a Hongguo drama back at the front of the transcription queue as the signed-in member,
  * `data_station_douyin_curve`, which reads one drama's daily Douyin topic play counts, and `data_station_douyin_clips`,
  * which reads a drama's Douyin clips and hot comments and keeps the audience summary a Bot writes from them.
+ * `data_station_adx_board` reads the ADX heat board the station collects each day.
  * @param ctx - Context with the owning tool registry.
  * @param client - Account-token station transport owned by the plugin.
  * @param options - Validated result size, the clock and the console's 数据榜 page.
  */
-export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience'> & MuseRankStation,
+export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience' | 'adxBoard'> & MuseRankStation,
   options: MuseDataToolOptions): void {
   mountMuseRankTool(ctx, client, options)
   ctx.tools.register(defineTool({
@@ -209,6 +210,83 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
           guidance: '「观众在说」已保存。切片回读失败，重试时只读切片。' }
         if (result.code === 'novel-not-offered') return { ...result, guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' }
         if (result.code === 'invalid-input') return { ...result, guidance: `id 形如 hongguo:7550544718799588376；comments 是 1 到 ${MAX_CLIP_COMMENTS}，readings 是 1 到 ${MAX_CLIP_READINGS}，audience_summary 最多 1000 字。` }
+        return result
+      }
+    },
+  }))
+  mountMuseAdxTool(ctx, client, options)
+}
+
+const ADX_TOOL = 'data_station_adx_board'
+const ADX_PAGE_DEFAULT = 20
+/** What a failed ADX collection means for the model and the person it answers. */
+const ADX_FAILURES: Record<string, string> = {
+  'login-expired': 'ADX 登录已过期，要管理员在管理台「连接器」里重新保存 ADX 的 Cookie',
+  network: '服务器连不上 ADX', 'vpn-down': 'ADX 的 VPN 没连上', 'vpn-auth': 'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「连接器」里核对',
+  'access-denied': 'ADX 拒绝了这次访问', 'risk-control': 'ADX 要求检查账号安全，要管理员处理', 'rate-limited': 'ADX 限制了访问频率',
+  'site-changed': 'ADX 页面变了，采集读不出榜单，要开发处理', incomplete: '这次榜单没有读完整',
+}
+const ADX_FAILURE_UNKNOWN = '这次采集没有完成'
+
+function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adxBoard'>, { now }: MuseDataToolOptions): void {
+  ctx.tools.register(defineTool({
+    name: ADX_TOOL, deferLoading: true,
+    description: '读 ADX 短剧热力榜，使用当前登录的 Muse 账号：团队每天从 ADX 采集的短剧热力日榜，每部有名次 rank、剧名 title、标签 tags、热力值 heat 和累计热力值 totalHeat。'
+      + '热力值是 ADX 给的原文数字（如 2w），不是播放量也不是金额，只在这张榜里比高低，不要和别的平台的数字相加或换算。'
+      + '结果带榜单日期 date、采集时间 collectedAt、距今几天 daysOld 和整张榜的部数 covered。最近一次采集失败或读到的部数明显偏少时，仍给最后一版完整的榜，'
+      + 'lastCollection 写那次采集的结果，guidance 提醒这不是最新的。其他平台的榜用 data_station_rank，ADX 榜不在它里面。',
+    parameters: {
+      q: { type: 'string', description: `在剧名和标签里找，最多 ${RANK_QUERY_MAX} 字；不填则从第 1 名往下看。` },
+      limit: { type: 'integer', description: `每页几部，1 到 ${RANK_PAGE_MAX}，默认 ${ADX_PAGE_DEFAULT}。` },
+      page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
+    },
+    // One read-only station request bounded by `dataRequestTimeoutMs`; it may run beside other station reads.
+    isConcurrencySafe: () => true,
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: (args.q ?? '').trim() === '' ? 'ADX 热力榜' : (args.q ?? '').trim(), kind: 'read' }),
+    async execute(args) {
+      try {
+        const query = args.q?.trim() ?? ''
+        const page = args.page ?? 1
+        const limit = args.limit ?? ADX_PAGE_DEFAULT
+        if (query.length > RANK_QUERY_MAX || !Number.isSafeInteger(page) || page < 1 || page > MAX_PAGE
+          || !Number.isSafeInteger(limit) || limit < 1 || limit > RANK_PAGE_MAX) throw new MuseDataError('invalid-input')
+        const board = await client.adxBoard()
+        const attempt = board.lastAttempt
+        const lastCollection = attempt === null ? undefined : attempt.status === 'complete'
+          ? { state: 'ok' as const, at: attempt.finishedAt }
+          : attempt.status === 'suspect'
+            ? { state: 'suspect' as const, at: attempt.finishedAt, read: attempt.detail?.total ?? null, previousBoard: attempt.detail?.previousTotal ?? null }
+            : { state: 'failed' as const, at: attempt.finishedAt, reason: ADX_FAILURES[attempt.reason ?? ''] ?? ADX_FAILURE_UNKNOWN }
+        const latest = board.latest
+        if (latest === null) {
+          return { state: 'ok' as const, board: 'ADX 短剧热力榜', total: 0, works: [], ...lastCollection === undefined ? {} : { lastCollection },
+            guidance: board.configured ? 'ADX 还没有采到完整的一版榜单；lastCollection 是最近一次采集的结果。稍后再试。'
+              : 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「连接器」里配置 ADX。' }
+        }
+        const words = query.toLowerCase()
+        const found = latest.entries.filter(entry => words === '' || entry.title.toLowerCase().includes(words)
+          || (entry.tags ?? []).some(tag => tag.toLowerCase().includes(words)))
+        const today = rankDayNumber(beijingToday(now()))
+        const made = rankDayNumber(latest.boardDate)
+        const notes = [
+          ...lastCollection === undefined || lastCollection.state === 'ok' ? []
+            : [`最近一次采集${lastCollection.state === 'failed' ? '没有成功' : '读到的部数少了一半以上，没有采用'}，下面是 ${latest.boardDate} 的榜单，不是最新的。`],
+          ...found.length === 0 ? ['没有剧名或标签对得上 q 的作品，去掉 q 再试。'] : [],
+        ]
+        return { state: 'ok' as const, board: 'ADX 短剧热力榜', date: latest.boardDate, collectedAt: latest.observedAt,
+          ...today === undefined || made === undefined ? {} : { daysOld: Math.max(0, today - made) },
+          covered: latest.coverage.total, total: found.length, page, pages: Math.max(1, Math.ceil(found.length / limit)),
+          works: found.slice((page - 1) * limit, page * limit).map(entry => ({
+            rank: entry.rank, title: entry.title, ...entry.tags === null || entry.tags.length === 0 ? {} : { tags: entry.tags.slice(0, 8) },
+            ...entry.sourceMetrics.consumeNum === null ? {} : { heat: entry.sourceMetrics.consumeNum },
+            ...entry.sourceMetrics.totalConsumeNum === null ? {} : { totalHeat: entry.sourceMetrics.totalConsumeNum },
+          })),
+          ...lastCollection === undefined ? {} : { lastCollection }, ...notes.length === 0 ? {} : { guidance: notes.join('') } }
+      } catch (error) {
+        const result = failed(error)
+        if (result.code === 'novel-not-offered' || result.code === 'not-found') return { ...result, guidance: '数据站还没有开放 ADX 热力榜，要等数据站下一次发版。' }
+        if (result.code === 'invalid-input') return { ...result, guidance: `q 最多 ${RANK_QUERY_MAX} 字，limit 是 1 到 ${RANK_PAGE_MAX}，page 是从 1 开始的整数。` }
         return result
       }
     },

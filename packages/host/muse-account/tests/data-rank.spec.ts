@@ -63,7 +63,7 @@ async function fixture() {
     rankBoard: vi.fn<MuseDataStationClient['rankBoard']>(), catalog: vi.fn<MuseDataStationClient['catalog']>(),
     douyinGain: vi.fn<MuseDataStationClient['douyinGain']>(), douyinCollection: vi.fn<MuseDataStationClient['douyinCollection']>(),
   }
-  const unused = { works: vi.fn(), rush: vi.fn(), douyinCurve: vi.fn(), douyinClips: vi.fn(), saveAudience: vi.fn() }
+  const unused = { works: vi.fn(), rush: vi.fn(), douyinCurve: vi.fn(), douyinClips: vi.fn(), saveAudience: vi.fn(), adxBoard: vi.fn() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     mountMuseDataTools(scope, { ...unused, ...station }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
   } })
