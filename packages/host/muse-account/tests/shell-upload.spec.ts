@@ -35,7 +35,7 @@ const drama = (extra: Partial<MuseShellDramaInfo> = {}): MuseShellDramaInfo =>
   ({ id: 88, title: '雨夜', episodes: 2, can_manage: true, group: '王龙组', status: null, ...extra })
 const REQUEST = /^[A-Za-z0-9_-]{16,64}$/u
 
-async function fixture(options: { noSpend?: boolean; partConcurrency?: number } = {}) {
+async function fixture(options: { noSpend?: boolean; partConcurrency?: number; defaultTransport?: true } = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-shell-upload-'))); dirs.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -73,14 +73,22 @@ async function fixture(options: { noSpend?: boolean; partConcurrency?: number } 
     return new Response(null, { status: 200, headers: { etag: `"${url.split('/').at(-1) ?? ''}"` } })
   })
   const sleep = vi.fn(async () => {})
+  if (options.defaultTransport) {
+    vi.stubGlobal('fetch', fetcher)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+  }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseShellUploadTool(scope, client, { partConcurrency: options.partConcurrency ?? 3, putTimeoutMs: 10_000, fetcher, sleep })
+    mountMuseShellUploadTool(scope, client, { partConcurrency: options.partConcurrency ?? 3, putTimeoutMs: 10_000,
+      ...options.defaultTransport ? {} : { fetcher, sleep } })
   } })
   await fiber.await()
   const agent = await (await mountAgentLoopTestHarness(ctx)).create(SessionId(`shell-upload-${randomUUID()}`), {}, { cwd })
   let next = 0
-  const call = async (args: object) => JSON.parse(JSON.stringify((await executeToolFixture(ctx, {
-    name: 'drama_shell_upload', arguments: args, callId: ToolCallId(`u-${++next}`), signal: new AbortController().signal, agent })).value)) as Record<string, unknown>
+  const invoke = (args: object, withAgent = true, signal = new AbortController().signal) => executeToolFixture(ctx, {
+    name: 'drama_shell_upload', arguments: args, callId: ToolCallId(`u-${++next}`), signal,
+    ...(withAgent ? { agent } : {}) })
+  const call = async (args: object, withAgent = true) =>
+    JSON.parse(JSON.stringify((await invoke(args, withAgent)).value)) as Record<string, unknown>
   interface Stored { readonly dramaId: string; readonly md5: string; readonly size: number; readonly fileId: unknown }
   interface StoredRecord {
     readonly version: number
@@ -89,7 +97,7 @@ async function fixture(options: { noSpend?: boolean; partConcurrency?: number } 
     readonly files: Record<string, Stored>
   }
   const record = async (folder: string) => JSON.parse(await readFile(join(cwd, folder, '.剧壳上传.json'), 'utf8')) as StoredRecord
-  return { ctx, fiber, cwd, client, spend, fetcher, puts, sleep, call, record, shell }
+  return { ctx, fiber, cwd, client, spend, fetcher, puts, sleep, invoke, call, record, shell }
 }
 
 async function dramaFolder(cwd: string) {
@@ -150,6 +158,11 @@ it('names a file\'s kind and episode from its path, and says why one is not sent
   refused('林夏.webp', '海报')
   refused('账号备注.txt', '剧本还是字幕')
   expect(classifyShellFile('第2集字幕.txt')).toEqual({ kind: 'subtitle', episode: 2 })
+  expect(classifyShellFile('第两百零三集.doc')).toEqual({ kind: 'script', episode: 203 })
+  expect(classifyShellFile('第1集剧本.txt')).toEqual({ kind: 'script', episode: 1 })
+  expect(classifyShellFile('精彩花絮.mov')).toEqual({ kind: 'highlight_moment', episode: null })
+  refused('第0集.mp4', '集数')
+  refused('素材10000.mp4', '集数')
   expect(classifyShellFile('设计稿.psd')).toEqual({ kind: null, reason: '不是能传的类型' })
 })
 
@@ -157,8 +170,218 @@ it('registers one deferred tool that asks under every policy, and removes both o
   const f = await fixture()
   expect(f.ctx.tools.schemas().map(schema => [schema.name, schema.deferLoading])).toEqual([['drama_shell_upload', true]])
   expect(f.ctx.tools.schemas()[0]?.description).toContain('不能删除')
+  const tool = f.ctx.tools.get('drama_shell_upload')
+  expect(tool?.presentCall?.({ folder: '雨夜', dry_run: true })).toEqual({ card: 'generic', title: '雨夜', kind: 'read' })
+  expect(tool?.presentCall?.({ folder: '雨夜', title: '剧名' })).toEqual({ card: 'generic', title: '剧名', kind: 'execute' })
+  expect(tool?.output.render({ folder: '雨夜' }, { state: 'plan' })).toEqual([{ type: 'text', text: '{"state":"plan"}' }])
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
+})
+
+it('refuses invalid workspace selections before contacting the connector', async () => {
+  const f = await fixture()
+  const empty = join(f.cwd, '素材')
+  await mkdir(empty)
+  await writeFile(join(empty, '未分类.png'), 'fixture')
+  expect(await f.call({ folder: '素材' }, false)).toMatchObject({ code: 'no-workspace' })
+  for (const folder of ['missing', '.', join('素材', '未分类.png')]) {
+    expect(await f.call({ folder })).toMatchObject({ code: 'invalid-input' })
+  }
+  expect(await f.call({ folder: '素材', drama_id: 'invalid id' })).toMatchObject({ code: 'invalid-input' })
+  expect(await f.call({ folder: empty })).toMatchObject({ code: 'invalid-input',
+    notUploaded: [{ name: '未分类.png', reason: '认不出这张图是海报还是主角图（文件名里写上「海报」或「主角」）' }] })
+  expect(f.client.shellMe).not.toHaveBeenCalled()
+  expect(f.spend.ask).not.toHaveBeenCalled()
+})
+
+it('plans script-only uploads with an explicit episode count and shows gaps among videos', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '整剧剧本.docx'), 'fixture script')
+  const missing = await f.call({ folder: '样片', dry_run: true })
+  expect(missing.code).toBe('invalid-input')
+  expect(missing.guidance).toContain('没有成片')
+  const planned = await f.call({ folder: '样片', episodes: 5, drama_type: 'anime', dry_run: true })
+  expect(planned).toMatchObject({ state: 'plan', drama: { new: true, episodes: 5, type: '动漫剧目' } })
+  await writeFile(join(folder, '第2集.mp4'), 'first version')
+  await writeFile(join(folder, '第2集备选.mp4'), 'second version')
+  expect(await f.call({ folder: '样片', episodes: 5001, dry_run: true })).toMatchObject({ code: 'invalid-input' })
+  const videos = await f.call({ folder: '样片', episodes: 1, dry_run: true })
+  expect(videos.state).toBe('plan')
+  const warnings = JSON.stringify(videos.warnings)
+  expect(warnings).toContain('第 2 集有 2 个成片')
+  expect(warnings).toContain('超过了全剧的 1 集')
+  expect(warnings).toContain('没有第 1 集')
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.spend.ask).not.toHaveBeenCalled()
+})
+
+it('registers a demo upload without sending bytes to storage', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '主角.png'), 'fixture preview')
+  f.client.shellPresign.mockResolvedValueOnce({ upload_url: null, headers: {}, object_key: 'fixture/portrait', demo: true })
+  expect(await f.call({ folder: '样片', drama_id: '88' })).toMatchObject({ state: 'ok', uploaded: [{ name: '主角.png' }] })
+  expect(f.fetcher).not.toHaveBeenCalled()
+  expect(f.client.shellRegister).toHaveBeenCalledTimes(1)
+  const registered = f.client.shellRegister.mock.calls[0]?.[1]
+  expect(registered).toMatchObject({ resource_type: 'lead', object_key: 'fixture/portrait' })
+  expect(registered).not.toHaveProperty('episode_no')
+})
+
+it('can cancel the default retry delay before creating or transferring anything', async () => {
+  const f = await fixture({ defaultTransport: true })
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  const requested = Promise.withResolvers<undefined>()
+  const cancel = new AbortController()
+  f.client.shellMe.mockImplementationOnce(async () => {
+    requested.resolve(undefined)
+    throw new MuseConnectorError('rate-limited')
+  })
+  const pending = f.invoke({ folder: '样片' }, true, cancel.signal)
+  await requested.promise
+  await new Promise<void>(resolve => setImmediate(resolve))
+  cancel.abort(new Error('Fixture upload cancelled'))
+  expect((await pending).isError).toBe(true)
+  expect(f.spend.ask).not.toHaveBeenCalled()
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.fetcher).not.toHaveBeenCalled()
+})
+
+it('uses the registered money approval service when the Bot spending service is absent', async () => {
+  const f = await fixture({ noSpend: true })
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  const release = vi.fn()
+  const allowMoneyAsks = vi.fn(() => release)
+  const requestMoney = vi.fn(async () => 'allowed-once')
+  const approval = f.ctx.plugin({ apply: (scope: Context) => {
+    scope.provide('approval', { requestMoney, allowMoneyAsks } as never)
+  } })
+  await approval.await()
+  expect(await f.call({ folder: '样片', drama_id: '88' })).toMatchObject({ state: 'ok' })
+  expect(requestMoney).toHaveBeenCalledTimes(1)
+  expect(allowMoneyAsks).toHaveBeenCalledExactlyOnceWith('drama_shell_upload')
+  await approval.dispose()
+  expect(release).toHaveBeenCalledTimes(1)
+})
+
+it.each(['wrong-parts', 'missing-etag', 'refused', 'no-answer'] as const)(
+  'preserves only multipart requests whose completion may have succeeded (%s)', async (failure) => {
+    const f = await fixture()
+    const folder = join(f.cwd, '样片')
+    await mkdir(folder)
+    await writeFile(join(folder, '整剧剧本.docx'), Buffer.alloc(5 * MIB + 10, 1))
+    if (failure === 'wrong-parts') {
+      f.client.shellMultipartInit.mockResolvedValueOnce({ object_key: 'fixture/script', upload_id: 'parts',
+        part_urls: ['https://tos.test/part/1'] })
+      f.client.shellMultipartAbort.mockRejectedValueOnce(new Error('Fixture abort was unavailable'))
+    }
+    if (failure === 'missing-etag') f.fetcher.mockResolvedValue(new Response(null, { status: 200 }))
+    if (failure === 'refused') f.client.shellMultipartComplete.mockRejectedValueOnce(new MuseConnectorError('forbidden'))
+    if (failure === 'no-answer') f.client.shellMultipartComplete.mockRejectedValueOnce(new MuseConnectorError('timeout', 'Fixture completion was unconfirmed'))
+    const outcome = await f.call({ folder: '样片', drama_id: '88' })
+    expect(outcome).toMatchObject({ state: failure === 'refused' ? 'error' : 'partial', uploaded: [] })
+    if (failure === 'refused') expect(outcome.code).toBe('forbidden')
+    const init = f.client.shellMultipartInit.mock.calls[0]?.[1]
+    expect(init).toMatchObject({ file_name: '整剧剧本.docx', part_count: 2 })
+    expect(init).not.toHaveProperty('episode_no')
+    expect(f.client.shellMultipartAbort).toHaveBeenCalledTimes(failure === 'no-answer' ? 0 : 1)
+    if (failure === 'wrong-parts' || failure === 'missing-etag') expect(f.client.shellMultipartComplete).not.toHaveBeenCalled()
+    if (failure === 'no-answer') expect(outcome.uncertain).toMatchObject([{ name: '整剧剧本.docx', reason: 'Fixture completion was unconfirmed' }])
+  })
+
+it('locates the intended drama from the upload record and keeps a read-only plan from rebinding it', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  const journal = join(folder, '.剧壳上传.json')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  await writeFile(journal, 'unreadable fixture')
+  expect(await f.call({ folder: '样片' })).toMatchObject({ code: 'record-unreadable' })
+  f.client.shellDrama.mockRejectedValueOnce(new MuseConnectorError('not-found'))
+  expect(await f.call({ folder: '样片', drama_id: '88' })).toMatchObject({ code: 'not-found' })
+  expect(await f.call({ folder: '样片', drama_id: '88', title: 'Another title', dry_run: true })).toMatchObject({
+    state: 'plan', drama: { id: '88', title: '雨夜' },
+  })
+  expect(await readFile(journal, 'utf8')).toBe('unreadable fixture')
+  const recorded = JSON.stringify({ version: 1, dramaId: '88', title: '雨夜',
+    files: { '第1集.mp4': { md5: md5('fixture clip'), size: 12, fileId: 1 } } })
+  await writeFile(journal, recorded)
+  f.client.shellDrama.mockRejectedValueOnce(new MuseConnectorError('not-found'))
+  expect(await f.call({ folder: '样片', dry_run: true })).toMatchObject({ code: 'record-drama-gone' })
+  f.client.shellDrama.mockResolvedValueOnce(drama({ can_manage: false }))
+  expect(await f.call({ folder: '样片', dry_run: true })).toMatchObject({ code: 'record-drama-forbidden' })
+  expect(await readFile(journal, 'utf8')).toBe(recorded)
+  expect(f.client.shellRegister).not.toHaveBeenCalled()
+  expect(f.spend.ask).not.toHaveBeenCalled()
+})
+
+it('reuses a confirmed creation result and finds exact names across search pages when it remains uncertain', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
+  const requestId = randomUUID()
+  await writeFile(join(folder, '.剧壳上传.json'), JSON.stringify({ version: 2, dramaId: null,
+    create: { requestId, title: '雨夜', episodes: 2, dramaType: 'live_comic' }, files: {} }))
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: requestId, state: 'created', drama_id: '88' })
+  expect(await f.call({ folder: '样片', dry_run: true })).toMatchObject({ state: 'plan', drama: { id: '88' } })
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: requestId, state: 'created', drama_id: '88' })
+  const second = await f.call({ folder: '样片', dry_run: true, new_drama: true })
+  expect(second).toMatchObject({ state: 'plan', drama: { new: true } })
+  expect(JSON.stringify(second)).toContain('已经建好了（第 88 号）')
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: requestId, state: 'none', drama_id: null })
+  const missing = await f.call({ folder: '样片', dry_run: true })
+  expect(missing).toMatchObject({ state: 'plan', drama: { new: true } })
+  expect(JSON.stringify(missing)).toContain('没有发到剧壳')
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: requestId, state: 'created', drama_id: null })
+  f.client.shellSearch
+    .mockResolvedValueOnce({ items: [{ id: 'unrelated', name: '其他剧' }], page: 1, has_more: true })
+    .mockResolvedValueOnce({ items: [{ id: '89', name: '雨 夜' }], page: 2, has_more: false })
+  const uncertain = await f.call({ folder: '样片', dry_run: true })
+  expect(uncertain).toMatchObject({ code: 'create-uncertain', candidates: [{ id: '89', group: null, episodes: null }] })
+  expect(f.client.shellSearch.mock.calls.map(call => call[1])).toEqual([1, 2])
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.spend.ask).not.toHaveBeenCalled()
+})
+
+it('bounds the upload plan and confirmation card while preserving counts and stored files', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '样片')
+  await mkdir(folder)
+  for (let index = 0; index < 202; index++) await writeFile(join(folder, `剧本-${index}.docx`), 'fixture script')
+  for (let index = 0; index < 30; index++) await writeFile(join(folder, `skip-${index}.bak`), 'unused')
+  await writeFile(join(folder, 'archive\x7f.bak'), 'unused')
+  await writeFile(join(folder, '空剧本.docx'), '')
+  const originalStat = fs.stat
+  const stat = vi.spyOn(fs, 'stat').mockImplementation(async (...args) => {
+    const size = await originalStat(...args)
+    if (size !== undefined && typeof size.size === 'number' && typeof args[0] === 'string' && args[0].endsWith('剧本-201.docx')) size.size = 2 * 1024 ** 3
+    return size
+  })
+  onTestFinished(() => { stat.mockRestore() })
+  f.client.shellDrama.mockResolvedValue(drama({ group: null, episodes: null }))
+  f.client.shellFiles.mockResolvedValue([file(1, '剧本-0.docx', { resource_type: 'script', bytes: 14, md5: md5('fixture script') })])
+  const args = { folder: '样片', drama_id: '88' }
+  const plan = await f.call({ ...args, dry_run: true })
+  expect(plan).toMatchObject({ state: 'plan', sendNotListed: 1, alreadyInShell: 1 })
+  expect(plan.send).toHaveLength(200)
+  expect(plan.notUploaded).toHaveLength(32)
+  expect(plan.total).toContain('GB')
+  f.spend.ask.mockResolvedValueOnce({ go: false, reason: 'Fixture declined' })
+  expect(await f.call(args)).toMatchObject({ state: 'not-confirmed' })
+  const prompt = f.spend.ask.mock.calls[0]?.[0] as { reason: string } | undefined
+  expect(prompt?.reason).toContain('所属组：剧壳没写，? 集')
+  expect(prompt?.reason).toContain('剧壳里已有、不再传：1 个')
+  expect(prompt?.reason).toContain('另有 2 个')
+  expect(prompt?.reason).toContain('archive\\x7f.bak')
+  expect(f.fetcher).not.toHaveBeenCalled()
 })
 
 it('plans by default, then on one yes creates the drama once under a recorded request and sends each file the right way', async () => {
@@ -481,6 +704,9 @@ it('creates nothing if the operating system refuses a folder write', async () =>
 
   const refused = await readOnly.call({ folder: '成片/雨夜' })
   expect(refused).toMatchObject({ state: 'error', code: 'folder-read-only' })
+  const planning = await readOnly.call({ folder: '成片/雨夜', dry_run: true })
+  expect(planning.state).toBe('plan')
+  expect(JSON.stringify(planning.warnings)).toContain('文件夹不能写')
   expect(readOnly.client.shellCreate).not.toHaveBeenCalled()
   expect(readOnly.spend.ask).not.toHaveBeenCalled()
 })
@@ -586,6 +812,23 @@ it('a record it cannot read, a folder already uploading, and both a drama id and
   expect((f.spend.ask.mock.calls.at(-1)?.[0] as { reason: string }).reason).toContain('这个文件夹之前传到第 88 号剧，这次另建一部。')
   expect(f.client.shellCreate).not.toHaveBeenCalled()
   expect(await f.call({ folder: '成片/雨夜', drama_id: '88', new_drama: true })).toMatchObject({ state: 'error', code: 'invalid-input' })
+})
+
+it('does not create when an upload is active or the journal changes before confirmation', async () => {
+  const f = await fixture()
+  const folder = await dramaFolder(f.cwd)
+  const started = Promise.withResolvers<undefined>()
+  const answer = Promise.withResolvers<{ go: true }>()
+  f.spend.ask.mockImplementationOnce(async () => { started.resolve(undefined); return await answer.promise })
+  const pending = f.call({ folder: '成片/雨夜' })
+  try {
+    await started.promise
+    expect(await f.call({ folder: '成片/雨夜' })).toMatchObject({ code: 'busy' })
+    await writeFile(join(folder, '.剧壳上传.json'), JSON.stringify({ version: 2, dramaId: '88', create: null, files: {} }))
+  } finally { answer.resolve({ go: true }) }
+  expect(await pending).toMatchObject({ code: 'busy' })
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.spend.ask).toHaveBeenCalledTimes(1)
 })
 
 it('an answer 剧壳 refused before acting is a failure, not a doubt', async () => {

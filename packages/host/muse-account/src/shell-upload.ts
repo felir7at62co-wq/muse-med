@@ -157,10 +157,10 @@ const episodeNumber = (text: string): number | null => {
 }
 // 「第3集」「第十二集」「EP03」「E03」「03集」: the episode named outright.
 const MARKED = [
-  /第\s*(\d{1,4}|[零〇一二两三四五六七八九十百千]{1,6})\s*[集话話]/u,
+  /第\s*(\d{1,4}|[零〇一二两三四五六七八九十百千]{1,6})\s*[集话話]/gu,
   // `i` already covers both cases, so the class names one range.
-  /(?<![a-z])(?:episode|ep|e)\s*[._-]?\s*(\d{1,4})(?!\d)/iu,
-  /(?<!\d)(\d{1,4})\s*[集话話]/u,
+  /(?<![a-z])(?:episode|ep|e)\s*[._-]?\s*(\d{1,4})(?!\d)/giu,
+  /(?<!\d)(\d{1,4})\s*[集话話]/gu,
 ]
 // A date a video name carries: 2026-11-28, 2026.11.28, 2026_11_28, 2026年11月28日, 20261128, or the year alone.
 // Matched whole, because its parts would otherwise read as an episode. A 19xx or 20xx on either side of a resolution's x
@@ -180,10 +180,11 @@ function episodeOf(stem: string, loose: boolean): number | null {
   // keep NOT_EPISODE from seeing where that ends.
   const dated = stem.replace(DATE, ' ').replace(NOT_EPISODE, ' ')
   for (const pattern of MARKED) {
-    const named = new Set([...stem.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
+    const named = new Set([...stem.matchAll(pattern)]
       .map(match => episodeNumber(match[1] ?? '')).filter(episode => episode !== null))
     if (named.size > 1) return null
-    if (named.size === 1) return [...named][0] ?? null
+    const first = named.values().next()
+    if (!first.done) return first.value
   }
   if (!loose) return null
   const numbers = dated.match(/\d+/gu) ?? []
@@ -241,7 +242,7 @@ const group = (drama: MuseShellDramaInfo): string => drama.group ?? '剧壳没�
 function shownName(name: string): string {
   let out = ''
   for (const character of name) {
-    const code = character.codePointAt(0) ?? 0
+    const code = character.charCodeAt(0)
     if ('\\（）「」、·'.includes(character)) out += `\\${character}`
     else if (code < 0x20 || code === 0x7f) out += `\\x${code.toString(16).padStart(2, '0')}`
     else out += character
