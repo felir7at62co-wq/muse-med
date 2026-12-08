@@ -40,6 +40,16 @@ body {
   --ds-font-family-code: var(--dsh-font-family-code, var(--dsh-font-family-code-default)), var(--dsh-font-family-code-default);
   --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
   --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+
+  /* Data station platform marks use their original brand colors in both themes. */
+  --dsw-alias-data-hongguo-fill: #c8423a;
+  --dsw-alias-data-douyin-fill: #596575;
+  --dsw-alias-data-lvpaopao-fill: #23804a;
+  --dsw-alias-data-fanqie-fill: #e07b39;
+  --dsw-alias-data-qimao-fill: #c99a2e;
+  --dsw-alias-data-mark-light: #fff;
+  --dsw-alias-data-mark-dark: #15151a;
+  --dsw-alias-data-live: var(--dsw-static-blue-600);
 }
 
 [data-dsh-automatic-focus]:focus,

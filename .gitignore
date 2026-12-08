@@ -78,3 +78,6 @@ cov-all.txt
 /packages/experimental/cua-macos/cua-helper.json
 # Scratch preset roots of the muse-editing-tool-catalog snapshot fixture; a replay killed before teardown leaves one behind.
 /apps/desktop-host/.snapshot-hongguo-*/
+
+# The harness keeps its own runtime state here; it is local to each checkout.
+.pi-glla/

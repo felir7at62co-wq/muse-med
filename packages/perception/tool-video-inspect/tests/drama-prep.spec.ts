@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readAheadNote } from '../src/drama-prep.ts'
+import { DramaReadAhead, readAheadNote } from '../src/drama-prep.ts'
 import { VideoPrep } from '../src/prep.ts'
 import * as Media from '../src/media.ts'
 import { cleanupPrepFixtures, contentBridge, encodeClip, extractedSources, policy, setup, type PrepFixture } from './prep-fixture.ts'
@@ -101,10 +101,33 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   await vi.waitFor(async () => {
     expect((await status(h)).episodes[2]).toMatchObject({ status: 'ready' })
   }, { timeout: 30_000 })
-  const before = bridge.commands.length
-  expect((await h.ocr({ file_path: 'drama/第3集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
-  // The read starts no media command of its own for the prepared episode; moving the window may prepare later ones.
-  expect(bridge.commands.slice(before).filter(argv => argv.some(value => value === paths[2]))).toEqual([])
+  const fourthProbe = Promise.withResolvers<undefined>()
+  const statSource = h.ctx.fs.stat.bind(h.ctx.fs)
+  let probingFourth = false
+  vi.spyOn(h.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+    if (!probingFourth && target.displayPath === paths[4]) {
+      probingFourth = true
+      await fourthProbe.promise
+    }
+    return statSource(target, signal)
+  })
+  const capacityCheck = vi.spyOn(VideoPrep.prototype, 'freeBytes')
+  const registration = vi.spyOn(DramaReadAhead.prototype, 'register')
+  let refresh: Promise<Status> | undefined
+  try {
+    const before = bridge.commands.length
+    expect((await h.ocr({ file_path: 'drama/第3集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
+    // The already-prepared episode requires no decode. Pause the next probe while a status refresh registers the same drama.
+    expect(bridge.commands.slice(before).filter(argv => argv.some(value => value === paths[2]))).toEqual([])
+    await vi.waitFor(() => { expect(probingFourth).toBe(true) }, { timeout: 15_000 })
+    const checksBeforeRefresh = capacityCheck.mock.calls.length
+    refresh = status(h)
+    await vi.waitFor(() => { expect(registration).toHaveBeenCalledOnce() }, { timeout: 15_000 })
+    expect(capacityCheck).toHaveBeenCalledTimes(checksBeforeRefresh)
+  } finally {
+    fourthProbe.resolve(undefined)
+    await refresh
+  }
   await vi.waitFor(async () => {
     const moved = await status(h)
     expect(moved.read_ahead_through).toBe(5)
@@ -114,6 +137,36 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   expect((await h.ocr({ file_path: 'drama/第2集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
   expect((await status(h)).read_ahead_through).toBe(5)
 }, 120_000)
+
+it('retries the first episode when a tool call is cancelled before it is admitted', async () => {
+  const h = await setup(REVIEW)
+  const [first] = await drama(h, ['第1集.mp4'])
+  const bridge = contentBridge()
+  await h.load({ prepDirectory: h.prepDirectory })
+  const held = Promise.withResolvers<undefined>()
+  const statSource = h.ctx.fs.stat.bind(h.ctx.fs)
+  let inspecting = false
+  vi.spyOn(h.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+    if (!inspecting && target.displayPath === first) {
+      inspecting = true
+      await held.promise
+    }
+    return statSource(target, signal)
+  })
+  const cancelled = new AbortController()
+  const initial = h.call('drama_prep', { directory: 'drama' }, cancelled.signal)
+  try {
+    await vi.waitFor(() => { expect(inspecting).toBe(true) }, { timeout: 15_000 })
+  } finally {
+    cancelled.abort(new Error('stop the first read-ahead attempt'))
+    held.resolve(undefined)
+  }
+  expect((await initial).isError).toBe(true)
+  await vi.waitFor(async () => {
+    expect((await status(h)).episodes[0]).toMatchObject({ status: 'ready' })
+  }, { timeout: 30_000 })
+  expect(extractedSources(bridge.commands)).toEqual([first])
+}, 60_000)
 
 it('counts the episodes running and queued, and says how far ahead each queued episode waits', async () => {
   const h = await setup(REVIEW)

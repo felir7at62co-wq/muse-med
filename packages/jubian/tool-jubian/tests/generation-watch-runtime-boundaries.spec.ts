@@ -44,6 +44,21 @@ it('refuses a partially overlapping batch owned by another Session', async () =>
   expect(f.fetch).not.toHaveBeenCalled()
 })
 
+it('preserves the original claim error once the ledger already records the request', async () => {
+  const f = await fixture()
+  await f.record()
+  const conflict = new GenerationWatchOwnershipConflict({ keys: f.packs.map(pack => pack.key) })
+  vi.spyOn(f.store, 'claimAndCreate').mockRejectedValueOnce(conflict)
+  const adopt = vi.spyOn(f.store, 'adoptUnsent')
+  const before = await f.ledger.records()
+
+  await expect(f.runtime.enroll(f.sessionId, f.packs)).rejects.toBe(conflict)
+
+  expect(adopt).not.toHaveBeenCalled()
+  expect(await f.ledger.records()).toEqual(before)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
 it('returns the original receipt when another Host creates the same batch during enrollment', async () => {
   const f = await fixture()
   await f.record()

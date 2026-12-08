@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { isOffscreenSpeech } from './manuscript-advisories.ts'
 import { manuscriptLineRangeSchema, readManuscriptMaterials, type ManuscriptMaterialRange,
   type ManuscriptMaterialsLimits } from './manuscript-materials.ts'
 import { alignTranscript, classifyScreenplayLine, editDistance, normalizeTranscriptText, orderMatchedUnits, substitutionHunks,
@@ -433,7 +434,7 @@ function measureEpisode(lines: readonly DraftLine[], asr: readonly Segment[] | u
   const { casts, castOf } = sceneCasts(lines)
   for (const line of dialogue) {
     const scene = castOf.get(line.number), speaker = castName(line.speaker)
-    if (scene !== undefined && speaker.length > 0 && !scene.cast.includes(speaker)) {
+    if (scene !== undefined && speaker.length > 0 && !scene.cast.includes(speaker) && !isOffscreenSpeech(line.quote)) {
       findings.speakers_not_in_scene_cast.push({ line: line.number, quote: line.quote, speaker: line.speaker,
         cast_line: scene.line, cast: scene.cast })
     }
