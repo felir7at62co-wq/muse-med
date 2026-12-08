@@ -73,6 +73,22 @@ export const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
 
 /**
+ * The station's 短剧创作者中心 status object, checked field by field and cut down to the fields the console uses: no credential is in it.
+ * @param {unknown} body The station's answer.
+ * @returns {{manageable:boolean,saved:boolean,updatedAt:string|null,cookieExpiresAt:string|null,paused:boolean,lastRead:{status:'ok'|'failed',reason:string|null,finishedAt:string,returned?:number}|null,budget?:{usedToday:number,limit:number}}} Status.
+ * @throws {SourceError} `bad_response` when a field is missing or of another type.
+ */
+function shortdramasState(body){
+ const text=value=>value===null||typeof value==='string',read=body?.lastRead,budget=body?.budget;
+ if(!record(body)||typeof body.manageable!=='boolean'||typeof body.saved!=='boolean'||!text(body.updatedAt)||!(body.cookieExpiresAt===undefined||text(body.cookieExpiresAt))
+  ||typeof body.paused!=='boolean'||!(read===null||record(read)&&(read.status==='ok'||read.status==='failed')&&text(read.reason)&&typeof read.finishedAt==='string')
+  ||!(budget===undefined||record(budget)&&Number.isSafeInteger(budget.usedToday)&&Number.isSafeInteger(budget.limit)))throw new SourceError('bad_response',200);
+ return {manageable:body.manageable,saved:body.saved,updatedAt:body.updatedAt,cookieExpiresAt:body.cookieExpiresAt??null,paused:body.paused,
+  lastRead:read===null?null:{status:read.status,reason:read.reason,finishedAt:read.finishedAt,...Number.isSafeInteger(read.returned)?{returned:read.returned}:{}},
+  ...budget===undefined?{}:{budget:{usedToday:budget.usedToday,limit:budget.limit}}};
+}
+
+/**
  * Feedback box reader, entry creator and status writer (gateway routes `/api/muse.feedback`).
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
  * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,create:(cookie:string,entry:object,context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
@@ -194,7 +210,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -255,6 +271,31 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
     ||limits.some(([text,max])=>typeof text!=='string'||text.length>max)||profile.some(Boolean)&&!profile.every(Boolean)
     ||Boolean(vpnUsername)!==Boolean(vpnPassword)||!cookieJson.trim()&&!vpnUsername&&!profile.every(Boolean))throw new SourceError('invalid');
    return call('POST','/api/admin/adx/credentials',{body:{cookieJson,vpnUsername,vpnPassword,vpnConfig,vpnCa,vpnCert,vpnKey},headers:writeHeaders(viewer,publicOrigin)});
+  },
+  /** Secret-free 短剧创作者中心 status for an administrator: credential record, pause switch, last read and today's budget; null from a station that has no such route. */
+  async shortdramasStatus(viewer){
+   let body;
+   try{body=await call('GET','/api/admin/shortdramas/credentials',{headers:who(viewer)});}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+   return shortdramasState(body);
+  },
+  /** Forward a write-only 短剧创作者中心 Cookie (a request-header line or a Cookie-Editor export) to the station as the signed-in administrator. */
+  async saveShortdramasCredentials(viewer,{cookie},{origin:publicOrigin}){
+   if(typeof publicOrigin!=='string'||!publicOrigin||typeof cookie!=='string'||!cookie.trim()||cookie.length>16_384)throw new SourceError('invalid');
+   return shortdramasState(await call('POST','/api/admin/shortdramas/credentials',{body:{cookie},headers:writeHeaders(viewer,publicOrigin)}));
+  },
+  /** Pause or resume the station's reads of 短剧创作者中心. */
+  async setShortdramasPaused(viewer,paused,{origin:publicOrigin}){
+   if(typeof publicOrigin!=='string'||!publicOrigin||typeof paused!=='boolean')throw new SourceError('invalid');
+   return shortdramasState(await call('POST','/api/admin/shortdramas/settings',{body:{paused},headers:writeHeaders(viewer,publicOrigin)}));
+  },
+  /** One supervised read of the 红果热榜: what it returned and the top three, or why it failed. It counts against the day's budget. */
+  async probeShortdramas(viewer,{origin:publicOrigin}){
+   if(typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   const body=await call('POST','/api/admin/shortdramas/probe',{body:{},headers:writeHeaders(viewer,publicOrigin)});
+   if(!record(body)||typeof body.ok!=='boolean'||!(body.reason===null||typeof body.reason==='string')||typeof body.finishedAt!=='string'||!Number.isSafeInteger(body.returned)
+    ||!Array.isArray(body.sample)||body.sample.length>3||!body.sample.every(item=>record(item)&&Number.isSafeInteger(item.rank)&&typeof item.title==='string'))throw new SourceError('bad_response',200);
+   return {ok:body.ok,reason:body.reason,finishedAt:body.finishedAt,returned:body.returned,sample:body.sample.map(item=>({rank:item.rank,title:item.title}))};
   },
   /**
    * One board's day, week or month list. Without `board` the platform's default board is used.

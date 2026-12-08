@@ -3256,3 +3256,62 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
   assert.doesNotMatch(recordOf('丁'),/已停用/);
  }finally{await app.close();}
 });
+
+test('the 短剧创作者中心 card on 连接器 is for administrators, sends the Cookie to the station once and never shows it back',async()=>{
+ const calls=[];let state={manageable:true,saved:false,updatedAt:null,cookieExpiresAt:null,paused:false,lastRead:null,budget:{usedToday:0,limit:500}};
+ const data={health:async()=>({ok:true}),shortdramasStatus:async()=>state,
+  saveShortdramasCredentials:async(viewer,value,origin)=>{calls.push({what:'save',viewer,value,origin});state={...state,saved:true,updatedAt:'2026-12-08T10:00:00Z'};return state;},
+  setShortdramasPaused:async(viewer,paused)=>{calls.push({what:'pause',paused});state={...state,paused};return state;},
+  probeShortdramas:async()=>{calls.push({what:'probe'});return {ok:true,reason:null,finishedAt:'2026-12-08T11:00:00Z',returned:100,sample:[{rank:1,title:'试读剧<一>'},{rank:2,title:'试读剧二'},{rank:3,title:'试读剧三'}]};}};
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ const secret='synthetic-shortdramas-cookie';
+ try{
+  const owner=await (await app.get('own','/console/connectors')).text();
+  assert.match(owner,/id="shortdramas"/);assert.match(owner,/<textarea name="cookie"/);assert.match(owner,/没填/);
+  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/短剧创作者中心/,'a member does not see the card');
+  assert.equal((await app.post('d','/console/connectors/shortdramas',{cookie:secret})).status,403);
+  for(const path of ['/settings','/probe'])assert.equal((await app.post('d','/console/connectors/shortdramas'+path,{paused:'1'})).status,403);
+  assert.equal(calls.length,0);
+  const blank=await app.post('own','/console/connectors/shortdramas',{cookie:'  '});
+  assert.equal(blank.status,303);assert.match(blank.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-nochange#shortdramas/);assert.equal(calls.length,0,'a blank Cookie is no update');
+  const saved=await app.post('own','/console/connectors/shortdramas',{cookie:secret});
+  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-saved#shortdramas/);
+  assert.doesNotMatch(saved.headers.get('location'),/synthetic/);
+  assert.equal(calls.length,1);assert.equal(calls[0].value.cookie,secret);assert.equal(calls[0].viewer.role,'owner');
+  const after=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-saved')).text();
+  assert.doesNotMatch(after,/synthetic/);assert.match(after,/短剧创作者中心凭证已加密保存/);assert.match(after,/已保存，还没读过/);assert.match(after,/更新凭证/);
+  const pause=await app.post('own','/console/connectors/shortdramas/settings',{paused:'1'});
+  assert.match(pause.headers.get('location'),/n=shortdramas-paused#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:true});
+  assert.match(await (await app.get('own','/console/connectors')).text(),/已暂停[^]*恢复读取/);
+  const resume=await app.post('own','/console/connectors/shortdramas/settings',{paused:'0'});
+  assert.match(resume.headers.get('location'),/n=shortdramas-resumed#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:false});
+  const probe=await app.post('own','/console/connectors/shortdramas/probe',{});
+  assert.match(probe.headers.get('location'),/n=shortdramas-probed#shortdramas/);
+  const shown=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-probed')).text();
+  assert.match(shown,/试读成功：读到 100 条/);assert.match(shown,/第 1 名 试读剧&lt;一&gt;/);assert.doesNotMatch(shown,/试读剧<一>/);
+  const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));
+  assert.match(audit,/shortdramas/);assert.match(audit,/"action":"save"/);assert.match(audit,/"action":"probe"/);assert.doesNotMatch(audit,/synthetic/);
+  assert.equal((await app.post('own','/console/connectors/shortdramas',{cookie:'x'.repeat(5*16_384)})).status!==303,true,'a form past the size limit is refused');
+  assert.equal(calls.filter(call=>call.what==='save').length,1);
+ }finally{await app.close();}
+});
+
+test('the 短剧创作者中心 card says what the last read did, and a refused save says why',async()=>{
+ const status={manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z',cookieExpiresAt:null,paused:false,
+  lastRead:{status:'failed',reason:'login-expired',finishedAt:'2026-12-08T03:00:00Z'},budget:{usedToday:12,limit:500}};
+ let mode='status';
+ const data={health:async()=>({ok:true}),shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
+  saveShortdramasCredentials:async()=>{throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:400});}};
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ try{
+  const owner=await (await app.get('own','/console/connectors')).text();
+  assert.match(owner,/已过期/);assert.match(owner,/短剧创作者中心登录已过期/);assert.match(owner,/重新复制 Cookie/);assert.match(owner,/今天已读取 12 次，上限 500 次/);
+  const refused=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
+  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=shortdramas&e=400#shortdramas/);
+  const shown=await (await app.get('own','/console/connectors?c=shortdramas&e=400')).text();
+  assert.match(shown,/Cookie 格式不对/);assert.match(shown,/<details class="sdform" open>/);
+  mode='down';
+  const down=await (await app.get('own','/console/connectors')).text();
+  assert.match(down,/暂不可用/);assert.match(down,/id="shortdramas"/,'a station that does not answer leaves the rest of the page');
+ }finally{await app.close();}
+});

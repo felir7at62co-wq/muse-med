@@ -47,6 +47,7 @@ import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,adxBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
+import {shortdramasNotice} from './pages/shortdramas-connector.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -862,6 +863,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {credentials,board,notice:here?adxNotice(params):null,focused:here};
  }
 
+ // The 短剧创作者中心 card on 连接器: the station's status object (no credential is in it) and the last trial read, which only this process keeps.
+ let shortdramasProbe=null;
+ async function shortdramasConnector(ctx,params){
+  const here=params.get('c')==='shortdramas';
+  const status=typeof sources.data.shortdramasStatus==='function'?await sources.data.shortdramasStatus(dataViewer(ctx)).catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};}):null;
+  return {status,probe:shortdramasProbe,notice:here?shortdramasNotice(params):null,focused:here};
+ }
+
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
  // leaves the pictures as empty frames and the page as it is.
  async function signed(ctx,refs,size){
@@ -1221,7 +1230,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   * @param {import('node:http').IncomingMessage} req Request.
   * @param {import('node:http').ServerResponse} res Response.
   * @param {object} ctx Request context.
-  * @param {string} path `/data/douyin`, `/connectors/adx` or `/data/lvpaopao/login`.
+  * @param {string} path `/data/douyin`, `/connectors/adx`, `/connectors/shortdramas` (with `/settings` and `/probe`) or `/data/lvpaopao/login`.
   * @returns {Promise<void>} Redirects back to 设置 (the ADX form: 连接器) with a notice.
   */
  async function stationAdminPost(req,res,ctx,path){
@@ -1236,6 +1245,28 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.upstream||error.code)});return;}
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'adx',after:{action:'save'}});
    here({n:'adx-saved'});return;
+  }
+  if(path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'){
+   // The Cookie goes to the station and nowhere else: not into the address, the change record or an error.
+   const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'shortdramas',...query})+'#shortdramas');
+   try{
+    if(path==='/connectors/shortdramas'){
+     const cookie=String(form.get('cookie')??'');
+     if(!cookie.trim()){here({n:'shortdramas-nochange'});return;}
+     await sources.data.saveShortdramasCredentials(viewer,{cookie},origin);
+     recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:'save'}});
+     here({n:'shortdramas-saved'});return;
+    }
+    if(path==='/connectors/shortdramas/settings'){
+     const paused=form.get('paused')==='1';
+     await sources.data.setShortdramasPaused(viewer,paused,origin);
+     recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:paused?'pause':'resume'}});
+     here({n:paused?'shortdramas-paused':'shortdramas-resumed'});return;
+    }
+    shortdramasProbe=await sources.data.probeShortdramas(viewer,origin);
+    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:'probe'}});
+    here({n:'shortdramas-probed'});return;
+   }catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.status||error.code)});return;}
   }
   if(path==='/data/lvpaopao/login'){
    try{await sources.data.lvpaopaoCommand(viewer,'start-login',origin);}
@@ -1346,7 +1377,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
-  if((path==='/data/douyin'||path==='/connectors/adx'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
+  if((path==='/data/douyin'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -1534,8 +1565,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     // ADX is company-wide and administrators only: its credentials and last collections come from the station, each read on its own.
-    const adx=sources.data&&manages(ctx.scope)?await adxConnector(ctx,params):null;
-    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adx,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
+    const station=sources.data&&manages(ctx.scope),[adx,shortdramas]=station?await Promise.all([adxConnector(ctx,params),shortdramasConnector(ctx,params)]):[null,null];
+    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adx,shortdramas,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){await tasksPage(res,ctx,params);return;}
    // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).

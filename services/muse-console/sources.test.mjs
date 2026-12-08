@@ -439,3 +439,37 @@ test('a platform with more than 16 lists offers them as a menu that keeps the ot
  assert.doesNotMatch(menu,/<div class="chips" role="group" aria-label="榜单筛选">/);
  assert.match(page('platform=hongguo'),/<div class="chips" role="group" aria-label="榜单筛选">/,'a few lists stay chips');
 });
+
+test('短剧创作者中心 status, Cookie, pause and trial read go to the station as the administrator and return no credential',async()=>{
+ const station={manageable:true,saved:true,updatedAt:'2026-12-08T10:00:00Z',cookieExpiresAt:null,paused:false,extra:'leak',
+  lastRead:{status:'ok',reason:null,finishedAt:'2026-12-08T11:00:00Z',board:'hongguo_hot',returned:100},budget:{usedToday:3,limit:500}};
+ const probe={ok:true,reason:null,finishedAt:'2026-12-08T11:01:00Z',returned:100,sample:[{rank:1,title:'一',extra:1},{rank:2,title:'二'},{rank:3,title:'三'}]};
+ let answer=station;
+ const {fetch,calls}=fake(({url})=>url.pathname.endsWith('/probe')?json(probe):json(answer));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ const read=await source.shortdramasStatus(V('viewer'));
+ assert.equal(calls[0].url.pathname,'/api/admin/shortdramas/credentials');assert.equal(calls[0].init.method,'GET');assert.equal(calls[0].init.headers.cookie,'c=viewer');
+ assert.deepEqual(read,{manageable:true,saved:true,updatedAt:'2026-12-08T10:00:00Z',cookieExpiresAt:null,paused:false,
+  lastRead:{status:'ok',reason:null,finishedAt:'2026-12-08T11:00:00Z',returned:100},budget:{usedToday:3,limit:500}});
+ const saved=await source.saveShortdramasCredentials(V('viewer'),{cookie:'synthetic-cookie'},{origin:'https://muse.test'});
+ assert.equal(calls[1].url.pathname,'/api/admin/shortdramas/credentials');assert.equal(calls[1].init.method,'POST');assert.equal(calls[1].init.headers.origin,'https://muse.test');
+ assert.deepEqual(JSON.parse(calls[1].init.body),{cookie:'synthetic-cookie'});assert.doesNotMatch(JSON.stringify(saved),/synthetic/);
+ for(const cookie of ['','   ','x'.repeat(16_385),7,undefined])await assert.rejects(source.saveShortdramasCredentials(V('viewer'),{cookie},{origin:'https://muse.test'}),{code:'invalid'});
+ await assert.rejects(source.saveShortdramasCredentials(V('viewer'),{cookie:'a=1'},{origin:''}),{code:'invalid'});
+ assert.equal((await source.setShortdramasPaused(V('viewer'),true,{origin:'https://muse.test'})).saved,true);
+ assert.equal(calls.at(-1).url.pathname,'/api/admin/shortdramas/settings');assert.deepEqual(JSON.parse(calls.at(-1).init.body),{paused:true});
+ await assert.rejects(source.setShortdramasPaused(V('viewer'),'yes',{origin:'https://muse.test'}),{code:'invalid'});
+ const tried=await source.probeShortdramas(V('viewer'),{origin:'https://muse.test'});
+ assert.equal(calls.at(-1).url.pathname,'/api/admin/shortdramas/probe');assert.equal(calls.at(-1).init.method,'POST');
+ assert.deepEqual(tried,{ok:true,reason:null,finishedAt:'2026-12-08T11:01:00Z',returned:100,sample:[{rank:1,title:'一'},{rank:2,title:'二'},{rank:3,title:'三'}]});
+ answer={...station,paused:'no'};
+ await assert.rejects(source.shortdramasStatus(V('viewer')),{code:'bad_response'});
+ answer={...station,lastRead:{status:'weird',reason:null,finishedAt:'x'}};
+ await assert.rejects(source.shortdramasStatus(V('viewer')),{code:'bad_response'});
+ answer={...station,lastRead:null,budget:undefined};
+ assert.deepEqual(await source.shortdramasStatus(V('viewer')),{manageable:true,saved:true,updatedAt:'2026-12-08T10:00:00Z',cookieExpiresAt:null,paused:false,lastRead:null});
+ const noRoute=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({error:'x'},404)).fetch});
+ assert.equal(await noRoute.shortdramasStatus(V('viewer')),null,'a station without the route is not an error');
+ const broken=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({ok:true,reason:null,finishedAt:'x',returned:1,sample:[1,2,3,4].map(rank=>({rank,title:'t'}))})).fetch});
+ await assert.rejects(broken.probeShortdramas(V('viewer'),{origin:'https://muse.test'}),{code:'bad_response'});
+});
