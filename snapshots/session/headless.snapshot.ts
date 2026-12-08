@@ -2994,6 +2994,8 @@ describe('headless recorded-session snapshots', () => {
           env: {
             ...(replaying ? REPLAY_CREDENTIAL_ENV : {}),
             DSH_SNAPSHOT: replaying ? 'replay' : 'record',
+            // The replay profiles supply their own shell composition. Native tests cover the recycle bin.
+            MUSE_BOT_TRASH: '0',
             ...(model === undefined ? {} : {
               DSH_SNAPSHOT_PROVIDER: model.provider,
               DSH_SNAPSHOT_MODEL: model.model,
