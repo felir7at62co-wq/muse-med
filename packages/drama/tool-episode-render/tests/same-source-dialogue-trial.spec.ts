@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
 import { fileSha256 } from '../src/cache.ts'
 import { repairLocalClip } from '../src/local-clip.ts'
 import { patchLocalDialogue } from '../src/local-dialogue-patch.ts'
@@ -32,7 +33,8 @@ async function fixture(channels: 1 | 2 = 2, volume = 1) {
     const clock = await runner.runCommand(ffprobe, ['-v', 'error', '-select_streams', 'a:0',
       '-show_entries', 'stream=sample_rate,channels,time_base,start_pts,duration_ts', '-of', 'json', path])
     expect(clock.code, clock.stderr).toBe(0)
-    expect(JSON.parse(clock.stdout).streams).toEqual([
+    const { streams } = z.object({ streams: z.array(z.unknown()) }).parse(JSON.parse(clock.stdout))
+    expect(streams).toEqual([
       { sample_rate: '48000', channels, time_base: '1/48000', start_pts: 0, duration_ts: playbackSamples },
     ])
     const output = join(project, name)
