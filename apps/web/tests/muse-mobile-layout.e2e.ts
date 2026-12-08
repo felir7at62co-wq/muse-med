@@ -161,7 +161,9 @@ for (const engine of engines) {
         expect(geometry).toEqual({ gap: 8, fits: true })
         expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
       } finally {
-        const closed = new Promise<void>(resolve => server.close(() => resolve()))
+        const closed = new Promise<void>((resolve) => {
+          server.close(() => { resolve() })
+        })
         server.closeAllConnections()
         await closed
       }
