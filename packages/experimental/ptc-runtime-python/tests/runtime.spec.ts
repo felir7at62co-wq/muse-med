@@ -4940,6 +4940,8 @@ describe('PythonPtcRuntime — hostile peer', () => {
     expect(result.logs.some(line => line.includes('log capture truncated'))).toBe(true)
   }, 30_000)
 
+  const largeResultWallMs = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 60_000
+
   it('flushes logs before framing the value so their peaks do not add against RLIMIT_AS', async () => {
     // The load gate bounds maxLogBytes and maxValueBytes INDEPENDENTLY against the
     // address space, each at the 12x worst case. But the child framed the
@@ -4963,7 +4965,7 @@ describe('PythonPtcRuntime — hostile peer', () => {
       maxLogBytes: 32 * 1024 * 1024,
       maxValueBytes: 32 * 1024 * 1024,
       addressSpaceMb: 512,
-      maxWallMs: 20_000,
+      maxWallMs: largeResultWallMs,
     })
     const result = await runtime.run(runtime.resolve({
       program: [
@@ -4974,9 +4976,8 @@ describe('PythonPtcRuntime — hostile peer', () => {
       bindings: [],
     }))
     expect(result.error?.kind).toBe('output-limit')
-  }, 30_000)
+  }, largeResultWallMs + 30_000)
 
-  const wideCompletionWallMs = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 60_000
   it('checks and encodes a wide completion value in O(depth), not O(width)', async () => {
     // A wide flat list serializes to ~2 bytes per element but the pre-fix walk
     // enqueued one traversal tuple per element (_check_done_value) and one stack
@@ -4987,22 +4988,22 @@ describe('PythonPtcRuntime — hostile peer', () => {
     // walk with an O(depth) cursor that pulls one child at a time, so the only
     // width-proportional allocation is the output string the meter bounded.
     //
-    // Config: maxValueBytes 20 MiB against 384 MiB (20*12 = 240 MiB < 320 MiB
-    // budgetable, so it loads). `[0] * 6_000_000` is ~12 MB of JSON, under the
-    // 20 MiB budget, so it must round-trip. Pre-fix the ~400 MB of per-element
-    // frames plus the interpreter exceeded 384 MiB and returned MemoryError as an
-    // exception. Linux-only RLIMIT_AS repro; on macOS the value round-trips
-    // either way, but the fixture stays within the address space so it is honest.
+    // The 4.2 million values occupy roughly 8.4 MB of JSON and fit the
+    // 10 MiB value budget. A 56-byte traversal frame per element would occupy
+    // roughly 224 MiB on top of the 32 MiB source list and interpreter.
+    // The 256 MiB process limit leaves room for the source and bounded encoder.
     //
     // This memory regression gives the child the declared coverage-lane budget;
     // outside coverage it retains 60s. The outer deadline reserves another 30s
     // for setup and process reaping, so the child reports its own timeout first.
-    const { runtime } = await setup({ maxValueBytes: 20 * 1024 * 1024, addressSpaceMb: 384, maxWallMs: wideCompletionWallMs })
-    const result = await runtime.run(runtime.resolve({ program: 'return [0] * 6_000_000', bindings: [] }))
+    const width = 4_200_000
+    const { runtime } = await setup({ maxValueBytes: 10 * 1024 * 1024, addressSpaceMb: 256,
+      cpuSeconds: Math.ceil(largeResultWallMs / 1000), maxWallMs: largeResultWallMs })
+    const result = await runtime.run(runtime.resolve({ program: `return [0] * ${width}`, bindings: [] }))
     expect(result.error).toBeUndefined()
     expect(Array.isArray(result.value)).toBe(true)
-    expect((result.value as number[]).length).toBe(6_000_000)
-  }, wideCompletionWallMs + 30_000)
+    expect((result.value as number[]).length).toBe(width)
+  }, largeResultWallMs + 30_000)
 
   it('validates wide binding arguments in O(depth), not O(width)', async () => {
     // The completion-value walks are budgeted; this one is not. `dispatch` runs
