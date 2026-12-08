@@ -403,7 +403,9 @@ it('treats inherited task skill selections as history in a fork', async () => {
       card: 'generic', title: 'End task skill craft-a', kind: 'other',
     })
     await turn(fork.agent, 'Has this fork selected the editing skill?')
-    expect(results(fork.agent).at(-1)).toMatchObject({ error: true, text: expect.stringContaining('is not active') })
+    const release = results(fork.agent).at(-1)
+    expect(release?.error).toBe(true)
+    expect(release?.text).toContain('is not active')
     expect(requestText(adapter)).not.toContain('resume these previously loaded instructions')
   } finally {
     await ctx.fiber.dispose()
