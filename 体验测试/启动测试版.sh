@@ -128,7 +128,8 @@ fi
 at_revision || stop_with_status "换版期间 main 或已跟踪文件发生变化"
 
 echo "===== $(when) main $sha 打开" >> "$log"
-DSH_DESKTOP_MAIN_INSPECT_PORT=9329 DSH_DESKTOP_HOST_INSPECT_PORT=9330 DSH_DESKTOP_RENDERER_DEBUG_PORT=9222 nohup pnpm muse:desktop:start >> "$log" 2>&1 &
+# 开发版默认启动就自动开一个 DevTools 窗口，测试实例不要：自动化按应用选主窗口时会选到它。
+DSH_DESKTOP_MAIN_INSPECT_PORT=9329 DSH_DESKTOP_HOST_INSPECT_PORT=9330 DSH_DESKTOP_RENDERER_DEBUG_PORT=9222 DSH_DESKTOP_OPEN_DEVTOOLS=0 nohup pnpm muse:desktop:start >> "$log" 2>&1 &
 launch_pid=$!
 disown
 
