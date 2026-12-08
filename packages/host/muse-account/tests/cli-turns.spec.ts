@@ -1,7 +1,7 @@
 /** The `muse` command inside a Muse turn: a credential for each shell call, and the same read rule as muse_console_read. */
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { once } from 'node:events'
-import { connect, Socket } from 'node:net'
+import { connect, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
-import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
+import { MuseConsoleError, type MuseConsoleAbilities, type MuseConsoleAbility } from '../src/console.ts'
 import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 
 const contexts: Context[] = []
@@ -38,14 +38,14 @@ const CANDIDATES = { day: '2026-12-04', lines: { A: [{ title: '甲', taken: { at
 const AGENT = { id: 's-1', session: { header: { id: 's-1', cwd: '/w' } } }
 
 /** A Host with the shell-env registry and the console tools' turn rule, where `who` is DS Bot's answer for every call. */
-async function setup(who?: ConsoleAsker) {
+async function setup(who?: ConsoleAsker, waitForSocket = true) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(ShellEnv)
   const client = {
-    abilities: vi.fn(async () => LIST),
+    abilities: vi.fn<() => Promise<MuseConsoleAbilities>>(async () => LIST),
     ability: vi.fn(async (name: string, _args: Record<string, unknown>, _labels: unknown) =>
       ({ version: 2, at: 5, do: name, result: name === 'tasks.candidates' ? CANDIDATES : { name } })),
     dispose: () => {},
@@ -69,11 +69,13 @@ async function setup(who?: ConsoleAsker) {
     return await executeToolFixture(ctx, { name: 'shell_call', callId: ToolCallId(`c-${Math.random()}`), signal: new AbortController().signal,
       arguments: {}, ...agent === null ? {} : { agent } as never })
   }
-  await vi.waitFor(async () => {
-    let env: Record<string, string> = {}
-    await call(async (collected) => { env = collected; return '' })
-    expect(env).toHaveProperty('DSH_MUSE_TURN')
-  })
+  if (waitForSocket) {
+    await vi.waitFor(async () => {
+      let env: Record<string, string> = {}
+      await call(async (collected) => { env = collected; return '' })
+      expect(env).toHaveProperty('DSH_MUSE_TURN')
+    })
+  }
   return { ctx, client, fiber, call }
 }
 
@@ -109,14 +111,14 @@ async function raw(socket: string, line: string, halfClose = false): Promise<Rec
 }
 
 /** Observe a real accepted connection when the command host starts its request timer. */
-function observeRequestSocket(): Promise<Socket> {
-  const { promise, resolve } = Promise.withResolvers<Socket>()
-  const setTimeout = Reflect.get(Socket.prototype, 'setTimeout')
-  vi.spyOn(Socket.prototype, 'setTimeout').mockImplementation(function (this: Socket, ms, callback) {
-    if (ms === 10_000) resolve(this)
-    return setTimeout.call(this, ms, callback)
+async function observeRequestSocket(): Promise<Socket> {
+  const timer = vi.spyOn(Socket.prototype, 'setTimeout')
+  return await vi.waitFor(() => {
+    const index = timer.mock.calls.findIndex(([ms]) => ms === 10_000)
+    const connection: unknown = timer.mock.contexts[index]
+    if (!(connection instanceof Socket)) throw new Error('Expected the command host to start its request timer')
+    return connection
   })
-  return promise
 }
 
 it('gives each shell call made for an agent its own credential and the socket, and none to a call without an agent', async () => {
@@ -126,9 +128,10 @@ it('gives each shell call made for an agent its own credential and the socket, a
   await call(async (env) => { seen.push(env); return '' })
   await call(async (env) => { seen.push(env); return '' }, null)
   expect(seen[0]?.DSH_MUSE_TURN).not.toBe(seen[1]?.DSH_MUSE_TURN)
-  if (process.platform === 'win32') expect(seen[0]?.DSH_MUSE_SOCKET).toMatch(/^\\\\\.\\pipe\\muse-cli-[a-f0-9]{32}$/u)
-  else expect(seen[0]?.DSH_MUSE_SOCKET).toBe(join(home, 'cli', `${process.pid}.sock`))
-  expect(seen[1]?.DSH_MUSE_SOCKET).toBe(seen[0]?.DSH_MUSE_SOCKET)
+  const socket = seen[0]?.DSH_MUSE_SOCKET
+  if (process.platform === 'win32') expect(socket).toMatch(/^\\\\\.\\pipe\\muse-cli-[0-9a-f]{32}$/u)
+  else expect(socket).toBe(join(home, 'cli', `${process.pid}.sock`))
+  expect(seen[1]?.DSH_MUSE_SOCKET).toBe(socket)
   expect(seen[2]).not.toHaveProperty('DSH_MUSE_TURN')
 })
 
@@ -197,6 +200,9 @@ it('returns the catalog, preserves the console refusal reason, and handles a hal
       ? await raw(socket, request('abilities') + '\n')
       : await raw(socket, request('abilities'), true)
     expect(catalog).toMatchObject({ ok: true, abilities: { me: LIST.me } })
+    client.abilities.mockResolvedValueOnce({ version: LIST.version, at: LIST.at, me: LIST.me, abilities: LIST.abilities })
+    const catalogWithoutMoneyUnit = await raw(socket, request('abilities') + '\n')
+    expect(catalogWithoutMoneyUnit.abilities).not.toHaveProperty('moneyUnit')
     client.abilities.mockRejectedValueOnce(new MuseConsoleError('sign-in-required', 'Sign in on the account page.'))
     expect(await raw(socket, request('abilities') + '\n')).toMatchObject({
       ok: false, code: 'sign-in-required', reason: 'Sign in on the account page.',
@@ -263,6 +269,26 @@ it('closes an incomplete command when its request timer expires', async () => {
   })
   expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
   expect(client.abilities).not.toHaveBeenCalled()
+})
+
+it('issues no shell credentials when the Host cannot bind its command socket', async () => {
+  const refusal = new Error('Fixture socket cannot listen')
+  const binding = Promise.withResolvers<Server>()
+  vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server) {
+    binding.resolve(this)
+    return this
+  })
+  const { ctx, call, fiber } = await setup('owner', false)
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  const server = await binding.promise
+  server.emit('error', refusal)
+  await vi.waitFor(() => {
+    expect(warn.mock.calls.some(([message, cause]) => String(message).includes('socket is unavailable') && cause === refusal)).toBe(true)
+  })
+  const result = await call(async env => JSON.stringify(env))
+  expect(JSON.stringify(result)).not.toContain('DSH_MUSE_TURN')
+  expect(JSON.stringify(result)).not.toContain('DSH_MUSE_SOCKET')
+  await fiber.dispose()
 })
 
 it('discards a console reply after the waiting command socket closes', async () => {
