@@ -169,6 +169,22 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
 })
 
+it('refuses an unowned paid dispatch while an unreadable prior watch could own the key', async () => {
+  const f = await host({ recorded: false })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const watchRoot = join(f.root, 'jubian', 'generation-watches')
+  const checkpoint = `${'e'.repeat(64)}.json`
+  await mkdir(watchRoot, { recursive: true })
+  await writeFile(join(watchRoot, checkpoint), '{incomplete fixture checkpoint')
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ put_sent: false, status: 'reconcile_required', conflicting_keys: [item.idempotency_key],
+    unreadable_watch: checkpoint, reconcile_with: 'jubian_storyboard reconcile_video' })
+  expect(result.value).not.toHaveProperty('owner_session')
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
+})
+
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {
   const f = await host()
   const video_previews = Array.from({ length: count }, () => ({
