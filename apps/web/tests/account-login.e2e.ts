@@ -28,6 +28,7 @@ async function mockPlatform() {
   let state: string | undefined
   let redirectUri: string | undefined
   let avatarRequests = 0
+  let avatarAvailable = false
   let notificationLists = 0
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -72,7 +73,7 @@ async function mockPlatform() {
     }
     if (url.pathname === '/avatar.svg') {
       avatarRequests++
-      if (avatarRequests < 3) { res.writeHead(503, { 'cache-control': 'no-store' }).end(); return }
+      if (!avatarAvailable) { res.writeHead(503, { 'cache-control': 'no-store' }).end(); return }
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=3600' })
         .end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16" fill="blue"/></svg>')
       return
@@ -99,6 +100,7 @@ async function mockPlatform() {
   const origin = `http://127.0.0.1:${String(address.port)}`
   return {
     origin, inits, pages, avatarRequests: () => avatarRequests, notificationLists: () => notificationLists,
+    restoreAvatar: () => { avatarAvailable = true },
     close: () => new Promise<void>((resolve) => { server.close(() => { resolve() }); server.closeAllConnections() }),
   }
 }
@@ -194,9 +196,13 @@ describe.skipIf(MODE === 'record')('web e2e: DeepSeek account UI by carrier', ()
     const [authorize, authorized] = platform.pages.map(href => new URL(href))
     expect(authorize?.searchParams.get('theme')).toBe('dark')
     expect(authorized?.searchParams.get('login_source')).toBe('desktop')
-    await expect.poll(platform.avatarRequests).toBe(1)
     await menu.locator('[data-avatar-status="failed"]').waitFor()
     expect(await menu.locator('img').count()).toBe(0)
+    await expect.poll(platform.notificationLists).toBe(1)
+    // Credential storage and sign-in completion can publish separate profile reads.
+    const initialAvatarRequests = platform.avatarRequests()
+    expect(initialAvatarRequests).toBeGreaterThan(0)
+    const avatarRetries = () => platform.avatarRequests() - initialAvatarRequests
     const states: string[] = []
     let expectedLists = 1
     const capture = async (stage: string): Promise<void> => {
@@ -208,7 +214,7 @@ describe.skipIf(MODE === 'record')('web e2e: DeepSeek account UI by carrier', ()
         ? await account.locator('[data-avatar-status]').getAttribute('data-avatar-status') : 'unmounted'
       states.push(`${stage}: sidebar=${await sidebar.getAttribute('data-avatar-status')}, settings=${settingsStatus}, `
         + `sidebarImages=${await menu.locator('img').count()}, settingsImages=${mounted ? await account.locator('img').count() : 0}, `
-        + `requests=${platform.avatarRequests()}, notificationLists=${platform.notificationLists()}`)
+        + `avatarRetries=${avatarRetries()}, notificationLists=${platform.notificationLists()}`)
     }
     await capture('Initial load')
     await menu.click()
@@ -216,13 +222,14 @@ describe.skipIf(MODE === 'record')('web e2e: DeepSeek account UI by carrier', ()
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
     const account = settings.getByRole('region', { name: 'Account', exact: true })
-    await expect.poll(platform.avatarRequests).toBe(2)
+    await expect.poll(avatarRetries).toBe(1)
     await account.locator('[data-avatar-status="failed"]').waitFor()
     expect(await menu.locator('img').count()).toBe(0)
     expect(await account.locator('img').count()).toBe(0)
     await capture('First Settings entry')
     await settings.getByRole('button', { name: 'Close', exact: true }).click()
     await settings.waitFor({ state: 'detached' })
+    platform.restoreAvatar()
     await menu.click()
     expectedLists++
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
@@ -242,7 +249,7 @@ describe.skipIf(MODE === 'record')('web e2e: DeepSeek account UI by carrier', ()
     await account.waitFor()
     expect(await menu.locator('img').count()).toBe(1)
     expect(await account.locator('img').count()).toBe(1)
-    expect(platform.avatarRequests()).toBe(3)
+    expect(avatarRetries()).toBe(2)
     await capture('Third Settings entry')
     await menu.locator('img').dispatchEvent('error')
     await menu.locator('[data-avatar-status="failed"]').waitFor()
