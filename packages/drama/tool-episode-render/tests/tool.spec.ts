@@ -13,6 +13,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { apply, Config, inject, name, resolveCall, resolveSettings, runDramaRender } from '../src/index.ts'
 import * as Audio from '../src/audio.ts'
 import * as LocalClipEvidence from '../src/local-clip-evidence.ts'
+import * as Render from '../src/render.ts'
 import * as Speech from '../src/speech-coverage.ts'
 import * as Staging from '../src/stage-delivery.ts'
 import * as VideoInspection from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
@@ -724,8 +725,11 @@ describe('Config', () => {
   it('validates and carries the deployment subtitle target without changing non-product defaults', () => {
     const visual = { schema_version: 1 as const, reference_width: 480, reference_height: 854,
       font_size_px: 48, outline_px: 2, center_y_ratio: 0.736747073, max_width_ratio: 0.9 }
-    expect(resolveSettings(Config({ defaultSubtitleVisual: visual, normalizeSubtitleText: true, enforceSubtitleVisual: true })))
-      .toMatchObject({ defaultSubtitleVisual: visual, normalizeSubtitleText: true, enforceSubtitleVisual: true })
+    const landscape = { ...visual, reference_width: 854, reference_height: 480, font_size_px: 30 }
+    expect(resolveSettings(Config({ defaultSubtitleVisual: visual, landscapeSubtitleVisual: landscape,
+      normalizeSubtitleText: true, enforceSubtitleVisual: true })))
+      .toMatchObject({ defaultSubtitleVisual: visual, landscapeSubtitleVisual: landscape,
+        normalizeSubtitleText: true, enforceSubtitleVisual: true })
     expect(resolveSettings(Config({})).defaultSubtitleVisual).toBeUndefined()
     expect(resolveSettings(Config({})).enforceSubtitleVisual).toBeUndefined()
     expect(() => resolveSettings(Config({ enforceSubtitleVisual: true }))).toThrow('产品字幕视觉配置缺失')
@@ -963,6 +967,18 @@ describe('resolveCall', () => {
 })
 
 describe('runDramaRender', () => {
+  it('passes the project-relative BGM generation receipt to the renderer', async () => {
+    const files = await preparedProject()
+    const receipt = join('audio', 'bgm-generation.json')
+    const render = vi.spyOn(Render, 'renderEpisode').mockRejectedValueOnce(new Error('controlled renderer refusal'))
+    try {
+      await expect(runDramaRender({ method: 'render', ...files, episode: 2, subtitleSrt: files.subtitle,
+        lastShot: 1, bgmGeneration: receipt }, settingsWith(callChannel(files.project).channel)))
+        .rejects.toThrow('controlled renderer refusal')
+      expect(render.mock.calls[0]?.[0]).toMatchObject({ bgmGeneration: join(files.project, receipt) })
+    } finally { render.mockRestore() }
+  })
+
   it('reports missing speech evidence when run directly without a Host verifier', async () => {
     const files = await preparedProject(), speechTranscripts = join(files.project, 'receipts.json')
     await writeFile(speechTranscripts, '{"shots":[]}')
@@ -1204,7 +1220,8 @@ describe('runDramaRender', () => {
       font_size_px: 48, outline_px: 2, center_y_ratio: 0.736747073, max_width_ratio: 0.9 }
     await run({ method: 'prepare', project: files.project, episode: 2,
       shots: files.shots, subtitleSrt: files.subtitle },
-    { ...settingsWith(callChannel(files.project).channel), defaultSubtitleVisual: visual, enforceSubtitleVisual: true })
+    { ...settingsWith(callChannel(files.project).channel), defaultSubtitleVisual: visual, enforceSubtitleVisual: true,
+      landscapeSubtitleVisual: { ...visual, reference_width: 854, reference_height: 480, font_size_px: 30 } })
     expect(JSON.parse(await readFile(files.timeline, 'utf8'))).toMatchObject({
       delivery: { subtitle_visual: visual },
     })

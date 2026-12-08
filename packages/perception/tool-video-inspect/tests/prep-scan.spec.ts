@@ -3,6 +3,8 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
+import { PREP_SCAN_FORMAT_VERSION } from '../src/prep-key.ts'
+import { storedScanFrames } from '../src/prep-scan.ts'
 import { scanPreparingNotice } from '../src/review.ts'
 import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
 
@@ -14,6 +16,13 @@ vi.mock('node:os', async (importOriginal) => {
 afterEach(cleanupPrepFixtures)
 
 const REVIEW = { requireCompleteReview: true, prepPoolSize: 1 } as const
+
+it('does not reuse a stored scan for another duration or a smaller frame limit', () => {
+  const entry = { format: PREP_SCAN_FORMAT_VERSION, key: 'source', processing: 'scan', duration_seconds: 3,
+    frames: [{ id: 'F1', time: 1, reasons: ['scene_cut'] }] }
+  expect(storedScanFrames(entry, 4, 1)).toBeUndefined()
+  expect(storedScanFrames(entry, 3, 0)).toBeUndefined()
+})
 
 /** Whether one media command is a pass of the whole-video scan. */
 const isScan = (argv: readonly string[]): boolean => argv.some(value => value.includes('metadata=print')
