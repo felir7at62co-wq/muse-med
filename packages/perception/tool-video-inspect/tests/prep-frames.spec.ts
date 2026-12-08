@@ -1,5 +1,6 @@
 /** Prepared review frame images answer `next` without decoding, and are deleted once a review holds every one of them. */
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import * as Fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -13,6 +14,7 @@ vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   return { ...actual, platform: vi.fn(actual.platform) }
 })
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof Fs>() }))
 
 const roots: string[] = []
 afterEach(async () => {
@@ -165,6 +167,111 @@ it('reads a frame whose file no longer matches its record as absent', async () =
   await writeFile(join(directory, key, 'frames', 'F00001.png'), 'changed!!!')
   expect(record === undefined ? 'missing' : await store.image(key, record)).toBeUndefined()
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('did not match its record'))
+})
+
+it('leaves an unreadable, mismatched or obsolete frame index unused', async () => {
+  const { directory, warn, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const path = join(directory, key, 'frames', 'index.json')
+  const valid = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  for (const text of ['{"format":', JSON.stringify({ ...valid, key: PrepKey('b'.repeat(64)) }),
+    JSON.stringify({ ...valid, processing: 'frames-v0' })]) {
+    await writeFile(path, text)
+    await expect(store.index(key)).resolves.toBeUndefined()
+  }
+  expect(warn).toHaveBeenCalledTimes(3)
+})
+
+it('keeps a parsed index if its set is removed while refreshing the read time', async () => {
+  const { store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const touch = vi.spyOn(Fs, 'utimes')
+  try {
+    touch.mockRejectedValueOnce(Object.assign(new Error('fixture removed'), { code: 'ENOENT' }))
+    await expect(store.index(key)).resolves.toMatchObject({ key })
+    touch.mockRejectedValueOnce(Object.assign(new Error('fixture denied'), { code: 'EACCES' }))
+    await expect(store.index(key)).rejects.toMatchObject({ code: 'EACCES' })
+  } finally { touch.mockRestore() }
+})
+
+it('reports unreadable paths separately from a removed frame', async () => {
+  const { directory, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const record = (await store.index(key))?.frames[0]
+  if (record === undefined) throw new Error('Fixture frame missing')
+  const frame = join(directory, key, 'frames', record.file)
+  const index = join(directory, key, 'frames', 'index.json')
+  await rm(frame)
+  await expect(store.image(key, record)).resolves.toBeUndefined()
+  await mkdir(frame)
+  await expect(store.image(key, record)).rejects.toMatchObject({ code: 'EISDIR' })
+  await rm(index)
+  await mkdir(index)
+  await expect(store.index(key)).rejects.toMatchObject({ code: 'EISDIR' })
+})
+
+it('treats the index bytes as part of the writing budget', async () => {
+  const { directory, store } = await frameStore(10)
+  const key = PrepKey('a'.repeat(64))
+  expect(await store.write(key, [input('F00001', 10)])).toBe(false)
+  expect(await readdir(join(directory, key))).toEqual([])
+})
+
+it('sweeps an old set whose index had already been removed', async () => {
+  const { directory, store, warn } = await frameStore(10_000, 60_000)
+  const key = PrepKey('a'.repeat(64))
+  const set = join(directory, key, 'frames')
+  await store.write(key, [input('F00001', 10)])
+  await rm(join(set, 'index.json'))
+  const old = new Date(Date.now() - 120_000)
+  await utimes(set, old, old)
+  expect(await store.sweep()).toBe(1)
+  expect(await readdir(join(directory, key))).toEqual([])
+  expect(await store.sweep()).toBe(0)
+  expect(warn).toHaveBeenCalledTimes(1)
+})
+
+it('skips a set removed during enumeration and reports other metadata or listing failures', async () => {
+  const { directory, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  const set = join(directory, key, 'frames')
+  await store.write(key, [input('F00001', 10)])
+  const stat = Fs.stat
+  const missing = Object.assign(new Error('fixture set removed'), { code: 'ENOENT' })
+  const denied = Object.assign(new Error('fixture access denied'), { code: 'EACCES' })
+  const metadata = vi.spyOn(Fs, 'stat').mockImplementation(async (path, options) => {
+    if (path === set || path === join(set, 'index.json')) throw missing
+    return await stat(path, options)
+  })
+  const listing = vi.spyOn(Fs, 'readdir')
+  try {
+    await expect(store.sweep()).resolves.toBe(0)
+    metadata.mockRejectedValueOnce(denied)
+    await expect(store.sweep()).rejects.toBe(denied)
+    listing.mockRejectedValueOnce(denied)
+    await expect(store.sweep()).rejects.toBe(denied)
+  } finally { metadata.mockRestore(); listing.mockRestore() }
+})
+
+it('counts no bytes for a frame removed after listing and propagates other size errors', async () => {
+  const { directory, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const frame = join(directory, key, 'frames', 'F00001.png')
+  const stat = Fs.stat
+  const error = Object.assign(new Error('fixture measuring fault'), { code: 'ENOENT' })
+  const metadata = vi.spyOn(Fs, 'stat').mockImplementation(async (path, options) => {
+    if (path === frame) throw error
+    return await stat(path, options)
+  })
+  try {
+    await expect(store.sweep()).resolves.toBe(0)
+    error.code = 'EACCES'
+    await expect(store.sweep()).rejects.toBe(error)
+  } finally { metadata.mockRestore() }
 })
 
 it('does not count frame images toward the text budget', async () => {
