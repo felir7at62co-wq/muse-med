@@ -251,11 +251,15 @@ it('refreshes a list of receipts in one read-only call and summarizes it', async
   ])
 })
 
-it('refuses a refresh without receipts before querying anything', async () => {
+it('refuses a refresh without receipts or beyond the batch limit before querying anything', async () => {
   const { call } = await fixture()
   for (const args of [{ method: 'refresh', project: 'project' }, { method: 'refresh', project: 'project', receipts: [] }]) {
     expect((await call(args)).isError).toBe(true)
   }
+  const receipts = Array.from({ length: 101 }, (_unused, index) => `transcript/jobs/ep${index + 1}-v1.json`)
+  const limited = await call({ method: 'refresh', project: 'project', receipts })
+  expect(limited.isError).toBe(true)
+  expect(JSON.stringify(limited.content)).toContain('refresh accepts at most 100 receipts')
   expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
 })
 

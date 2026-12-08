@@ -74,6 +74,13 @@ describe('reviewAssetReferences', () => {
     expect(review).toMatchObject({ status: 'review', off_episode: [{ name: '天台', type: '场景', episodes: ['05'] }] })
   })
 
+  it('keeps an older custom asset kind available for mention review', async () => {
+    const root = await project({ assets: [{ type: 'costume', name: '远山礼服', aliases: ['礼服'], episodes: [4] }] })
+    const review = await reviewAssetReferences(root, '远山穿着礼服走进门。', () => 4)
+    expect(review).toMatchObject({ status: 'review', unmentioned: [{ name: '远山礼服', type: 'costume', found: '礼服' }] })
+    expect(await reviewAssetReferences(root, '@[远山礼服](dress)出现。', () => 4)).toMatchObject({ status: 'ok' })
+  })
+
   it.each([
     ['missing', undefined, undefined],
     ['malformed', undefined, '{'],
