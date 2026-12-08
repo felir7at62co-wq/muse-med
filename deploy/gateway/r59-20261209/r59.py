@@ -1160,9 +1160,10 @@ def stage_check():
     steps['model-quality-listed'] = own.get('q25') == '现在效果最好，不管什么画风基本都用它' and own.get('note480') == '480p 便宜，是常用的'
     # r59: charge_days built on a copy of the live ledger, timed, and this month's totals equal to r57's scan.
     days = charge_days_drill(); notes['chargeDays'] = days
-    # r59: r58's embedding route is in the code but off without its key and token files: 404 and no "is on" start line.
+    # r59: r58's embedding route is in the code but off without its key and token files: the path is answered like any path the
+    # gateway does not serve (303 to the sign-in page, or 404), and no "is on" start line.
     st_embed = embed_call(None)[0]; notes['embedOff'] = st_embed
-    steps['embed-off'] = st_embed == 404 and '[muse-embed] /api/internal/embed is on' not in journal(SUNIT, since)
+    steps['embed-off'] = st_embed in (303, 404) and '[muse-embed] /api/internal/embed is on' not in journal(SUNIT, since)
     # r59: its own modules in the built release, and the catch-up mark the staging gateway's first start wrote.
     own59 = r59_own(); notes['r59Own'] = own59
     steps['r59-code'] = own59 == R59_OWN_EXPECTED
