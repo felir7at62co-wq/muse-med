@@ -1,6 +1,7 @@
 /** The `muse` command inside a Muse turn: a credential for each shell call, and the same read rule as muse_console_read. */
 import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { connect } from 'node:net'
+import { once } from 'node:events'
+import { connect, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -105,6 +106,17 @@ async function raw(socket: string, line: string, halfClose = false): Promise<Rec
     })
     connection.on('error', reject)
   })
+}
+
+/** Observe a real accepted connection when the command host starts its request timer. */
+function observeRequestSocket(): Promise<Socket> {
+  const { promise, resolve } = Promise.withResolvers<Socket>()
+  const setTimeout = Socket.prototype.setTimeout
+  vi.spyOn(Socket.prototype, 'setTimeout').mockImplementation(function (this: Socket, ms, callback) {
+    if (ms === 10_000) resolve(this)
+    return setTimeout.call(this, ms, callback)
+  })
+  return promise
 }
 
 it('gives each shell call made for an agent its own credential and the socket, and none to a call without an agent', async () => {
@@ -234,6 +246,48 @@ it('ends a request exceeding the configured byte limit without consulting the co
   expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
   expect(client.ability).not.toHaveBeenCalled()
   expect(client.abilities).not.toHaveBeenCalled()
+})
+
+it('closes an incomplete command when its request timer expires', async () => {
+  const { call, client } = await setup('owner')
+  const accepted = observeRequestSocket()
+  const checked = await call(async (env) => {
+    const command = connect(env.DSH_MUSE_SOCKET ?? '')
+    const closed = once(command, 'close')
+    const connection = await accepted
+    connection.emit('error', new Error('Fixture command transport failed'))
+    connection.emit('timeout')
+    await closed
+    expect(connection.destroyed).toBe(true)
+    return ''
+  })
+  expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
+  expect(client.abilities).not.toHaveBeenCalled()
+})
+
+it('discards a console reply after the waiting command socket closes', async () => {
+  const { call, client, fiber } = await setup('owner')
+  const accepted = observeRequestSocket()
+  const reading = Promise.withResolvers<undefined>()
+  const result = Promise.withResolvers<typeof LIST>()
+  client.abilities.mockImplementationOnce(async () => { reading.resolve(undefined); return await result.promise })
+  const checked = await call(async (env) => {
+    const request = { version: 1, turn: env.DSH_MUSE_TURN, do: 'abilities', args: {} }
+    const command = connect(env.DSH_MUSE_SOCKET ?? '', () => { command.write(JSON.stringify(request) + '\n') })
+    const closed = once(command, 'close')
+    const connection = await accepted
+    const end = vi.spyOn(connection, 'end')
+    await reading.promise
+    try {
+      await fiber.dispose()
+      await closed
+    } finally { result.resolve(LIST) }
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(end).not.toHaveBeenCalled()
+    return ''
+  })
+  expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
+  expect(client.abilities).toHaveBeenCalledTimes(1)
 })
 
 it('keeps the socket private to this user, and unloading removes it and the variables', async () => {
