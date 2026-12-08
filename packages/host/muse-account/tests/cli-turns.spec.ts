@@ -97,7 +97,11 @@ async function raw(socket: string, line: string, halfClose = false): Promise<Rec
     })
     connection.on('data', (chunk) => { text += chunk.toString('utf8') })
     connection.on('end', () => {
-      try { resolve(JSON.parse(text) as Record<string, unknown>) } catch (error: unknown) { reject(error) }
+      try {
+        resolve(JSON.parse(text) as Record<string, unknown>)
+      } catch (error: unknown) {
+        reject(new Error('The command did not return a JSON reply', { cause: error }))
+      }
     })
     connection.on('error', reject)
   })
