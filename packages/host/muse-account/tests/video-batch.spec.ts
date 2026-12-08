@@ -893,3 +893,86 @@ it('stops on a shot refused for a failed portrait nobody confirmed, then names i
   expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
   expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
 })
+
+it('rejects empty or oversized episode labels, missing shots and invalid shot text before estimating', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const inputs = [
+    episode(' ', [5]),
+    episode('x'.repeat(21), [5]),
+    episode('第1集', []),
+    { episode: '第1集', shots: [{ shot: '', prompt: '海边邮局', duration_sec: 5 }] },
+    { episode: '第1集', shots: [{ shot: 'x'.repeat(41), prompt: '海边邮局', duration_sec: 5 }] },
+    { episode: '第1集', shots: [{ shot: '片头', prompt: ' ', duration_sec: 5 }] },
+    episode('第1集', [0]),
+  ]
+  for (const input of inputs) {
+    await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [input] }))
+      .rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  expect(client.videoEstimate).not.toHaveBeenCalled()
+})
+
+it('rejects an estimate that does not have one result per request item', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  client.videoEstimate.mockResolvedValueOnce({ fen: 500, basis: '按秒', items: [] })
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5])] })).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('refuses to restart a batch that is still awaiting confirmation or running', async () => {
+  const { client } = gateway(() => undefined)
+  const { batches } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: '海边邮局', params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await batches.quote(draft)
+  await expect(batches.replan(id, {})).rejects.toMatchObject({ code: 'invalid-input' })
+  const next = await batches.plan({ batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  const running = await batches.start(next, { sessionId: 'fixture-session', cwd: '/work' })
+  await expect(batches.replan(running.batch_id, {})).rejects.toMatchObject({ code: 'invalid-input' })
+  await batches.dispose()
+})
+
+it('uploads a first frame from the workspace and preserves an output with unknown duration', async () => {
+  const output = { ref: brandString<MuseGenerationRef>('out-unknown-duration'), type: 'video' as const }
+  const { client, submitted } = gateway(() => ({ state: 'done', outputs: [output] }))
+  const { batches, upload, folder } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: '雨夜', params: { model: 'seedance-2.5', resolution: null, ratio: null }, seconds: 'script',
+    episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
+  })
+  const initial = await batches.start(draft, { sessionId: 'fixture-session', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'done' })
+  expect(upload.mock.calls[0]?.slice(0, 2)).toEqual(['/work', 'frame.png'])
+  expect(submitted[0]?.body).toMatchObject({ first_frame: 'up-frame.png', model: 'seedance-2.5' })
+  expect(submitted[0]?.body).not.toHaveProperty('ratio')
+  expect(submitted[0]?.body).not.toHaveProperty('resolution')
+  expect((await onDisk(folder, initial.batch_id))[0]?.outputs).toEqual([{ ref: output.ref }])
+})
+
+it('stops locally when a shot needs an uploaded file but the turn has no workspace', async () => {
+  const { client } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
+  })
+  const view = await batches.start(draft, { sessionId: 'fixture-session', cwd: null })
+  const stopped = await settled(batches, view.batch_id)
+  expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '序章' } })
+  expect(stopped.stop?.text).toContain('工作目录')
+  expect(upload).not.toHaveBeenCalled()
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps a shot uncertain when the gateway cannot confirm an accepted job', async () => {
+  const { client } = gateway(() => ({ state: 'uncertain' }))
+  const { batches } = await setup(client)
+  const view = await started(batches, [episode('序章', [5])])
+  expect(await settled(batches, view.batch_id)).toMatchObject({
+    state: 'stopped', totals: { uncertain: 1 },
+    stop: { reason: 'uncertain', episode: '序章', text: '网关不确定供应商是否受理了这个镜头。' },
+  })
+})
