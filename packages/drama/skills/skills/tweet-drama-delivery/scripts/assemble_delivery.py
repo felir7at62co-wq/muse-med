@@ -317,14 +317,17 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
         )
     hashes = check_videos(project, [master])
     digest = hashes[str(master.resolve())]
+    # Pending review items and recorded defects are reported, not enforced: like the film-review notice
+    # above, they inform the agent and the person, and the user's confirmation stays the delivery basis.
+    reminders: list[str] = []
     staged = episode_review(project, episode, digest)
     if staged is not None and (staged["status"] != "verified" or staged["pending"]):
-        die(f"第 {episode} 集保留候选，正式交付前请完成本版复核：" + "；".join(map(str, staged["pending"])))
+        reminders.append(f"第 {episode} 集这一版还没复核完：" + "；".join(map(str, staged["pending"])))
     if master.parent.name == "01_可交付视频":
         receipt_path = master.parent.parent / "成片与草稿回执.json"
         candidate = candidate_from_receipt(project, episode, receipt_path)
         if candidate["pending"]:
-            die(f"第 {episode} 集候选仍待人工复核：" + "；".join(map(str, candidate["pending"])))
+            reminders.append(f"第 {episode} 集候选仍有待人工复核项：" + "；".join(map(str, candidate["pending"])))
     review = film_review_notice(project, episode, master, digest)
     if review.get("registered"):
         row = review["entry"]
@@ -333,7 +336,8 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
         defects = [issue for issue in (issues if isinstance(issues, list) else []) if isinstance(issue, dict)
                    and issue.get("item") in technical and issue.get("status") == "confirmed"]
         if defects or row.get("subtitle") == "issues":
-            die(f"第 {episode} 集母版记录了明确缺陷，请局部修复并复验：" + json.dumps(defects, ensure_ascii=False))
+            reminders.append(f"第 {episode} 集母版记录了明确缺陷，建议局部修复并复验：" + json.dumps(defects, ensure_ascii=False))
+    review["reminders"] = reminders
     return master, review
 
 
@@ -483,6 +487,8 @@ def main() -> int:
               f"audio={entry.get('audio')} subtitle={entry.get('subtitle')} spec={entry.get('spec')}")
     else:
         print("[成片审查提示] " + review["notice"].replace("\n", "\n              "))
+    for reminder in review.get("reminders", []):
+        print("[复核提醒] " + reminder)
     print(f"交付   {out}")
     print(f"模板   {TEMPLATE}")
     print()

@@ -104,27 +104,31 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
-    def test_confirmed_mapping_does_not_promote_a_version_with_pending_review(self):
+    def test_a_confirmed_version_with_pending_review_is_assembled_with_a_reminder(self):
         digest = self.review_entry(14)["sha256"]
         path = f"_probe/delivery-config/episode-reviews/14/{digest}.json"
         state = {"version": 1, "episode": "14", "sha256": digest, "status": "needs_review", "pending": ["00:01 做饭了／啦"]}
         self.write(path, json.dumps(state).encode())
-        self.assertIn("做饭了／啦", self.assemble_failure(14))
-        self.assemble(1)
-        self.assertEqual(set(self.films()), {"01.mp4"})
+        report, text = self.assemble_notice(14)
+        self.assertIn("[复核提醒]", text)
+        self.assertTrue(any("做饭了／啦" in reminder for reminder in report["review"]["reminders"]))
+        self.assertIn("14.mp4", self.films())
         self.write(path, json.dumps({**state, "status": "verified", "pending": []}).encode())
-        self.assemble(14)
-        self.assertEqual(set(self.films()), {"01.mp4", "14.mp4"})
+        report, text = self.assemble_notice(14)
+        self.assertEqual(report["review"]["reminders"], [])
+        self.assertNotIn("[复核提醒]", text)
 
-    def test_confirmed_wrong_episode_and_double_subtitle_require_local_revalidation(self):
+    def test_confirmed_wrong_episode_and_double_subtitle_are_reported_as_reminders(self):
         for defect in ("double_subtitle", "wrong_episode"):
             row = self.review_entry(14, issues=[{"item": defect, "status": "confirmed", "time": "00:02"}])
             self.rewrite_reviews({"14": row})
-            self.assertIn(defect, self.assemble_failure(14))
-            self.assertFalse((self.project / "delivery/00成片/14.mp4").exists())
+            report, text = self.assemble_notice(14)
+            self.assertTrue(any(defect in reminder for reminder in report["review"]["reminders"]))
+            self.assertIn("[复核提醒]", text)
+            self.assertIn("14.mp4", self.films())
         self.rewrite_reviews({"14": self.review_entry(14)})
-        self.assemble(14)
-        self.assertIn("14.mp4", self.films())
+        report, _ = self.assemble_notice(14)
+        self.assertEqual(report["review"]["reminders"], [])
 
     def test_candidate_needs_only_current_receipt_and_never_publishes(self):
         (self.config / "confirmed-films.json").unlink()
