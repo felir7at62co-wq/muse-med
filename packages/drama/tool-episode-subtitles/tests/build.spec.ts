@@ -131,8 +131,8 @@ it('pages review items and rebuilds with decisions without new recognition', asy
   expect(page).toMatchObject({ pending: 1, items: [{ episode: 1, shot: 2, kind: 'doubt', heard: '吗' }] })
   const id = (page.items as { id: string }[])[0]!.id
   const decided = await runEpisodeSubtitles({ method: 'review', source: 'local', project: f.root, episodes: [1],
-    decisions: [{ id, action: 'drop' }, { id: 'unknown-id', action: 'heard' }] }, settings, services(g.account, rules))
-  expect(decided).toMatchObject({ pending: 0, items: [], applied: 1, unknown: ['unknown-id'], status: 'ready',
+    decisions: [{ id, action: 'heard' }, { id, action: 'drop' }, { id: 'unknown-id', action: 'heard' }] }, settings, services(g.account, rules))
+  expect(decided).toMatchObject({ pending: 0, items: [], applied: 2, unknown: ['unknown-id'], status: 'ready',
     next: { tool: 'jianying_draft' } })
   expect(g.submits).toHaveLength(1)
   expect(rules.calls.at(-1)?.map(shot => shot.decisions)).toEqual([[{ id, action: 'drop' }]])
