@@ -45,6 +45,8 @@ it('is offered without loading and goes away with its scope', async () => {
   const row = ctx.tools.schemas().find(schema => schema.name === KNOWLEDGE_TOOL)
   expect(row).toBeDefined()
   expect(text(row)).not.toContain('"deferLoading":true')
+  expect(ctx.tools.get(KNOWLEDGE_TOOL)?.presentCall?.({ do: 'read', page: 'doc-a' }))
+    .toEqual({ card: 'generic', title: '知识库 · read', kind: 'read' })
   await fiber.dispose()
   expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain(KNOWLEDGE_TOOL)
 })
@@ -84,12 +86,29 @@ it('reads the narrowing from the read\'s own result, not from the wrapper around
   expect(text(out)).not.toContain('doc-owner')
 })
 
+it('refuses an empty reply to a company catalog read', async () => {
+  const { ctx } = await setup({ who: 'chat', answer: async () => null })
+  expect(text(await run(ctx, { do: 'search' }))).toContain('console-outdated')
+})
+
 it('says what was wrong with the arguments before asking the console', async () => {
   const { ctx, client } = await setup({ who: 'owner' })
   expect(text(await run(ctx, { do: 'read' }))).toContain('read 要写 page')
   expect(text(await run(ctx, { do: 'read', page: 'doc-a', from: -1 }))).toContain('from 要写不小于 0 的整数')
   expect(text(await run(ctx, { do: 'search', q: '   ' }))).toContain('q 要写 1 到 200 个字')
+  expect((await run(ctx, { do: 'export' })).isError).toBe(true)
   expect(client.ability).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: 'cannot place this turn', spend: { whoAsked: () => undefined } },
+  { label: 'has no turn lookup', spend: {} },
+])('reads the company catalog when the spending service $label', async ({ spend }) => {
+  const { ctx, client } = await setup()
+  ctx.provide('museSpend', spend)
+  const result = await run(ctx, { do: 'search' })
+  expect(text(result)).toContain('"audience":"company"')
+  expect(client.ability).toHaveBeenCalledExactlyOnceWith('knowledge.list', { audience: 'company' }, expect.anything())
 })
 
 it('turns console failures into guidance, a hidden page answering like a missing one', async () => {
@@ -97,4 +116,11 @@ it('turns console failures into guidance, a hidden page answering like a missing
   const out = await run(ctx, { do: 'read', page: 'doc-gone' })
   expect(text(out)).toContain('"code":"not-found"')
   expect(text(out)).toContain('先用 search 找到页的 id')
+})
+
+it('reports a lost console connection without echoing the transport error', async () => {
+  const { ctx } = await setup({ who: 'owner', answer: async () => { throw new Error('private transport diagnostics') } })
+  const out = text(await run(ctx, { do: 'read', page: 'doc-a' }))
+  expect(out).toContain('"code":"unavailable"')
+  expect(out).not.toContain('private transport diagnostics')
 })

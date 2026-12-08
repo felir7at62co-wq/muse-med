@@ -1,5 +1,5 @@
 /** The list of generation records from the console's copy, as the signed-in account. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -20,6 +20,7 @@ const row = {
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
@@ -36,7 +37,7 @@ async function fixture(reply: Reply, signedIn = true) {
   const client = new MuseGenerationRecordsClient({
     baseUrl: origin, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000, fetcher,
   })
-  return { client, fetcher }
+  return { client, fetcher, sessionFile }
 }
 
 const failed = (error: unknown) => museGenerationRecordsFailure(error)
@@ -76,4 +77,59 @@ it('needs a saved login', async () => {
   const { client, fetcher } = await fixture(() => Response.json({}), false)
   expect(await code(client.records({}))).toBe('sign-in-required')
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it.each([
+  { status: 401, reason: '登录已过期', expected: 'sign-in-required' },
+  { status: 500, reason: '暂时不可用', expected: 'unavailable' },
+  { status: 404, reason: '没有这个路由', expected: 'not-offered' },
+  { status: 502, reason: '上游暂时不可用', expected: 'not-offered' },
+])('reports HTTP $status when the console refuses a records request', async ({ status, reason, expected }) => {
+  const { client } = await fixture(() => Response.json({ reason }, { status }))
+  await expect(client.records({})).rejects.toMatchObject({ code: expected, reason })
+})
+
+it('uses an unfiltered URL with no query and rejects data outside the records schema', async () => {
+  const { sessionFile, fetcher } = await fixture(() => Response.json({ items: [{ ...row, outputs: 'invalid' }], next: null }))
+  vi.stubGlobal('fetch', fetcher)
+  const client = new MuseGenerationRecordsClient({ baseUrl: origin, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000 })
+  expect(await code(client.records({}))).toBe('invalid-response')
+  expect(urlOf(fetcher.mock.calls[0]?.[0])).toBe(`${origin}/console/api/generations`)
+})
+
+it.each([200, 204])('refuses a non-JSON records response with HTTP %i', async (status) => {
+  const cancel = vi.fn()
+  const body = status === 204 ? null : new ReadableStream({ cancel })
+  const { client } = await fixture(() => new Response(body, { status, headers: { 'content-type': 'text/html' } }))
+  expect(await code(client.records({}))).toBe('invalid-response')
+  expect(cancel).toHaveBeenCalledTimes(status === 204 ? 0 : 1)
+})
+
+it('reports an unreadable session before reaching the console', async () => {
+  const { client, fetcher, sessionFile } = await fixture(() => Response.json({}), false)
+  await mkdir(sessionFile)
+  expect(await code(client.records({}))).toBe('unavailable')
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it.each(['timeout', 'dispose'] as const)('cancels the records request on %s', async (which) => {
+  const timer = new AbortController()
+  const started = Promise.withResolvers<AbortSignal>()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timer.signal)
+  const { client } = await fixture(async (_url, init) => {
+    const signal = init?.signal
+    if (signal == null) throw new Error('Expected a request signal')
+    const response = new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('Request cancelled')) }, { once: true })
+    })
+    started.resolve(signal)
+    return await response
+  })
+  const result = code(client.records({}))
+  const signal = await started.promise
+  if (which === 'timeout') timer.abort()
+  else client.dispose()
+  expect(signal.aborted).toBe(true)
+  expect(await result).toBe(which === 'timeout' ? 'timeout' : 'unavailable')
+  expect(failed(new Error('transport failed')).code).toBe('unavailable')
 })
