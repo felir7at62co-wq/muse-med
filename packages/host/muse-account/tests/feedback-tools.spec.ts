@@ -177,9 +177,10 @@ it('refuses to save if the Session working directory changes during transfer', a
   expect(await readdir(child)).toEqual([])
 })
 
-it.skipIf(process.platform === 'win32')('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
+it('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   const confine = vi.spyOn(ctx.sandbox, 'confine'), spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  useFullProviderFixture(ctx)
   const originalPolicy = ctx.sandboxPolicy.resolve()
   vi.spyOn(ctx.sandboxPolicy, 'resolve').mockReturnValue({ ...originalPolicy, additionalWritableRoots: [tmpdir()] })
   vi.stubEnv('MUSE_FEEDBACK_FIXTURE_SECRET', 'private test secret')
@@ -204,8 +205,9 @@ it.skipIf(process.platform === 'win32')('saves the exact attachment bytes under 
   expect(await readdir(cwd)).toEqual([attachmentPath])
 })
 
-it.skipIf(process.platform === 'win32')('reports a generated path to check if the managed helper loses its publication report', async () => {
+it('reports a generated path to check if the managed helper loses its publication report', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
+  useFullProviderFixture(ctx)
   const data = Buffer.from('private attachment line\n'), mime = 'application/octet-stream'
   client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
     bytes: data.byteLength, mime }))
@@ -515,7 +517,10 @@ it.each([
   const spawn = vi.spyOn(ctx.subprocess, 'spawn').mockImplementationOnce(spec =>
     originalSpawn({ ...spec, argv: [process.execPath, '-e', program, report, String(status)] }))
   if (cleanupStatus !== undefined) {
-    spawn.mockImplementationOnce(spec => originalSpawn({ ...spec, argv: [process.execPath, '-e', 'process.exitCode = Number(process.argv[1])', String(cleanupStatus)] }))
+    spawn.mockImplementationOnce(spec => ({
+      ...originalSpawn({ ...spec, argv: [process.execPath, '-e', 'process.exitCode = Number(process.argv[1])', String(cleanupStatus)] }),
+      stdin: undefined,
+    }))
   }
   const result = await run()
   expect(result.value).toMatchObject({ state: 'failed', code })
