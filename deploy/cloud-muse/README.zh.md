@@ -84,14 +84,20 @@ Bot 用 `/var/lib/muse-cloud/workspace/tools/media_restore.py` 查找和取回�
 ```sh
 python3 media_restore.py where <folder | work_id | title> [--episodes 1,2,5-8]
 python3 media_restore.py request <drama> --episodes 48,50 --why "<reason>" [--by "<Bot name>"] [--wait 600]
+python3 media_restore.py restore <drama> (--episodes 1,2,5-8 | --paths <path>... | --all) --why "<reason>" [--scope frames|media] [--hours 6] [--plan] [--wait 600]
+python3 media_restore.py archive <drama> --paths frames/第3集 work/_shots --why "<reason>" [--pack] [--plan] [--wait 600]
+python3 media_restore.py hold <drama> --hours 6 --why "<reason>"
+python3 media_restore.py release <drama>
 python3 media_restore.py status <id>
 ```
 
 `where` 逐集说明它在 `原片/` 里、在 TOS 里（key 和 SHA-256）、挪走前就已删除（需从红果重新下载），还是没有记录。`request` 拒绝不在 TOS 里的集，在 `.media-restore/incoming/` 写一个请求文件，再改名移进 `.media-restore/requests/`，并打印编号；加 `--wait` 时打印每集的结果。有集失败时退出码为 1，输入不合法为 2，等待超时为 3。
 
+`restore` 按集（`--episodes`；`frames/0049`、`frames/第49集`、`frames/49`、`frames/0049-sheets` 这几种文件夹都算第 49 集）、按路径（`--paths`）或全部（`--all`），从 `媒体-已移到TOS.json` 和 `归档-已移到TOS.json` 取回帧图或别的已归档文件；`--scope media` 连 `frames/` 以外的文件一起取，`--plan` 只数一数。`archive` 把 Bot 自己的文件挪到 TOS：只接受 `frames/`、`work/`、`transcript/` 和 `final/_旧版-*` 下的路径；符号链接、有硬链接的文件、别的属主的文件、最近两分钟写过的文件和超过 190 MB 的文件原地不动；每个文件先上传并用 HEAD 核对（`--pack` 把每个文件夹的文件打成不超过 150 MB 的 tar 对象），写好清单 `归档-已移到TOS.json`，然后才删掉没有变过的文件，并在每个文件夹里留下 `已归档到TOS.txt`。`hold` 和 `release` 设置和清除租约。`where` 还会说 TOS 里有多少帧图、已取回多少。
+
 只要 `requests/` 不空，`muse-media-restore.path` 就触发 `muse-media-restore.service`；后者以 root 身份、在与每小时挪动相同的锁下运行 `raw_to_tos.py serve`，一直答到队列空为止，`requests/` 里不是请求的东西当场清走（非空目录移进只有 root 能读的 `.media-restore/junk/`），免得留下一个就让服务反复重启、直到 systemd 停掉它，并把每个请求都当作不可信输入。请求文件必须是不超过 16 KB 的普通文件。剧文件夹必须与 `转写生产` 下一个现有普通目录的名字完全相同，集数最多 200 个、取值 1 到 9999，原因最多 500 字。serve 从工作区根目录逐级打开每个目录，不跟随符号链接，只取回清单里记录的、属于这部剧自己的原片 key。每个文件先写进 `原片/` 里新建的临时文件，与记录的大小、MD5 和 SHA-256 核对，交给文件夹的属主、权限 0640 并恢复记录的 mtime，再改名到位；对不上就删掉临时文件。serve 不删 TOS 里的任何东西。每集的结果是 `restored`、`already_local`、`not_in_tos`、`unknown` 或 `failed` 之一，不合法的请求得到 `rejected` 和原因。结果写到 `.media-restore/done/<id>.json`，`.media-restore/restore-log.jsonl` 和这部剧的 `原片-取回记录.jsonl` 各追加一行，然后删掉请求文件；处理出错时也删掉。
 
-取回的副本是临时的。这部剧最后一次会话写入和最后一次取回都过去两小时后，每小时的 `auto` 会发现这些文件 TOS 里已有，不再上传，直接再次删掉本地副本。
+取回会写下租约 `租约-TOS.json`（`--hours`，默认 6，最长从现在起 24 小时；之后的 `hold` 只会延长、不会缩短）。租约有效期间、这部剧里最近一次取回不到两小时、以及工作目录是这部剧的会话两小时内写过时，每小时的 `auto` 都不动这部剧；之后它发现文件 TOS 里已有（以前归档过的对象按 key 复用），不再上传，直接再次删掉本地副本，并在它取走过文件的每个文件夹里留下 `已归档到TOS.txt`。取回和归档都把两份清单当作不可信输入：路径必须在剧文件夹之内，key 必须带这部剧的 work_id，位置上已有的不同文件绝不替换。
 
 日志在 `/var/log/muse-raw-to-tos.log` 和 `/var/log/muse-media-restore.log`。以 root 运行 [`media-tos/install.sh`](media-tos/install.sh) 会安装两个脚本、请求文件夹和各个单元，并启用定时器和路径单元。`systemctl disable --now muse-media-restore.path` 停止处理请求，`systemctl disable --now muse-raw-to-tos.timer` 停止每小时的挪动。`install.sh --remove` 移除两组单元和两个脚本，保留清单、索引和日志。
 
