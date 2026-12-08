@@ -5,7 +5,9 @@ import * as Net from 'node:net'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DramaReadAhead, readAheadNote } from '../src/drama-prep.ts'
 import { Config } from '../src/index.ts'
@@ -435,24 +437,33 @@ it('probes each episode within its own command deadline', async () => {
   await drama(h, ['第1集.mp4'])
   contentBridge()
   await h.load({ prepDirectory: h.prepDirectory })
-  const started = Date.now(), probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
+  const probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
+  const started = Promise.withResolvers<AbortSignal>()
+  const terminate = vi.fn(), waitForExit = vi.fn(async () => true)
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!/ffprobe(?:\.exe)?$/iu.test(spec.argv[0] ?? '')) return probe(spec)
-    const aborted = new Promise<never>((_resolve, reject) => {
-      spec.signal?.addEventListener('abort', () => {
-        _resolve(new Error('unreachable') as never)
-        reject(spec.signal?.reason instanceof Error ? spec.signal.reason : new Error('probe aborted'))
-      }, { once: true })
-    })
-    aborted.catch(() => undefined)
-    return { done: aborted, stdout: (async function* () { await aborted })(), terminate() {},
-      waitForExit: async () => true, collected: { stderr: { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) } } } as never
+    if (!spec.argv.includes('-show_entries')) return probe(spec)
+    const signal = spec.signal
+    if (signal === undefined) throw new Error('Expected a probe deadline signal')
+    const exited = Promise.withResolvers<Awaited<SubprocessHandle['done']>>()
+    signal.addEventListener('abort', () => { exited.reject(signal.reason) }, { once: true })
+    const stdout = Readable.from((async function* () { await exited.promise })())
+    started.resolve(signal)
+    return { done: exited.promise, stdout, stdin: undefined, stderr: undefined, control: undefined, collected: {}, terminate, waitForExit }
   })
-  await vi.waitFor(async () => {
-    expect((await run(h)).episodes[0]).toMatchObject({ status: 'failed' })
-  }, { timeout: 20_000 })
-  expect(Date.now() - started).toBeGreaterThanOrEqual(2000)
-  expect(Date.now() - started).toBeLessThan(15_000)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const pending = run(h)
+    const signal = await started.promise
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal.aborted).toBe(true)
+    expect((await pending).episodes[0]).toMatchObject({ status: 'failed', reason: 'Video inspection command timed out' })
+    expect(terminate).toHaveBeenCalledOnce()
+    expect(waitForExit).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
 }, 30_000)
 
 it('names an episode that is not a regular file or exceeds the deployment limits, and goes on with the others', async () => {
