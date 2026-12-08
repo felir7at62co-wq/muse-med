@@ -21,7 +21,9 @@ lists as `work/证据-<script>-<date>.txt`; every step prints exact totals howev
 records, qa notes, Word files) are fingerprinted before and after; when one changed meanwhile the run is repeated once and,
 if it still changes, the report says which files were being written by someone else.
 
-Exit code: 0 every step passed or only has things for a person to look at, 1 a step failed, 2 the drama could not be read.
+Exit code: 0 every step passed or only has things for a person to look at, 1 a step failed, 2 the drama could not be read,
+4 no step failed but the frames of some episodes are archived to TOS (the owner's 11-30 rule), so the frames step could not
+count them: that is not lost work (see tos_note.py and media_restore.py).
 """
 import argparse
 import glob
@@ -33,6 +35,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+EXIT_ARCHIVED = 4  # verify_frames.py: nothing wrong, but the frames of some episodes are archived to TOS (tos_note.py)
 WORKSPACE = "/var/lib/muse-cloud/workspace"
 STEPS = ("frames", "library", "accept", "band", "must", "body", "qa")
 ACTIONS = ("巴掌", "耳光", "拥抱", "摔门", "敬酒", "下跪", "泼酒", "泼水", "撕毁", "掐住", "亲吻")
@@ -142,7 +145,10 @@ def step_script(name, root, eps, args):
         if tool is None:
             return "skip", ["verify_frames.py 不在本机"]
         code, out = run([sys.executable, tool, root] + (["--only", ",".join(map(str, eps))] if args.eps else []))
-        return ("ok" if code == 0 else "fail"), out.strip().splitlines()[-6:]
+        lines = out.strip().splitlines()
+        if code == EXIT_ARCHIVED:
+            return "archived", [l.strip() for l in lines if l.startswith(("📦", "  第", "  （", "ℹ️"))][:14]
+        return ("ok" if code == 0 else "fail"), lines[-6:]
     if name == "library":
         tool = find_tool("verify_library.py")
         if tool is None:
@@ -310,7 +316,7 @@ def main():
     if args.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
-        label = {"ok": "过", "fail": "不过", "review": "待人核", "skip": "跳过"}
+        label = {"ok": "过", "fail": "不过", "review": "待人核", "skip": "跳过", "archived": "帧图已归档到TOS（不是丢失）"}
         print(f"# 入库检查：{out['drama']}（{len(eps)} 集）")
         if attempts == 2:
             print("读的时候文件变了一次，已整段重跑。")
@@ -330,7 +336,9 @@ def main():
                 print(f"\n## {r['step']}：已声明豁免（不计入上面的结果）")
                 print("\n".join("- " + l for l in r["exempt"][:30]))
         print("\n「待人核」只列不挡，对不对要人看图、看正文；脚本没改任何文件。能对着原片或逐帧记录确认的才改，确认不了的原样留给人核，不要为了消掉清单去改正文。")
-    return 1 if failed else 0
+    if failed:
+        return 1
+    return EXIT_ARCHIVED if any(r["status"] == "archived" for r in results) else 0
 
 
 if __name__ == "__main__":

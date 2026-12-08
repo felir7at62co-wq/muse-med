@@ -36,6 +36,12 @@ import re
 import shutil
 import sys
 
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tos_note
+except ImportError:  # an install without tos_note.py beside it: no archive note
+    tos_note = None
+
 ROW = re.compile(r"^\|(.+)\|\s*$")
 JPG = re.compile(r"([\w.\-]+\.jpg)")
 EP = re.compile(r"第(\d+)集-逐帧记录\.md$")
@@ -141,9 +147,11 @@ def where(drama, r):
         return path, None
     ffmpeg = os.environ.get("DSH_FFMPEG_PATH") or os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg") or "ffmpeg"
     src = os.path.join(drama, "原片", f"{r['ep']:04d}.mp4")
+    gone = tos_note.archived(drama, r["ep"]) if tos_note else None
+    lead = (tos_note.note(gone) + "；要核真，再按下面重切（重切的图和原来的不是同一批）：") if gone else ""
     if r["time"] is None:
-        return None, f"图已不在：{path}；记录里没有时刻，用 media_restore.py 取回原片后按行号对照"
-    return None, f"图已不在，先确认 {src} 在（不在就 media_restore.py request 取回），再截：{ffmpeg} -ss {r['time']:.2f} -i '{src}' -frames:v 1 -vf scale=480:-1 /tmp/核真-{r['ep']}-{r['row']}.jpg"
+        return None, f"{lead}图已不在：{path}；记录里没有时刻，用 media_restore.py 取回原片后按行号对照"
+    return None, f"{lead}图已不在，先确认 {src} 在（不在就 media_restore.py request 取回），再截：{ffmpeg} -ss {r['time']:.2f} -i '{src}' -frames:v 1 -vf scale=480:-1 /tmp/核真-{r['ep']}-{r['row']}.jpg"
 
 
 NAME_SPLIT = re.compile(r"[、，,；;\s]+")

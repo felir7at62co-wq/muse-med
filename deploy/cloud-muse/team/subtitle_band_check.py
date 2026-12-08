@@ -47,6 +47,12 @@ import statistics
 import subprocess
 import sys
 
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tos_note
+except ImportError:  # an install without tos_note.py beside it: no archive note
+    tos_note = None
+
 WIDTH = 240
 EDGE = 90
 DEFAULT_BAND = (0.62, 0.82)
@@ -219,6 +225,9 @@ def score_row(root, ep, row, path, band):
     elif row["time"] is not None and os.path.exists(os.path.join(root, "原片", f"{ep:04d}.mp4")):
         data, height = grey(os.path.join(root, "原片", f"{ep:04d}.mp4"), row["time"])
     else:
+        gone = tos_note.archived(root, ep) if tos_note else None
+        if gone:
+            return None, "图不在盘上，原片也没有（" + tos_note.note(gone) + "）"
         return None, "图不在盘上，原片也没有"
     if height < 40:
         return None, "图读不出来"
