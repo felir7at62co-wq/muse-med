@@ -153,8 +153,11 @@ export const Config: z<Config> = z.object({
  * durable session catalog. The catalog is emitted only when the calling agent
  * resolves this plugin's exact tool registration; a restriction or scoped
  * same-name shadow therefore removes both the schema and its call guidance.
+ * @param ctx - Context owning the registrations.
+ * @param config - Catalog, invocation, and task-skill settings.
+ * @returns A promise that settles after task-skill recovery registers when configured.
  */
-export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
+export const apply = (ctx: Context, config: Config = {}): void | Promise<void> => {
   const catalogDescriptionMaxLength = config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH
   const scopedCatalogOwner = config.scopedCatalogOwner ?? false
   assertPositiveInteger('catalogDescriptionMaxLength', catalogDescriptionMaxLength, 3)

@@ -8,16 +8,17 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import LocalFs from '@deepseek-ai/dsh-fs-local'
-import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Llm, { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Sessions, { SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Skills from '@deepseek-ai/dsh-skill'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 
@@ -337,6 +338,138 @@ it('leaves a skill it cannot add to the model, and adds it once it can', async (
   }
 })
 
+it('recovers a loaded skill after replaying older result metadata and a stale release', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-replay-'))
+  const adapter = new MockAdapter([
+    textResponse('First selection.'), textResponse('Selected again.'),
+    toolCallResponse('legacy-envelope', 'lookup', {}), toolCallResponse('legacy-body', 'lookup', {}),
+    toolCallResponse('partial-load', 'lookup', {}), toolCallResponse('different-kind', 'lookup', {}),
+    toolCallResponse('stale-release', 'lookup', {}),
+    textResponse('Lookups complete.'), textResponse('Resuming the selection.'),
+  ])
+  const ctx = await setup(home, adapter, { taskSkills: ['*'] })
+  try {
+    const first = await ctx.agentLoop.create(SessionId('original'), agentOptions, { cwd: home })
+    await turn(first, '/craft-a')
+    await turn(first, '/craft-a')
+    await turn(first, 'Look up this work.')
+    const history = first.session.snapshotEvents()
+    const activations = history.filter(event => event.type === 'user/message' && event.data.source.kind === 'skill-invocation')
+    const [old, current] = activations
+    if (old === undefined || current === undefined) throw new Error('Expected two skill activations')
+    type ResultMeta = Extract<SessionEvent, { type: 'tool/result' }>['data']['meta']
+    const metadata = new Map<string, ResultMeta>([
+      ['legacy-envelope', 'An older tool used a text presentation record.'],
+      ['legacy-body', { [TOOL_BODY_META_KEY]: ['obsolete body metadata'] }],
+      ['partial-load', { [TOOL_BODY_META_KEY]: { kind: 'task-skill-loaded', name: 'craft-b' } }],
+      ['different-kind', { [TOOL_BODY_META_KEY]: { kind: 'lookup-status' } }],
+      ['stale-release', { [TOOL_BODY_META_KEY]: { kind: 'task-skill-ended', name: 'craft-a', activation: old.seq } }],
+    ])
+    const seed = history.map((event): SessionEvent => {
+      if (event.type === 'user/message' && event.seq === current.seq) {
+        return { ...event, data: { ...event.data, content: [...event.data.content, { type: 'text', text: 'Continue this working method.' }] } }
+      }
+      if (event.type !== 'tool/result') return event
+      const meta = metadata.get(event.data.message.toolCallId)
+      return meta === undefined ? event : { ...event, data: { ...event.data, meta } }
+    })
+    const imported = await ctx.agentLoop.createAgent(ctx, { sessionId: SessionId('imported'), agentOptions, meta: { cwd: home }, seed })
+    await compact(ctx, imported.agent)
+    await turn(imported.agent, 'Continue this work.')
+    expect(requestText(adapter)).toContain('resume these previously loaded instructions')
+    expect(requestText(adapter).split(rules['craft-a'])).toHaveLength(2)
+    expect(requestText(adapter)).not.toContain(rules['craft-b'])
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('treats inherited task skill selections as history in a fork', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-fork-'))
+  const adapter = new MockAdapter([
+    textResponse('Selected.'), toolCallResponse('release', 'end_task_skill', { name: 'craft-a' }), textResponse('Fork checked.'),
+  ])
+  const ctx = await setup(home, adapter, { taskSkills: ['*'] })
+  try {
+    const parent = await ctx.agentLoop.create(SessionId('parent'), agentOptions, { cwd: home })
+    await turn(parent, '/craft-a')
+    const seed = parent.session.snapshotEvents()
+    const fork = await ctx.agentLoop.createAgent(ctx, {
+      sessionId: SessionId('fork'), agentOptions, meta: { cwd: home, isSeeded: true },
+      inheritedEventCount: SessionLogOffset(seed.length), seed,
+    })
+    expect(ctx.tools.get('end_task_skill', fork.agent)?.presentCall?.({ name: 'craft-a' })).toEqual({
+      card: 'generic', title: 'End task skill craft-a', kind: 'other',
+    })
+    await turn(fork.agent, 'Has this fork selected the editing skill?')
+    expect(results(fork.agent).at(-1)).toMatchObject({ error: true, text: expect.stringContaining('is not active') })
+    expect(requestText(adapter)).not.toContain('resume these previously loaded instructions')
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('keeps task skills and their tool requirements within the owning loader', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-scope-'))
+  const adapter = new MockAdapter([
+    textResponse('Loaded.'), toolCallResponse('scoped', 'studio_run', {}), textResponse('Scoped operation complete.'),
+    textResponse('Starting with an empty skill state.'),
+  ])
+  const ctx = await setup(home, adapter, { taskSkills: ['*'], toolSkills: [{ tools: ['studio_run'], skill: 'craft-a' }] })
+  try {
+    const first = await ctx.agentLoop.create(SessionId('original'), agentOptions, { cwd: home })
+    await turn(first, '/craft-a')
+    const withoutLoader = await ctx.agentLoop.create(SessionId('restricted'), agentOptions, { cwd: home })
+    withoutLoader.ctx.tools.restrict({ deny: ['skill'] })
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble())).not.toContain(rules['craft-a'])
+    const standalone = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: ToolCallId('standalone'), name: 'studio_run', arguments: '{}' }],
+      signal: new AbortController().signal,
+    })
+    expect(standalone.results[0]?.result.content).toEqual([{ type: 'text', text: 'studio ran' }])
+    ctx.emit('task-skill/carry', { from: first, to: withoutLoader })
+    await turn(withoutLoader, 'Run the studio operation.')
+    expect(results(withoutLoader).at(-1)).toEqual({ error: false, text: 'studio ran' })
+    expect(requestText(adapter)).not.toContain(rules['craft-a'])
+    first.ctx.tools.restrict({ deny: ['skill'] })
+    const next = await ctx.agentLoop.create(SessionId('next'), agentOptions, { cwd: home })
+    ctx.emit('task-skill/carry', { from: first, to: next })
+    await turn(next, 'Start at the next step.')
+    expect(invoked(next)).toEqual([])
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('does not restore a model-loaded skill after it becomes user-only', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-permission-'))
+  const adapter = new MockAdapter([
+    toolCallResponse('load', 'skill', { name: 'craft-hidden' }), textResponse('Loaded.'), textResponse('Continuing.'),
+  ])
+  const ctx = await setup(home, adapter, { taskSkills: ['*'] })
+  try {
+    const registration = {
+      name: 'craft-hidden', source: 'runtime' as const, description: 'Review privately.', content: 'Original review method.',
+    }
+    const release = ctx.skills.register(registration)
+    const agent = await ctx.agentLoop.create(SessionId('permission'), agentOptions, { cwd: home })
+    await turn(agent, 'Read the review method.')
+    expect(requestText(adapter)).toContain(registration.content)
+    release()
+    ctx.skills.register({ ...registration, invocation: { modelInvocable: false, userInvocable: true } })
+    await compact(ctx, agent)
+    await turn(agent, 'Continue.')
+    expect(requestText(adapter)).toContain('previously loaded version of "craft-hidden" is unavailable')
+    expect(requestText(adapter)).not.toContain(registration.content)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 it.each([
   ['a tool rule naming a skill outside the task skills', { taskSkills: ['craft-b'], toolSkills: [{ tools: ['studio_run'], skill: 'craft-a' }] }],
   ['tool rules without any task skill', { toolSkills: [{ tools: ['studio_run'], skill: 'craft-a' }] }],
@@ -349,6 +482,7 @@ it.each([
     { tools: ['studio_*'], skill: 'craft-a' }, { tools: ['studio_run'], skill: 'craft-b' },
     { tools: ['studio_run'], arguments: { step: ['video'] }, skill: 'craft-c' },
   ] }],
+  ['a skill whose reload notice cannot fit', { taskSkills: ['a'.repeat(450)], taskSkillMaxChars: 512 }],
   ['a limit of zero', { taskSkills: ['*'], taskSkillLimit: 0 }],
   ['a limit above sixteen', { taskSkills: ['*'], taskSkillLimit: 17 }],
 ] satisfies [string, ToolSkill.Config][])('rejects %s when the plugin loads', async (_label, config) => {
