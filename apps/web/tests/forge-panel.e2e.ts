@@ -1241,9 +1241,14 @@ it.skipIf(MODE === 'record')('shows the local changes of the Session by scope an
   await docsFile.getByRole('button', { name: '收起 panel.md', exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 500 })
   const scrollport = view.locator('[data-forge-changes-scroll]')
-  await scrollport.evaluate((element) => { element.scrollTop = 100; element.dispatchEvent(new Event('scroll')) })
+  // Playwright scrolls the label into view before clicking it.
   await panelFile.locator('[data-forge-file-label]').click()
-  const position = await scrollport.evaluate(element => element.scrollTop)
+  await expect.poll(() => scrollport.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0)
+  const position = await scrollport.evaluate((element) => {
+    element.scrollTop = 100
+    element.dispatchEvent(new Event('scroll'))
+    return element.scrollTop
+  })
   expect(position).toBeGreaterThan(0)
   const originalFile = await panelFile.elementHandle()
   await page.getByRole('button', { name: /^(?:New session|新.*会话)$/ }).last().click()
