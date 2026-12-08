@@ -1,20 +1,20 @@
 {
   "version": 1,
-  "release": "8.6",
+  "release": "8.9",
   "helperRevision": "cb1f8f3eef84999e61b27e2d44664858179bc240",
   "targets": {
     "mac-arm64": {
       "archive": {
-        "filename": "hongguo-downloader-8.6-mac-arm64.zip",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-mac-arm64.zip",
-        "bytes": 190419327,
-        "sha256": "88c452ed6403741e3a218f541fd0d25ae143a3e13483b0990c8771b0fb8588f9"
+        "filename": "hongguo-downloader-8.9-mac-arm64.zip",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-mac-arm64.zip",
+        "bytes": 190439404,
+        "sha256": "68ead7c6dd7e3d39addd3b7219b3dc76e8912fcb8ad3816a4c312eafc24e01dc"
       },
       "source": {
-        "filename": "librempeg-cb1f8f3-x264-b35605a-arm64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/librempeg-cb1f8f3-x264-b35605a-arm64-corresponding-source.tar.gz",
-        "bytes": 19877578,
-        "sha256": "f137ddc4f13213e25f8a2fa17e5c27857e6dd7decc903049e07f62cc52fc0d3c"
+        "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "bytes": 20049852,
+        "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },
       "helper": {
         "filename": "librempeg",
@@ -24,16 +24,16 @@
     },
     "mac-x64": {
       "archive": {
-        "filename": "hongguo-downloader-8.6-mac-x64.zip",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-mac-x64.zip",
-        "bytes": 198951871,
-        "sha256": "de3e37cb62946cec1adbcf0fa812f05050c8dde73aa1a44d14cbd2fcb6cfb2d1"
+        "filename": "hongguo-downloader-8.9-mac-x64.zip",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-mac-x64.zip",
+        "bytes": 198972321,
+        "sha256": "313866cfd6d3bd18b5607a07fff8a6f4ab0ac2a791957c4df86159cbd53736b1"
       },
       "source": {
-        "filename": "librempeg-cb1f8f3-x264-b35605a-x64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/librempeg-cb1f8f3-x264-b35605a-x64-corresponding-source.tar.gz",
-        "bytes": 19877578,
-        "sha256": "f137ddc4f13213e25f8a2fa17e5c27857e6dd7decc903049e07f62cc52fc0d3c"
+        "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "bytes": 20049852,
+        "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },
       "helper": {
         "filename": "librempeg",
@@ -43,14 +43,14 @@
     },
     "win-x64": {
       "archive": {
-        "filename": "hongguo-downloader-8.6-win-x64-setup.exe",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/hongguo-downloader-8.6-win-x64-setup.exe",
-        "bytes": 169717058,
-        "sha256": "876f907f6e338d2110100f9b53f59464b0263eb0f10c2490ef89ff43f231709b"
+        "filename": "hongguo-downloader-8.9-win-x64-setup.exe",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-win-x64-setup.exe",
+        "bytes": 169721842,
+        "sha256": "35e0491d5bf507d8c2e09a89c40545dffbaa151e845991eadabcb91fef3d620c"
       },
       "source": {
         "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.6/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
         "bytes": 20049852,
         "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },

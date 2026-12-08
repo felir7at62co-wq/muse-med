@@ -24,6 +24,8 @@ const notices = ['LIBREMPEG-COPYING.AGPLv3', 'LIBREMPEG-COPYING.GPLv3', 'LIBREMP
   'LIBREMPEG-NOTICE.txt', 'LIBREMPEG-X264-LICENSE.txt']
 const targets: readonly Bytevc2Target[] = ['mac-arm64', 'mac-x64', 'win-x64']
 const releaseBase = 'https://github.com/jackotom/hongguo-drama/releases/download/'
+// The bundle includes the pinned Librempeg and x264 sources, the Mac patch and the recipe for every Desktop target.
+const sourceName = 'librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz'
 
 /** Validate public release URLs, source identity and bounded resource sizes before preparation.
  * @param value - Parsed lock document.
@@ -32,14 +34,13 @@ const releaseBase = 'https://github.com/jackotom/hongguo-drama/releases/download
 export function validateBytevc2RuntimeLock(value: unknown): Bytevc2RuntimeLock {
   if (typeof value !== 'object' || value === null) throw new Error('ByteVC2 runtime: invalid lock')
   const lock = value as Bytevc2RuntimeLock
-  if (lock.version !== 1 || lock.release !== '8.6'
+  if (lock.version !== 1 || lock.release !== '8.9'
     || lock.helperRevision !== 'cb1f8f3eef84999e61b27e2d44664858179bc240'
     || typeof lock.targets !== 'object' || lock.targets === null
     || Object.keys(lock.targets).length !== targets.length) throw new Error('ByteVC2 runtime: invalid release')
   for (const target of targets) {
     const entry = lock.targets[target]
     const archiveName = `hongguo-downloader-${lock.release}-${target === 'win-x64' ? 'win-x64-setup.exe' : `${target}.zip`}`
-    const sourceName = `librempeg-cb1f8f3-x264-b35605a-${target.replace('mac-', '')}-corresponding-source.tar.gz`
     if (typeof entry !== 'object' || entry === null) throw new Error('ByteVC2 runtime: missing target')
     if (typeof entry.helper !== 'object' || entry.helper === null
       || entry.helper.filename !== bytevc2RuntimeFilename(target)
