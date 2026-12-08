@@ -360,17 +360,20 @@ it('publishes the supplied Gemini and DeepSeek metadata through the browser cata
   expect(browser.failures.filter(group => group.id.startsWith('muse-cloud-'))).toEqual([])
 })
 
-it.each(['deepseek-flash', 'deepseek-v4.1-flash-261017'])(
-  'keeps %s system updates in history without enabling that mode for other account routes', async (modelId) => {
+it.each([
+  { provider: 'deepseek-official', modelId: 'deepseek-flash' },
+  { provider: 'deepseek-official', modelId: 'deepseek-v4.1-flash-261017' },
+  { provider: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' },
+])(
+  'keeps $provider/$modelId system updates in history', async ({ provider, modelId }) => {
     await login()
     const model = { ...suppliedCatalog.providers[1]!.models[0]!, id: modelId }
-    const providers = [...suppliedCatalog.providers,
-      { id: 'studio', name: 'Studio', models: [model] }]
-      .map(provider => provider.id === 'deepseek-official' ? { ...provider, models: [model] } : provider)
+    const providers = [...suppliedCatalog.providers.filter(row => row.id !== provider),
+      { id: provider, name: provider, models: [model] }, { id: 'studio', name: 'Studio', models: [model] }]
     models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
       fetcher: async () => Response.json({ providers }) })
     await models.refresh()
-    await expect(ctx.llm.resolveModelInfo('muse-cloud-deepseek-official', modelId))
+    await expect(ctx.llm.resolveModelInfo(`muse-cloud-${provider}`, modelId))
       .resolves.toMatchObject({ systemPromptUpdate: 'in-history' })
     const other = await ctx.llm.resolveModelInfo('muse-cloud-aa', 'gemini-3.8-flash')
     expect(other.systemPromptUpdate).toBeUndefined()
@@ -936,6 +939,36 @@ it('preserves a configured Muse default that is still advertised', async () => {
   await models.refresh()
   expect(replace).not.toHaveBeenCalled()
   expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'muse-cloud-studio', model: 'writer' })
+})
+
+it('lets refresh settle when replacing the default starts disposing the account owner', async () => {
+  const fixture = await directProviderFixture(false)
+  await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-studio', model: 'old-writer' })
+  await login()
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json(catalog) })
+  const started = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const finished = Promise.withResolvers<undefined>()
+  const replace = fixture.ctx.settings.replace.bind(fixture.ctx.settings)
+  let disposal: Promise<void> | undefined
+  vi.spyOn(fixture.ctx.settings, 'replace').mockImplementationOnce(async (...args) => {
+    disposal = models.dispose()
+    started.resolve(undefined)
+    await release.promise
+    try { await replace(...args) }
+    finally { finished.resolve(undefined) }
+  })
+  const refreshing = models.refresh()
+  try {
+    await Promise.race([started.promise, refreshing])
+    expect(disposal).toBeDefined()
+    await expect(refreshing).resolves.toBeUndefined()
+    await disposal
+    expect(fixture.ctx.llm.listProviders().some(provider => provider.id === 'muse-cloud-studio')).toBe(false)
+  } finally {
+    release.resolve(undefined)
+    if (disposal !== undefined) await finished.promise
+  }
 })
 
 it('keeps a saved default on a hidden route and still serves its model', async () => {

@@ -73,6 +73,48 @@ it('requests the catalog for the login that replaced the account during retired-
   expect(f.ctx.llm.listProviders().map(provider => provider.id)).toEqual(['muse-cloud-studio'])
 })
 
+it('abandons a catalog refresh when the login changes before its request', async () => {
+  const f = await fixture(), entered = gate(), release = gate()
+  const read = sessionStorage.readMuseSession
+  vi.spyOn(sessionStorage, 'readMuseSession').mockImplementationOnce(read).mockImplementationOnce(async (...args) => {
+    entered.resolve()
+    await release.promise
+    return await read(...args)
+  })
+  const refreshing = f.models.refresh()
+  f.cleanups.push(async () => { release.resolve(); await Promise.allSettled([refreshing]) })
+  await entered.promise
+  await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, username: 'bob', cookie: '__Host-muse=bob-session' })
+  release.resolve()
+  await refreshing
+  expect(f.fetcher).not.toHaveBeenCalled()
+  expect(f.ctx.llm.listProviders()).toEqual([])
+  await f.models.refresh()
+  expect(f.fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get('cookie'))).toEqual(['__Host-muse=bob-session'])
+})
+
+it('does not fetch a replacement catalog if withdrawing the old routes disposes its owner', async () => {
+  const f = await fixture()
+  let disposal: Promise<void> | undefined
+  const register = f.ctx.llm.registerAdapter.bind(f.ctx.llm)
+  vi.spyOn(f.ctx.llm, 'registerAdapter').mockImplementation((...args) => {
+    const handle = register(...args)
+    const replace = handle.replace.bind(handle)
+    vi.spyOn(handle, 'replace').mockImplementation((providers) => {
+      replace(providers)
+      if (providers.length === 0) disposal = f.models.dispose()
+    })
+    return handle
+  })
+  await f.models.refresh()
+  await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, username: 'bob', cookie: '__Host-muse=bob-session' })
+  await f.models.refresh()
+  expect(disposal).toBeDefined()
+  await disposal
+  expect(f.fetcher).toHaveBeenCalledOnce()
+  expect(f.ctx.llm.listProviders()).toEqual([])
+})
+
 it('ignores an old provider-catalog rejection after a new login replaces the account', async () => {
   const f = await fixture()
   await f.models.refresh()
