@@ -302,6 +302,22 @@ it('accepts trimmed decimal identities and a BOM-prefixed project binding', asyn
 })
 
 it.each([
+  ['null', '必须是 JSON 对象'],
+  ['{}', '缺少 jubian_script_id'],
+  ['{"jubian_script_id":0}', '必须是正整数'],
+])('explains an unusable saved project binding %s', async (contents, detail) => {
+  const directory = await project()
+  await writeFile(join(directory, 'project_config.json'), contents)
+  await expect(validateProjectBinding(directory, 2708)).rejects.toThrow(detail)
+})
+
+it('reports when the saved project configuration cannot be read as a file', async () => {
+  const directory = join(root, 'unreadable-project')
+  await mkdir(join(directory, 'project_config.json'), { recursive: true })
+  await expect(validateProjectBinding(directory, 2708)).rejects.toThrow('无法读取 project_config.json')
+})
+
+it.each([
   { label: 'wrong storyboard', board: { ...STORYBOARD, id: 1 }, rows: SUBJECT_ROWS, assets: ASSETS },
   { label: 'wrong parent identity', board: STORYBOARD, rows: SUBJECT_ROWS, assets: { ...ASSETS, '81285': { ...ASSETS['81285'], id: 1 } } },
   { label: 'foreign parent project', board: STORYBOARD, rows: SUBJECT_ROWS, assets: { ...ASSETS, '81285': { ...ASSETS['81285'], scriptId: 1 } } },
@@ -2587,6 +2603,20 @@ describe('select_assets', () => {
     expect(result).toMatchObject({ status: 'applied', applied: true, paid_requests: 0,
       verified_readback: [{ materialKey: 'lead', materialAssetId: '81285' }, { materialKey: 'guest', materialAssetId: '83670' }] })
     expect((await ledger.find('select-1'))?.method).toBe('storyboard_select_assets')
+  })
+
+  it('lists pending audio after saving or reusing the same image bindings', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...emptyStoryboard,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} @[音频1](voice)` }) } }
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, selections, idempotency_key: 'select-pending-audio' }
+    for (const status of ['applied', 'already_applied']) {
+      const selected = await selectAssetsMethod(client, ledger, args)
+      expect(selected).toMatchObject({ status, pending_audio_markers: [{ name: '音频1', key: 'voice' }] })
+      expect(selected.next).toContain('先 audio_preview → audio_apply，再 prepare_video')
+    }
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
   })
 
   it('selects assets over HTTP with repeated type-3 history rows on one page', async () => {

@@ -1002,6 +1002,30 @@ it('drops a restored quote and preserves a completed batch when stopped again', 
   expect(await restored.stop(startedBatch.batch_id)).toEqual(completed)
 })
 
+it('persists an interrupted batch if the host unloads before its stopped runner starts', async () => {
+  const { client } = gateway()
+  const ready = Promise.withResolvers<undefined>()
+  const { batches, make, notify } = await setup(client, { detach: async (operation) => {
+    await ready.promise
+    await operation()
+  } })
+  let closing: Promise<void> | undefined
+  try {
+    const initial = await started(batches, [episode('1', [5])])
+    await batches.stop(initial.batch_id)
+    closing = batches.dispose()
+    ready.resolve(undefined)
+    await closing
+    const restored = await make()
+    expect(restored.view(initial.batch_id)).toMatchObject({ state: 'interrupted', stop: { reason: 'stopped-by-person' } })
+    expect(client.submit).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  } finally {
+    ready.resolve(undefined)
+    await closing
+  }
+})
+
 it('follows a job again when a poll fails without interrupting its submission', async () => {
   const { client } = gateway()
   client.job.mockRejectedValueOnce(new Error('fixture poll unavailable'))
