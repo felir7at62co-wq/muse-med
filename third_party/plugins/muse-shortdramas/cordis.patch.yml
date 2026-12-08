@@ -1,0 +1,3 @@
+- insert:
+    - id: muse-shortdramas
+      name: './src/index.js'
