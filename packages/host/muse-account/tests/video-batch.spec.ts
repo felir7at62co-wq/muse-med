@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import * as Timers from 'node:timers/promises'
+import * as Atomic from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
@@ -13,6 +14,7 @@ import {
 import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
 
 vi.mock('node:timers/promises', async importOriginal => ({ ...await importOriginal<typeof Timers>() }))
+vi.mock('@deepseek-ai/dsh-atomic-write', async importOriginal => ({ ...await importOriginal<typeof Atomic>() }))
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
 afterEach(async () => {
@@ -1093,6 +1095,37 @@ it('drops a restored quote and preserves a completed batch when stopped again', 
   expect(await restored.stop(quoted.batch_id)).toBe('dropped')
   expect(await readdir(folder)).not.toContain(`${quoted.batch_id}.json`)
   expect(await restored.stop(startedBatch.batch_id)).toEqual(completed)
+})
+
+it('drops an awaiting batch while its edited quote is queued behind a write', async () => {
+  const { client } = gateway()
+  const { batches, folder } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: '雨夜', params: PARAMS, seconds: 5, episodes: [episode('1', [5])] })
+  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const original = Atomic.writeFileAtomic
+  const write = vi.spyOn(Atomic, 'writeFileAtomic').mockImplementationOnce(async (...args) => {
+    entered.resolve(undefined)
+    await release.promise
+    await original(...args)
+  })
+  const first = batches.quote(draft), pending: Promise<unknown>[] = [first]
+  try {
+    await Promise.race([entered.promise, first.then(() => { throw new Error('The initial quote did not enter its write') })])
+    const edited = await batches.edit(id, { resolution: '480p' })
+    const saving = batches.quote(edited), dropping = batches.stop(id)
+    pending.push(saving, dropping)
+    release.resolve(undefined)
+    await expect(dropping).resolves.toBe('dropped')
+    await saving
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(await readdir(folder)).not.toContain(`${id}.json`)
+    expect(client.submit).not.toHaveBeenCalled()
+  } finally {
+    release.resolve(undefined)
+    await Promise.allSettled(pending)
+    write.mockRestore()
+  }
 })
 
 it('persists an interrupted batch if the host unloads before its stopped runner starts', async () => {
