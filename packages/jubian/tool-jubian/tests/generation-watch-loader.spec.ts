@@ -945,6 +945,38 @@ it('keeps the occupancy report when the read-only reconcile itself fails', async
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
 })
 
+it.each([
+  { fault: new Error('Fixture ledger details'), category: 'Error' },
+  { fault: 'Fixture ledger details', category: 'string' },
+])('keeps only the $category category when the reconciliation lookup fails', async ({ fault, category }) => {
+  const h = await originalVideoFixture([], undefined, true)
+  const busy = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire')
+    .mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
+  const find = vi.spyOn(JubianLedger.prototype, 'find').mockRejectedValueOnce(fault)
+  onTestFinished(() => { find.mockRestore(); busy.mockRestore() })
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('blocked-submit-fault'), name: 'jubian_storyboard',
+    arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain(`只读对账本身也失败了（${category}）`)
+  expect(JSON.stringify(result.content)).not.toContain('Fixture ledger details')
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+})
+
+it('abbreviates the occupancy description for four pending videos without submitting', async () => {
+  const h = await originalVideoFixture([], undefined, true)
+  const busy = vi.spyOn(GenerationSessionBindings.prototype, 'capture')
+    .mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
+  onTestFinished(() => { busy.mockRestore() })
+  const keys = ['key-one', 'key-two', 'key-three', 'key-four']
+  const previews = keys.map(idempotency_key => ({ preview_path: h.originalRequest.preview_path, idempotency_key,
+    estimated_cost_cny: '1', estimate_basis: 'test budget' }))
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('blocked-submit-four'), name: 'jubian_storyboard',
+    arguments: { method: 'submit_video_batch', video_previews: previews }, signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError).toBe(true)
+  expect(busy.mock.calls[0]?.[2]).toBe('a paid video submission for key key-one, key-two, key-three and 1 more')
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+})
+
 it('keeps the original notice pending without durable claims and resumes it once after the deployment enables them', async () => {
   const h = await originalVideoFixture([textResponse('Must not run in the original Host.')])
   const disabled = await h.reopen(false)

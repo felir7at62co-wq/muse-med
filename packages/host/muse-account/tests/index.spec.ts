@@ -15,9 +15,13 @@ import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop
 import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
 import { apply, Config, inject as accountInject } from '../src/index.ts'
+import { MuseConsoleClient } from '../src/console.ts'
+import { MuseConnectorClient } from '../src/connectors.ts'
+import { beijingDay, MuseNexusSpend, shiftDay } from '../src/nexus.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -30,6 +34,10 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
 import SandboxLocal from '@deepseek-ai/dsh-sandbox-local'
 import { oldSessionFixture } from './model-routing-fixture.ts'
+import { MuseGenerationClient } from '../src/generation.ts'
+import type { MuseGenerationRef } from '../src/generation-types.ts'
+import { videoBatchId } from '../src/video-batch.ts'
+import { videoGateway } from './video-gateway-fixture.ts'
 
 const homes: string[] = [], contexts: Context[] = []
 afterEach(async () => {
@@ -40,10 +48,10 @@ afterEach(async () => {
 const catalog = { providers: [{ id: 'studio', name: 'Studio', models: [{ id: 'writer', name: 'Writer',
   contextWindow: 128000, maxTokens: 8192, input: ['text'], reasoningEfforts: false }] }] }
 const baseUrl = 'https://muse.example'
-async function fixture() {
+async function fixture(withLlm = true) {
   const home = await mkdtemp(join(tmpdir(), 'muse-plugin-')); homes.push(home)
   const ctx = new Context(); contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
+  if (withLlm) await ctx.plugin(LlmRuntime)
   return { ctx, home, sessionFile: join(home, 'session.json') }
 }
 async function host(ctx: Context, parts: 'bridge' | 'connection' | 'complete' = 'complete', listen = '127.0.0.1') {
@@ -237,7 +245,7 @@ it('registers the video tools and runs video batches only when video generation 
   }
 })
 
-it('registers the asset card\'s character images as portraits only when video generation is turned on', async () => {
+it('registers character portraits and sends selected asset cards to the enabled console', async () => {
   for (const videoGeneration of [false, true]) {
     const { ctx, home, sessionFile } = await fixture()
     await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=Tk9_Tk9_Tk9_Tk9_x' })
@@ -246,9 +254,13 @@ it('registers the asset card\'s character images as portraits only when video ge
     await writeFile(join(project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1, items: [{ id: 'a1', category: 'character',
       name: '陈山', prompt: '陈山', picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
         file: 'assets/角色/陈山-v1.png', ref: 'ref-1' }] }] }))
-    const portraits: string[] = []
+    const portraits: string[] = [], cards: string[] = []
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/asset-cards')) {
+        if (typeof init?.body === 'string') cards.push(init.body)
+        return Response.json({ ok: true })
+      }
       if (!url.includes('/api/muse/gen/portraits')) return Response.json(catalog)
       portraits.push(init?.body as string)
       return Response.json({ char_id: 'c_1', status: 'pending', checked_at: null })
@@ -259,13 +271,66 @@ it('registers the asset card\'s character images as portraits only when video ge
     await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
     await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
-    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
+    await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration,
+      consoleTools: videoGeneration, generationPollMs: 500 }))
     await vi.waitFor(() => { expect(routes.has('/api/muse-asset/card')).toBe(true) })
     const read = await routes.get('/api/muse-asset/card')!.fetch(new Request('http://host/api/muse-asset/card?sessionId=s1&project=drama'))
     expect(read.status).toBe(200)
-    if (videoGeneration) await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
-    else expect(portraits).toEqual([])
+    if (videoGeneration) {
+      await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
+      const pick = routes.get('/api/muse-asset/pick')
+      if (pick === undefined) throw new Error('Expected the asset card selection route')
+      const selection = await pick.fetch(new Request('http://host/api/muse-asset/pick', { method: 'POST',
+        body: JSON.stringify({ sessionId: 's1', project: 'drama', id: 'a1', n: 1 }) }))
+      expect(selection.status).toBe(200)
+      await vi.waitFor(() => { expect(cards.length).toBeGreaterThan(0) }, { timeout: 5000 })
+      const body: unknown = JSON.parse(cards.at(-1) ?? '{}')
+      expect(body).toMatchObject({ project: 'drama', items: [{ category: 'character', id: 'a1', picked: 1 }] })
+      expect(cards.at(-1)).not.toContain('assets/角色/')
+    } else {
+      expect(portraits).toEqual([])
+      expect(cards).toEqual([])
+    }
   }
+})
+
+it.each([false, true])('runs a registered video batch independently of the initiating tool (agent=%s)', async (withAgent) => {
+  const { ctx, home } = await fixture(!withAgent)
+  if (withAgent) await mountAgentLoopTestDependencies(ctx)
+  else { await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime); await ctx.plugin(SessionProjectionRegistry) }
+  await ctx.plugin(SubprocessLocal)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  const folder = join(home, 'generation', 'batches')
+  await mkdir(folder, { recursive: true })
+  const unreadable = videoBatchId(undefined) + '.json'
+  await writeFile(join(folder, unreadable), 'unreadable fixture')
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  const gateway = videoGateway()
+  vi.spyOn(MuseGenerationClient.prototype, 'models').mockImplementation(gateway.client.models)
+  vi.spyOn(MuseGenerationClient.prototype, 'videoEstimate').mockImplementation(gateway.client.videoEstimate)
+  vi.spyOn(MuseGenerationClient.prototype, 'submit').mockImplementation(gateway.client.submit)
+  vi.spyOn(MuseGenerationClient.prototype, 'job').mockImplementation(gateway.client.job)
+  const upload = vi.spyOn(MuseGenerationClient.prototype, 'upload').mockResolvedValue(brandString<MuseGenerationRef>('fixture-character'))
+  const approve = vi.fn(async () => ({ go: true }))
+  ctx.provide('museSpend', { ask: approve })
+  await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration: true, videoBatchPollMs: 1000 }))
+  expect(warn.mock.calls.some(([message]) => String(message).includes(unreadable + ' is unreadable'))).toBe(true)
+  expect(await readFile(join(folder, unreadable), 'utf8')).toBe('unreadable fixture')
+  const agent = withAgent ? await (await mountAgentLoopTestHarness(ctx)).create(SessionId('video-reference-owner'), {}, { cwd: home }) : undefined
+  if (withAgent) {
+    const raster = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/wIAAgMBAf9ZPAAAAABJRU5ErkJggg==', 'base64')
+    await writeFile(join(home, 'character.png'), raster)
+  }
+  const shot = { shot: '1', duration_sec: 5, prompt: 'Fixture shot', ...(withAgent ? { files: ['character.png'] } : {}) }
+  const result = await executeToolFixture(ctx, { name: 'video_generate',
+    arguments: { model: 'seedance-2.0', episodes: [{ episode: '1', shots: [shot] }] },
+    callId: ToolCallId('video-from-asset-reference'), signal: new AbortController().signal,
+    ...(agent === undefined ? {} : { agent }) })
+  expect(result.value).toMatchObject({ state: 'started' })
+  await vi.waitFor(() => { expect(gateway.client.submit).toHaveBeenCalledTimes(1) }, { timeout: 5000 })
+  expect(approve).toHaveBeenCalledTimes(1)
+  expect(upload).toHaveBeenCalledTimes(withAgent ? 1 : 0)
+  if (withAgent) expect(JSON.stringify(gateway.client.submit.mock.calls[0]?.[2])).toContain('fixture-character')
 })
 
 it('keeps the account service when another plugin already owns a generation tool name', async () => {
@@ -422,6 +487,95 @@ it('mounts opt-in feedback tools in the same account service lifetime', async ()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_download'])
 })
 
+it('masks configured credential references in Host tool results', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const fixtureValue = 'test-only-opaque-fixture-value'
+  await ctx.plugin(MemoryCredentials, { MUSE_FIXTURE_VALUE: fixtureValue })
+  await apply(ctx, Config({ baseUrl, accountHome: home, maskCredentialRefs: ['MUSE_FIXTURE_VALUE', 'MUSE_MISSING_FIXTURE'] }))
+  ctx.tools.register(defineContentToolFixture({ name: 'fixture_read', description: 'Read fixture text', parameters: {},
+    execute: async () => [{ type: 'text', text: 'fixture result ' + fixtureValue }] }))
+  const result = await executeToolFixture(ctx, { name: 'fixture_read', arguments: {},
+    callId: ToolCallId('fixture-credential-redaction'), signal: new AbortController().signal })
+  expect(result.isError).toBe(false)
+  expect(JSON.stringify(result.content)).toContain('fixture result')
+  expect(JSON.stringify(result.content)).not.toContain(fixtureValue)
+})
+
+it('registers enabled console, knowledge and account views with their own lifetime', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const ability = vi.spyOn(MuseConsoleClient.prototype, 'ability').mockResolvedValue({ result: {} })
+  const dispose = vi.spyOn(MuseConsoleClient.prototype, 'dispose')
+  const fiber = ctx.plugin({ inject: ['tools'], apply: async (scope: Context) => {
+    await apply(scope, Config({ baseUrl, accountHome: home, consoleTools: true, knowledgeTool: true,
+      adminConsole: true, administrators: true, generationRecords: true }))
+  } })
+  await fiber.await()
+  for (const name of ['muse_console_read', 'muse_console_change', 'muse_console_card', 'muse_script_fetch', 'muse_kb']) {
+    expect(ctx.tools.get(name), name).toBeDefined()
+  }
+  const card = await executeToolFixture(ctx, { name: 'muse_console_card', arguments: { board: 'quota' },
+    callId: ToolCallId('console-quota-card'), signal: new AbortController().signal })
+  expect(card.value).toMatchObject({ board: 'quota', url: baseUrl + '/console/quota' })
+  expect(ability).toHaveBeenCalledExactlyOnceWith('quota.view', {})
+  await expect(account(ctx).adminSystems()).rejects.toMatchObject({ code: 'muse-admin/sign-in-required' })
+  await expect(account(ctx).adminAdministrators()).rejects.toMatchObject({ code: 'muse-admin/sign-in-required' })
+  await expect(account(ctx).generationJobs({})).rejects.toMatchObject({ code: 'muse-gen/sign-in-required' })
+  await fiber.dispose()
+  expect(dispose).toHaveBeenCalledTimes(1)
+  expect(ctx.tools.get('muse_console_card')).toBeUndefined()
+  expect(ctx.tools.get('muse_kb')).toBeUndefined()
+})
+
+it('mounts only the requested knowledge and generation tools without enabling the asset card', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SubprocessLocal)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  await ctx.plugin(SandboxLocal)
+  await apply(ctx, Config({ baseUrl, accountHome: home, knowledgeTool: true, generationTools: true,
+    assetCard: false, videoGeneration: false }))
+  expect(ctx.tools.get('muse_kb')).toBeDefined()
+  expect(ctx.tools.get('image_generate')).toBeDefined()
+  expect(ctx.tools.get('muse_console_read')).toBeUndefined()
+  expect(ctx.tools.get('muse_asset_card')).toBeUndefined()
+})
+
+it('binds cached drama spend to the saved login and clears it on account changes', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const readDay = vi.spyOn(MuseConnectorClient.prototype, 'nexusDay')
+    .mockImplementation(async date => ({ date, rows: [], summary: null, fetched_at: null, intraday: false }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, connectors: true }))
+  const date = shiftDay(beijingDay(Date.now()), -3)
+  const read = async () => (await executeToolFixture(ctx, { name: 'drama_spend_query', arguments: { from: date, to: date },
+    callId: ToolCallId('fixture-spend'), signal: new AbortController().signal })).value
+  expect(await read()).toMatchObject({ state: 'error', code: 'sign-in-required' })
+  expect(readDay).not.toHaveBeenCalled()
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=fixture_account_AAAA' })
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(await account(ctx).loginIdentity()).toHaveLength(64)
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(readDay).toHaveBeenCalledTimes(1)
+  const clear = vi.spyOn(MuseNexusSpend.prototype, 'clear')
+  const warning = new Error('Fixture cache clear failed')
+  clear.mockRejectedValueOnce(warning)
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  ctx.emit('muse-account/session-changed')
+  await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('Muse drama spend cache could not be cleared', warning) })
+  ctx.emit('muse-account/session-changed')
+  await clear.mock.results.at(-1)?.value
+  expect(clear).toHaveBeenCalledTimes(2)
+  expect(await read()).toMatchObject({ state: 'ok' })
+  expect(readDay).toHaveBeenCalledTimes(2)
+})
+
 it('owns optional sandbox-backed media tool registrations with their providers', async () => {
   const { ctx, home } = await fixture()
   class UnavailableSandbox extends SandboxProvider {
@@ -483,11 +637,13 @@ it('exchanges the real loopback Host token for a cookie and stops the account tu
   expect(stops).toEqual(tunnels)
 })
 
-it.each(['http', 'no-cookie', 'not-listening'] as const)('keeps the saved account signed in after local Host bootstrap failure and can refresh again (%s)', async (failure) => {
+it.each(['http', 'no-cookie', 'not-listening', 'https', 'invalid-host'] as const)('keeps the saved account signed in after local Host bootstrap failure and can refresh again (%s)', async (failure) => {
   const { ctx, home, sessionFile } = await fixture()
   const { tunnels } = await host(ctx)
   const port = ctx.webServer.port
   const listening = failure === 'not-listening' ? vi.spyOn(ctx.webServer, 'port', 'get').mockReturnValue(undefined) : undefined
+  const protocol = failure === 'https' ? vi.spyOn(ctx.webServer, 'protocol', 'get').mockReturnValue('https:') : undefined
+  const address = failure === 'invalid-host' ? vi.spyOn(ctx.webServer, 'host', 'get').mockReturnValue('invalid address') : undefined
   await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
   let failed = true
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
@@ -507,6 +663,8 @@ it.each(['http', 'no-cookie', 'not-listening'] as const)('keeps the saved accoun
   expect(tunnels).toHaveLength(0)
   failed = false
   listening?.mockReturnValue(port)
+  protocol?.mockRestore()
+  address?.mockRestore()
   expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
   expect(tunnels).toHaveLength(1)
 })

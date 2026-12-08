@@ -113,11 +113,9 @@ function fixture(packaged = false) {
   mkdirSync(dirname(reviewerModule), { recursive: true })
   writeFileSync(reviewerModule, '// private reviewer fixture\n')
   const skillRoot = unpacked(join(root, 'node_modules/@deepseek-ai/dsh-drama-skills/skills'))
-  const skillNames = ['tweet-drama-core', 'tweet-drama-script-convert',
-    'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-    'tweet-drama-shot-asset-match', 'jubian-snatch',
-    'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-    'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+  const skillNames = ['anime-3d-assets', 'character-reference-library', 'protagonist-asset-sheet',
+    'tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+    'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
   const skills = skillNames.map((name) => {
     const path = join(skillRoot, name, 'SKILL.md')
     mkdirSync(dirname(path), { recursive: true })
@@ -830,7 +828,7 @@ it.each(['drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revis
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects a missing product skill %s', async (name) => {
+it.each(['anime-3d-assets', 'protagonist-asset-sheet', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects a missing product skill %s', async (name) => {
   const f = fixture()
   const index = f.skills.findIndex(skill => skill.name === name)
   f.skills.splice(index, 1)
@@ -838,11 +836,11 @@ it.each(['tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'shot-scri
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it('rejects a missing shared snatch skill', async () => {
+it('rejects a missing character reference library skill', async () => {
   const f = fixture()
-  const index = f.skills.findIndex(skill => skill.name === 'jubian-snatch')
+  const index = f.skills.findIndex(skill => skill.name === 'character-reference-library')
   f.skills.splice(index, 1)
-  await expect(f.apply(f.ctx)).rejects.toThrow('missing product skill jubian-snatch')
+  await expect(f.apply(f.ctx)).rejects.toThrow('missing product skill character-reference-library')
 })
 
 it.each([false, true])('rejects a runtime without its Word export helper (packaged=%s)', async (packaged) => {
@@ -1486,20 +1484,20 @@ it.each([...defaultHostSkills,
   await expect(f.apply(f.ctx)).rejects.toThrow('disabled skill is model-invocable')
 })
 
-it.each([...defaultHostSkills, 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects %s whose full content cannot be loaded', async (name) => {
+it.each([...defaultHostSkills, 'character-reference-library', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects %s whose full content cannot be loaded', async (name) => {
   const f = fixture()
   const get = f.ctx.skills.get.getMockImplementation()!
   f.ctx.skills.get.mockImplementation(async target => target === name ? undefined : get(target))
-  await expect(f.apply(f.ctx)).rejects.toThrow(name.startsWith('shot-script-creator-')
-    ? 'shot-writing skill did not load from its packaged resource: ' + name
-    : 'shared skill did not load from the packaged Host: ' + name)
+  await expect(f.apply(f.ctx)).rejects.toThrow(defaultHostSkills.includes(name)
+    ? 'shared skill did not load from the packaged Host: ' + name
+    : 'skill did not load from its packaged resource: ' + name)
 })
 
-it('loads default transcription, writing and shot-writing skills through the scoped registry', async () => {
+it('loads default transcription, character reference and writing skills through the scoped registry', async () => {
   const f = fixture()
   await f.apply(f.ctx)
   for (const name of [...defaultHostSkills,
-    'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']) {
+    'character-reference-library', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']) {
     expect(f.ctx.skills.get).toHaveBeenCalledWith(name, { scope: f.agent, cwd: f.layout.cwd })
   }
   for (const name of ['editing', 'transcript-to-novel', 'transcript-to-script', 'media-link-import']) {
