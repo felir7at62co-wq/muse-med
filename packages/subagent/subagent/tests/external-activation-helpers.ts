@@ -29,6 +29,16 @@ function parentStore(ctx: Context): Promise<WeakMap<Agent, Agent>> {
 
 /** Register a parent with a real Session and an observable, non-driving Inbox. */
 export async function externalTestParent(ctx: Context, cwd?: string): Promise<Agent> {
+  return (await registerExternalTestParent(ctx, cwd)).parent
+}
+
+/**
+ * Register a parent whose lifetime a test controls.
+ * @param ctx - Runtime that owns the parent registration.
+ * @param cwd - Optional working directory recorded on the parent's Session.
+ * @returns The registered parent and its disposer.
+ */
+export async function registerExternalTestParent(ctx: Context, cwd?: string) {
   await parentStore(ctx)
   const session = ctx.sessions.create(SessionId(randomUUID()), {
     meta: cwd === undefined ? {} : { cwd },
@@ -50,8 +60,7 @@ export async function externalTestParent(ctx: Context, cwd?: string): Promise<Ag
     whenIdle: () => Promise.resolve(),
     runMaintenance: task => task(new AbortController().signal),
   }
-  ctx.agents.register(parent)
-  return parent
+  return { parent, dispose: ctx.agents.register(parent) }
 }
 
 /** Start through the activation service while preserving a backend fixture's workspace input. */

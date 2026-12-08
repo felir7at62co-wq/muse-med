@@ -8,7 +8,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '../src/index.ts'
 import type { SubagentStartRequest, SubagentRun, SubagentResult } from '../src/types.ts'
-import { externalTestParent } from './external-activation-helpers.ts'
+import { externalTestParent, registerExternalTestParent } from './external-activation-helpers.ts'
+import { subagentManager } from './manager-internals.ts'
 
 const complete: SubagentResult = { output: [], stopReason: 'completed' }
 
@@ -17,14 +18,14 @@ async function setup(start: (request: SubagentStartRequest) => Promise<SubagentR
   await ctx.plugin(SessionProjectionRegistry)
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
-  const parent = await externalTestParent(ctx)
+  const { parent, dispose: detachParent } = await registerExternalTestParent(ctx)
   ctx.subagents.registerProvider({
     name: 'external', inheritsParentContext: false,
     capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
     start,
   })
   return {
-    ctx, parent,
+    ctx, parent, detachParent,
     start: (owner: Agent = parent) => ctx.subagents.startActivation({
       provider: 'external', label: 'External work', signal: new AbortController().signal, delivery,
       parent: owner, prompt: [{ type: 'text', text: 'work' }],
@@ -127,6 +128,56 @@ describe('external activation ownership', () => {
     })).rejects.toMatchObject({ code: 'NOT_CONTINUABLE' })
     result.resolve(complete)
     await activation.dispose()
+  })
+
+  it('keeps the completed result when the parent inbox refuses an oversized report', async () => {
+    const settled = Promise.withResolvers<SubagentResult>()
+    const fixture = await setup(() => Promise.resolve(run('oversized-external-report', settled.promise)), 'parent')
+    const warning = vi.spyOn(fixture.ctx.logger, 'warn').mockImplementation(() => {})
+    const followup = vi.spyOn(fixture.parent, 'followup').mockImplementationOnce(() => { throw new Error('Inbox is closed') })
+    const activation = await fixture.start()
+    const terminal: SubagentResult = { output: [{ type: 'text', text: 'scene detail '.repeat(1200) }], stopReason: 'completed' }
+    try {
+      settled.resolve(terminal)
+      await expect(activation.result).resolves.toEqual(terminal)
+      expect(followup).toHaveBeenCalledOnce()
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('settlement notice was not delivered to its parent'))
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('Inbox is closed'))
+    } finally {
+      followup.mockRestore()
+      warning.mockRestore()
+      await activation.dispose()
+    }
+  })
+
+  it('skips an oversized settlement notice after its parent detaches during the report write', async () => {
+    const settled = Promise.withResolvers<SubagentResult>()
+    const fixture = await setup(() => Promise.resolve(run('report-after-detach', settled.promise)), 'parent')
+    const manager = subagentManager(fixture.ctx)
+    const saveReport = manager['saveReport']
+    const saving = Promise.withResolvers<undefined>()
+    const saved = Promise.withResolvers<string | undefined>()
+    manager['saveReport'] = async () => {
+      saving.resolve(undefined)
+      return await saved.promise
+    }
+    const followup = vi.spyOn(fixture.parent, 'followup')
+    const activation = await fixture.start()
+    const terminal: SubagentResult = { output: [{ type: 'text', text: 'scene detail '.repeat(1200) }], stopReason: 'completed' }
+    try {
+      settled.resolve(terminal)
+      await saving.promise
+      await fixture.detachParent()
+      expect(fixture.ctx.agents.get(fixture.parent.id)).toBeUndefined()
+      saved.resolve(undefined)
+      await expect(activation.result).resolves.toEqual(terminal)
+      expect(followup).not.toHaveBeenCalled()
+    } finally {
+      manager['saveReport'] = saveReport
+      saved.resolve(undefined)
+      followup.mockRestore()
+      await activation.dispose()
+    }
   })
 
   it('retains the catalog failure and reports cleanup failure during admission rollback', async () => {
