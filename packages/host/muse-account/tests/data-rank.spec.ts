@@ -4,7 +4,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { mountMuseDataTools } from '../src/data-tools.ts'
+import { mountMuseDataTools, RANK_CARD_KIND } from '../src/data-tools.ts'
 import { MuseDataError, type MuseDataStationClient, type MuseRankBoard } from '../src/data-station.ts'
 import { beijingToday, rankCommand, rankFilterProblem, rankSpanDays, rankTable, readRank } from '../src/data-rank.ts'
 import type { MuseRankFilter, MuseRankOptions, MuseRankView } from '../src/types.ts'
@@ -172,6 +172,9 @@ it('answers arguments that do not fit the station\'s choices with what does, wit
   expect(await guidance({ date: '2026-02-30' })).toContain('YYYY-MM-DD')
   expect(await guidance({ date: '2026-12-05' })).toContain('不能晚于今天')
   expect(await guidance({ to: '12-01' })).toContain('只给 to 不行')
+  for (const dates of [{ from: '12/01' }, { from: '12-01', to: 'next week' }, { from: '12-02', to: '12-01' }]) {
+    expect(await guidance(dates)).toContain('from 不晚于 to')
+  }
   expect(await guidance({ from: '2026-08-01', to: '2026-12-01' })).toBe('起止最多 92 天，现在是 123 天。')
   expect(await guidance({ limit: 51 })).toContain('limit 是 1 到 50')
   for (const read of [f.station.rankBoard, f.station.catalog, f.station.douyinGain, f.station.douyinCollection]) {
@@ -205,9 +208,33 @@ it('registers a deferred tool that presents its call by filter and goes away on 
   const tool = f.ctx.tools.get('data_station_rank')
   expect(f.ctx.tools.schemas().find(row => row.name === 'data_station_rank')?.deferLoading).toBe(true)
   expect(tool?.presentCall?.({ list: '综合收藏', category: 'AI剧' })).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI剧', kind: 'read' })
+  expect(tool?.presentCall?.({ platform: '抖音' })).toEqual({ card: 'generic', title: '抖音 · 全部收录', kind: 'read' })
   expect(tool?.presentResult?.({}, { content: [], isError: true })).toBeUndefined()
+  expect(tool?.presentResult?.({}, { content: [], isError: false, meta: { kind: RANK_CARD_KIND, view: { items: null } } })).toBeUndefined()
   await f.fiber.dispose()
   expect(f.ctx.tools.get('data_station_rank')).toBeUndefined()
+})
+
+it('uses the first offered list when the station default disappears and explains empty results', async () => {
+  const f = await fixture()
+  f.station.rankOptions.mockResolvedValue({ ...options,
+    platforms: options.platforms.map(platform => platform.id === 'hongguo' ? { ...platform, defaultList: 'retired' } : platform) })
+  f.station.catalog.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20 })
+  expect((await f.rank({})).value).toMatchObject({ total: 0, works: [], guidance: '这组筛选下没有作品。换个日期或榜单再试。' })
+  expect((await f.rank({ q: '无关' })).value).toMatchObject({ total: 0, works: [], guidance: '没有剧名或标签对得上 q 的作品，去掉 q 再试。' })
+  expect(f.station.catalog).toHaveBeenLastCalledWith({ platform: 'hongguo', q: '无关', page: 1, limit: 20 })
+})
+
+it('retains station category ids without labels and rejects an invalid ranking receipt', async () => {
+  const f = await fixture()
+  f.station.rankOptions.mockResolvedValueOnce({ ...options, categories: [] })
+  f.station.douyinCollection.mockResolvedValueOnce({ total: 1, page: 1, limit: 20, items: [{ id: 'douyin:1', title: '剧情',
+    category: 'real', work: null, topic: null, firstCollectedAt: null }] })
+  expect((await f.rank({ platform: '抖音' })).value).toMatchObject({ works: [{ category: 'real' }] })
+  f.station.rankBoard.mockResolvedValueOnce(board({ daysInPeriod: Number.POSITIVE_INFINITY }))
+  expect((await f.rank({ list: '综合收藏' })).value).toMatchObject({ code: 'invalid-response' })
+  f.station.rankBoard.mockRejectedValueOnce(new MuseDataError('invalid-input'))
+  expect((await f.rank({ list: '综合收藏' })).value).toMatchObject({ code: 'invalid-input', guidance: '数据站不接受这组筛选。换个榜单或日期再试。' })
 })
 
 it('checks filters, counts days and writes the request and table for a read', async () => {

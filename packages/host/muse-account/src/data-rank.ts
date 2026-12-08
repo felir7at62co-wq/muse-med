@@ -86,6 +86,16 @@ export function rankListOf(
 }
 
 /**
+ * Check a rank request's paging and search limits.
+ * @param filter - Page number, page size and search text.
+ * @returns Whether the station accepts these limits.
+ */
+export function validRankPage(filter: Pick<MuseRankFilter, 'page' | 'limit' | 'q'>): boolean {
+  return Number.isSafeInteger(filter.page) && filter.page >= 1 && filter.page <= PAGE_MAX
+    && Number.isSafeInteger(filter.limit) && filter.limit >= 1 && filter.limit <= RANK_PAGE_MAX && filter.q.length <= RANK_QUERY_MAX
+}
+
+/**
  * Why a filter does not fit the station's options, as one fixed reason.
  * @param options - The station's rank options.
  * @param filter - The filter.
@@ -100,9 +110,7 @@ export function rankFilterProblem(options: MuseRankOptions, filter: MuseRankFilt
     if (rankDayNumber(filter.from) === undefined || rankDayNumber(filter.to) === undefined || filter.to < filter.from) return 'dates'
     if (rankSpanDays(filter.from, filter.to) > options.maxRangeDays) return 'range'
   }
-  if (!Number.isSafeInteger(filter.page) || filter.page < 1 || filter.page > PAGE_MAX) return 'page'
-  if (!Number.isSafeInteger(filter.limit) || filter.limit < 1 || filter.limit > RANK_PAGE_MAX || filter.q.length > RANK_QUERY_MAX) return 'page'
-  return undefined
+  return validRankPage(filter) ? undefined : 'page'
 }
 
 /**
