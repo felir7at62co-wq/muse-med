@@ -84,7 +84,7 @@ export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig, star
     around.sort((left, right) => left - right)
     const median = around.length === 0 ? 0 : around[Math.floor(around.length / 2)] as number
     // Only the largest jump of a run counts, so one cut spread over two thumbnails adds one candidate.
-    const peak = value >= (differences[frame - 1] ?? 0) && value >= (differences[frame + 1] ?? 0)
+    const peak = value >= (differences[frame - 1] as number) && value >= (differences[frame + 1] ?? 0)
     if (peak && value >= config.reviewDiffCutRatio * median) cuts.push(time)
   }
   return cuts

@@ -240,7 +240,7 @@ it.each([
   const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
   client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
     bytes: data.byteLength, mime }))
-  vi.spyOn(ctx.sandbox, 'confine').mockImplementation(async argv => ({ argv, enforcement: 'full',
+  vi.spyOn(ctx.sandbox, 'confine').mockImplementation(async argv => ({ argv: [...argv], enforcement: 'full',
     denialSignatures: [], runnerFailureRules: [] }))
   const chunks: Buffer[] = []
   const waitForExit = vi.fn(async () => true), terminate = vi.fn()
