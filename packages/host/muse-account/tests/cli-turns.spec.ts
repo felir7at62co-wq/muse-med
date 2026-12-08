@@ -12,6 +12,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
+import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
 
@@ -88,11 +89,20 @@ async function muse(argv: string[], env: Record<string, string>) {
 
 /** One raw request line on the socket and its reply. */
 async function raw(socket: string, line: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await exchange(socket, line)) as Record<string, unknown>
+}
+
+async function exchange(socket: string, line: string, halfClose = false): Promise<string> {
   return await new Promise((resolve, reject) => {
     let text = ''
-    const connection = connect(socket, () => { connection.write(line) })
-    connection.on('data', (chunk) => { text += chunk.toString('utf8') })
-    connection.on('end', () => { resolve(JSON.parse(text) as Record<string, unknown>) })
+    const connection = connect(socket, () => {
+      if (halfClose) connection.end(line)
+      else connection.write(line)
+    })
+    connection.setEncoding('utf8')
+    connection.setTimeout(5_000, () => { connection.destroy(new Error('fixture socket did not close')) })
+    connection.on('data', (chunk: string) => { text += chunk })
+    connection.on('close', () => { resolve(text) })
     connection.on('error', reject)
   })
 }
@@ -165,6 +175,51 @@ it('refuses a change, an export, an unknown credential and a malformed request o
   })
   expect(replies.map(reply => reply.code)).toEqual(['change-not-in-v1', 'not-in-v1', 'turn-ended', 'invalid-request', 'invalid-request'])
   expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('answers a read when the command closes its write side without a trailing line break', async () => {
+  const { call, client } = await setup('owner')
+  await call(async (env) => {
+    const request = JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.list', args: {} })
+    const text = await exchange(env.DSH_MUSE_SOCKET!, request, true)
+    expect(JSON.parse(text)).toMatchObject({ ok: true })
+    return ''
+  })
+  expect(client.ability).toHaveBeenCalledTimes(1)
+})
+
+it('closes a request above the line limit without dispatching a console read', async () => {
+  const { call, client } = await setup('owner')
+  await call(async (env) => {
+    const request = JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.list',
+      args: { note: 'x'.repeat(TURN_REQUEST_MAX_BYTES) } })
+    expect(await exchange(env.DSH_MUSE_SOCKET!, request)).toBe('')
+    return ''
+  })
+  expect(client.abilities).not.toHaveBeenCalled()
+  expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('ends an in-flight console connection when its Host scope unloads', async () => {
+  const { call, client, fiber } = await setup('owner')
+  const arrived = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<Awaited<ReturnType<typeof client.ability>>>()
+  client.ability.mockImplementationOnce(async () => {
+    arrived.resolve(undefined)
+    return await finish.promise
+  })
+  try {
+    await call(async (env) => {
+      const request = JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.list', args: {} })
+      const connection = exchange(env.DSH_MUSE_SOCKET!, `${request}\n`)
+      await Promise.race([arrived.promise, connection.then(() => { throw new Error('fixture read never reached the console') })])
+      await fiber.dispose()
+      expect(await connection).toBe('')
+      return ''
+    })
+  } finally {
+    finish.resolve({ version: 2, at: 5, do: 'tasks.list', result: { name: 'tasks.list' } })
+  }
 })
 
 it('keeps the socket private to this user, and unloading removes it and the variables', async () => {
