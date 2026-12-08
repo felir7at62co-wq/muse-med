@@ -26,7 +26,7 @@
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
  * where nobody can answer, so a chat-app turn or a schedule cannot change anything by that route.
  */
-import { lstat, open, realpath, rm } from 'node:fs/promises'
+import { open, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -286,9 +286,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     const reader = file.body.getReader()
     let written: string | undefined
     try {
-      const name = await freeName(root)
+      const { name, handle } = await reserveRecordsFile(root)
       written = name
-      const handle = await open(join(root, name), 'wx')
       let bytes = 0, newlines = 0
       try {
         for (;;) {
@@ -477,14 +476,18 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
 }
 
 /**
- * A free file name in the workspace: `muse-records.csv`, then `muse-records-2.csv` and so on. Nothing is replaced.
+ * Open the first available export file exclusively, starting at `muse-records.csv`.
  * @param root - The workspace root, already resolved.
- * @returns A name no file at the root holds.
+ * @returns The newly created file's name and open handle.
  */
-async function freeName(root: string): Promise<string> {
+async function reserveRecordsFile(root: string) {
   for (let index = 1; index <= RECORDS_MAX_NAMES; index += 1) {
     const name = index === 1 ? 'muse-records.csv' : `muse-records-${index}.csv`
-    try { await lstat(join(root, name)) } catch (_error) { return name }
+    try {
+      return { name, handle: await open(join(root, name), 'wx') }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error
+    }
   }
   throw new MuseConsoleError('unavailable')
 }

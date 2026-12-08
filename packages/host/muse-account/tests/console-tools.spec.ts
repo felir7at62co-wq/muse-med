@@ -1,4 +1,5 @@
 /** The console tools: who may read and change, the card before a change, and nothing changed without a yes. */
+import * as Fs from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,6 +9,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mountMuseConsoleTools, OUTSIDE_READS, type ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError } from '../src/console.ts'
 import type { MuseConsoleAbility, MuseConsoleAbilities } from '../src/console.ts'
+
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof Fs>() }))
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -288,6 +291,45 @@ it('streams the records export into the workspace and answers with the file, not
     expect(await readFile(join(cwd, 'muse-records-2.csv'), 'utf8')).toBe(csv)
     expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe(csv)
   } finally { await rm(cwd, { recursive: true, force: true }) }
+})
+
+it('keeps a concurrent export that claims the same file name', async () => {
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  const first = join(cwd, 'muse-records.csv')
+  const previous = 'time,person\nnow,other export\n'
+  const csv = 'time,person\nnow,current export\n'
+  const open = Fs.open
+  const reserve = vi.spyOn(Fs, 'open').mockImplementationOnce(async (path, flags, mode) => {
+    await Fs.writeFile(first, previous, { flag: 'wx' })
+    return await open(path, flags, mode)
+  })
+  try {
+    const { ctx } = await setup({ who: 'owner', cwd, csv })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'done', file: 'muse-records-2.csv', rows: 1 })
+    expect(await Fs.readFile(first, 'utf8')).toBe(previous)
+    expect(await Fs.readFile(join(cwd, 'muse-records-2.csv'), 'utf8')).toBe(csv)
+  } finally {
+    reserve.mockRestore()
+    await Fs.rm(cwd, { recursive: true, force: true })
+  }
+})
+
+it('keeps prior exports and reports an error when the available names are exhausted', async () => {
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    const entries = ['muse-records.csv', ...Array.from({ length: 49 }, (_, index) => `muse-records-${index + 2}.csv`)]
+    await Promise.all(entries.map(name => Fs.writeFile(join(cwd, name), name, { flag: 'wx' })))
+    const { ctx } = await setup({ who: 'owner', cwd, csv: 'time,person\nnow,current export\n' })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'failed', code: 'unavailable' })
+    expect((await Fs.readdir(cwd)).sort()).toEqual([...entries].sort())
+    expect(await Fs.readFile(join(cwd, entries[0]!), 'utf8')).toBe(entries[0])
+  } finally { await Fs.rm(cwd, { recursive: true, force: true }) }
 })
 
 it('refuses a save with no workspace, and leaves nothing behind when the transfer fails', async () => {
