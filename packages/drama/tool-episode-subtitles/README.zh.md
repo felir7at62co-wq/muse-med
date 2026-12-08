@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-Desktop 在 Office 组合中挂载本插件，传入随附运行时目录以及交给 `jianying_draft` 的同一组媒体程序。它需要工具注册表、系统提示、Muse 账号服务和 subprocess provider。
+Desktop 在 Office 组合中挂载本插件，传入随附运行时目录以及交给 `jianying_draft` 的同一组媒体程序。Desktop 安装包随工具提供所需的字幕规则资源。本插件需要工具注册表、系统提示、Muse 账号服务和 subprocess provider。
 
 ```yaml
 - id: tool-episode-subtitles
