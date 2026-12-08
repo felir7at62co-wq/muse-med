@@ -159,7 +159,7 @@ export function statusNote(row){
  const parts=[];
  if(row.source==='folder'){
   if(row.status==='final'){
-   if(row.final_basis)parts.push(`凭 ${row.final_basis} 算定稿${row.final_by?`，复核：${row.final_by}`:''}`);
+   if(row.final_basis)parts.push(`凭 ${row.final_basis}算定稿${row.final_by?`，复核：${row.final_by}`:''}`);
    else if(!row.final_by)parts.push('入库时按旧规矩记为定稿，没有人在管理台确认，README 里也没有验收记录');
   }else if(row.status==='checking')parts.push('文件夹入库的转写，README 里没有验收记录或放行条的记待查；有人看过之后用 scripts.finalize 定稿');
  }
