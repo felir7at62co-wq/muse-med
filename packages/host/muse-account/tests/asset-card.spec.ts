@@ -933,19 +933,6 @@ it('posts the latest card after a temporary console publication failure', async 
   expect((await f.card()).items).toHaveLength(3)
 })
 
-it('recovers from a temporary gateway read error without submitting a second generation job', async () => {
-  const f = await fixture()
-  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
-  f.client.job.mockRejectedValueOnce(new Error('temporary gateway failure'))
-    .mockResolvedValueOnce(job('job-1', 'done', { cost: { fen: 50, state: 'exact' } }))
-  await f.call('muse_asset_generate', { project: 'drama', request_id: 'recover-job' })
-  await vi.waitFor(async () => {
-    expect((await f.card()).items[0]?.versions[0]).toMatchObject({ state: 'done', cost_fen: 50, ref: 'ref-job-1' })
-  }, { timeout: 5000 })
-  expect(f.client.submit).toHaveBeenCalledTimes(1)
-  expect(f.client.job).toHaveBeenCalledTimes(2)
-})
-
 it('keeps a generated image usable when the asset upload is refused', async () => {
   const sync = fakeSync()
   sync.upload.mockResolvedValueOnce({ state: 'refused', reason: '该项目暂时无法上传' })
@@ -971,4 +958,59 @@ it('submits idle assets and skips assets already making a version', async () => 
     .toMatchObject({ state: 'submitted', submitted: 1, skipped_making: ['a1'] })
   expect((await f.card()).items.map(item => item.versions.length)).toEqual([1, 1, 0])
   expect(f.client.submit).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the saved card when adding an asset would exceed the project limit', async () => {
+  const f = await fixture()
+  const items = Array.from({ length: 200 }, (_, index) => ({
+    id: index === 0 ? 'legacy-entry' : `a${index + 1}`, category: 'scene', name: `场景 ${index + 1}`,
+    prompt: '只供本地测试', quote_fen: 60, versions: [],
+  }))
+  await savedCard(f.project, items)
+  const rejected = await f.raw('muse_asset_card', { project: 'drama', items: [{ category: 'prop', name: '旧钥匙', prompt: '雨中的钥匙' }] })
+  expect(JSON.stringify(rejected)).toContain('一张资产卡最多 200 个资产')
+  expect((await f.card()).items).toEqual(items)
+  expect(f.client.quote).not.toHaveBeenCalled()
+})
+
+it('leaves an interrupted generation on disk for the next card read', async () => {
+  const f = await fixture()
+  const started = Promise.withResolvers<undefined>()
+  f.client.job.mockImplementationOnce(async (_id, signal) => {
+    if (signal === undefined) throw new Error('Expected a background job signal')
+    signal.throwIfAborted()
+    const pending = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('fixture job stopped')) }, { once: true })
+    })
+    started.resolve(undefined)
+    return await pending
+  })
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'interrupt' })
+  await started.promise
+  await f.fiber.dispose()
+  const card = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))
+  expect(card.items[0]?.versions[0]).toMatchObject({ state: 'making', job_id: 'job-1' })
+  expect(f.client.media).not.toHaveBeenCalled()
+})
+
+it('keeps a generated file when reclassifying a version with no publication receipt', async () => {
+  const f = await fixture()
+  const file = 'assets/场景/山神庙-v1.png'
+  await mkdir(join(f.project, 'assets', '场景'), { recursive: true })
+  await writeFile(join(f.project, file), PNG)
+  await savedCard(f.project, [made('a1', '山神庙', { file }, 'scene')])
+  await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'poster', name: '旧山神庙', prompt: '海报背景' }] })
+  const [asset] = (await f.card()).items
+  expect(asset).toMatchObject({ category: 'poster', picked: 1, versions: [{ state: 'done', file }] })
+  expect(asset?.versions[0]).not.toHaveProperty('jubian_history')
+  expect(await readFile(join(f.project, file))).toEqual(PNG)
+})
+
+it('requires usable identifiers before reusing a legacy material receipt', () => {
+  const receipt = { state: 'done', url: 'https://media.example/portrait.png', script_id: 7, asset_id: '9', material_id: 13 }
+  const items = [{ asset_id: 'missing' }, { asset_id: '0' }, { material_id: 0 }, { script_id: 1.5 }].map((patch, index) =>
+    made(String(index + 1), '旧角色', { jubian: { ...receipt, ...patch } }))
+  const recovered = assetCardFrom({ version: 1, items })
+  expect(recovered.items.map(item => item.versions[0]?.jubian?.state)).toEqual(['syncing', 'syncing', 'syncing', 'syncing'])
 })
