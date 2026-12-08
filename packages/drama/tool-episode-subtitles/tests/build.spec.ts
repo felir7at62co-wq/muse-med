@@ -1,6 +1,6 @@
 /** The build reuses transcripts by audio digest, corrections by content key, and lays out the clock on every call. */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { changedShots, readSubtitleClockReceipt, subtitleClockRows, type SubtitleClockReceiptV2 } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import { HashCache } from '../src/hash-cache.ts'
@@ -128,7 +128,8 @@ it('moves a hand-made or hand-edited SRT aside with its receipt before publishin
   await build(); g.complete()
   const first = await build()
   const kept = (first.manual_srt_kept as Record<string, string>)['1']!
-  expect(kept).toMatch(/^editing\/01\.srt\.manual-\d{8}T\d{9}Z$/u)
+  expect(dirname(kept)).toBe('editing')
+  expect(basename(kept)).toMatch(/^01\.srt\.manual-\d{8}T\d{9}Z$/u)
   expect(await readFile(join(f.root, kept), 'utf8')).toBe(manual)
   expect(await readFile(srt, 'utf8')).not.toContain('用户手改过的字幕')
 

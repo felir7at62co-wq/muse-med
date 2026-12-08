@@ -30,11 +30,14 @@ function publisherFixture(home: string) {
     original: () => readFileSync(apk, 'utf8'),
     run(version: string, code: number, { dry = false, gateway = productionGateway, packageName = 'cn.aigcpipeline.muse',
       replacement = '', advancedFeed = '', contents = 'verified bytes', releasedAt = releaseTime, masterDown = false,
-      previousCert = undefined as string | undefined, previousCode = undefined as number | undefined,
+      serverAddress = 'env', previousCert = undefined as string | undefined, previousCode = undefined as number | undefined,
       previousPackage = undefined as string | undefined } = {}) {
       writeFileSync(apk, contents)
       const cert = 'a'.repeat(64)
+      const serverEnv = join(home, 'server.env')
+      writeFileSync(serverEnv, serverAddress === 'file' ? 'MUSE_SERVER_HOST=203.0.113.7\n' : '')
       const env = {
+        ...(serverAddress === 'env' ? { MUSE_SERVER_HOST: '203.0.113.7' } : { MUSE_SERVER_ENV: serverEnv }),
         ANDROID_HOME: sdk, JAVA_HOME: home,
         MUSE_TOS_BUCKET: 'muse', MUSE_TOS_REGION: 'cn-beijing', MUSE_TOS_S3_ENDPOINT: 'https://tos-s3-cn-beijing.volces.com',
         MUSE_TOS_PUBLIC_BASE_URL: 'https://muse.tos-cn-beijing.volces.com', MUSE_TOS_PREFIX: 'releases',
@@ -53,6 +56,7 @@ function publisherFixture(home: string) {
       const file = join(home, 'saved-download.json')
       writeFileSync(file, saved)
       const env = {
+        MUSE_SERVER_HOST: '203.0.113.7',
         MUSE_TOS_BUCKET: 'muse', MUSE_TOS_REGION: 'cn-beijing', MUSE_TOS_S3_ENDPOINT: 'https://tos-s3-cn-beijing.volces.com',
         MUSE_TOS_PUBLIC_BASE_URL: 'https://muse.tos-cn-beijing.volces.com', MUSE_TOS_PREFIX: 'releases',
         VOLCENGINE_ACCESS_KEY_ID: 'fixture', VOLCENGINE_SECRET_ACCESS_KEY: 'fixture',
@@ -172,6 +176,20 @@ describe('Muse Android publish', () => {
       expect(race.status).toBe(1)
       expect(race.stderr).toContain('the download feed changed')
       expect(fixture.read(ANDROID_FEED_KEY)).toBe(concurrent)
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
+  it('stops with how to set the server address when none is set, and reads it from the config file', () => {
+    const home = mkdtempSync(join(tmpdir(), 'muse-android-address-'))
+    try {
+      const fixture = publisherFixture(home)
+      const none = fixture.run('0.2.0', 200099, { serverAddress: 'none' })
+      expect(none.status).toBe(1)
+      expect(none.stderr).toContain('the server address is not set')
+      expect(none.stderr).toContain('MUSE_SERVER_HOST')
+      expect(fixture.has('releases/android/0.2.0/Muse-0.2.0.apk')).toBe(false)
+      const fromFile = fixture.run('0.2.0', 200099, { serverAddress: 'file', dry: true })
+      expect(fromFile.status, fromFile.stderr).toBe(0)
     } finally { rmSync(home, { recursive: true, force: true }) }
   })
 

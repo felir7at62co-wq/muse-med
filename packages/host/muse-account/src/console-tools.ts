@@ -121,13 +121,40 @@ export function notThePersonsTurnText(what: string, nothing: string, also = ''):
  * @param what - The refused action as a verb phrase, such as `交稿` or `改管理台`.
  * @param nothing - What stayed untouched, such as `什么都没交。`.
  * @param also - What such a turn may still do, appended so the reader knows the one open path.
- * @returns A refusal result carrying `reason: 'user_initiated_required'` and `retry: 'after_user_message'`.
+ * @param say - A sentence the Bot can relay to the person unchanged, from {@link sayToPerson}; omitted without a call to quote.
+ * @returns A refusal result carrying `reason: 'user_initiated_required'` and `retry: 'after_user_message'`, and
+ * `say_to_user` when `say` is given.
  */
-export function notThePersonsTurn(what: string, nothing: string, also = ''): JsonValue {
+export function notThePersonsTurn(what: string, nothing: string, also = '', say?: string): JsonValue {
+  const guidance = notThePersonsTurnText(what, nothing, also)
+  if (say === undefined) return { state: 'refused', reason: 'user_initiated_required', retry: 'after_user_message', guidance }
   return {
     state: 'refused', reason: 'user_initiated_required', retry: 'after_user_message',
-    guidance: notThePersonsTurnText(what, nothing, also),
+    guidance: `${guidance}要让用户补这一句，把 say_to_user 原样转给用户，不用自己组织措辞。`,
+    say_to_user: say,
   }
+}
+
+const SAY_ARGUMENTS = 4
+const SAY_VALUE_LENGTH = 40
+const SECRET_KEY = /token|key|secret|password|cookie/iu
+const ABILITY_NAME = /^[a-z][a-z0-9_]{0,31}(?:\.[a-z][a-z0-9_]{0,31}){0,3}$/u
+
+/**
+ * The one sentence a Bot can pass to the person word for word after a refusal for a turn they did not start: it names
+ * the refused ability and its short plain arguments, so their next message lets the same call through.
+ * @param verb - `读` for a console read, `改` for a change.
+ * @param doName - The ability the call named.
+ * @param args - The call's arguments; only short plain values are quoted, never long text or secret-looking fields.
+ * @returns The sentence, such as `请对 Muse 说：「读一下管理台的 scripts.read，id=158」`.
+ */
+export function sayToPerson(verb: '读' | '改', doName: string, args: Readonly<Record<string, unknown>>): string {
+  const shown = Object.entries(args).filter(([key, value]) => !SECRET_KEY.test(key) && key.length <= 24
+    && (typeof value === 'number' || typeof value === 'boolean'
+      || (typeof value === 'string' && value.length > 0 && value.length <= SAY_VALUE_LENGTH && !/[\n「」]/u.test(value))))
+    .slice(0, SAY_ARGUMENTS).map(([key, value]) => `${key}=${String(value)}`)
+  const target = ABILITY_NAME.test(doName) ? ` ${doName}` : '刚才那一项'
+  return `请对 Muse 说：「${verb}一下管理台的${target}${shown.length > 0 ? `，${shown.join('，')}` : ''}」`
 }
 
 /** How one console read ended for the turn that asked, before it is worded for whoever reads it. */
@@ -335,7 +362,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       const outcome = await readInTurn(client, whoAsked(exec), doName, argsOf(args.args), { bot: callBotOf(ctx, exec.agent?.id) })
       switch (outcome.kind) {
         case 'not-your-turn':
-          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题和剧本库的只读数据照样能读，不带人名：${[...OUTSIDE_READS].join('、')}。`)
+          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题和剧本库的只读数据照样能读，不带人名：${[...OUTSIDE_READS].join('、')}。`,
+            sayToPerson('读', doName, argsOf(args.args)))
         case 'failed': return { state: 'failed', code: outcome.code, guidance: CONSOLE_FAILURES[outcome.code] }
         case 'list': return json({ state: 'done', ...outcome.list, guidance: guidanceOf(outcome.list) })
         case 'missing': return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
@@ -374,7 +402,9 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // may change nothing gets one answer whatever name it tries, and learns nothing about this account from it.
       const who = whoAsked(exec)
       if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
-      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('改管理台', NOTHING_CHANGED)
+      if (who === 'elsewhere' || who === 'unknown') {
+        return notThePersonsTurn('改管理台', NOTHING_CHANGED, '', sayToPerson('改', doName, argsOf(args.args)))
+      }
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }

@@ -65,11 +65,11 @@ it('closes a POSIX state descriptor rejected as nonregular before reading', asyn
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const info = await stat()
+      vi.spyOn(handle, 'stat').mockImplementation(async (...args) => {
+        const info = await stat(...args)
         info.isFile = () => false
         return info
-      } })
+      })
     }
     return handle
   })
@@ -432,16 +432,16 @@ it.each(['growth before reading', 'size change after reading', 'same-size modifi
       if (args[0] === path) {
         const stat = handle.stat.bind(handle)
         let calls = 0
-        Object.defineProperty(handle, 'stat', { value: async () => {
+        vi.spyOn(handle, 'stat').mockImplementation(async (...args) => {
           if (++calls === 2 && change !== 'growth before reading') {
             await writeFile(path, change === 'size change after reading' ? '{"changed":true}' : '[]')
             const before = await stat()
             await files.utimes(path, before.atime, new Date(before.mtimeMs + 2000))
           }
-          const result = await stat()
+          const result = await stat(...args)
           if (calls === 1 && change === 'growth before reading') await writeFile(path, '12345')
           return result
-        } })
+        })
       }
       return handle
     })
@@ -460,9 +460,11 @@ it('honors state observation cancellation and closes an already opened descripto
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const result = await stat(); control.abort(new Error('State observation cancelled')); return result
-      } })
+      vi.spyOn(handle, 'stat').mockImplementation(async (...args) => {
+        const result = await stat(...args)
+        control.abort(new Error('State observation cancelled'))
+        return result
+      })
     }
     return handle
   })
@@ -489,21 +491,41 @@ it('retains strict path identity and absence semantics in the Windows state-obse
   const f = await fixture(), path = join(f.root, 'state.json')
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
   if (descriptor === undefined) throw new Error('Expected process platform descriptor')
-  const open = files.open
+  const { lstat, open } = files
+  const inspectedId = 1n << 54n, replacementId = inspectedId + 1n
+  expect(Number(inspectedId)).toBe(Number(replacementId))
   let replace = false
-  const spy = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+  const pathStat = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const stats = await lstat(...args)
     if (args[0] === path && replace) {
-      await files.rename(path, path + '.old'); await writeFile(path, '{}')
+      Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? inspectedId : Number(inspectedId) })
     }
-    return open(...args)
+    return stats
+  })
+  const fileOpen = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    if (args[0] !== path || !replace) return open(...args)
+    await files.rename(path, path + '.old')
+    await writeFile(path, '{}')
+    const file = await open(...args), stat = file.stat.bind(file)
+    vi.spyOn(file, 'stat').mockImplementation(async (...options) => {
+      const stats = await stat(...options)
+      Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? replacementId : Number(replacementId) })
+      return stats
+    })
+    return file
   })
   try {
     Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' })
     expect(await readEpisodeStateSnapshot(path, 4)).toBeUndefined()
-    await writeFile(path, '{}'); expect(await readEpisodeStateSnapshot(path, 4)).toEqual({})
+    await writeFile(path, '{}')
+    expect(await readEpisodeStateSnapshot(path, 4)).toEqual({})
     replace = true
     await expect(readEpisodeStateSnapshot(path, 4)).rejects.toThrow('changed while opening')
-  } finally { Object.defineProperty(process, 'platform', descriptor); spy.mockRestore() }
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor)
+    fileOpen.mockRestore()
+    pathStat.mockRestore()
+  }
 })
 
 it.skipIf(process.platform === 'win32')('keeps an existing symlink rejected through the Windows compatibility branch', async () => {
@@ -625,10 +647,10 @@ it.each(['journal', 'input'] as const)('refuses a real %s mutation between readi
     if (args[0] === target) {
       const stat = handle.stat.bind(handle)
       let calls = 0
-      Object.defineProperty(handle, 'stat', { value: async () => {
+      vi.spyOn(handle, 'stat').mockImplementation(async (...args) => {
         if (++calls === 2) await writeFile(target, 'changed to a different size')
-        return stat()
-      } })
+        return stat(...args)
+      })
     }
     return handle
   })

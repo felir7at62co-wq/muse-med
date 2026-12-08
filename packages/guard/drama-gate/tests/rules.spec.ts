@@ -394,6 +394,19 @@ describe('official assets before a paid submission', () => {
     expect(submit({}, { [MANIFEST]: manifest(true) })).toEqual({ kind: 'allow' })
   })
 
+  it.each(['', '\uFEFF'])('allows the canonical items manifest with prefix %j', (prefix) => {
+    const canonical = JSON.stringify({ items: [{ official: true }] })
+    expect(submit({}, { [MANIFEST]: prefix + canonical })).toEqual({ kind: 'allow' })
+  })
+
+  it.each([
+    { items: [{ official: 'true' }] },
+    { items: { fang: { official: true } } },
+    { items: [], assets: [{ official: true }] },
+  ])('requires a boolean official flag in the canonical items array (%j)', (document) => {
+    expect(submit({}, { [MANIFEST]: JSON.stringify(document) }).kind).toBe('deny')
+  })
+
   it('binds a call that names the project by project_dir instead of script_id', () => {
     const decision = evaluateCall(call({
       toolName: 'jubian_storyboard',
@@ -638,6 +651,24 @@ describe('a project reconcile before creating a paid asset', () => {
       [join(WORKSPACE, 'project_config.json')]: JSON.stringify({ jubian_script_id: SCRIPT_ID + 1 }),
       [join(WORKSPACE, '_probe', 'asset-reconcile.json')]: JSON.stringify(report()),
     })
+    expect(reason(generate({ reader }))).toContain('门禁无法核对它引用的资产')
+  })
+
+  it('binds a script id to a project one grouping folder below the workshop', () => {
+    const nested = join(WORKSHOP, 'projects', '7315_chuxiye')
+    const reader = fakeReader({
+      [join(nested, 'project_config.json')]: PROJECT_CONFIG_TEXT,
+      [join(nested, '_probe', 'asset-reconcile.json')]: JSON.stringify(report()),
+    }, { [WORKSHOP]: ['projects'], [join(WORKSHOP, 'projects')]: ['7315_chuxiye', 'other'] })
+    expect(generate({ reader })).toEqual({ kind: 'allow' })
+  })
+
+  it('refuses a script id that a direct and a grouped project both declare', () => {
+    const nested = join(WORKSHOP, 'projects', 'copy')
+    const reader = fakeReader({
+      [PROJECT_CONFIG]: PROJECT_CONFIG_TEXT, [RECONCILE]: JSON.stringify(report()),
+      [join(nested, 'project_config.json')]: PROJECT_CONFIG_TEXT,
+    }, { [WORKSHOP]: ['demo-drama', 'projects'], [join(WORKSHOP, 'projects')]: ['copy'] })
     expect(reason(generate({ reader }))).toContain('门禁无法核对它引用的资产')
   })
 

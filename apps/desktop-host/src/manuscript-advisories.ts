@@ -40,6 +40,19 @@ export function manuscriptDialogue(location: Location): Dialogue | undefined {
   return { ...location, speaker, voice: voices.sort().join('+') || 'dialogue', parentheticals, text: match[2] }
 }
 
+const OFFSCREEN_MARK = /画外|电话/u
+
+/**
+ * Whether a speech line's label says the speaker is heard but not in the scene: an OS or VO mark, or a parenthetical naming 画外 or 电话.
+ * @param quote - The unmodified screenplay line, possibly with a markdown prefix.
+ * @returns True for such labels; false for plain labels and for lines that are not speech.
+ */
+export function isOffscreenSpeech(quote: string): boolean {
+  const line = quote.normalize('NFKC').trim().replace(/^(?:#{1,6}\s+|>\s*|[-*+]\s+)/u, '').replace(/\*\*([^*\n]+)\*\*/gu, '$1')
+  const speech = manuscriptDialogue({ path: '', scene: '', episode: '', line: 0, quote: line })
+  return speech !== undefined && (speech.voice !== 'dialogue' || speech.parentheticals.some(text => OFFSCREEN_MARK.test(text)))
+}
+
 const restrictions = [
   { kind: 'dialogue_merge_prohibition', pattern: /(?:不(?:要)?合并|禁止合并)(?:连续)?(?:台词|对白)/u },
 ] as const
