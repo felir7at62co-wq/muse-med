@@ -3343,8 +3343,14 @@ export interface Config {
   readonly remoteChunkBytes: number
   /** Deadline for a handshake or chunk acknowledgement, in milliseconds. */
   readonly remoteAckTimeoutMs: number
-  /** Maximum interval between automatic network reconnection attempts, in milliseconds. */
+  /** Largest delay between automatic reconnection attempts, in milliseconds; each delay is 50-100% of a cap that doubles per failure. */
   readonly remoteReconnectMaxIntervalMs: number
+  /** First reconnection delay cap, in milliseconds; a computer that wakes or joins another network reconnects at once. */
+  readonly remoteReconnectMinIntervalMs: number
+  /** Silence from the relay, which pings every 15 seconds, after which the connection counts as dead and is replaced, in milliseconds. */
+  readonly remoteDeadAfterMs: number
+  /** Wait before one more attempt after a login rejection (`login-invalid`, HTTP 401 or 403), in milliseconds; others end reconnection. */
+  readonly remoteRejectedRetryMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
    * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
