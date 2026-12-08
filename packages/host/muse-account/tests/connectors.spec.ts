@@ -37,11 +37,15 @@ const row = (drama: string, [sphd, sphmp, sphgx, adq, jl]: [number, number, numb
 const day = (date: string, rows: MuseNexusDay['rows'], patch: Partial<MuseNexusDay> = {}): MuseNexusDay =>
   ({ date, rows, summary: { matches: true, detail_total: 0, summary_total: 0 }, fetched_at: NOW, intraday: date === '2026-11-27', cached: false, ...patch })
 
+function requestAddress(input: Parameters<typeof fetch>[0]): URL {
+  return new URL(input instanceof Request ? input.url : input)
+}
+
 async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>, maxReplyBytes = 1_000_000) {
   const home = await temp('muse-connectors-')
   const sessionFile = join(home, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=login-token-1' })
-  const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(new URL(input instanceof Request ? input.url : input), init))
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(requestAddress(input), init))
   return { fetcher, sessionFile,
     client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes, fetcher }) }
 }
@@ -50,7 +54,7 @@ it('reads the gateway with the Muse login only, names the web page, and maps the
   const { client: reads, fetcher } = await client(() => json(200, { connectors: [{ id: 'nexus', state: 'ready', checked_at: NOW }] }))
   expect(await reads.states()).toEqual([{ id: 'nexus', state: 'ready', checked_at: NOW }])
   const [url, init] = fetcher.mock.calls[0]!
-  expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors`)
+  expect(requestAddress(url).href).toBe(`${origin}/api/muse/connectors`)
   expect(init?.headers).toEqual({ cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' })
   expect(reads.pageUrl('nexus')).toBe(`${origin}/console/connectors?c=nexus`)
   for (const [status, code, mapped] of [[409, 'connector_expired', 'expired'], [409, 'connector_not_connected', 'not-connected'], [502, 'connector_upstream_failed', 'upstream-failed'],
@@ -93,7 +97,7 @@ it('stores the 剧变 token with the Muse login, never returns it, and asks for 
   fetcher.mockResolvedValueOnce(json(202, { started: false, queued: true }))
   expect(await calls.jubianRefresh(42)).toEqual({ started: false, queued: true })
   const [refreshUrl, refresh] = fetcher.mock.calls.at(-1)!
-  expect(refreshUrl instanceof Request ? refreshUrl.url : refreshUrl?.toString()).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
+  expect(requestAddress(refreshUrl).href).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
   expect(refresh).toMatchObject({ method: 'POST', body: JSON.stringify({ project: 42 }) })
   fetcher.mockResolvedValueOnce(json(409, { code: 'connector_not_connected' }))
   await expect(calls.jubianRefresh(42)).rejects.toMatchObject({ code: 'not-connected' })
@@ -104,15 +108,15 @@ it('queries the requested spend day and resolves library scripts and temporary d
   const { client: calls, fetcher } = await client(() => json(200, requested))
   expect(calls.pageUrl()).toBe(`${origin}/console/connectors`)
   await expect(calls.nexusDay(requested.date)).resolves.toEqual(requested)
-  expect(String(fetcher.mock.calls[0]?.[0])).toBe(`${origin}/api/muse/connectors/nexus/day?date=2026-11-26`)
+  expect(requestAddress(fetcher.mock.calls[0]![0]).href).toBe(`${origin}/api/muse/connectors/nexus/day?date=2026-11-26`)
 
   fetcher.mockResolvedValueOnce(json(200, { items: [{ id: 'draft-file', name: '第1集.docx' }] }))
   await expect(calls.shellScripts('test drama')).resolves.toEqual({ items: [{ id: 'draft-file', name: '第1集.docx' }] })
-  expect(String(fetcher.mock.calls[1]?.[0])).toBe(`${origin}/api/muse/connectors/drama-shell/dramas/test%20drama/scripts`)
+  expect(requestAddress(fetcher.mock.calls[1]![0]).href).toBe(`${origin}/api/muse/connectors/drama-shell/dramas/test%20drama/scripts`)
   const link = { url: 'https://downloads.example.test/script.docx', expires_at: NOW + 60_000 }
   fetcher.mockResolvedValueOnce(json(200, link))
   await expect(calls.shellFileUrl('draft-file')).resolves.toEqual(link)
-  expect(String(fetcher.mock.calls[2]?.[0])).toBe(`${origin}/api/muse/connectors/drama-shell/files/draft-file/url`)
+  expect(requestAddress(fetcher.mock.calls[2]![0]).href).toBe(`${origin}/api/muse/connectors/drama-shell/files/draft-file/url`)
 })
 
 it.each([
@@ -216,7 +220,7 @@ it('routes drama creation and upload control calls through the signed-in gateway
     fetcher.mockResolvedValueOnce(json(200, test.response))
     await expect(test.send()).resolves.toEqual('result' in test ? test.result : test.response)
     const [url, init] = fetcher.mock.calls.at(-1)!
-    expect(String(url)).toBe(`${origin}/api/muse/connectors/drama-shell/${test.path}`)
+    expect(requestAddress(url).href).toBe(`${origin}/api/muse/connectors/drama-shell/${test.path}`)
     expect(init?.method ?? 'GET').toBe(test.method ?? 'GET')
     expect(init?.body).toBe(test.body === undefined ? undefined : JSON.stringify(test.body))
     expect(init?.headers).toMatchObject({ cookie: '__Host-muse=login-token-1', origin })
