@@ -156,7 +156,7 @@ it('reports a decoding failure even when the reader supplied no Error object', a
   vi.spyOn(h.ctx.fs, 'readBytes').mockRejectedValueOnce('Failed to read an image')
   const decoder = sharp(join(h.root, h.images[1]!))
   const valid = await decoder.metadata()
-  const prototype = Object.getPrototypeOf(decoder) as Pick<sharp.Sharp, 'metadata'>
+  const prototype = Object.getPrototypeOf(decoder) as Pick<typeof decoder, 'metadata'>
   vi.spyOn(prototype, 'metadata').mockResolvedValueOnce({ ...valid, width: 0 })
   const result = await h.sheet({ file_paths: h.images.slice(0, 3), ocr: false })
   expect(result.isError).toBe(false)
