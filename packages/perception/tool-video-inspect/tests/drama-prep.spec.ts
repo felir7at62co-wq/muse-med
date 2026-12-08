@@ -92,18 +92,14 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   const h = await setup(REVIEW)
   const paths = await drama(h, ['第10集.mp4', '第2集.mp4', '第1集.mp4', '第3集.mp4', '第4集.MP4', '第5集.mp4'])
   const bridge = contentBridge()
-  const queued = new Map<string, { prep: VideoPrep; key: PrepKey }>()
-  const request = VideoPrep.prototype.request
-  vi.spyOn(VideoPrep.prototype, 'request').mockImplementation(function (this: VideoPrep, key, source, priority) {
-    queued.set(source.target.displayPath, { prep: this, key })
-    request.call(this, key, source, priority)
-  })
+  const requests = vi.spyOn(VideoPrep.prototype, 'request')
   const waitForPrepared = async (files: readonly string[]): Promise<void> => {
     const signal = AbortSignal.timeout(60_000)
     await Promise.all(files.map(async (file) => {
-      const run = queued.get(file)
-      if (run === undefined) throw new Error(`Preparation was not queued for ${file}`)
-      const { prep, key } = run
+      const index = requests.mock.calls.findIndex(([, source]) => source.target.displayPath === file)
+      const key = requests.mock.calls[index]?.[0]
+      const prep: unknown = requests.mock.contexts[index]
+      if (!(prep instanceof VideoPrep) || key === undefined) throw new Error(`Preparation was not queued for ${file}`)
       const ready = async () => prep.state(key)?.status === 'ready' ? true : undefined
       expect(await prep.await(key, ready, signal)).toEqual({ kind: 'cached', cached: true })
     }))

@@ -77,7 +77,7 @@ it('validates project identity and paginates saved text without splitting a surr
       const result = await read(args)
       expect(result.isError).toBe(true)
     }
-    expect((await read({ project_id: 0 })).content[0]).toMatchObject({ text: expect.stringContaining('Choose a positive project ID') })
+    expect(JSON.stringify((await read({ project_id: 0 })).content)).toContain('Choose a positive project ID')
     expect(request).not.toHaveBeenCalled()
     const first = await read({})
     expect(first.isError).toBe(false)
