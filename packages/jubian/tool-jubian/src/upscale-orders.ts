@@ -46,10 +46,11 @@ async function projectOrders(client: JubianClient, scriptId: number, signal?: Ab
 }
 
 async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId: number, orders: VideoTask[], signal?: AbortSignal,
-  selected?: ResultIdentity) {
+  selected?: ResultIdentity, episodeId?: number) {
   const options = signal === undefined ? {} : { signal }
   const source = readTaskPage((await client.request({ method: 'GET', ...options, path: `/admin/aigc/video/task/${sourceTaskId}` })).data)
-  if (source.task_id !== sourceTaskId || source.script_id !== scriptId || source.episode_id === null || source.task_type !== 1) incomplete()
+  if (source.task_id !== sourceTaskId || source.script_id !== scriptId || source.episode_id === null || source.task_type !== 1
+    || episodeId !== undefined && source.episode_id !== episodeId) incomplete()
   const raw = (await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?orderByColumn=createTime&orderBy=desc',
     body: { aigcVideoTaskId: sourceTaskId }, ...options })).data
   const { rows } = readSubtaskPage(raw)
@@ -68,12 +69,12 @@ async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId:
 }
 
 async function readConversionOrders(client: JubianClient, scriptId: number, sourceTaskIds: readonly number[], signal?: AbortSignal,
-  selected?: ResultIdentity) {
+  selected?: ResultIdentity, episodeId?: number) {
   const orders = await projectOrders(client, scriptId, signal)
   const charges: { detail: VideoTask; charge: UpscaleCharge }[] = []
   const seen = new Set<number>()
   for (const source of sourceTaskIds) {
-    for (const order of await boundOrders(client, scriptId, source, orders, signal, selected)) {
+    for (const order of await boundOrders(client, scriptId, source, orders, signal, selected, episodeId)) {
       if (seen.has(order.task_id)) incomplete()
       seen.add(order.task_id)
       const detail = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${order.task_id}`,
@@ -86,6 +87,8 @@ async function readConversionOrders(client: JubianClient, scriptId: number, sour
         ...(!terminal && Number(detail.estimated_cost) > 0 ? { reserved_cny: String(detail.estimated_cost) } : {}) } })
     }
   }
+  if (episodeId !== undefined && orders.some(order =>
+    order.episode_id === null || order.episode_id === episodeId && !seen.has(order.task_id))) incomplete()
   return charges
 }
 
@@ -100,6 +103,12 @@ async function readConversionOrders(client: JubianClient, scriptId: number, sour
 export async function readUpscaleCharges(client: JubianClient, scriptId: number, sourceTaskIds: readonly number[], signal?: AbortSignal,
   selected?: ResultIdentity): Promise<UpscaleCharge[]> {
   return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, selected)).map(row => row.charge)
+}
+
+/** Reconcile all HD orders in the verified episode before granting a separate allowance. */
+export async function readEpisodeUpscaleCharges(client: JubianClient, scriptId: number, episodeId: number,
+  sourceTaskIds: readonly number[], signal?: AbortSignal): Promise<UpscaleCharge[]> {
+  return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, undefined, episodeId)).map(row => row.charge)
 }
 
 /** Inspect the original order's actual result and requested selectors before presenting it for reuse.

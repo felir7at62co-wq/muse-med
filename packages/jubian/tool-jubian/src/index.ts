@@ -41,7 +41,8 @@ import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianError, JubianLedger,
   readProjectBudget, reconcileUpscaleBatchCharges, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { readUpscaleCharges } from './upscale-orders.ts'
+import { readEpisodeUpscaleCharges, readUpscaleCharges } from './upscale-orders.ts'
+import { unattendedUpscaleAllowance, unattendedUpscaleBatchPrefix } from './unattended-upscale-budget.ts'
 import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
@@ -856,10 +857,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const messages = exec.agent.session.deriveMessages()
       if (args.action === 'update_upscale_batch') {
         if (!args.batch_id || !args.source_task_ids?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
-        const authorization = budgetApproval(messages, exec.agent.session.id, args.script_id, cents, sessionProject, args.source_task_ids)
+        const agent = exec.agent
+        let batchId = args.batch_id
+        let episode: Awaited<ReturnType<typeof unattendedUpscaleAllowance>>
+        let authorization: ReturnType<typeof budgetApproval>
+        try {
+          authorization = budgetApproval(messages, agent.session.id, args.script_id, cents, sessionProject, args.source_task_ids)
+        } catch (error) {
+          if (!(error instanceof JubianError) || error.code !== 'INVALID_ARGUMENT') throw error
+          episode = await unattendedUpscaleAllowance(ctx, agent, () => operatorIntent()?.stateOf(agent.session), watchStore,
+            ledger, binding.project_root, args.script_id, cents, args.source_task_ids, exec.signal)
+          if (!episode) throw error
+          batchId = unattendedUpscaleBatchPrefix + String(episode.episodeId)
+          authorization = episode.authorization
+        }
+        if (!episode && batchId.startsWith(unattendedUpscaleBatchPrefix)) throw new Error('Reserved unattended HD batch ID.')
         exec.signal.throwIfAborted()
-        const charges = await readUpscaleCharges(client, args.script_id, args.source_task_ids, exec.signal)
-        return { ...await updateUpscaleBatchBudget(ledger, { script_id: args.script_id, batch_id: args.batch_id,
+        const charges = episode
+          ? await readEpisodeUpscaleCharges(client, args.script_id, episode.episodeId, args.source_task_ids, exec.signal)
+          : await readUpscaleCharges(client, args.script_id, args.source_task_ids, exec.signal)
+        episode?.assertCurrent()
+        return { ...await updateUpscaleBatchBudget(ledger, { script_id: args.script_id, batch_id: batchId,
           source_task_ids: args.source_task_ids, limit_cny: args.limit_cny, charges,
           expected_revision: args.expected_revision, authorization }) }
       }
