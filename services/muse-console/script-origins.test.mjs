@@ -176,8 +176,8 @@ test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 
  const page=scriptBody({base:'/console',script:{id:1,title:'甲',kind:'transcribe',status:'checking',current_version:1,episodes:2,chars:20,cpm:null,claim:null},versions:[],version:1,episodes,
   tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:true,csrf:'t'});
  assert.doesNotMatch(page,/上线平台|choice_release/);
- assert.match(page,/<span class="ec" title="汉字">10 字<\/span>/,'punctuation is not counted');
- assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
+ assert.match(page,/<span class="ec" title="只数汉字，生产标准按它算">10 汉字<\/span>/,'punctuation is not counted');
+ assert.match(page,/<span title="只数汉字，生产标准按它算">每集 <b>7<\/b> 汉字 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
 
 test('a version that went in with reminders says so on the script page, with who allowed it and what the reminders were',()=>{

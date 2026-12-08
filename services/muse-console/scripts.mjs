@@ -1250,6 +1250,17 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now,fo
  * @returns {{changed:boolean}} Whether the status changed.
  */
 /**
+ * The heading a downloaded script gives an episode: its number, and its title when that says more than the number.
+ * @param {{order:number,title?:string|null}} episode Episode.
+ * @returns {string} A Markdown heading line.
+ */
+export function episodeHeading(episode){
+ // A title that begins with the episode's own number (第2集, 第2集 钩子) says it once: only what follows is the title.
+ const title=String(episode.title??'').trim().replace(new RegExp(`^第\\s*0*${episode.order}\\s*集[\\s:：、.-]*`),'');
+ return `# 第${episode.order}集${title===''?'':' '+title}`;
+}
+
+/**
  * Take a script back out of 定稿, so it can be worked on again (owner 11-28: 组长, administrators and the owner may).
  * @param {DatabaseSync} db Database with `scriptsSchema`.
  * @param {{id:number,account:string,now:number}} input Script, who withdrew it and the time.

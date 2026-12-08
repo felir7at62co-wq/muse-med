@@ -3,7 +3,7 @@
 // is sent as the same URL-encoded post the page makes without this script, with each file in base64, and the console
 // masks secrets before the entry reaches the gateway. A sent entry clears the box, says so, and the list is read again
 // at once. Until it is sent, the text and its type are kept for this tab: opening an entry, saving a status or reloading
-// the page brings them back (files cannot be kept and are picked again).
+// the page brings them back; files cannot be kept, so the draft says which ones to add again. The box follows the width it has now.
 // The list and the detail scroll on their own (pages/sources.mjs); opening an entry leaves the list where it was.
 // A detail's 保存 stays disabled until its status or reply differs from what was read.
 (()=>{
@@ -52,7 +52,7 @@
  const ready=()=>{button.disabled=sending||!text.value.trim();};
  // The unsent text and type for this tab (owner's lost entries, 12-02: an entry opened while typing reloaded the page).
  const DRAFT='muse-feedback-draft',kind=()=>form.querySelector('input[name=category]:checked')?.value??'';
- const keepDraft=()=>{try{if(text.value.trim())sessionStorage.setItem(DRAFT,JSON.stringify({text:text.value,category:kind()}));else sessionStorage.removeItem(DRAFT);}catch{/* no storage: a reload loses the text, as before */}};
+ const keepDraft=()=>{try{if(text.value.trim())sessionStorage.setItem(DRAFT,JSON.stringify({text:text.value,category:kind(),files:files.map(file=>({name:String(file.name||'附件'),size:file.size}))}));else sessionStorage.removeItem(DRAFT);}catch{/* no storage: a reload loses the text, as before */}};
  const dropDraft=()=>{try{sessionStorage.removeItem(DRAFT);}catch{/* no storage: nothing was kept */}};
  function grow(){text.style.height='auto';text.style.height=Math.min(text.scrollHeight,180)+'px';}
  function show(){
@@ -63,6 +63,7 @@
    drop.addEventListener('click',()=>{files.splice(index,1);show();text.focus();});
    chip.append(name,meta,drop);return chip;
   }));
+  keepDraft();
  }
  function add(list){
   say('');
@@ -93,6 +94,9 @@
  form.addEventListener('submit',event=>{event.preventDefault();void send();});
  text.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();void send();}});
  text.addEventListener('input',()=>{grow();ready();keepDraft();});
+ // A draft that wrapped to two lines in a wide window needs its height again when the window gets narrow, and the other way round.
+ if(window.ResizeObserver){let width=text.clientWidth;new ResizeObserver(()=>{if(text.clientWidth!==width){width=text.clientWidth;grow();}}).observe(text);}
+ else window.addEventListener('resize',grow);
  form.addEventListener('change',event=>{if(event.target.name==='category')keepDraft();});
  // A kept draft comes back into an empty box, with its type.
  try{
@@ -100,7 +104,9 @@
   if(kept&&typeof kept.text==='string'&&kept.text.trim()&&!text.value){
    text.value=kept.text;
    const choice=form.querySelector(`input[name=category][value="${CSS.escape(String(kept.category))}"]`);if(choice)choice.checked=true;
-   grow();ready();say('上次没发出去的内容还在，确认后再发。');
+   // A file cannot be kept across a reload: the draft names what has to be added again.
+   const lost=Array.isArray(kept.files)?kept.files.filter(file=>file&&typeof file.name==='string').map(file=>`${file.name}（${size(Number(file.size)||0)}）`):[];
+   grow();ready();say('上次没发出去的内容还在，确认后再发。'+(lost.length?'附件不会跟着保存，要重新添加：'+lost.join('、')+'。':''));
   }
  }catch{/* no storage or a damaged draft: the box starts empty */}
  picker.addEventListener('change',()=>{add([...picker.files]);picker.value='';});

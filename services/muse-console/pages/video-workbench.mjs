@@ -55,7 +55,7 @@ const projectTabs=(base,name)=>seg([{label:'总览',on:false,href:projectHref(ba
  {label:'资产',on:false,href:projectHref(base,name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,name)}],'项目');
 
 // The workbench shows the gateway's video projects only; videos generated outside one show on the drama's overview, not here.
-const noProject=(base,name)=>`<p class="wnote">这部剧还没有工作台视频项目。总览里的视频是直接生成的，没有排进分集和镜头。 <a href="${escape(projectHref(base,name))}">回总览看视频</a></p>`;
+const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有工作台视频项目。${videos>0?`总览里的 ${number(videos)} 条视频是直接生成的，没有排进分集和镜头。 <a href="${escape(projectHref(base,name))}">回总览看视频</a>`:`总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。 <a href="${escape(projectHref(base,name))}">回总览</a>`}</p>`;
 
 /**
  * The workbench page body.
@@ -73,7 +73,7 @@ export function workbenchBody(data){
  const meter=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="wmeter">额度剩 <b>${fen(me.left_fen)}</b> / ${fen(me.total_fen)}<span class="wtrack"><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
  const tabs=seg([{label:'资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'工作台');
- const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name):tab==='jobs'?jobsTab(data):videoTab(data);
+ const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
  return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects">项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}<span class="sp"></span>${meter}</div>
 ${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
 }

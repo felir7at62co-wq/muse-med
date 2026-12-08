@@ -1196,6 +1196,31 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
  }finally{await app.close();}
 });
 
+test('a project\'s pictures are named by their asset card, so a character is found by name and not by the start of its prompt',async()=>{
+ const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
+ const prompt='白底横版人物资产卡，16:9，同一段提示词前缀';
+ const jobs=[
+  {id:'j1',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 林小满',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
+  {id:'j2',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 周远',fen:40,outputs:[{ref:ref(2),kind:'image'}],ago:8000},
+  {id:'j3',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 林小满 二版',fen:40,outputs:[{ref:ref(3),kind:'image'}],ago:7000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ const titles=html=>[...html.matchAll(/class="tile"[^>]*>[^]*?<b>([^<]*)<\/b>/g)].map(match=>match[1]);
+ const app=await serve({jobs,media});
+ try{
+  putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:'雨夜便利店',items:[
+   {id:'character-lin',category:'character',name:'林小满',versions:[{n:1,state:'done',ref:ref(1)},{n:2,state:'done',ref:ref(3)}]},
+   {id:'character-zhou',category:'character',name:'周远',versions:[{n:1,state:'done',ref:ref(2)}]}]}});
+  const page='/console/project?p='+encodeURIComponent('雨夜便利店');
+  for(const path of [page,'/console/assets?p='+encodeURIComponent('雨夜便利店')]){
+   const named=titles(await (await app.get('c',path)).text());
+   assert.deepEqual([...named].sort(),['周远','林小满 · v1','林小满 · v2'],path);
+  }
+  // Without a card the prompt still titles the picture.
+  const bare=await serve({jobs,media});
+  try{assert.ok(titles(await (await bare.get('c',page)).text()).every(title=>title.startsWith('白底横版人物资产卡')));}finally{await bare.close();}
+ }finally{await app.close();}
+});
+
 test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and money shows only for the people one sees',async()=>{
  const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
  const jobs=[
@@ -2333,6 +2358,32 @@ test('the download page is public, runs only its own scripts and stays out of se
   assert.equal(page.headers.get('cache-control'),'no-store');
   assert.equal((await app.get(null,'/console/download/data.json',{method:'POST'})).status,405);
  }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
+});
+
+test('the workbench of a drama with no video project promises nothing on the overview when the overview has no video',async()=>{
+ const app=await serve({videoProjects:{projects:async()=>[],project:async()=>null,me:async()=>null}});
+ try{
+  const page=await (await app.get('c','/console/workbench?p='+encodeURIComponent('空剧'))).text();
+  const note=/<p class="wnote"[^>]*>([^]*?)<\/p>/.exec(page)?.[1]??'(no wnote: '+(/<title>([^<]*)/.exec(page)?.[1]??'')+')';
+  assert.match(note,/这部剧还没有工作台视频项目。总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.doesNotMatch(note,/总览里的视频是直接生成的|回总览看视频/);
+ }finally{await app.close();}
+});
+
+test('a downloaded script gives each episode one heading, and the download says it is Markdown',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:下载',meta:{title:'下载的剧',platform:'hongguo',workId:'hongguo:dl',status:'checking',kind:'transcribe'},
+   episodes:[{order:1,title:'第1集',content:'甲'},{order:2,title:'第2集 钩子',content:'乙'},{order:3,title:'',content:'丙'},{order:4,title:'第 04 集',content:'丁'},{order:5,title:'第7集',content:'戊'},{order:6,title:'雨夜',content:'己'}],submittedAt:1,source:'folder'}).id;
+  const file=await app.get('c','/console/scripts/'+id+'/download');
+  assert.equal(file.status,200);
+  assert.match(file.headers.get('content-type'),/text\/markdown/);
+  const text=await file.text();
+  assert.deepEqual(text.split('\n').filter(line=>line.startsWith('# ')),['# 第1集','# 第2集 钩子','# 第3集','# 第4集','# 第5集 第7集','# 第6集 雨夜'],'the number once, and a title only when it says more');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/下载 Markdown<\/a>/);
+  assert.match(await (await app.get('c','/console/scripts')).text(),/aria-label="下载 Markdown"/);
+ }finally{await app.close();}
 });
 
 test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
