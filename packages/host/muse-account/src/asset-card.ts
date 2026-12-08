@@ -28,7 +28,7 @@ import {
   GENERATION_RATIOS, IMAGE_CHECK, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
 } from './generation-tools.ts'
 import type {
-  MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
+  MuseGenerationJob, MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
 } from './generation-types.ts'
 
 /** The tool that shows the card; its calls carry `{ kind, project }` for the chat to draw the card from. */
@@ -758,7 +758,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: `过了 ${Math.round(options.followMs / 60_000)} 分钟还没出完；可以用 generation_job get 查任务 ${jobId}` }))
         return
       }
-      let job
+      let job: MuseGenerationJob | undefined
       try { job = await images.job(jobId, stop.signal) } catch (_error) {
         // A read that fails is tried again at the next interval; the gateway may be busy for a moment.
         if (stopped()) return
