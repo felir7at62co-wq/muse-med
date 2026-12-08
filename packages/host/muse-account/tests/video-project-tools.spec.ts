@@ -162,7 +162,7 @@ it.each([
 ] as const)('refuses %s during an episode read', async (_label, second) => {
   const videoProject = vi.fn<MuseGenerationClient['videoProject']>()
     .mockResolvedValueOnce({ status: 200, body: { episode_id: E, number: 3, shots: [{ id: S }], next_cursor: `${E}.9.1` } })
-    .mockResolvedValueOnce({ status: 200, body: { ...second, shots: Array.isArray(second.shots) ? [...second.shots] : second.shots } })
+    .mockResolvedValueOnce({ status: 200, body: second })
   await expect(videoProjectReader({ videoProject }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
   expect(videoProject).toHaveBeenCalledTimes(2)
 })
