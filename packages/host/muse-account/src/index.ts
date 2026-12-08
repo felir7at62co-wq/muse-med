@@ -364,6 +364,9 @@ export interface Config {
   readonly remoteAckTimeoutMs: number
   /** Maximum interval between automatic network reconnection attempts, in milliseconds. */
   readonly remoteReconnectMaxIntervalMs: number
+  readonly remoteReconnectMinIntervalMs: number
+  readonly remoteDeadAfterMs: number
+  readonly remoteRejectedRetryMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
    * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
@@ -490,7 +493,10 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   remoteDeviceName: Schema.string().pattern(/^(?=.*\S)[^\x00-\x1f\x7f]{1,80}$/u),
   remoteChunkBytes: Schema.number().step(1).min(1024).max(32768).default(32768),
   remoteAckTimeoutMs: Schema.number().step(1).min(1000).max(120_000).default(15_000),
-  remoteReconnectMaxIntervalMs: Schema.number().step(1).min(1000).max(300_000).default(60_000),
+  remoteReconnectMaxIntervalMs: Schema.number().step(1).min(1000).max(300_000).default(30_000),
+  remoteReconnectMinIntervalMs: Schema.number().step(1).min(100).max(60_000).default(1000),
+  remoteDeadAfterMs: Schema.number().step(1).min(5000).max(600_000).default(45_000),
+  remoteRejectedRetryMs: Schema.number().step(1).min(10_000).max(86_400_000).default(600_000),
   failureTrace: Schema.union([Schema.const(false), FailureTraceConfig]).default(false),
 })
 
@@ -654,6 +660,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       baseUrl, sessionFile: join(accountHome, 'session.json'), deviceFile: join(accountHome, 'desktop-device.json'), bridge,
       chunkBytes: config.remoteChunkBytes, ackTimeoutMs: config.remoteAckTimeoutMs,
       reconnectMaxIntervalMs: config.remoteReconnectMaxIntervalMs,
+      reconnectMinIntervalMs: config.remoteReconnectMinIntervalMs,
+      deadAfterMs: config.remoteDeadAfterMs,
+      rejectedRetryMs: config.remoteRejectedRetryMs,
       ...(config.remoteDeviceName === undefined ? {} : { deviceName: config.remoteDeviceName }),
       admit: session => controller.admits(session),
       localAuthorization: async () => {

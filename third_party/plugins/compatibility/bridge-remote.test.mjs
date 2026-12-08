@@ -371,3 +371,67 @@ test('refuses a tunnel without a local Host address literal', async t => {
     assert.throws(() => createMuseDesktopTunnel({ ...base, localHost }), /local Host address literal/)
   }
 })
+
+test('the reconnect delay doubles from the first cap to the largest and keeps half to all of the cap', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-bridge-delay-'))
+  cpSync(join(import.meta.dirname, '../dsh-bridge'), root, { recursive: true })
+  const { applyBridgeDesktopCompatibility } = await import(pathToFileURL(compatibility).href)
+  applyBridgeDesktopCompatibility(root)
+  symlinkSync(join(import.meta.dirname, '../toolchain/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+  t.after(() => { unlinkSync(join(root, 'node_modules')); rmSync(root, { recursive: true, force: true }) })
+  const { reconnectDelay } = await import(pathToFileURL(join(root, 'lib/muse-desktop-tunnel.mjs')).href)
+  const shortest = () => 0
+  const longest = () => 0.999999
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 20].map(failures => reconnectDelay(failures, 1000, 30000, shortest)), [500, 1000, 2000, 4000, 8000, 15000, 15000, 15000])
+  assert.deepEqual([1, 2, 3, 6].map(failures => reconnectDelay(failures, 1000, 30000, longest)), [1000, 2000, 4000, 30000])
+  assert.equal(reconnectDelay(0, 1000, 30000, shortest), 500, 'a count below one counts as the first attempt')
+})
+
+test('keeps reconnecting after a 1008 close that carries no rejection', { timeout: 5000 }, async t => {
+  const states = []
+  const f = await fixture(t, (_req, res) => res.end(), { reconnectMaxIntervalMs: 5, onState: state => states.push(state) })
+  const recovered = Promise.withResolvers()
+  f.wss.on('connection', ws => ws.once('message', () => { ws.send(JSON.stringify({ type: 'ready' })); recovered.resolve() }))
+  f.control.close(1008, 'Invalid desktop message')
+  await recovered.promise
+  assert.equal(states.includes('rejected'), false)
+})
+
+test('drops a connection the relay has gone silent on and connects again', { timeout: 5000 }, async t => {
+  let clock = 1_000_000
+  const f = await fixture(t, (_req, res) => res.end(), { reconnectMaxIntervalMs: 5, deadAfterMs: 100, liveCheckIntervalMs: 10, wakeGapMs: 10_000, now: () => clock })
+  const second = once(f.wss, 'connection')
+  clock += 150
+  const [control] = await second
+  assert.ok(control, 'the silent connection was replaced')
+})
+
+test('reconnects at once after the computer slept or joined another network', { timeout: 5000 }, async t => {
+  let clock = 1_000_000
+  let network = 'wifi-a'
+  const f = await fixture(t, (_req, res) => res.end(), { reconnectMaxIntervalMs: 60_000, reconnectMinIntervalMs: 20, deadAfterMs: 600_000, liveCheckIntervalMs: 10, wakeGapMs: 1000, now: () => clock, networkFingerprint: () => network })
+  f.wss.on('connection', ws => ws.once('message', () => ws.send(JSON.stringify({ type: 'ready' }))))
+  const afterSleep = once(f.wss, 'connection')
+  clock += 5000
+  await afterSleep
+  for (let waited = 0; !f.tunnel.connected && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(f.tunnel.connected, true, 'the tunnel is ready again before the network changes')
+  const afterMove = once(f.wss, 'connection')
+  network = 'wifi-b'
+  await afterMove
+})
+
+test('tries again after a login rejection the relay may lift, and not after a replaced computer', { timeout: 5000 }, async t => {
+  for (const [reason, retried] of [['login-invalid', true], ['device-replaced', false]]) {
+    const states = []
+    const f = await fixture(t, (_req, res) => res.end(), { reconnectMaxIntervalMs: 5, rejectedRetryMs: 30, onState: state => states.push(state) })
+    let attempts = 0
+    const again = Promise.withResolvers()
+    f.wss.on('connection', ws => ws.once('message', () => { attempts++; ws.send(JSON.stringify({ type: 'ready' })); again.resolve() }))
+    f.control.send(JSON.stringify({ type: 'rejected', reason }))
+    await new Promise(resolve => setTimeout(resolve, 250))
+    assert.equal(states.includes('rejected'), true)
+    assert.equal(attempts > 0, retried, reason)
+    await f.tunnel.stop()
+  }
+})

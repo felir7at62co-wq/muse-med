@@ -325,7 +325,10 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `remoteDeviceName` | 未设置 | 账号电脑列表里显示的电脑名称，1 至 80 个字符，不含控制字符；未设置时使用操作系统主机名。Muse 桌面端通过 `MUSE_DESKTOP_DEVICE_NAME` 设为电脑名称。开发版缩短名称时为「开发版」和源码目录名留出空间。 |
 | `remoteChunkBytes` | 32,768 | 需确认的数据段大小，可设为 1,024 至 32,768 字节。 |
 | `remoteAckTimeoutMs` | 15,000 | 握手和数据确认超时，可设为 1,000 至 120,000 毫秒。 |
-| `remoteReconnectMaxIntervalMs` | 60,000 | 网络断开后的最大重连间隔，可设为 1,000 至 300,000 毫秒。 |
+| `remoteReconnectMaxIntervalMs` | 30,000 | 连接断开后的最大重连等待，可设为 1,000 至 300,000 毫秒；每次等待为上限的 50%–100%，上限从 `remoteReconnectMinIntervalMs` 起每次失败翻倍。 |
+| `remoteReconnectMinIntervalMs` | 1,000 | 第一次重连等待的上限，可设为 100 至 60,000 毫秒。电脑从睡眠醒来或换了网络时立即重连。 |
+| `remoteDeadAfterMs` | 45,000 | 中继每 15 秒发一次 ping，静默超过这个时间，桌面端就认为连接已死并换一条新的，可设为 5,000 至 600,000 毫秒。 |
+| `remoteRejectedRetryMs` | 600,000 | 中继拒绝登录（回 `login-invalid` 或 HTTP 401、403）后再试一次的等待，可设为 10,000 至 86,400,000 毫秒。其他拒绝（例如电脑被另一台替换）会停止重连，直到重新登录或应用重启。 |
 | `failureTrace` | `false` | [失败记录](#failure-traces)；设为对象即启用：`calls`（20，1 至 200）、`summaryCalls`（5，0 表示不加那一行，不超过 `calls`）、`argumentChars`（160，20 至 2,000）、`maxFiles`（20，1 至 1,000）、`maxAgeDays`（14，1 至 3,650）和 `exitSampleMs`（5,000，0 表示不留退出记录，最大 600,000）。Muse 桌面设为 20 次调用、5 次摘要、20 个文件、14 天，并每 5 秒记一次退出记录。 |
 
 [配置目录](../../../docs/config-catalog.zh.md)由插件 schema 生成。装载本插件前需挂载 `tools`、`llm`、`sessionProjections`、`agentDefaultModel` 和 `sessions`；桌面 Host 组合已提供这些必需服务。本包已包含在桌面 Host 配置中，不是独立应用启动入口。

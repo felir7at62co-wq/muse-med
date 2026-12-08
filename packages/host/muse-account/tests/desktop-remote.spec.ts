@@ -26,7 +26,8 @@ async function fixture() {
   const stopped: number[] = []
   const options = {
     baseUrl: 'https://muse.example', sessionFile: join(home, 'session.json'), deviceFile: join(home, 'device.json'),
-    chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 60_000,
+    chunkBytes: 32768, ackTimeoutMs: 5000, reconnectMaxIntervalMs: 30_000, reconnectMinIntervalMs: 1000,
+    deadAfterMs: 45_000, rejectedRetryMs: 600_000,
     localAuthorization: async () => ({ host: '127.0.0.1', port: 32145, cookie: 'host=private-local' }),
     admit: async () => true,
     bridge: { createTunnel: (settings: MuseDesktopTunnelOptions) => {

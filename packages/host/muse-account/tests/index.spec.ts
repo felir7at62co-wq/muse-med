@@ -471,6 +471,9 @@ it('exchanges the real loopback Host token for a cookie and stops the account tu
   expect(tunnels[0]?.localHost).toBe('127.0.0.1')
   expect(tunnels[0]?.loopbackCookie).toMatch(/^dsh-auth-/)
   expect(tunnels[0]?.serverUrl).toBe('wss://muse.example/api/desktop/connect')
+  expect(tunnels[0]).toMatchObject({
+    reconnectMinIntervalMs: 1000, reconnectMaxIntervalMs: 30_000, deadAfterMs: 45_000, rejectedRetryMs: 600_000,
+  })
   tunnels[0]?.onState('online')
   expect(warn).not.toHaveBeenCalled()
   tunnels[0]?.onState('rejected')

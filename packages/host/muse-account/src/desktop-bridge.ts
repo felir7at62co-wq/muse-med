@@ -24,7 +24,14 @@ export interface MuseDesktopTunnelOptions {
   readonly platform: 'win32' | 'darwin' | 'linux' | 'unknown'
   readonly chunkBytes: number
   readonly ackTimeoutMs: number
+  /** Largest reconnect delay: the delay starts at `reconnectMinIntervalMs` and doubles per failed attempt up to this. */
   readonly reconnectMaxIntervalMs: number
+  /** First reconnect delay; a computer that wakes or joins another network reconnects at once instead. */
+  readonly reconnectMinIntervalMs: number
+  /** Silence from the relay, which pings every 15 seconds, after which the connection counts as dead and is replaced. */
+  readonly deadAfterMs: number
+  /** Wait before one more attempt after a login rejection the relay may lift; other rejections stop reconnection for good. */
+  readonly rejectedRetryMs: number
   readonly onState: (state: MuseDesktopConnectionState) => void
 }
 

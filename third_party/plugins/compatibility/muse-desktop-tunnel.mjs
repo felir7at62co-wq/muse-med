@@ -1,6 +1,7 @@
 /** Authenticated Muse transport using the pinned upstream CustomTunnelClient. */
 import { request } from 'node:http'
 import { isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { WebSocket } from 'ws'
 import { CustomTunnelClient } from './upstream/tunnel-client.mjs'
 
@@ -20,6 +21,27 @@ function headersForHost(headers, cookie, authority, websocket = false) {
 
 function responseHeaders(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !forbiddenHeaders.has(name.toLowerCase()) && name.toLowerCase() !== 'set-cookie'))
+}
+
+/** Rejection reasons a later attempt can still overcome: the login may be renewed on the relay, a replaced or full computer cannot. */
+const RETRYABLE_REJECTIONS = new Set(['login-invalid', 'http-401', 'http-403'])
+
+/**
+ * Delay before reconnect attempt `failures` (1-based): the cap doubles from `min` up to `max`, and the delay is 50–100% of the cap.
+ * @param {number} failures Consecutive attempts that did not end in a ready tunnel, including this one.
+ * @param {number} min First cap in milliseconds.
+ * @param {number} max Largest cap in milliseconds.
+ * @param {() => number} [random] Source of a number in [0, 1).
+ * @returns {number} Milliseconds to wait.
+ */
+export function reconnectDelay(failures, min, max, random = Math.random) {
+  const cap = Math.min(max, min * 2 ** Math.max(0, failures - 1))
+  return Math.round(cap * (0.5 + random() * 0.5))
+}
+
+/** @returns {string} The sorted non-loopback IPv4 addresses of this computer; a change means another network. */
+function ipv4Fingerprint() {
+  return Object.values(networkInterfaces()).flat().filter(address => address && !address.internal && address.family === 'IPv4').map(address => address.address).sort().join(',')
 }
 
 function validPath(path) {
@@ -43,6 +65,12 @@ class MuseTunnelClient extends CustomTunnelClient {
     this.controller = controller
     this.reportState = reportState
     this.authenticationRejected = false
+    this.failures = 0
+    this.liveTimer = null
+    this.rejectedTimer = null
+    this.lastReceivedAt = 0
+    this.lastTick = 0
+    this.fingerprint = ''
     this.requests = new Map()
     this.work = new Set()
     this.localClose = new Set()
@@ -62,10 +90,58 @@ class MuseTunnelClient extends CustomTunnelClient {
   _scheduleReconnect() {
     if (this.signal.aborted || this.disconnecting || this.authenticationRejected || this.reconnectTimer) return
     this.reportState('offline')
+    this.failures += 1
+    const min = Math.min(this.options.reconnectMinIntervalMs ?? 1000, this.options.reconnectMaxIntervalMs)
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this._track(this.connect().catch(() => {}))
-    }, this.options.reconnectMaxIntervalMs)
+    }, reconnectDelay(this.failures, min, this.options.reconnectMaxIntervalMs, this.options.random))
+  }
+
+  /** Abandon a connection that is dead or waiting out a delay, and connect again at once. */
+  _reconnectNow() {
+    if (this.signal.aborted || this.disconnecting || this.authenticationRejected) return
+    this.failures = 0
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+      this._track(this.connect().catch(() => {}))
+    } else if (this.connected) this.ws?.terminate()
+  }
+
+  /** A rejection that the relay may lift on its own gets one more attempt after a while; the others stop for good. */
+  _scheduleRejectedRetry(reason) {
+    if (!RETRYABLE_REJECTIONS.has(reason) || this.rejectedTimer || this.signal.aborted || this.disconnecting) return
+    this.rejectedTimer = setTimeout(() => {
+      this.rejectedTimer = null
+      this.authenticationRejected = false
+      this.failures = 0
+      this._track(this.connect().catch(() => {}))
+    }, this.options.rejectedRetryMs ?? 600_000)
+    this.rejectedTimer.unref?.()
+  }
+
+  /**
+   * Watch the connection from this side: the relay pings every 15 s, so silence for `deadAfterMs` means the path is dead even when the
+   * socket still looks open; a timer that fires long after its time means the computer slept; a changed IPv4 address means another network.
+   * Each of the last two also ends a reconnect delay, so the tunnel is back within about a second of waking or joining a network.
+   */
+  _startLiveness() {
+    const clock = this.options.now ?? Date.now
+    const fingerprint = this.options.networkFingerprint ?? ipv4Fingerprint
+    this.lastReceivedAt = this.lastTick = clock()
+    this.fingerprint = fingerprint()
+    this.liveTimer = setInterval(() => {
+      const at = clock()
+      const gap = at - this.lastTick
+      this.lastTick = at
+      const current = fingerprint()
+      const moved = current !== this.fingerprint
+      this.fingerprint = current
+      if (gap > (this.options.wakeGapMs ?? 20_000) || moved) this._reconnectNow()
+      else if (this.connected && at - this.lastReceivedAt > (this.options.deadAfterMs ?? 45_000)) this.ws?.terminate()
+    }, this.options.liveCheckIntervalMs ?? 5000)
+    this.liveTimer.unref?.()
   }
 
   _connectWebSocket() {
@@ -80,7 +156,11 @@ class MuseTunnelClient extends CustomTunnelClient {
       const close = new Promise(done => ws.once('close', done))
       this.controlClose = close
       ws.on('open', () => this._sendMessage({ type: 'connect', version: 1, deviceId: this.options.deviceId, deviceName: this.options.deviceName, platform: this.options.platform }))
+      const heard = () => { this.lastReceivedAt = (this.options.now ?? Date.now)() }
+      ws.on('ping', heard)
+      ws.on('pong', heard)
       ws.on('message', data => {
+        heard()
         let message
         try { message = JSON.parse(data.toString()) } catch (error) { ws.close(1008, 'Invalid control JSON'); return }
         if (!message || typeof message !== 'object' || Array.isArray(message)) { ws.close(1008, 'Invalid control message'); return }
@@ -89,6 +169,7 @@ class MuseTunnelClient extends CustomTunnelClient {
           ready = true
           clearTimeout(deadline)
           this.connected = true
+          this.failures = 0
           this.publicUrl = message.publicUrl ?? null
           resolve()
           return
@@ -96,6 +177,7 @@ class MuseTunnelClient extends CustomTunnelClient {
         if (message.type === 'rejected') {
           this.authenticationRejected = true
           this.reportState('rejected')
+          this._scheduleRejectedRetry(message.reason)
           ws.close(1008, 'Muse authorization rejected')
           return
         }
@@ -105,7 +187,7 @@ class MuseTunnelClient extends CustomTunnelClient {
       ws.on('unexpected-response', (_request, response) => {
         response.resume()
         // 401 and 403 refuse the saved login or its origin, so the same request cannot succeed; 429 and 5xx keep the backoff.
-        if (response.statusCode === 401 || response.statusCode === 403) { this.authenticationRejected = true; this.reportState('rejected') }
+        if (response.statusCode === 401 || response.statusCode === 403) { this.authenticationRejected = true; this.reportState('rejected'); this._scheduleRejectedRetry(`http-${response.statusCode}`) }
         reject(new Error(`Desktop tunnel refused: HTTP ${response.statusCode}`))
         // With this listener installed, ws no longer aborts the handshake itself.
         ws.terminate()
@@ -119,7 +201,6 @@ class MuseTunnelClient extends CustomTunnelClient {
         for (const id of [...this.requests.keys()]) this._cancel(id)
         for (const ack of this.wsAcks.values()) ack.reject(new Error('Desktop tunnel disconnected'))
         this.wsAcks.clear()
-        if (code === 1008) { this.authenticationRejected = true; this.reportState('rejected') }
         if (!ready) reject(new Error('Desktop tunnel disconnected before ready'))
         if (!this.signal.aborted && !this.disconnecting && !this.authenticationRejected) this._scheduleReconnect()
       })
@@ -290,6 +371,7 @@ class MuseTunnelClient extends CustomTunnelClient {
   }
 
   start() {
+    if (!this.liveTimer) this._startLiveness()
     this.startPromise ??= this.connect()
     return this.startPromise
   }
@@ -303,6 +385,10 @@ class MuseTunnelClient extends CustomTunnelClient {
     this.disconnecting = true
     this.controller.abort()
     this._stopHeartbeat()
+    clearInterval(this.liveTimer)
+    this.liveTimer = null
+    clearTimeout(this.rejectedTimer)
+    this.rejectedTimer = null
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     for (const id of [...this.requests.keys()]) this._cancel(id)

@@ -25,6 +25,9 @@ export interface MuseDesktopRemoteOptions {
   readonly chunkBytes: number
   readonly ackTimeoutMs: number
   readonly reconnectMaxIntervalMs: number
+  readonly reconnectMinIntervalMs: number
+  readonly deadAfterMs: number
+  readonly rejectedRetryMs: number
   readonly onState?: (state: MuseDesktopConnectionState) => void
 }
 
@@ -66,6 +69,9 @@ export class MuseDesktopRemote {
         chunkBytes: this.options.chunkBytes,
         ackTimeoutMs: this.options.ackTimeoutMs,
         reconnectMaxIntervalMs: this.options.reconnectMaxIntervalMs,
+        reconnectMinIntervalMs: this.options.reconnectMinIntervalMs,
+        deadAfterMs: this.options.deadAfterMs,
+        rejectedRetryMs: this.options.rejectedRetryMs,
         onState: (state) => { if (this.current?.tunnel === tunnel) this.options.onState?.(state) },
       })
       this.current = { revision: session.revision, tunnel }
