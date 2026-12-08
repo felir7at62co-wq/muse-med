@@ -142,6 +142,18 @@ function reloadNotice(name: string): string {
 }
 
 /**
+ * Require the recovery budget to fit the reload notice for each configured skill.
+ * @param names - The configured task skill names.
+ * @param maxChars - The character budget for one notice.
+ * @throws RangeError if a named skill's notice exceeds the budget.
+ */
+export function validateTaskSkillRecoveryBudget(names: ReadonlySet<string>, maxChars: number): void {
+  for (const name of names) {
+    if (name !== ANY_TASK_SKILL && reloadNotice(name).length > maxChars) throw new RangeError('taskSkillMaxChars must fit the reload notice for each task skill')
+  }
+}
+
+/**
  * Register session-scoped task-skill selection, explicit completion, bounded prompt recovery, hand-over to a
  * continuation Session and tool requirements.
  * @param ctx - The preset owning the skill loader and the corresponding runtime context.
@@ -157,9 +169,6 @@ export async function installTaskSkillRecovery(
   limit = 1, requirements: readonly ToolSkillRule[] = [],
 ): Promise<void> {
   const admits = (name: string): boolean => names.has(ANY_TASK_SKILL) || names.has(name)
-  for (const name of names) {
-    if (name !== ANY_TASK_SKILL && reloadNotice(name).length > maxChars) throw new RangeError('taskSkillMaxChars must fit the reload notice for each task skill')
-  }
   const phases = await ctx.sessionProjections.register({
     key: 'taskSkillPhase', stateVersion: 2, stateSchema,
     init: (_header, inherited) => ({ inherited, active: [] }),
