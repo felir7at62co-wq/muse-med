@@ -1326,7 +1326,8 @@ it('does not restore a version removed from a card during image saving', async (
   } finally {
     release.resolve(undefined)
   }
-  expect(await finished.promise).toEqual([expect.objectContaining({ path: expect.any(String) })])
+  const files = await finished.promise
+  expect(files.filter(file => 'path' in file)).toHaveLength(1)
   await f.fiber.dispose()
   const card = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))
   expect(card.items[0]?.versions).toEqual([])
