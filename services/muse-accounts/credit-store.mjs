@@ -45,7 +45,8 @@ const DAY_MS=86_400_000,BEIJING_MS=28_800_000,LAST_MS=8.64e15;
 const beijingDay=ms=>{const at=Math.min(Math.max(ms,-LAST_MS),LAST_MS);return at-((at+BEIJING_MS)%DAY_MS+DAY_MS)%DAY_MS;};
 const beijingDaySql=at=>`${at}-((${at}+${BEIJING_MS})%${DAY_MS}+${DAY_MS})%${DAY_MS}`;
 const unitsSql=(kind,json)=>`CASE ${kind} WHEN 'chat' THEN COALESCE(json_extract(${json},'$.input'),0)+COALESCE(json_extract(${json},'$.output'),0)
- WHEN 'image' THEN json_extract(${json},'$.images') WHEN 'search' THEN json_extract(${json},'$.searches') ELSE json_extract(${json},'$.seconds') END`;
+ WHEN 'image' THEN json_extract(${json},'$.images') WHEN 'search' THEN json_extract(${json},'$.searches') WHEN 'embedding' THEN json_extract(${json},'$.tokens')
+ ELSE json_extract(${json},'$.seconds') END`;
 // What one charge row (columns prefixed `t`) adds to each summary column; `charge_days` and `totals` both use these.
 const SUMS=['calls','micros','held','estimated','priced','unpriced','units','units_n'];
 const sumsSql=t=>{
