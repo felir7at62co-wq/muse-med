@@ -783,14 +783,14 @@ export interface MuseImageItem {
 }
 
 /** One submitted image item: its request key and quote, and the job it became or the code it failed with. */
-export interface MuseImageSubmittedItem {
+export type MuseImageSubmittedItem = {
   readonly index: number
   readonly request_id: MuseGenerationRequestId
   readonly fen: number | null
-  readonly job_id?: MuseGenerationJobId | undefined
-  readonly code?: string | undefined
-  readonly reason?: string | undefined
-}
+} & (
+  | { readonly job_id: MuseGenerationJobId }
+  | { readonly job_id?: undefined; readonly code: string; readonly reason?: string | undefined }
+)
 
 /** What one image submission did: the spending rule's refusal, or each item's outcome with the model-facing result. */
 export type MuseImageSubmission =
