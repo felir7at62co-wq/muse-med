@@ -187,6 +187,39 @@ it('recognizes affirmative final-script delivery briefs and keeps preparations, 
     start + project + '先只做准备。', start + project + '这里是报价，不要付费。']) expect(state(bad).grant, bad).toBeNull()
 })
 
+it('binds a standalone unattended dispatch to one explicitly authorized final-script episode', async () => {
+  const start = `启动无人值守制作任务。请派发一项制作任务，在工作区 ${directory} 使用剧变项目 900000123，`
+    + '按 episodes\\17.txt 定稿生成第17集并交付成片和同版剪映草稿。'
+  const approval = '明确授权剧变提交本集视频生成、预算内的必要局部返工及同源高清。'
+  const safeguards = '视频生成和返工累计最多100元，转高清另列最多7.50元；'
+    + '超过各自上限、订单状态不明或无法可靠核对扣费时，保留成果并报告。授权只覆盖第17集。'
+  const request = start + '视频用 HappyWan 竖屏 480p，同源 MediaKit 云 1080p。' + approval + safeguards
+  const active = state(request), root = await ledger(), target = { ...board, episode: 17 }
+  expect(active).toMatchObject({ projectId: target.scriptId, grant: { kind: 'episodes', first: 17, last: 17, pack: null, directory } })
+  await expect(assertPaidVideoIntent(ctx, projection(active), operator, target, root)).resolves.toBeUndefined()
+  for (const change of [{ episode: 16 }, { episode: 18 }, { projectDir: root }, { scriptId: target.scriptId + 1 }]) {
+    await expect(assertPaidVideoIntent(ctx, projection(active), operator, { ...target, ...change }, root)).rejects.toThrow('没有覆盖')
+  }
+  const windowsDirectory = String.raw`D:\Muse\试拍，样例`
+  expect(state(request.replace(directory, windowsDirectory)).grant).toMatchObject({ directory: windowsDirectory })
+  const named = '把《测试剧》第17集从定稿剧本做成可交付成片。剧变项目 900000123。' + safeguards
+  for (const heading of ['启动无人值守制作任务：', '请从主会话派发一个无人值守制作任务：']) {
+    expect(state(heading + named)).toMatchObject({ projectId: target.scriptId, grant: { kind: 'episodes', first: 17, last: 17, pack: null } })
+    expect(state(heading + named + '只看报价。').grant).toBeNull()
+    expect(state(heading + named + '暂不下单。').grant).toBeNull()
+    expect(state(heading + named + '剧变项目 900000124。').grant).toBeNull()
+  }
+
+  for (const bad of [
+    request.replace(approval, ''), request.replace(approval, `“${approval}”`), '请分析以下示例。' + request,
+    request.replace('episodes\\17.txt', 'episodes/18.txt'), request.replace('episodes\\17.txt', 'episodes/../17.txt'),
+    request.replace(directory, './other'), request.replace('900000123', '0'), request.replace('900000123', '9007199254740999'),
+    request + '剧变项目900000124。', request + `工作区：${root}。`, request + '随后生成第18集。',
+    request + '本次仅做预览。', request + '仅给出报价。', request + '先不要付费。', request + '待我批准后再下单。',
+    request + '这次订单状态不明或无法可靠核对扣费时，禁止提交。',
+  ]) expect(state(bad, active).grant, bad).toBeNull()
+})
+
 it('preserves exact prepared receipts through a project alias and refuses a different or missing directory', async () => {
   const root = await ledger(), actual = join(root, 'project'), alias = join(root, 'alias'), other = join(root, 'other')
   await mkdir(actual)
