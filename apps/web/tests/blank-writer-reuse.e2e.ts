@@ -49,7 +49,8 @@ describe.each([false, true])('web e2e: selected blank writer held: %s', (held) =
       localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: id }))
     }, sessionId)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-    await page.locator('[data-composer-input]').first().waitFor({ timeout: 30_000 })
+    await page.locator('[data-conversation-session] [data-composer-input][contenteditable="true"]')
+      .first().waitFor({ timeout: 30_000 })
     return page
   }
 
