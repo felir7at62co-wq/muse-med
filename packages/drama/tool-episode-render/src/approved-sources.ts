@@ -449,7 +449,7 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     const markedApproved = approved?.row.status === 'approved'
     const sameSourceDeclared = approved?.row.same_source_dialogue !== undefined
     const sameSourcePath = [row.video, row.audio].some(path => isSameSourceDialogueTrialOutput(paths.project, path))
-    if ((sameSourceDeclared && (!sameSourcePath || patchDeclared || approved?.row.local_clip_repair !== undefined))
+    if ((sameSourceDeclared && (!sameSourcePath || patchDeclared || approved.row.local_clip_repair !== undefined))
       || (sameSourcePath && (separate || ((delivering || markedApproved) && (!sameSourceDeclared || !markedApproved))))
       || ((sameSourceDeclared || sameSourcePath) && delivering && !requireContent)) {
       throw sameSourceDialoguePending(label)
