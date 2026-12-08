@@ -14,7 +14,7 @@
 {
   "publicOrigin": "https://muse.aigc-pipeline.cn",
   "accountsOrigin": "http://127.0.0.1:19389",
-  "backendOrigin": "http://100.123.97.104:19490",
+  "backendOrigin": "http://<backend address>:19490",
   "ownerAccountId": "<existing 16-character account ID>",
   "allowedAccountIds": ["<owner account ID>", "<another authorized account ID>"],
   "backendCookieFile": "/run/muse-central-web-auth/backend-cookie",

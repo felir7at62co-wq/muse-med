@@ -34,7 +34,9 @@ NGINX_SITE=/etc/nginx/sites-available/muse.aigc-pipeline.cn.conf
 NGINX_CENTRAL_INCLUDE='include /etc/nginx/muse-central-web.locations.conf;'
 NGINX_PERSON_FILE=/etc/nginx/muse-person-web.locations.conf
 NGINX_PERSON_INCLUDE="include $NGINX_PERSON_FILE;"
-PUBLIC_IP=118.196.56.250                             # muse.aigc-pipeline.cn
+PUBLIC_IP="${MUSE_PUBLIC_IP:-}"                     # the address muse.aigc-pipeline.cn points at; the fence and its self-test need it
+TAILNET_TARGET="${MUSE_TAILNET_TARGET:-}"           # host:port of a service on the private network that the fence must keep a person away from
+LAN_TARGET="${MUSE_LAN_TARGET:-}"                   # host:port of a service on the local network that the fence must keep a person away from
 UID_MIN=61000; UID_MAX=61999
 LOCK=/run/lock/muse-cloud-deploy.lock
 export PATH=$NODE_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -101,6 +103,7 @@ REGISTRY=$ETC/people.tsv
 registered() { [ -f "$REGISTRY" ] && awk -v id="$1" '$1 == id' "$REGISTRY" | grep -q .; }
 
 write_fence() {
+  [ -n "$PUBLIC_IP" ] || die "set MUSE_PUBLIC_IP to the server's public address (the one muse.aigc-pipeline.cn points at); the fence rules name it"
   python3 - "$REGISTRY" "$PUBLIC_IP" "$UID_MIN" "$UID_MAX" > "$ETC/fence.nft.new" <<'PY'
 import sys
 registry, public_ip, uid_min, uid_max = sys.argv[1:]
@@ -359,8 +362,9 @@ do_start() {
   port_in_use "$port" || { systemctl status "muse-person@$ID.service" --no-pager -n 0 || true; die "host did not open its port (journalctl -u muse-person@$ID holds a login URL: filter it)"; }
 
   say "self-test inside muse-person@$ID (its mount namespace, its cgroup, its user)"
+  [ -n "$PUBLIC_IP" ] && [ -n "$TAILNET_TARGET" ] && [ -n "$LAN_TARGET" ] || die "set MUSE_PUBLIC_IP (the address muse.aigc-pipeline.cn points at), MUSE_TAILNET_TARGET and MUSE_LAN_TARGET (host:port of a private-network and a local-network service); the self-test tries to reach each from inside the host"
   local code target found
-  for target in 127.0.0.1:19389 127.0.0.1:19743 127.0.0.1:19586 100.123.97.104:19490 192.168.0.118:22 "$PUBLIC_IP:80"; do
+  for target in 127.0.0.1:19389 127.0.0.1:19743 127.0.0.1:19586 "$TAILNET_TARGET" "$LAN_TARGET" "$PUBLIC_IP:80"; do
     # Each target is a listening service, so a completed connection means the fence is open.
     if inside python3 -I -c 'import socket,sys; h,p=sys.argv[1].rsplit(":",1); socket.create_connection((h,int(p)),timeout=4).close()' "$target" 2> /dev/null; then
       die "fence lets $user reach $target"

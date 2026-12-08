@@ -40,6 +40,7 @@ python/sdk-runtime/src/deepseek_harness_runtime/runtime/
 python/**/__pycache__/
 python/**/.pytest_cache/
 packages/**/__pycache__/
+deploy/**/__pycache__/
 # Local ASR downloads are data, never maintained skill source.
 /packages/drama/skills/skills/tweet-drama-draft-build/models/
 apps/web/dist/
@@ -78,3 +79,6 @@ cov-all.txt
 /packages/experimental/cua-macos/cua-helper.json
 # Scratch preset roots of the muse-editing-tool-catalog snapshot fixture; a replay killed before teardown leaves one behind.
 /apps/desktop-host/.snapshot-hongguo-*/
+
+# The harness keeps its own runtime state here; it is local to each checkout.
+.pi-glla/

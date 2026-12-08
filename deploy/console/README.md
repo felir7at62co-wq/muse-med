@@ -6,7 +6,7 @@ Release one commit of `services/muse-console` to `muse-console.service` (the `/c
 
 ## Prepare
 
-Run [release.sh](release.sh) on the machine that holds this repository; it needs `ssh` and `git`. The server uses `flock` and `sha256sum`. It reaches the server in one of two ways. While a master connection runs (by default `~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`), every command goes through it and never falls back to a direct login. Without one, set `MUSE_RELEASE_DIRECT=1` to log in to `MUSE_RELEASE_SERVER` (default `root@118.196.56.250`) as root with your own ssh key.
+Run [release.sh](release.sh) on the machine that holds this repository; it needs `ssh` and `git`. The server uses `flock` and `sha256sum`. It reaches the server in one of two ways. While a master connection runs (by default `~/.ssh/muse-server-control`, changed with `MUSE_RELEASE_MASTER`), every command goes through it and never falls back to a direct login. Without one, set `MUSE_RELEASE_DIRECT=1` to log in as root with your own ssh key to the address in `MUSE_SERVER_HOST` (or the line `MUSE_SERVER_HOST=<address>` in `~/.config/muse/server.env`; there is no default, and the script stops with how to set it), or to the whole destination in `MUSE_RELEASE_SERVER`.
 
 Build the download page at the same commit first: `pnpm --filter @deepseek-ai/dsh-muse-download-web run build` writes `tmp/muse-download-web`; name another folder with `DOWNLOAD_DIR`.
 

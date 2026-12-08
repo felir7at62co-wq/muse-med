@@ -15,7 +15,8 @@
  * verifies the archived APK (size and MD5 ETag), the gateway download (SHA-256 of the bytes) and the manifest. TOS
  * credentials come from the environment, as for the desktop publish (publish-muse-tos.mjs), and are never printed.
  * The server is reached the way deploy/console/release.sh reaches it:
- *   MUSE_RELEASE_SERVER   ssh destination of the server, as root (default root@118.196.56.250)
+ *   MUSE_SERVER_HOST      the server address, or a line MUSE_SERVER_HOST=<address> in ~/.config/muse/server.env (MUSE_SERVER_ENV names another file); no default
+ *   MUSE_RELEASE_SERVER   the whole ssh destination instead of root@$MUSE_SERVER_HOST
  *   MUSE_RELEASE_MASTER   control socket of a running master connection (default ~/.ssh/muse-server-control)
  *   MUSE_RELEASE_DIRECT=1 log in with your own ssh key when no master connection runs
  *
@@ -29,7 +30,7 @@
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, createReadStream, createWriteStream, existsSync, readdirSync } from 'node:fs'
+import { constants, createReadStream, createWriteStream, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
@@ -196,12 +197,32 @@ function publicObject(key, timeout = 1_800_000, method = 'GET') {
   return fetch(PUBLIC + '/' + key, { method, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout) })
 }
 
+/**
+ * The ssh destination of the server: MUSE_RELEASE_SERVER whole, else root at the address in MUSE_SERVER_HOST or in the last
+ * MUSE_SERVER_HOST line of ~/.config/muse/server.env, as deploy/common/server-host.sh reads it. The address is not kept in the repository.
+ * @returns {string} The destination `ssh` takes.
+ * @throws {Error} When none of them is set.
+ */
+export function serverDestination() {
+  const whole = process.env.MUSE_RELEASE_SERVER?.trim()
+  if (whole) return whole
+  const file = process.env.MUSE_SERVER_ENV?.trim() || join(homedir(), '.config', 'muse', 'server.env')
+  let host = process.env.MUSE_SERVER_HOST?.trim()
+  if (!host) {
+    let text = ''
+    try { text = readFileSync(file, 'utf8') } catch (error) { if (error.code !== 'ENOENT') throw error } // no file: the error below says how to set the address
+    host = [...text.matchAll(/^MUSE_SERVER_HOST=(.*)$/gmu)].at(-1)?.[1]?.replaceAll(/["'\s]/gu, '')
+  }
+  if (!host) throw new Error(`Muse Android: the server address is not set; export MUSE_SERVER_HOST=<server address>, or put the line MUSE_SERVER_HOST=<server address> in ${file}`)
+  return `root@${host}`
+}
+
 /** The ssh arguments that reach the server, as deploy/console/release.sh chooses them.
  * @returns {string[]} Options and destination for `ssh`, before the remote command.
  * @throws {Error} When no master connection runs and MUSE_RELEASE_DIRECT is not 1.
  */
 function serverConnection() {
-  const host = process.env.MUSE_RELEASE_SERVER?.trim() || 'root@118.196.56.250'
+  const host = serverDestination()
   const master = process.env.MUSE_RELEASE_MASTER?.trim() || join(homedir(), '.ssh', 'muse-server-control')
   try {
     execFileSync('ssh', ['-S', master, '-O', 'check', host], { stdio: 'ignore', timeout: 30_000 })
