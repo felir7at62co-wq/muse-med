@@ -20,7 +20,11 @@ const wrapped = (name: string, result: Record<string, unknown>) => ({ version: 2
 /** A console that narrows a company read and says so, as the current console does. */
 const narrowing: Answer = async (name, args) => wrapped(name, { docs: [], ...args.audience === 'company' ? { audience: 'company' } : {} })
 
-async function setup({ who, answer = narrowing }: { who?: ConsoleAsker; answer?: Answer } = {}) {
+async function setup({ who, answer = narrowing, unknownAsker = false }: {
+  who?: ConsoleAsker
+  answer?: Answer
+  unknownAsker?: boolean
+} = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -28,7 +32,7 @@ async function setup({ who, answer = narrowing }: { who?: ConsoleAsker; answer?:
   const client = { ability: vi.fn(answer), dispose: () => {} }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     // DS Bot's spending service is where who asked comes from; without `who` it cannot place the turn.
-    if (who !== undefined) scope.provide('museSpend', { ask: async () => ({ go: true }), whoAsked: () => who } as never)
+    if (who !== undefined || unknownAsker) scope.provide('museSpend', { ask: async () => ({ go: true }), whoAsked: () => who } as never)
     mountMuseKnowledgeTool(scope, client as never)
   } })
   await fiber.await()
@@ -79,6 +83,13 @@ it('refuses a company read from a console that did not narrow it, so the account
   expect(text(out)).not.toContain('doc-owner')
 })
 
+it('keeps an unplaced DS Bot turn restricted when the console omits the result', async () => {
+  const { ctx, client } = await setup({ unknownAsker: true, answer: async () => null })
+  const out = await run(ctx, { do: 'read', page: 'doc-a' })
+  expect(client.ability).toHaveBeenCalledWith('knowledge.read', { page: 'doc-a', audience: 'company' }, expect.anything())
+  expect(text(out)).toContain('console-outdated')
+})
+
 it('reads the narrowing from the read\'s own result, not from the wrapper around it', async () => {
   const { ctx } = await setup({ who: 'chat', answer: async name => ({ ...wrapped(name, { docs: [{ id: 'doc-owner' }] }), audience: 'company' }) })
   const out = await run(ctx, { do: 'search', q: '想法' })
@@ -118,9 +129,12 @@ it('turns console failures into guidance, a hidden page answering like a missing
   expect(text(out)).toContain('先用 search 找到页的 id')
 })
 
-it('reports a lost console connection without echoing the transport error', async () => {
-  const { ctx } = await setup({ who: 'owner', answer: async () => { throw new Error('private transport diagnostics') } })
-  const out = text(await run(ctx, { do: 'read', page: 'doc-a' }))
+it('describes upstream errors without including the response message', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.ability.mockRejectedValueOnce(new MuseConsoleError('sign-in-required'))
+  expect(text(await run(ctx, { do: 'search' }))).toContain('"code":"sign-in-required"')
+  client.ability.mockRejectedValueOnce(new Error('example upstream response'))
+  const out = text(await run(ctx, { do: 'search' }))
   expect(out).toContain('"code":"unavailable"')
-  expect(out).not.toContain('private transport diagnostics')
+  expect(out).not.toContain('example upstream response')
 })
