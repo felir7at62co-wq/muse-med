@@ -1,6 +1,7 @@
 /** Real pinned desktop client paired with the account gateway over local HTTP and WebSocket. */
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {test} from 'node:test';
@@ -269,4 +270,54 @@ test('a cloud computer owner must be a gateway account id and a device installat
  for(const cloudDevice of [{deviceId:'not-a-device',ownerAccountId:'a1b2c3d4e5f60718'},{deviceId:randomUUID(),ownerAccountId:'ALICE'},{deviceId:randomUUID()},null]){
   assert.throws(()=>createDesktopRelay({store:{},validSession:()=>true,publicOrigin:'https://muse.test',cloudDevice}),/Invalid cloud computer owner/);
  }
+});
+
+/** @param {object} t Cleanup owner. @param {object} [options] Relay overrides. @returns {Promise<{relay:object,open:(extra?:object)=>Promise<WebSocket>,lines:string[]}>} A relay behind a bare upgrade listener, and the console lines it logged. */
+async function bareRelay(t,options={}){
+ const lines=[];t.mock.method(console,'log',message=>{lines.push(String(message));});t.mock.method(console,'error',()=>{});
+ const relay=createDesktopRelay({store:{bindDesktop:async()=>{},desktopDevices:()=>[]},validSession:()=>true,publicOrigin:'https://muse.test',heartbeatIntervalMs:300,heartbeatTimeoutMs:600,...options});
+ const server=http.createServer(),sockets=[];
+ server.on('upgrade',(req,socket,head)=>relay.control(req,socket,head,{id:'a1b2c3d4e5f60718',token:'token',expiry:Date.now()+3_600_000}));
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{relay.close();for(const ws of sockets)ws.terminate();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+ const open=async(extra={})=>{const ws=new WebSocket(`ws://127.0.0.1:${server.address().port}/api/desktop/connect`,extra);sockets.push(ws);await once(ws,'open');return ws;};
+ return {relay,open,lines};
+}
+
+test('a tunnel is logged up and down with its reason and never with the computer name',async t=>{
+ const {open,lines}=await bareRelay(t),deviceId=randomUUID(),ws=await open({autoPong:false}),ready=once(ws,'message');
+ ws.send(JSON.stringify({type:'connect',version:1,deviceId,deviceName:'隐私电脑名',platform:'darwin'}));
+ assert.equal(JSON.parse((await ready)[0].toString()).type,'ready');
+ assert.equal((await once(ws,'close'))[0],1006,'the server ends a silent tunnel without a close frame');
+ assert.ok(lines.includes(`[muse-accounts] desktop up account=a1b2c3d4e5f60718 device=${deviceId} platform=darwin online=1`));
+ assert.ok(lines.some(line=>line.startsWith(`[muse-accounts] desktop down account=a1b2c3d4e5f60718 device=${deviceId} reason=pong-timeout up=`)));
+ assert.ok(!lines.some(line=>line.includes('隐私电脑名')));
+});
+
+test('malformed or failing control messages close with codes that keep the tunnel reconnecting',async t=>{
+ const {open,lines}=await bareRelay(t),malformed=await open();
+ malformed.send('not json');
+ assert.equal((await once(malformed,'close'))[0],1007);
+ const failing=await open();
+ failing.send(JSON.stringify({type:'ping'}));
+ assert.equal((await once(failing,'close'))[0],1011);
+ assert.ok(lines.some(line=>line.includes('reason=invalid-json')));
+ assert.ok(lines.some(line=>line.includes('reason=message-error: Invalid desktop handshake')));
+});
+
+test('a failed computer registration asks the tunnel to retry instead of rejecting it',async t=>{
+ const {open,lines}=await bareRelay(t,{store:{bindDesktop:async()=>{throw Error('store down');},desktopDevices:()=>[]}});
+ const ws=await open(),frames=[];ws.on('message',bytes=>frames.push(JSON.parse(bytes.toString())));
+ ws.send(JSON.stringify({type:'connect',version:1,deviceId:randomUUID()}));
+ assert.equal((await once(ws,'close'))[0],1013);
+ assert.deepEqual(frames,[]);
+ assert.ok(lines.some(line=>line.includes('reason=registration-failed')));
+});
+
+test('stopping the gateway closes every tunnel with the restart code',async t=>{
+ const {relay,open,lines}=await bareRelay(t),ws=await open(),ready=once(ws,'message');
+ ws.send(JSON.stringify({type:'connect',version:1,deviceId:randomUUID()}));await ready;
+ const closed=once(ws,'close');relay.close();
+ assert.equal((await closed)[0],1012);
+ assert.ok(lines.some(line=>line.includes('reason=server-closing')));
 });

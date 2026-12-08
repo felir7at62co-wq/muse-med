@@ -14,6 +14,8 @@ function publicHeaders(headers) {
  }
  return result;
 }
+/** Close frame texts of the coded closes: a tunnel that gets one reconnects, only a `rejected` frame with 1008 ends it. */
+const CLOSE_TEXT={1007:'Invalid control message',1011:'Desktop message failed',1012:'Service restarting',1013:'Try again later'};
 function send(ws,value) {
  if(ws.readyState!==WebSocket.OPEN)return Promise.reject(Error('Desktop disconnected'));
  return new Promise((resolve,reject)=>ws.send(JSON.stringify(value),error=>error?reject(error):resolve()));
@@ -51,13 +53,16 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
   } else state.socket.destroy();
   if(state.desktop.ws.readyState===WebSocket.OPEN)void send(state.desktop.ws,{type:state.kind==='http'?'request-cancel':'ws-close',...(state.kind==='http'?{id:state.id}:{wsId:state.id})}).catch(()=>{});
  }
- function disconnect(desktop) {
+ /** Drop a desktop once, log why, and end its socket: at once, or after a close frame carrying `closeCode`. */
+ function disconnect(desktop,reason='closed',closeCode) {
   if(desktop.disconnected)return;desktop.disconnected=true;
+  console.log(`[muse-accounts] desktop down account=${desktop.accountId} device=${desktop.deviceId??'-'} reason=${reason} up=${desktop.upAt===undefined?'-':`${Math.round((now()-desktop.upAt)/1000)}s`}`);
   for(const state of [...desktop.requests.values()])fail(state);
   desktop.cancelExpiry();clearTimeout(desktop.handshake);clearInterval(desktop.heartbeat);clearTimeout(desktop.pongDeadline);
   const account=accountDesktops(desktop.accountId);
   if(account?.get(desktop.deviceId)===desktop){account.delete(desktop.deviceId);if(!account.size)desktops.delete(desktop.accountId);}
-  desktop.ws.terminate();
+  if(closeCode===undefined)desktop.ws.terminate();
+  else{try{desktop.ws.close(closeCode,CLOSE_TEXT[closeCode]);}catch(error){desktop.ws.terminate();}setTimeout(()=>desktop.ws.terminate(),2000).unref();}
  }
  function ack(state,seq) {
   return new Promise((resolve,reject)=>{
@@ -75,7 +80,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
   });
  }
  async function message(desktop,msg) {
-  if(!validSession(desktop.session)){disconnect(desktop);return;}
+  if(!validSession(desktop.session)){disconnect(desktop,'session-invalid');return;}
   if(!desktop.ready) {
    if(desktop.registering)throw Error('Desktop handshake already pending');desktop.registering=true;
    if(msg?.type!=='connect'||msg.version!==1||!validDeviceId(msg.deviceId))throw Error('Invalid desktop handshake');
@@ -84,21 +89,23 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
    // The cloud computer carries its owner's full authority; another account signed in on it must not see or open it.
    if(cloudDevice&&msg.deviceId===cloudDevice.deviceId&&desktop.accountId!==cloudDevice.ownerAccountId){
     console.error(`MUSE refused the cloud computer for account ${desktop.accountId}`);
-    await send(desktop.ws,{type:'rejected',reason:'device-not-allowed'}).catch(()=>{});disconnect(desktop);return;
+    await send(desktop.ws,{type:'rejected',reason:'device-not-allowed'}).catch(()=>{});disconnect(desktop,'rejected:device-not-allowed');return;
    }
    const account=accountDesktops(desktop.accountId)??new Map(),existing=account.get(msg.deviceId);
-   if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing);}
+   if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing,'replaced');}
    desktop.deviceId=msg.deviceId;desktop.name=name;desktop.platform=platform;
    account.set(msg.deviceId,desktop);desktops.set(desktop.accountId,account);
    try{await store.bindDesktop(desktop.accountId,{id:msg.deviceId,name,platform,lastSeenAt:now()},{maxDevices,online:id=>id!==msg.deviceId&&!!active({id:desktop.accountId},id)});}
-   catch(error){console.error(`MUSE desktop registration failed for account ${desktop.accountId}: ${error.message}`);await send(desktop.ws,{type:'rejected',reason:'device-registration-failed'}).catch(()=>{});disconnect(desktop);return;}
-   if(closed||desktop.ws.readyState!==WebSocket.OPEN||accountDesktops(desktop.accountId)?.get(msg.deviceId)!==desktop||!validSession(desktop.session)){disconnect(desktop);return;}
-   desktop.ready=true;clearTimeout(desktop.handshake);
+   catch(error){console.error(`MUSE desktop registration failed for account ${desktop.accountId}: ${error.message}`);if(error.message==='Desktop device limit reached'){await send(desktop.ws,{type:'rejected',reason:'device-registration-failed'}).catch(()=>{});disconnect(desktop,'rejected:device-limit');return;}
+    disconnect(desktop,'registration-failed',1013);return;}
+   if(closed||desktop.ws.readyState!==WebSocket.OPEN||accountDesktops(desktop.accountId)?.get(msg.deviceId)!==desktop||!validSession(desktop.session)){disconnect(desktop,'closed-during-registration');return;}
+   desktop.ready=true;clearTimeout(desktop.handshake);desktop.upAt=now();
+   console.log(`[muse-accounts] desktop up account=${desktop.accountId} device=${msg.deviceId} platform=${platform} online=${[...account.values()].filter(online).length}`);
    desktop.heartbeat=setInterval(()=>{
     if(desktop.pongDeadline)return;
-    if(desktop.ws.readyState!==WebSocket.OPEN){disconnect(desktop);return;}
-    desktop.pongDeadline=setTimeout(()=>disconnect(desktop),heartbeatTimeoutMs);desktop.pongDeadline.unref();
-    desktop.ws.ping(error=>{if(error)disconnect(desktop);});
+    if(desktop.ws.readyState!==WebSocket.OPEN){disconnect(desktop,'socket-not-open');return;}
+    desktop.pongDeadline=setTimeout(()=>disconnect(desktop,'pong-timeout'),heartbeatTimeoutMs);desktop.pongDeadline.unref();
+    desktop.ws.ping(error=>{if(error)disconnect(desktop,'ping-error');});
    },heartbeatIntervalMs);desktop.heartbeat.unref();
    await send(desktop.ws,{type:'ready',publicUrl:publicOrigin});return;
   }
@@ -156,13 +163,13 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
   if(closed){socket.destroy();return;}
   wss.handleUpgrade(req,socket,head,ws=>{
    const desktop={ws,session,accountId:session.id,ready:false,requests:new Map()};
-   desktop.handshake=setTimeout(()=>disconnect(desktop),ackTimeoutMs);desktop.handshake.unref();
-   desktop.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>disconnect(desktop),{now,current:sessionExpiry&&(()=>sessionExpiry(session))});
+   desktop.handshake=setTimeout(()=>disconnect(desktop,'handshake-timeout'),ackTimeoutMs);desktop.handshake.unref();
+   desktop.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>disconnect(desktop,'session-expired'),{now,current:sessionExpiry&&(()=>sessionExpiry(session))});
    ws.on('message',bytes=>{
-    let parsed;try{parsed=JSON.parse(bytes.toString());}catch(error){ws.close(1008,'Invalid control JSON');return;}
-    void message(desktop,parsed).catch(()=>{ws.close(1008,'Invalid desktop message');disconnect(desktop);});
+    let parsed;try{parsed=JSON.parse(bytes.toString());}catch(error){disconnect(desktop,'invalid-json',1007);return;}
+    void message(desktop,parsed).catch(error=>disconnect(desktop,`message-error: ${String(error?.message??error).slice(0,80)}`,1011));
    });
-   ws.on('close',()=>disconnect(desktop));ws.on('error',()=>disconnect(desktop));
+   ws.on('close',code=>disconnect(desktop,`client-closed:${code}`));ws.on('error',()=>disconnect(desktop,'client-error'));
    ws.on('pong',()=>{clearTimeout(desktop.pongDeadline);desktop.pongDeadline=undefined;});
   });
  }
@@ -170,6 +177,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
  function refuse(req,socket,head,reason) {
   if(closed){socket.destroy();return;}
   wss.handleUpgrade(req,socket,head,ws=>{
+   console.log(`[muse-accounts] desktop refused reason=${reason}`);
    const deadline=setTimeout(()=>ws.terminate(),ackTimeoutMs);deadline.unref();
    ws.on('close',()=>clearTimeout(deadline));ws.on('error',()=>clearTimeout(deadline));
    void send(ws,{type:'rejected',reason}).catch(()=>{}).finally(()=>ws.close(1008,'Login is not valid'));
@@ -234,7 +242,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
   /** Authorize Host-only coordination for the exact online installation and its Desktop login session. */
   authorizeDevice:({session,deviceId})=>{const desktop=active(session,deviceId);return !!desktop&&desktop.session.token===session.token;},
   status:(session,deviceId)=>({state:active(session,deviceId)?'online':!deviceId&&devices(session).filter(d=>d.state==='online').length>1?'selection-required':'offline'}),
-  revoke:token=>{for(const account of [...desktops.values()])for(const desktop of [...account.values()]){if(desktop.session.token===token)disconnect(desktop);else for(const state of [...desktop.requests.values()])if(state.session.token===token)fail(state,401);}},
-  close:()=>{closed=true;for(const account of [...desktops.values()])for(const desktop of [...account.values()])disconnect(desktop);for(const ws of wss.clients)ws.terminate();wss.close();},
+  revoke:token=>{for(const account of [...desktops.values()])for(const desktop of [...account.values()]){if(desktop.session.token===token)disconnect(desktop,'session-revoked');else for(const state of [...desktop.requests.values()])if(state.session.token===token)fail(state,401);}},
+  close:()=>{closed=true;for(const account of [...desktops.values()])for(const desktop of [...account.values()])disconnect(desktop,'server-closing',1012);for(const ws of wss.clients)try{ws.close(1012,CLOSE_TEXT[1012]);}catch(error){ws.terminate();}setTimeout(()=>{for(const ws of wss.clients)ws.terminate();},2000).unref();wss.close();},
  };
 }
