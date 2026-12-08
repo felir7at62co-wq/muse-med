@@ -78,7 +78,7 @@ export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=nul
  const form=usable&&status.manageable?`<details class="sdform"${saved&&!notice?.bad?'':' open'}><summary class="btn">${saved?'更新凭证':'填写凭证'}</summary>
 <form class="sdcred" method="post" action="${escape(base+'/connectors/shortdramas')}">${hidden('csrf',csrf)}
 <label>Cookie<textarea name="cookie" autocomplete="off" spellcheck="false" maxlength="16384"${saved?'':' required'} placeholder="粘贴浏览器里复制的整行 Cookie，或 Cookie-Editor 导出的 JSON"></textarea></label>
-<p class="note">提交后加密保存，不再显示。已保存后要更新，必须重新粘贴整段；留空表示不更新。</p><button class="btn" type="submit">保存凭证</button></form></details>`
+<p class="note">提交后加密保存，不再显示。整行 Cookie 每段写成 名字=值，用分号隔开，值里不能有空白或分号。已保存后要更新，必须重新粘贴整段；留空表示不更新。</p><button class="btn" type="submit">保存凭证</button></form></details>`
   :usable?'<span class="note">凭证存储未配置，请联系管理员</span>':'';
  const acts=saved?`<div class="sdacts"><form method="post" action="${escape(base+'/connectors/shortdramas/settings')}">${hidden('csrf',csrf)}${hidden('paused',status.paused?'0':'1')}<button class="btn" type="submit">${status.paused?'恢复读取':'暂停读取'}</button></form>
 <form method="post" action="${escape(base+'/connectors/shortdramas/probe')}">${hidden('csrf',csrf)}<button class="btn" type="submit">试读一次</button></form></div>`:'';
