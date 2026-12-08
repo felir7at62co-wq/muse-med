@@ -70,6 +70,21 @@ describe('conditional bounded catalog ownership', () => {
     expect(f.ctx.tools.get('skill', f.agent)).toBe(existing)
   })
 
+  it('rejects invalid retry and task limits before replacing the skill loader', async () => {
+    const f = await fixture()
+    const existing = f.ctx.tools.get('skill', f.agent)
+    const invalid: readonly [ToolSkill.Config, string][] = [
+      [{ initialCatalogRetries: 11 }, 'initialCatalogRetries must be an integer from 0 through 10'],
+      [{ initialCatalogRetryDelayMs: 10_001 }, 'initialCatalogRetryDelayMs must not exceed 10000'],
+      [{ taskSkillLimit: 17 }, 'taskSkillLimit must not exceed 16'],
+      [{ taskSkills: ['Invalid Skill'] }, 'invalid task skill name'],
+    ]
+    for (const [config, message] of invalid) {
+      expect(() => { void ToolSkill.apply(f.ctx, config) }).toThrow(message)
+      expect(f.ctx.tools.get('skill', f.agent)).toBe(existing)
+    }
+  })
+
   it('refuses directory execution without an admitted Agent and validates result presentation metadata', async () => {
     const f = await fixture(); f.add('first'); f.add('second'); f.add('third')
     const directory = f.ctx.tools.get('skill_catalog', f.agent)

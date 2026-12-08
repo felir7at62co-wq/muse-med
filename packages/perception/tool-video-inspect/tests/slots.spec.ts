@@ -38,25 +38,28 @@ it('grants slots up to the limit and hands a freed slot to waiting callers in ar
 
 it('tells a timed-out caller its place, the wait estimate from recent runs and what is running', async () => {
   const { slots } = scheduler({ waitMs: 2000 })
-  for (let run = 0; run < 3; run++) {
+  for (let run = 0; run < 22; run++) {
     const lease = await ask(slots, 'warm')
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(run < 11 ? 90_000 : 60_000)
     lease.release()
   }
   const holder = await ask(slots, 'holder', never, 'video_ocr')
   await vi.advanceTimersByTimeAsync(20_000)
   const waiting = ask(slots, 'b')
   const failure = waiting.catch((error: unknown) => error)
-  await vi.advanceTimersByTimeAsync(2000)
+  await vi.advanceTimersByTimeAsync(1000)
+  const next = ask(slots, 'c')
+  await vi.advanceTimersByTimeAsync(1000)
   const error = await failure as Error & { code?: string }
   expect(error.code).toBe('VIDEO_INSPECT_BUSY')
   expect(error.message).toContain('Video inspection is busy: all 1 inspection slots are in use and none was freed within 2 seconds. '
     + 'Call the tool again; the frames you are currently viewing remain in your context.')
-  expect(error.message).toContain('Your place in the queue is 1 of 1; the estimated wait is about 60 seconds, from recent run times.')
+  expect(error.message).toContain('Your place in the queue is 1 of 2; the estimated wait is about 60 seconds, from recent run times.')
   expect(error.message).toContain('The place is kept for 5 seconds, so calling again continues this wait instead of starting over.')
   expect(error.message).toContain('Running now: video_ocr for 22 seconds.')
   expect(error.message).toContain('Do not replace the tool with raw FFmpeg frames')
   holder.release()
+  ;(await next).release()
 })
 
 it('fails at once without a queue place when waiting is switched off', async () => {
@@ -83,15 +86,29 @@ it('takes a free slot without queueing, and fails at once while every slot is bu
   expect(slots.sweep()).toBe(0)
 })
 
-it('leaves a free slot to a caller already waiting rather than giving it to one that does not queue', async () => {
-  const { slots } = scheduler({ limit: 1, waitMs: 1000 })
+it('reserves a free slot for the caller already waiting after a shortage clears', async () => {
+  let reason: string | undefined
+  const { slots } = scheduler({ limit: 1, waitMs: 1000, shortage: () => reason })
   const holder = await ask(slots, 'a')
-  const waiting = ask(slots, 'b')
+  const controller = new AbortController()
+  const waiting = ask(slots, 'b', controller.signal)
+  reason = 'Memory is short'
   holder.release()
+  reason = undefined
   const refused = await slots.acquire({ tool: 'video_inspect', signal: never, queue: false, sessionId: 'c' })
     .catch((failure: unknown) => failure) as Error
   expect(refused.message).toContain('Video inspection is busy')
-  ;(await waiting).release()
+  const order: string[] = []
+  const later = ask(slots, 'c').then((lease) => { order.push('c'); return lease })
+  void waiting.then(() => { order.push('b') })
+  slots.sweep()
+  const granted = await waiting
+  expect(order).toEqual(['b'])
+  controller.abort()
+  expect(granted.signal.aborted).toBe(false)
+  granted.release()
+  ;(await later).release()
+  expect(order).toEqual(['b', 'c'])
 })
 
 it('gives a freed slot to a waiting caller rather than leaving it idle for a kept place whose caller is away', async () => {
@@ -205,6 +222,15 @@ it('counts activity so a slow slot is kept, and the periodic sweep takes back a 
   slots.dispose()
 })
 
+it('reports stalled anonymous inspections in minutes', async () => {
+  const { slots, warnings } = scheduler({ staleMs: 90_000 })
+  const anonymous = await ask(slots, undefined, never, 'video_ocr')
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(slots.sweep()).toBe(1)
+  expect(anonymous.signal.reason).toEqual(new Error('Video inspection slot taken back: it made no progress for 2 minutes'))
+  expect(warnings).toEqual(['video inspection slot of video_ocr was taken back after 2 minutes: it made no progress for 2 minutes'])
+})
+
 it('takes back the slots of an ended Session and drops its kept place', async () => {
   const { slots, warnings } = scheduler({ limit: 2, waitMs: 1000, ticketMs: 60_000 })
   const mine = await ask(slots, 'ended')
@@ -267,4 +293,17 @@ it('holds waiting callers while memory is short and serves them once the periodi
   expect(served).toBe(true)
   ;(await waiting).release()
   slots.dispose()
+})
+
+it('names the active memory shortage when a queued call times out with no inspection running', async () => {
+  const memory: { reason?: string } = {}
+  const { slots } = scheduler({ shortage: () => memory.reason })
+  const holder = await ask(slots, 'a')
+  const outcome = expect(ask(slots, 'waiting')).rejects.toMatchObject({
+    code: 'VIDEO_INSPECT_BUSY', message: expect.stringContaining('Free slots are held back because Memory is short.'),
+  })
+  memory.reason = 'Memory is short'
+  holder.release()
+  await vi.advanceTimersByTimeAsync(1000)
+  await outcome
 })

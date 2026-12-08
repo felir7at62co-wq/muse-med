@@ -63,7 +63,6 @@ interface Entry {
   readonly sessionId: string | undefined
   state: 'waiting' | 'parked'
   parkedUntil: number
-  done: boolean
   settle?: (lease: SlotLease) => void
   timer?: ReturnType<typeof setTimeout>
 }
@@ -90,7 +89,7 @@ function duration(ms: number): string {
  */
 export class SlotScheduler {
   private readonly holders = new Set<Holder>()
-  private readonly queue: Entry[] = []
+  private queue: Entry[] = []
   private readonly samples: number[] = []
   private seq = 0
   private short: string | undefined
@@ -141,25 +140,21 @@ export class SlotScheduler {
     if (this.options.waitMs === 0) return Promise.reject(this.busy(undefined))
     return new Promise<SlotLease>((resolve, reject) => {
       const entry: Entry = { seq: this.seq++, arrivedAt, tool: request.tool, sessionId: request.sessionId,
-        state: 'waiting', parkedUntil: 0, done: false }
+        state: 'waiting', parkedUntil: 0 }
       const leave = () => {
         clearTimeout(entry.timer)
         request.signal.removeEventListener('abort', onAbort)
       }
       const onAbort = () => {
-        if (entry.done) return
-        entry.done = true
         leave()
         this.remove(entry)
         reject(abortReason(request.signal))
       }
       entry.settle = (lease) => {
-        entry.done = true
-        resolve(lease)
         leave()
+        resolve(lease)
       }
       entry.timer = setTimeout(() => {
-        entry.done = true
         request.signal.removeEventListener('abort', onAbort)
         const error = this.busy(entry)
         this.park(entry)
@@ -264,8 +259,7 @@ export class SlotScheduler {
   }
 
   private remove(entry: Entry): void {
-    const index = this.queue.indexOf(entry)
-    if (index >= 0) this.queue.splice(index, 1)
+    this.queue = this.queue.filter(item => item !== entry)
   }
 
   /** Keep a timed-out caller's place when it has a Session to come back as. */
@@ -297,7 +291,7 @@ export class SlotScheduler {
   private typicalHoldMs(): number {
     if (this.samples.length < 3) return ASSUMED_HOLD_MS
     const sorted = [...this.samples].sort((left, right) => left - right)
-    return sorted[Math.floor(sorted.length / 2)] ?? ASSUMED_HOLD_MS
+    return sorted[Math.floor(sorted.length / 2)] as number
   }
 
   private busy(entry: Entry | undefined, waited = this.options.waitMs > 0): HarnessError {
