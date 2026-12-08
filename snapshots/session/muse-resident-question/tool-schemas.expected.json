@@ -397,6 +397,10 @@
           "group": {
             "type": "string",
             "description": "Exact group chat name: list only its members and that group"
+          },
+          "instructions": {
+            "type": "boolean",
+            "description": "With bot: also return that Bot's full instructions text and its length, so a part can be changed with update_bot without rewriting the rest. Yourself, or any Bot if you are a Main Bot."
           }
         }
       }
@@ -877,7 +881,15 @@
           },
           "instructions": {
             "type": "string",
-            "description": "Replacement instructions"
+            "description": "Replacement instructions: the whole text is replaced. To change one part, use old_text and new_text instead (list_bots with bot and instructions:true reads the current text)."
+          },
+          "old_text": {
+            "type": "string",
+            "description": "A part of the Bot's current instructions to replace, exactly as written; it must occur once. Give new_text with it; do not also give instructions."
+          },
+          "new_text": {
+            "type": "string",
+            "description": "What replaces old_text; an empty string deletes it."
           },
           "color": {
             "type": "string",

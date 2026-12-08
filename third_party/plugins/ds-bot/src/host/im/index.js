@@ -2,7 +2,7 @@
 // direct chats reach that Bot, platform group chats can be bound to a DS Bot group.
 // The platform adapters (im/platforms/) own the wire; this module owns pairing,
 // routing, cards and the send queues. Only the dsh holding the team lock connects.
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1475,6 +1475,8 @@ export function install(rt) {
     const content = []
     if (body !== '') content.push({ type: 'text', text: body })
     for (const image of images) content.push({ type: 'image', mediaType: image.mediaType, data: image.data })
+    const savedImages = await saveInboundImages(target, images)
+    if (savedImages.length > 0) content.push({ type: 'text', text: `The picture${savedImages.length === 1 ? ' is' : 's are'} also saved in your folder, where a file tool can open ${savedImages.length === 1 ? 'it' : 'them'}: ${savedImages.join(', ')}` })
     const env = await envFor(conn)
     for (const file of files) {
       try {
@@ -1513,6 +1515,31 @@ export function install(rt) {
       working.handedOver = false
       throw error
     }
+  }
+  // Feedback e326b849: a picture a person sent reached the Bot only as an attachment reference with no file path, and
+  // the cache names its files by another hash, so the Bot could not open it with a file tool (to edit it, or to hand it
+  // to a reviewer). Each picture is also kept in the folder the Bot works in, under `收到的图片`, and the message says
+  // where. A picture that cannot be written is left out of the note; the message itself is never held back for it.
+  const IMAGE_EXTENSIONS = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }
+  const saveInboundImages = async (target, images) => {
+    const folder = rt.workDirOf({ botId: target.botId, roomId: target.roomId }) ?? rt.teamFolder?.() ?? rt.defaultTeamFolder?.()
+    if (!folder || images.length === 0) return []
+    const saved = []
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/gu, '').replace('T', '-')
+    for (const image of images) {
+      try {
+        const bytes = Buffer.from(image.data, 'base64')
+        const extension = IMAGE_EXTENSIONS[image.mediaType] ?? 'img'
+        const directory = join(folder, '收到的图片')
+        await mkdir(directory, { recursive: true })
+        const path = join(directory, `${stamp}-${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}.${extension}`)
+        await writeFile(path, bytes)
+        saved.push(path)
+      } catch (error) {
+        rt.warn('ds-bot: a received picture could not be saved in the Bot\'s folder: %s', error?.message ?? error)
+      }
+    }
+    return saved
   }
   const onMessage = (conn) => async (msg) => {
     const working = { mark: undefined, handedOver: false }
