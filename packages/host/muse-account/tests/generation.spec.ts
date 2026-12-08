@@ -483,10 +483,11 @@ it('uses the default fetch for the gateway and storage and omits an unset job fi
   const defaultFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(f.fetcher)
   try {
     const client = new MuseGenerationClient(f.options)
-    expect((await client.list({ q: undefined })).items).toEqual([])
+    const searchFilters: Record<string, string | undefined> = { q: undefined }
+    expect((await client.list({ ...searchFilters, limit: 1 })).items).toEqual([])
     expect(await client.upload({ kind: 'image', mime: 'image/webp', sha256: 'b'.repeat(64), body: new Blob(['fixture']) })).toBe('input-a')
     expect(f.seen.map(entry => entry.url)).toEqual([
-      'https://muse.test/api/muse/gen/jobs', 'https://muse.test/api/muse/gen/upload', 'https://storage.test/input.webp',
+      'https://muse.test/api/muse/gen/jobs?limit=1', 'https://muse.test/api/muse/gen/upload', 'https://storage.test/input.webp',
     ])
   } finally { defaultFetch.mockRestore() }
 })
