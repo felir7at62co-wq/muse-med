@@ -5,10 +5,12 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import { MuseAccountService, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config, type TranscribeReleaseGate } from '../src/index.ts'
+import { inspectPronunciation } from '../src/pronunciation.ts'
 import { finishAudioTranscription, pendingTranscriptionSources, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
 
 vi.mock('../src/runner.ts', () => ({
@@ -19,6 +21,7 @@ vi.mock('../src/runner.ts', () => ({
   finishAudioTranscription: vi.fn(async () => ({ status: 'complete', receipt: 'project/transcript/jobs/source-v1.json', job_id: 'job' })),
   refreshAudioTranscriptions: vi.fn(async () => ({ items: [] })),
 }))
+vi.mock('../src/pronunciation.ts', { spy: true })
 
 type Agent = NonNullable<Parameters<typeof executeModelToolFixture>[1]['agent']>
 const contexts: Context[] = []
@@ -28,7 +31,7 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
 })
 
-async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMessage[] = []) {
+async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMessage[] = [], pronunciation?: Config['pronunciation']) {
   const ctx = new Context()
   contexts.push(ctx)
   if (gate !== undefined) ctx.provide('museTranscribeRelease', gate)
@@ -43,7 +46,7 @@ async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMess
   const register = vi.spyOn(ctx.tools, 'register')
   const config = Config({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe', commandTimeoutMs: 600_000,
     maxDurationSeconds: 18_000, chunkSeconds: 600, pollIntervalMs: 2000, maxAudioBytes: 100_000_000,
-    uploadRetryBudgetMs: 120_000, maxBatchInputs: 10 })
+    uploadRetryBudgetMs: 120_000, maxBatchInputs: 10, pronunciation })
   apply(ctx, config)
   const tool = register.mock.calls[0]?.[0]
   if (tool === undefined) throw new Error('audio_transcribe was not registered')
@@ -74,8 +77,43 @@ it('uses the Host account for start and preserves explicit language and purpose'
   }
   expect(tool.parameters).not.toHaveProperty('properties.cookie')
   expect(tool.parameters).not.toHaveProperty('properties.token')
+  expect(tool.parameters).not.toHaveProperty('properties.pronunciation')
+  expect(tool.parameters).toHaveProperty('properties.method.enum', ['start', 'inspect', 'status', 'refresh'])
   // oxlint-disable-next-line typescript/unbound-method -- asserting the tool exposes no concurrency-safe method
   expect(tool.isConcurrencySafe).toBeUndefined()
+})
+
+it('returns advisory evidence through the opt-in local method without cloud calls or a release reservation', async () => {
+  const pronunciation = { pythonPath: 'python', libraryDir: 'lib', librarySha256: 'a'.repeat(64), modelDir: 'model' }
+  const gate = { check: vi.fn<TranscribeReleaseGate['check']>() }
+  const { call, config } = await fixture(gate, [], pronunciation)
+  const request = { tokens: ['gu1', 'nai3', 'dai4', 'ding4'], target_index: 2, alternative: 'zai4',
+    windows: [{ start: 0, end: 2 }, { start: 0.2, end: 2.2 }] }
+  const project = resolve(workspace, 'project')
+  vi.mocked(inspectPronunciation).mockResolvedValueOnce({ offline_pronunciation: {
+    version: 1, status: 'uncertain', project, source: { path: resolve(project, 'ep1.mp4'), sha256: 'b'.repeat(64) },
+    model: { name: 'robinsonphan/sensevoice-small-zh-pinyin-dual-ctc', revision: '884e70660b97f9c242f1d77c8516aea62a8fdf29',
+      sha256: 'ed3c7db2468b99fd3811578fff6000c990875c22b1e93abcd08f9c05bc61a93a' },
+    expected: 'dai4', alternative: 'zai4', target_index: 2, minimum_margin: 8, listening_verified: false,
+    windows: request.windows.map(window => ({ ...window, pcm: { sha256: 'c'.repeat(64), sampleRate: 16000, samples: 32000 } })),
+    note: 'Advisory',
+  } })
+  const args = { method: 'pronunciation', project: 'project', input: 'ep1.mp4', pronunciation: request }
+  const result = await call(args)
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ offline_pronunciation: {
+    status: 'uncertain', listening_verified: false,
+  } })
+  expect(JSON.stringify(result.value)).toMatch(/"evidence_id":"[0-9a-f-]{36}"/u)
+  expect(result.meta).toHaveProperty(TOOL_BODY_META_KEY, result.value)
+  expect(inspectPronunciation).toHaveBeenCalledWith(workspace, project, 'ep1.mp4', request, config,
+    { ...pronunciation, minimumMargin: 8 }, expect.any(AbortSignal))
+  expect((await call({ ...args, receipts: ['cloud.json'] })).error).toMatchObject({ info: { code: 'INVALID_ARGS' } })
+  expect((await call({ ...args, method: 'start' })).error).toMatchObject({ info: { code: 'INVALID_ARGS' } })
+  expect(inspectPronunciation).toHaveBeenCalledOnce()
+  expect(gate.check).not.toHaveBeenCalled()
+  expect(startAudioTranscription).not.toHaveBeenCalled()
+  expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
 })
 
 it('routes inputs to one batch start with the configured upload pacing', async () => {
