@@ -35,9 +35,14 @@ function isIntrinsicObjectPrototype(value: object): boolean {
   return Object.getPrototypeOf(value) === null && hasIntrinsicConstructor(value, 'Object')
 }
 
-/** Whether an array uses one realm's intrinsic `Array.prototype`, not a subclass or forged prototype. */
-function hasPlainArrayPrototype(value: unknown[]): boolean {
-  const prototype: unknown = Object.getPrototypeOf(value)
+/** What one walk has learned about this realm's `Array.prototype` and `Object.prototype`: each is asked once, not once per container. */
+interface IntrinsicVerdicts {
+  array?: boolean
+  object?: boolean
+}
+
+/** Whether a prototype is one realm's intrinsic `Array.prototype`, not a subclass or forged prototype. */
+function isPlainArrayPrototype(prototype: unknown): boolean {
   if (!Array.isArray(prototype) || !hasIntrinsicConstructor(prototype, 'Array')) return false
   const objectPrototype: unknown = Object.getPrototypeOf(prototype)
   return typeof objectPrototype === 'object'
@@ -45,11 +50,26 @@ function hasPlainArrayPrototype(value: unknown[]): boolean {
     && isIntrinsicObjectPrototype(objectPrototype)
 }
 
-/** Whether an object is a plain or null-prototype record from any JavaScript realm. */
-function hasPlainObjectPrototype(value: object): boolean {
+/** Whether an array uses one realm's intrinsic `Array.prototype`, not a subclass or forged prototype. */
+function hasPlainArrayPrototype(value: unknown[], verdicts: IntrinsicVerdicts): boolean {
   const prototype: unknown = Object.getPrototypeOf(value)
+  // This realm's own prototype answers the same for every array of one walk; any other realm's is asked each time.
+  if (prototype === Array.prototype) return verdicts.array ??= isPlainArrayPrototype(prototype)
+  return isPlainArrayPrototype(prototype)
+}
+
+/** Whether a prototype is `null` or one realm's intrinsic `Object.prototype`. */
+function isPlainObjectPrototype(prototype: unknown): boolean {
   return prototype === null
     || typeof prototype === 'object' && isIntrinsicObjectPrototype(prototype)
+}
+
+/** Whether an object is a plain or null-prototype record from any JavaScript realm. */
+function hasPlainObjectPrototype(value: object, verdicts: IntrinsicVerdicts): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (prototype === null) return true
+  if (prototype === Object.prototype) return verdicts.object ??= isPlainObjectPrototype(prototype)
+  return isPlainObjectPrototype(prototype)
 }
 
 /** Return every JSON-visible object key, or reject own data JSON would discard. */
@@ -64,9 +84,36 @@ type JsonWalkFrame =
   | { kind: 'array'; source: unknown[]; length: number; index: number; key: number; indices: number[] | undefined; target: JsonValue[] | undefined }
   | { kind: 'object'; source: Record<string, unknown>; keys: string[]; index: number; key: string; target: { [key: string]: JsonValue } | undefined }
 
-/** Validate lossless JSON iteratively, optionally materializing a detached snapshot. */
+/** Walks started and milliseconds spent in them since the last {@link takeJsonWalkStats}. */
+const jsonWalks = { calls: 0, milliseconds: 0 }
+
+/**
+ * Read and reset the count and total time of the lossless JSON walks that {@link snapshotJsonValue} and
+ * {@link isJsonValue} ran since the previous call, for load reports.
+ * @returns the walks started and the milliseconds spent in them.
+ */
+export function takeJsonWalkStats(): { readonly calls: number; readonly milliseconds: number } {
+  const taken = { ...jsonWalks }
+  jsonWalks.calls = 0
+  jsonWalks.milliseconds = 0
+  return taken
+}
+
+/** Validate lossless JSON iteratively, optionally materializing a detached snapshot, and count the walk. */
 function walkJsonValue(value: unknown, detach: boolean): JsonValue | true | undefined {
+  const started = performance.now()
+  try {
+    return walkJsonValueUncounted(value, detach)
+  } finally {
+    jsonWalks.calls++
+    jsonWalks.milliseconds += performance.now() - started
+  }
+}
+
+/** Validate lossless JSON iteratively, optionally materializing a detached snapshot. */
+function walkJsonValueUncounted(value: unknown, detach: boolean): JsonValue | true | undefined {
   const ancestors = new Set<object>()
+  const verdicts: IntrinsicVerdicts = {}
   let root: JsonValue | undefined
   let parent: JsonWalkFrame | undefined
   const assign = (item: JsonValue): void => {
@@ -98,7 +145,7 @@ function walkJsonValue(value: unknown, detach: boolean): JsonValue | true | unde
       if (typeof current !== 'object') return undefined
       if (ancestors.has(current)) return undefined
       if (Array.isArray(current)) {
-        if (!hasPlainArrayPrototype(current)) return undefined
+        if (!hasPlainArrayPrototype(current, verdicts)) return undefined
         const length = current.length
         if (Reflect.ownKeys(current).length !== length + 1) return undefined
         const target = detach ? [] as JsonValue[] : undefined
@@ -111,7 +158,7 @@ function walkJsonValue(value: unknown, detach: boolean): JsonValue | true | unde
         }
         frames.push({ kind: 'array', source: current, length: indices?.length ?? length, index: 0, key: 0, indices, target })
       } else {
-        if (!hasPlainObjectPrototype(current)) return undefined
+        if (!hasPlainObjectPrototype(current, verdicts)) return undefined
         const keys = enumerableStringKeys(current)
         if (keys === undefined) return undefined
         const target = detach ? {} as { [key: string]: JsonValue } : undefined
@@ -190,15 +237,30 @@ export function deepEqualJson(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Objects whose whole graph a finished {@link deepFreeze} walk froze. A frozen object's properties cannot change,
+ * so nothing below one needs visiting again.
+ */
+const deeplyFrozen = new WeakSet<object>()
+
+/** Fewest nodes a subtree needs for its root to be remembered; a smaller one is cheaper to walk again than to look up. */
+const REMEMBERED_SUBTREE_NODES = 256
+
+/**
  * Deep-freeze an object graph in place while leaving live AbortSignal objects mutable.
+ *
+ * A subtree this function already froze through is not walked again: a request header that shares its tool schemas with
+ * the one before is only visited where it is new. A frozen object this function did not freeze through still has its
+ * children frozen.
  * @param value - value to freeze.
  * @returns the same value after every reachable enumerable child is frozen.
  */
 export function deepFreeze<T>(value: T): T {
   const seen = new WeakSet<object>()
+  let visited = 0
   const pending: (
     | { kind: 'visit'; node: unknown }
     | { kind: 'property'; source: Record<string, unknown>; key: string }
+    | { kind: 'done'; node: object; before: number }
   )[] = [{ kind: 'visit', node: value }]
   while (pending.length > 0) {
     const task = pending.pop()
@@ -208,12 +270,20 @@ export function deepFreeze<T>(value: T): T {
       pending.push({ kind: 'visit', node: task.source[task.key] })
       continue
     }
+    if (task.kind === 'done') {
+      // Reached only when every child of the node was visited without a throw, so what it holds is frozen through.
+      if (visited - task.before >= REMEMBERED_SUBTREE_NODES) deeplyFrozen.add(task.node)
+      continue
+    }
     const node = task.node
     if (node === null || typeof node !== 'object') continue
     if (node instanceof AbortSignal) continue
     if (seen.has(node)) continue
     seen.add(node)
+    if (deeplyFrozen.has(node) && Object.isFrozen(node)) continue
     Object.freeze(node)
+    visited++
+    pending.push({ kind: 'done', node, before: visited })
     const keys = Object.keys(node)
     for (let index = keys.length - 1; index >= 0; index--) {
       const key = keys[index]

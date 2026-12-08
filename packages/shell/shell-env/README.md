@@ -50,7 +50,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-Contributors must declare every key they return; returning an undeclared or non-string value fails the call with `ShellEnvError` (`SHELL_ENV_CONTRIBUTION_INVALID`). Registration is disposed with the registering plugin, so hot-reloading a plugin removes its facts.
+Contributors must declare every key they return; returning an undeclared or non-string value fails the call with `ShellEnvError` (`SHELL_ENV_CONTRIBUTION_INVALID`). Registration is disposed with the registering plugin, so hot-reloading a plugin removes its facts. A plugin that presets list is mounted once for each preset revision, so one process can run several mounts of it: a contributor registered with `shared: true` may be registered again under its name with the same variables. The registry keeps one contributor, resolved by the oldest registration still live, and removes it when the last registration is disposed; a registration that is not shared rejects a second one.
 
 ### Choosing the Harness home
 

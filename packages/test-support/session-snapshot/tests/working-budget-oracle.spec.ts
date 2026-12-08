@@ -23,7 +23,7 @@ describe('recorded working-budget expectations', () => {
         '~/work/dsh-log-snap-B54lk8/.dsh/visualize/sessions/session-00000000-0000-4000-8000-000000000001/']]) }
     const measured = deriveWorkingBudgetExpectations(native)
     const prices = [...measured.values()]
-    // Tools contribute a shared prefix. The first visualization result introduces the largest history delta.
+    // Tool descriptions contribute the same prefix to every request; this case owns the history and path deltas.
     expect(prices.map(count => count - prices[0]!)).toEqual([0, 6292, 6581, 6731])
     const absolute = deriveWorkingBudgetExpectations(original)
     expect([...absolute.values()].slice(0, 2)).toEqual([...measured.values()].slice(0, 2))

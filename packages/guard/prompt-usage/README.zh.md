@@ -86,7 +86,7 @@ modelRetryPolicy:
 |---|---|
 | [`src/index.ts`](src/index.ts) | 显式路由、请求筛选、测量时机与错误结束 |
 | [`src/assess.ts`](src/assess.ts) | 路由校验与纯函数的双阈值判定 |
-| [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | 真实应用与 Loader，加载桌面版正式配置项，配合模拟的丢失线路 |
+| [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | 真实应用与 Loader，守卫配置项由测试提供，重试策略取桌面版正式配置，配合模拟的丢失线路 |
 
 </details>
 

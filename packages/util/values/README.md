@@ -49,7 +49,7 @@ const snapshot = snapshotJsonValue(input) as JsonValue
 
 ### Publish, compare, or retain keyed values
 
-`deepFreeze(value)` freezes an object graph in place and returns the same value. It walks enumerable string-keyed children and deliberately leaves live `AbortSignal` objects mutable. `deepEqualJson(a, b)` compares JSON-compatible arrays and records structurally; callers must validate hostile or unconstrained values before comparison.
+`takeJsonWalkStats()` returns and resets the number of walks `isJsonValue()` and `snapshotJsonValue()` ran and the milliseconds they took, so a Host can report how much of a minute went to JSON validation. `deepFreeze(value)` freezes an object graph in place and returns the same value. It walks enumerable string-keyed children and deliberately leaves live `AbortSignal` objects mutable. A subtree of 256 or more nodes that a call froze through completely is remembered, so a later call that reaches the same subtree does not walk it again; a frozen object that no call froze through still has its children frozen. `deepEqualJson(a, b)` compares JSON-compatible arrays and records structurally; callers must validate hostile or unconstrained values before comparison.
 
 `WeakMapWithValues<Key, Value>` combines weak object-key lookup with a strongly retained, insertion-ordered `values` set. Each value belongs to one key. The owner must call `delete(key)` or `clear()` at the corresponding lifecycle boundary; the collection does not perform automatic cleanup.
 

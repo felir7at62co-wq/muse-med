@@ -24,7 +24,7 @@ import { en, zh } from '../src/client/task-manager-locales.ts'
 import css from '../src/client/TaskManagerPage.module.css'
 import modalCss from '../../ui-primitives/src/Modal.module.css'
 import pluginsCss from '../../ui-plugin-manager/src/client/PluginManagerPage.module.css'
-import { pinSystemZone } from './zone-fixture.ts'
+import { pinSystemZone, zoneDifferingFrom } from './zone-fixture.ts'
 
 /** The Modal layer's own padding, which the delete dialog's cap has to clear. */
 const MODAL_LAYER_PADDING = 24
@@ -133,6 +133,11 @@ afterEach(() => {
 
 /** Device zone the cases pin. */
 const DEVICE_ZONE = 'Asia/Shanghai'
+/**
+ * The zone this runner really formats in, read before any case pins the system zone: `pinSystemZone` changes only what
+ * `resolvedOptions` reports, so `Intl` keeps formatting in this zone.
+ */
+const RUNNER_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 /** Reference instant for static schedule assertions; timers retain their real scheduling. */
 const FIXTURE_NOW = Date.parse('2026-09-18T12:00:00.000Z')
 /** Elements whose `scrollIntoView` the open pickers called, in call order. */
@@ -1701,11 +1706,14 @@ describe('Task manager details', () => {
   })
 
   it('states the next run in the device zone even when the rule stores another one', () => {
-    const stored: Entry = { ...daily, rrule: 'DTSTART;TZID=America/New_York:20261001T230000\nRRULE:FREQ=DAILY' }
+    // A rule zone that differs, at this instant, from the zone `Intl` formats in and from the pinned device zone: on a runner
+    // whose own zone shares New York's offset the next-run stamp would otherwise equal the rule-zone wall clock.
+    const ruleTimeZone = zoneDifferingFrom(daily.scheduledAt, RUNNER_ZONE, DEVICE_ZONE)
+    const stored: Entry = { ...daily, rrule: `DTSTART;TZID=${ruleTimeZone}:20261001T230000\nRRULE:FREQ=DAILY` }
     mount({ records: [stored] })
     const locale = en['time.locale']
     const ruleZone = new Intl.DateTimeFormat(locale, {
-      timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric',
+      timeZone: ruleTimeZone, month: 'short', day: 'numeric', year: 'numeric',
       hour: '2-digit', minute: '2-digit', hour12: false,
     }).format(Date.parse(stored.scheduledAt))
     const device = absoluteNextRun(stored.scheduledAt, en)
@@ -1718,9 +1726,9 @@ describe('Task manager details', () => {
     expect(nextRunTime(detail)?.textContent).toBe(device)
     // The rule keeps stating its own zone where the zone belongs.
     const frequency = frequencyText(stored, en)
-    expect(frequency).toContain(zoneLabel('America/New_York', makeTranslate(en)))
+    expect(frequency).toContain(zoneLabel(ruleTimeZone, makeTranslate(en)))
     expect(within(detail).getByRole('button', { name: new RegExp('^' + en['timing.zone'] + ' ') }).textContent)
-      .toContain(zoneLabel('America/New_York', makeTranslate(en)))
+      .toContain(zoneLabel(ruleTimeZone, makeTranslate(en)))
   })
 
   /**
@@ -2481,7 +2489,9 @@ describe('timing pickers', () => {
 
   it('opens the month grid on the stored day, marks today, and stages a picked day', () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-10-14T12:00:00.000Z'))
+    // Noon on the 14th in the runner's own zone: the grid marks today by the device's calendar, and no single UTC instant falls on
+    // the same calendar day in every zone (12:00Z is already the 15th in Auckland).
+    vi.setSystemTime(new Date(2026, 9, 14, 12, 0, 0))
     try {
       const h = mount({ records: [at] })
       openEditor('Review release')

@@ -120,6 +120,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on session/event',
     'on tools/execute',
     'on tools/post-execute',
+    'on tools/post-execute',
     'on tools/pre-execute',
     'on tools/execute',
     // money.js: the person's money read for each step's quota note.

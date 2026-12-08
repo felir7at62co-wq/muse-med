@@ -183,7 +183,9 @@ export async function readVideoSourceReview(ctx: Context, session: Session, inpu
   const issues = unmapped.length === 0 ? [] : [`Target lines without source mappings: ${unmapped.join(', ')}.`]
   for (const [index, timeline] of read.timelines.entries()) {
     if (timeline.speech === undefined) issues.push(`Mapping ${index + 1} has no current saved ASR. `
-      + 'Only its supplied images can be compared; dialogue and original sound remain unverified.')
+      + 'Only its supplied images can be compared; dialogue and original sound remain unverified. '
+      + "Run audio_transcribe on that episode's source video (an existing receipt is reused) so its ASR is saved, then review again; "
+      + 'a transcript made any other way is not recognised.')
   }
   return { manifest, ...read, coverage_complete: unmapped.length === 0, issues }
 }

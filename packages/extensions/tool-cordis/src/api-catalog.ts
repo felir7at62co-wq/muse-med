@@ -4757,7 +4757,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'register(contributor: BashEnvContributor): () => void',
-        description: 'Register one environment contributor. Names and keys are unique; built-in keys are reserved. Registration is disposed with the calling plugin fiber.',
+        description: 'Register one environment contributor. Names and keys are unique; built-in keys are reserved; a shared contributor may be registered again under its name with the same variables. Registration is disposed with the calling plugin fiber.',
         parameters: [{ name: 'contributor', description: 'declared key ownership and per-execution resolver.' }],
         returns: 'the disposer that unregisters the contribution.',
       },
@@ -7512,7 +7512,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BashEnvContributor',
-    declaration: 'export interface BashEnvContributor {\n    name: string;\n    variables: Readonly<Record<DshEnvironmentKey, BashEnvVariable>>;\n    resolve(execution: ToolExecution): Readonly<Partial<Record<DshEnvironmentKey, string>>>;\n}',
+    declaration: 'export interface BashEnvContributor {\n    name: string;\n    variables: Readonly<Record<DshEnvironmentKey, BashEnvVariable>>;\n    shared?: boolean;\n    resolve(execution: ToolExecution): Readonly<Partial<Record<DshEnvironmentKey, string>>>;\n}',
   },
   {
     name: 'BashEnvVariable',

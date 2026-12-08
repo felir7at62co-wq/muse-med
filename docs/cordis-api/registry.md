@@ -30,7 +30,7 @@ Shorthand for `ctx.plugin({ inject, apply: callback })`: the callback is unloade
 
 **Returns** the fiber; awaiting it settles once loading finished.
 
-[Source](../../vendor/cordis/src/registry.ts#L176)
+[Source](../../vendor/cordis/src/registry.ts#L178)
 
 ### ctx.plugin(plugin, ...args)
 
@@ -53,7 +53,7 @@ Load a plugin in the current context.
 
 **Returns** the fiber; awaiting it settles once loading finished (rejecting on config or startup errors).
 
-[Source](../../vendor/cordis/src/registry.ts#L185)
+[Source](../../vendor/cordis/src/registry.ts#L187)
 
 ## Plugin
 
@@ -110,6 +110,8 @@ namespace Plugin {
     name?: string
     /** Every live fiber of this plugin (one per `ctx.plugin()` call). */
     fibers: DisposableList<Fiber>
+    /** The live fibers of this plugin that declare each service name in `inject`, so a service change visits only them. */
+    injectors: Map<string, Set<Fiber>>
     /** The executable entrypoint all fibers share (registry identity key). */
     callback: globalThis.Function
     /** Standard-schema validator applied to each fiber's config. */

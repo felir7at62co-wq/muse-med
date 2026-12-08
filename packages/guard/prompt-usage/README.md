@@ -86,7 +86,7 @@ The loop records the discarded reply as a log-only `assistant/attempt`. When the
 |---|---|
 | [`src/index.ts`](src/index.ts) | Explicit routes, request selection, measurement timing and the error finish |
 | [`src/assess.ts`](src/assess.ts) | Route validation and the pure two-threshold verdict |
-| [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | Real app/Loader with the shipped Desktop rows and a synthetic dropping lane |
+| [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | Real app/Loader with the guard row supplied by the test, the shipped Desktop retry policy and a synthetic dropping lane |
 
 </details>
 

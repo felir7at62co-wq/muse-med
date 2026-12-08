@@ -27,6 +27,21 @@ it.each(['内', '外'])('warns, without failing, when a leftover day-or-night ma
     errors: [], warnings: [expect.stringContaining('写着日夜待核；按画面和前后场次写日或夜')] })
 })
 
+it.each(['傍晚', '清晨', '晨', '早晨', '黄昏', '凌晨', '上午', '中午', '下午', '午后', '白天', '夜晚', '昏'])(
+  'warns, without failing, when a scene heading writes the time of day as %s instead of 日 or 夜', (word) => {
+    const facts = screenplayFacts(`第1集\n1-1 客厅 ${word} 内\n人物：甲\n▲甲看着桌上的白纸。\n甲：先核对。`, limits)
+    expect(facts.error_count).toBe(0)
+    expect(facts.warning_count).toBe(1)
+    expect(facts.episodes[0]?.warnings).toEqual([expect.stringContaining(`写着「${word}」；场次行日夜只取「日」或「夜」，按画面光线归成其一`)])
+  })
+
+it('does not warn for a scene heading that already writes 日 or 夜', () => {
+  for (const time of ['日', '夜']) {
+    const facts = screenplayFacts(`第1集\n1-1 客厅 ${time} 内\n人物：甲\n▲甲看着桌上的白纸。\n甲：先核对。`, limits)
+    expect(facts).toMatchObject({ error_count: 0, warning_count: 0 })
+  }
+})
+
 it.each([
   ['a scene without a cast line', '第1集\n1-1 门口 日 外\n▲甲开门。\n甲：进来。', '下一行不是「人物：」行'],
   ['a placeholder speaker', '第1集\n1-1 门口 日 外\n人物：甲\n▲甲开门。\n某人：进来。', '是占位名'],

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Real app/Loader test of the Desktop retry policy with the optional prompt-usage
- * guard and synthetic replies from the recorded Yunying incident.
+ * Real app/Loader test of the prompt-usage-guard row under the shipped Desktop retry policy: only model
+ * responses are synthetic, emulating the Yunying lane that drops tool definitions. The shipped Desktop
+ * profile no longer mounts the guard (the Yunying route left the catalog in r40), so the test supplies the row.
  */
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
@@ -13,7 +14,6 @@ import { createUserMessage, expandAssistantStream, LlmAdapter, resolveRetryPolic
 import type { GenerateOptions, NormalRetryPolicyConfig, ResolvedRetryPolicy, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { ROUTE } from './incident.ts'
 
 const [configPath, scenario] = process.argv.slice(2)
 if (!configPath) throw new Error('expected real Loader config path')
@@ -21,7 +21,8 @@ if (scenario !== 'recover' && scenario !== 'exhausted') throw new Error('expecte
 const uninstall = installFailLoud('prompt-usage-loader-test')
 let ctx: Context | undefined
 
-const { provider: PROVIDER, model: MODEL } = ROUTE
+const PROVIDER = 'muse-cloud-yunying'
+const MODEL = 'gemini-3.1-pro'
 const CODE = 'PROMPT_USAGE_SHORTFALL'
 const DROPPED = 'I am not running inside the client, so I will write the content directly.'
 
@@ -62,14 +63,12 @@ try {
     '../../../../../apps/desktop-host/config/desktop.cordis.patch.yml', import.meta.url,
   )))
   const rows = desktop.flatMap(patch => patch.insert ?? [])
-  const guardRows = rows.filter(row => row.id === 'prompt-usage-guard')
-  const guard = { id: 'prompt-usage-guard', name: '@deepseek-ai/dsh-prompt-usage', config: { routes: [ROUTE] } }
-  assert.ok(guardRows.length <= 1, 'expected at most one Desktop prompt-usage guard row')
-  const [desktopGuard] = guardRows
-  if (desktopGuard) {
-    assert.equal(desktopGuard.name, guard.name)
-    assert.deepEqual(desktopGuard.config, guard.config)
-  }
+  // The row the Desktop profile carried while it shipped the guard, mounted here beside the shipped retry policy.
+  const guardRows = [{
+    id: 'prompt-usage-guard',
+    name: '@deepseek-ai/dsh-prompt-usage',
+    config: { routes: [{ provider: PROVIDER, model: MODEL, minToolSchemaRatio: 1, minEstimateRatio: 0.5 }] },
+  }]
   // The shipped policy; only the backoff is shortened below.
   const shippedPolicy: NormalRetryPolicyConfig = {
     mode: 'normal', maxRetries: 8,
@@ -82,9 +81,7 @@ try {
   const goalConfig: unknown = desktop.find(patch => patch.id === 'goal-round-driver')?.config
   assert.deepEqual(field(goalConfig, 'transientErrorResume'), { maxAttempts: 3, delayMs: 120000, codes: ['SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED'] })
 
-  // The Bot overlay may leave the optional Yunying guard disabled. Exercise it
-  // in this temporary composition with the verified Desktop retry policy.
-  ctx = await boot('prompt-usage-loader-test', configPath, [{ insert: [desktopGuard ?? guard] }])
+  ctx = await boot('prompt-usage-loader-test', configPath, [{ insert: guardRows }])
   const loaded = ctx
   // Only the backoff is shortened; codes, mode and retry count are the shipped values.
   const policy = resolveRetryPolicy({ ...shippedPolicy, backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } }, 'shipped muse-account modelRetryPolicy')
@@ -133,7 +130,7 @@ try {
     final_text_recovered: JSON.stringify(messages.at(-1)?.data.message.content ?? []).includes('Recovered answer.'),
     rejected_text_in_later_requests: laterRequests.some(text => text.includes(DROPPED)),
     turn_end: turnEnd?.data.reason.kind === 'error' ? turnEnd.data.reason.error.code : turnEnd?.data.reason.kind,
-    desktop_retry_policy_verified: true,
+    shipped_retry_policy_loaded: true,
     plugin_disposal_completed: true,
   }
   await writeFile(join(process.cwd(), 'result.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' })

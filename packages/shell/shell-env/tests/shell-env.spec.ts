@@ -270,6 +270,74 @@ describe('ShellEnvRegistry', () => {
     expect(registry.collect(execution())).not.toHaveProperty('DSH_EXPLICIT_DISPOSAL')
   })
 
+  describe('a shared contributor', () => {
+    const variables = { DSH_SHARED_FACT: { description: 'A fact several mounts of one plugin declare.' } }
+    const shared = (answer: string, overrides: Partial<Parameters<ShellEnvRegistry['register']>[0]> = {}): Parameters<ShellEnvRegistry['register']>[0] => ({
+      name: 'shared-fact', shared: true, variables, resolve: () => ({ DSH_SHARED_FACT: answer }), ...overrides,
+    })
+
+    it('is registered by several mounts as one contributor, resolved by the oldest live registration', () => {
+      const registry = new ShellEnvRegistry(new Context(), { dshHome: './test-dsh-home' })
+      const disposeFirst = registry.register(shared('first'))
+      const disposeSecond = registry.register(shared('second'))
+      const disposeThird = registry.register(shared('third'))
+
+      expect(registry.list()).toEqual([{ contributor: 'shared-fact', description: variables.DSH_SHARED_FACT.description, key: 'DSH_SHARED_FACT' }])
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('first')
+      disposeFirst()
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('second')
+      disposeThird()
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('second')
+      expect(registry.list()).toHaveLength(1)
+      disposeSecond()
+      expect(registry.list()).toEqual([])
+      expect(registry.collect(execution())).not.toHaveProperty('DSH_SHARED_FACT')
+    })
+
+    it('frees its key and name once the last registration is disposed, and once a registration is disposed twice', () => {
+      const registry = new ShellEnvRegistry(new Context(), { dshHome: './test-dsh-home' })
+      const disposeFirst = registry.register(shared('first'))
+      const disposeSecond = registry.register(shared('second'))
+      disposeFirst()
+      disposeFirst()
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('second')
+      disposeSecond()
+
+      expect(() => registry.register({ name: 'other', variables, resolve: () => ({ DSH_SHARED_FACT: 'other' }) })).not.toThrow()
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('other')
+    })
+
+    it('follows the plugin fibers that register it', async () => {
+      const ctx = new Context()
+      const registry = new ShellEnvRegistry(ctx, { dshHome: './test-dsh-home' })
+      const mount = (answer: string) => ctx.plugin({ name: `mount-${answer}`, apply(inner: Context) { inner.effect(() => registry.register(shared(answer))) } })
+      const first = mount('first')
+      const second = mount('second')
+      await Promise.all([first.await(), second.await()])
+
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('first')
+      await first.dispose()
+      expect(registry.collect(execution()).DSH_SHARED_FACT).toBe('second')
+      await second.dispose()
+      expect(registry.list()).toEqual([])
+    })
+
+    it('still rejects what is not a second registration of the same shared declaration', () => {
+      const registry = new ShellEnvRegistry(new Context(), { dshHome: './test-dsh-home' })
+      registry.register(shared('first'))
+      expect(() => registry.register(shared('second', { variables: { DSH_SHARED_FACT: { description: 'Another description.' } } })))
+        .toThrow(/already registered with different variables/)
+      expect(() => registry.register(shared('second', { variables: { DSH_SHARED_FACT: variables.DSH_SHARED_FACT, DSH_EXTRA_FACT: { description: 'More.' } } })))
+        .toThrow(/already registered with different variables/)
+      expect(() => registry.register(shared('second', { shared: false }))).toThrow(/already registered/)
+      expect(() => registry.register({ name: 'thief', variables, resolve: () => ({}) })).toThrow(/DSH_SHARED_FACT.*shared-fact/)
+
+      const plain = new ShellEnvRegistry(new Context(), { dshHome: './test-dsh-home' })
+      plain.register(shared('plain', { shared: false }))
+      expect(() => plain.register(shared('second'))).toThrow(/already registered/)
+    })
+  })
+
   it('the plugin registers the service with no contributors on load', async () => {
     const ctx = new Context()
     await ctx.plugin(BashEnvPlugin)
