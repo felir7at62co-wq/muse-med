@@ -694,6 +694,29 @@ test('tasks.list answers in pages, cuts a long note and says so, and gives the w
  } finally{fixture.close();}
 });
 
+test('a script the folder library took in as 定稿 is marked as not confirmed by anyone, and a lead can take it back out',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'转写收口'});
+  // What the folder sync leaves: 定稿 from its description, nobody behind it.
+  state.prepare("UPDATE scripts SET status='final',source='folder',final_by=NULL,final_at=NULL WHERE id=?").run(id);
+  const lead=fixture.contextOfViewer('u2'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const row=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(row.final_unconfirmed,true);
+  assert.equal(Object.hasOwn(row,'final_by'),false,'the account stays out of the list');
+  assert.equal((await abilities.get('scripts.read').run(lead,{id})).script.final_unconfirmed,true);
+  // Taking it back out works although nobody finalized it; a script that is not final says so.
+  const plan=await abilities.get('scripts.unfinal').plan(lead,{id});
+  await abilities.get('scripts.unfinal').commit(lead,plan);
+  assert.equal(state.prepare('SELECT status FROM scripts WHERE id=?').get(id).status,'checking');
+  const after=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(after.final_unconfirmed,undefined);
+  await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{id}),error=>error.code==='invalid'&&/不是定稿/.test(error.reason));
+  await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{scriptId:id}),error=>error.code==='invalid'&&/参数 id/.test(error.reason));
+ } finally{fixture.close();}
+});
+
 test('scripts.list takes a page size and a brief form that keeps what picks a script out',async()=>{
  const fixture=await readFixture();
  try{

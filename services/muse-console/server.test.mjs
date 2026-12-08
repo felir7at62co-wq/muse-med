@@ -2147,6 +2147,21 @@ test('tags on the web: whoever may change the script sets all three kinds in one
  }finally{await app.close();}
 });
 
+test('a 定稿 that only the folder import made says so on the list and the script page; one a person finalized does not',async()=>{
+ const app=await serve();
+ try{
+  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const imported=script('folder:入库的','入库的剧'),checked=script('folder:复核的','复核的剧');
+  app.state.prepare("UPDATE scripts SET final_by='u3',final_at=5 WHERE id=?").run(checked);
+  backfillOrigins(app.state,1);
+  const mark=/入库定稿·未人工确认/g;
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.equal((list.match(mark)??[]).length,1,'only the one nobody finalized is marked');
+  assert.match(await (await app.get('c','/console/scripts/'+imported)).text(),mark);
+  assert.doesNotMatch(await (await app.get('c','/console/scripts/'+checked)).text(),mark);
+ }finally{await app.close();}
+});
+
 test('风格 on the web: the library shows 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with their numbers and filters by them, the script page sets it, and the candidate list takes it as a filter',async()=>{
  const data={rankOptions:async()=>({...RANK_OPTIONS,categories:[{id:'manju',label:'漫剧',hint:'3D 漫剧'},{id:'ai',label:'AI剧',hint:'AI 真人短剧'},{id:'real',label:'真人剧',hint:null}]})};
  const app=await serve({data});

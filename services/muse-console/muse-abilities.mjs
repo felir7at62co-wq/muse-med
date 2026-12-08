@@ -299,7 +299,7 @@ export function abilitiesFor(reach){
 
  if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
   summary:'今天、7 天、本月或上月的用量。聊天按 Token 计费，也花钱。钱以 `ledger` 为准（单位分，已花含聊天；`ledger.services` 里的语言模型一项是聊天的钱）；'
-   +'外层的请求记录里，聊天只有 Token 数，`totalFen` 只算出图和出片。分部门、分人、分模型排行。'
+   +'外层的请求记录里，聊天只有 Token 数，`totalFen` 只算出图和出片。分部门、分人、分模型排行，不按项目分：一个项目花了多少，看 generations.list 带 `project`（逐条，一条一个 `fen`），或 usage.person 的分项目（一个人的）。'
    +'组长只看自己和组员，`scope` 说明覆盖谁，不是全公司时回复要照 `coverageNote` 说明。金额单位是分。',
   args:{range:'today、7d、month、last，默认 month',kind:'all、language、image、video，默认 all'}}));
  add({name:'usage.person',kind:'read',title:'用量：一个人',asker:'account',
@@ -510,7 +510,7 @@ export function abilitiesFor(reach){
 
 /** A drama's claim, its archived state and the version a change is planned against. */
 const dramaOf=(ctx,id)=>{
- if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
+ if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid','参数 id 要填剧本编号（整数），不是 scriptId 或书名');
  const found=getScript(ctx.state,Number(id));
  if(found===null)throw fail('not_found');
  return found;
@@ -608,8 +608,8 @@ add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner'
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
   const version=Number.isSafeInteger(Number(args.version))?Number(args.version):found.script.current_version;
-  if(version!==found.script.current_version)throw fail('conflict');
-  if(found.script.status==='final')throw fail('invalid');
+  if(version!==found.script.current_version)throw fail('conflict','当前版本已经不是 '+version+' 了，先读一遍再定稿');
+  if(found.script.status==='final')throw fail('invalid','这部剧本已经是定稿');
   return {do:'scripts.finalize',id:found.script.id,version,
    card:[`定稿：${found.script.title}`,`第 ${version} 版，${found.script.episodes} 集。定稿以后谁都不能直接改，要改先撤回。`].join('\n')};
  },
@@ -620,8 +620,8 @@ add({name:'scripts.unfinal',kind:'change',title:'剧本：撤回定稿',asker:'o
  args:{id:'剧本编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
-  if(!scriptActions.mayWithdrawFinal(ctx))throw fail('forbidden');
-  if(found.script.status!=='final')throw fail('invalid');
+  if(!scriptActions.mayWithdrawFinal(ctx))throw fail('forbidden','撤回定稿只有组长、管理员和主人能做');
+  if(found.script.status!=='final')throw fail('invalid','这部剧本现在不是定稿，不用撤回');
   return {do:'scripts.unfinal',id:found.script.id,card:[`撤回定稿：${found.script.title}`,
    '撤回以后回到待查，可以继续改。'].join('\n')};
  },

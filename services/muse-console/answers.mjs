@@ -14,7 +14,7 @@
 import {usageData,personData,recordsData,recordsSpend,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
 import {quotaPeople,quotaQuery,filterQuotaPeople,walletWords} from './quota-people.mjs';
 import {manages,canSee} from './access.mjs';
-import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader,unconfirmedFinal} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {categoryId} from './categories.mjs';
@@ -185,7 +185,7 @@ export const answers={
   // `who` is who saved the current version, 「人名 · Bot名」 as the pages show it (who.mjs). A drama under exam stays
   // listed with `exam`, so Muse knows it exists and why it cannot be fetched.
   const who=whoFor(ctx),held=heldFor(ctx);
-  const rows=listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
+  const rows=listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,final_by,...row})=>({...row,...unconfirmedFinal({...row,final_by})?{final_unconfirmed:true}:{},who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
    ...held(row.id)===null?{}:{exam:held(row.id)}}));
   // `brief` keeps what picks a script out of the list: which one it is, how far it is, and who has it (the rest is in scripts.read).
   const brief=({id,title,kind,episodes,state,status,hold,exam})=>({id,title,kind,episodes,state,status,hold:hold===null?null:{groupName:hold.groupName,who:hold.who},...exam===undefined?{}:{exam}});
@@ -267,7 +267,7 @@ export const answers={
   const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,claim,...shown}=script;
-  return {script:{...shown,hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+  return {script:{...shown,...unconfirmedFinal({...shown,final_by})?{final_unconfirmed:true}:{},hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
    // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
    madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },

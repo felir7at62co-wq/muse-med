@@ -453,6 +453,12 @@ export const MADE_FROM_KINDS=['swap','adapt','refine'];
  * @returns {'final'|'adapting'|'transcribing'|'checking'|'missing'|string} State.
  */
 export const stateOf=row=>row.status==='final'?'final':MADE_FROM_KINDS.includes(row.kind)?'adapting':row.status;
+/**
+ * A script the folder library took in as 定稿 and no person has finalized: it shows 定稿, but nobody checked it in the console.
+ * @param {{status:string,source:string|null,final_by?:string|null}} row Script row.
+ * @returns {boolean} Whether the 定稿 came from the import alone.
+ */
+export const unconfirmedFinal=row=>row.status==='final'&&row.source==='folder'&&!row.final_by;
 
 // Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id; a 剧壳 script wins over a 剧变 one.
 function officials(db){
@@ -750,7 +756,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  const lineageOf=lineageReader(db),tagsOf=tagReader(db);
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
- const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,final_by,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,(SELECT account FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_account,(SELECT coalesce(bot,CASE WHEN source='muse' THEN scripts.source_ref END) FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_bot,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
   .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null,
    lineage:lineageOf(row.id),tags:tagsOf(row.id)}))
   .filter(row=>(!source||row.lineage.origin.source===source)&&(!method||row.lineage.method?.value===method)&&(!pending||row.lineage.pending!==null)&&(!sourceClass||sourceClassOf(row.lineage)===sourceClass))
