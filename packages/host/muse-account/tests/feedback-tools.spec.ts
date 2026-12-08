@@ -140,6 +140,13 @@ async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger
   return { ctx, agent, client, cwd, fiber, run }
 }
 
+/** Model a fully confined Windows provider for publication lifecycle tests. */
+function useFullProviderFixture(ctx: Context): void {
+  if (process.platform === 'win32') vi.spyOn(ctx.sandbox, 'confine').mockImplementation(async argv => ({
+    argv: [...argv], enforcement: 'full', denialSignatures: [], runnerFailureRules: [],
+  }))
+}
+
 it('saves relative to the Session working directory after a directory change', async () => {
   const { ctx, agent, client, cwd, run } = await attachmentFixture('danger-full-access')
   const child = join(cwd, 'child')
