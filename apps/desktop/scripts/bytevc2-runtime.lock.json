@@ -43,10 +43,10 @@
     },
     "win-x64": {
       "archive": {
-        "filename": "hongguo-downloader-8.9-win-x64.zip",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-win-x64.zip",
-        "bytes": 146977850,
-        "sha256": "3cf848c43ced0ed6436c355153c56907460f0f6bf888fd865b0f1ef57251282c"
+        "filename": "hongguo-downloader-8.9-win-x64-setup.exe",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-win-x64-setup.exe",
+        "bytes": 169721842,
+        "sha256": "35e0491d5bf507d8c2e09a89c40545dffbaa151e845991eadabcb91fef3d620c"
       },
       "source": {
         "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",

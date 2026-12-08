@@ -40,7 +40,7 @@ export function validateBytevc2RuntimeLock(value: unknown): Bytevc2RuntimeLock {
     || Object.keys(lock.targets).length !== targets.length) throw new Error('ByteVC2 runtime: invalid release')
   for (const target of targets) {
     const entry = lock.targets[target]
-    const archiveName = `hongguo-downloader-${lock.release}-${target}.zip`
+    const archiveName = `hongguo-downloader-${lock.release}-${target === 'win-x64' ? 'win-x64-setup.exe' : `${target}.zip`}`
     if (typeof entry !== 'object' || entry === null) throw new Error('ByteVC2 runtime: missing target')
     if (typeof entry.helper !== 'object' || entry.helper === null
       || entry.helper.filename !== bytevc2RuntimeFilename(target)
@@ -175,7 +175,7 @@ export async function prepareBytevc2Runtime(options: {
     await chmod(extractor, 0o755)
     const memberRoot = options.target === 'win-x64' ? 'resources/bin/' : '红果短剧.app/Contents/Resources/bin/'
     for (const name of [bytevc2RuntimeFilename(options.target), ...notices]) {
-      const bytes = execFileSync(extractor, ['e', '-so', '-tzip', archive, `${memberRoot}${name}`],
+      const bytes = execFileSync(extractor, ['e', '-so', options.target === 'win-x64' ? '-t7z' : '-tzip', archive, `${memberRoot}${name}`],
         { timeout: 120_000, maxBuffer: 64 * 1024 ** 2, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
       await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o644 })
     }
