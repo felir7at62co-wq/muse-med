@@ -14,12 +14,13 @@ import { recordEpisodeReview } from './episode-review-status.ts'
 import { episodePaths, shotFileName } from './paths.ts'
 import { deliveryFrameTimeUs, deliveryPictureClockSchema, planDeliveryPictureClock, requireRenderedPicturePts,
   type DeliveryPictureClock } from './picture-clock.ts'
-import { parseShotManifest } from './prepare.ts'
+import { parseShotManifest, verifyPreparedSubtitleClock } from './prepare.ts'
 import { readSourceRecord, sourceRecordPathFor, type DeliveryRenderInputs } from './source-record.ts'
 import { reviewSpeechCoverage } from './speech-coverage.ts'
 import { parseLinePlan, type LinePlanShot } from './speech.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
 import { parseSrtDocument } from './subtitles.ts'
+import { subtitleClockPath } from './subtitle-clock.ts'
 import { parseTimelineDocument } from './timeline.ts'
 import type { DramaRenderReport, Timeline, TimelineClip } from './types.ts'
 import { verifyEpisode, type VerifyInput } from './verify.ts'
@@ -443,6 +444,8 @@ async function checkPreparedSources(project: string, episode: string, render: De
     throw new Error('已准备的选源与工作成片不符，请重新 prepare 和渲染。')
   }
   const reviews = await verifySelectedSourceReviews(paths, rows, true, requireSourceReview, sourceQaVerifier)
+  const sameSourceDialogue = reviews.some(review => review.sameSourceDialogue !== undefined)
+  if (sameSourceDialogue && !requireSpeech) throw Error('同源修音归档需要完整声文检查。')
   const sourceQa = requireSourceReview ? summarizeSourceQa(reviews) : undefined
   if (sourceQa !== undefined && render.source_qa_sha256 !== sourceQa.sha256) {
     throw new Error('当前源片复验与工作成片绑定的OCR或审看版本不同，请重新正式渲染。')
@@ -474,7 +477,7 @@ async function checkPreparedSources(project: string, episode: string, render: De
     }
   }
   if (sourceSha !== await localDigest(paths.sources)) throw new Error('归档期间已准备选源已变化。')
-  return { sourceSha, rows, approved, sourceQa, separateAudio: rows.some(row => hasSeparateAudio(project, row)),
+  return { sourceSha, rows, approved, sourceQa, sameSourceDialogue, separateAudio: rows.some(row => hasSeparateAudio(project, row)),
     reviewedAudioHashes: reviews.map(row => row.audioSha256).filter(sha => sha !== undefined) }
 }
 
@@ -624,6 +627,15 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       policy.delivery.subtitle?.require_no_punctuation === true, requireSpeech ? timeline.clips : undefined)
     const prepared = await checkPreparedSources(project, episode, render, verified.clips,
       requireSpeech, requireSourceReview, input.sourceQaVerifier)
+    const recheckDialogueClock = async () => {
+      if (!prepared.sameSourceDialogue) return
+      const clock = resolve(subtitleClockPath(subtitleSrt))
+      const expectedSha = checked.get(clock)
+      if (!digest(expectedSha)) throw Error('工作成片缺少本次修音对应的字幕对齐记录，请重新渲染。')
+      await verifyPreparedSubtitleClock(subtitleSrt, paths, timeline, undefined, undefined, undefined, true)
+      if (await localDigest(clock) !== expectedSha) throw Error('归档期间修音字幕对齐记录已变化。')
+    }
+    await recheckDialogueClock()
     if (prepared.sourceQa?.files.some(file => checked.get(file.path) !== file.sha256)) {
       throw new Error('正式成片缺少当前OCR及审看文件的来源绑定，请以 resume=true 重新渲染。')
     }
@@ -685,6 +697,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       await assertVideoHashesAllowed(project, [sha256, ...record.inputs, ...render.videos.map(item => item.sha256),
         ...prepared.reviewedAudioHashes])
       const recheckSelection = async () => {
+        await recheckDialogueClock()
         if (draftFont !== undefined && await localDigest(draftFont.snapshot_path) !== draftFont.snapshot_sha256) {
           throw new Error('归档期间原始剪映字体快照已变化。')
         }
