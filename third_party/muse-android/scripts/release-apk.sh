@@ -47,7 +47,8 @@ if [ "$publish" = 1 ]; then
     exit 1
   fi
   master=${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}
-  server=${MUSE_RELEASE_SERVER:-root@118.196.56.250}
+  . "$repo/deploy/common/server-host.sh"
+  server=$(muse_server_destination "${MUSE_RELEASE_SERVER:-}") || exit 1
   if [ "${MUSE_RELEASE_DIRECT:-}" != 1 ] && ! ssh -S "$master" -O check "$server" >/dev/null 2>&1; then
     echo "release-apk: no ssh master connection at $master; start one, or set MUSE_RELEASE_DIRECT=1 to log in with your own key" >&2
     exit 1

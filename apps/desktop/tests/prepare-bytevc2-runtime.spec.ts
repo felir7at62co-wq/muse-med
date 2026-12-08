@@ -62,10 +62,12 @@ async function fixture(target: Bytevc2Target = 'mac-arm64', omit?: string, wrong
 }
 
 it('pins one release and its matching Librempeg source for every Desktop target', () => {
-  expect(lock.release).toBe('8.5')
+  expect(lock.release).toBe('8.9')
   expect(lock.helperRevision).toBe('cb1f8f3eef84999e61b27e2d44664858179bc240')
-  expect(lock.targets['mac-arm64'].archive.sha256).toBe('df90b0632fd147505cd7120b50f1ed4760d4b6dc630d1af8988be6c98bfd3958')
-  expect(lock.targets['mac-x64'].source.sha256).toBe(lock.targets['mac-arm64'].source.sha256)
+  expect(lock.targets['mac-arm64'].archive.sha256).toBe('68ead7c6dd7e3d39addd3b7219b3dc76e8912fcb8ad3816a4c312eafc24e01dc')
+  expect(lock.targets['win-x64'].archive.sha256).toBe('35e0491d5bf507d8c2e09a89c40545dffbaa151e845991eadabcb91fef3d620c')
+  expect(lock.targets['mac-arm64'].source).toEqual(lock.targets['win-x64'].source)
+  expect(lock.targets['mac-x64'].source).toEqual(lock.targets['win-x64'].source)
   for (const bad of [{ ...lock, release: 'latest' }, { ...lock, targets: {} },
     { ...lock, targets: { ...lock.targets, 'win-x64': { ...lock.targets['win-x64'],
       source: { ...lock.targets['win-x64'].source, url: 'https://example.com/source.tar.gz' } } } }]) {
@@ -80,6 +82,24 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares only the %s help
   const source = options.lock.targets[target].source
   expect(await readFile(join(options.output, source.filename))).toEqual(await readFile(join(options.releaseCache, source.filename)))
   await expect(prepareBytevc2Runtime(options)).resolves.toBe(options.output)
+})
+
+it.each(['win-x64', 'mac-arm64'] as const)('prepares a fresh %s output from restored locked inputs while upstream is offline', async (target) => {
+  const original = await fixture(target)
+  const cache = join(original.cache, 'fresh-runner')
+  const restored = join(cache, `v${original.lock.release}`)
+  const output = original.output + '-restored'
+  await mkdir(restored, { recursive: true })
+  const { archive, source } = original.lock.targets[target]
+  for (const { filename } of [archive, source]) {
+    await copyFile(join(original.releaseCache, filename), join(restored, filename))
+  }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('upstream unavailable'))
+  try {
+    await prepareBytevc2Runtime({ target, cache, output, lock: original.lock })
+    await verifyPreparedBytevc2Runtime(output, target, original.lock)
+    expect(fetch).not.toHaveBeenCalled()
+  } finally { fetch.mockRestore() }
 })
 
 it('retains changed installations for inspection instead of silently replacing their helper', async () => {

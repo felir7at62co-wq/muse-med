@@ -92,29 +92,59 @@ it('prepares episode 1 first, then later episodes in episode order, and moves th
   const h = await setup(REVIEW)
   const paths = await drama(h, ['第10集.mp4', '第2集.mp4', '第1集.mp4', '第3集.mp4', '第4集.MP4', '第5集.mp4'])
   const bridge = contentBridge()
+  const requests = vi.spyOn(VideoPrep.prototype, 'request')
+  const waitForPrepared = async (files: readonly string[]): Promise<void> => {
+    const signal = AbortSignal.timeout(60_000)
+    await Promise.all(files.map(async (file) => {
+      const index = requests.mock.calls.findIndex(([, source]) => source.target.displayPath === file)
+      const key = requests.mock.calls[index]?.[0]
+      const prep: unknown = requests.mock.contexts[index]
+      if (!(prep instanceof VideoPrep) || key === undefined) throw new Error(`Preparation was not queued for ${file}`)
+      const ready = async () => prep.state(key)?.status === 'ready' ? true : undefined
+      expect(await prep.await(key, ready, signal)).toEqual({ kind: 'cached', cached: true })
+    }))
+  }
   await h.load({ prepDirectory: h.prepDirectory })
   const first = await status(h)
   expect(first).toMatchObject({ directory: join(h.root, 'drama'), episode_count: 6, read_ahead_through: 3, paused_for_disk: false })
   expect(first.episodes.map(item => [item.episode, item.name])).toEqual([[1, '第1集.mp4'], [2, '第2集.mp4'], [3, '第3集.mp4'],
     [4, '第4集.MP4'], [5, '第5集.mp4'], [6, '第10集.mp4']])
   expect(first.episodes.slice(3).map(item => item.status)).toEqual(['waiting', 'waiting', 'waiting'])
-  await vi.waitFor(async () => {
-    expect((await status(h)).episodes.slice(0, 3).map(item => item.status)).toEqual(['ready', 'ready', 'ready'])
-  }, { timeout: 30_000 })
-  expect(extractedSources(bridge.commands)).toEqual([paths[2], paths[1], paths[3]])
-  // Read only after the third episode is prepared, so no live decode races the recorded background order.
-  await vi.waitFor(async () => {
-    expect((await status(h)).episodes[2]).toMatchObject({ status: 'ready' })
-  }, { timeout: 30_000 })
-  const before = bridge.commands.length
-  expect((await h.ocr({ file_path: 'drama/第3集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
-  // The read starts no media command of its own for the prepared episode; moving the window may prepare later ones.
-  expect(bridge.commands.slice(before).filter(argv => argv.some(value => value === paths[2]))).toEqual([])
-  await vi.waitFor(async () => {
-    const moved = await status(h)
-    expect(moved.read_ahead_through).toBe(5)
-    expect(moved.episodes.map(item => item.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'waiting'])
-  }, { timeout: 30_000 })
+  const initial = [paths[2]!, paths[1]!, paths[3]!]
+  await waitForPrepared(initial)
+  expect((await status(h)).episodes.slice(0, 3).map(item => item.status)).toEqual(['ready', 'ready', 'ready'])
+  expect(extractedSources(bridge.commands)).toEqual(initial)
+  const fourthProbe = Promise.withResolvers<undefined>()
+  const statSource = h.ctx.fs.stat.bind(h.ctx.fs)
+  let probingFourth = false
+  vi.spyOn(h.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+    if (!probingFourth && target.displayPath === paths[4]) {
+      probingFourth = true
+      await fourthProbe.promise
+    }
+    return statSource(target, signal)
+  })
+  const capacityCheck = vi.spyOn(VideoPrep.prototype, 'freeBytes')
+  const registration = vi.spyOn(DramaReadAhead.prototype, 'register')
+  let refresh: Promise<Status> | undefined
+  try {
+    const before = bridge.commands.length
+    expect((await h.ocr({ file_path: 'drama/第3集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
+    // The already-prepared episode requires no decode. Pause the next probe while a status refresh registers the same drama.
+    expect(extractedSources(bridge.commands.slice(before))).not.toContain(paths[3])
+    await vi.waitFor(() => { expect(probingFourth).toBe(true) }, { timeout: 15_000 })
+    const checksBeforeRefresh = capacityCheck.mock.calls.length
+    refresh = status(h)
+    await vi.waitFor(() => { expect(registration).toHaveBeenCalledOnce() }, { timeout: 15_000 })
+    expect(capacityCheck).toHaveBeenCalledTimes(checksBeforeRefresh)
+  } finally {
+    fourthProbe.resolve(undefined)
+    await refresh
+  }
+  await waitForPrepared([paths[4]!, paths[5]!])
+  const moved = await status(h)
+  expect(moved.read_ahead_through).toBe(5)
+  expect(moved.episodes.map(item => item.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready', 'waiting'])
   expect(extractedSources(bridge.commands)).toEqual([paths[2], paths[1], paths[3], paths[4], paths[5]])
   expect((await h.ocr({ file_path: 'drama/第2集.mp4' })).value).toMatchObject({ scan_status: 'complete' })
   expect((await status(h)).read_ahead_through).toBe(5)
@@ -175,6 +205,36 @@ it.each([false, true])('keeps concurrent read-ahead requests in episode order wh
   expect(queued).toEqual(files.map(file => file.target.displayPath))
 })
 
+it('retries the first episode when a tool call is cancelled before it is admitted', async () => {
+  const h = await setup(REVIEW)
+  const [first] = await drama(h, ['第1集.mp4'])
+  const bridge = contentBridge()
+  await h.load({ prepDirectory: h.prepDirectory })
+  const held = Promise.withResolvers<undefined>()
+  const statSource = h.ctx.fs.stat.bind(h.ctx.fs)
+  let inspecting = false
+  vi.spyOn(h.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
+    if (!inspecting && target.displayPath === first) {
+      inspecting = true
+      await held.promise
+    }
+    return statSource(target, signal)
+  })
+  const cancelled = new AbortController()
+  const initial = h.call('drama_prep', { directory: 'drama' }, cancelled.signal)
+  try {
+    await vi.waitFor(() => { expect(inspecting).toBe(true) }, { timeout: 15_000 })
+  } finally {
+    cancelled.abort(new Error('stop the first read-ahead attempt'))
+    held.resolve(undefined)
+  }
+  expect((await initial).isError).toBe(true)
+  await vi.waitFor(async () => {
+    expect((await status(h)).episodes[0]).toMatchObject({ status: 'ready' })
+  }, { timeout: 30_000 })
+  expect(extractedSources(bridge.commands)).toEqual([first])
+}, 60_000)
+
 it('counts the episodes running and queued, and says how far ahead each queued episode waits', async () => {
   const h = await setup(REVIEW)
   await drama(h, ['第1集.mp4', '第2集.mp4', '第3集.mp4'])
@@ -219,6 +279,32 @@ it('says nothing about waiting episodes unless some wait while none runs and the
   expect(readAheadNote(0, 2, true)).toBeUndefined()
   expect(readAheadNote(0, 2, false)).toMatch(/^有 2 集在排队，但现在没有任何一集在处理.*video_ocr 当场识别。$/u)
 })
+
+it('reports the read-ahead note when another drama holds the shared worker', async () => {
+  const h = await setup(REVIEW)
+  await drama(h, ['第1集.mp4'])
+  await mkdir(join(h.root, 'waiting'))
+  await episode(h, 'waiting/第1集.mp4', 'blue')
+  const bridge = contentBridge()
+  const runMedia = bridge.run.getMockImplementation()!
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  bridge.run.mockImplementation(async (...args) => {
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1'))) {
+      started.resolve(undefined)
+      await release.promise
+    }
+    return await runMedia(...args)
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+  try {
+    await status(h)
+    await started.promise
+    const waiting = await run(h, 'waiting')
+    expect(waiting).toMatchObject({ running: 0, queued: 1, episodes: [{ status: 'queued', ahead: 0 }] })
+    expect(waiting.note).toMatch(/^有 1 集在排队.*video_ocr 当场识别。$/u)
+  } finally { release.resolve(undefined) }
+}, 30_000)
 
 it('keeps an unchanged directory\'s registration and lists a changed directory again', async () => {
   const h = await setup(REVIEW)
@@ -445,7 +531,10 @@ it('probes each episode within its own command deadline', async () => {
     const signal = spec.signal
     if (signal === undefined) throw new Error('Expected a probe deadline signal')
     const exited = Promise.withResolvers<Awaited<SubprocessHandle['done']>>()
-    signal.addEventListener('abort', () => { exited.reject(signal.reason) }, { once: true })
+    signal.addEventListener('abort', () => {
+      const reason: unknown = signal.reason
+      exited.reject(reason instanceof Error ? reason : new Error('Probe aborted'))
+    }, { once: true })
     const stdout = Readable.from((async function* () { await exited.promise })())
     started.resolve(signal)
     return { done: exited.promise, stdout, stdin: undefined, stderr: undefined, control: undefined, collected: {}, terminate, waitForExit }

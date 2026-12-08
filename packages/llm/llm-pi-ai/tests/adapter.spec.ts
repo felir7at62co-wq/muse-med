@@ -625,6 +625,37 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.requests).toHaveLength(1)
   })
 
+  it('keeps the HTTP refusal when both response bodies reject cancellation', async () => {
+    const cancel = vi.fn().mockRejectedValue(new Error('response cleanup refused'))
+    const oversized = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(128 * 1024)) },
+      cancel,
+    }), { status: 413 })
+    const response = oversized()
+    const copy = vi.spyOn(response, 'clone').mockReturnValue(oversized())
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
+    try {
+      const ctx = await harness('http://127.0.0.1:1')
+      const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'REQUEST_TOO_LARGE', status: 413 } })
+      expect(cancel).toHaveBeenCalledTimes(2)
+    } finally {
+      copy.mockRestore()
+      request.mockRestore()
+    }
+  })
+
+  it('preserves the fetch cause when no provider response was received', async () => {
+    const cause = Object.assign(new Error('Connect timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', { cause }))
+    try {
+      const ctx = await harness('http://127.0.0.1:1')
+      const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'TRANSPORT' } })
+      expect(JSON.stringify(result.finish)).toContain('UND_ERR_CONNECT_TIMEOUT')
+    } finally { request.mockRestore() }
+  })
+
   it.each([
     ['content_filter', 'CONTENT_FILTER', false],
     ['network_error', 'TRANSPORT', true],
@@ -1514,6 +1545,16 @@ it('resolves the exact pi-ai image budget for screenshot coordinates', () => {
   expect(() => adapter.imageRequestTarget('missing', 'deepseek-flash', IMAGE_REF)).toThrow('does not own provider')
 })
 
+
+it('requests thought summaries on the configured OpenAI-compatible model', async () => {
+  const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+  const ctx = await harness(server.url, { models: [{ id: 'gemini', googleThoughtSummaries: true }, { id: 'plain' }] })
+  const messages = [createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } })]
+  await expect(assemble(ctx, { model: 'gemini', messages })).resolves.toMatchObject({ finish: { kind: 'stop' } })
+  await expect(assemble(ctx, { model: 'plain', messages })).resolves.toMatchObject({ finish: { kind: 'stop' } })
+  expect(server.requests[0]).toMatchObject({ model: 'gemini', extra_body: { google: { thinking_config: { include_thoughts: true } } } })
+  expect(server.requests[1]).not.toHaveProperty('extra_body.google.thinking_config.include_thoughts')
+})
 
 it('adds Google summaries while retaining unrelated payload and nested parameters', () => {
   const body = { model: 'gemini', messages: [{ role: 'user', content: 'hello' }],

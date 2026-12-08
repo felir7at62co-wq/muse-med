@@ -20,7 +20,7 @@ import { hasMedia, realProject, rulesPython, scriptedAccount } from './real-proj
 
 it('rejects missing interpreter configuration before registering the tool', () => {
   const ctx = new Context()
-  expect(() => EpisodeSubtitles.apply(ctx, {})).toThrow('needs source (bundled runtime) or pythonPath')
+  expect(() => { EpisodeSubtitles.apply(ctx, {}) }).toThrow('needs source (bundled runtime) or pythonPath')
 })
 
 it.each(['win32', 'linux'] as const)('resolves the interpreter for the %s bundled layout', async (platform) => {

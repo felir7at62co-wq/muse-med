@@ -14,6 +14,7 @@ import { MemoryCredentials } from '../../../credentials/credentials/tests/memory
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import { ASSET_SYNC_SERVICE, jubianAssetSync, type AssetSyncDeps, type JubianAssetSync } from '../src/asset-sync.ts'
 import * as Jubian from '../src/index.ts'
+import * as projectBinding from '../src/video-recovery-project.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>()
@@ -93,6 +94,7 @@ it('is provided by the loaded plugin and registers a project image once under it
     expect(await sync?.selectVersion(picked)).toMatchObject({ state: 'matchable', materialId: 802 })
     await expect(sync?.selectVersion({ ...picked, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
     await expect(sync?.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(await sync?.publish(request)).toMatchObject({ state: 'matchable', assetId: 601, materialId: 802 })
     expect(casts).toEqual(['/aigc/material/confirm/802'])
     expect(posts).toHaveLength(1)
   } finally {
@@ -114,8 +116,9 @@ it('rejects an invalid configured card-history limit before registering asset to
 it('uploads only images inside a project that names a 剧变 project, and passes a refusal on', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-asset-upload-'))
   try {
-    const upload = vi.fn<NonNullable<AssetSyncDeps['steps']>['upload']>(async () => ({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 }))
-    const register = vi.fn<NonNullable<AssetSyncDeps['steps']>['register']>()
+    type SyncSteps = NonNullable<AssetSyncDeps['steps']>
+    const upload = vi.fn<SyncSteps['upload']>().mockResolvedValue({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 })
+    const register = vi.fn<SyncSteps['register']>()
     const sync = jubianAssetSync({ client: new JubianClient({ credential: async () => 'token' }), ledger: new JubianLedger({ root: join(root, 'ledger') }),
       scan: { pageSize: 10, pageLimit: 1 }, publish: { inventory: { pageSize: 10, pageLimit: 1 }, waitMs: 0, pollMs: 500 },
       steps: { upload, register, publish: vi.fn() } })
@@ -125,14 +128,14 @@ it('uploads only images inside a project that names a 剧变 project, and passes
     const dir = await project(join(root, 'bound'), { jubian_script_id: 2708 })
     expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'uploaded', url: 'https://media.example/up.png' })
     expect(upload).toHaveBeenCalledWith(expect.anything(), Buffer.from('png'), {})
+    const signal = new AbortController().signal
+    upload.mockResolvedValueOnce({ uploaded: false })
+    expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png', signal })).toEqual({ state: 'refused', reason: '图片没有上传' })
     await writeFile(join(root, 'outside.png'), Buffer.from('png'))
     expect(await sync.upload({ projectDir: dir, file: '../../outside.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
     expect(await sync.upload({ projectDir: dir, file: 'missing.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
     upload.mockResolvedValueOnce({ uploaded: false, status: 'alignment_required', guidance: '两条边必须是 16 的倍数' })
     expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'refused', reason: '两条边必须是 16 的倍数' })
-    upload.mockResolvedValueOnce({ uploaded: false })
-    expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png', signal: new AbortController().signal }))
-      .toEqual({ state: 'refused', reason: '图片没有上传' })
     expect(register).not.toHaveBeenCalled()
     register.mockResolvedValueOnce({})
     expect(await sync.register({ projectDir: dir, kind: 'prop', name: '钢夹', url: 'https://media.example/up.png', key: 'pending' }))
@@ -166,11 +169,39 @@ it('publishes an uploaded image of a bound project, as a new asset or as a versi
     expect(publish).toHaveBeenLastCalledWith(client, ledger, { scriptId: 2708, assetType: 1, name: '全剧｜角色｜陈山',
       url: 'https://media.example/up.png', key: 'k' }, { ...timing, scan: { pageSize: 10, pageLimit: 1 }, signal: controller.signal, register })
     await expect(sync.publish({ ...request, name: '全剧｜角色｜一个非常非常长的名字' })).rejects.toThrow()
-    await expect(sync.publish({ ...request, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
     const bare = await project(join(root, 'bare'))
     await expect(sync.publish({ ...request, projectDir: bare })).rejects.toThrow(/jubian_script_id/)
+    await expect(sync.publish({ ...request, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
+    expect(publish).toHaveBeenCalledTimes(2)
     const plain = jubianAssetSync({ client, ledger, scan: { pageSize: 10, pageLimit: 1 }, publish: { ...timing, waitMs: 0 } })
     await expect(plain.publish({ ...request, projectDir: bare })).rejects.toThrow(/jubian_script_id/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('reports invalid project metadata and preserves incomplete registration readback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jubian-sync-readback-'))
+  const client = new JubianClient({ credential: async () => 'token' })
+  const ledger = new JubianLedger({ root: join(root, 'ledger') })
+  const scan = { pageSize: 10, pageLimit: 1 }
+  const publish = { inventory: scan, waitMs: 0, pollMs: 500 }
+  const register = vi.fn<NonNullable<AssetSyncDeps['steps']>['register']>().mockResolvedValue({ status: null, created_asset_id: null })
+  const sync = jubianAssetSync({ client, ledger, scan, publish, steps: { upload: vi.fn(), register, publish: vi.fn() } })
+  const plain = jubianAssetSync({ client, ledger, scan, publish })
+  try {
+    const dir = await project(root, { jubian_script_id: 2708 })
+    const request = { projectDir: dir, kind: 'prop' as const, name: '钢夹-v1', url: 'https://media.example/up.png', key: 'k' }
+    const image = { projectDir: dir, file: 'assets/道具/钢夹-v1.png' }
+    expect(await sync.register(request)).toEqual({ status: 'unconfirmed', scriptId: 2708, assetId: null })
+    expect(await plain.upload({ ...image, file: 'assets/道具/missing.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
+    await expect(plain.upload(image)).rejects.toHaveProperty('code', 'CONTRACT_CHANGED')
+    await writeFile(join(dir, 'project_config.json'), 'invalid JSON')
+    await expect(sync.upload(image)).rejects.toThrow('project_config.json 读不出 jubian_script_id')
+    const capture = vi.spyOn(projectBinding, 'recoveryProject').mockRejectedValueOnce('project metadata unavailable')
+    try {
+      await expect(sync.upload(image)).rejects.toThrow('project metadata unavailable')
+    } finally { capture.mockRestore() }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

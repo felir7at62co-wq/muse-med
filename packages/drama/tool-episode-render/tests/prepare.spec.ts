@@ -441,6 +441,40 @@ describe('prepareEpisode', () => {
     ])
   })
 
+  it.each(['low', 'meets target', 'probe failed', 'missing picture', 'changed bytes'] as const)(
+    'reports the copied source geometry as an advisory when %s', async (testCase) => {
+      const project = await tempProject()
+      temporary.push(project)
+      const paths = episodePaths(project, '02')
+      const original = join(project, 'provider.mp4'), copied = join(paths.videoDir, 'shot_001.mp4')
+      const shotsPath = join(project, 'shots.json'), subtitleSrt = join(project, 'input.srt')
+      await Promise.all([
+        writePlaceholder(original, 'selected picture bytes'),
+        writePlaceholder(shotsPath, JSON.stringify({ shots: [{ shot: 1, video: original }] })),
+        writePlaceholder(subtitleSrt, ''),
+        writePlaceholder(join(project, 'project_config.json'), JSON.stringify({ project_bible: {
+          delivery: { width: 1440, height: 2560, min_source_short_edge_px: 1080 } } })),
+      ])
+      const expected = testCase === 'meets target' ? { width: 1080, height: 1918 } : { width: 480, height: 854 }
+      const probe = probeHandler(testCase === 'probe failed' ? { [original]: { video: {} } } : {
+        [original]: { video: {} },
+        [copied]: { video: testCase === 'missing picture' ? undefined : expected },
+      })
+      const channel = stubChannel([
+        call => testCase === 'changed bytes' && call.command === 'ffprobe' && call.args.at(-1) === copied
+          ? { ...probe(call), after: async () => { await writeFile(copied, 'media changed during the probe') } }
+          : probe(call),
+        () => ({}),
+      ])
+      const result = await prepareEpisode({ project, episode: '02', shotsPath, subtitleSrt,
+        toolkit: createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: channel.channel }) })
+      expect(result.written).toContain(paths.sources)
+      expect(result.sourcePictureResolution?.ok).toBe(testCase === 'meets target')
+      expect(result.sourcePictureResolution?.detail).toContain(testCase === 'low' ? '480×854（低于目标）'
+        : testCase === 'meets target' ? '1080×1918' : '尺寸未核实')
+    },
+  )
+
   it.each([true, false])('checks repeated complete clips by content, with equal bytes: %s', async (sameBytes) => {
     const project = await tempProject()
     temporary.push(project)

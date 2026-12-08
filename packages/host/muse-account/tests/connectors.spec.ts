@@ -21,6 +21,8 @@ const contexts: Context[] = []
 const dirs: string[] = []
 const closers: (() => Promise<void>)[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(closers.splice(0).map(close => close()))
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
@@ -35,13 +37,19 @@ const row = (drama: string, [sphd, sphmp, sphgx, adq, jl]: [number, number, numb
 const day = (date: string, rows: MuseNexusDay['rows'], patch: Partial<MuseNexusDay> = {}): MuseNexusDay =>
   ({ date, rows, summary: { matches: true, detail_total: 0, summary_total: 0 }, fetched_at: NOW, intraday: date === '2026-11-27', cached: false, ...patch })
 
-async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+function requestUrl(input: Parameters<typeof fetch>[0] | undefined): string | undefined {
+  if (input instanceof Request) return input.url
+  if (input instanceof URL) return input.href
+  return input
+}
+
+async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>, maxReplyBytes = 1_000_000) {
   const home = await temp('muse-connectors-')
   const sessionFile = join(home, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=login-token-1' })
   const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(new URL(input instanceof Request ? input.url : input), init))
-  return { fetcher,
-    client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes: 1_000_000, fetcher }) }
+  return { fetcher, sessionFile,
+    client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes, fetcher }) }
 }
 
 it('reads the gateway with the Muse login only, names the web page, and maps the gateway refusals', async () => {
@@ -95,6 +103,137 @@ it('stores the 剧变 token with the Muse login, never returns it, and asks for 
   expect(refresh).toMatchObject({ method: 'POST', body: JSON.stringify({ project: 42 }) })
   fetcher.mockResolvedValueOnce(json(409, { code: 'connector_not_connected' }))
   await expect(calls.jubianRefresh(42)).rejects.toMatchObject({ code: 'not-connected' })
+})
+
+it('queries the requested spend day and resolves library scripts and temporary download links without Bot labels', async () => {
+  const requested = day('2026-11-26', [row('临时样片', [10, 0, 0, 0, 0])])
+  const { client: calls, fetcher } = await client(() => json(200, requested))
+  expect(calls.pageUrl()).toBe(`${origin}/console/connectors`)
+  await expect(calls.nexusDay(requested.date)).resolves.toEqual(requested)
+  expect(requestUrl(fetcher.mock.calls[0]?.[0])).toBe(`${origin}/api/muse/connectors/nexus/day?date=2026-11-26`)
+
+  fetcher.mockResolvedValueOnce(json(200, { items: [{ id: 'draft-file', name: '第1集.docx' }] }))
+  await expect(calls.shellScripts('test drama')).resolves.toEqual({ items: [{ id: 'draft-file', name: '第1集.docx' }] })
+  expect(requestUrl(fetcher.mock.calls[1]?.[0])).toBe(`${origin}/api/muse/connectors/drama-shell/dramas/test%20drama/scripts`)
+  const link = { url: 'https://downloads.example.test/script.docx', expires_at: NOW + 60_000 }
+  fetcher.mockResolvedValueOnce(json(200, link))
+  await expect(calls.shellFileUrl('draft-file')).resolves.toEqual(link)
+  expect(requestUrl(fetcher.mock.calls[2]?.[0])).toBe(`${origin}/api/muse/connectors/drama-shell/files/draft-file/url`)
+})
+
+it.each([
+  [400, 'invalid-input'], [401, 'sign-in-required'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'],
+  [503, 'not-configured'], [502, 'unavailable'],
+] as const)('maps HTTP %i even if a gateway sends an unreadable failure response', async (status, code) => {
+  const { client: calls } = await client(() => new Response('temporarily unavailable', { status }))
+  await expect(calls.states()).rejects.toMatchObject({ code })
+})
+
+it('rejects oversized and malformed success responses before interpreting the payload', async () => {
+  const { client: calls, fetcher } = await client(() => json(200, { connectors: [] }), 25)
+  const oversized = new Response('{}', { headers: { 'content-length': '100' } })
+  const read = vi.spyOn(oversized, 'arrayBuffer')
+  fetcher.mockResolvedValueOnce(oversized)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(read).not.toHaveBeenCalled()
+  fetcher.mockResolvedValueOnce(new Response(' '.repeat(26)))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(new Response('{'))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(calls.states()).resolves.toEqual([])
+})
+
+it('reports absent or inaccessible local sessions before attempting a request', async () => {
+  const { client: calls, fetcher, sessionFile } = await client(() => json(200, { connectors: [] }))
+  await rm(sessionFile)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'sign-in-required' })
+  await mkdir(sessionFile)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('distinguishes provider disconnects from deadlines before or during a gateway read', async () => {
+  const { client: calls, fetcher } = await client(() => json(200, { connectors: [] }))
+  fetcher.mockRejectedValueOnce(new Error('Connection closed early'))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'unavailable' })
+
+  const duringRequest = new AbortController()
+  const duringBody = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(duringRequest.signal).mockReturnValueOnce(duringBody.signal)
+  fetcher.mockImplementationOnce(async () => {
+    duringRequest.abort()
+    throw new Error('Request deadline')
+  })
+  await expect(calls.states()).rejects.toMatchObject({ code: 'timeout' })
+
+  const slow = json(200, { connectors: [] })
+  vi.spyOn(slow, 'arrayBuffer').mockImplementationOnce(async () => {
+    duringBody.abort()
+    throw new Error('Body deadline')
+  })
+  fetcher.mockResolvedValueOnce(slow)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'timeout' })
+})
+
+it('passes the login through the default gateway transport', async () => {
+  const { sessionFile, fetcher } = await client(() => json(200, { connectors: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  const service = new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5000, maxReplyBytes: 1000 })
+  await expect(service.states()).resolves.toEqual([])
+  expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie: '__Host-muse=login-token-1' })
+})
+
+it('routes drama creation and upload control calls through the signed-in gateway', async () => {
+  const { client: calls, fetcher } = await client(() => json(500, {}))
+  const requestId = 'test-create-id-01'
+  const create = { title: '样片', episode_count: 12, drama_type: 'anime' } as const
+  const drama = { id: 42, title: create.title, episodes: 12, can_manage: true, group: '样片组', status: 'draft' }
+  const type = { file_name: 'episode-01.mp4', resource_type: 'video', content_type: 'video/mp4' }
+  const fields = { file_name: type.file_name, resource_type: type.resource_type, size: 24, file_md5: 'a'.repeat(32), episode_no: 1 }
+  const location = { object_key: 'demo/episode-01.mp4', upload_id: 'local-upload' }
+  const file = { id: 12, name: type.file_name, resource_type: type.resource_type, episode: 1, bytes: 24, md5: fields.file_md5, status: 'ready' }
+  const address = 'https://storage.example.test/episode-01.mp4'
+  const registration = { ...fields, object_key: location.object_key }
+  const multipart = { ...type, part_count: 1, episode_no: 1 }
+  const complete = { ...fields, ...location, parts: [{ part_number: 1, etag: 'part-1' }] }
+  const cases = [
+    { path: 'me', response: { name: 'tester', role: 'editor' }, send: () => calls.shellMe() },
+    { path: `creates/${requestId}`, method: 'PUT', body: create, response: { request_id: requestId, created: true, drama },
+      send: () => calls.shellCreate(requestId, create) },
+    { path: `creates/${requestId}`, response: { request_id: requestId, state: 'created', drama_id: '42' },
+      send: () => calls.shellCreateStatus(requestId) },
+    { path: 'dramas/42', response: drama, send: () => calls.shellDrama('42') },
+    { path: 'dramas/42/files', response: { items: [file] }, result: [file], send: () => calls.shellFiles('42') },
+    { path: 'dramas/42/files/presign', method: 'POST', body: type,
+      response: { upload_url: address, headers: {}, object_key: location.object_key, demo: false },
+      send: () => calls.shellPresign('42', type) },
+    { path: 'dramas/42/files', method: 'POST', body: registration, response: file,
+      send: () => calls.shellRegister('42', registration) },
+    { path: 'dramas/42/files/instant', method: 'POST', body: fields, response: { hit: true, file },
+      send: () => calls.shellInstant('42', fields) },
+    { path: 'dramas/42/files/multipart/init', method: 'POST', body: multipart, response: { ...location, part_urls: [address] },
+      send: () => calls.shellMultipartInit('42', multipart) },
+    { path: 'dramas/42/files/multipart/complete', method: 'POST', body: complete, response: file,
+      send: () => calls.shellMultipartComplete('42', complete) },
+    { path: 'dramas/42/files/multipart/abort', method: 'POST', body: location, response: { aborted: true },
+      result: undefined, send: () => calls.shellMultipartAbort('42', location) },
+  ]
+  for (const test of cases) {
+    fetcher.mockResolvedValueOnce(json(200, test.response))
+    await expect(test.send()).resolves.toEqual('result' in test ? test.result : test.response)
+    const [url, init] = fetcher.mock.calls.at(-1)!
+    expect(requestUrl(url)).toBe(`${origin}/api/muse/connectors/drama-shell/${test.path}`)
+    expect(init?.method ?? 'GET').toBe(test.method ?? 'GET')
+    expect(init?.body).toBe(test.body === undefined ? undefined : JSON.stringify(test.body))
+    expect(init?.headers).toMatchObject({ cookie: '__Host-muse=login-token-1', origin })
+  }
+  calls.dispose()
+  fetcher.mockImplementationOnce(async (_input, init) => {
+    init?.signal?.throwIfAborted()
+    return json(200, { name: 'tester' })
+  })
+  await expect(calls.shellMe()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
 })
 
 it('builds a period from gateway days, keeps settled days on disk and moves a corrected copy aside', async () => {

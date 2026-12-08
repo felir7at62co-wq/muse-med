@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { releaseFamily } from '../../../scripts/release/families.ts'
 import { attempt } from '../../../scripts/release/process.ts'
 import {
   assertCleanWorktree,
@@ -187,9 +188,21 @@ describe('desktop package reuse inventory', () => {
 })
 
 describe('desktop package step table', () => {
+  it('keeps the subtitle tool and its rule assets in the private Desktop package step', () => {
+    const root = process.cwd()
+    const drama = desktopPackageSteps(root, 'win-x64', false).find(step => step.id === 'S4')
+    expect(drama?.artifacts.map(artifact => artifact.glob)).toEqual([
+      expect.stringMatching(/deepseek-ai-dsh-drama-skills-.*\.tgz$/u),
+      expect.stringMatching(/deepseek-ai-dsh-tool-episode-subtitles-.*\.tgz$/u),
+    ])
+    const publicPackages = releaseFamily('dsh').members(root).map(member => member.name)
+    expect(publicPackages).not.toContain('@deepseek-ai/dsh-drama-skills')
+    expect(publicPackages).not.toContain('@deepseek-ai/dsh-tool-episode-subtitles')
+  })
+
   it.each([
     { id: 'S3', label: 'Skill market' },
-    { id: 'S4', label: 'episode subtitles' },
+    { id: 'S4', label: 'tool-episode-subtitles' },
   ])('requires the private $label archive when reusing packaging step $id', ({ id, label }) => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-private-pack-reuse-'))
     created.push(root)

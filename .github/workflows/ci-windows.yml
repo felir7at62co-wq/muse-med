@@ -20,7 +20,7 @@ env:
 
 # Cancel a superseded pull-request run on a new push, as in ci.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh
@@ -148,7 +148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
       # Checkout removes the gitignored duration history, so restore it from
       # the GitHub cache before coverage and save the updated one afterwards.
@@ -238,7 +238,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
       - name: Enable Developer Mode (symlink support)
         shell: pwsh

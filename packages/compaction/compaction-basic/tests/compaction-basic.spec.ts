@@ -870,6 +870,22 @@ describe('pressure measurement and retention', () => {
     expect(measure).toHaveBeenCalledTimes(1)
   })
 
+  it.each([0, 1])('keeps the original history when the summary window excludes node %d of the selected range', async (offset) => {
+    const compact = service(compactConfig)
+    const session = conversation(4)
+    const before = session.surface.nodes.slice()
+    const message = 'The summary route has no room for a useful checkpoint'
+    const summarize = vi.spyOn(compact, 'compactRegion').mockImplementationOnce(async (start) => {
+      const firstExcludedSeq = before[before.indexOf(start) + offset]
+      expect(firstExcludedSeq).toBeDefined()
+      throw new SummaryWindowError(message, firstExcludedSeq)
+    })
+
+    await expect(compactIfNeeded(compact, session)).rejects.toThrow(message)
+    expect(summarize).toHaveBeenCalledOnce()
+    expect(session.surface.nodes).toEqual(before)
+  })
+
   it('bounds retries when a shrinking checkpoint remains above threshold', async () => {
     const compact = service({
       auto: false,

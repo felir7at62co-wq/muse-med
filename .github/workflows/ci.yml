@@ -16,7 +16,7 @@ env:
 # queue a second full run behind a stale one (paid enterprise runners
 # would otherwise stack with no auto-cancellation).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,7 +65,7 @@ jobs:
       # Fetch complete history so the archive gate can read the trusted PR base from a reused shallow checkout.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           fetch-depth: 0
           persist-credentials: false
 
@@ -106,8 +106,8 @@ jobs:
 
       - name: Run static gates
         env:
-          DSH_ARCHIVE_BASE_REF: ${{ 'eb0b4c9c1f671ad189bfae65c0615cb3226cd1d6' }}
-          DSH_SNAPSHOT_DRIFT_BASE_REF: ${{ 'eb0b4c9c1f671ad189bfae65c0615cb3226cd1d6' }}
+          DSH_ARCHIVE_BASE_REF: ${{ '01bb7baa5a34c30e404a46f48b06ffdd14a5414e' }}
+          DSH_SNAPSHOT_DRIFT_BASE_REF: ${{ '01bb7baa5a34c30e404a46f48b06ffdd14a5414e' }}
         run: pnpm run check:ci:static
 
   node-24-coverage:
@@ -144,7 +144,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
 
       - name: Restore coverage duration history
@@ -263,7 +263,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
@@ -318,7 +318,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0
@@ -400,7 +400,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
 
       # Redirect the Node compile cache (enabled by pnpm and TypeScript) off
@@ -613,7 +613,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ef134c9b6f689b68cf2e6071aaa4a37ba98ccd9a
+          ref: 6262271f18566c8b2a297a8dc2eca30e5d76284f
           persist-credentials: false
 
       # Shared hosts keep version installs and generated caches inside runner temp.

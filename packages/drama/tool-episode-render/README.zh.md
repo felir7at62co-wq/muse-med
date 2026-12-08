@@ -142,6 +142,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 `project_config.json.project_bible.visual_medium` 明确选择 `animation_3d` 或 `photorealistic`；自由文本 `style` 与画幅比例不会选择策略。`prepare` 将项目画幅和所有显式字幕/音频节写入 `timeline.delivery`，省略的宽高/帧率默认 1440x2560@60。宽高必须为正偶数，帧率必须为不超过 240 的正整数；显式无效值（包括 null）在媒体处理前报错。
 
+可选的 `project_bible.delivery.min_source_short_edge_px` 用于记录制作组已约定的入剪素材短边目标，例如 1080。`prepare` 测量每个复制后的入剪镜头，`verify` 读取成片回执绑定的选片，逐镜提示短边不足或无法测量。比较使用入剪素材的实际编码尺寸，不受导出画布影响。此检查仅提示。实际画面细节和增强素材的来源需另行核实。
+
 `render` 与 `verify` 保留快照画幅。项目未声明媒介时使用快照的明确值；快照未声明时使用项目明确值。两者明确值冲突时要求重跑 `prepare`，不会静默覆盖。缺少交付快照的旧时间线保留旧版画幅；两处都未声明媒介时，结果报警并沿用带标记的旧版输出。显式 `canvas` 与快照画幅冲突时拒绝继续；动画时间线若声明的 `body_end` 不等于镜头终点，也会要求重新准备仅含正片的时间线。
 
 `animation_3d` 成片时长等于正片，不增加水印样式或事件，只混整集原声与 BGM，不打开片尾素材、不抽尾帧、不拼入缓存旧片尾，正片字幕仍启用。`photorealistic` 与未分类旧项目保留下面的带标记交付行为。所有方法的 `expected_duration_seconds` 都只增加所选策略的片尾长度。
@@ -264,6 +266,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 `content_review.version: 1` 包含按选片顺序排列的 `sources`、最终 `output` 及 `audio`。每项画面记录当前 `source`、`sha256`、原片适用的 `shot`，以及实际完整视频观察工具给出的 `inspection: {path, sha256, session_id, review_id}`。`checks` 须用 `start_seconds`、`end_seconds`、`status: "ok"`、依据剧本的 `expected`、实际观察 `reason` 和至少两个不同的 `frame_ids`，覆盖完整时长的 `physical_logic` 与 `continuity`。每个检测到的观察帧都须在两项判断中被处理。最终成片的每个分包接缝都须由同一条连续性判断引用切点两侧各一张 0.5 秒内的解码帧。该判断可与相邻判断重叠。对照剧本检查实际看见的服装、道具或动作变化，包括剧情安排的变化。物理逻辑依据所选剧情和媒介判断，包括有意安排的特效，不套用统一写实规则。Host 核对当前会话的真实工具发行、已展示图片、当前文件及未决观察疑点；这些记录支持判断，不证明语义检测绝对正确。
 
 `audio` 包含 `status: "ok"`、`session_id`、`question_call_id`，以及覆盖完整时长、状态为 `ok` 且有非空理由的 `pronunciation` 区间。回答必须来自实际 `ask_user_question` 调用，使用 `contentListeningQuestion` 返回的当前输出专属问题；只有明确选择已完成试听的选项才通过。ASR吻合、模型自写通过、待回答和带未决自定义备注的回答均不能替代。核验只读取已有回答，不自动提问或购买转写。只接受本会话继承前缀之后自行发出的问题和回答；恢复同一会话仍可使用原回答。Host 初始化须等待观察及试听读取器就绪并持有它们，才发布此核验。未绑定的普通编辑保留原行为。既有 `speech_coverage` 继续标出 ASR 与文本差异；声明某项为 `asr_error` 不能替代实际听校。当前短剧声音验收仍需实际听校证据，这项检查不是无人声学审查器，也不能证明已实现无人值守发音修复。
+
+只改了画面、完整播放音轨一点没变时，`audio.identical_to: {path, sha256}` 可以指向同一会话里已经试听过的那一版 MP4 及其完整 SHA-256。核验会检查那次试听回答，并核对两版的时长、音轨时钟、解码后的播出样本和文件摘要，一致就沿用那次回答；现版的画面和字幕仍按新版审。交付时用本机 FFmpeg 解码两版音轨；解不了时报 `CONTENT_REVIEW_PENDING`，当前版本要自己试听。不写 `identical_to` 时，试听仍绑定当前 MP4，音轨有任何变化都要重新回答。
 
 短剧明确的字幕字体证据还须将 `muse-review.json`、随稿字体与许可证字节、每个非水印原生字幕跨度绑定到请求的受管字族。归档依据产品媒体清单核验非空的字体与许可证，检查保存后的 `font.path` 引用，并要求顶层 `delivery_ready` 标记。清单可以记录无关的空文件。候选回执以 `draft_font: {snapshot_path, snapshot_sha256}` 保留 `muse-original-draft-content.json`，它逐字节复制首次通过核验的原生 JSON，创建时不覆盖其他版本，摘要须匹配原始 `draft_content.json` 来源记录。用户后续在剪映编辑或保存当前草稿，不会改写这份原始证据；修改后的草稿需要另行验收，也不会改动已验 MP4。发布前再次核对原片、成片、审查、快照与字体摘要。未绑定短剧的通用工作保留原有字体行为。
 

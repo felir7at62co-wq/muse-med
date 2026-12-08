@@ -63,10 +63,10 @@ export function scanScriptContamination(text: string): ScriptContaminationFindin
 }
 
 function lineRanges(lines: readonly number[]): string {
-  const ranges: Array<{ first: number; last: number }> = []
+  const ranges: { first: number; last: number }[] = []
   for (const line of lines) {
-    const previous = ranges.at(-1)
-    if (previous !== undefined && line === previous.last + 1) previous.last = line
+    const current = ranges.at(-1)
+    if (current !== undefined && line === current.last + 1) current.last = line
     else ranges.push({ first: line, last: line })
   }
   return ranges.map(({ first, last }) => first === last ? String(first) : `${first}–${last}`).join('、')

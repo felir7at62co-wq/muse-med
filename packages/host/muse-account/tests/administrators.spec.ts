@@ -2,7 +2,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseAdministratorsClient, museAdministratorFailure, type MuseAdministratorsOptions } from '../src/administrators.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -63,7 +63,7 @@ it('lists, prepares and confirms with the account token as a Bearer credential a
 })
 
 it('turns gateway refusals into fixed codes and never passes their bodies on', async () => {
-  const refuse = (status: number, gatewayCode: string) => async () => (await fixture(() => Response.json({ error: { code: gatewayCode, detail: 'x' } }, { status }))).client
+  const { client, fetcher } = await fixture(() => Response.json({}, { status: 500 }))
   const cases: [number, string, string][] = [
     [401, 'account_session_expired', 'sign-in-required'], [403, 'host_token_required', 'administrator-required'],
     [403, 'administrator_required', 'administrator-required'], [503, 'not_configured', 'not-configured'],
@@ -75,7 +75,7 @@ it('turns gateway refusals into fixed codes and never passes their bodies on', a
     [500, 'something_new', 'unavailable'],
   ]
   for (const [status, gatewayCode, expected] of cases) {
-    const client = await refuse(status, gatewayCode)()
+    fetcher.mockResolvedValueOnce(Response.json({ error: { code: gatewayCode, detail: 'private detail' } }, { status }))
     expect(await code(client.confirm({ confirmation: 'c'.repeat(48), password: 'secret' }))).toBe(expected)
   }
 })
@@ -87,6 +87,26 @@ it('refuses without a saved login, on a reply that is not JSON, that echoes the 
   expect(await code((await fixture(() => Response.json({ ...listed, self: token }))).client.list())).toBe('invalid-response')
   expect(await code((await fixture(() => Response.json({ ...listed, available: 'yes' }))).client.list())).toBe('invalid-response')
   expect(await code((await fixture(() => { throw new TypeError('network down') })).client.list())).toBe('unavailable')
+})
+
+it('reports a corrupt stored session and a non-JSON sign-in response distinctly', async () => {
+  const { client, fetcher, sessionFile } = await fixture(() => new Response('Sign in', { status: 401 }))
+  expect(await code(client.list())).toBe('sign-in-required')
+  fetcher.mockResolvedValueOnce(Response.json({ message: 'Service unavailable' }, { status: 503 }))
+  expect(await code(client.list())).toBe('unavailable')
+  await writeFile(sessionFile, '{')
+  expect(await code(client.list())).toBe('unavailable')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(museAdministratorFailure(new Error('Internal failure')).code).toBe('unavailable')
+})
+
+it('uses platform fetch when no adapter is supplied', async () => {
+  const { fetcher, sessionFile } = await fixture(() => Response.json(listed))
+  vi.stubGlobal('fetch', fetcher)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = new MuseAdministratorsClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 1000 })
+  await expect(client.list()).resolves.toMatchObject({ self: owner })
+  expect(fetcher).toHaveBeenCalledOnce()
 })
 
 it('stops at its deadline and when disposed', async () => {

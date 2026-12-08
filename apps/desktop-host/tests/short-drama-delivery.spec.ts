@@ -17,17 +17,21 @@ import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-ses
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import * as Present from '@deepseek-ai/dsh-tool-present'
 import * as EditingPolicy from '../src/editing-policy.ts'
 import { validateShortDramaDelivery } from '../src/short-drama-delivery.ts'
 import { verifyEpisodeContentReview, type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import { contentListeningQuestion } from '../../../packages/drama/tool-episode-render/src/content-listening.ts'
+import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from '../../../packages/drama/tool-episode-render/tests/audio-ffmpeg-harness.ts'
 import { contentReviewFixture } from '../../../packages/drama/tool-episode-render/tests/content-review-fixture.ts'
 import { draftFontFixture } from '../../../packages/drama/tool-episode-render/tests/draft-font-fixture.ts'
-import { installReviewState } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
+import { installReviewState, reviewEvidenceJson, saveReview, VideoReviewId, type VideoReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
 import { installSourceQaState } from '../../../packages/perception/tool-video-inspect/src/source-qa-state.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -90,7 +94,7 @@ interface FixtureTimeline { delivery: { width: number; height: number; fps: numb
 interface FixtureDraft { timeline_sha256: string; materials: Array<{ path: string; sha256: string }> }
 const readFixture = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T
 
-async function fixture(videoCount = 1, episodeParent = '视频') {
+async function fixture(videoCount = 1, episodeParent = '视频', videoBytes: string | Buffer = 'candidate-video') {
   const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-delivery-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const project = join(root, 'short-drama'), episode = join(project, episodeParent, '第41集')
@@ -101,7 +105,8 @@ async function fixture(videoCount = 1, episodeParent = '视频') {
   for (const file of [video, working, join(draft, 'draft_content.json'), timeline, master, sourceVideo]) await mkdir(dirname(file), { recursive: true })
   const json = async (path: string, value: unknown) => { await writeFile(path, JSON.stringify(value)); return sha(await readFile(path)) }
   await json(join(project, 'project_config.json'), { jubian_script_id: 5933 })
-  await writeFile(video, 'candidate-video'); await writeFile(working, 'candidate-video')
+  await writeFile(video, videoBytes); await writeFile(working, videoBytes)
+  const videoSha = sha(videoBytes)
   const sourceVideos = Array.from({ length: videoCount }, (_, index) => join(project, 'video', '41', `shot_${String(index + 1).padStart(3, '0')}.mp4`))
   await Promise.all(sourceVideos.map((file, index) => writeFile(file, index === 0 ? 'current-source' : `current-source-${index + 1}`)))
   await writeFile(master, 'current-voice')
@@ -118,7 +123,7 @@ async function fixture(videoCount = 1, episodeParent = '视频') {
       fontselect_trace: ['fontselect: (Zhuque Fangsong (technical preview), 400, 0) -> /fonts/ZhuqueFangsong-Regular.ttf, 0, ZhuqueFangsong-Regular'] }] })
   const sourceQa = sha('fixture-source-qa-summary')
   const sourcePath = `${working}.source-record.json`
-  const renderSha = await json(sourcePath, { version: 1, episode: '41', output: { path: working, sha256: sha('candidate-video'), duration_seconds: 2 },
+  const renderSha = await json(sourcePath, { version: 1, episode: '41', output: { path: working, sha256: videoSha, duration_seconds: 2 },
     delivery_inputs: { timeline_sha256: inputs[0]!.sha256, subtitle_sha256: inputs[1]!.sha256,
       master_audio_sha256: inputs[2]!.sha256, videos: selected, source_qa_sha256: sourceQa,
       subtitle_visual_verification: { version: 1, subtitle_sha256: inputs[1]!.sha256, report_path: layout, report_sha256: layoutSha,
@@ -151,9 +156,9 @@ async function fixture(videoCount = 1, episodeParent = '视频') {
     await json(review.path, review.document)
   }
   const content = await verifyEpisodeContentReview({ project, episode: '41', output: working,
-    outputSha256: sha('candidate-video'), duration: 2,
+    outputSha256: videoSha, duration: 2,
     sources: selected.map(row => ({ ...row, duration: 2 / videoCount })), cuts: videoCount > 1 ? [1] : [], verifier: verifiedContent })
-  await json(receipt, { version: 1, status: 'candidate', episode: '41', video, draft, sha256: sha('candidate-video'),
+  await json(receipt, { version: 1, status: 'candidate', episode: '41', video, draft, sha256: videoSha,
     working_output: working, render_source_sha256: renderSha, draft_source_sha256: draftSha,
     draft_font: { snapshot_path: fontSnapshot, snapshot_sha256: sha(await readFile(fontSnapshot)) },
     content_review: content, wholeEpisodeContentAccepted: false })
@@ -634,9 +639,10 @@ async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServic
   ctx.loader.builtins.include = Include
   await ctx.plugin(LocalFileSystem, { cwd: f.root }); await ctx.plugin(SessionProjections)
   await ctx.plugin(WorkingDirectory, { defaultDirectory: f.root })
+  let readReviews: Awaited<ReturnType<typeof installReviewState>> | undefined
   if (evidenceServices) {
     await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: f.root })
-    await installReviewState(ctx)
+    readReviews = await installReviewState(ctx)
     await installSourceQaState(ctx)
   }
   await ctx.plugin(Present, { maxFiles: 2 })
@@ -667,8 +673,120 @@ async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServic
     } }))
   const execute = (name: string, path: string) => executeModelToolFixture(ctx, { name, callId: ToolCallId(`delivery-${++serial}`),
     arguments: name === 'present' ? { files: [{ path }] } : { path }, agent: owner, signal })
-  return { ctx, owner, execute, sent, policy }
+  return { ctx, owner, execute, sent, policy, readReviews }
 }
+
+async function recordContentObservations(f: Awaited<ReturnType<typeof fixture>>, h: Awaited<ReturnType<typeof formalHost>>) {
+  const { ctx, owner: { session }, readReviews } = h
+  if (readReviews === undefined) throw Error('Expected the formal Host observation service')
+  const { sources, output } = f.review.entry.content_review
+  for (const { source, inspection } of [...sources, output]) {
+    const target = await ctx.fs.resolve(source, { cwd: f.root })
+    const info = await ctx.fs.stat(target)
+    if (info?.type !== 'file') throw Error('Expected current fixture video')
+    const { duration, frames } = await readFixture<{ duration: number; frames: { id: string; decoded_time: number }[] }>(inspection.path)
+    const review: VideoReview = { id: VideoReviewId(inspection.review_id), episode: '41', path: source,
+      source_version: info.version, duration, scanned_until: duration, scan_complete: true,
+      frames: frames.map(({ id, decoded_time }) => ({ id, time: decoded_time, decoded_time, reasons: ['fixture'], exposed: true,
+        image: { attachmentId: 'fixture-frame', mediaType: 'image/png', bytes: 1, width: 1, height: 1 },
+        observation: { visible: '人物在门口放下杯子', change: '人物转身离开', uncertainty: '' } })) }
+    saveReview(readReviews, session, review)
+    const report = reviewEvidenceJson(review)
+    await writeFile(inspection.path, report)
+    inspection.session_id = session.id
+    inspection.sha256 = sha(report)
+    const body = { complete: true, path: source, source_version: info.version, review_id: review.id,
+      observation_session_id: session.id, observation_report: inspection.path, observation_report_sha256: inspection.sha256 }
+    const callId = ToolCallId(`observation-${++serial}`)
+    // Replay successful tool issuance so the Host verifies the current Session and exact report bytes.
+    session.append('tool/call', { turn: 1, step: 1, callId, name: 'video_inspect', arguments: '{}' })
+    session.append('tool/result', { turn: 1, step: 1, meta: { [TOOL_BODY_META_KEY]: body },
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: JSON.stringify(body) }], isError: false }) },
+    { surfaceOp: 'append' })
+  }
+  await f.json(f.review.path, f.review.document)
+}
+
+it.skipIf(!hasFfmpeg)('rechecks complete same-audio playback before desktop presentation and both IM attachments', async () => {
+  vi.stubEnv('DSH_FFMPEG_PATH', ffmpeg)
+  vi.stubEnv('DSH_FFPROBE_PATH', ffprobe)
+  const media = await mkdtemp(join(tmpdir(), 'muse-delivery-playback-'))
+  const runner = createMediaRunner()
+  cleanups.push(() => rm(media, { recursive: true, force: true }), () => runner.dispose())
+  const previous = join(media, 'previous.mp4'), current = join(media, 'current.mp4'), different = join(media, 'different.mp4')
+  const encode = async (...args: string[]) => {
+    const outcome = await runner.runCommand(ffmpeg, ['-v', 'error', '-nostdin', ...args])
+    expect(outcome.code, outcome.stderr).toBe(0)
+  }
+  const picture = (color: string) => ['-f', 'lavfi', '-i', `color=${color}:size=32x32:rate=24:duration=2`]
+  const sound = (pitch: string) => ['-f', 'lavfi', '-i', `aevalsrc=sin(2*PI*${pitch}*t)|sin(2*PI*500*t):s=48000:d=2:c=stereo`]
+  await encode(...picture('black'), ...sound('440'), '-c:v', 'mpeg4', '-c:a', 'aac', previous)
+  await encode(...picture('white'), '-i', previous, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'mpeg4', '-c:a', 'copy', current)
+  await encode(...picture('black'), ...sound('445'), '-c:v', 'mpeg4', '-c:a', 'aac', different)
+  const currentBytes = await readFile(current), f = await fixture(1, '视频', currentBytes), h = await formalHost(f)
+  const session = h.owner.session
+  const prior = join(f.project, 'exports', 'previous.mp4')
+  const differing = join(f.project, 'exports', 'different.mp4')
+  await writeFile(prior, await readFile(previous))
+  await writeFile(differing, await readFile(different))
+  await recordContentObservations(f, h)
+
+  const bindPrior = async (path: string) => {
+    const sha256 = sha(await readFile(path)), audio = f.review.entry.content_review.audio
+    const question = contentListeningQuestion(path, sha256, 2)
+    const callId = ToolCallId(`listening-${++serial}`)
+    session.append('tool/call', { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions: [question] }) })
+    session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false,
+      content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: question.id, selected: [question.options[0]!.label] }] }) }] }) },
+    { surfaceOp: 'append' })
+    const reference = { path, sha256 }
+    Object.assign(audio, { session_id: session.id, question_call_id: callId, identical_to: reference })
+    const reviewSha = await f.json(f.review.path, f.review.document)
+    return { reference, reviewSha }
+  }
+  const { reference } = await bindPrior(prior)
+  expect(reference.sha256).not.toBe(sha(currentBytes))
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha(currentBytes), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, toolkit: { ffmpeg, ffprobe, channel: runner.channel } })
+  expect(contentReview.files).toContainEqual(reference)
+  const receipt = await readFixture<Record<string, unknown>>(f.receipt)
+  await f.json(f.receipt, { ...receipt, content_review: contentReview })
+  const upload = join(f.episode, '00-交付上传', '41.mp4')
+  await mkdir(dirname(upload), { recursive: true })
+  await writeFile(upload, currentBytes)
+  const operations = [
+    { name: 'present', path: relative(f.root, f.video) },
+    { name: 'send_file', path: relative(f.root, upload) },
+    { name: 'dsh_im_return_file', path: relative(f.root, f.video) },
+  ]
+  const presented = () => session.snapshotEvents().filter(event => event.type === 'deliverables/presented')
+  const attempt = (name: string, path: string) => h.ctx.agents.withInitiator(h.owner, () => h.execute(name, path))
+  const noMedia = await attempt('present', operations[0]!.path)
+  expect(noMedia.isError).toBe(true)
+  expect(JSON.stringify(noMedia)).toContain('当前入口不能解码核对两版完整音轨')
+  expect(presented()).toHaveLength(0)
+
+  await h.ctx.plugin(SubprocessLocal)
+  for (const { name, path } of operations) {
+    const accepted = await attempt(name, path)
+    expect(accepted.isError, JSON.stringify(accepted.error)).toBe(false)
+  }
+  expect(presented()).toHaveLength(1)
+  expect(h.sent).toEqual(operations.slice(1).map(operation => operation.path))
+
+  const changed = await bindPrior(differing)
+  const files = contentReview.files.map(item => item.path === prior ? changed.reference
+    : item.path === contentReview.path ? { path: item.path, sha256: changed.reviewSha } : item)
+  await f.json(f.receipt, { ...receipt, content_review: { path: contentReview.path, sha256: changed.reviewSha, files } })
+  for (const { name, path } of operations) {
+    const refused = await attempt(name, path)
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused)).toContain('完整播放音轨不一致')
+  }
+  expect(presented()).toHaveLength(1)
+  expect(h.sent).toHaveLength(2)
+}, 30_000)
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {
   const f = await fixture(), h = await formalHost(f)

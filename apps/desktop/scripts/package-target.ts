@@ -32,6 +32,7 @@ import {
   collectReusedArtifacts,
   describeReuse,
   describeSteps,
+  desktopDramaPackages,
   desktopPackageSteps,
   readDesktopPackageBaseline,
   runDesktopPackageSteps,
@@ -637,7 +638,7 @@ export async function packageTarget(
       }
     },
     S4: async () => {
-      for (const directory of ['packages/drama/skills', 'packages/drama/tool-episode-subtitles']) {
+      for (const directory of desktopDramaPackages) {
         await execute(['--dir', directory, 'pack', '--pack-destination', buildPaths.packedDsh], buildEnv, REPOSITORY_ROOT)
       }
     },

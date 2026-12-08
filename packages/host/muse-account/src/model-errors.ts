@@ -157,7 +157,7 @@ function quotaSentence(message: string): string {
   const rest = message.trim().replace(/^402:?\s*/u, '')
   if (!rest.startsWith('{')) return rest
   let body: { message?: unknown; code?: unknown }
-  // Valid JSON beginning with '{' is an object.
+  // The leading brace limits valid JSON here to an object.
   try { body = JSON.parse(rest) as typeof body } catch (_unreadable) { return '' }
   return typeof body.message === 'string' && body.code === 'quota_exhausted' ? body.message.trim() : ''
 }

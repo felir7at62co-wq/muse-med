@@ -7,6 +7,8 @@ import { hasReviewUncertainty, type VideoObservationVerifier } from '@deepseek-a
 import { createVideoObservationVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { fileSha256 } from './cache.ts'
 import { contentListeningQuestion, installContentListeningState, verifyProjectedContentListening } from './content-listening.ts'
+import { verifyIdenticalListeningAudio } from './identical-listening-audio.ts'
+import type { MediaToolkit } from './types.ts'
 export { contentListeningQuestion, verifyContentListeningAnswer } from './content-listening.ts'
 
 /** A current video observation issued by the Host, rather than a model-written pass flag. */
@@ -69,11 +71,16 @@ const rows = (value: unknown, label: string): Row[] => Array.isArray(value) && v
 const equalPath = (left: string, right: string) => process.platform === 'win32'
   ? resolve(left).toLowerCase() === resolve(right).toLowerCase() : resolve(left) === resolve(right)
 
+function insideProject(root: string, path: string): boolean {
+  const part = relative(root, path)
+  return part !== '' && part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+}
+
 async function localFile(project: string, path: unknown, expected?: unknown, confined = true) {
   if (!text(path)) fail('审查证据缺少路径。')
   const root = await realpath(project), file = resolve(project, path)
-  const part = relative(root, await realpath(file))
-  if (confined && (!part || part === '..' || part.startsWith(`..${sep}`) || isAbsolute(part))) fail('审查文件必须位于当前项目。')
+  const canonical = await realpath(file)
+  if (confined && !insideProject(root, canonical)) fail('审查文件必须位于当前项目。')
   const info = await lstat(file)
   if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) fail('审查文件必须是8MiB以内的普通文件。')
   const bytes = await readFile(file), sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -98,6 +105,8 @@ function coverage(ranges: readonly Row[], dimension: string, duration: number): 
 
 /** Require current source/output content review before staging or sending a final episode.
  * @param input - Current independently verified output and selected pre-concatenation clips.
+ * Without audio.identical_to, listening remains bound to the current MP4.
+ * A referenced earlier MP4 requires its same-Session listening answer and identical full playback.
  * @returns Exact review files to bind to the delivery receipt; no semantic perfection is claimed.
  */
 export async function verifyEpisodeContentReview(input: {
@@ -110,6 +119,7 @@ export async function verifyEpisodeContentReview(input: {
   readonly cuts: readonly number[]
   readonly path?: string
   readonly verifier?: ContentReviewVerifier
+  readonly toolkit?: MediaToolkit
 }): Promise<ContentReviewReceipt> {
   const saved = await localFile(input.project, input.path ?? '_probe/delivery-config/film-reviews.json')
   const films = saved.value.films, film = object(films) ? films[input.episode] ?? films[String(Number(input.episode))] : undefined
@@ -129,8 +139,8 @@ export async function verifyEpisodeContentReview(input: {
     if (!hash(expected) || (!final && target.shot !== source?.shot) || target.sha256 !== expected || !text(target.source)
       || (final && !equalPath(resolve(input.project, target.source), input.output))) fail('内容审查引用了其他分包或成片版本。')
     const media = resolve(input.project, target.source)
-    const relativeMedia = relative(await realpath(input.project), await realpath(media))
-    if (!relativeMedia || relativeMedia === '..' || relativeMedia.startsWith(`..${sep}`) || isAbsolute(relativeMedia)) fail('审查媒体必须在当前项目内。')
+    const projectRoot = await realpath(input.project), registeredMedia = await realpath(media)
+    if (!insideProject(projectRoot, registeredMedia)) fail('审查媒体必须在当前项目内。')
     if (await fileSha256(media) !== expected) fail('审查后媒体字节已变化。')
     const observation = target.inspection
     if (!object(observation) || !text(observation.session_id) || !text(observation.review_id)) fail('内容审查缺少真实观察身份。')
@@ -139,8 +149,21 @@ export async function verifyEpisodeContentReview(input: {
     const duration = report.value.duration
     if (!number(duration) || duration <= 0 || (final && Math.abs(duration - input.duration) > 0.05)
       || (!final && duration < (source?.duration ?? Infinity) - 0.05)) fail('内容观察没有覆盖当前媒体时长。')
-    await input.verifier({ kind: 'video', mediaPath: media, mediaSha256: expected,
-      inspectionPath: report.path, inspectionSha256: report.sha256, sessionId: observation.session_id, reviewId: observation.review_id })
+    const binding: ContentVideoBinding = { kind: 'video', mediaPath: media, mediaSha256: expected,
+      inspectionPath: report.path, inspectionSha256: report.sha256, sessionId: observation.session_id, reviewId: observation.review_id }
+    const reportedPath = report.value.path
+    if (!final && text(reportedPath)) {
+      const path = resolve(input.project, reportedPath)
+      if (!equalPath(media, path) && (insideProject(resolve(input.project), path) || insideProject(projectRoot, path))) {
+        const issuedMedia = await realpath(path).catch(() => undefined)
+        if (issuedMedia !== undefined && insideProject(projectRoot, issuedMedia) && !equalPath(registeredMedia, issuedMedia)
+          && (await lstat(issuedMedia)).isFile() && await fileSha256(issuedMedia) === expected) {
+          await input.verifier({ ...binding, mediaPath: issuedMedia })
+          fail(`第${String(source?.shot)}镜登记的分包路径 ${JSON.stringify(target.source)} 与审片报告签发的媒体路径 ${JSON.stringify(reportedPath)} 不同。请把 sources 中本镜的 source 改为签发路径并重新核验。`)
+        }
+      }
+    }
+    await input.verifier(binding)
     const frames = rows(report.value.frames, '实际观察帧'), checks = rows(target.checks, '内容判断')
     const frameIds = new Set<string>()
     for (const frame of frames) {
@@ -186,9 +209,23 @@ export async function verifyEpisodeContentReview(input: {
   const audioRanges = rows(audio.ranges, '声音审查')
   if (audioRanges.some(row => row.dimension !== 'pronunciation')) fail('声音范围必须明确核对实际发音。')
   coverage(audioRanges, 'pronunciation', input.duration)
-  const question = contentListeningQuestion(input.output, input.outputSha256, input.duration)
+  let prior: { path: string; sha256: string } | undefined
+  if (audio.identical_to !== undefined) {
+    const reference = audio.identical_to
+    if (!object(reference) || !text(reference.path) || !hash(reference.sha256)) fail('试听复用需要已听原片路径和完整 SHA-256。')
+    const path = resolve(input.project, reference.path)
+    if (equalPath(path, input.output)) fail('当前成片直接使用本版的试听回答。')
+    prior = { path, sha256: reference.sha256 }
+  }
+  const question = contentListeningQuestion(prior?.path ?? input.output, prior?.sha256 ?? input.outputSha256, input.duration)
   await input.verifier({ kind: 'listening', sessionId: audio.session_id, callId: audio.question_call_id,
     questionId: question.id, question: question.question })
+  if (prior !== undefined) {
+    if (input.toolkit === undefined) fail('当前入口不能解码核对两版完整音轨。')
+    await verifyIdenticalListeningAudio(input.toolkit, input.project, prior,
+      { path: input.output, sha256: input.outputSha256 }, input.duration)
+    files.push(prior)
+  }
   for (const file of files) if (await fileSha256(file.path) !== file.sha256) fail('核验期间内容证据已变化。')
   return { path: saved.path, sha256: saved.sha256, files }
 }

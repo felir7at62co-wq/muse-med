@@ -39,3 +39,12 @@ it('quotes at most 60 characters from a process line while retaining all affecte
   expect(guidance).toContain('「python ' + 'x'.repeat(53) + '…」')
   expect(guidance).not.toContain('第8行（')
 })
+
+it('lists all affected lines and keep long excerpts to sixty characters', () => {
+  const command = `echo ${'字'.repeat(70)}`
+  const findings = scanScriptContamination(['第1集', command, '', 'EOF', 'python'].join('\n'))
+  const refusal = describeScriptContamination('第1集.md', findings)
+  expect(refusal).toContain('第2、4–5行')
+  expect(refusal).toContain(`第2行（命令行）「echo ${'字'.repeat(55)}…」`)
+  expect(refusal).not.toContain(command)
+})

@@ -197,8 +197,9 @@ it('keeps sampling with live memory data when collecting earlier traces fails', 
   const { memory: _memory, ...config } = options(folder, { sampleMs: 600_000 })
   await mountExitTrace(ctx, config)
   expect(warn).toHaveBeenCalledWith('muse exit trace: earlier exit traces could not be collected', failure)
-  expect(JSON.parse(await readFile(join(folder, `running-p${process.pid}.json`), 'utf8')))
-    .toMatchObject({ memory: { heapUsed: expect.any(Number), total: expect.any(Number) } })
+  const sampled: unknown = JSON.parse(await readFile(join(folder, `running-p${process.pid}.json`), 'utf8'))
+  expect(sampled).toHaveProperty('memory.heapUsed', expect.any(Number))
+  expect(sampled).toHaveProperty('memory.total', expect.any(Number))
 })
 
 it('reports a sampling failure and still tears down the trace listeners', async () => {
