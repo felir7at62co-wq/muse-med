@@ -89,6 +89,22 @@ test('the interface needs an account token, refuses browser origins and applies 
  }finally{await app.close();}
 });
 
+test('the JSON answers behind 用户管理 and 服务器状态 are for administrators: a lead and a member get 403 and no such ability',async()=>{
+ const app=await serve();
+ try{
+  for(const token of ['tok-lead','tok-c','tok-d']){
+   for(const path of ['people','systems','muse/abilities/people.list','muse/abilities/server.status']){
+    const response=await app.api(token,path);
+    assert.ok([403,404].includes(response.status),token+' '+path+' answered '+response.status);
+    assert.doesNotMatch(JSON.stringify(await response.json()),/"members"|"routes"|"services"/,'no data in the refusal');
+   }
+   const abilities=await (await app.api(token,'muse/abilities')).json();
+   assert.ok(!abilities.abilities.some(item=>['people.list','server.status'].includes(item.name)),token+' is not offered them');
+  }
+  assert.equal((await app.api('tok-own','people')).status,200,'the owner reads the same answer');
+ }finally{await app.close();}
+});
+
 test('the same question answered through the JSON twin and through Muse\'s ability gives the same numbers',async()=>{
  const app=await serve();
  try{

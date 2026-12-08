@@ -1664,6 +1664,25 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  }finally{await app.close();}
 });
 
+test('everything behind 用户管理 refuses a lead and a member: the page, its partial and its changes, with no account data in the refusal',async()=>{
+ const app=await serve();
+ try{
+  const before=app.state.prepare('SELECT COUNT(*) n FROM people_log').get?.()??null;
+  for(const who of ['lead','c']){
+   const page=await app.get(who,'/console/admin');
+   assert.equal(page.status,403,who);
+   const html=await page.text();
+   assert.match(html,/没有权限/);
+   assert.doesNotMatch(html,/class="row acc"|组织名单里在用的账号|data-key="p:|accounts\.js/,'the refusal holds no account data and not the page\'s script');
+   assert.equal((await app.get(who,'/console/admin?part=1')).status,403,who+' partial');
+   for(const path of ['/console/admin/people','/console/admin/people/undo'])assert.equal((await app.post(who,path,{op:'group',to:'none',pick:'u3',batch:'1'})).status,403,who+' '+path);
+  }
+  const after=app.state.prepare('SELECT COUNT(*) n FROM people_log').get?.()??null;
+  assert.deepEqual(after,before,'nothing was written for them');
+  assert.equal((await app.get('adm','/console/admin')).status,200);
+ }finally{await app.close();}
+});
+
 test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上级 for the owner and administrators, and only them',async()=>{
  const app=await serve();
  try{
