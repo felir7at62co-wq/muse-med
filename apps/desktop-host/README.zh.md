@@ -268,7 +268,7 @@ Office 组合还注册剪辑卡片。`muse_cut_card` 在聊天里显示短剧项
 
 卡片在自己的预览里播放剪辑。已完成集的预览会在选中的镜头文件或顺序发生变化时重新拼接。它的导出菜单导出视频，或者按保存的剪辑出剪映草稿；出草稿用和 `jianying_draft` 相同的设置，由 Office 组合以 `draft` 传入。出草稿需要剧集设置里的剪映草稿文件夹；没有设置时卡片会说明。导出之后，在能打开文件的电脑上，卡片提供打开视频，以及在文件管理器里显示视频或草稿文件夹。它不打开别的东西：只打开 `exports/cut` 下某一集的 `epNN-cut.mp4`，或所选草稿文件夹里的文件夹。
 
-ffmpeg 在 Host 里处理 Bot 能改动的文件。它只从磁盘读取 mp4 和 mov 文件，从不在 Bot 可写的文件夹里写入。它写在 `stagingDirectory`（默认是 harness 缓存文件夹里的 `muse-cut`）下新建的文件夹里，再由 Host 把做好的文件移进项目；目标位置若是链接，会被替换而不会被跟随。`stagingDirectory` 位于会话工作区内时会被拒绝。缩略图条和声音峰值取自 ffmpeg 的标准输出。`exportTimeoutMs`（30 分钟）、`joinTimeoutMs`（10 分钟）和 `previewTimeoutMs`（2 分钟）限制每次运行的时长。卸载插件会停下所有运行，等每个进程都退出后才返回。导出的每一段都保持计划的长度：视频比片段短时停在最后一帧，导出结果会注明。没有 libass 的 ffmpeg 导出时不烧字幕，并会说明。
+ffmpeg 在 Host 里处理 Bot 能改动的文件。它只从磁盘读取 mp4 和 mov 文件，从不在 Bot 可写的文件夹里写入。它写在 `stagingDirectory`（默认是 harness 缓存文件夹里的 `muse-cut`）下新建的文件夹里，再由 Host 把做好的文件移进项目。如果目标位置是链接，会替换链接本身。在 Windows 上，如果其他进程暂时占用了目标文件，Host 会重试。`stagingDirectory` 位于会话工作区内时会被拒绝。缩略图条和声音峰值取自 ffmpeg 的标准输出。`exportTimeoutMs`（30 分钟）、`joinTimeoutMs`（10 分钟）和 `previewTimeoutMs`（2 分钟）限制每次运行的时长。卸载插件会停下所有运行，等每个进程都退出后才返回。导出的每一段都保持计划的长度：视频比片段短时停在最后一帧，导出结果会注明。没有 libass 的 ffmpeg 导出时不烧字幕，并会说明。
 
 <a id="episode-execution-supervision"></a>
 ## 整集执行监督

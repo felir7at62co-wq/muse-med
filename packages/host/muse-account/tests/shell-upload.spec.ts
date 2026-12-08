@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConnectorError, type MuseConnectorClient, type MuseShellCreated, type MuseShellDramaInfo, type MuseShellFile } from '../src/connectors.ts'
 import { classifyShellFile, mountMuseShellUploadTool } from '../src/shell-upload.ts'
+
+vi.mock('node:fs/promises', async load => ({ ...await load<typeof import('node:fs/promises')>() }))
 
 const contexts: Context[] = []
 const dirs: string[] = []
@@ -465,14 +468,14 @@ it('a create the gateway answers ends the doubt, and a run that stopped before c
 
 it('creates nothing in a folder it cannot write, and creates nothing when the gateway cannot settle a create request', async () => {
   const readOnly = await fixture()
-  const folder = await dramaFolder(readOnly.cwd)
-  await chmod(folder, 0o555)
+  await dramaFolder(readOnly.cwd)
+  const writeProbe = vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(Object.assign(new Error('read-only'), { code: 'EACCES' }))
   try {
     const refused = await readOnly.call({ folder: '成片/雨夜' })
     expect(refused).toMatchObject({ state: 'error', code: 'folder-read-only' })
     expect(readOnly.client.shellCreate).not.toHaveBeenCalled()
     expect(readOnly.spend.ask).not.toHaveBeenCalled()
-  } finally { await chmod(folder, 0o755) }
+  } finally { writeProbe.mockRestore() }
   // An older gateway has no create request to ask about.
   const old = await fixture()
   await dramaFolder(old.cwd)
@@ -591,11 +594,12 @@ it('spells a skipped file name so it cannot pass for a list item or a reason, an
   const f = await fixture()
   const folder = await dramaFolder(f.cwd)
   // A name that would read as a line of its own naming a second file, with a reason of its own.
-  const forged = '伪造\n· 第9集.mp4（不是能传的类型）'
+  const lineBreak = process.platform === 'win32' ? ' ' : '\n'
+  const forged = `伪造${lineBreak}· 第9集.mp4（不是能传的类型）`
   await writeFile(join(folder, forged), 'x')
   const done = await f.call({ folder: '成片/雨夜' })
   const card = (f.spend.ask.mock.calls[0]?.[0] as { reason: string }).reason
-  const escaped = '伪造\\x0a\\· 第9集.mp4\\（不是能传的类型\\）'
+  const escaped = `伪造${lineBreak === '\n' ? '\\x0a' : ' '}\\· 第9集.mp4\\（不是能传的类型\\）`
   expect(card).toContain(escaped)
   // The forged newline starts no line, and the forged parentheses close nothing early.
   expect(card.split('\n').filter(line => line.startsWith('· 第9集'))).toEqual([])

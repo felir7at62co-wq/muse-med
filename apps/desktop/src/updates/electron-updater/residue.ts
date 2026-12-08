@@ -15,7 +15,7 @@
  */
 
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { gte, gt, lt, lte, valid } from 'semver'
 import { recordUpdateCleanupFailure } from '../../update-cleanup-log.ts'
 
@@ -222,12 +222,10 @@ export function updaterCacheDirectory(
   environment: NodeJS.ProcessEnv,
   home: string,
 ): string {
-  const base = platform === 'win32'
-    ? environment['LOCALAPPDATA'] ?? join(home, 'AppData', 'Local')
-    : platform === 'darwin'
-      ? join(home, 'Library', 'Caches')
-      : environment['XDG_CACHE_HOME'] ?? join(home, '.cache')
-  return join(base, `${name.toLowerCase()}-updater`)
+  const directory = `${name.toLowerCase()}-updater`
+  if (platform === 'win32') return win32.join(environment['LOCALAPPDATA'] ?? win32.join(home, 'AppData', 'Local'), directory)
+  if (platform === 'darwin') return posix.join(home, 'Library', 'Caches', directory)
+  return posix.join(environment['XDG_CACHE_HOME'] ?? posix.join(home, '.cache'), directory)
 }
 
 /**

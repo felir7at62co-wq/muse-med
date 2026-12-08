@@ -93,7 +93,7 @@ it('delivers a long report shortened, with the whole report saved in the parent 
     expect(saved).toHaveLength(1)
     const path = join(cwd, '.muse', 'subagent-reports', saved[0]!)
     expect(await readFile(path, 'utf8')).toBe(report)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect(delivered).toContain(`The complete report is saved at ${path.replaceAll('\\', '\\\\')}`)
   } finally {
     await rm(cwd, { recursive: true, force: true })

@@ -27,10 +27,18 @@ function isTransientWindowsRenameError(error: unknown): boolean {
   return WINDOWS_TRANSIENT_RENAME_ERRORS.has((error as NodeJS.ErrnoException | null)?.code ?? '')
 }
 
-/** Replace the target after bounded retries for transient Windows interference. */
-async function renameAtomicTemp(temp: string, filename: string): Promise<void> {
+/**
+ * Replace a file with a complete sibling, with bounded retries for transient Windows interference.
+ * The caller owns the prepared file on failure.
+ * @param temp - The finished file beside the destination.
+ * @param filename - The destination receiving the replacement.
+ * @param check - Optional validation run immediately before each rename attempt.
+ * @internal
+ */
+export async function renameAtomicTemp(temp: string, filename: string, check?: () => Promise<void>): Promise<void> {
   let delay = WINDOWS_RENAME_RETRY_INITIAL_MS
   for (let retries = 0;; retries += 1) {
+    await check?.()
     try {
       await rename(temp, filename)
       return

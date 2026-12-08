@@ -673,7 +673,7 @@ it('refuses an invalid ledger without rewriting it', async () => {
   const error: unknown = await f.revisions.refresh(f.root, f.agent.id, signal).catch((reason: unknown) => reason)
   expect(error).toBeInstanceOf(HarnessError)
   expect((error as HarnessError).code).toBe('MANUSCRIPT_LEDGER_INVALID')
-  expect((error as Error).message).toContain(ledgerPath)
+  expect((error as Error).message).toContain(await realpath(ledgerPath))
   expect(await readFile(ledgerPath, 'utf8')).toBe(invalid)
 })
 

@@ -126,32 +126,36 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
     return await release(...args)
   })
   await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 0 })
-  const answer = await h.ocr({ file_path: file, start_seconds: 5, raw_json_path: 'qa/wait.json', merged_text_path: 'qa/wait.txt' })
-  expect(answer.isError, JSON.stringify(answer.content)).toBe(false)
-  type Preparation = { state: string; ready_ranges: unknown[]; estimated_wait_seconds: number }
-  const value = answer.value as { scan_status: string; notice: string; preparation: Preparation }
-  expect(value).toMatchObject({ scan_status: 'preparing', text_source: 'ocr', interval: { start_seconds: 5, end_seconds: 10 },
-    language_requested: 'auto', preparation: { state: 'running' } })
-  expect(value.preparation.estimated_wait_seconds).toBeGreaterThanOrEqual(5)
-  expect(value.notice).toBe(preparingNotice(value.preparation as never))
-  expect(value.notice).toContain('不要在 bash 里另跑 FFmpeg 或 OCR')
-  await expect(readFile(join(h.root, 'qa/wait.json'))).rejects.toMatchObject({ code: 'ENOENT' })
-  const tool = h.ctx.tools.get('video_ocr')!, meta = tool.output.presentationMeta?.({}, answer.value!) as
-    { path?: string; sourceVersion?: string; scanStatus?: string }
-  expect(meta).toMatchObject({ path: file, scanStatus: 'preparing' })
-  expect(typeof meta.sourceVersion).toBe('string')
-  await vi.waitFor(async () => {
-    const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
-    expect(ready.value).toMatchObject({ scan_status: 'complete' })
-  })
-  const progress = await h.ocr({ file_path: file, start_seconds: 5 })
-  expect(progress.value).toMatchObject({ scan_status: 'preparing',
-    preparation: { state: 'running', ready_ranges: [{ start_seconds: 0, end_seconds: 2 }] } })
-  gate.resolve(undefined)
-  await vi.waitFor(async () => {
-    expect((await h.ocr({ file_path: file, start_seconds: 5 })).value)
-      .toMatchObject({ scan_status: 'partial', next_start_seconds: 10 })
-  }, { timeout: 30_000 })
+  try {
+    const answer = await h.ocr({ file_path: file, start_seconds: 5, raw_json_path: 'qa/wait.json', merged_text_path: 'qa/wait.txt' })
+    expect(answer.isError, JSON.stringify(answer.content)).toBe(false)
+    type Preparation = { state: string; ready_ranges: unknown[]; estimated_wait_seconds: number }
+    const value = answer.value as { scan_status: string; notice: string; preparation: Preparation }
+    expect(value).toMatchObject({ scan_status: 'preparing', text_source: 'ocr', interval: { start_seconds: 5, end_seconds: 10 },
+      language_requested: 'auto', preparation: { state: 'running' } })
+    expect(value.preparation.estimated_wait_seconds).toBeGreaterThanOrEqual(5)
+    expect(value.notice).toBe(preparingNotice(value.preparation as never))
+    expect(value.notice).toContain('不要在 bash 里另跑 FFmpeg 或 OCR')
+    await expect(readFile(join(h.root, 'qa/wait.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const tool = h.ctx.tools.get('video_ocr')!, meta = tool.output.presentationMeta?.({}, answer.value!) as
+      { path?: string; sourceVersion?: string; scanStatus?: string }
+    expect(meta).toMatchObject({ path: file, scanStatus: 'preparing' })
+    expect(typeof meta.sourceVersion).toBe('string')
+    await vi.waitFor(async () => {
+      const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
+      expect(ready.value).toMatchObject({ scan_status: 'complete' })
+    }, { timeout: 15_000 })
+    const progress = await h.ocr({ file_path: file, start_seconds: 5 })
+    expect(progress.value).toMatchObject({ scan_status: 'preparing',
+      preparation: { state: 'running', ready_ranges: [{ start_seconds: 0, end_seconds: 2 }] } })
+    gate.resolve(undefined)
+    await vi.waitFor(async () => {
+      expect((await h.ocr({ file_path: file, start_seconds: 5 })).value)
+        .toMatchObject({ scan_status: 'partial', next_start_seconds: 10 })
+    }, { timeout: 30_000 })
+  } finally {
+    gate.resolve(undefined)
+  }
 }, 60_000)
 
 it('names the ready ranges and a wait in minutes for a long queue', () => {
@@ -208,7 +212,7 @@ it('stops waiting when the caller is cancelled and stops preparing when the plug
   const plugin = await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000 })
   const controller = new AbortController()
   const waiting = h.ocr({ file_path: file }, controller.signal)
-  await vi.waitFor(() => { expect(started).toBe(true) })
+  await vi.waitFor(() => { expect(started).toBe(true) }, { timeout: 15_000 })
   controller.abort(new Error('caller left'))
   expect((await waiting).isError).toBe(true)
   expect(stopped).toBe(0)

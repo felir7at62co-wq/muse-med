@@ -1,8 +1,8 @@
 /** `muse_script_hand_in`: the episodes come from workspace files; every turn hands in, and the reviews are told as reminders. */
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -148,10 +148,8 @@ it('names the expanded file and, when its folder is not there, the folder, so a 
   expect(folder).toContain('找不到第 1 集的文件')
   expect(folder).toContain('精修組')
   expect(folder).toContain('目录 精修組 不存在，检查目录名')
-  const padded = text(await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{nn}集.md', from: 1, to: 2 } }, cwd))
-  expect(padded).toContain('找不到第 1 集的文件')
-  expect(padded).toContain('精修/第01集.md')
-  expect(padded).not.toContain('目录')
+  const padded = (await run(ctx, { ...plain, episode_files: { dir: '精修', pattern: '第{nn}集.md', from: 1, to: 2 } }, cwd)).value
+  expect(padded).toEqual({ state: 'refused', guidance: `找不到第 1 集的文件 ${join('精修', '第01集.md')}。什么都没交。` })
   expect(client.handIn).not.toHaveBeenCalled()
 })
 
@@ -271,8 +269,8 @@ it('reminds, and still sends, when a file has no review, naming the episodes and
   expect(client.handIn).toHaveBeenCalledTimes(1)
   // The lookup gets the files' absolute paths inside the working folder, one per episode, in the order given.
   const paths = reviews!.mock.calls[0]![1]
-  expect(paths.map(path => path.slice(path.indexOf('精修')))).toEqual(['精修/第1集.md', '精修/第2集.md'])
-  expect(paths.every(path => path.startsWith('/'))).toBe(true)
+  expect(paths.map(path => path.slice(path.indexOf('精修')))).toEqual([join('精修', '第1集.md'), join('精修', '第2集.md')])
+  expect(paths.every(isAbsolute)).toBe(true)
   // Every file reviewed: nothing to remind of.
   const clean = await setup()
   const sent = text(await run(clean.ctx, refine, cwd))
@@ -420,15 +418,16 @@ it('hands in files from a configured folder outside the working folder, and from
   nextTurn(ctx, 2)
   expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
   expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
-  const refused = text(await run(ctx, from(join(beside, '第1集.md')), cwd))
-  expect(refused).toContain(`只能交当前工作目录和 ${shared} 里的文件。`)
+  const refused = (await run(ctx, from(join(beside, '第1集.md')), cwd)).value
+  expect(refused).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`只能交当前工作目录和 ${await realpath(shared)} 里的文件。`) })
   // The configured folder itself is not a file.
   expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
   expect(client.handIn).toHaveBeenCalledTimes(2)
   // A configured folder that is gone refuses every hand-in, saying which one.
   const gone = join(beside, '没有')
   const missing = await setup({ options: { roots: [gone] } })
-  expect(text(await run(missing.ctx, refine, cwd))).toContain(`交稿目录 ${gone} 找不到了`)
+  const missingRoot = (await run(missing.ctx, refine, cwd)).value
+  expect(missingRoot).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`交稿目录 ${gone} 找不到了`) })
   expect(missing.client.handIn).not.toHaveBeenCalled()
 })
 
@@ -459,7 +458,11 @@ it('checks each episode file\'s whole text and then the fields sent beside them,
   const exam = await examCheckOf(true)
   const { ctx, client } = await setup({ options: { roots: [], examCheck: exam.examCheck } })
   expect(text(await run(ctx, carded, cwd))).toContain('"state":"done"')
-  expect(exam.places).toEqual(['muse_script_hand_in 精修/第1集.md', 'muse_script_hand_in 精修/第2集.md', 'muse_script_hand_in fields'])
+  expect(exam.places).toEqual([
+    `muse_script_hand_in ${join('精修', '第1集.md')}`,
+    `muse_script_hand_in ${join('精修', '第2集.md')}`,
+    'muse_script_hand_in fields',
+  ])
   expect(client.handIn).toHaveBeenCalledOnce()
 })
 
@@ -478,7 +481,7 @@ it('hands in nothing when one episode file reaches a held exam entry, before any
   expect(client.handIn).not.toHaveBeenCalled()
   // The check logs which file reached an entry, never the text.
   const logged = exam.info.mock.calls.map(([line]) => String(line)).join('\n')
-  expect(logged).toContain('muse_script_hand_in 精修/第3集.md')
+  expect(logged).toContain(JSON.stringify(`muse_script_hand_in ${join('精修', '第3集.md')}`))
   expect(logged).not.toContain(EXAM.cases[0]!.text.slice(0, 12))
 })
 

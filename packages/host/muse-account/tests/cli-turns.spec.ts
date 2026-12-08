@@ -104,7 +104,10 @@ it('gives each shell call made for an agent its own credential and the socket, a
   await call(async (env) => { seen.push(env); return '' })
   await call(async (env) => { seen.push(env); return '' }, null)
   expect(seen[0]?.DSH_MUSE_TURN).not.toBe(seen[1]?.DSH_MUSE_TURN)
-  expect(seen[0]?.DSH_MUSE_SOCKET).toBe(join(home, 'cli', `${process.pid}.sock`))
+  const socket = seen[0]?.DSH_MUSE_SOCKET
+  if (process.platform === 'win32') expect(socket).toMatch(/^\\\\\.\\pipe\\muse-cli-[0-9a-f]{32}$/u)
+  else expect(socket).toBe(join(home, 'cli', `${process.pid}.sock`))
+  expect(seen[1]?.DSH_MUSE_SOCKET).toBe(socket)
   expect(seen[2]).not.toHaveProperty('DSH_MUSE_TURN')
 })
 

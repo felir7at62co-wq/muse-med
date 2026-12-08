@@ -379,7 +379,7 @@ it('probes each episode within its own command deadline', async () => {
   await h.load({ prepDirectory: h.prepDirectory })
   const started = Date.now(), probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!spec.argv[0]?.endsWith('ffprobe')) return probe(spec)
+    if (!/ffprobe(?:\.exe)?$/iu.test(spec.argv[0] ?? '')) return probe(spec)
     const aborted = new Promise<never>((_resolve, reject) => {
       spec.signal?.addEventListener('abort', () => {
         _resolve(new Error('unreachable') as never)
