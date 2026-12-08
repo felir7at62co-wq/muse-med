@@ -363,14 +363,14 @@ describe('registration', () => {
   it.each([
     ['foreground-only', setup],
     ['job-backed', setupWithJobs],
-  ] as const)('requests description before command in the %s schema', async (_mode, setupContext) => {
+  ] as const)('offers an optional description before command in the %s schema', async (_mode, setupContext) => {
     const { ctx } = await setupContext()
     try {
       const schema = ctx.tools.schemas().find(tool => tool.name === 'pwsh')!
       expect(Object.keys(schema.parameters.properties as Record<string, unknown>).slice(0, 2))
         .toEqual(['description', 'command'])
-      expect(schema.parameters).toHaveProperty('required', ['description', 'command'])
-      expect(schema.description).toContain('Provide `description` before `command` in the arguments.')
+      expect(schema.parameters).toHaveProperty('required', ['command'])
+      expect(schema.description).toContain('without one the start of the command is shown')
     } finally {
       await ctx.fiber.dispose()
     }
@@ -388,7 +388,7 @@ describe('registration', () => {
       workdir: { type: 'string' },
       run_in_background: { type: 'boolean' },
     })
-    expect(schema?.parameters.required).toEqual(['description', 'command'])
+    expect(schema?.parameters.required).toEqual(['command'])
     const prompt = renderPrompt(await ctx.systemPrompt.assemble())
     expect(prompt).toContain('Non-zero exits are reported as `[exit code: N]` markers')
     expect(prompt).toContain('without a signal marker')
@@ -428,15 +428,13 @@ describe('registration', () => {
 })
 
 describe('argument validation', () => {
-  it('rejects a blank command or description and a non-positive timeoutMs', async () => {
+  it('rejects a blank command and a non-positive timeoutMs, and accepts a blank or missing description', async () => {
     const { ctx } = await setup()
     expect(text(await call(ctx, 'pwsh', { command: '  ', description: 'd' }))).toContain('expected a non-empty string')
-    expect(text(await call(ctx, 'pwsh', { command: 'Write-Output hi', description: ' ' }))).toContain('expected a non-empty string')
     expect(text(await call(ctx, 'pwsh', { command: 'Write-Output hi', description: 'd', timeoutMs: -1 })))
       .toContain('invalid timeoutMs: expected a positive number')
     for (const args of [
       { command: '  ', description: 'd' },
-      { command: 'Write-Output hi', description: ' ' },
       { command: 'Write-Output hi', description: 'd', timeoutMs: -1 },
     ]) {
       expect(await call(ctx, 'pwsh', args)).toMatchObject({ isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
@@ -1026,6 +1024,14 @@ describe('UI presentation', () => {
       .toEqual({ card: 'terminal', title: 'Get-Process', description: 'List processes' })
     expect(definition?.presentCall?.({ command: 'Get-Process', description: 'List processes', workdir: 'C:\\work' }))
       .toMatchObject({ cwd: 'C:\\work' })
+  })
+
+  it('the pending call view shows the start of the command when the description is missing or blank', async () => {
+    const { ctx } = await setup()
+    const definition = ctx.tools.get('pwsh')
+    expect(definition?.presentCall?.({ command: 'Get-Process' })).toEqual({ card: 'terminal', title: 'Get-Process', description: 'Get-Process' })
+    expect(definition?.presentCall?.({ command: 'Get-Process', description: ' ' }))
+      .toEqual({ card: 'terminal', title: 'Get-Process', description: 'Get-Process' })
   })
 
   it('a background pending call renders the generic card like the bash tool', async () => {

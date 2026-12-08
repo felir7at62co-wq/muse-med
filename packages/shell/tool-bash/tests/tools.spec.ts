@@ -368,7 +368,6 @@ describe('bash tool', () => {
   it.each([
     [{}, /missing required property "command"/],
     [{ command: 42, description: 'd' }, /"command" must be a string/],
-    [{ command: 'x' }, /missing required property "description"/],
     [{ command: 'x', description: 7 }, /"description" must be a string/],
     [{ command: 'x', description: 'd', timeoutMs: 'soon' }, /"timeoutMs" must be a number/],
     [{ command: 'x', description: 'd', workdir: 7 }, /"workdir" must be a string/],
@@ -386,10 +385,20 @@ describe('bash tool', () => {
     expect(text(result)).toMatch(/"run_in_background" must be a boolean/)
   })
 
+  it.each([
+    [{ command: 'echo no-description' }, 'no-description'],
+    [{ command: 'echo blank-description', description: '   ' }, 'blank-description'],
+  ])('runs a call that gives no usable description %j', async (args, output) => {
+    const ctx = await setup()
+    const result = await call(ctx, 'bash', args)
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected bash success')
+    expect(JSON.stringify(result.value)).toContain(output)
+  })
+
   // Value constraints the ParameterSchemaSpec can't express stay in the tool body.
   it.each([
     [{ command: '  ', description: 'd' }, /invalid command/],
-    [{ command: 'x', description: '   ' }, /invalid description/],
     [{ command: 'x', description: 'd', timeoutMs: -1 }, /invalid timeoutMs/],
   ])('rejects value-invalid args %j', async (args, pattern) => {
     const ctx = await setup()
@@ -410,14 +419,14 @@ describe('bash tool', () => {
   it.each([
     ['foreground-only', setup],
     ['job-backed', setupWithJobs],
-  ] as const)('requests description before command in the %s schema', async (_mode, setupContext) => {
+  ] as const)('offers an optional description before command in the %s schema', async (_mode, setupContext) => {
     const ctx = await setupContext()
     try {
       const schema = ctx.tools.schemas().find(tool => tool.name === 'bash')!
       expect(Object.keys(schema.parameters.properties as Record<string, unknown>).slice(0, 2))
         .toEqual(['description', 'command'])
-      expect(schema.parameters).toHaveProperty('required', ['description', 'command'])
-      expect(schema.description).toContain('Provide `description` before `command` in the arguments.')
+      expect(schema.parameters).toHaveProperty('required', ['command'])
+      expect(schema.description).toContain('without one the start of the command is shown')
     } finally {
       await ctx.fiber.dispose()
     }
@@ -430,7 +439,7 @@ describe('bash tool', () => {
     const bashSchema = schemas.find(schema => schema.name === 'bash')!
     expect(bashSchema.parameters).toMatchObject({
       type: 'object',
-      required: ['description', 'command'],
+      required: ['command'],
     })
     expect(Object.keys(bashSchema.parameters.properties as Record<string, unknown>))
       .toContain('run_in_background')
@@ -1301,11 +1310,23 @@ describe('tool-owned UI presentation (presentCall / presentResult)', () => {
     })).toBeUndefined()
   })
 
-  it('presentCall validates softly: malformed args (missing required description) return undefined, never throw', async () => {
+  it('presentCall validates softly: malformed args (a command that is not a string) return undefined, never throw', async () => {
     const ctx = await setup()
     // `defineTool` soft-validates replayed logged args before presentation. Invalid shapes return
     // undefined for generic UI rendering rather than throwing; `presentCall` accepts `unknown`.
-    expect(ctx.tools.get('bash')?.presentCall?.({ command: 'ls' })).toBeUndefined()
+    expect(ctx.tools.get('bash')?.presentCall?.({ command: 42, description: 'd' })).toBeUndefined()
+  })
+
+  it('presentCall shows the start of the command when the description is missing or blank, in both card kinds', async () => {
+    const ctx = await setupWithJobs()
+    const bash = ctx.tools.get('bash')
+    expect(bash?.presentCall?.({ command: 'ls -la src' })).toEqual({ card: 'terminal', title: 'ls -la src', description: 'ls -la src' })
+    expect(bash?.presentCall?.({ command: 'git status', description: '   ' }))
+      .toEqual({ card: 'terminal', title: 'git status', description: 'git status' })
+    expect(bash?.presentCall?.({ command: 'sleep 100', run_in_background: true })).toMatchObject({
+      card: 'generic', content: [{ type: 'text', text: 'sleep 100' }],
+    })
+    expect(bash?.presentCall?.({ command: 'ls', description: 'List files' })).toEqual({ card: 'terminal', title: 'ls', description: 'List files' })
   })
 })
 

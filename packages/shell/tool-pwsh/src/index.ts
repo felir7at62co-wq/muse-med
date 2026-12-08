@@ -37,7 +37,7 @@ import { ESCALATION_TARGETS, SandboxEscalationError, approveEscalation, sandboxP
 import { subprocessSpawnFailure } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
-import { parseExitStatus } from '@deepseek-ai/dsh-shell'
+import { describeShellCall, parseExitStatus } from '@deepseek-ai/dsh-shell'
 import { processJob, processOutcome, processSources, ringDelta } from './background.ts'
 import type { ProcessJobHooks } from './background.ts'
 import { renderPwshJobRead, renderPwshPromoted, renderPwshResult } from './render.ts'
@@ -82,7 +82,7 @@ export const Config: z<Config> = z.object({
 /** Parsed tool args; execute validates value constraints absent from ParameterSchemaSpec. */
 interface PwshToolArgs {
   command: string
-  description: string
+  description?: string
   timeoutMs?: number
   workdir?: string
   run_in_background?: boolean
@@ -111,9 +111,6 @@ function validatePwshArgs(args: PwshToolArgs): void {
   if (args.command.trim().length === 0) {
     throw new ToolArgsError(['invalid command: expected a non-empty string'])
   }
-  if (args.description.trim().length === 0) {
-    throw new ToolArgsError(['invalid description: expected a non-empty string'])
-  }
   if (args.timeoutMs !== undefined && (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)) {
     throw new ToolArgsError([`invalid timeoutMs: expected a positive number, got ${JSON.stringify(args.timeoutMs)}`])
   }
@@ -128,7 +125,7 @@ function pwshDescription(windowsSandbox: boolean): string {
     + 'Managed `$env:DSH_*` variables expose current harness environment facts. '
     + 'Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. '
     + 'On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. '
-    + 'Provide `description` before `command` in the arguments. '
+    + 'A short `description` of what the command does is shown to the user; without one the start of the command is shown. '
     + 'Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. '
     + 'Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. '
     + 'Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.'
@@ -412,9 +409,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       parameters: {
         description: {
           type: 'string',
-          required: true,
-          description: 'Clear, concise description of what this command does in active voice, '
-            + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
+          description: 'Optional. Clear, concise description of what this command does in active voice, '
+            + '5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: "ls" → "List files in current directory"; '
             + '"git status" → "Show working tree status"; "Get-Process" → "List running processes".',
         },
         command: { type: 'string', required: true, description: 'The PowerShell command to execute.' },
@@ -591,13 +587,13 @@ export function apply(ctx: Context, config: Config = {}): void {
             title: args.command,
             kind: 'execute',
             rawInput: args.command,
-            content: [{ type: 'text', text: args.description }],
+            content: [{ type: 'text', text: describeShellCall(args) }],
           }
         }
         return {
           card: 'terminal',
           title: args.command,
-          description: args.description,
+          description: describeShellCall(args),
           ...args.workdir !== undefined ? { cwd: args.workdir } : {},
         }
       },

@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { parseExitStatus } from '../src/render.ts'
+import { describeShellCall, parseExitStatus } from '../src/render.ts'
 
 describe('parseExitStatus', () => {
   it('recovers a clean exit 0 with the body verbatim when no marker is present', () => {
@@ -32,5 +32,37 @@ describe('parseExitStatus', () => {
   it('keeps markers no pill shows (timeout) in the body', () => {
     expect(parseExitStatus('slow\n[timed out after 100ms]\n[exit code: 143]'))
       .toEqual({ body: 'slow\n[timed out after 100ms]', exitCode: 143 })
+  })
+})
+
+describe('describeShellCall', () => {
+  it('keeps the description the model gave, trimmed', () => {
+    expect(describeShellCall({ command: 'ls', description: '  List files  ' })).toBe('List files')
+  })
+
+  it.each([undefined, '', '   '])('derives the description from the command when it is %j', (description) => {
+    expect(describeShellCall({ command: 'git status', description })).toBe('git status')
+    expect(describeShellCall({ command: 'git status' })).toBe('git status')
+  })
+
+  it('uses the first non-empty line of the command with its whitespace collapsed', () => {
+    expect(describeShellCall({ command: '\n\n  cd   /tmp  &&\tls\n  rm -rf x' })).toBe('cd /tmp && ls')
+    expect(describeShellCall({ command: 'echo a\r\necho b' })).toBe('echo a')
+  })
+
+  it('cuts a long first line at 60 characters with an ellipsis, without splitting a character', () => {
+    const long = `echo ${'x'.repeat(100)}`
+    const derived = describeShellCall({ command: long })
+    expect(Array.from(derived)).toHaveLength(60)
+    expect(derived.endsWith('…')).toBe(true)
+    expect(derived.startsWith('echo xxx')).toBe(true)
+    const emoji = describeShellCall({ command: `echo ${'😀'.repeat(80)}` })
+    expect(Array.from(emoji)).toHaveLength(60)
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF]$/u)
+    expect(describeShellCall({ command: 'x'.repeat(60) })).toBe('x'.repeat(60))
+  })
+
+  it('answers an empty string only for an empty command', () => {
+    expect(describeShellCall({ command: '  \n ' })).toBe('')
   })
 })

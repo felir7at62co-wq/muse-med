@@ -41,3 +41,21 @@ export function parseExitStatus(text: string): ParsedExitStatus {
   if (exit?.[1] !== undefined) return { body: text.slice(0, exit.index), exitCode: Number(exit[1]) }
   return { body: text, exitCode: 0 }
 }
+
+/** Longest description derived from a command, in characters. */
+const DERIVED_DESCRIPTION_LIMIT = 60
+
+/**
+ * The description a shell tool card shows for one call: the description the model gave, or, when it gave none or a
+ * blank one, the start of the command. The derived text is the command's first non-empty line with its whitespace
+ * collapsed, cut after {@link DERIVED_DESCRIPTION_LIMIT} characters with an ellipsis.
+ * @param call - the tool arguments; only `command` and `description` are read.
+ * @returns the given description trimmed, else the derived text (empty only for an empty command).
+ */
+export function describeShellCall(call: { command: string; description?: string | undefined }): string {
+  const given = call.description?.trim()
+  if (given !== undefined && given !== '') return given
+  const line = call.command.split(/\r?\n/u).map(part => part.trim()).find(part => part !== '') ?? ''
+  const characters = Array.from(line.replace(/\s+/gu, ' '))
+  return characters.length <= DERIVED_DESCRIPTION_LIMIT ? characters.join('') : `${characters.slice(0, DERIVED_DESCRIPTION_LIMIT - 1).join('')}…`
+}
