@@ -1819,7 +1819,7 @@ it('reuses the newest completed receipt when the directory lists it before the o
   f.accepted.set(second.job_id, { id: second.job_id, status: 'silent' })
   await finishAudioTranscription(f.project, second.receipt, f.account)
   const original = files.readdir
-  const nameOf = (entry: string | { name: string }): string => typeof entry === 'string' ? entry : entry.name
+  const nameOf = (entry: string | { name: string | Buffer }): string => typeof entry === 'string' ? entry : entry.name.toString()
   const list = vi.spyOn(files, 'readdir').mockImplementationOnce(async (...args) =>
     (await original(...args)).sort((left, right) => nameOf(right).localeCompare(nameOf(left))))
   onTestFinished(() => { list.mockRestore() })
@@ -2067,6 +2067,6 @@ it('propagates an unexpected polling delay error instead of treating it as a use
   onTestFinished(() => { wait.mockRestore() })
 
   await expect(finishAudioTranscription(f.project, first.receipt, f.account, undefined, false,
-    { waitMs: 30_000, pollIntervalMs: 100, release: new AbortController().signal })).rejects.toBe(failure)
+    { waitMs: 30_000, pollIntervalMs: 100, probe: shortMedia.probe, release: new AbortController().signal })).rejects.toBe(failure)
   expect(f.counts()).toEqual({ submits: 1, queries: 1 })
 })
