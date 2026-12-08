@@ -154,31 +154,77 @@ function productionBrief(text: string): { projectId: number; grant: Grant } | un
   return { projectId, grant: { kind: 'episodes', first: start, last: start + (length - 1), pack: null } }
 }
 
-// A direct request to produce a named episode from the final script can include project metadata,
-// technical delivery requirements and explicit exclusions. None of the tail can grant another job.
+// Require the sentence after a standalone dispatch heading to bind the workspace, project,
+// script, and episode. Require explicit payment authorization in a separate sentence.
+function unattendedEpisodeDispatch(text: string) {
+  const input = text.trimStart()
+  const heading = /^(?:请)?(?:启动|开始|派发)无人值守制作任务[。\n]\s*/u.exec(input)
+  if (!heading) return
+  const remainder = input.slice(heading[0].length)
+  const request = new RegExp(
+    /^(?:请)?派发(?:一项|一个)?制作任务[，,]\s*在工作区\s+([^。\r\n]+?)/.source
+    + /\s+使用剧变项目\s*(\d+)[，,]\s*按\s+episodes[\\/](\d+)\.txt/.source
+    + /\s*定稿生成第\s*(\d+)\s*集并交付成片和同版剪映草稿[。\n]/.source, 'u',
+  ).exec(remainder)
+  if (!request) return
+  const [, directory, project, scriptEpisode, targetEpisode] = request
+  const episode = Number(targetEpisode)
+  if (!directory || Number(scriptEpisode) !== episode) return
+  const tail = remainder.slice(request[0].length)
+  const [authorization, duplicate] = tail.matchAll(/(?:^|[。\n])\s*明确授权剧变提交本集视频生成(?:、预算内的必要局部返工及同源高清)?(?=$|[。\n])/gu)
+  if (!authorization || duplicate) return
+  return { directory, projectId: Number(project), episode, tail }
+}
+
+function requestedDeliveryEpisode(text: string) {
+  const request = productionText(text).replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
+  const unattended = new RegExp(
+    /^(?:帮我\s*)?(?:(?:从主会话|在主会话(?:里)?)\s*)?(?:先|直接)?\s*(?:派发|启动|开始|做)/.source
+    + /\s*(?:1个|1次|1项)?\s*无人值守(?:制作任务|做剧任务|制作)[,:、;\s]+/.source, 'u',
+  ).exec(request)
+  const target = unattended ? request.slice(unattended[0].length)
+    : request.replace(/^从主会话(?:派发|安排)(?:1个)?(?:无人值守|全自动)?制作任务[, ]+/u, '')
+  const match = /^(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*从(?:已)?定稿(?:剧本)?(?:做到|制作到|做成)(?:可交付(?:的?成片)?|交付成片)$/u.exec(target)
+    ?? /^按(?:已)?定稿(?:剧本)?(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*(?:做成|制作成|生成)(?:可交付的?成片|交付成片)$/u.exec(target)
+  return match ? { episode: Number(match[1]), unattended: unattended !== null } : undefined
+}
+
+// Delivery requirements and explicit exclusions can narrow a request. They cannot add another paid target.
 function episodeDelivery(text: string): { projectId: number; grant: Grant } | undefined {
   const end = text.search(/[。\n]/u)
   if (end < 0) return
-  const request = productionText(text.slice(0, end))
-    .replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
-    .replace(/^从主会话(?:派发|安排)(?:1个)?(?:无人值守|全自动)?制作任务[, ]+/u, '')
-  const match = /^(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*从(?:已)?定稿(?:剧本)?(?:做到|制作到|做成)(?:可交付(?:的?成片)?|交付成片)$/u.exec(request)
-    ?? /^按(?:已)?定稿(?:剧本)?(?:把|将)?《[^《》\n]+》\s*第\s*(\d+)\s*集\s*(?:做成|制作成|生成)(?:可交付的?成片|交付成片)$/u.exec(request)
-  if (!match) return
-  const episode = Number(match[1]), raw = text.slice(end + 1), body = productionText(raw).replaceAll('\n', '。')
+  const dispatch = unattendedEpisodeDispatch(text)
+  const named = dispatch ? undefined : requestedDeliveryEpisode(text.slice(0, end))
+  const episode = dispatch?.episode ?? named?.episode
+  if (episode === undefined || !Number.isSafeInteger(episode) || episode < 1) return
+  const unattended = dispatch !== undefined || named?.unattended === true
+  const raw = dispatch?.tail ?? text.slice(end + 1), body = productionText(raw).replaceAll('\n', '。')
   // Find the project as a standalone instruction field; IDs in paths, budgets and delivery specs are unrelated.
   const projects = [...body.matchAll(/(?:^|[。,;])\s*剧变项目\s*(?:ID|编号)?\s*[:是为]?\s*(\d+)\s*(?=$|[。,;])/giu)]
-  const projectId = Number(projects[0]?.[1])
-  if (projects.length !== 1 || !Number.isSafeInteger(projectId) || projectId < 1 || !Number.isSafeInteger(episode) || episode < 1) return
+  const projectId = dispatch?.projectId ?? Number(projects[0]?.[1])
+  if (!Number.isSafeInteger(projectId) || projectId < 1) return
   // Preserve the actual path spelling, including full-width punctuation in directory names.
   const directories = [...raw.matchAll(/(?:^|[。；;，,\n])\s*工作区(?:目录|路径)?\s*(?:是|为|在|[:：])?\s*(.+?)(?=\s*[,，]\s*剧变项目|[。；;\n]|$)/gu)]
-  const directory = directories[0]?.[1]?.trim()
-  if (directories.length > 1 || directory !== undefined && !isAbsolute(directory) && !win32.isAbsolute(directory)) return
+  if (dispatch) {
+    if (directories.length || /剧变项目\s*(?:ID|编号)?\s*[:是为]?\s*\d+/iu.test(body)) return
+  } else if (projects.length !== 1 || directories.length > 1) return
+  if (unattended && /(?:只|仅)\s*(?:给出|提供|获取|查看)\s*(?:方案|报价|预览)/u.test(body)) return
+  const directory = dispatch?.directory ?? directories[0]?.[1]?.trim()
+  if (directory !== undefined && !isAbsolute(directory) && !win32.isAbsolute(directory)) return
+  // This stop-and-report condition applies only when the order or charge is uncertain.
+  // Evaluate unconditional refusals against the rest of the request.
+  const paymentInstructions = unattended
+    ? body.replace(/(^|[。,;、])\s*订单状态不明或无法可靠核对扣费时,\s*保留成果并报告(?=$|[。;])/u, '$1')
+    : body
+  const paymentRefusal = new RegExp(
+    /(?:先别|先不|暂时不|暂不|暂缓|暂停|停止|不要|不能|不得|禁止|不许|不授权|不允许|不必|无需|勿|别|不)/.source
+    + /[^。,;]{0,8}(?:付费|扣费|付款|下单|提交|生成|执行|动手|开工|出片|制作)/.source, 'u',
+  )
   // A production brief is never a way to convert a request for review/quotation or a deferred purchase into payment.
   if (/[?？\x60“”「」"]|示例|举例|转述|假设|引用|仅作演示|仅作模拟/u.test(body)
     || /(?:待|等|经|需要?)(?:我|用户|人工|本人)(?:的|再次|另行)?(?:确认|同意|批准|授权|下一步|通知)|(?:确认|同意|批准)后再/u.test(body)
     || /(?:手动|由我|我自己|我来|我会)[^。,;]{0,8}(?:提交|生成|付费|下单)|(?:提交|下单|付费)[^。,;]{0,8}(?:我来|我自己|人工操作|先问我)/u.test(body)
-    || /(?:先别|先不|暂时不|暂不|暂缓|暂停|停止|不要|不能|不得|禁止|不许|不授权|不允许|不必|无需|勿|别|不)[^。,;]{0,8}(?:付费|扣费|付款|下单|提交|生成|执行|动手|开工|出片|制作)/u.test(body)
+    || paymentRefusal.test(paymentInstructions)
     || /(?:只|仅)(?:需|需要|做|想要|要)?(?:先)?(?:做|出|给|看)?(?:一下)?(?:准备|方案|规划|分析|报价|预览|分镜|建卡|改卡|查单|测试可行性)|只供参考/u.test(body)) return
   for (const clause of body.split(/[。,;]/u)) {
     if (/^(?:只|仅)(?:做|制作|生成|授权)第/u.test(clause.trim())
@@ -194,7 +240,7 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 4,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 5,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null }),
   apply(state, event) {
