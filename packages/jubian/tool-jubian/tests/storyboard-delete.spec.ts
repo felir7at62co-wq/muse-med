@@ -221,6 +221,15 @@ it('names the task and provider status when a generation status is unverified', 
   expect(deletes).toEqual([])
 })
 
+it('keeps a task unverified when its result has an identity and no status', async () => {
+  linked = [{ id: 77, resultList: [{ firstResultId: 'result-1' }] }]
+  const plan = await preview({ include_generated_media: true })
+  const evidence = { tasks: [{ id: 77, status: '', result_id: 'result-1' }], unverified_generation: [{ id: 77, status: '' }] }
+  expect(plan).toMatchObject({ targets: [evidence, evidence] })
+  await expect(apply(plan)).rejects.toThrow('task 77 (provider status "")')
+  expect(deletes).toEqual([])
+})
+
 it.each([null, undefined, [], [{ id: 78, taskStatus: 'failed' }]].map(subTaskList => ({ subTaskList })))
 ('accepts terminal task children: $subTaskList', async ({ subTaskList }) => {
   linked = [{ id: 77, taskStatus: 'succeeded', subTaskList }]
@@ -250,6 +259,8 @@ it.each([
   { snapshot_hash: 7 }, { tasks: 'unreadable' }, { active_generation: null }, { has_generated_media: null },
   { tasks: [false] }, { storyboard_id: 0 }, { unverified_generation: 'unknown' }, { unverified_generation: [false] },
   { tasks: [{ id: 1, status: 5 }] }, { unverified_generation: [{ id: 1, status: 5 }] },
+  { tasks: [{ id: ' ', status: 'succeeded', result_id: null }] },
+  { tasks: [{ id: 1, status: 'succeeded', result_id: 5.5 }] },
 ])('refuses corrupted persisted inspected targets: %j', async (change) => {
   const plan = await preview()
   const targets = plan.targets as Record<string, unknown>[]
@@ -300,6 +311,29 @@ it('keeps the preview fingerprint stable when linked task rows arrive in another
   const first = await preview()
   linked = [linked[1]!, linked[0]!]
   expect((await preview()).fingerprint).toBe(first.fingerprint)
+})
+
+it('keeps mixed provider identities and result states stable across reordered rows', async () => {
+  linked = [
+    { id: 8.5, taskStatus: 'failed', resultList: [{ firstResultId: 9.5 }] },
+    { aigcVideoTaskId: 'b', taskStatus: 'failed', resultList: [null] },
+    { id: 8, taskStatus: 'succeeded', resultList: [{ firstResultId: 8 }] },
+    { id: 8, taskStatus: 'failed', resultList: [] },
+    { taskId: ' a ', taskStatus: 'failed', resultList: [{ lastResultId: ' z ' }] },
+    { id: 8, taskStatus: 'failed', resultList: [{ firstResultId: 9 }] },
+  ]
+  const expected = [
+    { id: 8, status: 'failed', result_id: 9 }, { id: 8, status: 'failed', result_id: null },
+    { id: 8, status: 'succeeded', result_id: 8 }, { id: 'a', status: 'failed', result_id: 'z' },
+    { id: 'b', status: 'failed', result_id: null }, { id: null, status: 'failed', result_id: null },
+  ]
+  const plan = await preview({ include_generated_media: true })
+  expect(plan).toMatchObject({ targets: [{ tasks: expected }, { tasks: expected }] })
+  linked.reverse()
+  expect((await preview({ include_generated_media: true })).fingerprint).toBe(plan.fingerprint)
+  linked.pop()
+  await expect(apply(plan)).rejects.toThrow('Stale deletion preview')
+  expect(deletes).toEqual([])
 })
 
 it.each([
