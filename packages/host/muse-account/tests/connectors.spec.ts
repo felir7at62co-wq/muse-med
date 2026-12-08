@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,7 +11,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
 import { MuseNexusSpend } from '../src/nexus.ts'
 import { mountMuseConnectorTools } from '../src/connector-tools.ts'
@@ -156,6 +157,66 @@ it('reads at most the configured days, and stops at an expired connection withou
   const partial = await spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })
   expect(partial.coverage.notRead).toEqual([])
   await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
+})
+
+it('keeps the days already read when the gateway stops and preserves their freshness and reconciliation status', async () => {
+  const directory = await temp('muse-nexus-partial-')
+  const nexusDay = vi.fn<MuseConnectorClient['nexusDay']>()
+    .mockResolvedValueOnce(day('2026-11-18', [], { fetched_at: '2026-11-18T01:00:00Z',
+      summary: { matches: false, detail_total: 2, summary_total: 3 } }))
+    .mockResolvedValueOnce(day('2026-11-19', [], { fetched_at: 'unavailable', summary: null }))
+    .mockResolvedValueOnce(day('2026-11-20', [], { fetched_at: null }))
+    .mockRejectedValue(new MuseConnectorError('expired'))
+  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 0, fetchDaysPerQuery: 31,
+    account: async () => 'alice', now: () => NOW })
+  const partial = await spend.query({ from: '2026-11-18', to: '2026-11-23', limit: 5 })
+  expect(partial.coverage).toEqual({ days: [
+    { day: '2026-11-18', fetchedAt: Date.parse('2026-11-18T01:00:00Z'), intraday: false, check: 'mismatch' },
+    { day: '2026-11-19', fetchedAt: NOW, intraday: false, check: 'unknown' },
+    { day: '2026-11-20', fetchedAt: NOW, intraday: false, check: 'match' },
+  ], notRead: ['2026-11-21', '2026-11-22', '2026-11-23'], stopped: 'expired' })
+  expect(nexusDay).toHaveBeenCalledTimes(4)
+
+  nexusDay.mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
+  await expect(spend.query({ from: '2026-11-25', to: '2026-11-26', limit: 5 })).rejects.toMatchObject({ code: 'rate-limited' })
+  const failure = new Error('transport failed')
+  nexusDay.mockRejectedValueOnce(failure)
+  await expect(spend.query({ from: '2026-11-25', to: '2026-11-26', limit: 5 })).rejects.toBe(failure)
+})
+
+it('rereads a settled day when its cache record belongs to a different date', async () => {
+  const directory = await temp('muse-nexus-bad-cache-')
+  const date = '2026-11-23'
+  const nexusDay = vi.fn(async () => day(date, [row('甲', [1, 0, 0, 0, 0])]))
+  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 31,
+    account: async () => 'alice', now: () => NOW })
+  const query = { from: date, to: date, limit: 1 }
+  await spend.query(query)
+  const [folder] = await readdir(directory)
+  if (folder === undefined) throw new Error('expected an account cache folder')
+  const file = join(directory, folder, 'days', `${date}.json.gz`)
+  await writeFile(file, gzipSync(JSON.stringify({ day: '2026-11-22', fetchedAt: NOW, rows: [] })))
+  await expect(spend.query(query)).resolves.toMatchObject({ totals: { yuan: 1, shown: 1, dramas: 1 } })
+  expect(nexusDay).toHaveBeenCalledTimes(2)
+})
+
+it('pages channel-sorted dramas with deterministic tie order and optional names', async () => {
+  const directory = await temp('muse-nexus-channel-sort-')
+  const date = '2026-11-27'
+  const rows = [row('B', [1, 10, 0, 0, 30]), { ...row('A', [1, 20, 0, 0, 0], ''), online: 'Alias' },
+    { ...row('C', [4, 0, 0, 0, 0]), online: '' }]
+  vi.setSystemTime(NOW)
+  onTestFinished(() => { vi.useRealTimers() })
+  const spend = new MuseNexusSpend({ nexusDay: async () => day(date, rows) },
+    { directory, settledTtlMs: 0, fetchDaysPerQuery: 31, account: async () => 'alice' })
+  const query = { from: date, to: date, group: 'wechat', sort: 'sphd', limit: 1 } as const
+  const first = await spend.query(query)
+  expect(first).toMatchObject({ period: { today: date, includesToday: true }, next: 1, dramas: [{ drama: 'C', online: null, yuan: 4 }] })
+  const second = await spend.query({ ...query, offset: 1 })
+  expect(second).toMatchObject({ next: 2, dramas: [{ drama: 'A', online: 'Alias', type: null, yuan: 21 }] })
+  const fallback = await spend.query({ ...query, sort: 'jl', limit: 3 })
+  expect(fallback.dramas.map(item => item.drama)).toEqual(['A', 'B', 'C'])
+  expect(fallback.next).toBeNull()
 })
 
 async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
