@@ -10,6 +10,7 @@ import SystemPrompt from '../../../core/system-prompt/src/index.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import { DramaSettingsSchema, apply } from '../src/index.ts'
 import { readProjectBible, previewProjectBible, updateProjectBible, createProjectBinding } from '../src/project-bible.ts'
+import { standaloneScriptTool } from '../src/standalone-script.ts'
 
 async function bench(config: { standaloneStudioAddress?: string; localProjectOnly?: boolean } = {}) {
   return configurationFixture({ rows: [
@@ -51,6 +52,66 @@ it('reads only the selected standalone episode after verifying that generation i
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('rejects malformed standalone URLs before registering the script reader', () => {
+  expect(() => standaloneScriptTool('http://127.0.0.1:65536')).toThrow('an explicit nondefault port')
+})
+
+it('rejects unreadable studio responses and data from a different project or episode', async () => {
+  const { ctx } = await bench({ standaloneStudioAddress: 'http://127.0.0.1:5684', localProjectOnly: true })
+  const read = async (argumentsValue = { project_id: 7, episode_number: 2, offset: 0 }) => await executeModelToolFixture(ctx, {
+    name: 'muse_standalone_episode_script', callId: ToolCallId('studio-source'),
+    arguments: argumentsValue, signal: new AbortController().signal,
+  })
+  const healthyStudio = () => Response.json({ status: 'ok', generationBackend: 'unconfigured', backgroundGeneration: false })
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
+  try {
+    const invalid = await read({ project_id: 0, episode_number: 2, offset: 0 })
+    expect(invalid.isError).toBe(true)
+    expect(JSON.stringify(invalid.content)).toContain('Choose a positive project ID')
+    expect(request).not.toHaveBeenCalled()
+
+    request.mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+    expect(JSON.stringify((await read()).content)).toContain('read failed (HTTP 503)')
+    request.mockResolvedValueOnce(new Response('x'.repeat(2 * 1024 * 1024 + 1)))
+    expect(JSON.stringify((await read()).content)).toContain('response exceeded the read limit')
+
+    request.mockResolvedValueOnce(healthyStudio()).mockResolvedValueOnce(Response.json({ data: { id: 8, episodes: [] } }))
+    expect(JSON.stringify((await read()).content)).toContain('did not return the selected project')
+    request.mockResolvedValueOnce(healthyStudio()).mockResolvedValueOnce(Response.json({ data: { id: 7, episodes: [
+      { drama_id: 8, episode_number: 2, script_content: 'Another project' },
+    ] } }))
+    expect(JSON.stringify((await read()).content)).toContain('no saved script in this project')
+    request.mockResolvedValueOnce(healthyStudio()).mockResolvedValueOnce(Response.json({ data: { id: 7, episodes: [
+      { drama_id: 7, episode_number: 2, script_content: 'Saved' },
+    ] } }))
+    expect(JSON.stringify((await read({ project_id: 7, episode_number: 2, offset: 5 })).content)).toContain('offset is outside')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('continues an untitled saved script without splitting a Unicode character across pages', async () => {
+  const origin = 'http://127.0.0.1:5684'
+  const { ctx } = await bench({ standaloneStudioAddress: origin, localProjectOnly: true })
+  const first = '场'.repeat(11_999), rest = '🎬结束'
+  const request = vi.fn(async (url: URL) => Response.json(url.pathname === '/health'
+    ? { status: 'ok', generationBackend: 'unconfigured', backgroundGeneration: false }
+    : { data: { id: 7, episodes: [{ drama_id: 7, episode_number: 2, script_content: first + rest }] } }))
+  vi.stubGlobal('fetch', request)
+  try {
+    const read = async (offset: number) => {
+      const outcome = await executeModelToolFixture(ctx, { name: 'muse_standalone_episode_script', callId: ToolCallId('studio-script-page'),
+        arguments: { project_id: 7, episode_number: 2, offset }, signal: new AbortController().signal })
+      expect(outcome.isError).toBe(false)
+      const block = outcome.content[0]
+      if (block?.type !== 'text') throw new Error('Expected a saved script segment')
+      const segment: unknown = JSON.parse(block.text)
+      return segment
+    }
+    expect(await read(0)).toEqual({ project_id: 7, episode_number: 2, title: '', script: first, next_offset: first.length })
+    expect(await read(first.length)).toEqual({ project_id: 7, episode_number: 2, title: '', script: rest })
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('creates only a new verified project binding and never replaces existing files', async () => {
