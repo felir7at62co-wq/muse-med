@@ -104,6 +104,43 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
+    def test_confirmed_mapping_does_not_promote_a_version_with_pending_review(self):
+        digest = self.review_entry(14)["sha256"]
+        path = f"_probe/delivery-config/episode-reviews/14/{digest}.json"
+        state = {"version": 1, "episode": "14", "sha256": digest, "status": "needs_review", "pending": ["00:01 做饭了／啦"]}
+        self.write(path, json.dumps(state).encode())
+        self.assertIn("做饭了／啦", self.assemble_failure(14))
+        self.assemble(1)
+        self.assertEqual(set(self.films()), {"01.mp4"})
+        self.write(path, json.dumps({**state, "status": "verified", "pending": []}).encode())
+        self.assemble(14)
+        self.assertEqual(set(self.films()), {"01.mp4", "14.mp4"})
+
+    def test_confirmed_wrong_episode_and_double_subtitle_require_local_revalidation(self):
+        for defect in ("double_subtitle", "wrong_episode"):
+            row = self.review_entry(14, issues=[{"item": defect, "status": "confirmed", "time": "00:02"}])
+            self.rewrite_reviews({"14": row})
+            self.assertIn(defect, self.assemble_failure(14))
+            self.assertFalse((self.project / "delivery/00成片/14.mp4").exists())
+        self.rewrite_reviews({"14": self.review_entry(14)})
+        self.assemble(14)
+        self.assertIn("14.mp4", self.films())
+
+    def test_candidate_needs_only_current_receipt_and_never_publishes(self):
+        (self.config / "confirmed-films.json").unlink()
+        (self.config / "_confirmed_episodes.json").unlink()
+        video = self.write("视频/第14集/01_可交付视频/第14集.mp4", b"candidate")
+        receipt = self.write("视频/第14集/成片与草稿回执.json", json.dumps({
+            "status": "candidate", "episode": "14", "video": str(video),
+            "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "speech_pending": ["00:02 待听校"],
+        }).encode())
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["assemble_delivery.py", "--project", str(self.project),
+                         "--episode", "14", "--candidate-receipt", str(receipt)]), contextlib.redirect_stdout(output):
+            self.assertEqual(self.delivery.main(), 0)
+        self.assertEqual(json.loads(output.getvalue())["pending"], ["00:02 待听校"])
+        self.assertFalse((self.project / "delivery").exists())
+
     def test_episode_140_can_be_reassembled_without_replacing_episode_14(self):
         self.assemble(14)
         self.assemble(140)

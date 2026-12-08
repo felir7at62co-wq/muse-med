@@ -24,6 +24,7 @@ async function fixture(options: {
   catalogue?: unknown
   expectedQuote?: string
   catalogueFailureCode?: number
+  firstErasureResponse?: Record<string, unknown>
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-erase-estimate-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
@@ -50,13 +51,16 @@ async function fixture(options: {
           firstResultId: 123, parentResultId: 456,
           resultList: [{ taskType: 1, tosVideoUrl: 'https://media.example.test/source.mp4' }] }] }
       } else if (call.method === 'POST' && call.path === '/aigc/storyboard/subtitleEraser') {
-        const admission = await ledger.find(ARGS.idempotency_key)
+        const admission = (await ledger.records()).find(record => record.method === 'erase_subtitle' && record.outcome === null)
         onTestFinished(() => {
           expect(admission).toMatchObject({ outcome: null,
             quoted_amount: options.expectedQuote ?? '1.00',
             quote_unit: 'CNY', method: 'erase_subtitle', script_id: 2708 })
         })
         if (options.interrupted) throw new Error('Offline submission interrupted')
+        if (options.firstErasureResponse !== undefined && calls.filter(item => item.path === call.path).length === 1) {
+          return new Response(JSON.stringify(options.firstErasureResponse), { status: 200 })
+        }
         data = { taskId: 429001 }
       } else if (call.method === 'GET' && call.path === '/model/charge/getSelectList?taskType=10') {
         if (options.catalogue === undefined) return new Response(JSON.stringify({
@@ -286,5 +290,62 @@ describe('verified-free-only erasure', () => {
       replayed: true, verified_free: true, outcome: 'unknown', accepted_task_id: null })
     expect(calls).toHaveLength(count)
     expect(paidCalls()).toHaveLength(1)
+  })
+})
+
+describe('erasure fallback through the real ledger', () => {
+  const original = { ...ARGS, ...ESTIMATE, model_id: MODELS[0] }
+  const alternate = { ...ARGS, ...ESTIMATE, model_id: MODELS[1], idempotency_key: 'alternate',
+    erasure_fallback_for_key: ARGS.idempotency_key }
+  const missingPosition = { code: 500, msg: '字幕位置信息不能为空' }
+
+  it('admits one different channel after the exact no-job rejection and replays it after restart', async () => {
+    const { client, ledger, root, calls, paidCalls } = await fixture({
+      firstErasureResponse: missingPosition,
+    })
+    await expect(storyboardMethod(client, ledger, original)).rejects.toMatchObject({
+      responseEvidence: { definitiveRejection: 'subtitle_erase_missing_position' },
+    })
+    expect(await ledger.find(original.idempotency_key)).toMatchObject({
+      outcome: 'unknown', http_status: 200, application_code: 500,
+    })
+    const restarted = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
+    await expect(storyboardMethod(client, restarted, { ...alternate, model_id: MODELS[0] }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(paidCalls()).toHaveLength(1)
+    await expect(storyboardMethod(client, restarted, alternate)).resolves.toMatchObject({
+      outcome: 'accepted', accepted_task_id: '429001',
+    })
+    expect(paidCalls()).toHaveLength(2)
+    const afterAcceptance = calls.length
+    await expect(storyboardMethod(client, new JubianLedger({ root }), alternate)).resolves.toMatchObject({
+      replayed: true, accepted_task_id: '429001',
+    })
+    expect(calls).toHaveLength(afterAcceptance)
+    await expect(storyboardMethod(client, restarted, { ...alternate, idempotency_key: 'third' }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(paidCalls()).toHaveLength(2)
+  })
+
+  it.each([
+    { kind: 'a timeout', options: { interrupted: true } },
+    { kind: 'a different rejection', options: { firstErasureResponse: { code: 500, msg: '服务暂不可用' } } },
+    { kind: 'a response with an accepted task field', options: { firstErasureResponse: { ...missingPosition, taskId: 429001 } } },
+  ])('blocks another channel after $kind', async ({ options }) => {
+    const { client, ledger, paidCalls } = await fixture(options)
+    await expect(storyboardMethod(client, ledger, original)).rejects.toThrow()
+    await expect(storyboardMethod(client, ledger, alternate)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(await ledger.find(alternate.idempotency_key)).toBeUndefined()
+    expect(paidCalls()).toHaveLength(1)
+  })
+
+  it('keeps the existing project budget in force when the provider has definitively rejected', async () => {
+    const { client, ledger, paidCalls } = await fixture({ firstErasureResponse: missingPosition, limitCents: 100 })
+    await expect(storyboardMethod(client, ledger, original)).rejects.toMatchObject({
+      responseEvidence: { definitiveRejection: 'subtitle_erase_missing_position' },
+    })
+    await expect(storyboardMethod(client, ledger, alternate)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    expect(paidCalls()).toHaveLength(1)
+    expect(await ledger.find(alternate.idempotency_key)).toBeUndefined()
   })
 })

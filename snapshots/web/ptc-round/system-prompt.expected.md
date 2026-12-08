@@ -562,10 +562,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "rrule";
     rrule: string;
@@ -599,10 +600,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "cron";
     expression: string;
@@ -637,10 +639,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "every";
     everySeconds: number;
@@ -674,10 +677,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "after";
     afterSeconds: number;
@@ -711,10 +715,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "at";
   } | {
@@ -747,10 +752,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "daily";
     time: string;
@@ -785,10 +791,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "weekly";
     time: string;
@@ -828,10 +835,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "rrule";
     rrule: string;
@@ -865,10 +873,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "cron";
     expression: string;
@@ -903,10 +912,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "every";
     everySeconds: number;
@@ -940,10 +950,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "after";
     afterSeconds: number;
@@ -977,10 +988,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "at";
   } | {
@@ -1013,10 +1025,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "daily";
     time: string;
@@ -1051,10 +1064,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "weekly";
     time: string;
@@ -1104,10 +1118,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "rrule";
       rrule: string;
@@ -1141,10 +1156,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "cron";
       expression: string;
@@ -1179,10 +1195,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "every";
       everySeconds: number;
@@ -1216,10 +1233,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "after";
       afterSeconds: number;
@@ -1253,10 +1271,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "at";
     } | {
@@ -1289,10 +1308,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "daily";
       time: string;
@@ -1327,10 +1347,11 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
-      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+      /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
       deliveryHeld?: {
         reason: string;
         since: string;
+        skipped?: number;
       };
       kind: "weekly";
       time: string;
@@ -1375,10 +1396,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "rrule";
     rrule: string;
@@ -1412,10 +1434,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "cron";
     expression: string;
@@ -1450,10 +1473,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "every";
     everySeconds: number;
@@ -1487,10 +1511,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "after";
     afterSeconds: number;
@@ -1524,10 +1549,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "at";
   } | {
@@ -1560,10 +1586,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "daily";
     time: string;
@@ -1598,10 +1625,11 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
-    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. */
+    /** The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped. */
     deliveryHeld?: {
       reason: string;
       since: string;
+      skipped?: number;
     };
     kind: "weekly";
     time: string;

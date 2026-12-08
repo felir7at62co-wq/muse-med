@@ -54,7 +54,7 @@ import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
-import { summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
+import { isSameSourceDialogueTrialOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
 import { subtitleReviewWarnings, subtitleTextWarnings, readSubtitleCues, buildAssDocument, formatSrtDocument, normalizeSubtitleDisplay, subtitleDisplayWarnings, subtitleCuesMatch } from './subtitles.ts'
@@ -189,6 +189,16 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true
   const strictSources = policy.delivery.require_source_review === true
   const document = strictSources || await pathExists(paths.sources) ? await readJsonDocument(paths.sources, '已准备选源') : undefined
+  const sourceProject = input.sourceQaStage?.project ?? input.project
+  const sourceDocument = document as { shots?: unknown } | undefined
+  const usesDialogueTrial = Array.isArray(sourceDocument?.shots) && sourceDocument.shots.some((row: unknown) =>
+    row !== null && typeof row === 'object' && ['video', 'audio'].some((key) => {
+      const path = (row as Record<string, unknown>)[key]
+      return typeof path === 'string' && isSameSourceDialogueTrialOutput(sourceProject, path)
+    }))
+  if (usesDialogueTrial && (!strictSources || !strictSpeech || input.sourceQaVerifier === undefined)) {
+    throw Error('SOURCE_SAME_SOURCE_DIALOGUE: 同源修音渲染需要当前源片、完整声文与原生回执核验。')
+  }
   await verifyPreparedSubtitleClock(input.subtitleSrt, paths, timeline, input.stagedSubtitleAudio, undefined, document)
   assertBodyOnlyAnimation(timeline, policy)
   const endingAssets = policy.endingSeconds === 0 ? undefined : requiredEndingPaths(input)
@@ -307,6 +317,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       ...((strictMusic || bgm !== undefined) && input.bgmPlan !== undefined ? [input.bgmPlan] : []),
       ...(music?.generation_path === undefined ? [] : [music.generation_path]),
       ...(endingAssets === undefined ? [] : [endingAssets.audio, endingAssets.effect])]
+    if (strictSpeech && await pathExists(paths.linePlan)) {
+      await requireProjectAudioFile(input.project, paths.linePlan)
+      more.push(paths.linePlan)
+    }
     const files = [...captured, ...await Promise.all(more.map(file => readRenderResumeFile(file)))]
     if (sourceQa?.files.some((file) => {
       const path = input.sourceQaStage?.stagedPath(file.path) ?? file.path

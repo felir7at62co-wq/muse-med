@@ -559,6 +559,8 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 `erase_subtitle` 未提供显式估算时，会从实时 taskType=10 目录读取所选模型价格。`quzimuToB` 按源片时长向上取整到整分钟，再按目录元/分钟单价计算，并将人民币金额向上取整到分；仅当实时目录唯一匹配 `ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67`、数值价格为 `0` 且单位为 `元/条` 时，允许不依赖项目额度按 `0.00 CNY` 提交去字幕。提交前记录零价、模型规格和观察时间，原幂等 key 仍防止重复请求。其他零价路线保留正额预留；缺价、身份不唯一或单位不受支持不能证明免费。这些是保守的预算预留，并非实际结算账单。已知模型若无权读取目录，仍可沿用现有可信授权文件中的估算；两者都没有时，没有报价的请求仍被拒绝。调用方也可同时提供 `estimated_cost_cny` 和 `estimate_basis`，据当前价格或可比实际费用作正额人民币预留。估算不发送给提供方、不提高项目预算上限；同一 key 回放不会发出新请求。
 
+当剧变明确返回「字幕位置信息不能为空」且原单未受理时，可在原项目额度授权下明确选择一次不同的去字幕渠道。使用新的 `idempotency_key`，并将同一原片被拒的请求键填入 `erasure_fallback_for_key`。原单可能已受理时先查原单。超时和缺少这类拒绝凭证的历史记录不能授权再次提交。
+
 只允许免费时，设置 `only_if_verified_free: true`，省略两个估算字段。即使项目还有预算，这次调用也必须在自己的实时报价读取中核实该免费行才会提交。`verified_free: true` 表示本次提交或原 key 有已核实的零价凭据。保存首次返回的 `accepted_task_id` 以便回读。同一 key 回放会返回原结果，不会再次发送。若该 key 缺少已核实的零价凭据，先对账原提交。
 
 <a id="errors"></a>

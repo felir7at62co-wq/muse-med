@@ -895,11 +895,13 @@ it('persists the real dispatch fence before the first offline provider submissio
   expect(await h.store.listAll()).toHaveLength(1)
 })
 
-it.each(['watch', 'workspace'] as const)('reconciles the exact single video key while its %s blocks dispatch', async (blocked) => {
+it.each(['watch', 'workspace', 'workspace without a named holder'] as const)('reconciles the exact single video key while its %s blocks dispatch', async (blocked) => {
   const h = await originalVideoFixture([], undefined, true, 'submit_video', false, false, true)
   const failure = blocked === 'watch'
     ? vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockRejectedValueOnce(new GenerationWatchOwnershipConflict())
-    : vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(['the generation watch continuation for task 42']))
+    : vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy(
+      blocked === 'workspace' ? ['the generation watch continuation for task 42'] : [],
+    ))
   onTestFinished(() => { failure.mockRestore() })
   const replay = await executeToolFixture(h.host, { callId: ToolCallId('reconcile-blocked-submit'), name: 'jubian_storyboard',
     arguments: h.originalRequest, signal: new AbortController().signal, agent: h.agent })

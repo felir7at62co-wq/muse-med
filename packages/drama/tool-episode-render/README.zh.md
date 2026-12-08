@@ -27,6 +27,8 @@ kind: "package-reference"
 
 把插件作为短剧预设的一行挂载；基本方法需要工具注册表，以及 `PATH` 上的 `ffmpeg` 与 `ffprobe`。严格源片复验还需要当前 Host 的文件系统、沙箱策略和 Session 投影。复验服务缺失时，严格渲染报 `SOURCE_QA_HOST_UNAVAILABLE` 并停止，基本方法仍可使用。
 
+启用 `enableLocalClipRepair`、原生历史下载核验和本机读音检查后，正式选源可以采用同源修音试听片的同片画面和原声。在分包审核里将 `same_source_dialogue.trial_receipt_path` 指向原生试听片旁的 `trial.json`。填写 `original` 中的 `episode_id`、`task_id`、`subtask_id`、`first_result_id`、`source_path`、`source_sha256` 和 `download_receipt_path`，并将 `pronunciation_evidence_ids` 填为本次选片的原生读音检测编号。严格复验核对原片、候选、原始任务卡及下载回执，并检查改动时段。Host 可在重启后从其存储域恢复已签发的回执。交付前仍需使用本次原声生成字幕时钟，独立复核源片并听校成片。
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
@@ -126,7 +128,11 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 `maxBgmVolume` 对预览及正式渲染中项目、部署或显式配置的实际配乐增益封顶，不降低原声增益。Muse 创作预设使用 1，结合合成器源曲增益至多 −10 dB，避免后续混音补回新音乐床的源曲衰减。此上限单独不能核验旧音乐床或直接导入的源曲；源曲基准计算需使用摘要匹配的合成记录和实际配乐增益。
 
+`drama_conform_clip` 在 MP4 候选中保留从零开始的 AAC 或 ALAC 原声。写入后复核音频编码、解码原声和编码包时钟。正式采用需通过当前选源审核。
+
 ### 显式音频配置与试听
+
+无人值守部署可启用 `enableUnattendedAudioPreflight`，只开放本机 `drama_review_audio preflight`，无需配置音频模型。调用要求会话协调器处于无人值守模式。两个选项同时启用时，`enableContentListeningReview` 提供完整工具。预检结果与本次成片绑定，正式交付需独立听校。
 
 部署启用 `enableContentListeningReview` 后可调用 `drama_review_audio`。`prepare` 为当前 MP4 留存同版整集混音。`preflight` 用本机对照绑定母轨和实际成片，标记弱声、掉声和错位区间，提供同版字幕时也可定位末条字幕后的同源信号。`review` 使用一个明确配置的专用音频线路，并核对同版字幕和已绑定原稿。盲听先收集实际听到的对白，再在本地对照原稿。说话人核对使用同次制作分包中已批准的声线，缺失时保留不确定。`review_status` 对同版成片回读原尝试，即使评审报告生成失败也能查看已记录的服务响应编号和模型用量。金额对账和正式听校仍需各自完成。
 

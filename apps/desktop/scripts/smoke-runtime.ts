@@ -286,14 +286,14 @@ export function apply(ctx) {
   let failed = false, failure
   try {
   if (typeof ctx.museAccount.feedback !== 'function') throw new Error('desktop runtime: Muse inbox feedback method is missing')
-  const ids = ['short-drama', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation']
+  const ids = ['short-drama', 'short-drama-v2', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation']
   const reviewerId = 'muse-manuscript-continuity-reviewer'
   const roster = [...ids, reviewerId]
   const presets = await ctx.agentPresets.list()
   if (presets.length !== roster.length || roster.some(id => !presets.some(preset => preset.id === id))) {
     throw new Error('desktop runtime: product preset roster differs; expected ' + roster.join(', ') + '; found ' + presets.map(preset => preset.id).join(', '))
   }
-  if (ctx.agentPresets.defaultId !== 'short-drama') throw new Error('desktop runtime: product default preset changed')
+  if (ctx.agentPresets.defaultId !== 'short-drama-v2') throw new Error('desktop runtime: product default preset changed')
   if ((await ctx.agentPresets.resolve('editing')).id !== 'short-drama') {
     throw new Error('desktop runtime: retired editing preset must resolve to short-drama')
   }
@@ -348,12 +348,14 @@ export function apply(ctx) {
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
     const required = id === 'short-drama' ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
       'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
-      'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
+      'muse_asset_card', 'muse_asset_generate', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
       process.platform === 'win32' ? 'pwsh' : 'bash']
+      : id === 'short-drama-v2' ? ['read', 'skill', shell, 'jubian_video', 'jubian_watch',
+        'drama_render', 'jianying_draft', 'episode_subtitles', 'tool_search', 'tool_context']
       : id === 'minimal' ? [shell]
         : id === 'creation' ? ['read', 'skill', shell, 'present', 'video_contact_sheet', 'video_ocr',
-          'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
-          'jubian_find', 'jubian_claim', 'jubian_snatch', 'source_snapshot', 'source_report', 'work_mapping']
+          'drama_character_references', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
+          'source_recover', 'source_snapshot', 'source_report', 'work_mapping']
         : id === 'bot-coordinator' ? ['read', 'write', 'edit', 'glob', 'grep', 'skill', shell, 'present',
           'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'todo_update', 'subagent',
           'tool_search', 'tool_context']
@@ -377,8 +379,10 @@ export function apply(ctx) {
       const local = [...names].filter(name => !inherited.has(name))
       if (local.length !== 1 || local[0] !== shell) throw new Error('desktop runtime: minimal must add only its persistent shell; found ' + local.join(', '))
     }
+    if ((id === 'short-drama' || id === 'short-drama-v2') && !ctx.agentTeams.isEnabled(handle.agent)) {
+      throw new Error('desktop runtime: new ' + id + ' Session must enable official Team tasks')
+    }
     if (id === 'short-drama') {
-      if (!ctx.agentTeams.isEnabled(handle.agent)) throw new Error('desktop runtime: new short-drama Session must enable official Team tasks')
       const assembly = modelInput
       const persona = assembly.sections.find(section => section.name === 'deployment:persona-prefix')?.text
       if (!persona?.startsWith(editingModelInput.personaPrefix)) {
@@ -541,11 +545,19 @@ export function apply(ctx) {
     if (existsSync(join(bundled, 'xiaohongshu-reference')) || skills.some(skill => skill.name === 'xiaohongshu-reference')) {
       throw new Error('desktop runtime: XHS must not ship in the product directory or skill registry')
     }
-    const requiredSkills = ['tweet-drama-core', 'tweet-drama-script-convert',
-      'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-      'tweet-drama-shot-asset-match', 'jubian-snatch',
-      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-      'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    const retiredSkills = ['jubian-project-upload', 'jubian-snatch', 'tweet-drama-background-render', 'tweet-drama-core',
+      'tweet-drama-delivery', 'tweet-drama-draft-build', 'tweet-drama-early-shot-script', 'tweet-drama-key-manager',
+      'tweet-drama-project-bible', 'tweet-drama-project-inspect', 'tweet-drama-shot-asset-match', 'tweet-drama-voice-continuity']
+    if (skills.some(skill => retiredSkills.includes(skill.name) && skill.invocation.modelInvocable)) {
+      throw new Error('desktop runtime: retired drama workflow skill is model-invocable in ' + id)
+    }
+    if (id === 'short-drama-v2') for (const name of ['muse-video-production', 'muse-episode-delivery', 'muse-visual-review']) {
+      const skill = skills.find(skill => skill.name === name && skill.invocation.modelInvocable)
+      const loaded = skill === undefined ? undefined : await skillRegistry.get(name, { scope: handle.agent, cwd })
+      if (!loaded?.content?.trim()) throw new Error('desktop runtime: missing default short-drama craft skill ' + name)
+    }
+    const requiredSkills = ['tweet-drama-script-convert', 'tweet-drama-script-split',
+      'tweet-drama-asset-vision-check', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
     for (const name of requiredSkills) {
       if (id === 'creation' && !creationSkillNames.has(name)) continue
       const skill = skills.find(value => value.name === name)

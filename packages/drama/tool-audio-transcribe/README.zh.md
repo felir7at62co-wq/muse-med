@@ -24,6 +24,8 @@ Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频�
 
 桌面在标准、PTC、创造、编辑与短剧模式中装载此工具，极简模式除外。开始前须登录 Muse 账号，云端网关还须单独启用转写。模型不能提供服务商凭据。
 
+部署方可准备本地 Python、经过校验的运行库和固定版本的普通话拼音模型，再配置 `pronunciation.pythonPath`、`pronunciation.libraryDir`、`pronunciation.librarySha256` 和 `pronunciation.modelDir`，启用 `audio_transcribe pronunciation`。可选的 `pronunciation.minimumMargin` 默认为 8。工具在会话项目内同一文件的两个或三个重叠时段里比较一个目标音节的两种读音，返回源文件摘要、时段摘要和证据编号，无须登录、上传音轨或提交云端任务。结果可用于定位待核听的短句，`listening_verified` 始终为 `false`。
+
 ```json
 {"method":"start","project":"<project root>","input":"<authorized local audio or video>","language":"zh","purpose":"screenplay"}
 {"method":"start","project":"<project root>","inputs":["<episode 1 media>","<episode 2 media>"],"language":"zh","purpose":"screenplay"}

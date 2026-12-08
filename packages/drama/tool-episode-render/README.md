@@ -27,6 +27,8 @@ Turn selected shot videos into a delivered episode without hand-written FFmpeg c
 
 Mount the plugin as one row of a short-drama preset; basic methods need the tool registry, and `ffmpeg` plus `ffprobe` on `PATH`. Strict source review also needs the current Host filesystem, sandbox policy, and Session projections. Missing review services stop strict rendering with `SOURCE_QA_HOST_UNAVAILABLE`; they do not disable basic methods.
 
+Formal source review can adopt the embedded picture and audio of a same-source dialogue trial when `enableLocalClipRepair`, the native historical download verifier, and local pronunciation checks are available. In the package review, set `same_source_dialogue.trial_receipt_path` to the native trial's sibling `trial.json`. Include `original` with `episode_id`, `task_id`, `subtask_id`, `first_result_id`, `source_path`, `source_sha256`, and `download_receipt_path`, and set `pronunciation_evidence_ids` to the native checks on the selected file. Strict review checks the original and candidate, the original card and download, and the changed window. The Host can recover its issued receipts from its storage domain after restart. Use a subtitle clock built from the selected sound and complete independent source and final listening review before delivery.
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
@@ -126,7 +128,11 @@ Project-root aliases are accepted for audio paths; inputs and existing output pa
 
 `maxBgmVolume` caps the effective project, deployment or explicit-profile music gain in both previews and renders. It does not reduce original-audio gain. Muse creative presets use 1 with composer source gain at most −10 dB, so later mixing cannot boost a newly composed bed back above the source attenuation. This ceiling alone does not verify older beds or direct source imports; use a hash-matched composer receipt and the actual music gain for source-relative accounting.
 
+`drama_conform_clip` keeps the original zero-start AAC or ALAC audio in the MP4 candidate. After writing, it verifies the audio codec, decoded audio and packet timing. Apply the current source review before formal adoption.
+
 ### Explicit audio profiles and auditions
+
+An unattended deployment can enable `enableUnattendedAudioPreflight` to expose only local `drama_review_audio preflight` without an audio reviewer. The session coordinator must be in unattended mode. When both options are enabled, `enableContentListeningReview` selects the full tool. Findings bind to the reviewed output. Formal delivery requires independent listening approval.
 
 Deployments can enable `enableContentListeningReview` to expose `drama_review_audio`. `prepare` retains the complete playback mix of the current MP4. `preflight` checks the bound master against the rendered mix locally and reports weak, missing, or shifted signal windows. With the actual subtitles, it can flag retained signal after the last cue. `review` uses exactly one configured dedicated audio route and checks the mix, display subtitle, and bound authored dialogue against the same render. Blind review collects audible speech before comparing it with the script locally. Speaker review uses approved references from the current production package and retains uncertainty where they are missing. `review_status` reads an original attempt against the exact render and reports any recorded provider response ID and token usage, even if the candidate report failed. Currency reconciliation and formal listening acceptance remain separate steps.
 

@@ -111,6 +111,38 @@ it.each(['not-no-send', 'cycle', 'missing', 'session', 'count', 'preview'] as co
     await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
   })
 
+it.each(['missing target', 'adoption cycle'])('preserves the original index on %s', async (kind) => {
+  const f = await fixture()
+  const target = 'c'.repeat(64)
+  Object.assign(f.entry, { noSend: true, adopted: { [f.pack.key]: target } })
+  if (kind === 'adoption cycle') {
+    f.index.runs[target] = { ...f.entry }
+    Object.assign(f.index.runs[target], { adopted: { [f.pack.key]: f.run.id } })
+  }
+  await f.saveIndex()
+  const path = join(f.root, 'ownership.v2.json')
+  const original = await readFile(path, 'utf8')
+  await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  expect(await readFile(path, 'utf8')).toBe(original)
+})
+
+it('keeps every indexed key for manual review when its original checkpoint is unreadable', async () => {
+  const f = await fixture()
+  const keys = [f.pack.key, 'c'.repeat(64), 'd'.repeat(64), 'e'.repeat(64)]
+  for (const key of keys) f.index.keys[key] = f.owner
+  Reflect.deleteProperty(f.index.runs, f.run.id)
+  const filename = `${f.run.id}.json`
+  await f.saveIndex()
+  await writeFile(join(f.root, filename), '{partial')
+  const claiming = f.store.claimOwnership(f.run)
+  await expect(claiming).rejects.toMatchObject({
+    name: 'GenerationWatchOwnershipConflict',
+    detail: { keys, file: filename },
+  })
+  await expect(claiming).rejects.toThrow(' and 1 more.')
+  expect(await readFile(join(f.root, filename), 'utf8')).toBe('{partial')
+})
+
 it('fences invalid and repeated dispatches and preserves original inputs on replay', async () => {
   const f = await fixture()
   await f.store.claimAndCreate(f.run)

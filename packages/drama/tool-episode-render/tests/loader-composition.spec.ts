@@ -1,5 +1,6 @@
 /** Public render arguments through a Loader-owned tool registration. */
-import { copyFile, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
@@ -16,6 +17,8 @@ import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { fileSha256 } from '../src/cache.ts'
+import { planDeliveryPictureClock } from '../src/picture-clock.ts'
+import { sourceRecordPathFor, SOURCE_RECORD_VERSION, writeSourceRecord } from '../src/source-record.ts'
 import { localClipRepairBindingSchema } from '../src/local-clip-evidence.ts'
 import { sourceClockConformBindingSchema } from '../src/source-clock-conform.ts'
 import type { DramaRenderReport } from '../src/types.ts'
@@ -31,7 +34,7 @@ import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script/voice-sc
 
 /** Load the real renderer contribution through a private test-only Cordis config. */
 async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render.Config,
-  'enableLocalClipRepair' | 'enableContentListeningReview' | 'ffmpegPath' | 'ffprobePath'> = {}): Promise<void> {
+  'enableLocalClipRepair' | 'enableContentListeningReview' | 'enableUnattendedAudioPreflight' | 'ffmpegPath' | 'ffprobePath'> = {}): Promise<void> {
   const config = join(root, 'cordis.yml')
   await writeFile(config, [
     ...(ctx.get('systemPrompt') === undefined ? ["- name: '@deepseek-ai/dsh-system-prompt'"] : []),
@@ -75,6 +78,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     const project = join(root, 'project')
     await mkdir(project)
     const original = join(project, 'original.mp4'), processed = join(project, 'processed.mp4')
+    const approved = join(project, 'approved-alac.mp4')
     const unrelated = join(root, 'outside-project.mp4')
     const encode = async (args: readonly string[]) => {
       const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', ...args])
@@ -84,6 +88,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
       '-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=2',
       '-c:v', 'libx264', '-qp', '0', '-c:a', 'aac', original])
     await encode(['-i', original, '-vf', 'scale=256:192:flags=neighbor', '-c:v', 'libx264', '-qp', '0', '-an', processed])
+    await encode(['-i', original, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-c:a', 'alac', approved])
     await copyFile(original, unrelated)
     const originalId = { path: original, sha256: await fileSha256(original) }
     const processedId = { path: processed, sha256: await fileSha256(processed) }
@@ -128,7 +133,12 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     expect(conform).toMatchObject({ project, episode: '21', original: originalId, processed: processedId,
       clock: { originalRate: '24/1', originalFrames: 48, processedFrames: 48 }, audio: { sampleRate: 48_000 } })
     expect(changed.meta).toMatchObject({ [TOOL_BODY_META_KEY]: conform })
-    for (const { output } of [trim, conform]) {
+    const changedAlac = await call('drama_conform_clip', { ...conformArgs, original: 'approved-alac.mp4' })
+    expect(changedAlac.isError, JSON.stringify(changedAlac.content)).toBe(false)
+    const conformAlac = sourceClockConformBindingSchema.parse(changedAlac.value)
+    expect(conformAlac.original.sha256).toBe(await fileSha256(approved))
+    expect(changedAlac.meta).toMatchObject({ [TOOL_BODY_META_KEY]: conformAlac })
+    for (const { output } of [trim, conform, conformAlac]) {
       expect(await fileSha256(output.path)).toBe(output.sha256)
       expect(await readdir(dirname(output.path))).toEqual(['clip.mp4'])
     }
@@ -212,7 +222,7 @@ it.each([false, true])('only exposes the provisioned audio tools (enabled: %s) a
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
     await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: project })
     const harness = await mountAgentLoopTestHarness(ctx)
-    await loadRenderer(ctx, project, { enableContentListeningReview: enabled })
+    await loadRenderer(ctx, project, { enableContentListeningReview: enabled, enableUnattendedAudioPreflight: enabled })
     if (!enabled) {
       expect(ctx.tools.get('drama_review_audio')).toBeUndefined()
       return
@@ -234,6 +244,89 @@ it.each([false, true])('only exposes the provisioned audio tools (enabled: %s) a
     await cleanup(project)
   }
 })
+
+it.skipIf(!hasFfmpeg)('preflights an unattended episode through the Loader without an audio reviewer', async () => {
+  const project = await realpath(await tempProject()), ctx = new Context(), runner = createMediaRunner()
+  const coordinator = { mode: { unattended: false } }
+  try {
+    ctx.provide('sessionCoordinator', coordinator as never)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+    const harness = await mountAgentLoopTestHarness(ctx)
+    await loadRenderer(ctx, project, { enableUnattendedAudioPreflight: true, ffmpegPath: ffmpeg, ffprobePath: ffprobe })
+    await expect.poll(() => ctx.tools.get('drama_review_audio')?.name).toBe('drama_review_audio')
+    const tool = ctx.tools.get('drama_review_audio')
+    if (tool === undefined) throw new Error('Missing opted-in local audio preflight')
+    const agent = await harness.create(SessionId('episode-unattended-audio-preflight'), {}, { cwd: project })
+    const args = { method: 'preflight', project, episode: 11, output: 'episode.mp4', subtitle_srt: 'display.srt' }
+    const invoke = (request: Record<string, unknown>) => executeModelToolFixture(ctx, { name: tool.name,
+      arguments: request, agent, signal: new AbortController().signal, callId: ToolCallId(randomUUID()) })
+    expect(validateJsonSchemaValue(tool.parameters, args, '')).toEqual([])
+    const attended = await invoke(args)
+    expect(attended.isError).toBe(true)
+    expect(JSON.stringify(attended.content)).toContain('无人值守制作模式')
+    await expect(tool.execute(args, { ...runContext(), agent }))
+      .rejects.toMatchObject({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
+    coordinator.mode.unattended = true
+    for (const method of ['prepare', 'review', 'review_status']) {
+      const foreignMethod = { ...args, method }
+      expect(validateJsonSchemaValue(tool.parameters, foreignMethod, '')).not.toHaveLength(0)
+      expect((await invoke(foreignMethod)).isError).toBe(true)
+      await expect(tool.execute(foreignMethod, { ...runContext(), agent }))
+        .rejects.toMatchObject({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
+    }
+    expect(ctx.get('audioReviewTransport')).toBeUndefined()
+    agent.session.append('sandbox/mode', { mode: 'read-only' })
+    expect(JSON.stringify((await invoke(args)).content)).toContain('当前会话仅可读取')
+    agent.session.append('sandbox/mode', { mode: 'workspace-write' })
+
+    const master = join(project, 'audio', '11.wav'), output = join(project, args.output), subtitle = join(project, args.subtitle_srt)
+    await mkdir(dirname(master))
+    const encode = async (command: readonly string[]) => {
+      const result = await runner.runCommand(ffmpeg, ['-nostdin', '-v', 'error', '-threads', '1', ...command])
+      expect(result.code, result.stderr).toBe(0)
+    }
+    await encode(['-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=3', '-ac', '2', '-c:a', 'pcm_f32le', master])
+    await encode(['-f', 'lavfi', '-i', 'color=black:s=24x24:r=24:d=3', '-i', master, '-af', 'atrim=end_sample=132000,apad,atrim=end_sample=144000',
+      '-c:v', 'mpeg4', '-c:a', 'aac', '-ar', '48000', '-movie_timescale', '48000', output])
+    await writeFile(subtitle, '1\n00:00:02,250 --> 00:00:02,750\n测试对白\n')
+    const [sha, masterSha, subtitleSha, file] = await Promise.all([
+      fileSha256(output), fileSha256(master), fileSha256(subtitle), stat(output),
+    ])
+    const clips = Array.from({ length: 5 }, (_, index) => ({ shot: index + 1, startUs: index * 500_000,
+      durationUs: index === 4 ? 1_000_000 : 500_000 }))
+    const clock = planDeliveryPictureClock(clips, 24, 0)
+    if (clock === undefined) throw new Error('Missing fixture picture clock')
+    const record = sourceRecordPathFor(output)
+    await writeSourceRecord(record, { version: SOURCE_RECORD_VERSION, episode: '11', rendered_at: new Date(0).toISOString(),
+      output: { path: output, sha256: sha, size_bytes: file.size, duration_seconds: 3 }, inputs: [],
+      input_files: [{ path: master, sha256: masterSha }, { path: subtitle, sha256: subtitleSha }],
+      delivery_inputs: { picture_clock: clock, timeline_sha256: sha, master_audio_sha256: masterSha,
+        subtitle_sha256: subtitleSha, subtitle_display: 'external', videos: clips.map(({ shot }) => ({ shot, sha256: sha })),
+        music: { mode: 'none', gain: 0 } }, encoder: 'mpeg4', checks: [] })
+    const result = await invoke(args)
+    expect(result.isError, JSON.stringify(result.content)).toBe(false)
+    expect(result.value).toMatchObject({ status: 'issues_found', source_sha256: sha, source_record_sha256: await fileSha256(record),
+      listening_verified: false, grants_approval: false, external_requests: 0, final_subtitle_signal_issue: true,
+      final_subtitle_following_signal: { shot: 5, start_us: 2_750_000, end_us: 3_000_000, status: 'missing_reference_signal' } })
+    if (typeof result.value !== 'object' || result.value === null || !('receipt_path' in result.value)
+      || typeof result.value.receipt_path !== 'string') throw new Error('Missing resumable local receipt')
+    const receipt: unknown = JSON.parse(await readFile(result.value.receipt_path, 'utf8'))
+    expect(receipt).toHaveProperty('windows', expect.arrayContaining([expect.objectContaining({ shot: 5, start_us: 2_750_000,
+      end_us: 2_875_000, status: 'missing_reference_signal' })]))
+    expect(await fileSha256(output)).toBe(sha)
+    await writeFile(master, 'changed master')
+    expect((await invoke(args)).isError).toBe(true)
+    expect(await fileSha256(output)).toBe(sha)
+    const tools = ctx.tools
+    await ctx.fiber.dispose()
+    expect(tools.get('drama_review_audio')).toBeUndefined()
+  } finally {
+    await ctx.fiber.dispose()
+    await runner.dispose()
+    await cleanup(project)
+  }
+}, 30_000)
 
 it('routes an opted-in listening request with bounded local files and an explicitly provisioned transport', async () => {
   const project = await realpath(await tempProject())

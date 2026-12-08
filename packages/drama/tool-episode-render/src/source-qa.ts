@@ -5,6 +5,7 @@ import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileSha256 } from './cache.ts'
 import type { LocalClipRepairBinding } from './local-clip-evidence.ts'
+import type { SameSourceDialogueSourceBinding } from './same-source-dialogue-origin.ts'
 import { normalizeOcrText } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 
 /** Exact local artifacts whose successful execution the Host must establish. */
@@ -19,10 +20,24 @@ export interface SourceQaEvidenceBinding {
   readonly reviewId: string
   /** When present, the Host verifies the exact `drama_repair_clip` result in the reviewing Session. */
   readonly localRepair?: LocalClipRepairBinding
+  /** The native trial and original provider order require separate Host verification. */
+  readonly sameSourceDialogue?: SameSourceDialogueSourceBinding
 }
 
 /** Local processing whose originating tool execution the Host must establish for the selected media. */
-export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localRepair'>
+export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localRepair' | 'sameSourceDialogue'>
+
+/**
+ * Match the sample-preserving native trial output within the project's editing tree.
+ * @param project - Root of the authorized project.
+ * @param file - Candidate media path, relative to the project or absolute.
+ * @returns Whether the file uses the reserved trial output path.
+ */
+export function isSameSourceDialogueTrialOutput(project: string, file: string): boolean {
+  const parts = relative(project, resolve(project, file)).split(sep)
+  return parts.length === 3 && /^editing$/iu.test(parts[0] ?? '') && /^clip\.mp4$/iu.test(parts[2] ?? '')
+    && /^same-source-dialogue-trial-\d{2,}-[a-z0-9]{6}$/iu.test(parts[1] ?? '')
+}
 
 /** Host-owned access to actual OCR execution and durable video observation records. */
 export type SourceQaVerifier = (binding: SourceQaEvidenceBinding) => Promise<void>
@@ -328,7 +343,7 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
 
 async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {}): Promise<Evidence> {
-  const { localRepair } = processing
+  const { localRepair, sameSourceDialogue } = processing
   if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
   if (value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。media_sha256 与本次所选视频的摘要不符。')
   const media = await projectFile(project, value.media_path, staged)
@@ -348,7 +363,8 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
   const binding: SourceQaEvidenceBinding = { mediaPath: media, mediaSha256: expectedSha256,
     ocrPath: ocr.path, ocrSha256: ocr.sha256, inspectionPath: inspection.path, inspectionSha256: inspection.sha256,
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID'),
-    ...(localRepair === undefined ? {} : { localRepair }) }
+    ...(localRepair === undefined ? {} : { localRepair }),
+    ...(sameSourceDialogue === undefined ? {} : { sameSourceDialogue }) }
   if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。inspection.review_id 与报告内的 id 不一致。')
   await verifier(binding)
   const files = [{ path: media, sha256: expectedSha256 }, { path: ocr.path, sha256: ocr.sha256 },
@@ -403,6 +419,7 @@ export async function verifySourceQa(input: {
   verifier?: SourceQaVerifier
   staged?: SourceQaStagedAccess
   localRepair?: LocalClipRepairBinding
+  sameSourceDialogue?: SameSourceDialogueSourceBinding
 }): Promise<SourceQaVerification> {
   if (input.staged !== undefined && input.staged.project !== input.project) fail('暂存证据属于另一项目。staged.project 与本次 project 不一致。')
   const qa = input.review.source_qa
@@ -416,16 +433,26 @@ export async function verifySourceQa(input: {
     || repair.output.sha256 !== input.videoSha256 || repair.output.sha256 !== input.originalSha256)) {
     fail('局部裁切候选必须在原制作会话核验工具输出的同片画面和原声。')
   }
+  const trial = input.sameSourceDialogue
+  if (trial !== undefined && (repair !== undefined || input.review.subtitle_cleanup !== 'not_required'
+    || !isSameSourceDialogueTrialOutput(input.project, trial.output)
+    || fileKey(trial.project) !== fileKey(input.staged?.project ?? await realpath(input.project))
+    || fileKey(trial.output) !== fileKey(resolve(input.project, input.videoPath))
+    || fileKey(trial.output) !== fileKey(resolve(input.project, input.originalPath))
+    || trial.sha256 !== input.videoSha256 || trial.sha256 !== input.originalSha256)) {
+    fail('同源修音必须核验本次工具输出的同片画面和原声。')
+  }
   const selectedParts = await evidenceSet(input.project, qa.selected, input.videoPath, input.videoSha256, input.verifier, input.staged,
-    repair === undefined ? {} : { localRepair: repair })
+    { ...(repair === undefined ? {} : { localRepair: repair }), ...(trial === undefined ? {} : { sameSourceDialogue: trial }) })
   const [selected] = selectedParts
   const files = selectedParts.flatMap(part => part.files)
   let originalParts: readonly [Evidence, ...Evidence[]] | undefined
-  if (repair !== undefined) {
+  const editedClip = trial?.trial.reordered ?? repair
+  if (editedClip !== undefined) {
     // A local cut needs the reviewed original as well as the candidate, and the measured clock of both.
-    originalParts = await evidenceSet(input.project, qa.original, repair.original.path, repair.original.sha256,
+    originalParts = await evidenceSet(input.project, qa.original, editedClip.original.path, editedClip.original.sha256,
       input.verifier, input.staged)
-    if (!sameTime(repair.durationSeconds, selected.duration) || repair.endMs / 1000 > originalParts[0].duration + 0.001) {
+    if (!sameTime(editedClip.durationSeconds, selected.duration) || editedClip.endMs / 1000 > originalParts[0].duration + 0.001) {
       fail('局部裁切的源片区间或候选实测时长与工具回执不符。')
     }
     files.push(...originalParts.flatMap(part => part.files))

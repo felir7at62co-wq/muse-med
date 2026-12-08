@@ -34,16 +34,26 @@ async function fixture(options: {
   reportTool?: 'video_inspect' | 'video_source_review'
   characterChecks?: CharacterChecks
   decodedTime?: number
+  reviewer?: 'direct' | 'other-workspace' | 'foreign' | 'nested'
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-source-qa-consumer-')), ctx = new Context()
   fixtures.push({ ctx, root })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(LocalFileSystem, { cwd: root })
-  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: root }) } as never)
+  ctx.provide('sandboxPolicy', { resolve: ({ session }: { session?: Session }) => ({
+    mode: 'danger-full-access', workspaceRoot: session?.header.cwd ?? root,
+  }) } as never)
   const readReviews = await installReviewState(ctx)
   const verifySourceQa = await createVideoSourceQaVerifier(ctx)
   const verifyObservations = await createVideoObservationVerifier(ctx)
-  const session = ctx.sessions.create(SessionId(randomUUID()))
+  const requester = ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: root } })
+  const nested = options.reviewer === 'nested' ? ctx.sessions.create(SessionId(randomUUID()),
+    { meta: { origin: 'subagent', parentSession: requester.id, cwd: root } }) : undefined
+  const parent = options.reviewer === 'foreign' ? SessionId(randomUUID()) : nested?.id ?? requester.id
+  const cwd = options.reviewer === 'other-workspace' ? join(root, 'other-project') : root
+  if (cwd !== root) await mkdir(cwd)
+  const session = options.reviewer === undefined ? requester : ctx.sessions.create(SessionId(randomUUID()),
+    { meta: { origin: 'subagent', parentSession: parent, cwd } })
   const mediaPath = join(root, 'source.mp4'), ocrPath = join(root, 'ocr.json'), inspectionPath = join(root, 'review.json')
   await writeFile(mediaPath, 'consumer fixture source bytes')
   const source = await ctx.fs.resolve(mediaPath, { cwd: root })
@@ -57,10 +67,10 @@ async function fixture(options: {
       observation: { visible: '测试画面中的人物站在门口', change: '人物转头', uncertainty: '',
         ...options.characterChecks === undefined ? {} : { character_checks: options.characterChecks } } }] }
   saveReview(readReviews, session, review)
-  const issue = (name: string, value: Record<string, JsonValue>, isError = false) => {
+  const issue = (name: string, value: Record<string, JsonValue>, isError = false, owner = session) => {
     const callId = ToolCallId(randomUUID())
-    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{}' })
-    session.append('tool/result', { turn: 1, step: 1, meta: { [TOOL_BODY_META_KEY]: value }, message: createToolResultMessage({ callId,
+    owner.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{}' })
+    owner.append('tool/result', { turn: 1, step: 1, meta: { [TOOL_BODY_META_KEY]: value }, message: createToolResultMessage({ callId,
       content: [{ type: 'text', text: JSON.stringify(value) }], isError }) }, { surfaceOp: 'append' })
   }
   await writeFile(ocrPath, '{"scan_status":"complete"}')
@@ -77,7 +87,7 @@ async function fixture(options: {
   const observation: VideoObservationEvidenceBinding = { mediaPath, mediaSha256: binding.mediaSha256,
     inspectionPath, inspectionSha256: binding.inspectionSha256, sessionId: session.id, reviewId: review.id }
   const verifyObservation = (value = observation) => verifyObservations(session, value, new AbortController().signal)
-  return { ctx, root, session, review, binding, readReviews, verify, verifySourceQa, issue,
+  return { ctx, root, requester, session, review, binding, readReviews, verify, verifySourceQa, issue,
     observation, verifyObservation, verifyObservations }
 }
 
@@ -114,6 +124,40 @@ it('accepts a signed report after restoring the Session checkpoint with a differ
   expect(review).toEqual(f.review)
   expect(JSON.stringify(review)).not.toBe(JSON.stringify(f.review))
   await expect(f.verifySourceQa(restored, f.binding, new AbortController().signal)).resolves.toBeUndefined()
+})
+
+it('accepts a same-workspace direct reviewer and its restored signed report', async () => {
+  const f = await fixture({ reviewer: 'direct', decodedTime: 1.2 })
+  const signal = new AbortController().signal
+  await expect(f.verifySourceQa(f.requester, f.binding, signal)).resolves.toBeUndefined()
+  await expect(f.verifyObservations(f.requester, f.observation, signal)).resolves.toBeUndefined()
+
+  const events = f.session.snapshotEvents()
+  const restored = Session.create(f.session.id, events, f.session.header)
+  const projections = f.ctx.sessionProjections
+  projections.hydrate(restored, projections.checkpoint(f.session), events, SessionLogOffset(0))
+  const find = f.ctx.sessions.get.bind(f.ctx.sessions)
+  vi.spyOn(f.ctx.sessions, 'get').mockImplementation(id => id === f.session.id ? undefined : find(id))
+  const inspectSession = vi.fn(async (_id: ReturnType<typeof SessionId>, read: (session: Session) => unknown) => read(restored))
+  f.ctx.provide('sessionQuery', { inspectSession } as never)
+  await expect(f.verifySourceQa(f.requester, f.binding, signal)).resolves.toBeUndefined()
+  expect(inspectSession).toHaveBeenCalledWith(f.session.id, expect.any(Function), signal)
+  await appendFile(f.binding.inspectionPath, ' ')
+  await expect(f.verifySourceQa(f.requester, f.binding, signal)).rejects.toThrow('SOURCE_QA_ARTIFACT')
+})
+
+it('accepts OCR signed by the caller for the direct reviewer source', async () => {
+  const f = await fixture({ reviewer: 'direct', ocr: false })
+  const verify = () => f.verifySourceQa(f.requester, f.binding, new AbortController().signal)
+  await expect(verify()).rejects.toThrow('SOURCE_QA_OCR')
+  f.issue('video_ocr', { path: f.binding.mediaPath, source_version: f.review.source_version,
+    raw_json_path: f.binding.ocrPath, raw_json_sha256: f.binding.ocrSha256 }, false, f.requester)
+  await expect(verify()).resolves.toBeUndefined()
+})
+
+it.each(['other-workspace', 'foreign', 'nested'] as const)('rejects a %s reviewer before reusing any evidence', async (reviewer) => {
+  const f = await fixture({ reviewer })
+  await expect(f.verifySourceQa(f.requester, f.binding, new AbortController().signal)).rejects.toThrow('SOURCE_QA_SESSION')
 })
 
 it('allows a completed source whose recorded character comparison matches', async () => {

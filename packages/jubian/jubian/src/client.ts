@@ -340,7 +340,13 @@ export class JubianClient {
         bytes: bytes.byteLength,
         body: parsed === undefined ? describeUnparsed(text, bytes) : redactForDump(parsed) })
     }
-    const responseEvidence = { httpStatus: response.status, applicationCode: reading.code, responseSha256: response_sha256 }
+    // This exact write rejection occurs before the provider creates an erasure task.
+    const missingSubtitlePosition = admitted.method === 'POST' && admitted.path === '/aigc/storyboard/subtitleEraser'
+      && response.status === 200 && isRecord(parsed) && Object.keys(parsed).length === 2
+      && parsed.code === 500 && parsed.msg === '字幕位置信息不能为空'
+      && text?.replace(/[ \t\r\n]/gu, '') === JSON.stringify(parsed)
+    const responseEvidence = { httpStatus: response.status, applicationCode: reading.code, responseSha256: response_sha256,
+      ...(missingSubtitlePosition ? { definitiveRejection: 'subtitle_erase_missing_position' as const } : {}) }
     if (reading.problem !== null) throw new JubianError('CONTRACT_CHANGED', `HTTP ${response.status}: ${reading.problem}`, responseEvidence)
     if (reading.code !== null) {
       const failure = failureForEnvelopeCode(reading.code)

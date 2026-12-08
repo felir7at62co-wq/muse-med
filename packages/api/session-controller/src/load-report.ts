@@ -24,7 +24,7 @@ const milliseconds = (nanoseconds: number): number => Number.isFinite(nanosecond
  * @param take - reads and resets the controller's counters.
  */
 export function mountLoadReport(ctx: Context, intervalMs: number, take: () => LoadCounts): void {
-  if (intervalMs === 0) return
+  if (intervalMs === 0 || typeof monitorEventLoopDelay !== 'function') return
   ctx.effect(() => {
     const delay = monitorEventLoopDelay({ resolution: 20 })
     delay.enable()
