@@ -63,3 +63,28 @@ class MapsSourceToLibrary(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReadmeIsNotAFingerprint(unittest.TestCase):
+    def test_a_readme_line_that_no_longer_matches_is_a_note_not_a_difference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_ = pathlib.Path(tmp)
+            src = dir_ / '转写生产' / '好剧-123'
+            (src / 'episodes').mkdir(parents=True)
+            (src / 'episodes' / '第1集.md').write_text('正文一\n', encoding='utf-8')
+            lib = dir_ / '剧本库' / '好剧'
+            lib.mkdir(parents=True)
+            (lib / '第1集.md').write_text('正文一\n', encoding='utf-8')
+            (lib / 'README.md').write_text('说明\n', encoding='utf-8')
+            import hashlib
+            sums = '\n'.join([hashlib.sha256((lib / '第1集.md').read_bytes()).hexdigest() + '  第1集.md',
+                              hashlib.sha256('说明\n'.encode('utf-8')).hexdigest() + '  README.md']) + '\n'
+            (lib / 'SHA256SUMS').write_text(sums, encoding='utf-8')
+            code, out = run(dir_, '好剧')
+            self.assertEqual(code, 0, out)
+            self.assertNotIn('README', out)
+            (lib / 'README.md').write_text('说明\n\n已入库（2026-12-08）\n', encoding='utf-8')
+            code, out = run(dir_, '好剧')
+            self.assertEqual(code, 0, out)
+            self.assertIn('README 是说明文件，不参与内容指纹', out)
+            self.assertNotIn('与入库指纹不符', out)

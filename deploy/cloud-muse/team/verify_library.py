@@ -7,7 +7,7 @@
     传的是剧源目录（转写生产/<剧名>-<编号>，里面有 episodes/）时，按剧名（去掉 -编号）映射到 剧本库/<剧名>，
     先说明这一步；库里没有同名目录就说「请按剧名传参」，不再把源当库、报「库内 N 集」（2026-12-08，意见 fe0a6d25）。
 
-    --write   生成剧本库/<剧名>/SHA256SUMS（入库时落一次）
+    --write   生成剧本库/<剧名>/SHA256SUMS（入库时落一次；只管各集 md，README.md 是说明文件，不进指纹）
     默认       比对库里每集 md 与源 episodes/ 的 sha256，列出差异
 
 为什么需要：剧本库里的稿子只是 episodes/ 的复制件。源端再改正文、重导 Word，
@@ -121,6 +121,14 @@ def main():
             if n in lib_files and sha256(os.path.join(lib, lib_files[n])) != h:
                 stale.append(n)
 
+    # README.md 若在 SHA256SUMS 里：它是说明/状态文件（入库后会追加「已入库（日期）」），不是稿件指纹；对不上只提示，不算「库内被改过」
+    readme_note = None
+    if os.path.exists(sums) and os.path.exists(os.path.join(lib, 'README.md')):
+        for line in open(sums, encoding='utf-8'):
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == 'README.md' and sha256(os.path.join(lib, 'README.md')) != parts[0]:
+                readme_note = ('ℹ️ README.md 与 SHA256SUMS 里那一行对不上：README 是说明文件，不参与内容指纹，不算稿子被改过；'
+                               '要让 sha256sum -c 也过，重算那一行（sha256sum README.md），以后 SHA256SUMS 只放各集 md 和整剧 Word')
     print(f'剧：{name}')
     print(f'库：{lib}　源：{src}')
     print(f'库内 {len(lib_files)} 集，源内 {len(src_files)} 集')
@@ -132,6 +140,8 @@ def main():
         print(f'❗内容分叉：{diff[:10]}{"…" if len(diff) > 10 else ""}')
     if stale:
         print(f'❗与入库指纹不符：{stale[:10]}（库内被改过）')
+    if readme_note:
+        print(readme_note)
     if not (only_lib or only_src or diff or stale):
         print('✅ 库与源逐集一致' + ('（与 SHA256SUMS 也一致）' if os.path.exists(sums) else '（未落 SHA256SUMS，可加 --write）'))
         return 0
