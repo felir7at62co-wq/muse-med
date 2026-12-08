@@ -1,6 +1,6 @@
 /** `muse_script_hand_in`: the episodes come from workspace files; every turn hands in, and the reviews are told as reminders. */
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,10 +10,16 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConsoleError } from '../src/console.ts'
-import type { MuseScriptHandIn } from '../src/console.ts'
+import type { MuseConsoleClient } from '../src/console.ts'
 import { createExamTextCheck, type ExamTextCheck } from '../src/knowledge-guard.ts'
 import { EXAM_REFUSAL, mountMuseScriptHandIn, type ScriptHandInOptions } from '../src/script-hand-in.ts'
 import type { ScriptFileReview, ScriptReviewEvidence } from '../src/script-hand-in.ts'
+
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
+})
 
 const contexts: Context[] = []
 const directories: string[] = []
@@ -50,7 +56,7 @@ async function setup({ reviews = reviewedAll(), options = { roots: [] } }: Setup
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  const client = { handIn: vi.fn(async (_body: MuseScriptHandIn) => ({ id: 41, version: 1, created: true, kind: 'refine', parent: { scriptId: 7, version: 2, inferred: false }, claimed: false })) }
+  const client = { handIn: vi.fn<MuseConsoleClient['handIn']>(async () => ({ id: 41, version: 1, created: true, kind: 'refine', parent: { scriptId: 7, version: 2, inferred: false }, claimed: false })) }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     if (reviews !== null) scope.provide('museScriptReview', { reviewedFiles: reviews } satisfies ScriptReviewEvidence as never)
     mountMuseScriptHandIn(scope, client as never, options)
@@ -59,8 +65,8 @@ async function setup({ reviews = reviewedAll(), options = { roots: [] } }: Setup
   return { ctx, client, fiber, reviews }
 }
 
-const run = (ctx: Context, args: Record<string, unknown>, cwd?: string) =>
-  executeToolFixture(ctx, { name: 'muse_script_hand_in', callId: ToolCallId('hand-in'), signal: new AbortController().signal, arguments: args,
+const run = (ctx: Context, args: Record<string, unknown>, cwd?: string, signal = new AbortController().signal) =>
+  executeToolFixture(ctx, { name: 'muse_script_hand_in', callId: ToolCallId('hand-in'), signal, arguments: args,
     ...cwd === undefined ? {} : { agent: { session: { id: 'S1', header: { cwd } } } } as never })
 /** The Session starts its next turn, as the loop's own event tells the tool. */
 const nextTurn = (ctx: Context, turn: number) => { ctx.emit('session/event', { id: 'S1' } as never, { type: 'turn/start', data: { turn } } as never) }
@@ -507,4 +513,129 @@ it('hands in as before while the fingerprint file is missing', async () => {
   expect(text(await run(ctx, { title: HELD_NAME, source: 'original', episodes: [{ order: 1, file: '精修/第1集.md' }] }, cwd))).toContain('"state":"done"')
   expect(client.handIn).toHaveBeenCalledOnce()
   expect(exam.warn).toHaveBeenCalledOnce()
+})
+
+it('presents check and submission calls with the intended operation and title', async () => {
+  const { ctx } = await setup()
+  const tool = ctx.tools.get('muse_script_hand_in')
+  expect(tool?.presentCall?.({ check: true })).toEqual({ card: 'generic', title: '问交稿的复核情况', kind: 'execute' })
+  expect(tool?.presentCall?.({ title: '海边邮局' })).toEqual({ card: 'generic', title: '海边邮局', kind: 'execute' })
+  expect(tool?.presentCall?.({})).toEqual({ card: 'generic', title: '交稿', kind: 'execute' })
+})
+
+it('shows the returned lineage and whether a submitted version has a parent', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  client.handIn.mockResolvedValueOnce({
+    id: 41, version: 3, created: false, kind: 'refine', parent: { scriptId: 7, version: 2, inferred: true },
+    lineage: { source: 'original', method: 'refine' },
+  }).mockResolvedValueOnce({ id: 42, version: 1, created: true, kind: null, parent: null })
+  const changed = (await run(ctx, { ...refine, scriptId: 41 }, cwd)).value
+  expect(changed).toMatchObject({
+    state: 'done', scriptId: 41, version: 3, created: false, source: 'original', method: 'refine',
+    parent: { scriptId: 7, version: 2, inferred: true },
+  })
+  expect(text(changed)).toContain('新的一版')
+  expect(text(changed)).toContain('管理台按原剧推测的')
+  const original = (await run(ctx, { title: '海边邮局', source: 'original', episodes: refine.episodes }, cwd)).value
+  expect(original).toMatchObject({ state: 'done', scriptId: 42, parent: null })
+  expect(text(original)).toContain('没连到原稿')
+})
+
+it('lists all episodes awaiting review while keeping the reminder compact', async () => {
+  const cwd = await workspace()
+  const episodes = Array.from({ length: 13 }, (_unused, index) => ({ order: index + 1, file: '精修/第1集.md' }))
+  for (const [index, episode] of episodes.entries()) {
+    episode.file = '精修/复核' + String(index + 1) + '.md'
+    await writeFile(join(cwd, episode.file), '待审核正文')
+  }
+  const reviews = vi.fn(async (_exec: unknown, paths: readonly string[]): Promise<ScriptFileReview[]> =>
+    paths.map(path => ({ path, reviewed: false })))
+  const { ctx, client } = await setup({ reviews })
+  const result = (await run(ctx, { check: true, episodes }, cwd)).value
+  expect(result).toMatchObject({ state: 'checked', review: { isolated: [], without: episodes.map(episode => episode.order) } })
+  expect(text(result)).toContain('核过：没有')
+  expect(text(result)).toContain('等 13 集')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('explains malformed file ranges and stops a hand-in above the text byte limit', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const malformed = (await run(ctx, { check: true, episode_files: { dir: '', pattern: '第{n}集.md', from: 1, to: 2 } }, cwd)).value
+  expect(malformed).toMatchObject({ state: 'checked' })
+  expect(text(malformed)).toContain('episode_files 要写 dir')
+  const content = 'x'.repeat(4 * 1024 * 1024)
+  for (const episode of refine.episodes) await writeFile(join(cwd, episode.file), content)
+  const oversized = (await run(ctx, refine, cwd)).value
+  expect(oversized).toMatchObject({ state: 'refused' })
+  expect(text(oversized)).toContain('一次最多交 7 MB')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('returns a fixed message when the script library fails without a console error', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  client.handIn.mockRejectedValueOnce(new Error('fixture transport detail'))
+  const result = (await run(ctx, refine, cwd)).value
+  expect(result).toMatchObject({ state: 'failed', code: 'unavailable' })
+  expect(text(result)).not.toContain('fixture transport detail')
+})
+
+it('ignores review records for files outside the requested episodes', async () => {
+  const cwd = await workspace()
+  const reviews = vi.fn(async (_exec: unknown, paths: readonly string[]): Promise<ScriptFileReview[]> => [
+    ...paths.map(path => ({ path, reviewed: true, whole: true })),
+    { path: join(cwd, '精修', '其他项目.md'), reviewed: false },
+  ])
+  const { ctx, client } = await setup({ reviews })
+  const result = (await run(ctx, { check: true, episodes: refine.episodes }, cwd)).value
+  expect(result).toMatchObject({ state: 'checked', review: { isolated: [1, 2], without: [] }, reminders: [] })
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('retains the earlier receipt when another session event arrives during the same turn', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  nextTurn(ctx, 9)
+  await run(ctx, refine, cwd)
+  ctx.emit('session/event', { id: 'S1' } as never, { type: 'turn/end', data: { turn: 9 } } as never)
+  const duplicate = (await run(ctx, refine, cwd)).value
+  expect(duplicate).toMatchObject({ state: 'done', deduplicated: true })
+  expect(client.handIn).toHaveBeenCalledTimes(1)
+})
+
+it('reports a missing workspace or file inspection without calling the library', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const missing = (await run(ctx, refine, join(cwd, 'no-longer-here'))).value
+  expect(text(missing)).toContain('工作目录找不到了')
+  vi.mocked(stat).mockRejectedValueOnce(new Error('fixture stat failure'))
+  const changed = (await run(ctx, refine, cwd)).value
+  expect(text(changed)).toContain('不是文件')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('reports unexpected read and review failures as tool errors', async () => {
+  const cwd = await workspace()
+  const reviews = reviewedAll()
+  const { ctx, client } = await setup({ reviews })
+  vi.mocked(readFile).mockRejectedValueOnce(new Error('fixture read failure'))
+  expect((await run(ctx, refine, cwd)).isError).toBe(true)
+  reviews.mockRejectedValueOnce(new Error('fixture review failure'))
+  expect((await run(ctx, { check: true, episodes: refine.episodes }, cwd)).isError).toBe(true)
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('does not submit when interrupted as the review completes', async () => {
+  const cwd = await workspace()
+  const controller = new AbortController()
+  const reviews = vi.fn(async (_exec: unknown, paths: readonly string[]): Promise<ScriptFileReview[]> => {
+    controller.abort()
+    return paths.map(path => ({ path, reviewed: true, whole: true }))
+  })
+  const { ctx, client } = await setup({ reviews })
+  await run(ctx, refine, cwd, controller.signal)
+  expect(reviews).toHaveBeenCalledTimes(1)
+  expect(client.handIn).not.toHaveBeenCalled()
 })
