@@ -1,4 +1,6 @@
 /** knowledgeGuard: the shared 考题 fingerprint cases, the lines a file tool adds, and refusals through the real tool executor. */
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +12,8 @@ import { defineContentToolFixture, executeModelToolFixture } from '@deepseek-ai/
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addedLines, callChanges, createExamTextCheck, ExamGuard, GUARD_REFUSAL, idCandidates, mountKnowledgeGuard } from '../src/knowledge-guard.ts'
+
+vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>() }))
 
 interface Fixture { entry: number; cases: Array<{ about: string; text: string; hits: string[] }>; document: unknown }
 const FIXTURE = JSON.parse(readFileSync(new URL('../../../../services/muse-console/fixtures/exam-guard.json', import.meta.url), 'utf8')) as Fixture
@@ -36,6 +40,13 @@ describe('the fingerprint file', () => {
     expect(guard.check(COPIED)).toEqual([{ entry: FIXTURE.entry, kind: 'text', size: 7 }])
   })
 
+  it('keeps a match when the original repeats the same piece many times', () => {
+    const piece = createHash('sha256').update('a').digest().subarray(0, 8)
+    const texts = [Buffer.concat(Array.from({ length: 20 }, () => piece)).toString('base64')]
+    const repeated = new ExamGuard(JSON.stringify({ version: 1, salt: '', gram: 1, run: 1, entries: [{ id: 1, texts, names: {}, ids: [] }] }))
+    expect(repeated.check('a')).toEqual([{ entry: 1, kind: 'text', size: 1 }])
+  })
+
   it('refuses a file that is not a version 1 document', () => {
     expect(() => new ExamGuard('{"version":2}')).toThrow()
     expect(() => new ExamGuard('not json')).toThrow()
@@ -46,6 +57,7 @@ describe('the fingerprint file', () => {
       ['shell:007_a', 'shell:7_a', 'shell:007', 'shell:7', 'shell:a', 'work:hongguo', 'work:12-34', 'work:12', 'work:34']))
     expect(idCandidates('一共 625 元')).not.toContain('shell:625')
     expect(idCandidates('shells: [625]')).toContain('shell:625')
+    expect(idCandidates('--- ___')).toEqual([])
   })
 })
 
@@ -78,6 +90,22 @@ describe('the shared check', () => {
   it('needs an absolute fingerprint path', () => {
     expect(() => createExamTextCheck(new Context(), 'exam-guard.json')).toThrow(/absolute/)
   })
+
+  it('logs an unreadable fingerprint file without exposing the returned error detail', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-exam-check-'))
+    directories.push(dir)
+    const fingerprints = join(dir, 'exam-guard.json')
+    const ctx = new Context()
+    contexts.push(ctx)
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const stat = vi.spyOn(fs, 'statSync').mockImplementationOnce(() => { throw new Error('no filesystem code') })
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => { throw 'private read failure' })
+    try { expect(createExamTextCheck(ctx, fingerprints)(NAME)).toEqual([]) }
+    finally { read.mockRestore(); stat.mockRestore() }
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      `exam guard: the fingerprint file ${fingerprints} cannot be used (unknown); texts are not checked`,
+    )
+  })
 })
 
 describe('the lines a call adds', () => {
@@ -103,6 +131,21 @@ describe('the lines a call adds', () => {
     expect(callChanges('apply_patch', { input: 'not a patch' }, dir)).toEqual([])
     expect(callChanges('bash', { command: 'echo' }, dir)).toEqual([])
   })
+
+  it('tracks an all-occurrences edit and reports only updates that produce new content', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-knowledge-guard-'))
+    directories.push(dir)
+    const file = join(dir, 'page.md')
+    writeFileSync(file, 'one\none\n')
+    expect(callChanges('edit', { file_path: 'page.md', old_string: 'one', new_string: 'new', replace_all: true }, dir))
+      .toEqual([{ path: file, before: 'one\none\n', after: 'new\nnew\n' }])
+    const patch = (...lines: string[]) => ['*** Begin Patch', ...lines, '*** End Patch'].join('\n')
+    expect(callChanges('apply_patch', { input: patch('*** Delete File: page.md') }, dir)).toEqual([])
+    expect(callChanges('apply_patch', { input: patch('*** Update File: missing.md', '@@', '-one', '+2') }, dir)).toEqual([])
+    expect(callChanges('apply_patch', { input: patch('*** Update File: page.md', '@@', '-absent', '+2') }, dir)).toEqual([])
+    expect(callChanges('apply_patch', { input: patch('*** Update File: page.md', '@@', '-one', '+2') }, dir))
+      .toEqual([{ path: file, before: 'one\none\n', after: '2\none\n' }])
+  })
 })
 
 async function mounted() {
@@ -122,7 +165,7 @@ async function mounted() {
     ctx.tools.register(defineContentToolFixture({
       name, description: `${name} fixture`,
       parameters: { file_path: { type: 'string' }, content: { type: 'string' }, old_string: { type: 'string' }, new_string: { type: 'string' },
-        input: { type: 'string' } },
+        input: { type: 'string' }, replace_all: { type: 'boolean' } },
       async execute() {
         ran.push(name)
         return [{ type: 'text', text: 'ran' }]
@@ -140,6 +183,20 @@ async function mounted() {
 }
 
 describe('Muse file tools under knowledgeGuard', () => {
+  it('delegates to the file tool for an edit with nothing to change', async () => {
+    const { root, ran, call } = await mounted()
+    expect((await call('edit', { file_path: join(root, 'absent.md'), old_string: 'one', new_string: NAME })).refused).toBe(false)
+    expect(ran).toEqual(['edit'])
+  })
+
+  it('still checks the requested path when its ancestors cannot be resolved', async () => {
+    const { root, ran, call } = await mounted()
+    const realpath = vi.spyOn(fs, 'realpathSync').mockImplementation(() => { throw new Error('path lookup unavailable') })
+    try { expect((await call('write', { file_path: join(root, 'a.md'), content: NAME })).refused).toBe(true) }
+    finally { realpath.mockRestore() }
+    expect(ran).toEqual([])
+  })
+
   it('refuses a write into the knowledge base that names a held drama, saying only to write it another way', async () => {
     const { root, ran, call } = await mounted()
     const refused = await call('write', { file_path: join(root, '剧目', 'a.md'), content: `# 笔记\n${NAME} 的第一集\n` })
