@@ -17,7 +17,8 @@ function stubClient(handler: (request: { method: string; path: string; body?: Re
       const request = { method: String(init?.method), path: (url as URL).toString(),
         ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) as Record<string, unknown> } : {}) }
       calls.push(request)
-      return new Response(JSON.stringify({ code: 200, data: handler(request) }), { status: 200 })
+      const data = handler(request)
+      return data instanceof Response ? data : new Response(JSON.stringify({ code: 200, data }), { status: 200 })
     } })
   return { calls, client }
 }
@@ -126,6 +127,20 @@ describe('moveMethod', () => {
     expect(calls).toHaveLength(2)
   })
 
+  it.each([
+    { status: 403, code: 'PERMISSION_DENIED', ownsAsset: true },
+    { status: 429, code: 'RATE_LIMITED', ownsAsset: false },
+  ])('keeps the provider category for a refused move ($status)', async ({ status, code, ownsAsset }) => {
+    const { client, calls } = stubClient(request => request.method === 'GET' ? TREE
+      : new Response(JSON.stringify({ code: status })))
+    const result = moveMethod(client, ledger, { material_ids: [900, 901], target_folder_id: 11,
+      asset_scope_type: 2, root_category_type: 1, idempotency_key: 'refused-move' })
+
+    await expect(result).rejects.toHaveProperty('code', code)
+    if (ownsAsset) await expect(result).rejects.toHaveProperty('detail', expect.stringContaining('移动 material_id=900,901'))
+    expect(calls.map(call => call.method)).toEqual(['GET', 'PUT'])
+  })
+
   it('reports a target the library does not hold instead of sending the move', async () => {
     const { calls, client } = folderProvider()
     const result = await moveMethod(client, ledger, { material_ids: [900], target_folder_id: 999,
@@ -222,6 +237,14 @@ describe('renameMethod', () => {
     expect(detail).toContain('另一个账号创建')
     expect(detail).toContain('不换 key 重试')
     expect(calls).toHaveLength(1)
+  })
+
+  it('keeps a non-permission error available to the caller', async () => {
+    const { client, calls } = stubClient(() => new Response(JSON.stringify({ code: 429 })))
+
+    await expect(renameMethod(client, ledger, { material_id: 900, asset_name: '陆沉舟',
+      idempotency_key: 'rate-limited-rename' })).rejects.toHaveProperty('code', 'RATE_LIMITED')
+    expect(calls.map(call => call.method)).toEqual(['PUT'])
   })
 
   it('composes the conventional name when the caller names an episode and a category', async () => {
