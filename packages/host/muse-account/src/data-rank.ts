@@ -24,16 +24,18 @@ const DAY_MS = 86_400_000
 const BEIJING_OFFSET_MS = 8 * 3_600_000
 const BEIJING_DAY = /^(\d{4})-(\d{2})-(\d{2})$/u
 
-/** The two metrics each platform's rankings and collection show, as the data drawer has shown them. */
-const PLATFORM_COLUMNS: Record<MuseDataPlatform, readonly string[]> = {
+/** Model-facing column names; the drawer and the card show their own localized names by key. */
+const COLUMN_LABELS = {
+  heat: '热度', collection: '收藏', likes: '点赞', comments: '评论', currentReaders: '在读', words: '字数', gain: '日增', views: '播放量',
+}
+type RankColumnKey = keyof typeof COLUMN_LABELS
+
+/** The two metrics each platform's rankings and collection show. */
+const PLATFORM_COLUMNS: Record<MuseDataPlatform, readonly RankColumnKey[]> = {
   hongguo: ['heat', 'collection'], douyin: ['heat', 'collection'], lvpaopao: ['likes', 'comments'], fanqie: ['currentReaders', 'words'], qimao: ['heat', 'words'],
 }
 const DOUYIN_GAIN_COLUMNS = ['gain', 'views'] as const
 const DOUYIN_COLLECTED_COLUMNS = ['views', 'gain'] as const
-/** Model-facing column names; the drawer and the card show their own localized names by key. */
-const COLUMN_LABELS: Record<string, string> = {
-  heat: '热度', collection: '收藏', likes: '点赞', comments: '评论', currentReaders: '在读', words: '字数', gain: '日增', views: '播放量',
-}
 
 /**
  * Day number of a Beijing date.
@@ -163,6 +165,7 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
           ...(day ? {} : { daysOnBoard: entry.daysOnBoard, averageRank: entry.averageRank }),
         })) }
     }
+    /* v8 ignore next -- the station schema validates the closed list kind union. */
     default: return assertNever(found.list.kind, 'rank list kind')
   }
 }
@@ -217,8 +220,8 @@ function collectedDates(filter: MuseRankFilter): Pick<MuseRankView, 'period' | '
   return { period: filter.from === filter.to ? 'day' : 'range', from: filter.from, to: filter.to, days: rankSpanDays(filter.from, filter.to), covered: null }
 }
 
-function columnsOf(keys: readonly string[]): MuseRankColumn[] {
-  return keys.map(key => ({ key, label: COLUMN_LABELS[key] ?? key }))
+function columnsOf(keys: readonly RankColumnKey[]): MuseRankColumn[] {
+  return keys.map(key => ({ key, label: COLUMN_LABELS[key] }))
 }
 
 function metricOf(work: { readonly metrics: readonly MuseDataMetric[]; readonly wordCount: number | null }, key: string): number | null {

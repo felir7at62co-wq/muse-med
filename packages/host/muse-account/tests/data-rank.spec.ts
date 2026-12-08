@@ -128,6 +128,34 @@ it('reads Douyin\'s whole collection on the station with its dates and category'
     works: [{ rank: 1, id: 'douyin-mix:77', title: '合集剧', 播放量: 1200, 日增: 30, firstCollectedAt: '2026-11-30T00:00:00Z' }] })
 })
 
+it('keeps collected works without a title or published metrics readable', async () => {
+  const f = await fixture()
+  f.station.catalog.mockResolvedValueOnce({ items: [{ ...work(1, '', 0), title: null, platform: 'fanqie', wordCount: 180_000,
+    metrics: [], board: '', rank: null, author: null, observedAt: '2026-12-01T00:00:00Z', firstCollectedAt: null }],
+  total: 1, page: 1, limit: 20 })
+  const result = await f.rank({ platform: '番茄', date: '2026-12-01' })
+  expect(result.value).toMatchObject({ works: [{ rank: 1, title: '1', 字数: 180_000 }] })
+  expect(result.meta).toMatchObject({ view: { period: 'day', items: [{ values: [null, 180_000] }] } })
+  f.station.douyinCollection.mockResolvedValueOnce({ total: 1, page: 1, limit: 20, items: [{ id: 'douyin-mix:2', title: '新合集',
+    category: 'real', firstCollectedAt: null, work: work(2, '新合集', 10), topic: null }] })
+  const collected = await f.rank({ platform: '抖音', date: '2026-12-01' })
+  expect(collected.meta).toMatchObject({ view: { period: 'day', days: 1, items: [{ title: '新合集', values: [null, null],
+    category: 'real', tags: ['都市', '逆袭', '甜宠'], rising: null }] } })
+})
+
+it('searches a multi-day Douyin rank by work alias and keeps a missing topic or title readable', async () => {
+  const f = await fixture()
+  f.station.douyinGain.mockResolvedValueOnce({ from: '2026-12-01', to: '2026-12-03', days: ['2026-12-01', '2026-12-03'], category: 'ai',
+    items: [{ position: 1, work: { ...work(6, '', 0), title: null, tags: ['CITY', '恋爱'] },
+      topic: { hashtagId: '77', name: null }, gain: 17, gainDays: 2, views: 1300, rising: false, rankChange: 4 }] })
+  const filter: MuseRankFilter = { platform: 'douyin', list: 'douyin-gain', category: 'ai', from: '2026-12-01',
+    to: '2026-12-03', q: ' City ', page: 1, limit: 20 }
+  const result = await readRank(f.station, { ...options, categories: [] }, filter)
+  expect(result).toMatchObject({ period: 'range', days: 3, covered: 2, labels: { category: 'ai' },
+    items: [{ position: 1, title: '6', values: [17, 1300], change: null }] })
+  expect(rankTable(result, 2)).toContain('| 1 | 6 | 17 | 1300 | — | — |')
+})
+
 it('answers arguments that do not fit the station\'s choices with what does, without reading a list', async () => {
   const f = await fixture()
   const guidance = async (args: object) => {
@@ -153,8 +181,10 @@ it('answers arguments that do not fit the station\'s choices with what does, wit
 
 it('reads a day without a year as the latest such day, and tells the model what each station failure means', async () => {
   const f = await fixture()
-  f.station.rankBoard.mockResolvedValueOnce(board({ period: 'day', start: '2025-12-31', end: '2025-12-31', daysInPeriod: 1, days: [{ date: '2025-12-31' }] }))
-  await f.rank({ list: '综合收藏', date: '12-31' })
+  f.station.rankBoard.mockResolvedValueOnce(board({ period: 'day', start: '2025-12-31', end: '2025-12-31', daysInPeriod: 1,
+    days: [{ date: '2025-12-31' }], items: [{ position: 1, daysOnBoard: 1, averageRank: 1, bestRank: 1,
+      work: { ...work(3, '', 50), title: null, rankChange: null } }] }))
+  expect((await f.rank({ list: '综合收藏', date: '12-31' })).value).toMatchObject({ works: [{ rank: 1, title: '3' }] })
   expect(f.station.rankBoard).toHaveBeenLastCalledWith({ platform: 'hongguo', board: '综合收藏榜', from: '2025-12-31', to: '2025-12-31' })
   f.station.rankOptions.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
   const offered = (await f.rank({})).value
@@ -191,6 +221,8 @@ it('checks filters, counts days and writes the request and table for a read', as
   expect(rankFilterProblem(options, { ...filter, limit: 0 })).toBe('page')
   expect(rankSpanDays('2026-02-27', '2026-03-01')).toBe(3)
   expect(rankSpanDays('2026-03-01', '2026-02-27')).toBe(0)
+  expect(rankSpanDays('bad', '2026-12-01')).toBe(0)
+  expect(rankSpanDays('2026-12-01', 'bad')).toBe(0)
   expect(beijingToday(new Date('2026-12-04T16:30:00Z'))).toBe('2026-12-05')
   await expect(readRank({ rankOptions: vi.fn(), rankBoard: vi.fn(), catalog: vi.fn(), douyinGain: vi.fn(), douyinCollection: vi.fn() }, options, { ...filter, list: 'x' }))
     .rejects.toEqual(new MuseDataError('invalid-input'))
@@ -200,4 +232,32 @@ it('checks filters, counts days and writes the request and table for a read', as
       firstCollectedAt: null, rising: null }] }
   expect(rankCommand(view)).toBe('muse rank --platform 番茄 --list "男频 · 阅读榜" --date 2026-12-01 --q 都市')
   expect(rankTable(view, 10).split('\n').slice(2)).toEqual(['| # | 剧名 | 在读 | 涨跌 |', '| --- | --- | --- | --- |', '| 4 | 长夜 ／ 将明 | — | ↓2 |'])
+  const entry = view.items[0]
+  if (entry === undefined) throw new Error('Expected a ranked work')
+  expect(rankTable({ ...view, items: [{ ...entry, change: 0 }, { ...entry, change: 3 }] }, 2))
+    .toContain('| 4 | 长夜 ／ 将明 | — | 0 |\n| 4 | 长夜 ／ 将明 | — | ↑3 |')
+  expect(rankTable({ ...view, items: [{ ...entry, change: null }] }, 1)).toContain('| 4 | 长夜 ／ 将明 | — | — |')
+  expect(rankTable({ ...view, kind: 'collected', filter: { ...filter, page: 2 }, items: [{ ...entry, position: null }] }, 1).split('\n').slice(2))
+    .toEqual(['| # | 剧名 | 在读 |', '| --- | --- | --- |', '| 21 | 长夜 ／ 将明 | — |'])
+  expect(rankCommand({ ...view, filter: { ...filter, q: '都市 "甜 宠"' } })).toContain('--q "都市 甜 宠"')
+})
+
+it.each([
+  { patch: { platform: 'qimao' }, problem: 'list' },
+  { patch: { list: 'AI 热播榜', category: 'manju' }, problem: 'category' },
+  { patch: { from: '2026-02-30' }, problem: 'dates' },
+  { patch: { to: 'next week' }, problem: 'dates' },
+  { patch: { page: 0 }, problem: 'page' },
+  { patch: { page: 1.5 }, problem: 'page' },
+  { patch: { page: 100_001 }, problem: 'page' },
+  { patch: { limit: 50.5 }, problem: 'page' },
+  { patch: { limit: 51 }, problem: 'page' },
+  { patch: { q: '短'.repeat(201) }, problem: 'page' },
+] satisfies Array<{ patch: Partial<MuseRankFilter>; problem: string }>)('rejects invalid rank filters for $patch', async ({ patch, problem }) => {
+  const f = await fixture()
+  const filter: MuseRankFilter = { platform: 'hongguo', list: 'all', category: null, from: '2026-12-01',
+    to: '2026-12-04', q: '', page: 1, limit: 20, ...patch }
+  expect(rankFilterProblem(options, filter)).toBe(problem)
+  await expect(readRank(f.station, options, filter)).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(f.station.catalog).not.toHaveBeenCalled()
 })
