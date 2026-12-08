@@ -499,6 +499,7 @@ beforeEach(() => {
   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
+  vi.stubEnv('LOCALAPPDATA', join(userData, 'local-app-data'))
   vi.mocked(writeCrashReport).mockResolvedValue(join(harness.app.getPath('logs'), 'crash-test.log'))
   harness.dialog.showMessageBox.mockImplementation((options: { title?: string }) => {
     if (options.title !== en.startupFailed && options.title !== zh.startupFailed) return Promise.resolve({ response: 1 })
@@ -2218,10 +2219,12 @@ describe('desktop main startup', () => {
     Reflect.apply(action!.click!, undefined, [])
     const prompt = Promise.resolve(invoke(DESKTOP_IPC.updatesOpen, 'app'))
     await requested.promise
-    await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'stable')
+    const channel = await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'stable')
     checked.resolve(result)
     await prompt
-    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(channel).toMatchObject({ kind: 'applied', state: { channel: 'stable' } })
+    expect(harness.dialog.showMessageBox.mock.calls.map(call => (call.at(-1) as { message: string }).message))
+      .toEqual([en.updateChecking])
     expect(harness.updateDownload).not.toHaveBeenCalled()
     expect(harness.updateInstall).not.toHaveBeenCalled()
   })
