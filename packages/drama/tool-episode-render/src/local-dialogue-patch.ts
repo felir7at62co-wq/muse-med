@@ -77,11 +77,21 @@ const audioProbe = z.object({
 function invalid(detail: string): HarnessError { return new HarnessError(detail, 'DIALOGUE_PATCH_INVALID') }
 function digest(data: Buffer | string): string { return createHash('sha256').update(data).digest('hex') }
 
+/**
+ * Require a directory whose canonical identity has not changed.
+ * @param path - Expected canonical path.
+ */
 async function requireDirectory(path: string): Promise<void> {
   if (await realpath(path) !== path || !(await lstat(path)).isDirectory()) throw invalid('需要实际存在的项目内目录。')
 }
 
-async function requireSource(project: string, declared: LocalDialoguePatchArgs['target']) {
+/**
+ * Validate that a declared media input is a bounded canonical file inside the project.
+ * @param project - Canonical approved project root.
+ * @param declared - Media path, expected digest, and audio start.
+ * @returns The validated input.
+ */
+async function requireSource(project: string, declared: LocalDialoguePatchArgs['target']): Promise<LocalDialoguePatchArgs['target']> {
   const { path } = declared
   const inner = relative(project, path)
   const parsed = source.safeParse(declared)
@@ -96,6 +106,11 @@ async function requireSource(project: string, declared: LocalDialoguePatchArgs['
   return parsed.data
 }
 
+/**
+ * Recheck canonical file identity and expected bytes before using a source.
+ * @param files - Canonical paths with expected SHA-256 digests.
+ * @param signal - Optional operation cancellation.
+ */
 async function verifyFiles(files: readonly z.infer<typeof file>[], signal?: AbortSignal): Promise<void> {
   for (const item of files) {
     signal?.throwIfAborted()
@@ -190,7 +205,16 @@ async function audioClock(toolkit: MediaToolkit, path: string) {
   return { rate, channels: stream.channels, samples: stream.duration_ts }
 }
 
-async function inspectSource(toolkit: MediaToolkit, path: string) {
+/**
+ * Read complete, bounded audio and video clocks for a short local clip.
+ * @param toolkit - Local media inspection channel.
+ * @param path - Canonical clip path.
+ * @returns Observed packet, video frame and audio sample clocks.
+ */
+async function inspectSource(toolkit: MediaToolkit, path: string): Promise<{
+  video: Awaited<ReturnType<typeof videoClock>>
+  audio: Awaited<ReturnType<typeof audioClock>>
+}> {
   const movie = { ...toolkit, channel: {
     run: (command: string, args: readonly string[]) => toolkit.channel.run(command, [...movInput, ...args]),
   } }
@@ -205,15 +229,28 @@ async function inspectSource(toolkit: MediaToolkit, path: string) {
   return { video, audio }
 }
 
+/**
+ * Decode exactly the samples covered by the verified audio clock.
+ * @param toolkit - Local media decoding channel.
+ * @param input - Canonical clip path.
+ * @param pcm - New temporary output path.
+ * @param clock - Observed audio rate, channels and sample count.
+ * @param sampleFormat - PCM representation, 32-bit by default.
+ * @returns PCM bytes whose length matches the clock.
+ */
 async function decodeAudio(toolkit: MediaToolkit, input: string, pcm: string,
-  clock: Awaited<ReturnType<typeof audioClock>>): Promise<Buffer> {
+  clock: Awaited<ReturnType<typeof audioClock>>, sampleFormat: 's16le' | 's32le' = 's32le'): Promise<Buffer> {
   const samples = clock.samples
   await runFfmpeg(toolkit, ['-n', '-v', 'error', '-xerror', ...movInput, '-i', input, '-map', '0:a:0',
-    '-af', `atrim=end_sample=${samples}`, '-c:a', 'pcm_s32le', '-f', 's32le', pcm])
-  const bytes = samples * clock.channels * 4
+    '-af', `atrim=end_sample=${samples}`, '-c:a', `pcm_${sampleFormat}`, '-f', sampleFormat, pcm])
+  const bytes = samples * clock.channels * (sampleFormat === 's16le' ? 2 : 4)
   if ((await lstat(pcm)).size !== bytes) throw invalid('解码后的实际采样数与音频时钟不符。')
   return await readFile(pcm)
 }
+
+// Shared technical media checks; these helpers do not issue source or listening approval.
+export { requireDirectory as requireDialogueDirectory, requireSource as requireDialogueSource,
+  verifyFiles as verifyDialogueFiles, inspectSource as inspectDialogueSource, decodeAudio as decodeDialoguePcm }
 
 function exactSamples(ms: number, sampleRate: number): number {
   const samples = ms * sampleRate / 1000

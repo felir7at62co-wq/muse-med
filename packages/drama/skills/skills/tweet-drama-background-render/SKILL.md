@@ -66,6 +66,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 复用剧变生成分包时，一包完整成片对应 `shots` 的一个输入，填实际的 `package`。包内分镜用原片时钟核对，不为了字幕把已验的包拆成多份新源。确实要剪片时用现有局部裁切工具保留原片和正式回执。首次下载即用 `jubian_media download resume=true`，以返回的实际文件和下载回执为准。原片和供体先落实路径，再修音、转写和审看。
 
+确认同一包原片的问答顺序颠倒时，用 `drama_repair_clip` 的 `frame_ranges` 同步换序画面和原声。按播放顺序列出 2–8 段原片帧范围，从第 0 帧开始计数，每段包含起点、排除终点，每帧恰好用一次且顺序有变化。选用结果时，画面和原声均指向工具实际输出，保留原片及正式下载回执。把工具返回的 `frameOrder` 原样填到 `local_clip_repair.frame_order`，照录原片路径、摘要、时长和毫秒范围。重新审看并对新选片取得字词时间，然后制作字幕和成片。
+
 使用当前渲染工具前读取 schema 和 prepare 输出。prepare 的 `shots[]` 每行在有显式 package 映射且 `episode_packages/NN/package.json` 存在时记录 `package_sha256`（不是顶层字段）。审核记录的 `package_sha256`、该选源行的值与当前 package 文件字节 SHA256 必须一致；`video_sha256` 独立匹配实际选用视频，并保留内容、字幕清理及抽帧证据。审核者须对照当前 package 检查实际视频，不能机械复制新哈希来批准旧视频。package 任何字节变化（含格式化、同镜头数重编译）都保守要求重新核验证据；缺证据保持 review，不标 completed。
 
 选用去字幕后的画面并保留原片声音时，审核记录同时保存所选画面的 `video_path`、`video_sha256` 和独立原声的 `audio_path`、`audio_sha256`，再在 `prepare` 的分包来源中显式填入两条路径。剪映草稿应使用 `prepare` 生成的同一份独立主音轨。无审核记录可先做工作预览，另用原声但缺来源审核时停止归档。技术复验仍需配合内容听看。

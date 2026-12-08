@@ -4,6 +4,7 @@ import { copyFile, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } 
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -19,6 +20,7 @@ import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { fileSha256 } from '../src/cache.ts'
 import { localClipRepairBindingSchema } from '../src/local-clip-evidence.ts'
 import { sourceClockConformBindingSchema } from '../src/source-clock-conform.ts'
+import { sameSourceDialogueTrialSchema } from '../src/same-source-dialogue-trial.ts'
 import type { DramaRenderReport } from '../src/types.ts'
 import * as Render from '../src/index.ts'
 import * as Media from '../src/ffmpeg.ts'
@@ -91,7 +93,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     await ctx.plugin(SandboxPolicy, { workspaceRoot: root, mode: 'workspace-write' })
     const driver = await mountAgentLoopTestHarness(ctx)
     await loadRenderer(ctx, root, { enableLocalClipRepair: true, ffmpegPath: ffmpeg, ffprobePath: ffprobe })
-    const toolNames = ['drama_repair_clip', 'drama_conform_clip'] as const
+    const toolNames = ['drama_repair_clip', 'drama_conform_clip', 'drama_trial_same_source_dialogue'] as const
     await expect.poll(() => toolNames.map(name => ctx.tools.get(name)?.name)).toEqual([...toolNames])
     expect(ctx.tools.get('drama_restore_ending')).toBeUndefined()
     const owner = await driver.create(SessionId('clip-loader-owner'), {}, { cwd: root })
@@ -132,6 +134,53 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
       expect(await fileSha256(output.path)).toBe(output.sha256)
       expect(await readdir(dirname(output.path))).toEqual(['clip.mp4'])
     }
+    const reorderedTool = await call('drama_repair_clip', { project: 'project', episode: 21, input: 'original.mp4',
+      frame_ranges: [{ start_frame: 24, end_frame: 48 }, { start_frame: 0, end_frame: 24 }] })
+    expect(reorderedTool.isError, JSON.stringify(reorderedTool.content)).toBe(false)
+    const reordered = localClipRepairBindingSchema.parse(reorderedTool.value)
+    expect(reordered.pictureClock?.status).toBe('matching')
+    const trialArgs = { project: 'project', episode: 21, reorder_receipt: reordered,
+      target: { start_sample: 4800, end_sample: 13_440 },
+      donor: { start_sample: 52_800, end_sample: 61_440 }, gain: 0.72, fade_samples: 264 }
+    const trialTool = ctx.tools.get('drama_trial_same_source_dialogue')
+    if (trialTool === undefined) throw new Error('Loader did not register the same-source dialogue trial')
+    const beforeDeniedTrials = await readdir(join(project, 'editing'))
+    await expect(trialTool.execute(trialArgs, runContext())).rejects.toThrow('普通 Muse 会话')
+    await denied(trialTool.name, trialArgs, '普通 Muse 会话', child.agent)
+    owner.session.append('sandbox/mode', { mode: 'read-only' })
+    await denied(trialTool.name, trialArgs, '只能读取文件')
+    owner.session.append('sandbox/mode', { mode: 'workspace-write' })
+    await denied(trialTool.name, { ...trialArgs, episode: 0 }, '正整数集号')
+    await denied(trialTool.name, { ...trialArgs, reorder_receipt: {} }, '完整技术回执')
+    await denied(trialTool.name, { ...trialArgs, episode: 22 }, '当前授权工作区及实际换序回执')
+    await denied(trialTool.name, { ...trialArgs, project: unrelated }, '当前授权工作区及实际换序回执')
+    await denied('drama_trial_same_source_dialogue', trialArgs, '引用本次工具真实回执')
+    const recordClip = (step: number, receipt: typeof reordered) => {
+      const callId = ToolCallId(`trial-clip-${step}`)
+      owner.session.append('tool/call', { turn: 1, step, callId, name: 'drama_repair_clip', arguments: '{}' })
+      owner.session.append('tool/result', { turn: 1, step,
+        message: createToolResultMessage({ callId, isError: false, content: [] }),
+        meta: { [TOOL_BODY_META_KEY]: z.json().parse(receipt) } }, { surfaceOp: 'append' })
+    }
+    recordClip(1, { ...reordered, pictureClock: { status: 'unverified', matchingSamples: 0 } })
+    await denied('drama_trial_same_source_dialogue', trialArgs, '已回读匹配的真实换序')
+    recordClip(2, reordered)
+    await denied(trialTool.name, { ...trialArgs,
+      reorder_receipt: { ...reordered, pictureClock: { status: 'matching', matchingSamples: 0 } } }, '已回读匹配的真实换序')
+    expect(await readdir(join(project, 'editing'))).toEqual(beforeDeniedTrials)
+    const sameSource = await call('drama_trial_same_source_dialogue', trialArgs)
+    expect(sameSource.isError, JSON.stringify(sameSource.content)).toBe(false)
+    const trial = sameSourceDialogueTrialSchema.parse(sameSource.value)
+    expect(trial).toMatchObject({ reordered, reviewStatus: 'pending_review', listeningVerified: false, sourceApproved: false })
+    expect(trial.recipe.ambience).toBeUndefined()
+    const withRoomTone = await call(trialTool.name, { ...trialArgs,
+      donor: { ...trialArgs.donor, end_sample: 60_480 }, ambience: { start_sample: 72_000, end_sample: 72_960 } })
+    expect(withRoomTone.isError, JSON.stringify(withRoomTone.content)).toBe(false)
+    const roomToneTrial = sameSourceDialogueTrialSchema.parse(withRoomTone.value)
+    expect(roomToneTrial.recipe.ambience).toEqual({ startSample: 72_000, endSample: 72_960 })
+    expect(await fileSha256(roomToneTrial.output.path)).toBe(roomToneTrial.output.sha256)
+    expect(await fileSha256(trial.output.path)).toBe(trial.output.sha256)
+    expect(await fileSha256(reordered.output.path)).toBe(reordered.output.sha256)
     expect(await fileSha256(original)).toBe(originalId.sha256)
     expect(await fileSha256(processed)).toBe(processedId.sha256)
     expect(await fileSha256(unrelated)).toBe(originalId.sha256)

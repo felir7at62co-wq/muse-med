@@ -170,8 +170,9 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
   const output = await evidenceFile(paths.project, row.video, label, staged)
   const parsed = localClipRepairBindingSchema.safeParse({ project: staged?.project ?? await realpath(paths.project),
     episode: paths.episode, original: { path: original, sha256: originalSha256 }, output: { path: output, sha256: videoSha256 },
-    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds })
-  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。`)
+    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds,
+    ...(operation.frame_order === undefined ? {} : { frameOrder: operation.frame_order }) })
+  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。换序时须保留本次工具回执的实际分段顺序。`)
   capture(original, originalSha256)
   return parsed.data
 }
