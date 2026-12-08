@@ -2,6 +2,7 @@
 import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as timers from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import * as jubianApi from '@deepseek-ai/dsh-jubian-api'
@@ -9,6 +10,8 @@ import { assetMethod } from '../src/methods.ts'
 import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, selectImageAssetVersion,
   type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest } from '../src/asset-publish.ts'
 import { bodyHash } from '../src/write.ts'
+
+vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>() }))
 
 type Row = Record<string, unknown>
 const roots: string[] = []
@@ -261,7 +264,7 @@ it('answers hosting while 剧变 has not listed or reviewed the version, and ref
     options({ waitMs: 0, register: listedLate }))
   expect(unlisted).toEqual({ state: 'hosting', scriptId: 2708, assetId: 41, materialId: null, hsAssetId: null,
     reason: '剧变还没有列出这个版本；稍后用同一个 key 再发一次' })
-  expect(await publishImageAsset(slow.client, book, version, options({ waitMs: 600 }))).toEqual({ state: 'hosting', scriptId: 2708,
+  expect(await publishImageAsset(slow.client, book, version, options({ waitMs: 0 }))).toEqual({ state: 'hosting', scriptId: 2708,
     assetId: 41, materialId: 900, hsAssetId: null, reason: '剧变素材库还在审核这张图；稍后用同一个 key 再发一次' })
   const failed = provider({ review: 'failed' })
   expect(await publishImageAsset(failed.client, await ledger(), version, options())).toEqual({ state: 'refused', scriptId: 2708,
@@ -270,11 +273,19 @@ it('answers hosting while 剧变 has not listed or reviewed the version, and ref
 
 it('waits on the version list until the review passes', async () => {
   const p = provider({ review: 'slow' }), book = await ledger()
-  const result = publishImageAsset(p.client, book, version, options({ waitMs: 5_000 }))
-  await vi.waitFor(() => { expect(p.versions.some(row => row.id === 900)).toBe(true) })
-  const row = p.versions.find(each => each.id === 900)
-  if (row !== undefined) { row.hsAssetStatus = 'Active'; row.hsAssetId = 'hs-late' }
-  expect(await result).toMatchObject({ state: 'matchable', hsAssetId: 'hs-late' })
+  const original = timers.setTimeout
+  const pause = vi.spyOn(timers, 'setTimeout').mockImplementationOnce((ms, value, timing) => {
+    const row = p.versions.find(each => each.id === 900)
+    if (row === undefined) throw new Error('Expected a version waiting for review')
+    row.hsAssetStatus = 'Active'
+    row.hsAssetId = 'hs-late'
+    return original(ms, value, timing)
+  })
+  try {
+    const result = await publishImageAsset(p.client, book, version, options({ waitMs: 60_000, pollMs: 1 }))
+    expect(result).toMatchObject({ state: 'matchable', hsAssetId: 'hs-late' })
+    expect(pause).toHaveBeenCalledExactlyOnceWith(1, undefined, {})
+  } finally { pause.mockRestore() }
 })
 
 it('keeps waiting when 剧变 has not yet moved the asset to the cast version', async () => {
@@ -370,13 +381,23 @@ it('passes cancellation to every read, sends no hosting group the asset lacks, a
   const odd = provider({ listAsObject: true })
   expect(await publishImageAsset(odd.client, await ledger(), version, options({ waitMs: 0 }))).toMatchObject({ state: 'matchable',
     materialId: 900 })
-  const waiting = provider({ review: 'slow' }), slowSignal = new AbortController()
-  const pending = publishImageAsset(waiting.client, await ledger(), version, options({ waitMs: 5_000, signal: slowSignal.signal }))
-  await vi.waitFor(() => { expect(waiting.versions.some(row => row.id === 900)).toBe(true) })
-  slowSignal.abort()
-  await expect(pending).rejects.toThrow()
   await expect(publishAssetMethod(p.client, await ledger(), { method: 'publish_batch', script_id: 2708 },
     { ...options(), checkName: () => undefined, maxItems: 3, concurrency: 1 })).rejects.toThrow('1–3')
+})
+
+it('cancels a pending image review during the interval between reads', async () => {
+  const waiting = provider({ review: 'slow' }), stop = new AbortController(), book = await ledger()
+  const original = timers.setTimeout
+  const pause = vi.spyOn(timers, 'setTimeout').mockImplementationOnce((ms, value, timing) => {
+    stop.abort()
+    return original(ms, value, timing)
+  })
+  try {
+    await expect(publishImageAsset(waiting.client, book, version, options({ waitMs: 60_000, signal: stop.signal })))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(pause).toHaveBeenCalledExactlyOnceWith(500, undefined, { signal: stop.signal })
+    expect(waiting.calls.filter(call => call.path.startsWith('/aigc/material/confirm/'))).toEqual([])
+  } finally { pause.mockRestore() }
 })
 
 it('is reached through jubian_asset publish only where the deployment configured publication', async () => {
