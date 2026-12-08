@@ -290,6 +290,34 @@ it('mounts opt-in feedback tools in the same account service lifetime', async ()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status'])
 })
 
+it('mounts Console cards with a durable page reference and withdraws them on unload', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
+  const plugin = ctx.plugin({ inject: ['tools', 'llm'], apply: (scope: Context) =>
+    apply(scope, Config({ baseUrl, accountHome: home, consoleCards: true })) })
+  await plugin.await()
+  const name = 'muse_console_card'
+  const tool = ctx.tools.get(name)
+  expect(tool?.presentCall?.({ board: 'tasks' })).toEqual({ card: 'generic', title: 'Muse Console', kind: 'read' })
+  async function call(args: Record<string, string | number>) {
+    return await executeToolFixture(ctx, { name, callId: ToolCallId('console-card'), arguments: args, signal: new AbortController().signal })
+  }
+  await expect(call({ board: 'tasks', taskId: 17, query: ' 夜灯 ' })).resolves.toMatchObject({
+    isError: false, meta: { kind: 'muse-console-card', board: 'tasks', taskId: 17, query: '夜灯' },
+  })
+  await expect(call({ board: 'projects' })).resolves.toMatchObject({
+    isError: false, meta: { kind: 'muse-console-card', board: 'projects' },
+  })
+  for (const argumentsOf of [
+    { board: 'projects', taskId: 17 }, { board: 'tasks', taskId: 0 },
+    { board: 'tasks', taskId: Number.MAX_SAFE_INTEGER + 1 }, { board: 'tasks', query: 'a'.repeat(121) },
+  ]) {
+    await expect(call(argumentsOf)).resolves.toMatchObject({ isError: true })
+  }
+  await plugin.dispose()
+  expect(ctx.tools.get(name)).toBeUndefined()
+})
+
 it('owns optional sandbox-backed media tool registrations with their providers', async () => {
   const { ctx, home } = await fixture()
   class UnavailableSandbox extends SandboxProvider {

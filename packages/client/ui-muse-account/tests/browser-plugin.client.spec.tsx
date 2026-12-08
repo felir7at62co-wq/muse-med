@@ -2,21 +2,24 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { ConversationEventRegistry } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import type { MuseFeedbackReceipt } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountDetails, MuseAccountStatus, MuseConsoleCardValue, MuseConsoleViewer, MuseFeedbackReceipt } from '@deepseek-ai/dsh-muse-account/types'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { FeedbackDelivery } from '@deepseek-ai/dsh-client-ui-message-feedback/client'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import { usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import { MuseAccountSection } from '../src/client/MuseAccountSection.tsx'
+import { MuseConsoleCard, type MuseConsoleCardInjected } from '../src/client/MuseConsoleCard.tsx'
 import type { MuseAccountInjected } from '../src/client/MuseAccountSection.tsx'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-api-remotes/client'
 import { inject, mountMuseAccountSettings, NS } from '../src/client/mount.ts'
 import { apply } from '../src/client/index.ts'
+import { ACCOUNT_DETAILS } from './account-details.fixture.ts'
 
 vi.mock('@deepseek-ai/dsh-muse-account/remote', () => ({
   default: { package: '@deepseek-ai/dsh-muse-account', descriptors: [] },
@@ -35,8 +38,11 @@ async function bench() {
   ctx.provide('locale', locale)
   const disposeMount = vi.fn(() => Promise.resolve())
   const mount = vi.fn(() => Promise.resolve(disposeMount))
-  const status = vi.fn(async () => ({ ok: true as const, value: { state: 'signed-out' as const } }))
-  const details = vi.fn(async () => ({ ok: false as const, error: { code: 'muse-account/gateway-unavailable', message: 'private detail' } }))
+  const listeners = new Set<() => void>()
+  const status = vi.fn(async (): Promise<RemoteResult<MuseAccountStatus>> => ({ ok: true, value: { state: 'signed-out' } }))
+  const details = vi.fn(async (): Promise<RemoteResult<MuseAccountDetails>> => ({
+    ok: false, error: new RemoteError('muse-account/gateway-unavailable', 'private detail', {}),
+  }))
   const login = vi.fn(async () => ({ ok: false as const, error: { code: 'muse-account/invalid-credentials', message: 'private' } }))
   const logout = vi.fn(async () => ({ ok: true as const, value: { state: 'signed-out' as const } }))
   const browser = {
@@ -49,8 +55,16 @@ async function bench() {
   }))
   ctx.provide('remote', {
     $mount: mount,
+    $on(_event: 'muse-account/session-changed', listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
     get museAccount() {
       return ctx.get('remote.museAccount') as { status: typeof status; details: typeof details; login: typeof login; logout: typeof logout; feedback: typeof feedback } & typeof browser
+    },
+    get museConsoleCards() {
+      const namespace: unknown = ctx.get('remote.museConsoleCards')
+      return namespace
     },
   })
   ctx.provide('remote.museAccount', { status, details, login, logout, feedback, ...browser })
@@ -59,8 +73,9 @@ async function bench() {
     'settings.section': { kind: 'list', scope: 'root' },
     'settings.launcher': { kind: 'single', scope: 'root' },
     'settings.onboarding': { kind: 'list', scope: 'root' },
+    'conversation.chat.node': { kind: 'keyed', scope: 'session' },
   } } as never, () => null)
-  return { ctx, slots, locale, mount, disposeMount, status, details, login, logout, feedback, ...browser }
+  return { ctx, slots, locale, mount, disposeMount, listeners, status, details, login, logout, feedback, ...browser }
 }
 
 describe('MUSE account browser plugin', () => {
@@ -147,6 +162,57 @@ describe('MUSE account browser plugin', () => {
     expect(b.slots.entries('settings.section')).toHaveLength(0)
     expect(b.disposeMount).toHaveBeenCalledOnce()
     await b.ctx.fiber.dispose()
+  })
+
+  it('dispatches card operations and invalidates private results after Host or connection changes', async () => {
+    const b = await bench()
+    const events = new ConversationEventRegistry(b.ctx)
+    b.ctx.provide('uiConversation', { events })
+    const viewer = 'fixture-viewer' as MuseConsoleViewer
+    const value: MuseConsoleCardValue = { board: 'tasks', viewer, pageUrl: 'https://muse.example/console/tasks', rows: [], total: 0 }
+    const consoleCard = vi.fn(async () => ({ ok: true as const, value }))
+    const saveConsoleTask = vi.fn(async () => ({
+      ok: false as const, error: new RemoteError('muse-console/forbidden', 'private task details', {}),
+    }))
+    b.ctx.provide('remote.museConsoleCards', { consoleCard, saveConsoleTask })
+    const dispose = await mountMuseAccountSettings(b.ctx, REMOTE)
+    const entry = b.slots.entries('conversation.chat.node')[0]
+    expect(entry?.component).toBe(MuseConsoleCard)
+    expect(events.entries().map(definition => definition.kind)).toContain('muse-console-card')
+    const card = entry?.inject?.() as MuseConsoleCardInjected | undefined
+    const account = b.slots.entries('settings.section')[0]?.inject?.() as MuseAccountInjected | undefined
+    if (!card || !account) throw new Error('MUSE settings or Console card has no injected actions')
+
+    const request = { board: 'tasks', taskId: 1 } as const
+    expect(await card.read(request)).toEqual({ ok: true, value })
+    expect(consoleCard).toHaveBeenCalledExactlyOnceWith(request)
+    const update = { viewer, id: 1, version: 2, fields: { note: 'Updated' } }
+    expect(await card.save(update)).toEqual({ ok: false, code: 'muse-console/forbidden' })
+    expect(saveConsoleTask).toHaveBeenCalledExactlyOnceWith(update)
+
+    expect(card.accountRevision.getSnapshot()).toBe(0)
+    for (const listener of b.listeners) listener()
+    expect(card.accountRevision.getSnapshot()).toBe(1)
+    b.ctx.emit('connection/reset')
+    expect(card.accountRevision.getSnapshot()).toBe(2)
+    await account.status({ verify: true })
+    expect(card.accountRevision.getSnapshot()).toBe(3)
+    b.status.mockResolvedValueOnce({ ok: true, value: { state: 'signed-in', username: 'writer', verified: true } })
+    await account.status({ verify: true })
+    b.status.mockResolvedValueOnce({ ok: false, error: new RemoteError('muse-account/gateway-unavailable', 'private response', {}) })
+    await account.status({ verify: true })
+    b.details.mockResolvedValueOnce({ ok: true, value: ACCOUNT_DETAILS })
+    await account.details({})
+    expect(card.accountRevision.getSnapshot()).toBe(3)
+    b.details.mockResolvedValueOnce({ ok: false, error: new RemoteError('muse-account/invalid-credentials', 'private response', {}) })
+    await account.details({})
+    expect(card.accountRevision.getSnapshot()).toBe(4)
+
+    await dispose()
+    expect(b.listeners.size).toBe(0)
+    expect(b.slots.entries('conversation.chat.node')).toHaveLength(0)
+    b.ctx.emit('connection/reset')
+    expect(card.accountRevision.getSnapshot()).toBe(4)
   })
 
   it('passes only bounded codes to the page on Remote failures', async () => {

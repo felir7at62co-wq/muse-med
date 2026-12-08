@@ -60,6 +60,13 @@ it('keeps account feedback submission and receipt queries resident in ordinary c
   }
 })
 
+it.each(['看看管理台', '打开任务表'])('recalls the deferred Console card for %s', (query) => {
+  expect(config.alwaysLoad).not.toContain('muse_console_card')
+  expect(capabilityMemberships('muse_console_card', config.capabilities ?? [])).toContain('interaction')
+  expect(catalogIndex.explicitNames(query)).toContain('muse_console_card')
+  expect(catalogIndex.search(query, 1)[0]?.name).toBe('muse_console_card')
+})
+
 it.each(['short-drama', 'standard', 'bot-coordinator'])('classifies every harvested nonresident tool declared by the %s composition', async (preset) => {
   const source = await readFile(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8')
   const packages = new Set(packagesFromRows(yaml.load(source, { schema: entryListSchema })))

@@ -1,7 +1,10 @@
 /** Register the account Settings page over the generated Remote namespace. */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-muse-account/remote'
@@ -10,6 +13,8 @@ import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-ty
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountOutcome } from './MuseAccountSection.tsx'
 import { MuseAccountLauncher } from './MuseAccountLauncher.tsx'
 import { MuseAccountOnboarding } from './MuseAccountOnboarding.tsx'
+import { MuseConsoleCard, type MuseConsoleCardInjected } from './MuseConsoleCard.tsx'
+import { consoleCardDefinition } from './console-card-definition.ts'
 import { en, zh, ja, es, fr, de, ru, pt, type MuseAccountLocaleKey } from './locales.ts'
 import { FeedbackConfig, FEEDBACK_CONFIG_GLOBAL } from '../feedback-config.ts'
 
@@ -42,9 +47,21 @@ function outcomeOf<T>(result: RemoteResult<T>): MuseAccountOutcome<T> {
 function registerSection(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
+  const accountRevision = createSnapshotStore(0)
+  const accountChanged = (): void => { accountRevision.set(accountRevision.getSnapshot() + 1) }
+  ctx.effect(() => ctx.remote.$on('muse-account/session-changed', accountChanged), 'muse-account: invalidate Console cards')
+  ctx.on('connection/reset', accountChanged)
   const account: MuseAccountInjected = {
-    status: async request => outcomeOf(await ctx.remote.museAccount.status(request)),
-    details: async request => outcomeOf(await ctx.remote.museAccount.details(request)),
+    status: async (request) => {
+      const result = await ctx.remote.museAccount.status(request)
+      if (request.verify === true && result.ok && result.value.state === 'signed-out') accountChanged()
+      return outcomeOf(result)
+    },
+    details: async (request) => {
+      const result = await ctx.remote.museAccount.details(request)
+      if (!result.ok && result.error.code === 'muse-account/invalid-credentials') accountChanged()
+      return outcomeOf(result)
+    },
     login: async request => outcomeOf(await ctx.remote.museAccount.login(request)),
     logout: async () => outcomeOf(await ctx.remote.museAccount.logout()),
     startBrowserLogin: async () => outcomeOf(await ctx.remote.museAccount.startBrowserLogin()),
@@ -60,6 +77,18 @@ function registerSection(ctx: ClientContext): void {
     locale: NS,
     inject: injected,
   }, MuseAccountSection))
+  ctx.inject(['uiConversation', 'remote.museConsoleCards'], (child) => {
+    const consoleAccount: MuseConsoleCardInjected = {
+      accountRevision,
+      read: async request => outcomeOf(await child.remote.museConsoleCards.consoleCard(request)),
+      save: async request => outcomeOf(await child.remote.museConsoleCards.saveConsoleTask(request)),
+    }
+    child.uiConversation.events.register(consoleCardDefinition)
+    child.slots.inject('conversation.chat.node', () => child.slots.register({
+      name: 'conversation.chat.node', key: 'muse-console-card', locale: NS,
+      inject: () => consoleAccount,
+    }, MuseConsoleCard))
+  })
   if ((globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop?.productName === 'muse-med') {
     const feedbackDelivery: FeedbackDelivery = {
       submit: async (sessionId, target, entry, includeDiagnostics) => {

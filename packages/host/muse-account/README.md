@@ -73,6 +73,12 @@ The message rating and task feedback dialogs submit to the Muse opinion inbox th
 
 With `feedbackTools: true`, `muse_feedback_submit` submits an explicit user problem or suggestion from the calling Agent’s Session, and `muse_feedback_status` reads a receipt owned by the signed-in account. The tools expose no administrator operations. Submission requires a stable `requestId`, title, category and text; related visible excerpts remain opt-in. Retain the original key and identical content after an uncertain result. A matching legacy-server receipt is still confirmed, but reports unavailable duplicate protection and must not be resubmitted. Changing captured excerpts or feedback text under an existing key is rejected as a conflict. Status replies omit transcript, attachments and history, and remove known credentials. A saved submission is distinct from a fix or a released version.
 
+### Muse Console cards
+
+With `consoleCards: true`, `muse_console_card` records a page reference for a live conversation preview. The Host reads the Console as its signed-in account. The tool result contains a page key and the requested filter. Credentials, page data and write plans stay out of the tool result, and shared-conversation peers cannot use the Host's Console login.
+
+The Console owns task visibility and edit grants. Saving a note or due date checks the grant and task version again, then commits the Console's one-time plan. The card rereads the task after confirmation or a version conflict. If the service omits the row's edit grant, the task remains read-only. The page link opens the configured Console origin.
+
 ### Account-authorized web search
 
 With `webSearch: true`, Muse Desktop selects the `muse` search provider while retaining the existing `http` provider for `web_fetch`. The existing `web_search` tool sends each query and optional result count to the same-origin `/api/web/search` endpoint using the saved Muse session. Official search API keys remain on the server; local `DEEPSEEK_API_KEY`, model credentials and DeepSeek Account sign-in are not required. Non-Muse profiles retain their configured search providers.

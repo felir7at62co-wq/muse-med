@@ -32,6 +32,7 @@ afterAll(dom.dispose)
 
 interface PageFixture {
   mountAccountPage: (host: {
+    subscribeAccountChanged(listener: () => void): () => void
     details(request: import('../../../host/muse-account/src/types.ts').MuseAccountDetailsRequest): Promise<RemoteResult<import('../../../host/muse-account/src/types.ts').MuseAccountDetails>>
     status(request: MuseAccountStatusRequest): Promise<RemoteResult<MuseAccountStatus>>
     login(request: MuseAccountLoginRequest): Promise<RemoteResult<MuseAccountLoginResult>>
@@ -90,6 +91,7 @@ async function bench() {
     const service = ctx.get('museAccount') as MuseAccountService
     return { ctx, page: async () => {
       const page = await mountAccountPage({
+        subscribeAccountChanged: listener => ctx.on('muse-account/session-changed', listener),
         status: request => outcome(() => service.status(request)),
         details: request => outcome(() => service.details(request)),
         login: request => outcome(() => service.login(request)),

@@ -95,6 +95,7 @@ import * as ScreenplayProject from '@deepseek-ai/dsh-screenplay-project'
 import * as ToolVideoInspect from '@deepseek-ai/dsh-tool-video-inspect'
 import { Config as MuseAccountConfig, mountMuseFeedbackTools, type MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { mountMuseDouyinTools } from '../packages/host/muse-account/src/douyin-tools.ts'
+import { mountMuseConsoleCardTool } from '../packages/host/muse-account/src/console-card-tool.ts'
 import * as ToolShotScript from '@deepseek-ai/dsh-tool-shot-script'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
 import SettingsForms from '@deepseek-ai/dsh-settings'
@@ -257,6 +258,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     source: {
       muse_feedback_submit: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_status: 'packages/host/muse-account/src/feedback-tools.ts',
+      muse_console_card: 'packages/host/muse-account/src/console-card-tool.ts',
       douyin_download: 'packages/host/muse-account/src/douyin-tools.ts',
     },
     requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download'],
@@ -270,9 +272,10 @@ const TOOL_PACKAGES: ToolPackage[] = [
       const defaults = MuseAccountConfig({ baseUrl: 'https://muse.invalid' })
       mountMuseDouyinTools(ctx, { run: () => Promise.reject(new Error('Catalog collection cannot reach the data station')) },
         { maxWaitSeconds: defaults.douyinMaxWaitSeconds, pollIntervalMs: defaults.douyinPollIntervalMs })
+      mountMuseConsoleCardTool(ctx)
       return Promise.resolve()
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files.',
+    note: 'Muse Desktop keeps feedback submission and receipt status resident, scoped to the signed-in account. muse_console_card records a page reference for an account-filtered live preview. Desktop enables douyin_download as a deferred tool; it queues Douyin video downloads at the data station, which returns public storage addresses.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',

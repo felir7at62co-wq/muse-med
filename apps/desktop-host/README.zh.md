@@ -126,7 +126,7 @@ Host 从内置桥接包的 remote 导出解析 `muse-desktop-bridge`，并将原
 
 常驻工具 `muse_feedback_submit` 和 `muse_feedback_status` 使用当前登录的 Muse 账号与现有中心意见箱。提交返回确认回执或明确的结果未知状态，进度查询仅限本账号的反馈。参见 [Muse 账号反馈](../../packages/host/muse-account/README.zh.md)。
 
-Desktop Host 挂载一个共享的[工具发现服务](../../packages/core/tool-discovery/README.zh.md)。新会话使用 `short-drama`，保留原生提问、文件交付、后台 Jobs、子代理和网页工具。已有 `bot-coordinator` 会话通过保留的通用组合恢复；该预设不出现在新建会话选项中，也不恢复 Bot 团队。其他已注册工具仍可通过能力分组搜索。加载与固定工具保持会话作用域。工具选择改变后续声明，历史定义和结果仍取决于模型适配器的历史与缓存处理。
+Desktop Host 挂载一个共享的[工具发现服务](../../packages/core/tool-discovery/README.zh.md)。新会话使用 `short-drama`，保留原生提问、文件交付、后台 Jobs、子代理和网页工具。已有 `bot-coordinator` 会话通过保留的通用组合恢复；该预设不出现在新建会话选项中，也不恢复 Bot 团队。其他已注册工具仍可通过能力分组搜索。提到 Muse 管理台或任务表的请求可以通过对话交互能力加载管理台卡片工具。加载与固定工具保持会话作用域。工具选择改变后续声明，历史定义和结果仍取决于模型适配器的历史与缓存处理。
 
 Muse 启动时在权限可用且用户未选择其他对话或输入草稿时打开固定主会话；打开其他对话后，可点击“新会话”下方的 Muse 小蜘蛛入口返回。主会话聊天历史仍可查看，普通工作区列表展示执行会话。主会话自主搜索已有会话、阅读历史并决定复用或新建执行会话；具体工作由普通执行会话完成。任务浮层和侧栏任务徽章不再展示，执行结果通过主会话聊天消息回报；完成回执仍等待用户验收。新会话默认使用短剧预设，不展示预设选择器。调度机制见 [Session 协调插件](../../packages/session/session-coordinator/README.zh.md)。
 
