@@ -747,7 +747,7 @@ it.each(['read', 'download'] as const)('aborts a job %s on Host shutdown and lea
   const abort = (signal: AbortSignal | undefined): Promise<never> => {
     if (signal === undefined) throw new Error('expected an asset job signal')
     const pending = new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+      signal.addEventListener('abort', () => { reject(new Error('Host stopped')) }, { once: true })
     })
     started.resolve(signal)
     return pending
@@ -905,7 +905,7 @@ it('keeps a staged publication available after shutdown aborts the request', asy
   sync.publish.mockImplementation(async ({ signal }) => {
     if (signal === undefined) throw new Error('expected a publication signal')
     const pending = new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+      signal.addEventListener('abort', () => { reject(new Error('Host stopped')) }, { once: true })
     })
     publishing.resolve(signal)
     return await pending
