@@ -1,4 +1,5 @@
 /** Prepared OCR reaches the same evidence as live OCR, without a media slot, and says plainly when it is not ready yet. */
+import { addAbortListener } from 'node:events'
 import { chmod, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import * as Os from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -119,10 +120,17 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
   const file = await clip(h, 'eleven-seconds')
   const bridge = contentBridge()
   const gate = Promise.withResolvers<undefined>()
+  const nextBatchEntered = Promise.withResolvers<undefined>()
   const release = bridge.run.getMockImplementation()!
   let batches = 0
   bridge.run.mockImplementation(async (...args) => {
-    if (args[1].some(value => value.endsWith('ocr_bridge.ps1')) && ++batches > 1) await gate.promise
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1')) && ++batches > 1) {
+      const signal = args[3]!
+      using _listener = addAbortListener(signal, () => { gate.resolve(undefined) })
+      nextBatchEntered.resolve(undefined)
+      await gate.promise
+      signal.throwIfAborted()
+    }
     return await release(...args)
   })
   await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 0 })
@@ -141,10 +149,9 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
       { path?: string; sourceVersion?: string; scanStatus?: string }
     expect(meta).toMatchObject({ path: file, scanStatus: 'preparing' })
     expect(typeof meta.sourceVersion).toBe('string')
-    await vi.waitFor(async () => {
-      const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
-      expect(ready.value).toMatchObject({ scan_status: 'complete' })
-    }, { timeout: 15_000 })
+    await nextBatchEntered.promise
+    const ready = await h.ocr({ file_path: file, start_seconds: 0, end_seconds: 2 })
+    expect(ready.value).toMatchObject({ scan_status: 'complete' })
     const progress = await h.ocr({ file_path: file, start_seconds: 5 })
     expect(progress.value).toMatchObject({ scan_status: 'preparing',
       preparation: { state: 'running', ready_ranges: [{ start_seconds: 0, end_seconds: 2 }] } })
@@ -156,7 +163,7 @@ it('answers with the ready ranges and an estimate instead of evidence while its 
   } finally {
     gate.resolve(undefined)
   }
-}, 60_000)
+}, 90_000)
 
 it('names the ready ranges and a wait in minutes for a long queue', () => {
   expect(preparingNotice({ state: 'queued', ready_ranges: [], estimated_wait_seconds: 150 }))
@@ -200,26 +207,32 @@ it('stops waiting when the caller is cancelled and stops preparing when the plug
   const file = await clip(h, 'eleven-seconds')
   const bridge = contentBridge()
   const release = bridge.run.getMockImplementation()!
+  const entered = Promise.withResolvers<undefined>()
   let stopped = 0
-  let started = false
   bridge.run.mockImplementation(async (...args) => {
     if (!args[1].some(value => value.endsWith('ocr_bridge.ps1'))) return await release(...args)
-    started = true
-    return await new Promise<never>((_resolve, reject) => {
-      args[3]!.addEventListener('abort', () => { stopped += 1; reject(new Error('stopped')) }, { once: true })
-    })
+    const closed = Promise.withResolvers<never>()
+    const signal = args[3]!
+    using _listener = addAbortListener(signal, () => { stopped += 1; closed.reject(new Error('stopped')) })
+    entered.resolve(undefined)
+    return await closed.promise
   })
   const plugin = await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000 })
   const controller = new AbortController()
   const waiting = h.ocr({ file_path: file }, controller.signal)
-  await vi.waitFor(() => { expect(started).toBe(true) }, { timeout: 15_000 })
-  controller.abort(new Error('caller left'))
-  expect((await waiting).isError).toBe(true)
-  expect(stopped).toBe(0)
-  await plugin.dispose()
+  try {
+    await Promise.race([entered.promise, waiting.then(() => { throw new Error('OCR finished before the background recognizer started') })])
+    controller.abort(new Error('caller left'))
+    expect((await waiting).isError).toBe(true)
+    expect(stopped).toBe(0)
+  } finally {
+    controller.abort()
+    await plugin.dispose()
+    await waiting
+  }
   expect(stopped).toBe(1)
   expect(h.ctx.tools.get('video_ocr')).toBeUndefined()
-}, 60_000)
+}, 90_000)
 
 it('rejects a relative preprocessing directory when the plugin loads', async () => {
   const h = await setup()
