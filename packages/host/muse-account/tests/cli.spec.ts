@@ -1,9 +1,11 @@
 /** `muse`: console reads under the saved sign-in, a table for a person and one JSON object for everything else. */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runMuseCli } from '../src/cli/run.ts'
+import { MuseTurnRefusal } from '../src/cli/turn.ts'
+import { MuseConsoleError } from '../src/console.ts'
 
 const TOKEN = 'secret-token-1234567890'
 const ORIGIN = 'https://muse.example'
@@ -249,4 +251,84 @@ it('helps in Chinese and names the flags that wait for the console', async () =>
   expect(rank.out).toContain('（*）要等数据榜改版')
   expect((await muse(['rank', '--help'])).out).toBe(rank.out)
   expect((await muse(['--version'], { env: { MUSE_VERSION: '0.31.0' } })).out).toBe('muse 0.31.0\n')
+})
+
+it('explains an unreadable or missing session origin without exposing its saved contents', async () => {
+  const { fetcher, seen } = consoleOf()
+  const unreadable = await muse(['whoami'], { env: { MUSE_SESSION_FILE: home }, fetcher })
+  expect(unreadable).toMatchObject({ code: 4, json: { code: 'sign-in-required' } })
+  expect(unreadable.json?.guidance).toContain('读不了登录文件')
+  for (const data of [null, { cookie: TOKEN }, { baseUrl: 'https://muse.example/console', cookie: TOKEN }]) {
+    await writeFile(sessionFile, JSON.stringify(data))
+    const bad = await muse(['whoami'], { fetcher })
+    expect(bad).toMatchObject({ code: 4, json: { code: 'sign-in-required' } })
+    expect(bad.json?.guidance).toContain('没有可用的主站地址')
+    expect(bad.out).not.toContain(TOKEN)
+  }
+  expect(seen).toHaveLength(0)
+})
+
+it('handles an unavailable ability without a reason and an unsupported read response', async () => {
+  const disabled = consoleOf({ abilities: [{ name: 'quota.view', kind: 'read', available: false }] })
+  expect(await muse(['do', 'quota.view'], { fetcher: disabled.fetcher }))
+    .toMatchObject({ code: 1, json: { code: 'not-available', guidance: 'quota.view 现在不能用。' } })
+  expect(reads(disabled.seen)).toHaveLength(0)
+  const online = consoleOf()
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname === '/console/api/muse/abilities') return await online.fetcher(input, init)
+    return Response.json({ version: 1, diagnostic: TOKEN })
+  }
+  const invalid = await muse(['tasks'], { fetcher })
+  expect(invalid).toMatchObject({ code: 1, json: { code: 'invalid-response' } })
+  expect(invalid.out).not.toContain(TOKEN)
+})
+
+it('uses the default saved sign-in and accepts replies without a money unit or table rows', async () => {
+  const directory = join(home, '.muse', 'muse-account')
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'session.json'), await readFile(sessionFile))
+  const fetcher = vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    return url.pathname.endsWith('/abilities')
+      ? Response.json({ version: 2, at: 1, me: { id: 'ben', name: '本', role: 'lead' }, abilities: [
+        { name: 'tasks.list', kind: 'read', title: '任务', summary: '', available: true },
+      ] })
+      : Response.json({ version: 2, at: 2, do: 'tasks.list', result: [] })
+  })
+  const intercept = vi.spyOn(globalThis, 'fetch').mockImplementation(fetcher)
+  let out = ''
+  try {
+    const code = await runMuseCli({
+      argv: ['tasks'], env: {}, home, now: () => NOW,
+      stdout: { write: (text) => { out += text } }, stderr: { write: () => {} },
+    })
+    expect(code).toBe(0)
+    expect(JSON.parse(out)).toEqual({ ok: true, do: 'tasks.list', at: 2, args: {}, result: [] })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  } finally {
+    intercept.mockRestore()
+  }
+})
+
+it('reports the version fallback when invoked outside an installed launcher', async () => {
+  expect((await muse(['--version'], { tty: true })).out).toContain('不知道版本')
+})
+
+it.each([
+  { error: new MuseConsoleError('invalid-response'), code: 'invalid-response', exit: 1, guidance: '管理台' },
+  { error: new MuseTurnRefusal('future-code', '请在新版本里重试'), code: 'future-code', exit: 3, guidance: '请在新版本里重试' },
+  { error: new TypeError(TOKEN), code: 'unavailable', exit: 3, guidance: 'TypeError' },
+  { error: TOKEN, code: 'unavailable', exit: 3, guidance: 'unknown' },
+])('keeps the CLI diagnostic bounded when the environment fails with $code', async ({ error, code, exit, guidance }) => {
+  let out = ''
+  const actual = await runMuseCli({
+    argv: ['whoami'], env: {}, home, now: () => { throw error },
+    stdout: { write: (text) => { out += text } }, stderr: { write: () => {} },
+  })
+  expect(actual).toBe(exit)
+  const result = JSON.parse(out) as Record<string, unknown>
+  expect(result).toMatchObject({ ok: false, code })
+  expect(result.guidance).toContain(guidance)
+  expect(out).not.toContain(TOKEN)
 })

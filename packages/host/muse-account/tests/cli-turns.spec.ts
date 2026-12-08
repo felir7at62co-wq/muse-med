@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
-import type { MuseConsoleAbility } from '../src/console.ts'
+import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
 
 const contexts: Context[] = []
 let home: string
@@ -180,4 +180,24 @@ it('keeps the socket private to this user, and unloading removes it and the vari
   let env: Record<string, string> = {}
   await call(async (collected) => { env = collected; return '' })
   expect(env).not.toHaveProperty('DSH_MUSE_TURN')
+})
+
+it('reports a console denial passed through the turn connection and keeps safe reason codes', async () => {
+  const { call, client } = await setup('owner')
+  client.ability.mockRejectedValueOnce(new MuseConsoleError('forbidden', 'own_page_only'))
+  await call(async (env) => {
+    const result = await muse(['tasks'], env)
+    expect(result).toMatchObject({ code: 1, json: { ok: false, code: 'forbidden', reason: 'own_page_only' } })
+    return ''
+  })
+  expect(client.ability).toHaveBeenCalledTimes(1)
+})
+
+it('reports an expired credential after the originating turn ends', async () => {
+  const { call, client } = await setup('owner')
+  let collected: Record<string, string> = {}
+  await call(async (env) => { collected = env; return '' })
+  const ended = await muse(['tasks'], collected)
+  expect(ended).toMatchObject({ code: 4, json: { ok: false, code: 'turn-ended' } })
+  expect(client.ability).not.toHaveBeenCalled()
 })
