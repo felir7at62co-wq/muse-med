@@ -98,3 +98,14 @@ it('keeps an unreviewed separate sound available for a working preview while ref
   expect(preview[0]!.sourceQa).toHaveProperty('sha256')
   await expect(verifySelectedSourceReviews(f.paths, [row], true, true, verifiedSourceQaFixture)).rejects.toThrow(/缺少已审核的独立原声/u)
 })
+
+it('identifies the selected video if the evidence provider rejects with plain text', async () => {
+  const f = await fixture()
+  const reason = 'the observation record was withdrawn'
+  const verifier = (): Promise<void> => Promise.reject(reason)
+
+  await expect(verifySelectedSourceReviews(f.paths, [f.row], true, true, verifier)).rejects.toMatchObject({
+    cause: reason,
+    message: expect.stringContaining(`${f.video}：${reason}`),
+  })
+})

@@ -193,6 +193,25 @@ describe('directory-picker-native client half', () => {
     expect(b.pickDirectory).toHaveBeenCalledOnce()
   })
 
+  it('fills the workspace tab chooser independently of the conversation and sidebar pickers', async () => {
+    const b = await bench()
+    const hole = 'workspace.environment.directoryFlow'
+    b.slots.register({ name: 'root', children: { [hole]: { kind: 'single', scope: 'root' } } } as never, () => null)
+    const fiber = b.ctx.plugin({ inject: [...inject], apply })
+    try {
+      await fiber.await()
+      const [entry] = b.slots.entries(hole)
+      expect(entry).toBeDefined()
+      const injected = (entry!.inject as () => { pick: () => Promise<string | null> })()
+      await expect(injected.pick()).resolves.toBe('/tmp/picked')
+      expect(b.pickDirectory).toHaveBeenCalledOnce()
+      await fiber.dispose()
+      expect(b.slots.entries(hole)).toEqual([])
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it.each(['win32', 'darwin'] as const)('consumes the actual Desktop preload directory bridge on %s', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     vi.resetModules()
