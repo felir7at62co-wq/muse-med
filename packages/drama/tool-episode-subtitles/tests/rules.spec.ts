@@ -55,9 +55,11 @@ it('sends layout and shot data to isolated Python and returns matching results a
   const stdout = output(JSON.stringify({ rules_sha256: await digest, shots: [result] }))
   subprocess.spawn.mockReturnValue({ ...handle, collected: { stdout } })
   await expect(rules.run([shot])).resolves.toEqual([result])
+  const signal = subprocess.spawn.mock.calls[0]?.[0].signal
+  expect(signal).toBeInstanceOf(AbortSignal)
   expect(subprocess.spawn).toHaveBeenCalledExactlyOnceWith({
     argv: ['rules-python', '-B', '-I', join(directory, 'run.py')], cwd: directory, env: { PYTHONUTF8: '1' },
-    signal: expect.any(AbortSignal), graceMs: 100, stdio: {
+    signal, graceMs: 100, stdio: {
       stdin: { data: JSON.stringify({ max_chars: 12, space_width: 0.5, shots: [shot] }) },
       stdout: { maxBytes: 2048 }, stderr: { maxBytes: 65_536 },
     },
@@ -72,9 +74,9 @@ it.each([
 ] satisfies { collected: SubprocessCollectedOutputs; message: string }[])(
   'reports missing or incomplete output with $message', async ({ collected, message }) => {
     const { rules } = setup(collected)
-    await expect(rules.run([shot])).rejects.toMatchObject({
-      code: 'EPISODE_SUBTITLES_RULES_UNAVAILABLE', message: expect.stringContaining(message),
-    })
+    const run = rules.run([shot])
+    await expect(run).rejects.toMatchObject({ code: 'EPISODE_SUBTITLES_RULES_UNAVAILABLE' })
+    await expect(run).rejects.toThrow(message)
   },
 )
 
@@ -82,9 +84,9 @@ it('reports the runner diagnostic without forwarding partial subtitles', async (
   const { rules } = setup({ stdout: output(JSON.stringify({
     error: { code: 'missing_pypinyin', message: 'pypinyin is missing' }, shots: [result],
   })) })
-  await expect(rules.run([shot])).rejects.toMatchObject({
-    code: 'EPISODE_SUBTITLES_RULES_UNAVAILABLE', message: expect.stringContaining('pypinyin is missing'),
-  })
+  const run = rules.run([shot])
+  await expect(run).rejects.toMatchObject({ code: 'EPISODE_SUBTITLES_RULES_UNAVAILABLE' })
+  await expect(run).rejects.toThrow('pypinyin is missing')
 })
 
 it.each([
