@@ -121,6 +121,19 @@ export function install(rt) {
     return { error: `No group chat called "${unquote(ref)}" that you can see. Groups: ${groupNames(self)}.` }
   }
 
+  // Feedback 0d21c207: list_bots showed a Bot's first 120 characters only, so a Main Bot that wanted to change one part of
+  // another Bot's instructions could not read the rest and had to rewrite the whole text. With `instructions: true` and one
+  // Bot named, the full text comes back (a private Bot's only to itself).
+  const instructionsBlock = (args, bots, self) => {
+    if (args.instructions !== true) return []
+    if (!args.bot || bots.length !== 1) return ['', 'instructions: name one Bot with bot to read its full instructions.']
+    const [bot] = bots
+    if (bot.id !== self && (bot.private === true || !rt.isMain(self))) return ['', `instructions: only ${bot.private === true ? 'the Bot itself' : 'a Main Bot or the Bot itself'} can read ${bot.name}'s full instructions.`]
+    const text = bot.instructions ?? ''
+    const lines = text === '' ? [] : text.split('\n')
+    return ['', `instructions of ${bot.name} (${[...text].length} characters, ${lines.length} lines):`, text === '' ? '(none)' : text]
+  }
+
   const botLine = (bot, self, meta = new Map(), detailed = false, emptyShells = new Map()) => {
     // A private Bot is only named to the others: not what it does, where, or what now.
     if (bot.private === true && bot.id !== self) return `- ${bot.name} (${[bot.role, 'private Bot, closed to other Bots'].filter(Boolean).join(', ')})`
@@ -248,6 +261,7 @@ export function install(rt) {
     parameters: {
       bot: { type: 'string', description: 'Exact name of one Bot to list, with the group chats you can see that it is in' },
       group: { type: 'string', description: 'Exact group chat name: list only its members and that group' },
+      instructions: { type: 'boolean', description: 'With bot: also return that Bot\'s full instructions text and its length, so a part can be changed with update_bot without rewriting the rest. Yourself, or any Bot if you are a Main Bot.' },
     },
     output,
     async execute(args, exec) {
@@ -265,6 +279,7 @@ export function install(rt) {
         '',
         rooms.length === 0 ? none : 'Group chats:',
         ...rooms.map(room => roomLine(room, self)),
+        ...instructionsBlock(args, bots, self),
       ].join('\n')
     },
   }))
@@ -854,6 +869,25 @@ export function install(rt) {
     },
   }))
 
+  // Feedback 0d21c207: an update_bot that changed the instructions said only "Updated X", so a rewrite that dropped or doubled
+  // a part could not be seen. The receipt now gives the length before and after, which paragraphs went and came, and any
+  // heading that now appears twice.
+  const paragraphsOf = text => String(text ?? '').split(/\n[ \t]*\n/u).map(part => part.trim()).filter(Boolean)
+  const preview = part => `"${part.replace(/\s+/gu, ' ').slice(0, 40)}${part.length > 40 ? '…' : ''}"`
+  const instructionsChangeText = (before, after) => {
+    if ((before ?? '') === (after ?? '')) return ''
+    const was = paragraphsOf(before), now = paragraphsOf(after)
+    const removed = was.filter(part => !now.includes(part)), added = now.filter(part => !was.includes(part))
+    const shown = (label, parts) => parts.length === 0 ? '' : ` ${label} ${parts.length} paragraph${parts.length === 1 ? '' : 's'}: ${parts.slice(0, 4).map(preview).join(', ')}${parts.length > 4 ? ', …' : ''}.`
+    const headings = new Map()
+    for (const line of String(after ?? '').split('\n')) {
+      const heading = line.trim()
+      if (/^(\*\*[^*\n]{1,60}\*\*|#{1,6}\s+\S.{0,59})$/u.test(heading)) headings.set(heading, (headings.get(heading) ?? 0) + 1)
+    }
+    const twice = [...headings].filter(([, count]) => count > 1).map(([heading]) => heading)
+    return ` Instructions: ${[...String(before ?? '')].length} → ${[...String(after ?? '')].length} characters.${shown('Removed', removed)}${shown('Added', added)}${twice.length === 0 ? '' : ` Warning: ${twice.length === 1 ? 'this heading appears' : 'these headings appear'} more than once now: ${twice.slice(0, 4).join(', ')}.`}`
+  }
+
   rt.teamTools.push(defineTool({
     name: 'update_bot',
     description: 'Change a Bot\'s name, role, color, profile picture, model, thinking level, progress reporting, working folder, or instructions. Every Bot may change itself; only a Main Bot may change another Bot.',
@@ -861,7 +895,9 @@ export function install(rt) {
       bot: { type: 'string', description: 'Current name of the Bot to change; leave out to change yourself' },
       name: { type: 'string', description: 'New name' },
       role: { type: 'string', description: 'New role label' },
-      instructions: { type: 'string', description: 'Replacement instructions' },
+      instructions: { type: 'string', description: 'Replacement instructions: the whole text is replaced. To change one part, use old_text and new_text instead (list_bots with bot and instructions:true reads the current text).' },
+      old_text: { type: 'string', description: 'A part of the Bot\'s current instructions to replace, exactly as written; it must occur once. Give new_text with it; do not also give instructions.' },
+      new_text: { type: 'string', description: 'What replaces old_text; an empty string deletes it.' },
       color: { type: 'string', description: `One of ${[...COLORS, ...EXTRA_COLORS].join(', ')}` },
       avatar: { ...AVATAR_PARAM, description: `${AVATAR_PARAM.description} An empty string removes the photo and shows the Bot's character again.` },
       model: { type: 'string', description: 'Move the Bot to another model, as provider/model or a model id. It stays on what it runs on: only the user moves a Bot between Muse models and a local agent CLI, or between two CLIs, in its settings.' },
@@ -880,7 +916,16 @@ export function install(rt) {
       if (bot === undefined) return `No Bot named ${args.bot}.`
       if (bot.id !== caller.id && !rt.isMain(self)) return 'Only a Main Bot can change another Bot. Leave out bot to change yourself, or ask a Main Bot with message_bot.'
       try {
-        const { name: newName, role, instructions, color, model, effort, section, progress } = args
+        const { name: newName, role, color, model, effort, section, progress } = args
+        let { instructions } = args
+        if (args.old_text !== undefined || args.new_text !== undefined) {
+          if (instructions !== undefined) return 'Give either instructions (the whole text) or old_text with new_text (one part), not both. Nothing changed.'
+          if (typeof args.old_text !== 'string' || args.old_text === '' || typeof args.new_text !== 'string') return 'old_text (the part to replace, exactly as written) and new_text (what replaces it, empty to delete) go together. Nothing changed.'
+          const found = bot.instructions.split(args.old_text).length - 1
+          if (found !== 1) return found === 0 ? `old_text is not in ${bot.name}'s current instructions. Read them with list_bots (bot, instructions: true) and copy the part exactly. Nothing changed.` : `old_text occurs ${found} times in ${bot.name}'s instructions; add words around it so it names one place. Nothing changed.`
+          instructions = bot.instructions.replace(args.old_text, () => args.new_text)
+        }
+        const instructionsBefore = bot.instructions
         let image
         if (args.avatar !== undefined) {
           const input = typeof args.avatar === 'string' ? args.avatar.trim() : args.avatar
@@ -894,11 +939,12 @@ export function install(rt) {
         // They are read here, after the waits above, so a change made meanwhile stays.
         const avatar = image === undefined ? undefined : { ...rt.botOf(bot.id)?.avatar, image }
         const next = await rt.updateBot(bot.id, { name: newName, role, instructions, color, ...(avatar !== undefined ? { avatar } : {}), ...(model ? { model } : {}), ...(effort === undefined ? {} : { effort }), ...(progress === undefined ? {} : { progress }), ...(section === undefined ? {} : { section }), ...(moving ? { workDir: workDir ?? '' } : {}) }, self, exec.agent?.id)
-        if (!moving) return `Updated ${next.name}.`
+        const changed = instructionsChangeText(instructionsBefore, next.instructions)
+        if (!moving) return `Updated ${next.name}.${changed}`
         const folder = workDir ?? 'the team workspace'
         const empty = next.folderChange?.empty === true ? ` ${folder} is empty: check that it is the right folder before working there.` : ''
         const twins = twinsText(next.folderChange?.twins)
-        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.${empty}${twins}` : `Updated ${next.name}. It now works in ${folder}.${empty}${twins}`
+        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.${empty}${twins}${changed}` : `Updated ${next.name}. It now works in ${folder}.${empty}${twins}${changed}`
       } catch (error) {
         return `Could not update the Bot: ${error.message}`
       }
