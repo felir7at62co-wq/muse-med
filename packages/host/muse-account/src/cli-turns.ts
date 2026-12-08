@@ -238,16 +238,15 @@ async function requestLine(connection: Socket): Promise<string> {
       connection.off('end', onEnd)
       connection.off('close', onClose)
       if (error !== undefined) { reject(error); return }
-      const whole = Buffer.concat(chunks)
-      const found = whole.indexOf(0x0a)
-      const end = found < 0 ? whole.length : found
-      if (end > TURN_REQUEST_MAX_BYTES) { reject(new Error('request too long')); return }
-      resolve(whole.subarray(0, end).toString('utf8'))
+      resolve(Buffer.concat(chunks, bytes).toString('utf8'))
     }
     const onData = (chunk: Buffer): void => {
-      chunks.push(chunk)
-      bytes += chunk.byteLength
-      if (chunk.includes(0x0a) || bytes > TURN_REQUEST_MAX_BYTES) done()
+      const lineBreak = chunk.indexOf(0x0a)
+      const part = lineBreak === -1 ? chunk : chunk.subarray(0, lineBreak)
+      bytes += part.byteLength
+      if (bytes > TURN_REQUEST_MAX_BYTES) { done(new Error('request too long')); return }
+      chunks.push(part)
+      if (lineBreak !== -1) done()
     }
     const onEnd = (): void => { done() }
     const onClose = (): void => { done(new Error('closed before a request')) }

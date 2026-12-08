@@ -188,6 +188,19 @@ it('answers a read when the command closes its write side without a trailing lin
   expect(client.ability).toHaveBeenCalledTimes(1)
 })
 
+it('uses only the first request line in a connection', async () => {
+  const { call, client } = await setup('owner')
+  await call(async (env) => {
+    const request = { version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.list', args: {} }
+    const second = { ...request, do: 'usage.person' }
+    expect(await raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify(request)}\n${JSON.stringify(second)}\n`)).toMatchObject({
+      ok: true, answer: { do: 'tasks.list' },
+    })
+    return ''
+  })
+  expect(client.ability).toHaveBeenCalledTimes(1)
+})
+
 it('closes a request above the line limit without dispatching a console read', async () => {
   const { call, client } = await setup('owner')
   await call(async (env) => {
