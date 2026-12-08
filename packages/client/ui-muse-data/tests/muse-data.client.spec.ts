@@ -7,6 +7,16 @@ import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-righ
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as museData from '../src/client/index.ts'
+import * as museDataHost from '../src/index.ts'
+
+it('loads the host half without requiring browser services', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const active = ctx.plugin(museDataHost)
+  await active.await()
+  expect(ctx.get('sidebarRightTabs')).toBeUndefined()
+  await active.dispose()
+})
 
 it('opens and removes the workspace tab with the plugin', async () => {
   const ctx = new Context()
@@ -29,12 +39,28 @@ it('opens and removes the workspace tab with the plugin', async () => {
   await vi.waitFor(() => {
     expect(ctx.sidebarRightTabs.guide().map(entry => [entry.kind, entry.title()])).toEqual([['muse-workspace', '工作间']])
   })
+  expect(ctx.sidebarRightTabs.guide()[0]?.description?.()).toBe('查看当前工作间或添加文件夹。')
   const entry = slots.entries('sidebar.right.pane.tab')[0]
   expect(entry?.options).toMatchObject({ key: ctx.sidebarRightTabs.get('muse-workspace')?.id })
-  const injected = entry?.inject?.() as { addWorkspace(path: string): Promise<void> }
+  const injected = entry?.inject?.() as {
+    hooks: { directoryFlow: { getSnapshot(): boolean; subscribe(listener: () => void): () => void } }
+    addWorkspace(path: string): Promise<void>
+  }
+  const available = injected.hooks.directoryFlow
+  const changed = vi.fn()
+  onTestFinished(available.subscribe(changed))
+  expect(available.getSnapshot()).toBe(false)
+  const picker = ctx.plugin({ inject: ['slots'], apply(scope: Context) {
+    scope.slots.inject('workspace.environment.directoryFlow', () => scope.slots.register({ name: 'workspace.environment.directoryFlow' }, () => null))
+  } })
+  await picker.await()
+  await vi.waitFor(() => { expect(available.getSnapshot()).toBe(true) })
+  expect(changed).toHaveBeenCalled()
   await injected.addWorkspace('/workspace/story')
   expect(create).toHaveBeenCalledExactlyOnceWith({ path: '/workspace/story' })
   expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('new-workspace')
+  await picker.dispose()
+  expect(available.getSnapshot()).toBe(false)
 
   await active.dispose()
   expect(ctx.sidebarRightTabs.guide()).toHaveLength(0)
@@ -64,7 +90,9 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
     dataRush: vi.fn(async (workId: string) => (workId === 'hongguo:1' ? { ok: true as const, value: {} } : { ok: false as const, error: new Error('refused') })),
   }
   ctx.provide('resources', { register })
-  ctx.provide('remote', { $on: () => () => {}, museAccount: api })
+  const disconnect = vi.fn()
+  const subscribe = vi.fn((_event: string, _listener: () => void) => disconnect)
+  ctx.provide('remote', { $on: subscribe, museAccount: api })
   ctx.provide('remote.museAccount', api)
   await vi.waitFor(() => { expect(slots.entries('bot.drawer.data')).toHaveLength(1) })
   const entries = register.mock.calls.map(([entry]) => entry)
@@ -108,6 +136,12 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
   const cards = (['bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name)[0])
   expect(cards.map(card => card?.options.key)).toEqual(['data_station_rank', 'data_station_rank'])
   expect(cards.map(card => Object.keys(card!.inject!().hooks as object))).toEqual([['accountEpoch'], ['accountEpoch']])
+  const hooks = cards[0]?.inject?.().hooks as { accountEpoch: { getSnapshot(): number } }
+  expect(hooks.accountEpoch.getSnapshot()).toBe(0)
+  expect(subscribe).toHaveBeenCalledExactlyOnceWith('muse-account/session-changed', expect.any(Function))
+  subscribe.mock.calls[0]?.[1]()
+  expect(hooks.accountEpoch.getSnapshot()).toBe(1)
   await active.dispose()
+  expect(disconnect).toHaveBeenCalledTimes(1)
   expect((['bot.drawer.data', 'bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).length)).toEqual([0, 0, 0])
 })
