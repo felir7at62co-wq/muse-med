@@ -50,7 +50,7 @@ export function apply(ctx: Context): void {
 }
 ```
 
-contributor 必须声明它返回的每个键；返回未声明或非字符串的值会让该次调用以 `ShellEnvError`（`SHELL_ENV_CONTRIBUTION_INVALID`）失败。注册随注册插件的释放而释放，因此热重载插件会移除它的事实。
+contributor 必须声明它返回的每个键；返回未声明或非字符串的值会让该次调用以 `ShellEnvError`（`SHELL_ENV_CONTRIBUTION_INVALID`）失败。注册随注册插件的释放而释放，因此热重载插件会移除它的事实。预设中列出的插件每个预设修订版挂载一次，所以同一进程里可能有该插件的多次挂载：以 `shared: true` 注册的 contributor 可以用同样的变量在同一名称下再次注册。注册表只保留一个 contributor，由仍然存活的最早一次注册负责解析，最后一次注册被释放时才移除它；未声明共享的注册会拒绝同名的第二次注册。
 
 ### 选择 Harness 主目录
 

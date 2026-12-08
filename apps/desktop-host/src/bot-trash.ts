@@ -77,8 +77,11 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root' | 'bin
   // The directory is added once and stays: a call without the DSH_TRASH_* variables gets the real `rm` from it.
   const path = process.env['PATH'] ?? ''
   if (!path.split(delimiter).includes(bin)) process.env['PATH'] = path === '' ? bin : `${bin}${delimiter}${path}`
+  // A preset is mounted once per revision and the Host lists this plugin in more than one preset, so several mounts
+  // register it in one process; they share one contributor, which lives as long as any of them.
   ctx.effect(() => ctx.shellEnv.register({
     name: 'muse-bot-trash',
+    shared: true,
     variables: {
       DSH_TRASH_ROOT: { description: 'Directory whose files this Session deletes into the recycle bin `.回收站`; `rm` moves them there, `回收站 ls` lists them.' },
       DSH_TRASH_DELIVERABLE_DAYS: { description: 'Days the recycle bin keeps a deleted deliverable.' },

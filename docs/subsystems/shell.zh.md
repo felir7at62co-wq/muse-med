@@ -288,7 +288,9 @@ Registry (`ctx.shellEnv`) for trusted, per-execution `DSH_*` variables. The name
 ```ts cordis-catalog
 /**
  * Register one environment contributor. Names and keys are unique; built-in
- * keys are reserved. Registration is disposed with the calling plugin fiber.
+ * keys are reserved; a shared contributor may be registered again under its
+ * name with the same variables. Registration is disposed with the calling
+ * plugin fiber.
  * @param contributor - declared key ownership and per-execution resolver.
  * @returns the disposer that unregisters the contribution.
  */
