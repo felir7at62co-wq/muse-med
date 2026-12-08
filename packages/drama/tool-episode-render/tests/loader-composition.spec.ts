@@ -172,6 +172,19 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     expect(sameSource.isError, JSON.stringify(sameSource.content)).toBe(false)
     const trial = sameSourceDialogueTrialSchema.parse(sameSource.value)
     expect(trial).toMatchObject({ reordered, reviewStatus: 'pending_review', listeningVerified: false, sourceApproved: false })
+    const readTrial = ctx.get('episodeSameSourceDialogueTrialReceipt')
+    if (readTrial === undefined) throw new Error('Loader did not register the native dialogue trial reader')
+    expect(() => readTrial(owner.session, trial, signal)).toThrow()
+    const trialCall = ToolCallId('logged-dialogue-trial')
+    owner.session.append('tool/call', { turn: 1, step: 3, callId: trialCall, name: trialTool.name, arguments: JSON.stringify(trialArgs) })
+    const trialMetadata = z.object({ [TOOL_BODY_META_KEY]: z.json() }).parse(sameSource.meta)
+    owner.session.append('tool/result', { turn: 1, step: 3,
+      message: createToolResultMessage({ callId: trialCall, isError: false, content: [] }),
+      meta: trialMetadata }, { surfaceOp: 'append' })
+    const issued = readTrial(owner.session, trial, signal)
+    expect(issued.trial).toEqual(trial)
+    expect(issued.callId).toBe(trialCall)
+    expect(() => readTrial(child.agent.session, trial, signal)).toThrow()
     expect(trial.recipe.ambience).toBeUndefined()
     const withRoomTone = await call(trialTool.name, { ...trialArgs,
       donor: { ...trialArgs.donor, end_sample: 60_480 }, ambience: { start_sample: 72_000, end_sample: 72_960 } })

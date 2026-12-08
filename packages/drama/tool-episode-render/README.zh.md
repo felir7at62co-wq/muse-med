@@ -132,6 +132,10 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 部署配置本地读音检查后，可以通过 `enableLocalDialoguePatch` 启用 `drama_patch_dialogue`。工具使用当前普通会话对同一句话得出的两份读音结果，目标片须有疑似错读，供体片须匹配原定读音。指定两段等长的 80–600 毫秒区间。工具保留目标画面数据及区间之外的原声，写完后回读 MOV，再返回路径与摘要。输出是待验候选，说话人、整段试听和正式选源仍待核。先复查新原声和时间，再重新制作字幕或申请正式采用。
 
+启用 `enableLocalClipRepair` 后，`drama_trial_same_source_dialogue` 使用同一支素材的原生换序结果写出待验试听。宿主记录普通会话的实际调用及完整技术回执。续跑复用前核对回执摘要和当前工作区。读音核对、试听和正式选源继续走各自的验收。
+
+正式采用同源修音时，在当前分包审核写入 `same_source_dialogue`。其中 `original` 记录原始下载的 `episode_id`、`task_id`、`subtask_id`、`first_result_id`、`source_path`、`source_sha256` 和 `download_receipt_path`。`trial_receipt_path` 指向候选同目录的原生 `trial.json`，`pronunciation_evidence_ids` 记录直接对当前输出的对应短句做的读音检查。画面和原声选择同一段候选。真实审查原片及修音结果，按新原声重做字幕时码。正式交付仍须核对同版试听与剪映草稿。
+
 部署启用 `enableContentListeningReview` 后可调用 `drama_review_audio`。`prepare` 为当前 MP4 留存同版整集混音。`preflight` 用本机对照绑定母轨和实际成片，标记弱声、掉声和错位区间，提供同版字幕时也可定位末条字幕后的同源信号。`review` 使用一个明确配置的专用音频线路，并核对同版字幕和已绑定原稿。盲听先收集实际听到的对白，再在本地对照原稿。说话人核对使用同次制作分包中已批准的声线，缺失时保留不确定。`review_status` 对同版成片回读原尝试，即使评审报告生成失败也能查看已记录的服务响应编号和模型用量。金额对账和正式听校仍需各自完成。
 
 正式采用前，同一普通会话须核对当前分包同一剧变卡片的两条不同原始结果与本次下载回执。保留修音工具输出的原路径 MOV，画面与声音均使用它。所选分包审核中的 `local_dialogue_patch` 绑定两份原片回执，以及对该 MOV 实际完成的读音复测。按该文件字节对应的逐词时间重建字幕。仍需完成 OCR、画面审核与完整声文和内容检查。在执行修音的同一会话调用 `drama_render` 完成正式渲染与归档。

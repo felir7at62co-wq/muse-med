@@ -55,9 +55,11 @@ import { registerLocalDialoguePatchTool } from './local-dialogue-patch-tool.ts'
 import { registerLocalClipTool } from './local-clip-tool.ts'
 import { createLocalClipRepairVerifier } from './local-clip-evidence.ts'
 import { registerSameSourceDialogueTrialTool } from './same-source-dialogue-trial-tool.ts'
+import { createSameSourceDialogueTrialReader, type SameSourceDialogueTrialReader } from './same-source-dialogue-evidence.ts'
+import { createSameSourceDialogueSourceVerifier, type SameSourceDialogueSourceVerifier } from './same-source-dialogue-origin.ts'
 import { createSourceClockConformVerifier } from './source-clock-conform-evidence.ts'
 import { registerContentListeningTool } from './content-listening-tool.ts'
-import { createOfflinePronunciationVerifier, type OfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
+import { createOfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
 import { createLocalDialogueSourceVerifier, type LocalDialogueSourceVerifier } from './local-dialogue-patch-origin.ts'
 import { installOfflineWordEvidence, type OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { openIssuedReceiptLedger } from './issued-receipts.ts'
@@ -72,6 +74,8 @@ declare module '@deepseek-ai/cordis' {
     /** Verify clip and dialogue repair receipts before the background renderer reuses a source. */
     episodeLocalSourceVerification: (session: Parameters<VideoSourceQaVerifier>[0],
       binding: SourceQaEvidenceBinding, signal: AbortSignal) => Promise<void>
+    /** Read a technical dialogue trial issued by a real Session tool call. */
+    episodeSameSourceDialogueTrialReceipt: SameSourceDialogueTrialReader
   }
 }
 export type { PreparedSubtitleClockInputs } from './prepare.ts'
@@ -1176,6 +1180,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   let sourceQaScope: {
     readonly verify: VideoSourceQaVerifier
     readonly verifyDialogue?: LocalDialogueSourceVerifier
+    readonly verifySameSourceDialogue?: SameSourceDialogueSourceVerifier
     readonly verifyLocalClip?: Awaited<ReturnType<typeof createLocalClipRepairVerifier>>
     readonly offlineWords: Awaited<ReturnType<typeof installOfflineWordEvidence>>
     readonly signal: AbortSignal
@@ -1202,29 +1207,35 @@ export function apply(ctx: Context, config: Config = {}): void {
     // Receipts issued in any Session stay usable after redispatch, worker reuse or a long run.
     const ledger = await openIssuedReceiptLedger(scope)
     const offlineWords = await installOfflineWordEvidence(scope, ledger)
-    let dialogue: {
-      pronunciation: OfflinePronunciationVerifier
-      verify: LocalDialogueSourceVerifier
-    } | undefined
-    if (config.enableLocalDialoguePatch === true) {
-      const pronunciation = await createOfflinePronunciationVerifier(scope, ledger)
-      dialogue = { pronunciation, verify: await createLocalDialogueSourceVerifier(scope, pronunciation, ledger) }
-    }
+    const pronunciation = config.enableLocalDialoguePatch === true || config.enableLocalClipRepair === true
+      ? await createOfflinePronunciationVerifier(scope, ledger) : undefined
+    const verifyDialogue = config.enableLocalDialoguePatch === true && pronunciation !== undefined
+      ? await createLocalDialogueSourceVerifier(scope, pronunciation, ledger) : undefined
     const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope, ledger) : undefined
-    // Mount the conform projection alongside its tool so issued clocks also survive worker replacement.
-    if (verifyLocalClip !== undefined) await createSourceClockConformVerifier(scope, ledger)
-    scope.fiber.assertActive()
+    let readDialogueTrial: SameSourceDialogueTrialReader | undefined
     if (verifyLocalClip !== undefined) {
+      await createSourceClockConformVerifier(scope, ledger)
+      readDialogueTrial = await createSameSourceDialogueTrialReader(scope, ledger)
+    }
+    const verifySameSourceDialogue = readDialogueTrial && verifyLocalClip && pronunciation
+      ? createSameSourceDialogueSourceVerifier(scope, readDialogueTrial, verifyLocalClip, pronunciation) : undefined
+    scope.fiber.assertActive()
+    if (verifyLocalClip !== undefined && readDialogueTrial !== undefined) {
+      scope.provide('episodeSameSourceDialogueTrialReceipt', readDialogueTrial)
       registerLocalClipTool(scope, settings)
       registerSameSourceDialogueTrialTool(scope, settings, verifyLocalClip)
     }
-    if (dialogue !== undefined) registerLocalDialoguePatchTool(scope, settings, dialogue.pronunciation)
+    if (verifyDialogue !== undefined && pronunciation !== undefined) registerLocalDialoguePatchTool(scope, settings, pronunciation)
     if (config.enableContentListeningReview === true) registerContentListeningTool(scope, settings)
     scope.provide('episodeLocalSourceVerification', async (session, binding, signal) => {
       signal.throwIfAborted()
       if (binding.localDialoguePatch !== undefined) {
-        if (!dialogue) throw Error('SOURCE_DIALOGUE_PATCH: 局部修音核验服务未启用。')
-        await dialogue.verify(session, binding.localDialoguePatch, signal)
+        if (!verifyDialogue) throw Error('SOURCE_DIALOGUE_PATCH: 局部修音核验服务未启用。')
+        await verifyDialogue(session, binding.localDialoguePatch, signal)
+      }
+      if (binding.sameSourceDialogue !== undefined) {
+        if (!verifySameSourceDialogue) throw Error('SOURCE_SAME_SOURCE_DIALOGUE: 当前 Muse 未启用同源修音核验。')
+        await verifySameSourceDialogue(session, binding.sameSourceDialogue, signal)
       }
       if (binding.localRepair !== undefined) {
         if (!verifyLocalClip) throw Error('SOURCE_LOCAL_CLIP: 局部裁切核验服务未启用。')
@@ -1235,7 +1246,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     scope.effect(() => {
       const owner = new AbortController()
       const binding = { verify, contentReview, offlineWords, signal: owner.signal,
-        ...(dialogue === undefined ? {} : { verifyDialogue: dialogue.verify }),
+        ...(verifyDialogue === undefined ? {} : { verifyDialogue }),
+        ...(verifySameSourceDialogue === undefined ? {} : { verifySameSourceDialogue }),
         ...(verifyLocalClip === undefined ? {} : { verifyLocalClip }) }
       sourceQaScope = binding
       for (const resume of waiters) resume(binding)
@@ -1393,6 +1405,10 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (binding.localDialoguePatch !== undefined) {
             if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
             await scope.verifyDialogue(session, binding.localDialoguePatch, signal)
+          }
+          if (binding.sameSourceDialogue !== undefined) {
+            if (!scope.verifySameSourceDialogue) throw Error('SOURCE_SAME_SOURCE_DIALOGUE: 当前 Muse 未启用同源修音核验。')
+            await scope.verifySameSourceDialogue(session, binding.sameSourceDialogue, signal)
           }
           if (binding.localRepair !== undefined) {
             if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')

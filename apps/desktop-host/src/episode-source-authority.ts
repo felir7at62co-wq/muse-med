@@ -233,7 +233,7 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
               throw new Error('SOURCE_QA_PROJECT: source or Session evidence is outside its original authorized root')
             }
           }
-          if (evidence.localRepair || evidence.localDialoguePatch) {
+          if (evidence.localRepair || evidence.localDialoguePatch || evidence.sameSourceDialogue) {
             const presets = ctx.get('agentPresets')
             const composed = agent.session.header.agentPreset !== undefined || presets?.composedPreset(agent.ctx) !== undefined
             const verifyLocal = composed ? presets?.serviceFor(agent, 'episodeLocalSourceVerification') : ctx.get('episodeLocalSourceVerification')

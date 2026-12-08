@@ -242,9 +242,12 @@ function cueProbes(project: string): StubHandler {
 }
 
 describe('drama_render subtitles', () => {
-  it('requires exact alignment-source hashes for an edited dialogue clip before publishing subtitles', async () => {
+  it.each([
+    ['dialogue-patch-02-ABC123', 'clip.mov'],
+    ['same-source-dialogue-trial-02-ABC123', 'clip.mp4'],
+  ])('requires exact alignment-source hashes for an edited dialogue clip in %s', async (directory, file) => {
     const { project, shots, plan, aligned, subtitle } = await cueProject(LINES)
-    const video = join(project, 'editing', 'dialogue-patch-02-ABC123', 'clip.mov')
+    const video = join(project, 'editing', directory, file)
     await writePlaceholder(video, 'repaired clip')
     const other = join(project, 'media', 'p2.mp4')
     await writeFile(shots, JSON.stringify({ shots: [{ shot: 1, video }, { shot: 2, video: other }] }))

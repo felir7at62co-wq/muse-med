@@ -891,13 +891,13 @@ describe('renderEpisode', () => {
     expect(record?.input_files).toContainEqual({ path: prepared.paths.sources, sha256: await fileSha256(prepared.paths.sources) })
   })
 
-  it('keeps a pending repaired clip out of the ordinary nonstrict render route', async () => {
+  it.each([
+    'editing/dialogue-patch-02-ABC123/clip.mov',
+    'editing/same-source-dialogue-trial-02-ABC123/clip.mp4',
+  ])('keeps a pending repaired clip out of the ordinary nonstrict render route: %s', async (video) => {
     const prepared = await preparedProject()
     const channel = renderChannel(prepared)
-    await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: [
-      null,
-      { shot: 1, video: 'editing/dialogue-patch-02-ABC123/clip.mov' },
-    ] }))
+    await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: [null, { shot: 1, video }] }))
     await expect(render(prepared, channel)).rejects.toHaveProperty('code', 'SOURCE_DIALOGUE_PATCH_PENDING')
     expect(channel.calls).toHaveLength(0)
   })
@@ -917,6 +917,66 @@ describe('renderEpisode', () => {
       .rejects.toHaveProperty('code', 'SOURCE_DIALOGUE_PATCH_PENDING')
     expect(channel.calls).toHaveLength(0)
   })
+
+
+  it('binds the native same-source receipt and the new subtitle clock to a strict resume render', async () => {
+    const f = await reviewedProject(true)
+    const reviewPath = join(f.project, 'reviews', 'ep02-p01.json')
+    const review = JSON.parse(await readFile(reviewPath, 'utf8')) as {
+      local_dialogue_patch: Awaited<ReturnType<typeof dialoguePatchOrigins>>
+    } & Record<string, unknown>
+    const { local_dialogue_patch: oldPatch, ...baseReview } = review
+    const origin = oldPatch.target
+    const outputDir = join(f.project, 'editing', 'same-source-dialogue-trial-02-ZY987x')
+    const video = join(outputDir, 'clip.mp4'), trialPath = join(outputDir, 'trial.json')
+    const original = { path: origin.source_path, sha256: origin.source_sha256 }
+    const reorderedPath = join(f.project, 'editing', 'local-repair-02-ZY987x', 'clip.mp4')
+    await writePlaceholder(reorderedPath, 'native full reorder')
+    await mkdir(outputDir, { recursive: true })
+    const selectedCopy = join(f.paths.videoDir, 'shot_001.mp4')
+    await copyFile(selectedCopy, video)
+    const sha = await fileSha256(video)
+    const trial = {
+      kind: 'muse_same_source_dialogue_trial', version: 1, project: f.project, episode: '02',
+      reordered: { project: f.project, episode: '02', original,
+        output: { path: reorderedPath, sha256: await fileSha256(reorderedPath) },
+        startMs: 0, endMs: 5000, durationSeconds: 5, pictureClock: { status: 'matching', matchingSamples: 4 },
+        frameOrder: { frameRate: '24/1', sourceFrameCount: 120, audioSampleRate: 48000, audioSampleCount: 240_000,
+          ranges: [{ startFrame: 60, endFrame: 120 }, { startFrame: 0, endFrame: 60 }] } },
+      recipe: { target: { startSample: 24_000, endSample: 28_800 }, donor: { startSample: 40_000, endSample: 44_800 },
+        gain: 1, fadeSamples: 264 },
+      output: { path: video, sha256: sha }, video: { packetsSha256: sha, frames: 120, timeBase: '1/12288' },
+      audio: { sampleRate: 48000, sampleFormat: 's16le', channels: 2, samples: 240_000,
+        beforeSha256: original.sha256, afterSha256: sha, outsideTargetSha256: original.sha256,
+        targetBeforeSha256: original.sha256, targetAfterSha256: sha },
+      reviewStatus: 'pending_review', listeningVerified: false, sourceApproved: false,
+    }
+    await writePlaceholder(trialPath, JSON.stringify(trial))
+    const selected = await sourceQaFixture(f.project, video, 'same-source-edited')
+    const before = await sourceQaFixture(f.project, original.path, 'same-source-original')
+    await writePlaceholder(reviewPath, JSON.stringify({ ...baseReview, video_path: video, audio_path: video,
+      same_source_dialogue: { original: { ...origin, episode_id: 41001 },
+        trial_receipt_path: trialPath, pronunciation_evidence_ids: [oldPatch.recheck_evidence_id] },
+      source_qa: { version: 1, selected: selected.declaration, original: before.declaration } }))
+    const manifest = { ...f.manifest, shots: f.manifest.shots.map(row => row.shot === 1
+      ? { ...row, video, audio: video, review_sha256: '' } : row) }
+    const row = manifest.shots[0]
+    if (row === undefined) throw Error('Missing edited shot fixture')
+    row.review_sha256 = await fileSha256(reviewPath)
+    await writePlaceholder(f.paths.sources, JSON.stringify(manifest))
+
+    const channel = renderChannel(f, { resume: true })
+    const result = await render(f, channel, false, undefined, { sourceQaVerifier: f.verifier, resume: true })
+    expect(result.ok).toBe(true)
+    const sourceBinding = f.verifier.mock.calls.find(([binding]) => binding.sameSourceDialogue !== undefined)?.[0]
+    expect(sourceBinding?.sameSourceDialogue).toMatchObject({ episodeId: 41001, storyboardId: 101, output: video,
+      trial: { sourceApproved: false, listeningVerified: false } })
+    expect(f.verifier).toHaveBeenCalledWith(expect.objectContaining({ mediaPath: original.path }), f.project)
+    const receipt = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(receipt?.input_files).toEqual(expect.arrayContaining(await Promise.all([
+      original.path, origin.download_receipt_path, reorderedPath, trialPath, subtitleClockPath(f.subtitle),
+    ].map(async path => ({ path, sha256: await fileSha256(path) })))))
+  }, 15_000)
 
   it('carries the edited audio clock into the derived subtitle and binds both in a resume receipt', async () => {
     const f = await reviewedProject(true)
