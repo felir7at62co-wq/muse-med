@@ -274,6 +274,13 @@ it.each(['人物：甲、乙', '**人物：甲、乙**', '__人物：甲、乙__
     ])
   })
 
+it('does not list an off-screen speaker the cast line leaves out, but still lists one with only a stage direction', async () => {
+  const root = await workspace({ 'ep1.md': ['第1集', '1-1 办公室 日 内', '人物：甲', '乙（电话里）：你在哪？', '丙 OS：不对。', '丁（画外）：快点。',
+    '戊（冷笑）：来不及了。'].join('\n') })
+  const result = await measureTranscriptCoverage(parse([{ path: 'ep1.md' }]), undefined, root, limits, signal)
+  expect(result.episodes[0]?.speakers_not_in_scene_cast.map(item => item.speaker)).toEqual(['戊'])
+})
+
 it('lists speakers missing from their scene cast, and repeats and one-person cast swaps where an episode hands over', async () => {
   const merged = ['第179集', '179-2 录影棚 夜 内', '人物：叶寻知、林冉冉', '林冉冉：（咳了两声）我没事。', '叶寻知：准备好了吗？',
     '叶寻知 OS（很轻）：时间差不多了。', '白昭：该开始行动了。',

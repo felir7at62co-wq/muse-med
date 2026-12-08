@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Muse Desktop bundles this private plugin and mounts it in its Office composition with the bundled runtime directory and the media executables it supplies to `jianying_draft`. The plugin needs the tool registry, the system prompt, the Muse account service and a subprocess provider.
+Desktop mounts the plugin inside its Office composition with the bundled runtime directory and the media executables it gives `jianying_draft`. The Desktop package set ships the tool with its subtitle rule assets. The plugin needs the tool registry, the system prompt, the Muse account service and a subprocess provider.
 
 ```yaml
 - id: tool-episode-subtitles

@@ -479,6 +479,16 @@ describe.skipIf(process.platform === 'win32')('the POSIX shell plugin', () => {
     expect(await root()).toBe('')
   })
 
+  it('does nothing when the platform is win32', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      expect((await boot()).ctx.shellEnv.list()).toEqual([])
+    } finally {
+      if (platform !== undefined) Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
   it('removes its variables when it is disposed', async () => {
     const t = await boot()
     expect(t.ctx.shellEnv.list()).not.toEqual([])
@@ -547,4 +557,11 @@ describe.skipIf(process.platform === 'win32')('two POSIX presets that list the p
     expect(ctx.shellEnv.list()).toEqual([])
     expect(ctx.shellEnv.collect(asBot('bot-a'))).not.toHaveProperty('DSH_TRASH_ROOT')
   })
+})
+
+it.runIf(process.platform === 'win32')('leaves Windows PATH and the shell environment unchanged', async () => {
+  const path = process.env['PATH']
+  const t = await boot()
+  expect(process.env['PATH']).toBe(path)
+  expect(t.ctx.shellEnv.list()).toEqual([])
 })

@@ -28,17 +28,16 @@ function isTransientWindowsRenameError(error: unknown): boolean {
 }
 
 /**
- * Replace a file with a complete sibling, with bounded retries for transient Windows interference.
- * The caller owns the prepared file on failure.
- * @param temp - The finished file beside the destination.
- * @param filename - The destination receiving the replacement.
- * @param check - Optional validation run immediately before each rename attempt.
+ * Replace a target with a staged sibling after bounded retries for transient Windows interference.
+ * @param temp - The staged file, owned by the caller until the rename succeeds.
+ * @param filename - The destination on the same filesystem.
+ * @param beforeAttempt - Optional path validation to repeat immediately before each attempt.
  * @internal
  */
-export async function renameAtomicTemp(temp: string, filename: string, check?: () => Promise<void>): Promise<void> {
+export async function renameAtomicTemp(temp: string, filename: string, beforeAttempt?: () => Promise<void>): Promise<void> {
   let delay = WINDOWS_RENAME_RETRY_INITIAL_MS
   for (let retries = 0;; retries += 1) {
-    await check?.()
+    await beforeAttempt?.()
     try {
       await rename(temp, filename)
       return

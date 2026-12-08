@@ -42,13 +42,16 @@ export interface RepositoryCacheOptions {
 
 /** Output that names a connection failure or a timeout rather than a refusal by the server. */
 const NETWORK_FAILURE = new RegExp([
-  'Could not resolve host', 'Failed to connect', 'Connection (?:refused|reset)', 'timed out', 'Network is unreachable', 'SSL', 'TLS',
+  'Could not resolve host', 'Failed to connect', 'Connection (?:refused|reset)', 'timed out', 'Network is unreachable',
+  '(?:SSL|TLS)[ _](?:certificate|handshake|connect|alert|read|write|error|verification|peer|negotiat)',
 ].join('|'), 'iu')
 
 /** One Git command's outcome. */
 interface GitResult {
   readonly stdout: Buffer
   readonly failed: boolean
+  /** Git exceeded its deadline or the transport reported a connection failure. */
+  readonly networkFailure: boolean
   /** The output exceeded the command's buffer. */
   readonly overflowed: boolean
   /** How the command ended, such as its exit code or the deadline it passed, followed by its error output. */
@@ -65,7 +68,7 @@ class FileTooLarge extends DetailFailure {
 
 /** The failure of a Git command that contacts the remote: `network` for a timeout or a connection failure, otherwise `denied`. */
 function remoteFailureOf(result: GitResult, label: string): DetailFailure {
-  return new DetailFailure(NETWORK_FAILURE.test(result.diagnostic) ? 'network' : 'denied', `${label}: ${result.diagnostic}`)
+  return new DetailFailure(result.networkFailure ? 'network' : 'denied', `${label}: ${result.diagnostic}`)
 }
 
 /**
@@ -423,10 +426,13 @@ export class RepositoryCache {
     signal.throwIfAborted()
     this.options.lifetime.throwIfAborted()
     // Git that is missing or cannot run says nothing about the repository, so no read caches the failure.
+    const stderr = Buffer.from(result.stderr).toString('utf8').trim()
     return {
       stdout: Buffer.from(result.stdout), failed: result.failed,
+      // Git quotes the remote URL/path in diagnostics. Neither it nor execa's echoed command describes the failure.
+      networkFailure: result.timedOut || NETWORK_FAILURE.test(stderr.replace(/'[^'\r\n]*'/gu, '')),
       overflowed: result.isMaxBuffer && result.stdout.byteLength >= maxBuffer,
-      diagnostic: `${String(result.shortMessage)}\n${Buffer.from(result.stderr).toString('utf8').trim()}`,
+      diagnostic: `${String(result.shortMessage)}\n${stderr}`,
     }
   }
 }

@@ -11,6 +11,10 @@
 .qimao { background:var(--dsw-alias-muse-data-qimao); color:var(--dsw-alias-muse-data-mark-ink-dark); }
 
 /* the platform list */
+.menu, .panel {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
 .platforms, .menu { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
 .menu { padding:6px; border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-bg-layer-2); }
 .platform { display:flex; align-items:center; gap:12px; width:100%; padding:10px; border:0; border-radius:var(--dsw-radius-md); background:transparent; color:inherit; font:inherit; text-align:start; cursor:pointer; }

@@ -51,6 +51,19 @@ it.each([
 })
 
 describe('delivery metadata', () => {
+  it('captures an explicitly requested source short-edge target separately from output geometry', async () => {
+    const path = await project({ delivery: { width: 1440, height: 2560, min_source_short_edge_px: 1080 } })
+    const delivery = await readProjectDelivery(path)
+    expect(delivery.min_source_short_edge_px).toBe(1080)
+    expect(delivery.width).toBe(1440)
+    const text = formatTimelineDocument({ ...appendClips([1_000_000]), delivery })
+    expect(parseTimelineDocument(JSON.parse(text), 't.json').delivery).toEqual(delivery)
+    const legacy = { width: 720, height: 1280, fps: 30 }
+    expect((await resolveDeliveryPolicy(path, legacy)).delivery).toMatchObject({ ...legacy, min_source_short_edge_px: 1080 })
+    const captured = { ...legacy, min_source_short_edge_px: 720 }
+    expect((await resolveDeliveryPolicy(path, captured)).delivery).toMatchObject(captured)
+    expect((await resolveDeliveryPolicy(await project(), captured)).delivery).toMatchObject(captured)
+  })
   it('round trips only explicit project subtitle and audio fields into the timeline', async () => {
     const delivery = { ...animation, subtitle: { font_family: 'Noto Sans CJK SC', font_size_px: 30, margin_bottom_px: 18,
       require_no_punctuation: true, require_speech_coverage: true },
@@ -64,6 +77,8 @@ describe('delivery metadata', () => {
   })
   it.each([
     { require_source_review: 'true' },
+    { min_source_short_edge_px: 0 }, { min_source_short_edge_px: 720.5 }, { min_source_short_edge_px: 16385 },
+    { min_source_short_edge_px: '1080' },
     { subtitle: null }, { subtitle: [] }, { subtitle: 'large' }, { audio: null }, { audio: [] },
     { subtitle: { font_family: null } }, { subtitle: { font_family: ' ' } },
     { subtitle: { font_family: 'font,injected' } }, { subtitle: { font_family: 'font\nStyle: forged' } },

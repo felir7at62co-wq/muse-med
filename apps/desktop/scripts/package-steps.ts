@@ -26,6 +26,9 @@ export type DesktopPackageStepId =
   | 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7'
   | 'S8' | 'S9' | 'S10' | 'S11' | 'S12' | 'S13'
 
+/** Private drama packages shipped together in the Desktop Office runtime. */
+export const desktopDramaPackages = ['packages/drama/skills', 'packages/drama/tool-episode-subtitles'] as const
+
 /** Worktree paths a packaging run tolerates being dirty: the harness's own runtime state. */
 const WORKTREE_EXEMPT_PREFIXES = ['.pi-glla/'] as const
 
@@ -158,11 +161,8 @@ export function desktopPackageSteps(
     },
     {
       id: 'S4',
-      title: 'pack the drama skills and subtitle tool tarballs',
-      artifacts: [
-        packedTarball('packages/drama/skills', 'drama skills'),
-        packedTarball('packages/drama/tool-episode-subtitles', 'episode subtitles'),
-      ],
+      title: 'pack the private drama skills and episode subtitle tool tarballs',
+      artifacts: desktopDramaPackages.map(directory => packedTarball(directory, 'Desktop drama package')),
     },
     {
       id: 'S5',

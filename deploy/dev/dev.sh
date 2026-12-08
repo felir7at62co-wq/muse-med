@@ -24,7 +24,8 @@
 #   dev.sh promote-check <release> | promote-copy <release> | promote-activate <release> | promote-undo
 #
 # Settings (environment):
-#   MUSE_RELEASE_SERVER   ssh destination of the server, as root (default root@118.196.56.250)
+#   MUSE_SERVER_HOST      the server address (or a line MUSE_SERVER_HOST=<address> in ~/.config/muse/server.env); there is no default
+#   MUSE_RELEASE_SERVER   the whole ssh destination instead of root@$MUSE_SERVER_HOST
 #   MUSE_RELEASE_MASTER   control socket of a running master connection (default ~/.ssh/muse-server-control); every command goes
 #                         through it with BatchMode and no other login
 #   ALLOW_OFF_MAIN=1      allow a commit that is not on main
@@ -37,7 +38,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${MUSE_DEV_REPO:-$(cd "$HERE/../.." && pwd)}"
-HOST="${MUSE_RELEASE_SERVER:-root@118.196.56.250}"
+. "$HERE/../common/server-host.sh"
+HOST="$(muse_server_destination "${MUSE_RELEASE_SERVER:-}")" || exit 2
 MASTER="${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}"
 TOOLS=/opt/muse/dev/tools
 FOLLOW_LABEL=cn.muse.dev-follow
