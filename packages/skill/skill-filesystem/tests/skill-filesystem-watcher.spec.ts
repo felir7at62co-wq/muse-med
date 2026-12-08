@@ -779,7 +779,9 @@ describe('skill-filesystem recursive watch strategy', () => {
   })
 
   it('keeps the existing watcher when a root stat still identifies the same directory', async () => {
-    const home = await tempDir('skill-watch-same-root')
+    const target = await tempDir('skill-watch-same-root')
+    const home = join(await tempDir('skill-watch-root-alias'), 'home')
+    await symlink(target, home, process.platform === 'win32' ? 'junction' : 'dir')
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'retained-skill')
     const { ctx, dispose } = await mountRecursive(home)
@@ -787,7 +789,8 @@ describe('skill-filesystem recursive watch strategy', () => {
     await ctx.skills.list()
     const native = watcherHarness.nativeWatches[0]!
     const observed = await stat(root)
-    const rootWatch = watcherHarness.watchFiles.find(control => control.path === native.path)!
+    expect(native.path).toBe(await realpath(root))
+    const rootWatch = watcherHarness.watchFiles.find(control => control.path === root)!
     const changed = vi.fn()
     ctx.on('skills/change', changed)
 
