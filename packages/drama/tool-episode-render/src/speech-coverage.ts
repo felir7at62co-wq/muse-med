@@ -93,6 +93,7 @@ function nonblank(value: unknown): string {
 
 const digest = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex')
 const textKey = (text: string): string => text.normalize('NFKC').replace(/[\p{P}\p{Z}\s]/gu, '')
+export { textKey as speechCoverageTextKey }
 const seconds = (value: number): number => Math.round(value * 1_000_000) / 1_000_000
 const overlaps = (left: { start_seconds: number; end_seconds: number }, cue: SubtitleCue): boolean =>
   left.start_seconds < cue.endSeconds && left.end_seconds > cue.startSeconds

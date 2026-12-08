@@ -68,6 +68,15 @@ describe('parseShotManifest', () => {
     expect(() => parseShotManifest({ shots: [{ shot: 1, package: 0, video: 'a.mp4' }] }, 'shots.json')).toThrow('package')
   })
 
+  it('rejects malformed optional source digests rather than ignoring a requested selection binding', () => {
+    for (const field of ['expected_video_sha256', 'expected_audio_sha256']) {
+      for (const value of [null, 'not-a-sha256']) {
+        expect(() => parseShotManifest({ shots: [{ shot: 1, video: 'selected.mp4', [field]: value }] }, 'shots.json'))
+          .toThrow(`${field} 必须为 64 位十六进制`)
+      }
+    }
+  })
+
   it('rejects a document without a shots array', () => {
     expect(() => parseShotManifest({ clip: [] }, 'shots.json')).toThrow('成片清单必须是')
   })
@@ -366,16 +375,17 @@ describe('prepareEpisode', () => {
     const shotsPath = join(project, 'ep02-shots.json')
     const subtitle = join(project, 'ep02-source.srt')
     await writePlaceholder(join(project, 'episode_packages', '02', 'package.json'), '{"video_tasks":[{},{}]}')
+    await writePlaceholder(join(project, 'media', 'p1-clean.mp4'), 'bytes of p1-clean.mp4')
+    await writePlaceholder(join(project, 'media', 'p2-clean.mp4'), 'bytes of p2-clean.mp4')
+    const expected = await fileSha256(join(project, 'media', 'p1-clean.mp4'))
     await writeFile(shotsPath, JSON.stringify({
       shots: [
-        { shot: 1, package: 2, video: 'media/p1-clean.mp4' },
+        { shot: 1, package: 2, video: 'media/p1-clean.mp4', expected_video_sha256: expected.toUpperCase(),
+          expected_audio_sha256: expected },
         { shot: 2, video: 'media/p2-clean.mp4' },
       ],
     }), 'utf8')
     await writeFile(subtitle, srtDocument([{ start: '00:00:01,000', end: '00:00:02,000', text: '台词' }]), 'utf8')
-    for (const name of ['p1-clean.mp4', 'p2-clean.mp4']) {
-      await writePlaceholder(join(project, 'media', name), `bytes of ${name}`)
-    }
     const paths = episodePaths(project, '02')
     const channel = stubChannel([
       probeHandler({
@@ -416,7 +426,7 @@ describe('prepareEpisode', () => {
       shots: { shot: number; package?: number; video: string; sha256: string; package_sha256?: string }[]
     }
     expect(selected.shots[0]).toMatchObject({ shot: 1, package: 2, video: join(project, 'media', 'p1-clean.mp4') })
-    expect(selected.shots[0]?.sha256).toMatch(/^[a-f0-9]{64}$/)
+    expect(selected.shots[0]?.sha256).toBe(expected)
     expect(selected.shots[0]?.package_sha256).toMatch(/^[a-f0-9]{64}$/)
     expect(selected.shots[1]).not.toHaveProperty('package_sha256')
     expect(selected.shots[1]).not.toHaveProperty('package')
@@ -439,6 +449,74 @@ describe('prepareEpisode', () => {
       '-filter_complex', masterAudioFilter(prepared.timeline.clips),
       '-map', '[a]', '-c:a', 'pcm_s16le', '-ar', '48000', paths.masterAudio,
     ])
+  })
+
+  it.each(['video', 'audio'])('keeps existing prepared files when an unchanged shot selects the wrong %s', async (kind) => {
+    const project = await tempProject()
+    temporary.push(project)
+    const paths = episodePaths(project, '02')
+    const source = join(project, 'chosen.mp4'), oldTake = join(project, 'old.mp4')
+    const shotsPath = join(project, 'shots.json'), subtitle = join(project, 'input.srt')
+    await writePlaceholder(source, 'selected take')
+    await writePlaceholder(oldTake, 'different take for the same shot')
+    await writePlaceholder(subtitle, srtDocument([{ start: '00:00:00,000', end: '00:00:00,500', text: '一句话' }]))
+    await writePlaceholder(paths.sources, 'the previous prepared manifest')
+    await writePlaceholder(join(paths.videoDir, 'shot_001.mp4'), 'the previous prepared take')
+    const expected = await fileSha256(source)
+    await writeFile(shotsPath, JSON.stringify({ shots: [{ shot: 1, video: kind === 'video' ? oldTake : source,
+      audio: oldTake, [`expected_${kind}_sha256`]: expected }] }), 'utf8')
+
+    await expect(prepareEpisode({ toolkit: toolkit([]), project, episode: '02', shotsPath, subtitleSrt: subtitle }))
+      .rejects.toThrow(`镜头 1 ${kind === 'video' ? '画面' : '音轨'}与此前选片摘要不符`)
+    expect(await readFile(paths.sources, 'utf8')).toBe('the previous prepared manifest')
+    expect(await readFile(join(paths.videoDir, 'shot_001.mp4'), 'utf8')).toBe('the previous prepared take')
+    expect(await pathExists(paths.masterAudio)).toBe(false)
+  })
+
+  it('rejects an expected picture changed at the actual copy boundary before publishing prepared sources', async () => {
+    const project = await tempProject()
+    temporary.push(project)
+    const paths = episodePaths(project, '02')
+    const video = join(project, 'selected.mp4'), shotsPath = join(project, 'shots.json'), subtitle = join(project, 'input.srt')
+    await Promise.all([writePlaceholder(video, 'selected picture'), writePlaceholder(subtitle, ''),
+      writePlaceholder(paths.timeline, 'previous timeline')])
+    const expected = await fileSha256(video)
+    await writeFile(shotsPath, JSON.stringify({ shots: [{ shot: 1, video, expected_video_sha256: expected }] }))
+    const channel = stubChannel([probeHandler({ [video]: { durationSeconds: 1, video: {}, audio: {} } })])
+    copying.target = join(paths.videoDir, 'shot_001.mp4')
+    await expect(prepareEpisode({ project, episode: '02', shotsPath, subtitleSrt: subtitle,
+      toolkit: createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: channel.channel }) }))
+      .rejects.toThrow('复制期间画面与返工清单的选片摘要不符')
+    expect(copying.target).toBe('')
+    expect(await readFile(paths.timeline, 'utf8')).toBe('previous timeline')
+    expect(await pathExists(paths.sources)).toBe(false)
+    expect(await pathExists(paths.masterAudio)).toBe(false)
+    expect(channel.calls.every(call => call.command === 'ffprobe')).toBe(true)
+  })
+
+  it('rejects an expected audio file changed while building the master before publishing prepared sources', async () => {
+    const project = await tempProject()
+    temporary.push(project)
+    const paths = episodePaths(project, '02')
+    const video = join(project, 'selected.mp4'), audio = join(project, 'selected.wav')
+    const shotsPath = join(project, 'shots.json'), subtitle = join(project, 'input.srt')
+    await Promise.all([writePlaceholder(video, 'selected picture'), writePlaceholder(audio, 'selected audio'), writePlaceholder(subtitle, '')])
+    const expected = await fileSha256(audio)
+    await writeFile(shotsPath, JSON.stringify({ shots: [{ shot: 1, video, audio, expected_audio_sha256: expected }] }))
+    const channel = stubChannel([probeHandler({
+      [video]: { durationSeconds: 1, video: {}, audio: {} }, [audio]: { durationSeconds: 1, audio: {} },
+    }), call => call.command === 'ffmpeg' && call.args.at(-1) === paths.masterAudio ? {
+      after: async () => {
+        await writeFile(paths.masterAudio, 'master generated from the original audio')
+        await writeFile(audio, 'replacement audio during master preparation')
+      },
+    } : undefined])
+    await expect(prepareEpisode({ project, episode: '02', shotsPath, subtitleSrt: subtitle,
+      toolkit: createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: channel.channel }) }))
+      .rejects.toThrow('准备期间音轨与返工清单的选片摘要不符')
+    expect(await pathExists(paths.sources)).toBe(false)
+    expect(await readFile(paths.masterAudio, 'utf8')).toBe('master generated from the original audio')
+    expect(channel.calls.some(call => call.command === 'ffmpeg' && call.args.includes('-filter_complex'))).toBe(true)
   })
 
   it.each([true, false])('checks repeated complete clips by content, with equal bytes: %s', async (sameBytes) => {
