@@ -1843,6 +1843,12 @@ async function storyboardCreationDirectory(explicit: string | undefined, workspa
   return workspace
 }
 
+/** What a replayed erasure key tells the agent: the first submission's task, and how a failed one is tried again. */
+const ERASE_REPLAYED = ' 这是同一个 key 第一次提交的回放，没有新建任务。先用 jubian_video subtasks 回读那个任务：'
+  + '它在剧变那边失败了，用户又明确要求重试时，用一个新的 idempotency_key 重新提交（免费通道照样带 only_if_verified_free），不自动重试；'
+  + '还在跑或结果不明时只回读，不重交。这段视频的去字幕历史用 jubian_video tasks（task_type=10、parent_result_id=原视频结果 ID）查，'
+  + '能用的去字幕模型和价钱用 jubian_catalog models（task_type=10）看。'
+
 /**
  * `jubian_storyboard` — storyboard reads, the free saves, the paid generation,
  * the erasure and the storyboard-native video channel.
@@ -2188,6 +2194,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return { ...result, accepted_task_id: acceptedTaskId,
         ...(onlyIfVerifiedFree ? { verified_free: true } : {}),
         next: '去字幕是异步任务。不要在这里等待——先做别的，之后用 subtasks 回读；只有 subtitle_erased=true 且 video_url 有值才表示当前文件已有成功的去字幕记录。'
+          + (result.replayed ? ERASE_REPLAYED : '')
           + (!result.replayed && estimate !== undefined
             ? ` 本次按调用方声明的估算 ${estimate.amount} CNY 预留，不是供应商报价或实际结算金额；依据为本次 estimate_basis，实际费用仍待供应商结算。` : '')
           + (!result.replayed && catalogueQuote !== undefined

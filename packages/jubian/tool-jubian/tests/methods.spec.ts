@@ -2920,6 +2920,15 @@ describe('jubian_storyboard', () => {
       episodeId: 46734, episodeCount: 1, firstResultId: 972949, duration: 13,
       zimuLeft: 0, zimuTop: 570, zimuWidth: 719, zimuHeight: 720,
       videoWidth: 720, videoHeight: 1280 })
+    expect(result.next).not.toContain('回放')
+    // The same key replays the first submission and says how a failed erasure is tried again.
+    const replayed = await storyboardMethod(client, ledger, { method: 'erase_subtitle', idempotency_key: 'k-6',
+      task_id: 428322, script_id: 2708, model_id: 'quzimuToB', video_width: 720, video_height: 1280,
+      estimated_cost_cny: '1.00', estimate_basis: 'Offline body fixture' })
+    expect(replayed).toMatchObject({ replayed: true })
+    expect(replayed.next).toContain('用一个新的 idempotency_key 重新提交')
+    expect(replayed.next).toContain('task_type=10、parent_result_id')
+    expect(calls.length).toBe(3)
   })
 
   it('reads the project from the task row, so erase_subtitle needs no script_id', async () => {

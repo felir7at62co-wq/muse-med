@@ -1408,6 +1408,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。'
       + '实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。'
       + '只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。'
+      + '同一个 key 只回放第一次的受理结果；那次任务在剧变那边失败、用户又明确要重试时，换新 key 重新提交，不自动重试。'
       + '它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。' + WRITE_NOTE,
     parameters: {
       method: { type: 'string', required: true,
