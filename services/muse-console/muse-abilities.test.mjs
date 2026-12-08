@@ -28,6 +28,7 @@ import {setLeadDepartment} from './access.mjs';
 import {abilitiesFor,shown,failureOf,STATUS,ROUTES,ROUTE_PATTERNS,PLANNED_ABILITIES} from './muse-abilities.mjs';
 import {SourceError} from './sources.mjs';
 import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
+import {CHARACTER_PREFIXES,characterImageUrl} from './characters.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
 const PUBLIC='https://muse.test';
@@ -546,6 +547,56 @@ test('scripts.categories.plan only reads and only for administrators; apply asks
  }finally{await fixture.close();}
 });
 
+test('assets.library: anyone signed in lists and reads what is in it; the import is planned read-only, and an administrator applies it after a card, once, with the log kept',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const url=key=>characterImageUrl(CHARACTER_PREFIXES.urban+key);
+  const rows=[
+   {id:'a',tags:['女频','甜宠'],text:'甲',images:[{url:url('a/1.png'),label:'甲一'},{url:url('a/2.png'),label:'甲二'}],notes:[]},
+   {id:'b',tags:['男频','悬疑'],text:'乙',images:[{url:url('b/1.png'),label:'乙一'},{url:'/console/asset-library/media/9.png',label:'本地'}],notes:[]}];
+  let current=rows,notice='';
+  const owner=fixture.contextOfViewer('u0'),member=fixture.contextOfViewer('u3');
+  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{},assetImportRows:async()=>({rows:current,notice})});
+  const plain=abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{}});
+  const [list,read,plan,apply]=['assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply'].map(name=>admin.get(name));
+  assert.deepEqual([list.kind,read.kind,plan.kind,apply.kind],['read','read','read','change']);assert.equal(shown(apply).confirm,'card');
+  assert.deepEqual(await plain.get('assets.library.list').run(member,{}),{total:0,from:0,counts:[],items:[],next:null});
+  await assert.rejects(()=>plain.get('assets.library.import.plan').run(member,{}),error=>error.code==='forbidden');
+  await assert.rejects(()=>apply.plan(member,{}),error=>error.code==='forbidden');
+  await assert.rejects(()=>plain.get('assets.library.import.plan').run(owner,{}),error=>error.code==='unavailable','a deployment without the source cannot plan');
+  const planned=await plan.run(owner,{});
+  assert.deepEqual(planned.report,{rows:2,images:4,newRecords:2,newImages:3,alreadyThere:0,notBucket:1,idsChanged:0});
+  assert.deepEqual(planned.sample.map(item=>[item.id,item.category,item.images]),[['ref:a','女频',2],['ref:b','男频',1]]);
+  assert.equal(listRecordsTotal(state),0,'planning writes nothing');
+  const prepared=await apply.plan(owner,{});
+  assert.match(prepared.card,/新增 2 条记录、3 张图，库里已有 0 张跳过，1 张不在公共图库里没法导/);assert.match(prepared.card,/#393 导入/);
+  current=[...rows,{id:'c',tags:[],text:'丙',images:[{url:url('c/1.png'),label:'丙一'}],notes:[]}];
+  await assert.rejects(()=>apply.commit(owner,prepared),error=>error.code==='conflict','a plan made before the source changed is refused');
+  const again=await apply.plan(owner,{});
+  assert.deepEqual(await apply.commit(owner,again),{records:3,images:4,skipped:0});
+  assert.equal(state.prepare("SELECT COUNT(*) n FROM changes WHERE kind='asset' AND subject='library-import'").get().n,1);
+  await assert.rejects(()=>apply.plan(owner,{}),error=>error.code==='not_found','a second import adds nothing');
+  const all=await plain.get('assets.library.list').run(member,{});
+  assert.equal(all.total,3);assert.deepEqual(all.counts,[{category:'女频',count:1},{category:'男频',count:1},{category:null,count:1}]);
+  assert.deepEqual(all.items.map(item=>item.id),['ref:a','ref:b','ref:c']);
+  assert.equal(all.items[0].standard,true);assert.deepEqual(all.items[0].source,{kind:'reference',import:'#393 导入'});
+  assert.deepEqual(all.items[0].images.map(image=>[image.role,image.label,image.pointer,image.url]),[
+   ['image','甲一','tos:'+CHARACTER_PREFIXES.urban+'a/1.png',url('a/1.png')],['image','甲二','tos:'+CHARACTER_PREFIXES.urban+'a/2.png',url('a/2.png')]]);
+  assert.deepEqual((await list.run(member,{q:'悬疑'})).items.map(item=>item.id),['ref:b']);
+  assert.deepEqual((await list.run(member,{category:'unset'})).items.map(item=>item.id),['ref:c']);
+  assert.deepEqual((await list.run(member,{standard:'true',tag:'甜宠'})).items.map(item=>item.id),['ref:a']);
+  const page=await list.run(member,{limit:1,from:1});
+  assert.deepEqual([page.items.map(item=>item.id),page.next,page.total],[['ref:b'],2,3]);
+  const one=await read.run(member,{id:'ref:a'});
+  assert.deepEqual([one.id,one.revision,one.caption,one.tags],['ref:a',1,'甲',['女频','甜宠']]);
+  assert.deepEqual(one.log.map(line=>[line.via,line.action,line.who]),[['import','add','主人']]);
+  await assert.rejects(()=>read.run(member,{id:'ref:none'}),error=>error.code==='not_found');
+  await assert.rejects(()=>read.run(member,{}),error=>error.code==='not_found');
+ }finally{await fixture.close();}
+});
+const listRecordsTotal=state=>state.prepare('SELECT COUNT(*) n FROM asset_records').get().n;
+
 test('tasks.candidates keeps one 风格 by id or by the names Muse writes: A 线 by its 剧种, C 线 by the library script\'s own, and says what it kept',async()=>{
  const fixture=await readFixture();
  try{
@@ -791,9 +842,9 @@ test('daily edits ask no card, while deleting, dropping a tag and the data stati
  // handed to an administrator to adopt, so it has never asked a card.
  const changes=[...admin.values()].filter(item=>item.kind==='change'&&item.available!==false);
  const named=items=>items.map(item=>item.name).sort();
- assert.deepEqual(named(changes.filter(item=>item.card===true)),['data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop']);
+ assert.deepEqual(named(changes.filter(item=>item.card===true)),['assets.library.import.apply','data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop']);
  assert.deepEqual(named(changes.filter(item=>item.card!==true)),[...daily,'knowledge.suggest'].sort());
- for(const name of ['data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop'])assert.equal(confirmOf(name),'card',name);
+ for(const name of ['assets.library.import.apply','data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop'])assert.equal(confirmOf(name),'card',name);
  // 撤回 and 恢复 tell Muse to look for someone else's newer change first.
  for(const name of ['tasks.undo','tasks.restore'])assert.match(admin.get(name).summary,/恢复前先看有没有别人更新的改动，有就先问/,name);
  // Dropping a tag is a deletion: tasks.tags refuses it, tasks.tags.drop plans it, and both keep the page's tag checks.

@@ -32,6 +32,8 @@ import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSugge
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
+import {listRecords,getRecord,recordLog,knownPointers} from './asset-library-store.mjs';
+import {planImport,applyImport,IMPORT_NOTE} from './asset-library-import.mjs';
 import {MUSE} from './who.mjs';
 
 /**
@@ -75,7 +77,7 @@ export const ROUTES={
  '/projects':{ability:'projects.list'},
  '/project':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
- '/assets':{abilities:['assets.list','assets.project','assets.characters']},
+ '/assets':{abilities:['assets.list','assets.project','assets.characters','assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply']},
  '/asset-card':{never:'资产卡页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
  '/workbench':{never:'工作台是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
  '/workbench/clip':{never:'这是工作台播放片子的地址；Muse 用 video_project 拿片子。'},
@@ -697,6 +699,67 @@ add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法�
 // 风格 for the scripts that have none (owner 12-07: 「现在管理台里的那些全部都仿真人」): a plan that only reads, then the same plan
 // written as the owner's decision after the person says yes on a card.
 const CATEGORY_NAMES=Object.fromEntries(Object.entries(CHOICES.category));
+// The asset library: the curated gallery of good-looking reference images everyone signed in sees (owner 12-08).
+const libraryImage=image=>({role:image.role,label:image.label,pointer:image.pointer,...image.pointer.startsWith('tos:')?{url:characterImageUrl(image.pointer.slice(4))}:{}});
+const libraryItem=({record,images})=>({id:record.id,caption:record.caption,category:record.category,tags:record.tags,standard:record.standard,source:record.source,
+ revision:record.revision,addedAt:record.addedAt,images:images.map(libraryImage)});
+const LIBRARY_PAGE=20,LIBRARY_MAX=50;
+add({name:'assets.library.list',kind:'read',title:'资产库：找图',asker:'account',
+ summary:'资产库里挑进来的好看的图，所有登录的人看到的是同一份（和网页的资产库一致）：一条记录是一个主体（人物、场景、道具、项目里挑的图），有说明、分类、标签和它的几张图。'
+  +'`standard`：true 是组员挑的好看的图，做图和选图以它为准。`q` 搜说明、分类、标签、来源、图名和编号里的词（空格隔开多个词都要有）；这是按字找，不是按意思找。'
+  +'`counts` 是搜出来的各分类各有几条（`category` 为 null 的是还没分类）。图：`tos:` 开头的是公共图库里的图，直接给了 `url`；`go:` 开头的是项目里做出来的图，只给编号，链接由网关签。只读。',
+ args:{q:'要找的词，可空',category:'分类名；写 unset 只看还没分类的',tag:'一个标签',standard:'true 只看标准图',project:'来自哪个项目（项目名）',
+  source:'reference（导入的参考）、project（项目里挑的）、upload、agent、import',from:'从第几条开始，默认 0',limit:`一次几条，1–${LIBRARY_MAX}，默认 ${LIBRARY_PAGE}`},
+ run:async(ctx,args)=>{
+  const text=value=>typeof value==='string'?value.trim().slice(0,100):'';
+  const whole=(value,low,high,fallback)=>Number.isSafeInteger(value)&&value>=low&&value<=high?value:fallback;
+  const from=whole(args.from,0,1_000_000,0),limit=whole(args.limit,1,LIBRARY_MAX,LIBRARY_PAGE);
+  const found=listRecords(ctx.state,{q:text(args.q),category:text(args.category)||undefined,tag:text(args.tag)||undefined,standard:args.standard===true||args.standard==='true'?true:undefined,
+   project:text(args.project)||undefined,source:text(args.source)||undefined,offset:from,limit});
+  return {total:found.total,from,counts:found.counts,items:found.rows.map(libraryItem),next:from+limit<found.total?from+limit:null};
+ }});
+add({name:'assets.library.read',kind:'read',title:'资产库：一条',asker:'account',
+ summary:'资产库里一条记录：说明、分类、标签、是不是标准图、来源、所有图，和最近的改动记录（谁在什么时候、通过网页还是 Muse、改了什么）。`revision` 是它现在的版本。只读。',
+ args:{id:'记录编号（assets.library.list 给的 id）'},
+ run:async(ctx,args)=>{
+  const found=typeof args.id==='string'?getRecord(ctx.state,args.id.slice(0,200)):null;
+  if(found===null||found.record.status!=='active')throw fail('not_found');
+  return {...libraryItem(found),log:recordLog(ctx.state,found.record.id,10).map(line=>({seq:line.seq,at:line.at,who:line.actor?ctx.names.nameOf(line.actor):null,bot:line.bot,via:line.via,action:line.action,before:line.before,after:line.after}))};
+ }});
+const libraryImportOf=async ctx=>{
+ if(!manages(ctx.scope))throw fail('forbidden');
+ if(typeof reach.assetImportRows!=='function')throw fail('unavailable');
+ let read;
+ try{read=await reach.assetImportRows();}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+ return {...planImport(read.rows,knownPointers(ctx.state)),notice:read.notice};
+};
+add({name:'assets.library.import.plan',kind:'read',title:'资产库：导入清单（只读）',asker:'account',
+ summary:`只读，只有主人和管理员能看：把组员给的人物参考图库（公共图库里的古装、都市人物，加上他整理的飞书说明和标签）导进资产库会新增什么。来源记成「${IMPORT_NOTE}」，导进来的都是标准图。`
+  +'`report`：读到几行、几张图，新增几条记录、几张图，库里已经有的几张（再导一次不会重复），不在公共图库里没法导的几张；`notice` 不空说明图库只读到一半，导入也只导读到的。`sample` 是前几条。这一步什么都不写；写进去用 assets.library.import.apply，要人在卡片上点。',
+ args:{},
+ run:async ctx=>{
+  const plan=await libraryImportOf(ctx);
+  return {source:IMPORT_NOTE,report:plan.report,notice:plan.notice,sample:plan.records.slice(0,8).map(record=>({id:record.id,caption:record.caption,category:record.category,tags:record.tags,images:record.images.length}))};
+ }});
+add({name:'assets.library.import.apply',kind:'change',title:'资产库：把组员的人物参考图导进来',asker:'owner',card:true,
+ summary:`把 assets.library.import.plan 的清单写进资产库：每条记成「${IMPORT_NOTE}」、标准图，每张图都进改动记录。库里已经有的图跳过，所以再导一次也不会重复。只有主人和管理员能做，要本人在卡片上看一次：卡片写新增几条记录、几张图。`
+  +'写之前先用 assets.library.import.plan 给主人看条数；图库只读到一半时导的也只是读到的那部分。',
+ args:{},
+ plan:async ctx=>{
+  const plan=await libraryImportOf(ctx);
+  if(!plan.records.length)throw fail('not_found');
+  const {report}=plan;
+  return {do:'assets.library.import.apply',expect:{records:report.newRecords,images:report.newImages},
+   card:[`把组员的人物参考图导进资产库（来源：${IMPORT_NOTE}，都记成标准图）`,`新增 ${report.newRecords} 条记录、${report.newImages} 张图，库里已有 ${report.alreadyThere} 张跳过${report.notBucket?`，${report.notBucket} 张不在公共图库里没法导`:''}`,
+    ...plan.notice?[`图库只读到一部分：${plan.notice}`]:[],'再导一次不会重复；每条都在资产库的改动记录里'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  const now=await libraryImportOf(ctx);
+  if(now.report.newRecords!==plan.expect.records||now.report.newImages!==plan.expect.images)throw fail('conflict');
+  const done=applyImport(ctx.state,now,{actor:ctx.me.id,now:ctx.now});
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'asset',subject:'library-import',after:{source:IMPORT_NOTE,records:done.records,images:done.images,skipped:done.skipped}});
+  return {records:done.records,images:done.images,skipped:done.skipped};
+ }});
 const categoryPlanOf=ctx=>{
  if(!manages(ctx.scope))throw fail('forbidden');
  return planCategories(ctx.state);

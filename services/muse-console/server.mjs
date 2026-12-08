@@ -72,13 +72,14 @@ import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categor
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
-import {listProjects,projectDetail,projectAssetRecords,assetPreviews} from './projects.mjs';
+import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
 import {assetLibraryBody} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
+import {assetLibrarySchema,listRecords} from './asset-library-store.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
-import {createCharacterSource,createCharacterLibraryReader,CHARACTER_PREFIXES} from './characters.mjs';
+import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
@@ -121,7 +122,7 @@ const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url)),TASK_TABLE_VERSION=createHash('sha256').update(TASK_TABLE).digest('hex').slice(0,10);
 const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
-const ASSET_RECORDS_PER_PAGE=24;
+const ASSET_RECORDS_PER_PAGE=60;
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
@@ -169,7 +170,7 @@ const ACCESS_ACTIONS=['disable','enable','signout'];
 const ACCESS_REFUSALS={forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
 const accessNotice=(action,count)=>({disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,knowledgeSchema,examsSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema];
 
 /**
  * Who is asking and what they may see.
@@ -295,11 +296,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // Each response says how long it waited for the gateway (Server-Timing), and spending totals are reused briefly.
  const timing=timeGateway(gateway,{now});
  gateway=timing.gateway;
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
  const assetLibraryScript=base+'/assets/asset-library.js?v='+ASSET_LIBRARY_VERSION;
  const readCharacterLibrary=createCharacterLibraryReader(sources.characters);
+ // The team's gallery as rows (the people references of the bucket and the manifest's own): where the first fill of the asset library comes from.
+ async function assetImportRows(){const {rows,notice}=await readCharacterLibrary(await sources.assetLibrary?.rows()??[]);return {rows,notice:notice??''};}
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
  const bannerOf=ctx=>alertBanner(base,alerts.of(ctx.viewer,manages(ctx.scope)));
@@ -890,23 +893,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return links;
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
- async function projectLibraryRows(ctx,offset){
-  if(!sources.media)return {rows:[],hasNext:false};
-  const records=projectAssetRecords(ctx.records(),{scope:ctx.scope,opens:projectOpener(ctx),offset,limit:ASSET_RECORDS_PER_PAGE+1});
-  const hasNext=records.length>ASSET_RECORDS_PER_PAGE;
-  if(hasNext)records.pop();
-  const refs=records.flatMap(record=>record.refs);
-  const [originals,thumbs]=await Promise.all([signed(ctx,refs,'full'),signed(ctx,refs,'thumb')]);
-  const rows=[];
-  for(const record of records){
-   const images=[];
-   for(const ref of record.refs){
-    const url=originals.get(ref)?.url;
-    if(url)images.push({url,thumb:thumbs.get(ref)?.url,label:record.text||record.project});
-   }
-   if(images.length)rows.push({id:record.id,tags:[],images,text:record.text,notes:[],project:record.project});
-  }
-  return {rows,hasNext};
+ // The records of the asset library as the gallery shows them: a bucket pointer is an address of its own, a gateway output
+ // is signed for the viewer, and a record whose pictures cannot be read right now still shows its words.
+ async function libraryRows(ctx,found){
+  const refs=found.flatMap(({images})=>images.flatMap(image=>[image.pointer,image.thumb]).filter(pointer=>pointer?.startsWith('go:')).map(pointer=>pointer.slice(3)));
+  const [full,thumb]=refs.length?await Promise.all([signed(ctx,refs,'full'),signed(ctx,refs,'thumb')]):[new Map(),new Map()];
+  const address=(pointer,links)=>!pointer?undefined:pointer.startsWith('tos:')?characterImageUrl(pointer.slice(4)):pointer.startsWith('go:')?links.get(pointer.slice(3))?.url:undefined;
+  return found.map(({record,images})=>{
+   const shown=images.map(image=>({url:address(image.pointer,full),thumb:address(image.thumb??(image.pointer.startsWith('go:')?image.pointer:null),thumb),label:image.label,role:image.role})).filter(image=>image.url);
+   return {id:record.id,tags:record.tags,text:record.caption,category:record.category,standard:record.standard,project:record.source.project??'',
+    images:shown.filter(image=>image.role==='image'),notes:shown.filter(image=>image.role==='note')};
+  });
  }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
  const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
@@ -1681,13 +1678,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     picturePage(res,ctx,{active:'assets',title:'按项目浏览资产',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected,withCharacters:!!sources.characters})});return;
    }
    if(path==='/assets'){
+    // The library is one gallery for everyone signed in (owner 12-08); what is in it comes from the store, not from the projects.
     const pageNumber=/^[1-9][0-9]{0,5}$/.test(params.get('ap')??'')?Number(params.get('ap')):1;
-    const offset=(pageNumber-1)*ASSET_RECORDS_PER_PAGE;
-    const imported=await sources.assetLibrary?.rows()??[];
-    const [characters,projects]=await Promise.all([readCharacterLibrary(imported),projectLibraryRows(ctx,offset)]);
-    const body=assetLibraryBody({base,rows:[...characters.rows,...projects.rows],notice:characters.notice,
-     showProjectLinks:!!sources.media,projectPage:{current:pageNumber,hasNext:projects.hasNext},sync:!!sources.characters||!!sources.media});
-    if(params.get('part')==='asset-library'){send(res,200,body);return;}
+    const q=(params.get('q')??'').trim().slice(0,100),category=(params.get('category')??'').slice(0,20);
+    const found=listRecords(state,{q,category,offset:(pageNumber-1)*ASSET_RECORDS_PER_PAGE,limit:ASSET_RECORDS_PER_PAGE});
+    const body=assetLibraryBody({base,rows:await libraryRows(ctx,found.rows),total:found.total,counts:found.counts,filters:{q,category},
+     page:{current:pageNumber,pages:Math.max(1,Math.ceil(found.total/ASSET_RECORDS_PER_PAGE))}});
     picturePage(res,ctx,{active:'assets',title:'资产库',body,script:assetLibraryScript});return;
    }
    if(path==='/admin'){

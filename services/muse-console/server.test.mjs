@@ -1328,7 +1328,9 @@ test('projects come from the recorded project of each generation; a project belo
   assert.doesNotMatch(response.headers.get('content-security-policy'),/media-src/,'only the download page may play media from elsewhere');
   assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
   assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
-  const assets=await (await app.get('c','/console/assets')).text();
+  // The library is the store's, whatever the projects hold; the project directory is where projects are found, by what the viewer sees.
+  assert.ok(!(await (await app.get('c','/console/assets')).text()).includes('人间烟火小厨娘'),'project pictures are not in the library until someone picks them in');
+  const assets=await (await app.get('c','/console/assets?tab=projects')).text();
   assert.ok(assets.includes('人间烟火小厨娘')&&!assets.includes('丁的剧'));
   // Someone the task table puts on a drama opens that one project from another department.
   const {id:taskId}=createTask(app.state,{actor:'u2',fields:{title:'人间烟火小厨娘',group:'u2'},now:1});

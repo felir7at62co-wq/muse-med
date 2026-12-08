@@ -12,16 +12,17 @@ const css = `
 .asset-heading-actions,.asset-page{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .asset-page{justify-content:flex-end;padding-top:10px;font-size:12px;color:var(--ink2)}
 .asset-summary{color:var(--ink2);margin:4px 0 0;font-size:13px}
-.asset-search,.asset-categories{display:none}
-[data-enhanced] .asset-search,[data-enhanced] .asset-categories{display:flex}
 .asset-control{box-sizing:border-box;gap:8px;min-height:36px;border:1px solid var(--line2);border-radius:8px;background:var(--card);color:var(--ink);padding:0 12px;font:inherit;cursor:pointer}
 .asset-control:focus-within,.asset-control:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .asset-search{cursor:text}.asset-search svg{flex:none;color:var(--ink2)}
 .asset-search input{width:182px;color:var(--ink);background:transparent;outline:0;border:0;padding:6px 0;font:inherit}
 .asset-categories{gap:2px 16px;flex-wrap:wrap;border-bottom:1px solid var(--line2);margin-bottom:10px}
-.asset-categories button{min-height:40px;padding:0 4px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--ink2);font:inherit;cursor:pointer}
-.asset-categories button:hover{color:var(--ink)}
-.asset-categories button[aria-pressed=true]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+.asset-categories a{display:inline-flex;align-items:center;gap:4px;min-height:40px;padding:0 4px;border-bottom:2px solid transparent;color:var(--ink2);text-decoration:none}
+.asset-categories a:hover{color:var(--ink)}
+.asset-categories a[aria-current=page]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+.asset-categories small{font-size:11px;color:var(--ink2);font-weight:400}
+.asset-badge{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:11px;line-height:18px;font-weight:600;vertical-align:1px}
+.asset-tags{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:6px;vertical-align:middle}.asset-tags span{padding:0 6px;border-radius:4px;background:var(--tag);color:var(--ink2);font-size:11px;line-height:18px}
 .asset-groups{display:grid;border:1px solid var(--line2);border-radius:10px;background:var(--card)}
 .asset-groups:not(:has(.asset-group:not([hidden]))){display:none}
 .asset-group{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;min-width:0;padding:9px 10px}
@@ -84,55 +85,65 @@ function imageGroup(images, column, text = '') {
 }
 
 function assetRecord(row, base) {
-  const terms = [...row.tags, row.project, row.text, ...row.images.map(image => image.label)].join(' ');
+  const terms = [...row.tags, row.category, row.project, row.text, ...row.images.map(image => image.label)].join(' ');
   const first = row.images[0]?.label;
   const catalogDetails = row.images.length === 1 && row.text.startsWith(first + ' · ');
   const caption = catalogDetails ? '' : row.text;
   const pictures = imageGroup(row.images, 'images', row.text);
   const notes = imageGroup(row.notes, 'notes');
   const project = row.project ? `<a class="t" href="${escape(base+'/assets?'+new URLSearchParams({p:row.project}))}">${escape(row.project)}</a>` : '';
-  return `<article class="asset-record${project || caption || notes ? ' asset-record-detail' : ''}" data-asset-row="${escape(row.id)}" data-asset-terms="${escape(terms)}">
-    ${project || caption ? `<p class="asset-copy">${project}${project && caption ? ' · ' : ''}${escape(caption)}</p>` : ''}
+  const badge = row.standard ? '<span class="asset-badge" title="标准图：组员挑的好看的图，Agent 以它为准">标准</span>' : '';
+  const tagChips = row.tags.length ? `<span class="asset-tags">${row.tags.map(tag => `<span>${escape(tag)}</span>`).join('')}</span>` : '';
+  return `<article class="asset-record${badge || project || caption || notes ? ' asset-record-detail' : ''}" data-asset-row="${escape(row.id)}" data-asset-terms="${escape(terms)}">
+    ${badge || project || caption || tagChips ? `<p class="asset-copy">${badge}${project}${project && caption ? ' · ' : ''}${escape(caption)}${tagChips}</p>` : ''}
     ${pictures}
     ${notes}
   </article>`;
 }
 
-function projectPageLinks(base, {current=1,hasNext=false}={}) {
-  if(current===1&&!hasNext)return '';
-  const link=(label,page)=>`<a class="btn" href="${escape(base+'/assets'+(page===1?'':'?ap='+page))}">${label}</a>`;
-  return `${current>1?link('上一页',current-1):''}<span>第 ${number(current)} 页</span>${hasNext?link('下一页',current+1):''}`;
+function libraryLink(base, filters, changes = {}) {
+  const query = new URLSearchParams();
+  const next = {...filters, ...changes};
+  if (next.q) query.set('q', next.q);
+  if (next.category) query.set('category', next.category);
+  if (next.ap && next.ap > 1) query.set('ap', String(next.ap));
+  const text = query.toString();
+  return base + '/assets' + (text ? '?' + text : '');
+}
+
+function pageLinks(base, filters, {current = 1, pages = 1} = {}) {
+  if (pages <= 1) return '';
+  const link = (label, page) => `<a class="btn" href="${escape(libraryLink(base, filters, {ap: page}))}">${label}</a>`;
+  return `${current > 1 ? link('上一页', current - 1) : ''}<span>第 ${number(current)} / ${number(pages)} 页</span>${current < pages ? link('下一页', current + 1) : ''}`;
 }
 
 /**
- * Render image records by subject with their attachments and original-file previews.
- * @param {{base?:string,rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>,project?:string}>,notice?:string,showProjectLinks?:boolean,projectPage?:{current:number,hasNext:boolean},sync?:boolean}} data Visible records, source status, project navigation and refresh setting.
+ * Render the records of the asset library as a gallery with their images, tags and original-file previews.
+ * @param {{base?:string,rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>,category?:string|null,standard?:boolean,project?:string}>,total?:number,counts?:{category:string|null,count:number}[],filters?:{q:string,category:string},page?:{current:number,pages:number},notice?:string}} data The records of this page, how many match, the matches per category, the search and category chosen, and the page.
  * @returns {string} HTML body for the console layout.
  */
-export function assetLibraryBody({base='/console',rows,notice='',showProjectLinks=false,projectPage,sync=false}) {
-  const title = showProjectLinks ? '资产库' : '人物参考';
-  const imageLabel = showProjectLinks ? '资产图' : '人物图';
+export function assetLibraryBody({base='/console',rows,total=rows.length,counts=[],filters={q:'',category:''},page={current:1,pages:1},notice=''}) {
   const groups = assetLibraryGroups(rows);
   const imageCount = rows.reduce((count, row) => count + row.images.length, 0);
-  const pager = projectPageLinks(base,projectPage);
-  return `<style>${css}</style><section class="asset-library" data-asset-library${sync ? ' data-sync-ms="30000"' : ''}>
-    <header class="asset-heading"><div><h1 data-asset-title>${title}</h1><p class="asset-summary" data-asset-summary data-image-label="${imageLabel}" aria-live="polite">${number(rows.length)} 条记录 · ${number(imageCount)} 张${imageLabel}</p></div>
-      <div class="asset-heading-actions">${showProjectLinks?`<a class="btn" href="${escape(base+'/assets?tab=projects')}">按项目浏览</a>`:''}<label class="asset-control asset-search">${icon(searchIcon)}<input type="search" placeholder="搜索题材、人物或文本" aria-label="搜索题材、人物或文本" data-asset-search></label></div>
+  const all = counts.reduce((sum, item) => sum + item.count, 0);
+  const chosen = filters.category;
+  const tab = (label, count, category) => `<a href="${escape(libraryLink(base, filters, {category, ap: 1}))}"${(chosen || '') === category ? ' aria-current="page"' : ''}>${escape(label)}<small>${number(count)}</small></a>`;
+  const nav = counts.length ? [tab('全部', all, ''), ...counts.map(item => tab(item.category ?? '未分类', item.count, item.category ?? 'unset'))].join('') : '';
+  const pager = pageLinks(base, filters, page);
+  return `<style>${css}</style><section class="asset-library" data-asset-library>
+    <header class="asset-heading"><div><h1 data-asset-title>资产库</h1><p class="asset-summary" data-asset-summary data-image-label="张图" aria-live="polite">${number(total)} 条记录${total > rows.length ? ` · 本页 ${number(rows.length)} 条` : ''} · ${number(imageCount)} 张图</p></div>
+      <div class="asset-heading-actions"><a class="btn" href="${escape(base+'/assets?tab=projects')}">按项目浏览</a><form class="asset-control asset-search" method="get" action="${escape(base+'/assets')}" role="search">${icon(searchIcon)}<input type="search" name="q" value="${escape(filters.q)}" placeholder="搜索标签、说明、分类或项目" aria-label="搜索标签、说明、分类或项目" data-asset-search>${chosen ? `<input type="hidden" name="category" value="${escape(chosen)}">` : ''}</form></div>
     </header>
-    <nav class="asset-categories" data-asset-categories aria-label="资产分类">
-      <button type="button" data-asset-category="" aria-pressed="true">全部</button>
-      ${groups.filter(group => group.title).map(group => `<button type="button" data-asset-category="${group.id}" aria-pressed="false">${group.title}</button>`).join('')}
-      ${pager&&!groups.some(group=>group.id==='project')?'<button type="button" data-asset-category="project" aria-pressed="false">项目资产</button>':''}
-    </nav>
+    <nav class="asset-categories" data-asset-categories aria-label="资产分类">${nav}</nav>
     <p class="asset-notice" data-asset-notice role="status"${notice ? '' : ' hidden'}>${escape(notice)}</p>
     <div class="asset-groups" data-asset-groups>
       ${groups.map(group => `<section class="asset-group" data-asset-group="${group.id}"${group.title ? ` aria-labelledby="asset-group-${group.id}"` : ''}>
-        ${group.title ? `<h2 id="asset-group-${group.id}">${group.title}</h2>` : ''}
+        ${group.title ? `<h2 id="asset-group-${group.id}">${escape(group.title)}</h2>` : ''}
         <div data-asset-entries>${group.rows.map(row=>assetRecord(row,base)).join('')}</div>
       </section>`).join('')}
     </div>
-    <p class="asset-empty" data-asset-empty${rows.length ? ' hidden' : ''}>${rows.length ? '没有匹配的资产记录' : '暂无资产记录'}</p>
-    <nav class="asset-page" data-asset-page aria-label="项目资产分页"${pager?'':' hidden'}>${pager}</nav>
+    <p class="asset-empty" data-asset-empty${rows.length ? ' hidden' : ''}>${filters.q || chosen ? '没有匹配的资产记录' : '资产库里还没有图'}</p>
+    <nav class="asset-page" data-asset-page aria-label="分页"${pager?'':' hidden'}>${pager}</nav>
     <dialog class="asset-dialog" data-asset-viewer aria-labelledby="asset-viewer-title"><header class="asset-dialog-head"><h2 class="asset-dialog-title" id="asset-viewer-title"></h2><div class="asset-dialog-tools"><button type="button" class="asset-control" data-original aria-pressed="false">原始尺寸</button><button type="button" class="asset-control" data-close autofocus>关闭</button></div></header>
       <figure><img alt="" referrerpolicy="no-referrer"></figure><div class="asset-dialog-actions"><button type="button" class="asset-control" data-previous>上一张</button><span data-position aria-live="polite"></span><button type="button" class="asset-control" data-next>下一张</button></div>
     </dialog>
