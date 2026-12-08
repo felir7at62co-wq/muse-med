@@ -1,6 +1,6 @@
 /** Account-authorized generation requests, job receipts and result references relayed by the Muse gateway. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { MuseGenerationStats, MuseVideoModelView, MuseVideoPriceView } from './types.ts'
+import type { MuseGenerationStats, MuseImageSpec, MuseVideoModelView, MuseVideoPriceView } from './types.ts'
 
 /** Gateway-owned generation job identity; it is never the supplier's task ID. */
 export type MuseGenerationJobId = Branded<'MuseGenerationJobId'>
@@ -105,6 +105,9 @@ export interface MuseGenerationQuote {
 /** Aspect ratios a generation request may name; suppliers may support a subset. */
 export type MuseGenerationRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9'
 
+/** Image size classes a request may name; the gateway makes 1K when a request names none. */
+export type MuseImageResolution = '1K' | '2K' | '4K'
+
 /** Normalized rectangle with each value in 0..1, measured from the top-left corner. */
 export interface MuseGenerationRegion {
   readonly x: number
@@ -132,6 +135,7 @@ export interface MuseImageRequest extends MuseGenerationCommon {
   readonly prompt: string
   readonly refs?: readonly MuseGenerationRef[]
   readonly ratio?: MuseGenerationRatio
+  readonly resolution?: MuseImageResolution
   readonly count?: number
   /** Earlier output this request revises. */
   readonly based_on?: MuseGenerationRef
@@ -224,6 +228,11 @@ export interface MuseGenerationModelFamily {
     readonly cooldown_min?: number | undefined
   } | undefined
   readonly models: readonly MuseGenerationModel[]
+  /**
+   * Images only: when the gateway last read 剧变's image catalogue, which opens the catalogue sizes in each model's `specs`,
+   * and why it has no reading when it has none.
+   */
+  readonly catalog?: { readonly read_at: string | null; readonly reason?: string | undefined } | undefined
   /** The gateway's remark on this kind's resolutions, such as which one is cheap and usual; at most 200 characters. */
   readonly resolution_note?: string | undefined
 }
@@ -241,6 +250,8 @@ export interface MuseGenerationAlternative {
   readonly ratios?: readonly string[] | undefined
   /** Images per prompt this image model makes, as the gateway's model list gives them. */
   readonly counts?: readonly number[] | undefined
+  /** Every size this image model offers, available or not, as the gateway's model list gives them. */
+  readonly specs?: readonly MuseImageSpec[] | undefined
 }
 
 /** One batch entry for a video price estimate. */

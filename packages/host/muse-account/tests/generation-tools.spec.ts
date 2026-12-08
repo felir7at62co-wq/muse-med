@@ -381,6 +381,21 @@ it('names the image default model and reports the quoted model, and lists the mo
   expect(listed).not.toHaveProperty('image.logical')
 })
 
+it('sends an item\'s resolution with its ratio, and shows each image model\'s specs and the catalogue reading', async () => {
+  const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
+  const specs = [{ ratio: '9:16', resolution: '2K', size: '1152x2048', status: 'available' }]
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] },
+    image: { catalog: { read_at: '2026-12-08T09:00:00Z' }, models: [{ id: 'gpt-image-2.6-sunburst', ratios: ['9:16'], counts: [1], specs }] } })
+  f.client.quote.mockResolvedValue({ fen: 20, basis: '按张', model: 'gpt-image-2.6-sunburst' })
+  f.client.submit.mockResolvedValue(receipt('job-2k', 'tall'))
+  expect(await f.call('image_generate', { request_id: 'tall', items: [{ prompt: '竖版海报', ratio: '9:16', resolution: '2K' }] }))
+    .toMatchObject({ state: 'submitted', jobs: [{ job_id: 'job-2k' }] })
+  expect(f.client.quote.mock.calls[0]![1]).toMatchObject({ ratio: '9:16', resolution: '2K', model: 'gpt-image-2.6-sunburst' })
+  expect(f.client.submit.mock.calls[0]![2]).toMatchObject({ ratio: '9:16', resolution: '2K', model: 'gpt-image-2.6-sunburst' })
+  expect(await f.call('generation_job', { action: 'models' })).toMatchObject({ state: 'ok',
+    image: { catalog: { read_at: '2026-12-08T09:00:00Z' }, models: [{ id: 'gpt-image-2.6-sunburst', specs }] } })
+})
+
 it('reuses the upload of identical bytes when a call is repeated after an uncertain result', async () => {
   const f = await fixture({ confirm: vi.fn().mockResolvedValue({ go: true, asked: false }) })
   await writeFile(join(f.cwd, 'face.png'), 'png-bytes')

@@ -237,6 +237,19 @@ it('keeps the gateway\'s sentence for a model it does not run, and the reason on
   expect((await job.client.job(brandString<MuseGenerationJobId>('j1'))).error?.alternatives).toEqual([{ id: 'a', quality: '稳' }, { id: 'b' }])
 })
 
+it('passes on every size an image model offers and when the gateway last read 剧变\'s image catalogue', async () => {
+  const specs = [{ ratio: '1:1', resolution: '1K', size: '1024x1024', status: 'available' },
+    { ratio: '9:16', resolution: '4K', size: '2304x4096', status: 'unavailable', reason: '剧变的生图目录里没有这个规格' }]
+  const listed = await fixture(() => Response.json({ upscale: null, erase: null, video: { models: [] },
+    image: { catalog: { read_at: '2026-12-08T09:00:00Z' }, models: [{ id: 'gpt-image-2.6', ratios: ['1:1'], resolutions: ['1K'], specs }] } }))
+  const models = await listed.client.models()
+  expect(models.image.models[0]).toEqual({ id: 'gpt-image-2.6', ratios: ['1:1'], resolutions: ['1K'], specs })
+  expect(models.image.catalog).toEqual({ read_at: '2026-12-08T09:00:00Z' })
+  const unread = await fixture(() => Response.json({ upscale: null, erase: null, video: { models: [] },
+    image: { catalog: { read_at: null, reason: '剧变的生图目录还没读到' }, models: [] } }))
+  expect((await unread.client.models()).image.catalog).toEqual({ read_at: null, reason: '剧变的生图目录还没读到' })
+})
+
 it('passes on what the gateway measured for each model and its remark on video resolutions, and drops a summary it cannot read', async () => {
   const measured = { window_days: 30, jobs: 24, done: 21, failed: 3, enough: true, fail_rate: 0.125, content_rejected: 2,
     avg_cost_yuan: 3.6 }

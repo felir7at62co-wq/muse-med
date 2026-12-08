@@ -25,16 +25,30 @@ export function imageFamilyModels(image: MuseGenerationModelFamily, family: stri
 }
 
 /**
- * The model an image item without a named model uses: the first of {@link imageFamilyModels} that takes the item's ratio and
- * count, whether or not its latest call failed, so a failure is reported instead of passing to the next model. The item's
+ * The model an image item without a named model uses: the first of {@link imageFamilyModels} that takes the item's ratio,
+ * resolution and count, whether or not its latest call failed, so a failure is reported instead of passing to the next model. The item's
  * quote, the money card and its submission all name this model.
  * @param image - The gateway's image models.
  * @param family - The model family.
- * @param item - The item's ratio and count; a missing count is one image.
+ * @param item - The item's ratio, resolution and count; a missing count is one image.
  * @returns The model, or undefined when no model of the family can take the item now.
  */
 export function defaultImageModel(image: MuseGenerationModelFamily, family: string,
-  item: { readonly ratio?: string | undefined; readonly count?: number | undefined }): MuseGenerationModel | undefined {
-  return imageFamilyModels(image, family).find(model => (item.ratio === undefined || model.ratios?.includes(item.ratio) !== false)
+  item: { readonly ratio?: string | undefined; readonly resolution?: string | undefined; readonly count?: number | undefined },
+): MuseGenerationModel | undefined {
+  return imageFamilyModels(image, family).find(model => makes(model, item.ratio, item.resolution)
     && model.counts?.includes(item.count ?? 1) !== false)
+}
+
+/**
+ * Whether a model can make a ratio at a resolution now. A model listing specs is read there, with the gateway's 1:1 and 1K
+ * for an omitted value; one without specs is read from its ratios and resolutions, and an unlisted choice is not refused.
+ */
+function makes(model: MuseGenerationModel, ratio: string | undefined, resolution: string | undefined): boolean {
+  if (model.specs !== undefined) {
+    if (ratio === undefined && resolution === undefined) return true
+    return model.specs.some(spec => spec.ratio === (ratio ?? '1:1') && spec.resolution === (resolution ?? '1K') && spec.status === 'available')
+  }
+  return (ratio === undefined || model.ratios?.includes(ratio) !== false)
+    && (resolution === undefined || model.resolutions?.includes(resolution) !== false)
 }

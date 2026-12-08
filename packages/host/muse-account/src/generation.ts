@@ -100,10 +100,12 @@ const choices = z.array(z.string().max(64)).max(64)
 // status that is not a health reading, stays listed with `unavailable` instead of making the whole list unreadable. A `note`
 // longer than NOTE_MAX characters is cut there rather than refused, and a blank one is dropped.
 const NOTE_MAX = 200
+// One size an image model offers; `status` says whether it can be made now and `reason` why not.
+const spec = z.object({ ratio: text(64), resolution: text(64), size: text(64).optional(), status: text(64), reason: text(400).optional() })
 const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
-  resolutions: choices.optional(), unavailable: z.object({ reason: text(200) }).optional(),
+  resolutions: choices.optional(), specs: z.array(spec).max(128).optional(), unavailable: z.object({ reason: text(200) }).optional(),
   note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
   quality: quality.optional(), stats })
   .transform(({ status, reason, unavailable, note, quality: said, stats: counted, ...rest }) => {
@@ -119,6 +121,8 @@ const family = z.object({
   logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),
     cooldown_min: z.number().nonnegative().optional() }).optional(),
   models: z.array(model).max(64),
+  // Images: when the gateway last read 剧变's image catalogue, which opens the catalogue sizes in `specs`, and why it has none.
+  catalog: z.object({ read_at: text(64).nullable(), reason: text(400).optional() }).optional(),
   // The gateway's remark on resolutions for this kind, such as which one is cheap and usual; cut and blank-dropped like a note.
   resolution_note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
 }).transform(({ resolution_note: said, ...rest }) => ({ ...rest, ...(said === undefined || said === '' ? {} : { resolution_note: said }) }))

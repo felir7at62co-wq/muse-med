@@ -20,8 +20,9 @@ import { defaultImageModel } from './image-family.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuota, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt,
-  MuseGenerationModelFamily, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests,
+  MuseGenerationModelFamily, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MuseImageResolution,
 } from './generation-types.ts'
+import type { MuseImageSpec } from './types.ts'
 
 /** Tools that spend money; each asks on the owner's card under every permission mode. */
 export const MUSE_GENERATION_PAID_TOOLS = ['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase', 'video_batch'] as const
@@ -117,8 +118,13 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'source-length-unknown': 'Neither this computer nor the gateway could read how long the source video is, so nothing was quoted, submitted or charged. Tell the person to use another video file; do not retry with the same one.',
 }
 
-/** One image channel a call could use, with the aspect ratios and per-item counts it takes. */
-interface ImageChannel { readonly model: string; readonly ratios: readonly string[]; readonly counts: readonly number[] }
+/** One image channel a call could use, with the aspect ratios and per-item counts it takes and every size it offers. */
+interface ImageChannel {
+  readonly model: string
+  readonly ratios: readonly string[]
+  readonly counts: readonly number[]
+  readonly specs?: readonly MuseImageSpec[] | undefined
+}
 
 /** An image quote refusal over the call's options, with what each image channel the call could use takes. */
 class ImageChoicesError extends MuseGenerationError {
@@ -145,9 +151,9 @@ function noFamilyModel(image: MuseGenerationModelFamily, family: string): MuseGe
     .map(model => ({ id: model.id, ...(model.price === undefined ? {} : { price: model.price }),
       ...(model.status === undefined ? {} : { status: model.status }), ...(model.quality === undefined ? {} : { quality: model.quality }),
       ...(model.stats === undefined ? {} : { stats: model.stats }), ...(model.ratios === undefined ? {} : { ratios: model.ratios }),
-      ...(model.counts === undefined ? {} : { counts: model.counts }) }))
+      ...(model.counts === undefined ? {} : { counts: model.counts }), ...(model.specs === undefined ? {} : { specs: model.specs }) }))
   return new MuseGenerationError('upstream-unavailable',
-    `现在没有能出这张图的 ${family} 模型：都暂不可用，或不支持这组比例和张数。没有报价，也没有提交。`,
+    `现在没有能出这张图的 ${family} 模型：都暂不可用，或不支持这组比例、清晰度和张数。没有报价，也没有提交。`,
     undefined, undefined, usable.length === 0 ? undefined : usable)
 }
 
@@ -777,6 +783,8 @@ export interface MuseImageItem {
   readonly refs?: readonly string[] | undefined
   readonly files?: readonly string[] | undefined
   readonly ratio?: MuseGenerationRatio | undefined
+  /** Size class; the gateway makes 1K when an item names none. */
+  readonly resolution?: MuseImageResolution | undefined
   readonly count?: number | undefined
   readonly purpose?: 'asset' | 'shot' | 'poster' | 'other' | undefined
   readonly episode?: number | undefined
@@ -977,7 +985,7 @@ export function mountMuseGenerationTools(ctx: Context,
     const channels = ids.flatMap((id) => {
       const entry = image.models.find(item => item.id === id)
       return entry === undefined || entry.unavailable !== undefined || entry.ratios === undefined || entry.counts === undefined ? []
-        : [{ model: entry.id, ratios: entry.ratios, counts: entry.counts }]
+        : [{ model: entry.id, ratios: entry.ratios, counts: entry.counts, ...(entry.specs === undefined ? {} : { specs: entry.specs }) }]
     })
     return channels.length === 0 ? refusal : new ImageChoicesError(refusal, channels)
   }
@@ -1252,7 +1260,8 @@ export function mountMuseGenerationTools(ctx: Context,
     const named = item.model ?? model
     return { body: { prompt: item.prompt + (item.allow_text === true ? NO_BRAND : NO_BRAND_NO_TEXT),
       ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
-      ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
+      ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.resolution === undefined ? {} : { resolution: item.resolution }),
+      ...(item.count === undefined ? {} : { count: item.count }),
       ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
       ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
       ...(named === undefined ? {} : { model: named }), ...generationProject(project) },
@@ -1306,14 +1315,15 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use ${options.imageFamily} normally: without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists the ratios it makes in generation_job models: for a ratio, use a model that makes it directly. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use ${options.imageFamily} normally: without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
         prompt: { type: 'string', required: true },
         refs: { type: 'array', items: { type: 'string' }, description: 'Result refs used as references.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Image files in the working folder used as references.' },
-        ratio, count: { type: 'integer', description: 'Images from this prompt, 1–4. One image channel must take this count together with the ratio; generation_job models lists the ratios and counts of each model.' },
+        ratio, resolution: { type: 'string', enum: ['1K', '2K', '4K'], description: 'Image size class, 1K when omitted. One image channel must offer this ratio at this resolution; each model\'s specs in generation_job models lists them.' },
+        count: { type: 'integer', description: 'Images from this prompt, 1–4. One image channel must take this count together with the ratio; generation_job models lists the ratios and counts of each model.' },
         purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the image is for, recorded with the job.' },
         episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
         based_on: { type: 'string', description: 'Result ref of the earlier image this one revises.' },
@@ -1451,7 +1461,8 @@ export function mountMuseGenerationTools(ctx: Context,
         if (args.action === 'models') {
           const listed = await client.models(exec.signal), quota = await readQuota(exec.signal)
           // The gateway's logical image model changes channels without asking, so only exact models are shown; a note names the default.
-          const shown = { ...listed, image: { models: listed.image.models } }
+          const shown = { ...listed, image: { models: listed.image.models,
+            ...(listed.image.catalog === undefined ? {} : { catalog: listed.image.catalog }) } }
           // While this Host makes no video, the gateway's video models are left out and the note names where video is made.
           const { video: _video, ...others } = shown
           const models = options.videoGeneration ? listed : { ...listed, video: { models: [] } }

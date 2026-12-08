@@ -454,6 +454,16 @@ export interface MuseGenerationStats {
   readonly avg_cost_yuan?: number | null | undefined
 }
 
+/** One size an image model offers, as the gateway's model list gives it: whether it can be made now and, if not, why. */
+export interface MuseImageSpec {
+  readonly ratio: string
+  readonly resolution: string
+  /** Pixel size, such as `2048x1152`. */
+  readonly size?: string | undefined
+  readonly status: string
+  readonly reason?: string | undefined
+}
+
 /** One video model the gateway offers, with its price, its status from the latest real call, and its choices. */
 export interface MuseVideoModelView {
   readonly id: string
@@ -465,6 +475,8 @@ export interface MuseVideoModelView {
   readonly counts?: readonly number[] | undefined
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
+  /** Image models: every size offered, each with whether it can be made now and why not, as the gateway lists them. */
+  readonly specs?: readonly MuseImageSpec[] | undefined
   /** The gateway's note on how this model's results compare with the other models', for choosing a model; at most 400 characters. */
   readonly quality?: string | undefined
   /** The gateway's remark for the person choosing, such as stricter review of real faces; at most 200 characters. */
