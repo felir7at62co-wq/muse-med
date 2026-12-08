@@ -160,9 +160,10 @@ it('refuses a change, an export, an unknown credential and a malformed request o
     replies.push(await ask({ version: 1, turn: env.DSH_MUSE_TURN, do: 'records.save', args: {} }))
     replies.push(await ask({ version: 1, turn: 'not-a-credential', do: 'usage.person', args: {} }))
     replies.push(await raw(socket, 'not json\n'))
+    replies.push(await ask({ version: 1, turn: env.DSH_MUSE_TURN, do: 'usage.person', args: [] }))
     return ''
   })
-  expect(replies.map(reply => reply.code)).toEqual(['change-not-in-v1', 'not-in-v1', 'turn-ended', 'invalid-request'])
+  expect(replies.map(reply => reply.code)).toEqual(['change-not-in-v1', 'not-in-v1', 'turn-ended', 'invalid-request', 'invalid-request'])
   expect(client.ability).not.toHaveBeenCalled()
 })
 
@@ -191,6 +192,46 @@ it('reports a console denial passed through the turn connection and keeps safe r
     return ''
   })
   expect(client.ability).toHaveBeenCalledTimes(1)
+})
+
+it('reports a failed ability lookup without the transport details', async () => {
+  const { call, client } = await setup('owner')
+  client.abilities.mockRejectedValueOnce(new Error('fixture transport details'))
+  await call(async (env) => {
+    const reply = await raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'abilities', args: {} })}\n`)
+    expect(reply).toMatchObject({ ok: false, code: 'unavailable' })
+    expect(reply).not.toHaveProperty('reason')
+    expect(JSON.stringify(reply)).not.toContain('fixture transport details')
+    return ''
+  })
+  expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('reports absent and unavailable reads with their own guidance', async () => {
+  const { call, client } = await setup('owner')
+  client.abilities.mockResolvedValue({ ...LIST, abilities: [
+    ability('tasks.list', { available: false, reason: '任务表维护中' }),
+    ability('usage.person', { available: false }),
+  ] })
+  await call(async (env) => {
+    const ask = (name: string) => raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: name, args: {} })}\n`)
+    expect(await ask('tasks.past')).toMatchObject({ ok: false, code: 'not-found' })
+    expect(await ask('tasks.list')).toMatchObject({ ok: false, code: 'not-available', guidance: '任务表维护中' })
+    expect(await ask('usage.person')).toMatchObject({ ok: false, code: 'not-available', guidance: 'usage.person 现在不能用。' })
+    return ''
+  })
+  expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('withholds an outside result that has no supported redacted view', async () => {
+  const { call, client } = await setup('elsewhere')
+  await call(async (env) => {
+    const reply = await raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'data.boards', args: {} })}\n`)
+    expect(reply).toMatchObject({ ok: false, code: 'unreadable' })
+    expect(reply).not.toHaveProperty('answer')
+    return ''
+  })
+  expect(client.ability).toHaveBeenCalledWith('data.boards', {}, { bot: undefined })
 })
 
 it('reports an expired credential after the originating turn ends', async () => {
