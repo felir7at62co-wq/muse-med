@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One entry point for the checks before a transcribed drama goes into the script library (feedback ba7a9111, fa31775f, f483fe7e).
 
-  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,body,qa] [--lib <library folder>] [--json]
+  python3 ruku_check.py <drama workspace> [--eps 1,3,5-9] [--skip frames,library,accept,band,must,words,body,qa] [--lib <library folder>] [--json]
 
 It runs, in this order, and prints one report:
   frames   verify_frames.py: records against pictures, both ways (when that script is beside this one)
@@ -12,6 +12,9 @@ It runs, in this order, and prints one report:
   band     subtitle_band_check.py --all: rows that say no subtitle although the band has text (exact totals first and last)
   must     suspect_frames.py --must-check --verify: frames to open for who and what they wear. Names that the episode's qa note
            declares as extras ("群演类不进表：…「A／B」…") are listed apart as 已声明豁免 and do not count against the step
+  words    ▲ lines that hold a shot-size word (feedback 6c2cb246): the drama's own `work/禁用词.txt` (one word a line, # starts a comment;
+           the editor keeps it, the checker and the writers read the same one), else the default list. Each hit is listed with its line
+           number, and one or more hits fail the step: "▲ 含景别词 N 处"
   body     ▲ lines against the frame record: names and a short list of main actions that one side has and the other lacks
   qa       qa/第N集-待核.md against the episode text: quoted lines that are not in the text, line references that do not exist,
            and the sentences that count things ("还有 N 处", "全部", "无一处") listed for a person to check
@@ -37,7 +40,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXIT_ARCHIVED = 4  # verify_frames.py: nothing wrong, but the frames of some episodes are archived to TOS (tos_note.py)
 WORKSPACE = "/var/lib/muse-cloud/workspace"
-STEPS = ("frames", "library", "accept", "band", "must", "body", "qa")
+STEPS = ("frames", "library", "accept", "band", "must", "words", "body", "qa")
+# shot-size words that must not be in a ▲ line (the same list the feedback named); a drama's work/禁用词.txt replaces it
+DEFAULT_BAN = ("近景", "中景", "远景", "全景", "特写", "景别", "机位", "空镜")
 ACTIONS = ("巴掌", "耳光", "拥抱", "摔门", "敬酒", "下跪", "泼酒", "泼水", "撕毁", "掐住", "亲吻")
 NAME_SPLIT = re.compile(r"[、，,；;\s]+")
 QUOTE = re.compile(r"[「“\"]([^」”\"]{5,80})[」”\"]")
@@ -208,6 +213,31 @@ def step_script(name, root, eps, args):
     raise ValueError(name)
 
 
+def ban_words(root):
+    """(words, where they come from): the drama's `work/禁用词.txt`, else the default list."""
+    try:
+        with open(os.path.join(root, "work", "禁用词.txt"), encoding="utf-8", errors="replace") as handle:
+            words = [line.strip() for line in handle if line.strip() and not line.strip().startswith("#")]
+    except OSError:
+        words = []
+    if words:
+        return words, "work/禁用词.txt"
+    return list(DEFAULT_BAN), "默认词表（这部剧没有 work/禁用词.txt）"
+
+
+def step_words(root, eps, episodes):
+    """▲ lines that hold a word of the ban list, with their line numbers; any hit fails the step."""
+    words, source = ban_words(root)
+    hits = []
+    for ep in eps:
+        for number, line in enumerate(episodes.get(ep, "").splitlines(), 1):
+            found = [w for w in words if line.startswith("▲") and w in line]
+            if found:
+                hits.append(f"第{ep}集 第{number}行：含「{'、'.join(found)}」（{line[:36]}…）")
+    summary = f"▲ 含景别词 {len(hits)} 处（词表：{source}，{len(words)} 个词）"
+    return ("fail" if hits else "ok"), [summary] + hits[:40] + ([f"（只列了前 40 处，实际 {len(hits)} 处）"] if len(hits) > 40 else [])
+
+
 def step_body(root, eps, episodes):
     """▲ lines against the frame record, by names and a short list of main actions; lists only."""
     sys.path.insert(0, HERE)
@@ -277,6 +307,8 @@ def report(root, eps, args, episodes):
                 status, lines = step_body(root, eps, episodes)
             elif step == "qa":
                 status, lines = step_qa(root, eps, episodes)
+            elif step == "words":
+                status, lines = step_words(root, eps, episodes)
             else:
                 status, lines, *rest = step_script(step, root, eps, args)
         except (subprocess.TimeoutExpired, OSError) as error:
