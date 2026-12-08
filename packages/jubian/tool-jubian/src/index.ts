@@ -291,6 +291,7 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 const VIDEO_ESTIMATE_ARGS = {
   estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有剧变报价：视频按 prepare_video 回包的 price_estimate（公司网关按剧变价目算的估计，拿不到写「没有价钱」）填，实际扣费可能不同；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
+  resubmit_basis: { type: 'string', description: 'submit_video 可选：剧变以账户余额不足拒绝了这一包、用户充值后明确要求重交时，写用户要求重交的原话；同时用原 preview_path、原 idempotency_key 和第一次的 estimated_cost_cny、estimate_basis。工具先读两次完整任务清单对账，确认那次没建任务才按原 key 重发；对账发现任务、清单读不全或前后不一致时不发。只用于余额不足被拒的包。' },
 } as const
 
 const ARGS = {
@@ -1514,7 +1515,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           // 剧变 quotes nothing before a submit, so a prepared card carries the gateway's estimate.
           return input.method === 'prepare_video' || safe.canonical_method === 'prepare_video' ? await withPriceEstimate(ctx, safe) : safe
         }
-        if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
+        // A resend after a balance refusal is not watched: the ledger lets each refusal clearance send the key once.
+        if (historyReadOnly || !config.generationWatch || !agent || input.resubmit_basis !== undefined) return await dispatch()
         const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
         if (method !== 'submit_video' && method !== 'submit_video_batch') return await dispatch()
         const watch = generationWatch

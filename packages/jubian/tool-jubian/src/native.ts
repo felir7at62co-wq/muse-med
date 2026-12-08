@@ -43,6 +43,7 @@ import { acceptedWriteResponse, bodyHash, checkedWriteBudget, estimatedCostReser
 import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
 import { atomicWriteJson } from './json-file.ts'
+import { readAccountFunds } from './account-funds.ts'
 import { assertSelectionReady, clearReselection } from './reselection.ts'
 import { reviewAssetReferences } from './asset-reference-review.ts'
 export { atomicWriteJson } from './json-file.ts'
@@ -1181,6 +1182,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   project_dir?: string | undefined
   storyboard_id?: number | undefined
   idempotency_key?: string | undefined
+  /** The person's own words asking to send this package again after 剧变 refused it for an insufficient balance. */
+  resubmit_basis?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
@@ -1199,9 +1202,20 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   // already caused a PUT may only ever be reconciled, and reconciliation must
   // still work after the operator has moved the storyboard on.
   const recorded = await ledger.find(key)
-  if (recorded !== undefined) return reconcileNativePreview(client, ledger, recorded, preview, previewPath, signal)
+  const resubmit = args.resubmit_basis !== undefined && !reconcileOnly
+  if (resubmit && !args.resubmit_basis?.trim()) throw new JubianError('INVALID_ARGUMENT', 'resubmit_basis needs the person\'s own words asking to send this package again')
+  if (recorded !== undefined && !(resubmit && balanceRefused(recorded))) {
+    const reconciled = await reconcileNativePreview(client, ledger, recorded, preview, previewPath, signal)
+    if (!balanceRefused(recorded)) {
+      if (resubmit) throw new JubianError('INVALID_ARGUMENT', 'resubmit_basis resends only a package 剧变 refused for an insufficient balance; this key holds another outcome, so it is only reconciled')
+      return reconciled
+    }
+    return { ...reconciled, refusal: 'insufficient_balance',
+      next: (typeof reconciled.next === 'string' ? reconciled.next : '') + BALANCE_RESUBMIT }
+  }
 
   if (reconcileOnly) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
+  if (resubmit && recorded === undefined) throw new JubianError('INVALID_ARGUMENT', 'resubmit_basis resends only a recorded package 剧变 refused for an insufficient balance; this key was never sent')
   client.assertHistoryWritable()
   await assertNoEpisodePaidHold(previewPath, preview)
   const previewEntry = await lstat(previewPath)
@@ -1216,9 +1230,11 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
     preview.storyboardId, nativeEpisodeScope(preview.payload), signal)
   const expectation = expectationOf(preview, [])
   const existing = classifyExistingNativeMatches(preflight, expectation)
+  // On a resend after a balance refusal these answers keep that refusal on record and send nothing.
+  const resendNote = recorded === undefined ? {} : { put_sent: false, refusal: 'insufficient_balance' }
   if (existing.status === 'reconcile_conflict') {
     return { replayed: false, outcome: 'unknown', status: 'reconcile_conflict', task_id: null,
-      preview_path: previewPath,
+      preview_path: previewPath, ...resendNote,
       candidates: conflictEvidence(preflight, expectation),
       next: '提交前对账发现多个候选或证据不完整：没有发送 PUT，没有扣费。不要新建卡、换 key 或改用批量提交绕过；'
         + '把 candidates 里的候选任务告诉用户，等用户决定。'
@@ -1227,9 +1243,23 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   }
   if (existing.status === 'matched') {
     return { replayed: false, outcome: 'unknown', status: 'already_submitted', task_id: existing.taskId,
-      preview_path: previewPath,
+      preview_path: previewPath, ...resendNote,
       next: '提交前对账发现这次提交在远端已经存在完全一致的任务：没有发送 PUT。'
         + '后续用 jubian_video subtasks 回读该任务即可。' }
+  }
+
+  if (recorded !== undefined) {
+    // A resend after a balance refusal: any task this storyboard gained since the first submission may be that refusal's.
+    const appeared = classifyNewNativeCandidates(preflight, expectationOf(preview, recorded.before_task_ids ?? []))
+    const related = preflightRecords.filter(record => isRelatedTaskCandidate(record, preview.scriptId, preview.storyboardId))
+      .map(taskIdOf).filter((id): id is string => id !== null && !(recorded.before_task_ids ?? []).includes(id))
+    if (appeared.status !== 'none' || related.length > 0) {
+      return { replayed: true, outcome: recorded.outcome ?? 'unknown', status: 'reconcile_conflict', put_sent: false,
+        task_id: null, preview_path: previewPath, idempotency_key: key, refusal: 'insufficient_balance',
+        candidates: conflictEvidence(preflight, expectationOf(preview, recorded.before_task_ids ?? [])), new_task_ids: related,
+        next: '重交前对账发现这张分镜卡在第一次提交之后多了任务：没有重发，也没有扣费。这些任务可能就是那次提交建的；'
+          + '把 candidates 和 new_task_ids 告诉用户，先用 jubian_video subtasks 核对它们，不要换 key 或新建卡重交。' }
+    }
   }
 
   const legacyRecord = await recordedLegacyKey(ledger, preview)
@@ -1245,8 +1275,9 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   const secondIds = beforeRecords.map(taskIdOf).filter((value): value is string => value !== null).sort()
   if (beforeRecords.length !== preflightRecords.length || stableJson(firstIds) !== stableJson(secondIds)) {
     return { replayed: false, outcome: 'unknown', status: 'reconcile_required', task_id: null,
-      preview_path: previewPath,
-      next: '两次全量任务快照不一致（列表在漂移）：没有发送 PUT。稍后重新 prepare 并在稳定时再提交。' }
+      preview_path: previewPath, ...resendNote,
+      next: recorded === undefined ? '两次全量任务快照不一致（列表在漂移）：没有发送 PUT。稍后重新 prepare 并在稳定时再提交。'
+        : '两次全量任务快照不一致（列表在漂移）：没有重发，也没有扣费；那次余额不足的记录保持不变。稍后用同样的参数再调一次。' }
   }
   const beforeTaskIds = beforeRecords.filter(record => isRelatedTaskCandidate(record, preview.scriptId,
     preview.storyboardId)).map(taskIdOf).filter((value): value is string => value !== null)
@@ -1256,11 +1287,22 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   // after-list against the related set reported every unrelated task as new.
   const beforeAllTaskIds = new Set(secondIds)
 
+  let refusalRecovery: { actor: string; reconciliationEvidenceSha256: string } | undefined
+  if (recorded !== undefined) {
+    // Two complete, equal task lists without a new task of this storyboard: the refusal created none.
+    const evidence = `sha256:${stableSha256({ key, before: recorded.before_task_ids ?? [], first: firstIds, second: secondIds })}`
+    const pending = await ledger.pendingBalanceRefusalClearance(key)
+    const clearance = pending ?? { recordId: recorded.record_id, idempotencyKey: key, method: recorded.method,
+      requestSha256: recorded.request_sha256, actor: REFUSAL_ACTOR, reconciliationEvidenceSha256: evidence }
+    if (pending === undefined) await ledger.clearBalanceRefusal(clearance)
+    refusalRecovery = { actor: clearance.actor, reconciliationEvidenceSha256: clearance.reconciliationEvidenceSha256 }
+  }
+
   const state = { putFailed: false, putError: null as { code: string; message: string } | null,
-    reconciliationFailed: false, sent: false, appearedIds: [] as string[],
+    reconciliationFailed: false, sent: false, appearedIds: [] as string[], balanceRefused: false,
     claim: { status: 'none' } as NativeClaim }
   const result = await writeUnderLedger(client, ledger, key, 'storyboard_native_submit', () => preview.payload,
-    async (payload): Promise<JubianResponse> => {
+    async (payload): Promise<JubianResponse & { refusal?: 'insufficient_balance' }> => {
       let response: JubianResponse
       await beforeSend?.(key)
       state.sent = true
@@ -1270,9 +1312,17 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
       } catch (error) {
       // Every failed PUT is ambiguous: the provider may have applied it, and a
       // second request is exactly what must never happen. The ledger settle
-      // below records `unknown`, which is the honest verdict.
+      // below records `unknown`, which is the honest verdict. An explicit balance
+      // refusal keeps its response evidence, so a resend the person asks for can
+      // first prove that it created no task.
         state.putFailed = true
         state.putError = submissionFailure(error)
+        const evidence = error instanceof JubianError && error.code === 'INSUFFICIENT_BALANCE' ? error.responseEvidence : undefined
+        if (evidence !== undefined) {
+          state.balanceRefused = true
+          return { transport: { http_status: evidence.httpStatus, application_code: evidence.applicationCode },
+            response_sha256: evidence.responseSha256, envelope_layout: 'unparsed', data: null, refusal: 'insufficient_balance' }
+        }
         return { transport: { http_status: null, application_code: null }, response_sha256: null,
           envelope_layout: 'unparsed', data: null }
       }
@@ -1295,6 +1345,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
       return response
     }, () => estimatedCostReservation(args), { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
+      ...(refusalRecovery === undefined ? {} : { refusalRecovery }),
       async beforeReserve() {
         await assertNoEpisodePaidHold(previewPath, preview)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
@@ -1311,7 +1362,13 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
       next: 'PUT 已发出但第二次快照或认领失败：只做对账。用同一个 preview 和同一个 key 再调一次 submit_video。' }
     : claimReport(state.claim)
   await linkClaimedTask(ledger, key, report)
-  return { ...result, preview_path: previewPath, idempotency_key: key,
+  if (state.balanceRefused) {
+    return { ...result, preview_path: previewPath, idempotency_key: key, task_id: null, put_sent: putSent, put_outcome: putOutcome,
+      before_task_ids: beforeTaskIds, put_error: state.putError, ...await balanceRefusalReport(client, args, signal) }
+  }
+  // A resend after a balance refusal that finds more than one new task for this package names them all.
+  const doubled = recorded !== undefined && (state.claim.status === 'reconcile_conflict' || state.appearedIds.length > 1)
+  const answer = { ...result, preview_path: previewPath, idempotency_key: key,
     ...report,
     status: state.putFailed || acceptedUnclaimed ? 'reconcile_required' : report.status,
     put_sent: putSent,
@@ -1327,6 +1384,54 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
         ? 'PUT 已被提供方受理（很可能已计费），但没有一条候选能被完整认领：不要重新提交这个 preview。'
           + '按 new_task_ids 回读那些新任务（jubian_video subtasks），或人工核对归属。'
         : report.next }
+  if (recorded === undefined) return answer
+  if (!doubled) return { ...answer, next: `${String(answer.next)}${RESENT_UNWATCHED}` }
+  return { ...answer, possible_double_charge: { task_ids: state.appearedIds },
+    next: `${String(answer.next)}${RESENT_UNWATCHED}`
+      + '这是余额不足后的重交，同一包出现了不止一个新任务，可能重复扣费。先用 jubian_video task 逐个读 new_task_ids 里的任务，'
+      + '记下每个任务的实际扣费 real_cost、状态和创建时间；再照这个意思告诉用户，把任务 ID 和金额填进去：'
+      + '「这一包剧变那边建了 N 个任务（任务 ID：…，各扣 … 元），可能多扣了一次。请在剧变网页（web.jubianai.net）这个项目的视频任务列表里'
+      + '按这些任务 ID 核对；确认重复后，把项目名、这几个任务 ID、扣费金额和时间发给对接剧变的同事或剧变客服，申请退回多扣的那一笔。'
+      + 'Muse 不能代为退款。」' }
+}
+
+/** What a resend's answer adds: it is not followed by the generation watch, so its result is read back by hand. */
+const RESENT_UNWATCHED = '这一包是余额不足后的重交，不进后台出片跟进，出片后不会自动通知：过一会儿用 jubian_video subtasks 回读它的出片结果。'
+
+/** Who resends a package after a balance refusal, as the ledger records it. */
+const REFUSAL_ACTOR = 'tool-jubian'
+
+/** How a package 剧变 refused for an insufficient balance is sent again. */
+const BALANCE_RESUBMIT = '这一包是剧变以账户余额不足拒绝的。用户充值后明确要求重新提交时，用同一个 preview_path 和 idempotency_key 再调 submit_video，'
+  + '带上 resubmit_basis（用户要求重交的原话）和第一次的 estimated_cost_cny、estimate_basis；工具先对账，确认那次没建任务才重发。'
+  + '不要换 key、新建卡或改用批量提交绕过。'
+
+function balanceRefused(record: JubianLedgerRecord): boolean {
+  return record.method === 'storyboard_native_submit' && record.refusal === 'insufficient_balance'
+    && (record.outcome === 'unknown' || record.outcome === 'not_sent')
+}
+
+/**
+ * What a balance refusal tells the agent: which 剧变 account has no money, read with free GETs and never its token, that
+ * the package was not submitted and the project budget is not the cause, and how the person's request resends it.
+ * @param client - 剧变 client holding the stored sign-in.
+ * @param args - The submission's estimate, repeated on a resend.
+ * @param signal - Read cancellation.
+ * @returns The refusal fields of the submission result.
+ */
+async function balanceRefusalReport(client: JubianClient, args: CostEstimate, signal: AbortSignal | undefined):
+Promise<Record<string, unknown>> {
+  const funds = await readAccountFunds(client, undefined, signal)
+  const account = funds.jubian_account.status === 'read'
+    ? { user_name: funds.jubian_account.user_name, nick_name: funds.jubian_account.nick_name } : null
+  const name = account === null ? '' : `「${account.nick_name ?? account.user_name}」`
+  return { status: 'balance_refused', refusal: 'insufficient_balance', account,
+    available_cny: funds.jubian.status === 'read' ? funds.jubian.available_cny : null,
+    resubmit_estimate: { estimated_cost_cny: args.estimated_cost_cny ?? null, estimate_basis: args.estimate_basis ?? null },
+    next: `剧变时代账户（连接器里登录的${name || '那个账户'}）可用余额不足，剧变拒绝了这一包，没有提交成功；这跟 Muse 的项目预算无关。`
+      + '停下：不重试、不换 key、不新建卡、不改用批量提交。照这个意思告诉用户，并说明是哪个账户：'
+      + '「剧变账户余额不够，这一包没交上去，跟项目预算无关；充值后告诉我，我再提交这一包。」'
+      + BALANCE_RESUBMIT }
 }
 
 /**

@@ -8,7 +8,8 @@ export { AUTHORIZATION_FILE, SPENDING_METHODS, authorizationPathFor, centsOf, ch
 export type { BudgetAuthorization, BudgetDecision, ProjectAuthorization, BudgetApproval, ProjectBudgetUpdate } from './budget.ts'
 export type { ProjectBudget } from './types.ts'
 export type { JubianActualCharge, JubianLedgerBegin, JubianLedgerBeginResult, JubianLedgerMethod, JubianLedgerOptions,
-  JubianLedgerRecord, JubianLedgerSettlement, JubianLedgerTaskCharge, JubianTaskCost, UnbudgetedProjectPolicy } from './ledger.ts'
+  JubianLedgerRecord, JubianLedgerRefusalClearance, JubianLedgerRefusalResumeEvidence, JubianLedgerSettlement, JubianLedgerTaskCharge,
+  JubianTaskCost, UnbudgetedProjectPolicy } from './ledger.ts'
 export { JUBIAN_DEFAULT_BASE_URL, JubianClient } from './client.ts'
 export type { JubianClientOptions, JubianEnvelopeLayout, JubianRequest, JubianResponse } from './client.ts'
 export { workspacePipelineToken, workspaceJubianClient, configuredJubianClient } from './workspace.ts'

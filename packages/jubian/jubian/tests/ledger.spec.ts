@@ -260,6 +260,101 @@ describe('JubianLedger', () => {
       reconciliation_evidence_sha256: abort.reconciliationEvidenceSha256 })
   })
 
+  it('clears a video balance refusal proven to have created no task, then resumes the same key once per refusal', async () => {
+    const ledger = new JubianLedger({ root })
+    const input = { idempotencyKey: 'balance', method: 'storyboard_native_submit' as const,
+      requestSha256: `sha256:${'4'.repeat(64)}`, scriptId: 2708, quotedAmount: '3.00', quoteUnit: 'CNY',
+      beforeTaskIds: ['335000'] }
+    const began = await ledger.begin(input)
+    const refused = { httpStatus: 200, applicationCode: 500, responseSha256: `sha256:${'5'.repeat(64)}`,
+      outcome: 'unknown' as const, refusal: 'insufficient_balance' as const }
+    await ledger.settle(input.idempotencyKey, refused)
+    expect(await ledger.find(input.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance',
+      application_code: 500 })
+    // The refused request still reserves its estimate until the clearance proves it created no task.
+    expect(await ledger.unresolved()).toHaveLength(1)
+    expect(await ledger.pendingBalanceRefusalClearance(input.idempotencyKey)).toBeUndefined()
+
+    const clearance = { recordId: began.record.record_id, idempotencyKey: input.idempotencyKey, method: input.method,
+      requestSha256: input.requestSha256, actor: 'tool-jubian', reconciliationEvidenceSha256: `sha256:${'6'.repeat(64)}` }
+    expect(await ledger.clearBalanceRefusal(clearance)).toMatchObject({ outcome: 'not_sent', refusal: 'insufficient_balance' })
+    expect(await ledger.find(input.idempotencyKey)).toMatchObject({ outcome: 'not_sent' })
+    expect(await ledger.unresolved()).toEqual([])
+    expect(await ledger.pendingBalanceRefusalClearance(input.idempotencyKey)).toEqual(clearance)
+    // A clearance stands until a resume consumes it; a second one cannot be written over it.
+    await expect(ledger.clearBalanceRefusal(clearance)).rejects.toThrow('only an unresolved video submission')
+
+    const evidence = { recovery: 'balance_refusal' as const, recordId: clearance.recordId, actor: clearance.actor,
+      reconciliationEvidenceSha256: clearance.reconciliationEvidenceSha256 }
+    await expect(ledger.resumeChecked(input.idempotencyKey, { ...evidence, actor: 'another' }, async () => input))
+      .rejects.toThrow('differs from the balance-refusal clearance')
+    expect(await ledger.resumeChecked(input.idempotencyKey, evidence, async () => input)).toEqual(
+      expect.objectContaining({ record_id: began.record.record_id, outcome: null, http_status: null }))
+    expect(await ledger.find(input.idempotencyKey)).not.toHaveProperty('refusal')
+    await expect(ledger.resumeChecked(input.idempotencyKey, evidence, async () => input))
+      .rejects.toThrow('no unconsumed balance-refusal clearance')
+
+    // Refused again after the resume: the new refusal can be cleared and resumed in turn.
+    await ledger.settle(input.idempotencyKey, refused)
+    const again = { ...clearance, reconciliationEvidenceSha256: `sha256:${'7'.repeat(64)}` }
+    expect(await ledger.clearBalanceRefusal(again)).toMatchObject({ outcome: 'not_sent' })
+    await ledger.resumeChecked(input.idempotencyKey, { ...evidence, reconciliationEvidenceSha256: again.reconciliationEvidenceSha256 },
+      async () => input)
+    await ledger.settle(input.idempotencyKey, { httpStatus: 200, applicationCode: 200, responseSha256: null, outcome: 'accepted' })
+    expect(await ledger.find(input.idempotencyKey)).toMatchObject({ outcome: 'accepted', before_task_ids: ['335000'] })
+    expect(await ledger.find(input.idempotencyKey)).not.toHaveProperty('refusal')
+    await expect(ledger.clearBalanceRefusal(again)).rejects.toThrow('only an unresolved video submission')
+
+    const lines = (await readFile((await ledger.files())[0]!, 'utf8')).trim().split('\n')
+      .map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(lines.map(line => line.phase)).toEqual(['begin', 'settle', 'balance_refusal_cleared', 'resume', 'settle',
+      'balance_refusal_cleared', 'resume', 'settle'])
+    expect(lines[1]).toMatchObject({ refusal: 'insufficient_balance' })
+    expect(lines[3]).toMatchObject({ recovery: 'balance_refusal', actor: 'tool-jubian' })
+  })
+
+  it('clears only a video submission whose latest answer was a balance refusal, with matching identity and a digest', async () => {
+    const ledger = new JubianLedger({ root })
+    const video = { idempotencyKey: 'video', method: 'storyboard_native_submit' as const,
+      requestSha256: `sha256:${'8'.repeat(64)}`, scriptId: 2708 }
+    const began = await ledger.begin(video)
+    const clearance = { recordId: began.record.record_id, idempotencyKey: video.idempotencyKey, method: video.method,
+      requestSha256: video.requestSha256, actor: 'tool-jubian', reconciliationEvidenceSha256: `sha256:${'9'.repeat(64)}` }
+    // An open intent and a timeout carry no refusal.
+    await expect(ledger.clearBalanceRefusal(clearance)).rejects.toThrow('only an unresolved video submission')
+    await ledger.settle(video.idempotencyKey, { httpStatus: null, applicationCode: null, responseSha256: null, outcome: 'unknown' })
+    await expect(ledger.clearBalanceRefusal(clearance)).rejects.toThrow('only an unresolved video submission')
+    // An accepted answer never records a refusal, even when one is offered.
+    await ledger.settle(video.idempotencyKey, { httpStatus: 200, applicationCode: 200, responseSha256: null, outcome: 'accepted',
+      refusal: 'insufficient_balance' })
+    expect(await ledger.find(video.idempotencyKey)).not.toHaveProperty('refusal')
+    await expect(ledger.clearBalanceRefusal(clearance)).rejects.toThrow('only an unresolved video submission')
+
+    const image = { idempotencyKey: 'image', method: 'image_generate' as const, requestSha256: `sha256:${'a'.repeat(64)}` }
+    const imageBegan = await ledger.begin(image)
+    await ledger.settle(image.idempotencyKey, { httpStatus: 200, applicationCode: 500, responseSha256: null, outcome: 'unknown',
+      refusal: 'insufficient_balance' })
+    await expect(ledger.clearBalanceRefusal({ ...clearance, recordId: imageBegan.record.record_id, idempotencyKey: image.idempotencyKey,
+      method: image.method, requestSha256: image.requestSha256 })).rejects.toThrow('only an unresolved video submission')
+
+    const refused = { idempotencyKey: 'refused', method: 'storyboard_native_submit' as const, requestSha256: `sha256:${'b'.repeat(64)}` }
+    const refusedBegan = await ledger.begin(refused)
+    await ledger.settle(refused.idempotencyKey, { httpStatus: 200, applicationCode: 500, responseSha256: null, outcome: 'unknown',
+      refusal: 'insufficient_balance' })
+    const proof = { recordId: refusedBegan.record.record_id, idempotencyKey: refused.idempotencyKey, method: refused.method,
+      requestSha256: refused.requestSha256, actor: 'tool-jubian', reconciliationEvidenceSha256: `sha256:${'c'.repeat(64)}` }
+    await expect(ledger.clearBalanceRefusal({ ...proof, reconciliationEvidenceSha256: 'not-a-digest' })).rejects.toThrow('SHA-256')
+    await expect(ledger.clearBalanceRefusal({ ...proof, actor: ' ' })).rejects.toThrow('nonempty')
+    await expect(ledger.clearBalanceRefusal({ ...proof, recordId: 'another' })).rejects.toThrow('identity differs')
+    await expect(ledger.clearBalanceRefusal({ ...proof, idempotencyKey: 'absent' })).rejects.toThrow('no matching intent')
+    expect(await ledger.find(refused.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance' })
+    // A forged clearance line for another record is ignored when folding.
+    await appendFile((await ledger.files())[0]!, `${JSON.stringify({ phase: 'balance_refusal_cleared', record_id: 'forged',
+      idempotency_key: refused.idempotencyKey, method: refused.method, request_sha256: refused.requestSha256, actor: 'x',
+      reconciliation_evidence_sha256: proof.reconciliationEvidenceSha256 })}\n`)
+    expect(await ledger.find(refused.idempotencyKey)).toMatchObject({ outcome: 'unknown' })
+  })
+
   it('rejects mismatched recovery evidence and prepared intent identity without appending', async () => {
     const ledger = new JubianLedger({ root })
     const input: JubianLedgerBegin = { idempotencyKey: 'bound', method: 'image_generate',

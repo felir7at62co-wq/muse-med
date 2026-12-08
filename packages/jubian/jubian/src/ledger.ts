@@ -77,8 +77,13 @@ export interface JubianLedgerRecord {
   application_code: number | null
   /** Response body hash, filled by the settle line. */
   response_sha256: string | null
-  /** Accepted, unresolved, proven not sent, or awaiting settlement. */
+  /**
+   * Accepted, unresolved, proven not sent, or awaiting settlement. A video submission 剧变 refused for an insufficient
+   * balance turns `not_sent` once {@link JubianLedger.clearBalanceRefusal} records that it created no task.
+   */
   outcome: 'accepted' | 'unknown' | 'not_sent' | null
+  /** Present while the latest settlement was 剧变's explicit refusal for an insufficient account balance. */
+  refusal?: 'insufficient_balance'
   /** Provider tasks this request created, once identified; absent until the first one is. */
   task_ids?: number[]
   /** Actual charges read from those tasks' rows, at most one per task; absent until the first is read. */
@@ -170,6 +175,39 @@ export interface JubianLedgerSettlement {
   applicationCode: number | null
   responseSha256: string | null
   outcome: 'accepted' | 'unknown'
+  /** Set when 剧变 answered with an explicit refusal for an insufficient account balance; the outcome stays `unknown`. */
+  refusal?: 'insufficient_balance'
+}
+
+/**
+ * Trusted Host evidence that one native video submission 剧变 refused for an insufficient balance created no task: two
+ * complete, equal task-list reads taken after the refusal show no new task related to its storyboard and none matching
+ * its package.
+ */
+export interface JubianLedgerRefusalClearance {
+  /** Exact identity of the existing intent. */
+  recordId: string
+  /** Exact idempotency key of the existing intent. */
+  idempotencyKey: string
+  /** Method repeated from the intent; only `storyboard_native_submit` is recoverable this way. */
+  method: JubianLedgerMethod
+  /** Exact request-body hash repeated from the intent. */
+  requestSha256: string
+  /** Trusted Host actor that read the task lists. */
+  actor: string
+  /** Hash of the task-list evidence the clearance rests on. */
+  reconciliationEvidenceSha256: string
+}
+
+/** Evidence required to consume one balance-refusal clearance; each clearance is consumed at most once. */
+export interface JubianLedgerRefusalResumeEvidence {
+  recovery: 'balance_refusal'
+  /** Exact identity of the intent being resumed. */
+  recordId: string
+  /** Actor recorded by the clearance. */
+  actor: string
+  /** Reconciliation-evidence hash recorded by the clearance. */
+  reconciliationEvidenceSha256: string
 }
 
 /** Trusted Host evidence that an unresolved image request stopped before dispatch. */
@@ -235,6 +273,9 @@ interface FoldedLedgerRecord {
   record: JubianLedgerRecord | undefined
   preDispatchAbort: JubianLedgerPreDispatchAbort | undefined
   resumed: boolean
+  /** The latest balance-refusal clearance, and whether a resume consumed it. */
+  refusalClearance: JubianLedgerRefusalClearance | undefined
+  refusalResumed: boolean
 }
 
 function sameIntentIdentity(record: JubianLedgerRecord, line: Record<string, unknown>): boolean {
@@ -242,6 +283,14 @@ function sameIntentIdentity(record: JubianLedgerRecord, line: Record<string, unk
     && line.idempotency_key === record.idempotency_key
     && line.method === record.method
     && line.request_sha256 === record.request_sha256
+}
+
+function clearanceEvidence(line: Record<string, unknown>): JubianLedgerRefusalClearance | undefined {
+  if (typeof line.record_id !== 'string' || typeof line.idempotency_key !== 'string'
+    || typeof line.method !== 'string' || typeof line.request_sha256 !== 'string'
+    || typeof line.actor !== 'string' || typeof line.reconciliation_evidence_sha256 !== 'string') return undefined
+  return { recordId: line.record_id, idempotencyKey: line.idempotency_key, method: line.method as JubianLedgerMethod,
+    requestSha256: line.request_sha256, actor: line.actor, reconciliationEvidenceSha256: line.reconciliation_evidence_sha256 }
 }
 
 function recoveryEvidence(line: Record<string, unknown>): JubianLedgerPreDispatchAbort | undefined {
@@ -264,6 +313,8 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
   let record: JubianLedgerRecord | undefined
   let preDispatchAbort: JubianLedgerPreDispatchAbort | undefined
   let resumed = false
+  let refusalClearance: JubianLedgerRefusalClearance | undefined
+  let refusalResumed = false
   for (const line of lines) {
     if (line.phase === 'begin') {
       const beforeTaskIds = line.before_task_ids
@@ -290,12 +341,37 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
       }
       preDispatchAbort = undefined
       resumed = false
+      refusalClearance = undefined
+      refusalResumed = false
     } else if (line.phase === 'settle' && record !== undefined && record.outcome !== 'not_sent'
       && record.idempotency_key === line.idempotency_key
       && (line.outcome === 'accepted' || line.outcome === 'unknown')) {
-      record = { ...record, http_status: line.http_status as number | null,
+      const { refusal: _earlier, ...settled } = record
+      record = { ...settled, http_status: line.http_status as number | null,
         application_code: line.application_code as number | null,
-        response_sha256: line.response_sha256 as string | null, outcome: line.outcome }
+        response_sha256: line.response_sha256 as string | null, outcome: line.outcome,
+        ...(line.outcome === 'unknown' && line.refusal === 'insufficient_balance' ? { refusal: 'insufficient_balance' as const } : {}) }
+    } else if (line.phase === 'balance_refusal_cleared' && record !== undefined
+      && record.method === 'storyboard_native_submit' && record.outcome === 'unknown'
+      && record.refusal === 'insufficient_balance' && (refusalClearance === undefined || refusalResumed)
+      && sameIntentIdentity(record, line)) {
+      const evidence = clearanceEvidence(line)
+      if (evidence !== undefined) {
+        refusalClearance = evidence
+        refusalResumed = false
+        record = { ...record, outcome: 'not_sent' }
+      }
+    } else if (line.phase === 'resume' && line.recovery === 'balance_refusal' && record !== undefined
+      && refusalClearance !== undefined && !refusalResumed && record.outcome === 'not_sent' && sameIntentIdentity(record, line)
+      && line.actor === refusalClearance.actor
+      && line.reconciliation_evidence_sha256 === refusalClearance.reconciliationEvidenceSha256
+      && line.script_id === record.script_id && line.quoted_amount === record.quoted_amount
+      && line.quote_unit === record.quote_unit && line.quote_standard_id === record.quote_standard_id) {
+      const { refusal: _cleared, ...resumedRecord } = record
+      record = { ...resumedRecord,
+        quote_observed_at: typeof line.quote_observed_at === 'string' ? line.quote_observed_at : record.quote_observed_at,
+        http_status: null, application_code: null, response_sha256: null, outcome: null }
+      refusalResumed = true
     } else if (line.phase === 'pre_dispatch_abort' && record !== undefined && preDispatchAbort === undefined
       && record.method === 'image_generate' && record.outcome === 'unknown'
       && record.http_status === null && record.application_code === null && record.response_sha256 === null
@@ -305,7 +381,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         preDispatchAbort = evidence
         record = { ...record, outcome: 'not_sent' }
       }
-    } else if (line.phase === 'resume' && record !== undefined && preDispatchAbort !== undefined && !resumed
+    } else if (line.phase === 'resume' && line.recovery === undefined && record !== undefined && preDispatchAbort !== undefined && !resumed
       && record.outcome === 'not_sent' && sameIntentIdentity(record, line)
       && line.actor === preDispatchAbort.actor
       && line.guard_evidence_sha256 === preDispatchAbort.guardEvidenceSha256
@@ -332,22 +408,28 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         { task_id: taskId, amount: line.amount, observed_at: line.observed_at }] }
     }
   }
-  return { record, preDispatchAbort, resumed }
+  return { record, preDispatchAbort, resumed, refusalClearance, refusalResumed }
 }
 
 function fold(lines: Record<string, unknown>[]): JubianLedgerRecord | undefined {
   return foldState(lines).record
 }
 
+const SHA256 = /^(?:sha256:)?[a-f0-9]{64}$/u
+
 function requireRecoveryEvidence(input: JubianLedgerPreDispatchAbort | JubianLedgerResumeEvidence): void {
   if (!input.recordId.trim() || !input.actor.trim() || !input.guardEvidenceSha256.trim()
     || !input.reconciliationEvidenceSha256.trim()) {
     throw new Error('Jubian ledger: recovery identity, actor and evidence hashes must be nonempty')
   }
-  const sha256 = /^(?:sha256:)?[a-f0-9]{64}$/u
-  if (!sha256.test(input.guardEvidenceSha256) || !sha256.test(input.reconciliationEvidenceSha256)) {
+  if (!SHA256.test(input.guardEvidenceSha256) || !SHA256.test(input.reconciliationEvidenceSha256)) {
     throw new Error('Jubian ledger: recovery evidence hashes must be SHA-256 digests')
   }
+}
+
+function requireClearanceEvidence(input: JubianLedgerRefusalClearance | JubianLedgerRefusalResumeEvidence): void {
+  if (!input.recordId.trim() || !input.actor.trim()) throw new Error('Jubian ledger: clearance identity and actor must be nonempty')
+  if (!SHA256.test(input.reconciliationEvidenceSha256)) throw new Error('Jubian ledger: clearance evidence hash must be a SHA-256 digest')
 }
 
 function sameResumeIntent(record: JubianLedgerRecord, input: JubianLedgerBegin): boolean {
@@ -504,7 +586,8 @@ export class JubianLedger {
       await appendFile(this.fileFor(now), `${JSON.stringify({ phase: 'settle', idempotency_key: idempotencyKey,
         settled_at: now.toISOString(), http_status: settlement.httpStatus,
         application_code: settlement.applicationCode, response_sha256: settlement.responseSha256,
-        outcome: settlement.outcome })}\n`, 'utf8')
+        outcome: settlement.outcome,
+        ...(settlement.outcome === 'unknown' && settlement.refusal === 'insufficient_balance' ? { refusal: settlement.refusal } : {}) })}\n`, 'utf8')
     })
   }
 
@@ -621,33 +704,90 @@ export class JubianLedger {
   }
 
   /**
-   * Recheck authorization and consume a trusted pre-dispatch abort once.
+   * Record that a native video submission 剧变 refused for an insufficient balance created no task, so the same key may be
+   * sent again once the person asks for it. It is written only after two complete, equal task-list reads; the record
+   * then reads `not_sent` and reserves no project budget. The clearance stands until one {@link resumeChecked} consumes it
+   * and is never withdrawn; the resumed request settles again, and a new balance refusal may be cleared again.
+   * @param input - Existing intent identity and the reconciliation evidence.
+   * @returns The record folded to `not_sent` after the append succeeds.
+   */
+  async clearBalanceRefusal(input: JubianLedgerRefusalClearance): Promise<JubianLedgerRecord> {
+    requireClearanceEvidence(input)
+    return await withLedgerQueue(this.root, async () => {
+      const state = foldState(await this.linesFor(input.idempotencyKey))
+      const record = state.record
+      if (record === undefined) throw new Error('Jubian ledger: balance-refusal clearance has no matching intent')
+      if (record.method !== 'storyboard_native_submit' || record.outcome !== 'unknown' || record.refusal !== 'insufficient_balance') {
+        throw new Error('Jubian ledger: only an unresolved video submission refused for an insufficient balance can be cleared')
+      }
+      if (input.recordId !== record.record_id || input.method !== record.method || input.requestSha256 !== record.request_sha256) {
+        throw new Error('Jubian ledger: balance-refusal clearance identity differs from the intent')
+      }
+      const now = new Date()
+      const event = { phase: 'balance_refusal_cleared', record_id: record.record_id,
+        idempotency_key: record.idempotency_key, method: record.method, request_sha256: record.request_sha256,
+        actor: input.actor, reconciliation_evidence_sha256: input.reconciliationEvidenceSha256, cleared_at: now.toISOString() }
+      await mkdir(this.root, { recursive: true })
+      await appendFile(this.fileFor(now), `${JSON.stringify(event)}\n`, 'utf8')
+      return { ...record, outcome: 'not_sent' }
+    })
+  }
+
+  /**
+   * The balance-refusal clearance a resume has not consumed yet.
+   * @param idempotencyKey - Key of the record.
+   * @returns The clearance, or undefined when the record has none waiting.
+   */
+  async pendingBalanceRefusalClearance(idempotencyKey: string): Promise<JubianLedgerRefusalClearance | undefined> {
+    const state = foldState(await this.linesFor(idempotencyKey))
+    return state.record?.outcome === 'not_sent' && !state.refusalResumed ? state.refusalClearance : undefined
+  }
+
+  /**
+   * Recheck authorization and consume a trusted pre-dispatch abort or balance-refusal clearance once.
    * Preparation runs while the `not_sent` record does not reserve budget. Its
    * returned intent must repeat the original key, method, body, project and quote;
    * only quote observation time may advance.
    * @param idempotencyKey - Exact key of the record being resumed.
-   * @param evidence - Exact abort identity and evidence hashes.
+   * @param evidence - Exact abort or clearance identity and evidence hashes.
    * @param prepare - Revalidates the current guard and budget before the resume append.
    * @returns The original record folded back to an unsettled state.
    */
-  async resumeChecked(idempotencyKey: string, evidence: JubianLedgerResumeEvidence,
+  async resumeChecked(idempotencyKey: string, evidence: JubianLedgerResumeEvidence | JubianLedgerRefusalResumeEvidence,
     prepare: () => Promise<JubianLedgerBegin>): Promise<JubianLedgerRecord> {
-    requireRecoveryEvidence(evidence)
+    if ('recovery' in evidence) requireClearanceEvidence(evidence)
+    else requireRecoveryEvidence(evidence)
     return await withLedgerQueue(this.root, async () => {
       const lines = await this.linesFor(idempotencyKey)
       const state = foldState(lines)
       const record = state.record
       if (record === undefined) throw new Error('Jubian ledger: resume has no matching intent')
-      if (state.resumed) throw new Error('Jubian ledger: pre-dispatch abort was already resumed')
-      if (state.preDispatchAbort === undefined || record.outcome !== 'not_sent') {
-        throw new Error('Jubian ledger: record has no trusted pre-dispatch abort')
-      }
-      const abort = state.preDispatchAbort
-      if (evidence.recordId !== record.record_id || evidence.recordId !== abort.recordId
-        || evidence.actor !== abort.actor
-        || evidence.guardEvidenceSha256 !== abort.guardEvidenceSha256
-        || evidence.reconciliationEvidenceSha256 !== abort.reconciliationEvidenceSha256) {
-        throw new Error('Jubian ledger: resume evidence differs from the pre-dispatch abort')
+      let proof: Record<string, string>
+      if ('recovery' in evidence) {
+        const clearance = state.refusalClearance
+        if (clearance === undefined || state.refusalResumed || record.outcome !== 'not_sent') {
+          throw new Error('Jubian ledger: record has no unconsumed balance-refusal clearance')
+        }
+        if (evidence.recordId !== record.record_id || evidence.recordId !== clearance.recordId || evidence.actor !== clearance.actor
+          || evidence.reconciliationEvidenceSha256 !== clearance.reconciliationEvidenceSha256) {
+          throw new Error('Jubian ledger: resume evidence differs from the balance-refusal clearance')
+        }
+        proof = { recovery: 'balance_refusal', actor: clearance.actor,
+          reconciliation_evidence_sha256: clearance.reconciliationEvidenceSha256 }
+      } else {
+        if (state.resumed) throw new Error('Jubian ledger: pre-dispatch abort was already resumed')
+        if (state.preDispatchAbort === undefined || record.outcome !== 'not_sent') {
+          throw new Error('Jubian ledger: record has no trusted pre-dispatch abort')
+        }
+        const abort = state.preDispatchAbort
+        if (evidence.recordId !== record.record_id || evidence.recordId !== abort.recordId
+          || evidence.actor !== abort.actor
+          || evidence.guardEvidenceSha256 !== abort.guardEvidenceSha256
+          || evidence.reconciliationEvidenceSha256 !== abort.reconciliationEvidenceSha256) {
+          throw new Error('Jubian ledger: resume evidence differs from the pre-dispatch abort')
+        }
+        proof = { actor: abort.actor, guard_evidence_sha256: abort.guardEvidenceSha256,
+          reconciliation_evidence_sha256: abort.reconciliationEvidenceSha256 }
       }
       const input = await prepare()
       if (!sameResumeIntent(record, input)) {
@@ -659,11 +799,11 @@ export class JubianLedger {
         quoted_amount: record.quoted_amount, quote_unit: record.quote_unit,
         quote_standard_id: record.quote_standard_id,
         quote_observed_at: input.quoteObservedAt ?? record.quote_observed_at,
-        actor: abort.actor, guard_evidence_sha256: abort.guardEvidenceSha256,
-        reconciliation_evidence_sha256: abort.reconciliationEvidenceSha256, resumed_at: now.toISOString() }
+        ...proof, resumed_at: now.toISOString() }
       await mkdir(this.root, { recursive: true })
       await appendFile(this.fileFor(now), `${JSON.stringify(event)}\n`, 'utf8')
-      return { ...record, quote_observed_at: event.quote_observed_at,
+      const { refusal: _cleared, ...resumed } = record
+      return { ...resumed, quote_observed_at: event.quote_observed_at,
         http_status: null, application_code: null, response_sha256: null, outcome: null }
     })
   }

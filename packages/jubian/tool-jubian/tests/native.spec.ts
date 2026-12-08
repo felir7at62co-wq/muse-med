@@ -1225,6 +1225,128 @@ describe('submit_video', () => {
     expect(await ledger.records()).toHaveLength(1)
   })
 
+  describe('a balance refusal', () => {
+    const refuse = (): Response => new Response(JSON.stringify({ code: 500, msg: '余额不足，请充值', data: null }), { status: 200 })
+    const estimate = { estimated_cost_cny: '3.00', estimate_basis: 'Seedance 2.5 720p 每秒约 ¥0.30，10 秒' }
+
+    async function refused(provider: FakeProvider) {
+      const file = await prepared(provider)
+      provider.putResponse = refuse
+      const args = { preview_path: file.previewPath, idempotency_key: file.idempotencyKey, ...estimate }
+      const first = await submitVideoMethod(clientFor(provider), ledger, args)
+      return { file, args, first }
+    }
+
+    it('stops, says the 剧变 account has no money and the project budget is not the cause, and keeps the refusal', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { file, args, first } = await refused(provider)
+      expect(first).toMatchObject({ status: 'balance_refused', refusal: 'insufficient_balance', put_sent: true, put_outcome: 'unknown',
+        task_id: null, account: null, available_cny: null, put_error: { code: 'INSUFFICIENT_BALANCE' },
+        resubmit_estimate: { estimated_cost_cny: '3.00', estimate_basis: estimate.estimate_basis } })
+      expect(String(first.next)).toContain('跟 Muse 的项目预算无关')
+      expect(String(first.next)).toContain('充值后告诉我，我再提交这一包')
+      expect(String(first.next)).toContain('resubmit_basis')
+      expect(await ledger.find(file.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance',
+        application_code: 500, http_status: 200 })
+      // The same call again only reconciles, and says how the person's request resends the package.
+      const again = await submitVideoMethod(clientFor(provider), ledger, args)
+      expect(again).toMatchObject({ replayed: true, refusal: 'insufficient_balance' })
+      expect(String(again.next)).toContain('resubmit_basis')
+      expect(putCalls(provider)).toHaveLength(1)
+    })
+
+    it('resends the same key once the person asks and two full task lists show the refusal created no task', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { file, args } = await refused(provider)
+      delete provider.putResponse
+      provider.onPut = (payload) => {
+        provider.tasks.push({ id: 335400, scriptId: 2708, taskType: 1 })
+        provider.subtasks['335400'] = [childOf(payload)]
+      }
+      const resent = await submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '充好了，重新提交这一包' })
+      expect(resent).toMatchObject({ status: 'submitted', task_id: '335400', put_outcome: 'accepted' })
+      expect(resent).not.toHaveProperty('possible_double_charge')
+      expect(String(resent.next)).toContain('用 jubian_video subtasks 回读它的出片结果')
+      expect(putCalls(provider)).toHaveLength(2)
+      expect(putCalls(provider)[1]?.body).toEqual(putCalls(provider)[0]?.body)
+      expect(await ledger.find(file.idempotencyKey)).toMatchObject({ outcome: 'accepted', task_ids: [335400] })
+      expect(await ledger.find(file.idempotencyKey)).not.toHaveProperty('refusal')
+      // Accepted now: the key only reconciles, with or without a resend request.
+      await expect(submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '再交一次' }))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(putCalls(provider)).toHaveLength(2)
+    })
+
+    it('names every new task of a resend that finds more than one, as a possible double charge with steps for the person', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { args } = await refused(provider)
+      delete provider.putResponse
+      provider.onPut = (payload) => {
+        for (const id of [335410, 335411]) {
+          provider.tasks.push({ id, scriptId: 2708, taskType: 1 })
+          provider.subtasks[String(id)] = [childOf(payload)]
+        }
+      }
+      const resent = await submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '充好了，重新提交' })
+      expect(resent).toMatchObject({ put_sent: true, possible_double_charge: { task_ids: ['335410', '335411'] } })
+      expect(String(resent.next)).toContain('jubian_video task 逐个读 new_task_ids')
+      expect(String(resent.next)).toContain('申请退回多扣的那一笔')
+      expect(putCalls(provider)).toHaveLength(2)
+    })
+
+    it('refused again on the resend, stops again and can be resent after the next top-up', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { file, args } = await refused(provider)
+      const resend = { ...args, resubmit_basis: '充好了，重新提交' }
+      expect(await submitVideoMethod(clientFor(provider), ledger, resend)).toMatchObject({ status: 'balance_refused' })
+      expect(await ledger.find(file.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance' })
+      delete provider.putResponse
+      expect(await submitVideoMethod(clientFor(provider), ledger, resend)).toMatchObject({ put_sent: true, put_outcome: 'accepted' })
+      expect(putCalls(provider)).toHaveLength(3)
+    })
+
+    it('does not resend when the storyboard gained a task after the refusal, and leaves the refusal recorded', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { file, args } = await refused(provider)
+      delete provider.putResponse
+      provider.tasks.push({ id: 335401, scriptId: 2708, taskType: 1, storyboardId: STORYBOARD.id })
+      provider.subtasks['335401'] = [savedChild(provider)]
+      const resent = await submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '重新提交' })
+      expect(resent).toMatchObject({ put_sent: false })
+      expect(['already_submitted', 'reconcile_conflict']).toContain(resent.status)
+      expect(putCalls(provider)).toHaveLength(1)
+      expect(await ledger.find(file.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance' })
+    })
+
+    it('does not resend when the two task-list reads differ', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const { file, args } = await refused(provider)
+      delete provider.putResponse
+      let reads = 0
+      provider.onTaskList = () => {
+        reads += 1
+        if (reads === 2) provider.tasks.push({ id: 335402, scriptId: 2708, taskType: 1, storyboardId: 1 })
+      }
+      expect(await submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '重新提交' }))
+        .toMatchObject({ status: 'reconcile_required', task_id: null })
+      expect(putCalls(provider)).toHaveLength(1)
+      expect(await ledger.find(file.idempotencyKey)).toMatchObject({ outcome: 'unknown', refusal: 'insufficient_balance' })
+    })
+
+    it('never resends a package whose failure was not a balance refusal, nor without the person\'s words', async () => {
+      const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+      const file = await prepared(provider)
+      provider.onPut = () => { throw new Error('Lost response') }
+      const args = { preview_path: file.previewPath, idempotency_key: file.idempotencyKey }
+      expect(await submitVideoMethod(clientFor(provider), ledger, args)).toMatchObject({ status: 'reconcile_required' })
+      await expect(submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '重新提交' }))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(submitVideoMethod(clientFor(provider), ledger, { ...args, resubmit_basis: '  ' }))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(putCalls(provider)).toHaveLength(1)
+    })
+  })
+
   it('rejects a historical empty preview without ledger writes or any HTTP request', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     const { previewPath } = await prepared(provider)

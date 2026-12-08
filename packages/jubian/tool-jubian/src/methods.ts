@@ -138,6 +138,8 @@ export interface MethodArgs {
   estimated_cost_cny?: string
   /** Current price and usage assumptions supporting the reservation. */
   estimate_basis?: string
+  /** The person's own words asking to resend a package 剧变 refused for an insufficient balance. */
+  resubmit_basis?: string
   /** Optional override for the declared or saved project image style. */
   image_style?: ImageStyle
   /** Exact live image specification, used when ratio and resolution are ambiguous. */
@@ -2073,7 +2075,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return { ...await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend),
+        estimate_basis: args.estimate_basis, resubmit_basis: args.resubmit_basis },
+      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend),
       canonical_method: method }
     }
     case 'select_assets': {
@@ -2091,7 +2094,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend)
+        estimate_basis: args.estimate_basis, resubmit_basis: args.resubmit_basis },
+      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend)
     }
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },

@@ -187,6 +187,11 @@ export interface WriteOptions {
     readonly guardEvidenceSha256: string
     readonly reconciliationEvidenceSha256: string
   } | undefined
+  /** The balance-refusal clearance of this exact native video key, which sending the same key again consumes. */
+  readonly refusalRecovery?: {
+    readonly actor: string
+    readonly reconciliationEvidenceSha256: string
+  } | undefined
 }
 
 /**
@@ -365,6 +370,8 @@ export async function writeUnderLedger(
     transport: { http_status: number | null; application_code: number | null }
     response_sha256: string | null
     data: unknown
+    /** Set when 剧变 answered with an explicit refusal for an insufficient account balance. */
+    refusal?: 'insufficient_balance'
   }>,
   quote?: () => {
     amount?: string
@@ -392,7 +399,9 @@ export async function writeUnderLedger(
     }
     return replayedWrite(existing, existing.outcome ?? 'unknown')
   }
-  if (existing?.outcome === 'not_sent'
+  const balanceRecovery = existing?.outcome === 'not_sent' && method === 'storyboard_native_submit'
+    && options?.refusalRecovery !== undefined
+  if (existing?.outcome === 'not_sent' && !balanceRecovery
     && (method !== 'image_generate' || options?.verifyReplayBody !== true
       || options.preDispatchRecovery === undefined)) {
     throw new JubianError('CONTRACT_CHANGED',
@@ -434,7 +443,11 @@ export async function writeUnderLedger(
     await options?.beforeReserve?.()
     return intent
   }
-  if (existing?.outcome === 'not_sent') {
+  if (existing?.outcome === 'not_sent' && balanceRecovery) {
+    const recovery = options.refusalRecovery
+    await ledger.resumeChecked(key, { recovery: 'balance_refusal', recordId: existing.record_id,
+      actor: recovery.actor, reconciliationEvidenceSha256: recovery.reconciliationEvidenceSha256 }, prepare)
+  } else if (existing?.outcome === 'not_sent') {
     const recovery = options?.preDispatchRecovery as NonNullable<WriteOptions['preDispatchRecovery']>
     await ledger.resumeChecked(key, {
       recordId: existing.record_id,
@@ -463,7 +476,8 @@ export async function writeUnderLedger(
     const http = response.transport.http_status
     const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
     await ledger.settle(key, { httpStatus: http, applicationCode: code,
-      responseSha256: response.response_sha256, outcome })
+      responseSha256: response.response_sha256, outcome,
+      ...(outcome === 'unknown' && response.refusal !== undefined ? { refusal: response.refusal } : {}) })
     return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
       budget: budgetSummary }
   } catch (error) {
