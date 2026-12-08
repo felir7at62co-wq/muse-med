@@ -3,10 +3,10 @@
 # holds commit COMMIT's services/muse-accounts. The release's own muse-accounts/node_modules is kept (package.json and its lock
 # file are r57's); integrations/, studio/ and the shared links are r57's. Root, on the server. Input in $OPS/incoming:
 # muse-accounts-<C10>.tar (git archive COMMIT services/muse-accounts), its SHA256SUMS, and expected-diff.txt (git diff
-# --name-status a7604feb38 COMMIT -- services/muse-accounts, as changed/added/removed lines relative to gateway/). Writes only $NEW
+# --name-status 9a6d5830e9 COMMIT -- services/muse-accounts, as changed/added/removed lines relative to gateway/). Writes only $NEW
 # (through $NEW.partial) and files under $OPS; never touches the unit, its drop-ins, /etc, /var/lib or another release.
 set -euo pipefail
-COMMIT=d069723a3813989d4319bc115579f5de5a909c45; C10=${COMMIT:0:10}
+COMMIT=c6c04ed9ad9bb14e9221b05e40b6677d87b75da2; C10=${COMMIT:0:10}
 R=/opt/muse/platform/releases; LIVE=$R/20261208-r57; NEW=$R/20261208-r58; PARTIAL=$NEW.partial
 SUB=gateway/services/muse-accounts
 OPS=/opt/muse/platform/operations/gateway-r58-20261208; IN=$OPS/incoming
