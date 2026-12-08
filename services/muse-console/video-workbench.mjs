@@ -130,7 +130,7 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
   /**
    * The price of one video job, nothing held.
    * @param {string} cookie Viewer's session cookie value.
-   * @param {object} job Video job fields (`model`, `prompt`, `duration_sec`, `resolution`, `ratio`, `audio`, `refs`, `clip`).
+   * @param {object} job Video job fields (`model`, `prompt`, `duration_sec`, `resolution`, `ratio`, `refs`, `clip`); sound is the model's own.
    * @param {{origin:string}} context The site's public origin.
    * @returns {Promise<{fen:number|null,basis:string,model:string}>} Quote.
    */
@@ -227,7 +227,7 @@ export function videoJob({project,episode,shot,refs,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
  const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
-  audio:params.audio??true,...refs.length?{refs:refs.slice(0,9)}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
+  ...refs.length?{refs:refs.slice(0,9)}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
   clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console'}};
 }
 

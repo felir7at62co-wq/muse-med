@@ -15,7 +15,7 @@ import type { MuseGenerationSaver } from '../src/generation-tools.ts'
 import type { MuseGenerationJobId, MuseGenerationRef, MusePortraitId } from '../src/generation-types.ts'
 import { MuseVideoBatches, videoBatchId } from '../src/video-batch.ts'
 import { writeMuseSession } from '../src/session.ts'
-import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier, videoModelSettings } from '../src/video-tools.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier, videoSettingsToSave } from '../src/video-tools.ts'
 import { videoGateway } from './video-gateway-fixture.ts'
 
 const contexts: Context[] = [], roots: string[] = [], open: MuseVideoBatches[] = []
@@ -72,7 +72,7 @@ async function fixture(setup: Setup = {}) {
 const shots = (label: string, count: number, seconds?: number) => ({ episode: label,
   shots: Array.from({ length: count }, (_, index) => ({ shot: `${index + 1}`, prompt: `第${label}集第${index + 1}镜`,
     ...(seconds === undefined ? {} : { duration_sec: seconds }) })) })
-const saved = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true, saved_at: '2026-11-27T10:00:00.000Z' }
+const saved = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script', saved_at: '2026-11-27T10:00:00.000Z' }
 type Agent = Awaited<ReturnType<typeof fixture>>['agent']
 /**
  * Batch notices a conversation received, in order, from its log. `turned` says a turn started after the notice arrived,
@@ -98,37 +98,41 @@ it('defers the three video tools and removes them on unload', async () => {
   expect(f.ctx.tools.schemas()).toEqual([])
 })
 
-it('asks for video settings, with the models and their prices, before a Bot\'s first batch, and spends nothing', async () => {
+it('stops before a Bot\'s first batch without a model, with the models, their quality notes and prices, and spends nothing', async () => {
   const f = await fixture()
   const result = await f.call('video_generate', { episodes: [shots('1', 1, 5)] })
-  expect(result).toMatchObject({ state: 'needs-settings', models: [{ id: 'seedance-2.0', price: { yuan_per_unit: 1 }, status: 'available' }, { id: 'seedance-2.5' }] })
-  expect(String(result.guidance)).toContain('video_settings set')
+  expect(result).toMatchObject({ state: 'needs-model', models: [{ id: 'seedance-2.0', price: { yuan_per_unit: 1 }, status: 'available' }, { id: 'seedance-2.5' }] })
+  expect(String(result.guidance)).toContain('Choose the model and resolution yourself from models by each one\'s quality note, measured stats, price per second and status, and resolution_note')
+  expect(String(result.guidance)).toContain('save it as this Bot\'s default with video_settings set')
   expect(f.gateway.client.videoEstimate).not.toHaveBeenCalled()
   expect(f.spend.ask).not.toHaveBeenCalled()
   expect(f.gateway.client.submit).not.toHaveBeenCalled()
 })
 
-it('reads and saves this Bot\'s video settings against the model list, keeping fields the person did not change', async () => {
+it('reads and saves this Bot\'s video settings against the model list, keeping fields left out, and takes no sound', async () => {
   const f = await fixture()
   expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok', settings: null, models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5' }] })
-  const first = await f.call('video_settings', { action: 'set', model: 'seedance-2.0', resolution: '720p', ratio: '9:16', audio: true })
-  expect(first).toMatchObject({ state: 'saved', settings: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script', audio: true } })
+  const first = await f.call('video_settings', { action: 'set', model: 'seedance-2.0', resolution: '720p', ratio: '9:16' })
+  expect(first).toMatchObject({ state: 'saved', settings: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 'script' } })
   expect(f.settings.set.mock.calls[0]!.slice(0, 2)).toEqual([f.agent.session.id, 'video'])
   expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0', seconds: 6 })).toMatchObject({ state: 'saved',
-    settings: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 6, audio: true } })
+    settings: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', seconds: 6 } })
   expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ settings: { seconds: 6, resolution: '720p' } })
   for (const args of [{ model: 'kling-9' }, { model: 'seedance-2.0', resolution: '4k' }, { model: 'seedance-2.0', seconds: 20 }, { resolution: '480p' }]) {
     expect(await f.call('video_settings', { action: 'set', ...args })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   }
   expect(f.settings.set).toHaveBeenCalledTimes(2)
+  for (const row of f.ctx.tools.schemas()) expect(JSON.stringify(row)).not.toContain('"audio":{')
 })
 
-it('refuses to save settings where no Bot speaks, and says parameters can be passed on each call instead', async () => {
+it('refuses to save settings where no Bot speaks, and says the model and resolution can be passed on each call instead', async () => {
   const absent = await fixture({ noSettings: true })
   const refused = await absent.call('video_settings', { action: 'set', model: 'seedance-2.0' })
   expect(refused).toMatchObject({ state: 'failed', code: 'not-a-bot' })
   expect(String(refused.guidance)).toContain('on each video_generate call')
   expect(await absent.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok', settings: null })
+  expect(await absent.call('video_generate', { quote: true, model: 'seedance-2.0', episodes: [shots('1', 1, 5)] }))
+    .toMatchObject({ state: 'quoted', view: { params: { model: 'seedance-2.0', resolution: null } } })
   const plain = await fixture()
   plain.settings.set.mockRejectedValueOnce(Object.assign(new Error('not a Bot'), { code: 'bot/not-a-bot' }))
   expect(await plain.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'not-a-bot' })
@@ -155,7 +159,7 @@ const closedVideo = (open: readonly string[] = []) => ({ image: { models: [] }, 
 ].map(entry => ({ ...entry, price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' },
   ...(open.includes(entry.id) ? { status: 'available' } : { status: 'unavailable', reason: CLOSED_REASON }) })) } })
 
-it('gives the gateway\'s reason when it runs no video model, and refuses a closed model before any estimate or charge', async () => {
+it('gives the gateway\'s reason when it runs no video model, and stops on a closed model before any estimate or charge', async () => {
   const f = await fixture({ saved })
   const client = await listedBy(closedVideo())
   f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
@@ -163,15 +167,20 @@ it('gives the gateway\'s reason when it runs no video model, and refuses a close
   expect(read).toMatchObject({ state: 'ok', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。`,
     models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', unavailable: { reason: CLOSED_REASON } }] })
   expect(String(read.guidance)).toContain('Tell the person that reason as written')
-  const refusal = { state: 'failed', code: 'invalid-input', reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：没有。` }
-  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject(refusal)
-  expect(await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
-  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject(refusal)
+  expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：没有。` })
+  const stopped = { state: 'model-unusable', reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：没有。`, model: 'seedance-2.0',
+    video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。` }
+  for (const args of [{ quote: true, episodes: [shots('1', 1, 5)] }, { episodes: [shots('1', 1, 5)] }]) {
+    const result = await f.call('video_generate', args)
+    expect(result).toMatchObject(stopped)
+    expect(String(result.guidance)).toContain('Tell the person that reason as written')
+  }
   const fresh = await fixture()
   fresh.gateway.client.models.mockImplementation(async signal => await client.models(signal))
   const asked = await fresh.call('video_generate', { episodes: [shots('1', 1, 5)] })
-  expect(asked).toMatchObject({ state: 'needs-settings', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。` })
-  expect(String(asked.guidance)).not.toContain('video_settings set,')
+  expect(asked).toMatchObject({ state: 'needs-model', video_unavailable: `网关现在没有能用的视频模型：${CLOSED_REASON}。` })
+  expect(String(asked.guidance)).toContain('do not choose or save a model until one can be used')
   for (const each of [f, fresh]) {
     expect(each.gateway.client.videoEstimate).not.toHaveBeenCalled()
     expect(each.gateway.client.submit).not.toHaveBeenCalled()
@@ -180,48 +189,87 @@ it('gives the gateway\'s reason when it runs no video model, and refuses a close
   expect(f.settings.set).not.toHaveBeenCalled()
 })
 
-it('passes the gateway\'s note on each video model to the agent and tells it to pass the note on', async () => {
+it('passes the gateway\'s quality note, remark and measurements on each video model, and its resolution remark, to the agent', async () => {
   const f = await fixture()
   const listed = closedVideo(['seedance-2.0', 'seedance-2.5'])
-  const client = await listedBy({ ...listed, video: { models: listed.video.models.map(entry =>
-    (entry.id === 'seedance-2.5' ? { ...entry, note: '审核较严，涉及真人形象容易被拒' } : entry)) } })
+  const few = { window_days: 30, jobs: 3, done: 3, failed: 0, enough: false }
+  const client = await listedBy({ ...listed, video: { resolution_note: '480p 便宜，是常用的', models: listed.video.models.map(entry => (entry.id === 'seedance-2.5'
+    ? { ...entry, note: '审核较严，涉及真人形象容易被拒', quality: '现在效果最好', stats: few } : { ...entry, quality: '  效果不如 2.5  ' })) } })
   f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
-  expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok',
-    models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5', note: '审核较严，涉及真人形象容易被拒' }] })
-  expect(f.ctx.tools.schemas().find(row => row.name === 'video_settings')?.description).toContain('a model\'s note is the gateway\'s remark')
+  expect(await f.call('video_settings', { action: 'get' })).toMatchObject({ state: 'ok', resolution_note: '480p 便宜，是常用的',
+    models: [{ id: 'seedance-2.0', quality: '效果不如 2.5' }, { id: 'seedance-2.5', note: '审核较严，涉及真人形象容易被拒', quality: '现在效果最好', stats: few }] })
+  // A call without a model stops with the same list and remark.
+  expect(await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5)] })).toMatchObject({ state: 'needs-model',
+    resolution_note: '480p 便宜，是常用的', models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5', stats: few }] })
+  const description = f.ctx.tools.schemas().find(row => row.name === 'video_settings')?.description
+  expect(description).toContain('quality note (how its results compare with the other models\')')
+  expect(description).toContain('with enough false there are too few jobs to go by')
+  expect(description).toContain('the gateway\'s note, such as stricter review of real faces')
+  expect(f.ctx.tools.schemas().find(row => row.name === 'video_generate')?.description)
+    .toContain('say in your reply in one sentence which one and why')
 })
 
-it('lists a closed model beside an open one without the closed notice, and names only the open one as usable', async () => {
-  const f = await fixture()
+it('stops on a saved model that closed, never switches by itself, and goes on with the open model the agent names', async () => {
+  const f = await fixture({ saved })
   const client = await listedBy(closedVideo(['seedance-2.5']))
   f.gateway.client.models.mockImplementation(async signal => await client.models(signal))
   const read = await f.call('video_settings', { action: 'get' })
   expect(read).toMatchObject({ state: 'ok', models: [{ id: 'seedance-2.0', unavailable: { reason: CLOSED_REASON } }, { id: 'seedance-2.5', status: 'available' }] })
   expect(read).not.toHaveProperty('video_unavailable')
   expect(read).not.toHaveProperty('guidance')
+  const stopped = await f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(stopped).toMatchObject({ state: 'model-unusable', reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：seedance-2.5。`,
+    model: 'seedance-2.0', resolution: '720p', models: [{ id: 'seedance-2.0' }, { id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1 } }] })
+  expect(stopped).not.toHaveProperty('video_unavailable')
+  expect(String(stopped.guidance)).toContain('nothing was tried in its place')
+  expect(String(stopped.guidance)).toContain('Call again with another one')
+  expect(f.gateway.client.videoEstimate).not.toHaveBeenCalled()
+  const quoted = await f.call('video_generate', { quote: true, model: 'seedance-2.5', episodes: [shots('1', 1, 5)] })
+  expect(quoted).toMatchObject({ state: 'quoted', view: { params: { model: 'seedance-2.5', resolution: '720p', ratio: '9:16' } } })
   expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.0' })).toMatchObject({ state: 'failed', code: 'invalid-input',
     reason: `seedance-2.0 暂不可用：${CLOSED_REASON}。能用的：seedance-2.5。` })
-  expect(await f.call('video_settings', { action: 'set', model: 'kling-9' })).toMatchObject({ state: 'failed', code: 'invalid-input',
-    reason: '网关现在没有视频模型 kling-9。能用的：seedance-2.5。' })
   expect(await f.call('video_settings', { action: 'set', model: 'seedance-2.5' })).toMatchObject({ state: 'saved' })
 })
 
-it('keeps each saved choice a newly picked model also takes, and refuses a model that cannot be used', () => {
-  const models = [{ id: 'narrow', resolutions: ['480p'], ratios: ['9:16'], durations: [4, 8], audio: false },
+it('stops on a resolution the model does not offer, and refuses a model a quoted batch cannot start on', async () => {
+  const f = await fixture({ saved: { ...saved, resolution: '1080p' } })
+  expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject({ state: 'model-unusable',
+    reason: 'seedance-2.0 没有 1080p，可选 480p、720p。' })
+  expect(await f.call('video_generate', { quote: true, resolution: '480p', episodes: [shots('1', 1, 5)] }))
+    .toMatchObject({ state: 'quoted', view: { params: { model: 'seedance-2.0', resolution: '480p' } } })
+  const quoted = await f.call('video_generate', { quote: true, resolution: '720p', episodes: [shots('1', 1, 5)] })
+  expect(await f.call('video_generate', { batch_id: quoted.batch_id, model: 'kling-9' })).toMatchObject({ state: 'failed', code: 'invalid-input',
+    reason: '网关现在没有视频模型 kling-9。能用的：seedance-2.0、seedance-2.5。' })
+  expect(f.spend.ask).not.toHaveBeenCalled()
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+})
+
+it('saves the person\'s pick with each saved choice the model also takes, and refuses what the model does not offer', () => {
+  const models = [{ id: 'narrow', resolutions: ['480p'], ratios: ['9:16'], durations: [4, 8] },
     { id: 'open', status: 'available' as const }, { id: 'closed', unavailable: { reason: '维护中' } }]
-  const before = { model: 'open', resolution: '720p', ratio: '16:9', seconds: 10, audio: true, saved_at: 'x' }
+  const before = { model: 'open', resolution: '720p', ratio: '16:9', seconds: 10, saved_at: 'x' }
   const time = expect.any(String) as string
-  expect(videoModelSettings(models, before, 'narrow')).toEqual({ model: 'narrow', seconds: 'script', saved_at: time })
-  expect(videoModelSettings(models, { ...before, resolution: '480p', ratio: '9:16', seconds: 6, audio: false }, 'narrow'))
-    .toEqual({ model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 6, audio: false, saved_at: time })
-  expect(videoModelSettings(models, { ...before, seconds: 'script' }, 'open'))
-    .toEqual({ model: 'open', resolution: '720p', ratio: '16:9', seconds: 'script', audio: true, saved_at: time })
-  expect(videoModelSettings(models, before, 'open')).toMatchObject({ seconds: 10 })
+  expect(videoSettingsToSave(models, before, { model: 'narrow' })).toEqual({ model: 'narrow', seconds: 'script', saved_at: time })
+  expect(videoSettingsToSave(models, { ...before, resolution: '480p', ratio: '9:16', seconds: 6 }, { model: 'narrow' }))
+    .toEqual({ model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 6, saved_at: time })
+  expect(videoSettingsToSave(models, { ...before, seconds: 'script' }, { model: 'open' }))
+    .toEqual({ model: 'open', resolution: '720p', ratio: '16:9', seconds: 'script', saved_at: time })
+  expect(videoSettingsToSave(models, before, { model: 'open' })).toMatchObject({ seconds: 10 })
+  // What the person picks wins over what was saved.
+  expect(videoSettingsToSave(models, before, { model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 8 }))
+    .toEqual({ model: 'narrow', resolution: '480p', ratio: '9:16', seconds: 8, saved_at: time })
+  expect(videoSettingsToSave(models, before, { model: 'open', seconds: 'script' })).toMatchObject({ seconds: 'script' })
   // A value that is not saved video settings keeps nothing.
-  expect(videoModelSettings(models, { model: 'open' }, 'open')).toEqual({ model: 'open', seconds: 'script', saved_at: time })
-  expect(() => videoModelSettings(models, before, 'closed')).toThrow(expect.objectContaining({ code: 'invalid-input',
+  expect(videoSettingsToSave(models, { model: 'open' }, { model: 'open' })).toEqual({ model: 'open', seconds: 'script', saved_at: time })
+  expect(() => videoSettingsToSave(models, before, { model: 'closed' })).toThrow(expect.objectContaining({ code: 'invalid-input',
     reason: 'closed 暂不可用：维护中。能用的：narrow、open。' }))
-  expect(() => videoModelSettings(models, before, 'kling-9')).toThrow(expect.objectContaining({ code: 'invalid-input' }))
+  for (const [choice, reason] of [[{ model: 'kling-9' }, '网关现在没有视频模型 kling-9。能用的：narrow、open。'],
+    [{ model: 'narrow', resolution: '1080p' }, 'narrow 没有 1080p，可选 480p。'], [{ model: 'narrow', ratio: '16:9' }, 'narrow 没有 16:9 画幅，可选 9:16。'],
+    [{ model: 'open', ratio: '5:4' }, '画幅只能是 1:1、2:3、3:2、3:4、4:3、9:16、16:9、21:9。'],
+    [{ model: 'narrow', seconds: 12 }, 'narrow 每镜 4–8 秒。'], [{ model: 'open', seconds: 0 }, '每镜秒数要在 0–60 秒之间，或按镜头脚本。'],
+    [{ model: 'open', seconds: 61 }, '每镜秒数要在 0–60 秒之间，或按镜头脚本。']] as const) {
+    expect(() => videoSettingsToSave(models, before, choice)).toThrow(expect.objectContaining({ code: 'invalid-input', reason }))
+  }
 })
 
 it('tells the agent in plain words when the gateway\'s answer cannot be read', async () => {
@@ -236,7 +284,7 @@ it('asks once on the money card for every batch, a free one included, and never 
   const f = await fixture({ saved, decide: () => ({ state: 'done', cost: { fen: 0, state: 'exact' } }) })
   f.gateway.client.videoEstimate.mockImplementation(async items => ({ fen: 0, basis: '免费', items: items.map(() => ({ fen: 0, basis: '免费' })) }))
   const result = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 2, 5), shots('2', 1, 8)] })
-  expect(result).toMatchObject({ state: 'started', view: { state: 'running', params: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', audio: true },
+  expect(result).toMatchObject({ state: 'started', view: { state: 'running', params: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16' },
     estimate: { fen: 0, yuan: '0.00', state: 'estimated' }, totals: { episodes: 2, shots: 3, seconds: 18 } } })
   expect(String(result.guidance)).toContain('video_batch get')
   expect(f.spend.ask).toHaveBeenCalledTimes(1)
@@ -244,9 +292,11 @@ it('asks once on the money card for every batch, a free one included, and never 
   const request = f.spend.ask.mock.calls[0]![0] as { tool: string; reason: string; nothing: string }
   expect([request.tool, request.nothing]).toEqual(['video_generate', '没有提交'])
   expect(request.reason.split('\n')).toEqual(['出片确认 · 雨夜', '第 1–2 集（2 集）· 镜头 3 个 · 总时长 18 秒',
-    '参数 seedance-2.0 · 720p · 9:16 · 带声音', '报价 ¥0.00 · 花费上限 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
+    '参数 seedance-2.0 · 720p · 9:16', '报价 ¥0.00 · 花费上限 ¥0.00', '第 1 集 2 镜 10 秒 ¥0.00', '第 2 集 1 镜 8 秒 ¥0.00'])
   expect((await done(f, result.batch_id))?.state).toBe('done')
   expect(f.gateway.client.submit.mock.calls.every(call => call[3])).toBe(true)
+  // Sound is the model's: no request carries it.
+  expect(f.gateway.client.submit.mock.calls.some(call => 'audio' in call[2])).toBe(false)
 })
 
 it.each([500, 0, null])('pins the video quote %s while the actual tool waits for approval', async (confirmedFen) => {
@@ -323,7 +373,7 @@ it('takes shot lengths from the shot script, or the saved fixed seconds, and nam
   expect(await fixed.call('video_generate', { quote: true, episodes: [shots('1', 2)] })).toMatchObject({ state: 'quoted', view: { totals: { seconds: 12 } } })
 })
 
-it('quotes an awaiting batch for the card, starts it once with the person\'s edits, and refuses a second start', async () => {
+it('quotes an awaiting batch for the card, starts it once with the changes asked for, and refuses a second start', async () => {
   const f = await fixture({ saved })
   const quoted = await f.call('video_generate', { quote: true, batch_key: 'ep1-3', project: '雨夜', episodes: [shots('1', 1, 5), shots('2', 2, 5), shots('3', 1, 5)] })
   expect(quoted).toMatchObject({ state: 'quoted', view: { state: 'awaiting', estimate: { fen: 2000 }, totals: { episodes: 3, shots: 4 } } })
@@ -333,10 +383,11 @@ it('quotes an awaiting batch for the card, starts it once with the person\'s edi
   expect((await f.call('video_generate', { quote: true, batch_key: 'ep1-3', episodes: [shots('1', 1, 5)] })).batch_id).toBe(quoted.batch_id)
   await f.call('video_generate', { quote: true, batch_key: 'ep1-3', project: '雨夜', episodes: [shots('1', 1, 5), shots('2', 2, 5), shots('3', 1, 5)] })
   expect((await f.call('video_batch', { action: 'list' })).batches).toMatchObject([{ batch_id: quoted.batch_id, state: 'awaiting' }])
-  const started = await f.call('video_generate', { batch_id: quoted.batch_id, from_episode: '2', model: 'seedance-2.5', resolution: '1080p', audio: false })
-  expect(started).toMatchObject({ state: 'started', view: { params: { model: 'seedance-2.5', resolution: '1080p', audio: false }, totals: { episodes: 2, shots: 3 } } })
+  expect(String(quoted.guidance)).toContain('adding model, resolution, ratio, from_episode or to_episode only for what changed')
+  const started = await f.call('video_generate', { batch_id: quoted.batch_id, from_episode: '2', model: 'seedance-2.5', resolution: '1080p', ratio: '16:9' })
+  expect(started).toMatchObject({ state: 'started', view: { params: { model: 'seedance-2.5', resolution: '1080p', ratio: '16:9' }, totals: { episodes: 2, shots: 3 } } })
   expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n').slice(0, 3))
-    .toEqual(['出片确认 · 雨夜', '第 2–3 集（2 集）· 镜头 3 个 · 总时长 15 秒', '参数 seedance-2.5 · 1080p · 9:16 · 不带声音'])
+    .toEqual(['出片确认 · 雨夜', '第 2–3 集（2 集）· 镜头 3 个 · 总时长 15 秒', '参数 seedance-2.5 · 1080p · 16:9'])
   expect(await f.call('video_generate', { batch_id: quoted.batch_id })).toMatchObject({ state: 'failed', code: 'invalid-input' })
   expect(await f.call('video_generate', { quote: true, batch_key: 'ep1-3', episodes: [shots('1', 1, 5)] }))
     .toMatchObject({ state: 'failed', code: 'invalid-input' })
@@ -373,7 +424,7 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect(notice?.source).toMatchObject({ kind: 'muse-video-batch', form: 'notice' })
   expect(notice?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）停了：出完 1/3 镜。原因：有镜头失败，第 1 集「2」：额度不足。`)
   const resumed = await f.call('video_batch', { action: 'resume', batch_id: started.batch_id, model: 'seedance-2.5' })
-  expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5' } } })
+  expect(resumed).toMatchObject({ state: 'resumed', view: { state: 'running', params: { model: 'seedance-2.5', resolution: '720p' } } })
   expect((f.spend.ask.mock.calls[1]![0] as { reason: string }).reason.split('\n').slice(0, 4)).toEqual(['续出确认 · 雨夜',
     `批次 ${String(started.batch_id)} 接着出，其中 1 个镜头是重出失败的（这次重出 ¥5.00）`, '第 1 集（1 集）· 镜头 2 个 · 总时长 10 秒', '改动 模型 seedance-2.0 → seedance-2.5'])
   // The resume card shows the cap of what it sends again, like the start card.
@@ -391,8 +442,10 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
 })
 
 it('tells the idle conversation at once, in a turn of its own, when a shot fails while another is still being made', async () => {
-  const alternatives = [{ id: 'seedance-2.5', price: { yuan_per_unit: 0.8 }, status: 'available' as const },
-    { id: 'kling-3', price: { unit: 'second' as const, yuan_per_unit: null }, status: 'failing' as const }]
+  const alternatives = [{ id: 'seedance-2.5', price: { yuan_per_unit: 0.8 }, status: 'available' as const, quality: '现在效果最好',
+    stats: { window_days: 30, jobs: 24, done: 21, failed: 3, enough: true, fail_rate: 0.125, content_rejected: 2, avg_cost_yuan: 3.6 } },
+  { id: 'kling-3', price: { unit: 'second' as const, yuan_per_unit: null }, status: 'failing' as const,
+    stats: { window_days: 30, jobs: 2, done: 1, failed: 1, enough: false } }]
   let release = false
   const f = await fixture({ saved, decide: key => key.endsWith('-1')
     ? { state: 'failed', error: { kind: 'upstream_unavailable', text: '供应商拒绝了这次请求', alternatives } }
@@ -403,7 +456,9 @@ it('tells the idle conversation at once, in a turn of its own, when a shot fails
   // Shot 2 is still being made: the person hears the reason and the other models now, not when the batch ends.
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view?.state).toBe('running')
   expect(notices(f.agent)[0]?.text).toContain('停止提交新镜头：出完 0/2 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：供应商拒绝了这次请求。')
-  expect(notices(f.agent)[0]?.text).toContain('网关提到的其他模型有 seedance-2.5（¥0.8）、kling-3（价格未知，也在出错）。要换模型，先用 ask_user_question 把这些模型和价格列给对方选，再把选中的 model 给 resume')
+  expect(notices(f.agent)[0]?.text).toContain('网关提到的其他模型有 seedance-2.5（¥0.8；效果：现在效果最好；实测：近 30 天 24 单，失败 12.5%，审核拒 2 单）、'
+    + 'kling-3（价格未知，也在出错；实测：近 30 天只有 2 单，太少，别当真）。'
+    + '换不换由你按效果说明、实测数、价钱和状态判断，不会自动换：换就把选中的 model 给 video_batch resume，并在回复里一句话说清用了哪个、为什么')
   release = true
   await done(f, started.batch_id)
   await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }, { turned: true }]) })
@@ -428,6 +483,16 @@ it('says plainly that an uncertain shot may already have been charged and is rea
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-1', '-2'])
 })
 
+it('never switches a refused model by itself, and leaves another one to the agent\'s choice by quality and price', async () => {
+  const f = await fixture({ saved })
+  f.gateway.client.videoEstimate.mockRejectedValueOnce(new MuseGenerationError('upstream-unavailable', '供应商拒绝了这个模型', undefined, undefined,
+    [{ id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2 }, quality: '现在效果最好' }]))
+  const refused = await f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(refused).toMatchObject({ state: 'failed', code: 'upstream-unavailable', alternatives: [{ id: 'seedance-2.5', quality: '现在效果最好' }] })
+  expect(String(refused.guidance)).toContain('Whether to call again with one of alternatives in model is your call: choose by its quality note, its stats (with enough false, too few jobs to go by), price per second and status')
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+})
+
 it('never puts a link in any result', async () => {
   const f = await fixture({ saved, decide: () => ({ state: 'failed', error: { kind: 'upstream', text: '见 https://supplier.example/status?sig=secret' } }) })
   const started = await f.call('video_generate', { episodes: [shots('1', 2, 5)] })
@@ -443,7 +508,7 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   const started = await f.call('video_generate', { project: '雨夜', episodes: [shots('1', 2, 5)] })
   const elsewhere = `video-${randomUUID()}`
   const draft = await f.batches.plan({ batchId: videoBatchId(undefined), project: '雨夜',
-    params: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', audio: true }, seconds: 'script', episodes: [shots('1', 1, 5)] })
+    params: { model: 'seedance-2.0', resolution: '720p', ratio: '9:16' }, seconds: 'script', episodes: [shots('1', 1, 5)] })
   const other = await f.batches.start(draft, { sessionId: elsewhere, cwd: f.cwd })
   await vi.waitFor(() => { expect(f.gateway.client.submit).toHaveBeenCalledTimes(3) })
   await f.batches.dispose()

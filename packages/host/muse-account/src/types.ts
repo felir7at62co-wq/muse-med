@@ -434,6 +434,26 @@ export interface MuseVideoPriceView {
   readonly basis?: string | undefined
 }
 
+/**
+ * What the gateway measured for one model from its own finished jobs over the last `window_days` days. The rates and the average
+ * cost are present only when `enough` is true; with `enough` false the counts are too few to go by.
+ */
+export interface MuseGenerationStats {
+  readonly window_days: number
+  /** Finished jobs with a known outcome: `done` plus `failed`. */
+  readonly jobs: number
+  readonly done: number
+  readonly failed: number
+  /** Whether `jobs` reached the gateway's smallest sample for rates. */
+  readonly enough: boolean
+  /** Share of `jobs` that failed, 0 to 1. */
+  readonly fail_rate?: number | undefined
+  /** Failed jobs the supplier refused for their content. */
+  readonly content_rejected?: number | undefined
+  /** Average charge of a done job, null when none carried a cost. */
+  readonly avg_cost_yuan?: number | null | undefined
+}
+
 /** One video model the gateway offers, with its price, its status from the latest real call, and its choices. */
 export interface MuseVideoModelView {
   readonly id: string
@@ -445,9 +465,12 @@ export interface MuseVideoModelView {
   readonly counts?: readonly number[] | undefined
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
-  readonly audio?: boolean | undefined
+  /** The gateway's note on how this model's results compare with the other models', for choosing a model; at most 400 characters. */
+  readonly quality?: string | undefined
   /** The gateway's remark for the person choosing, such as stricter review of real faces; at most 200 characters. */
   readonly note?: string | undefined
+  /** What the gateway measured for this model; absent from a gateway that does not measure. */
+  readonly stats?: MuseGenerationStats | undefined
   /**
    * Present on a model that must not be used: the gateway lists it with `status: "unavailable"` and this is its reason, or the
    * gateway gave a status Muse does not know and this sentence says so. Such a model has no `status`.
@@ -460,7 +483,6 @@ export interface MuseVideoEstimateEdits {
   readonly model?: string | undefined
   readonly resolution?: string | undefined
   readonly ratio?: string | undefined
-  readonly audio?: boolean | undefined
   readonly from_episode?: string | undefined
   readonly to_episode?: string | undefined
 }
@@ -485,7 +507,6 @@ export interface MuseVideoBatchReading {
     readonly model: string
     readonly resolution: string | null
     readonly ratio: string | null
-    readonly audio: boolean | null
   }
   readonly episodes: readonly (MuseVideoCountsView & {
     readonly episode: string

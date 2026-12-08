@@ -57,9 +57,21 @@ function unusable(status: string, reason: string | undefined): string {
   return `网关给这个模型的状态${named}是 Muse 不认识的，先不用它；Muse 可能需要更新。${given === '' ? '' : `网关说：${given}`}`
 }
 
+// A model's quality note, the gateway's word on how its results compare with the other models', is cut at QUALITY_MAX
+// characters rather than refused; its readers drop a blank one.
+const QUALITY_MAX = 400
+const quality = z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, QUALITY_MAX).join(''))
 // An alternative's status other than a health reading is read as unknown health, so the refusal keeps its other models.
-const alternative = z.object({ id: text(200), price: price.optional(), status: text(64).optional() })
-  .transform(({ status, ...rest }) => ({ ...rest, ...(status === undefined ? {} : { status: isHealth(status) ? status : 'unknown' as const }) }))
+// What the gateway measured for a model over its window; a summary it sends in another form is dropped, not the model.
+const count = z.number().int().nonnegative()
+const stats = z.object({ window_days: count, jobs: count, done: count, failed: count, enough: z.boolean(),
+  fail_rate: z.number().min(0).max(1).optional(), content_rejected: count.optional(),
+  avg_cost_yuan: z.number().nonnegative().nullable().optional() }).optional().catch(undefined)
+const measured = (said: z.infer<typeof stats>) => said === undefined ? {} : { stats: said }
+const alternative = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), quality: quality.optional(), stats })
+  .transform(({ status, quality: said, stats: counted, ...rest }) => ({ ...rest,
+    ...(status === undefined ? {} : { status: isHealth(status) ? status : 'unknown' as const }),
+    ...(said === undefined || said === '' ? {} : { quality: said }), ...measured(counted) }))
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 const job = z.object({
@@ -91,10 +103,12 @@ const NOTE_MAX = 200
 const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
-  resolutions: choices.optional(), audio: z.boolean().optional(), unavailable: z.object({ reason: text(200) }).optional(),
-  note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional() })
-  .transform(({ status, reason, unavailable, note, ...rest }) => {
-    const noted = note === undefined || note === '' ? {} : { note }
+  resolutions: choices.optional(), unavailable: z.object({ reason: text(200) }).optional(),
+  note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
+  quality: quality.optional(), stats })
+  .transform(({ status, reason, unavailable, note, quality: said, stats: counted, ...rest }) => {
+    const noted = { ...(note === undefined || note === '' ? {} : { note }), ...(said === undefined || said === '' ? {} : { quality: said }),
+      ...measured(counted) }
     if (status === undefined || isHealth(status)) {
       return { ...rest, ...noted, ...(status === undefined ? {} : { status }), ...(unavailable === undefined ? {} : { unavailable }) }
     }
@@ -105,7 +119,9 @@ const family = z.object({
   logical: z.object({ id: text(200), chain: z.array(text(200)).max(32), current: text(200).nullable().optional(),
     cooldown_min: z.number().nonnegative().optional() }).optional(),
   models: z.array(model).max(64),
-})
+  // The gateway's remark on resolutions for this kind, such as which one is cheap and usual; cut and blank-dropped like a note.
+  resolution_note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
+}).transform(({ resolution_note: said, ...rest }) => ({ ...rest, ...(said === undefined || said === '' ? {} : { resolution_note: said }) }))
 // A gateway without spending caps sends no cap_fen; null is a cap it could not work out.
 const estimate = z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500),
   items: z.array(z.object({ fen, yuan: yuan.nullable().optional(), cap_fen: fen.optional(), basis: text(500) })).max(200),

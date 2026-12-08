@@ -600,7 +600,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
           downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
           commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
-          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined, silentJobs: batches })
+          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined })
         if (batches !== undefined) {
           mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
             generated.save)
