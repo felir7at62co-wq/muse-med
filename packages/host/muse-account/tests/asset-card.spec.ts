@@ -19,8 +19,8 @@ import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
-  assetCardFrom, assetStem, gatewayPortraits, mountMuseAssetCard, type AssetCard, type AssetPortraitOptions, type AssetPortraitService,
-  type AssetSyncService,
+  assetCardFrom, assetProject, assetStem, gatewayPortraits, mountMuseAssetCard,
+  type AssetCard, type AssetPortraitOptions, type AssetPortraitService, type AssetSyncService,
 } from '../src/asset-card.ts'
 import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import type { MuseGenerationClient } from '../src/generation.ts'
@@ -222,6 +222,15 @@ it('makes file names from asset names and reads only well-formed card files', ()
   expect(assetStem('   ')).toBe('asset')
   expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'monster', name: 'x', prompt: 'p', versions: [] }] })).toThrow(/第 1 个资产/)
   expect(() => assetCardFrom({ version: 2, items: [] })).toThrow(/version: 1/)
+})
+
+it('uses the workspace as the default project and distinguishes a missing folder from a regular file', async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'muse-asset-project-')))
+  roots.push(workspace)
+  await writeFile(join(workspace, 'receipt.json'), '{}')
+  await expect(assetProject(workspace, undefined)).resolves.toBe(workspace)
+  await expect(assetProject(workspace, 'absent')).rejects.toThrow('找不到项目文件夹 absent')
+  await expect(assetProject(workspace, 'receipt.json')).rejects.toThrow('项目路径不是文件夹')
 })
 
 it('removes its tools and routes when unloaded', async () => {
@@ -512,6 +521,29 @@ async function savedCard(project: string, items: ReadonlyArray<Record<string, un
 const made = (id: string, name: string, version: Record<string, unknown>, category = 'character') =>
   ({ id, category, name, prompt: name, picked: 1, versions: [{ n: 1, state: 'done', at: '2026-12-01T00:00:00.000Z', quote_fen: 60,
     file: `assets/角色/${name}-v1.png`, ...version }] })
+
+it.each([
+  [null, /第 1 个资产不是对象/u],
+  [{ ...made('a1', 'Scene', {}), ratio: 'invalid' }, /ratio/u],
+  [{ ...made('a1', 'Scene', {}), files: 'asset.png' }, /files/u],
+  [{ ...made('a1', 'Scene', {}), files: ['asset.png', 12] }, /files/u],
+  [{ ...made('a1', 'Scene', {}), allow_text: 'yes' }, /allow_text/u],
+  [made('a1', 'Scene', { quote_fen: -1 }), /第 1 版.*quote_fen/u],
+  [made('a1', 'Scene', { quote_fen: 0.5 }), /第 1 版.*quote_fen/u],
+  [{ ...made('a1', 'Scene', {}), versions: [null] }, /第 1 版/u],
+] as const)('rejects an invalid saved asset and identifies the field', (item, message) => {
+  expect(() => assetCardFrom({ version: 1, items: [item] })).toThrow(message)
+})
+
+it('reads saved references and keeps unknown quotes distinct from zero', () => {
+  const item = { ...made('a1', '山景', { quote_fen: null, cost_fen: 0, jubian_history: { character: { state: 'obsolete' } } }, 'scene'),
+    allow_text: false, files: ['assets/ref.png'], quote_fen: null }
+  const card = assetCardFrom({ version: 1, items: [item] })
+  expect(card.items[0]).toMatchObject({
+    allow_text: false, files: ['assets/ref.png'], quote_fen: null, versions: [{ quote_fen: null, cost_fen: 0 }],
+  })
+  expect(card.items[0]?.versions[0]).not.toHaveProperty('jubian_history')
+})
 
 it('registers each new character version as a portrait from its generated image and names it to the agent, never scenes or posters', async () => {
   const service = portraitService()

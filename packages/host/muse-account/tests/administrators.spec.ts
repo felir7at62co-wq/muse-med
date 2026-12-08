@@ -1,8 +1,8 @@
 /** Full administrator grants and removals through the account gateway with the saved account token. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseAdministratorsClient, museAdministratorFailure, type MuseAdministratorsOptions } from '../src/administrators.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -30,7 +30,7 @@ async function fixture(reply: Reply, overrides: Partial<MuseAdministratorsOption
   if (signedIn) await writeMuseSession(sessionFile, { baseUrl: origin, username: 'owner', cookie: `__Host-muse=${token}` })
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => await reply(urlOf(input), init))
   const client = new MuseAdministratorsClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 60_000, fetcher, ...overrides })
-  return { client, fetcher }
+  return { client, fetcher, sessionFile }
 }
 
 const code = async (promise: Promise<unknown>) => await promise.then(() => 'resolved', (error: unknown) => museAdministratorFailure(error).code)
@@ -86,6 +86,26 @@ it('refuses without a saved login, on a reply that is not JSON, that echoes the 
   expect(await code((await fixture(() => Response.json({ ...listed, self: token }))).client.list())).toBe('invalid-response')
   expect(await code((await fixture(() => Response.json({ ...listed, available: 'yes' }))).client.list())).toBe('invalid-response')
   expect(await code((await fixture(() => { throw new TypeError('network down') })).client.list())).toBe('unavailable')
+})
+
+it('reports a corrupt stored session and a non-JSON sign-in response distinctly', async () => {
+  const { client, fetcher, sessionFile } = await fixture(() => new Response('Sign in', { status: 401 }))
+  expect(await code(client.list())).toBe('sign-in-required')
+  fetcher.mockResolvedValueOnce(Response.json({ message: 'Service unavailable' }, { status: 503 }))
+  expect(await code(client.list())).toBe('unavailable')
+  await writeFile(sessionFile, '{')
+  expect(await code(client.list())).toBe('unavailable')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(museAdministratorFailure(new Error('Internal failure')).code).toBe('unavailable')
+})
+
+it('uses platform fetch when no adapter is supplied', async () => {
+  const { fetcher, sessionFile } = await fixture(() => Response.json(listed))
+  vi.stubGlobal('fetch', fetcher)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = new MuseAdministratorsClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 1000 })
+  await expect(client.list()).resolves.toMatchObject({ self: owner })
+  expect(fetcher).toHaveBeenCalledOnce()
 })
 
 it('stops at its deadline and when disposed', async () => {

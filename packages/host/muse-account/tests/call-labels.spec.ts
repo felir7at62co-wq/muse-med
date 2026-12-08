@@ -25,6 +25,7 @@ it('reads the Bot from the Host service and treats anything unexpected as no Bot
   expect(callBotOf(with_({ bot: (id: string) => ({ id: `bot-of-${id}`, name: 'Writer' }) }), 's')).toEqual({ id: 'bot-of-s', name: 'Writer' })
   expect(callBotOf(with_(undefined), 's')).toBeUndefined()
   expect(callBotOf(with_({ bot: () => ({ id: 1, name: 'x' }) }), 's')).toBeUndefined()
+  expect(callBotOf(with_({ bot: () => null }), 's')).toBeUndefined()
   expect(callBotOf(with_({ bot: () => { throw new Error('team not loaded') } }), 's')).toBeUndefined()
   expect(callBotOf(with_({ bot: () => ({ id: 'b', name: 'n' }) }), undefined)).toBeUndefined()
 })
