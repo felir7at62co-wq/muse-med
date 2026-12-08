@@ -329,7 +329,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "type": "string",
     },
     "erasure_fallback_for_key": {
-      "description": "仅去字幕备用渠道使用。填写同一原片明确被拒且未受理的原 idempotency_key，并使用新 idempotency_key。",
+      "description": "仅用于去字幕重交：这段原片上一次去字幕被剧变明确拒收（没受理），或已受理但剧变明确报失败、没有成功结果，用户又明确要求重交时，填上一次的 idempotency_key，并用一个新的 idempotency_key；渠道可以相同也可以换。工具回读上一次的任务确认失败后才发。",
       "type": "string",
     },
     "estimate_basis": {
@@ -414,7 +414,7 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "type": "string",
     },
     "resubmit_basis": {
-      "description": "submit_video 可选：剧变以账户余额不足拒绝了这一包、用户充值后明确要求重交时，写用户要求重交的原话；同时用原 preview_path、原 idempotency_key 和第一次的 estimated_cost_cny、estimate_basis。工具先读两次完整任务清单对账，确认那次没建任务才按原 key 重发；对账发现任务、清单读不全或前后不一致时不发。只用于余额不足被拒的包。",
+      "description": "submit_video 可选：剧变以账户余额不足拒绝了这一包、用户充值后明确要求重交时，写用户要求重交的原话；同时用原 preview_path、原 idempotency_key 和第一次的 estimated_cost_cny、estimate_basis。工具先读两次完整任务清单对账，确认那次没建任务才按原 key 重发；对账发现任务、清单读不全或前后不一致时不发。submit_video 只在余额不足被拒时用它。erase_subtitle 带 erasure_fallback_for_key 时必填：用户要求重交的原话。用户没有开口要求，就不能换新 key 重交。",
       "type": "string",
     },
     "script_id": {

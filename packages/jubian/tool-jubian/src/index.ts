@@ -287,11 +287,14 @@ const WRITE_NOTE = '写方法必须提供 idempotency_key（批量方法在每�
 
 export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
+/** How `resubmit_basis` resends a submit_video package after a balance refusal. */
+const BALANCE_RESUBMIT_BASIS = 'submit_video 可选：剧变以账户余额不足拒绝了这一包、用户充值后明确要求重交时，写用户要求重交的原话；同时用原 preview_path、原 idempotency_key 和第一次的 estimated_cost_cny、estimate_basis。工具先读两次完整任务清单对账，确认那次没建任务才按原 key 重发；对账发现任务、清单读不全或前后不一致时不发。'
+
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
   estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有剧变报价：视频按 prepare_video 回包的 price_estimate（公司网关按剧变价目算的估计，拿不到写「没有价钱」）填，实际扣费可能不同；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
-  resubmit_basis: { type: 'string', description: 'submit_video 可选：剧变以账户余额不足拒绝了这一包、用户充值后明确要求重交时，写用户要求重交的原话；同时用原 preview_path、原 idempotency_key 和第一次的 estimated_cost_cny、estimate_basis。工具先读两次完整任务清单对账，确认那次没建任务才按原 key 重发；对账发现任务、清单读不全或前后不一致时不发。只用于余额不足被拒的包。' },
+  resubmit_basis: { type: 'string', description: `${BALANCE_RESUBMIT_BASIS}只用于余额不足被拒的包。` },
 } as const
 
 const ARGS = {
@@ -1408,7 +1411,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。'
       + '实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。'
       + '只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。'
-      + '同一个 key 只回放第一次的受理结果；那次任务在剧变那边失败、用户又明确要重试时，换新 key 重新提交，不自动重试。'
+      + '去字幕失败或被剧变拒收后：先停下告诉用户；只有用户明确要求重交，才换一个新的 idempotency_key 再交，erasure_fallback_for_key 填上一次的 key、resubmit_basis 填用户的原话。'
+      + '上一次还在跑、结果不明或读不到时只对账，不重交；同一个 key 再调只回放第一次的结果。'
       + '它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。' + WRITE_NOTE,
     parameters: {
       method: { type: 'string', required: true,
@@ -1427,7 +1431,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       page_num: ARGS.page_num, page_size: ARGS.page_size,
       task_id: ARGS.task_id, script_id: ARGS.script_id,
       model_id: ARGS.model_id, task_name: ARGS.task_name,
-      erasure_fallback_for_key: { type: 'string', description: '仅去字幕备用渠道使用。填写同一原片明确被拒且未受理的原 idempotency_key，并使用新 idempotency_key。' },
+      erasure_fallback_for_key: { type: 'string', description: '仅用于去字幕重交：这段原片上一次去字幕被剧变明确拒收（没受理），或已受理但剧变明确报失败、没有成功结果，用户又明确要求重交时，填上一次的 idempotency_key，并用一个新的 idempotency_key；渠道可以相同也可以换。工具回读上一次的任务确认失败后才发。' },
       platform_id: { type: 'string', description: '去字幕可选：task_type=10 目录的精确 platformId。' },
       erase_mode: { type: 'string', enum: ['automatic', 'region'], description: '新列出的去字幕模型须显式选自动或区域擦除；已知模型省略时沿用原路由。' },
       only_if_verified_free: { type: 'boolean', description: '仅用于去字幕。为 true 时禁止估算，提交前必须核实本次实时目录精确匹配已知免费路线；无证明时不发送，即使项目仍有预算。' },
@@ -1480,6 +1484,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
       video_previews: ARGS.video_previews,
       ...VIDEO_ESTIMATE_ARGS,
+      resubmit_basis: { type: 'string', description: `${BALANCE_RESUBMIT_BASIS}submit_video 只在余额不足被拒时用它。`
+        + 'erase_subtitle 带 erasure_fallback_for_key 时必填：用户要求重交的原话。用户没有开口要求，就不能换新 key 重交。' },
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {

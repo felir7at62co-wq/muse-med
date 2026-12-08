@@ -19,7 +19,7 @@ import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
-import { withEraseAttempt, type EraseAttempt } from './erase-attempt.ts'
+import { withEraseAttempt, type EraseAttempt, type ErasureOutcome } from './erase-attempt.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
   buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
@@ -139,7 +139,10 @@ export interface MethodArgs {
   estimated_cost_cny?: string
   /** Current price and usage assumptions supporting the reservation. */
   estimate_basis?: string
-  /** The person's own words asking to resend a package 剧变 refused for an insufficient balance. */
+  /**
+   * The person's own words asking to send again: a package 剧变 refused for an insufficient balance, or, with
+   * `erasure_fallback_for_key`, an erasure whose previous attempt ended without a result.
+   */
   resubmit_basis?: string
   /** Optional override for the declared or saved project image style. */
   image_style?: ImageStyle
@@ -158,7 +161,10 @@ export interface MethodArgs {
   platform_id?: string
   resolution?: string
   erase_mode?: 'automatic' | 'region'
-  /** Original rejection key when requesting the single alternate erasure route. */
+  /**
+   * The previous erasure key of the same source, when the person asked to erase it again after that attempt ended
+   * without a result; requires `resubmit_basis`.
+   */
   erasure_fallback_for_key?: string
   /** `erase_subtitle`: require the exact live zero-price route before submission. */
   only_if_verified_free?: boolean
@@ -462,6 +468,25 @@ async function taskAndSubtasks(client: JubianClient, taskId: number, order: 'pro
       ? '/admin/aigc/video/task/sub/list?orderByColumn=createTime&orderBy=desc'
       : '/admin/aigc/video/task/sub/list', body: { aigcVideoTaskId: taskId } })).data)
   return { task, page }
+}
+
+/**
+ * How one erasure task ended, from its task row and child results: a successful child or task wins, then any task or
+ * child still moving, then a terminal failure; anything else, or a read that fails, is unreadable.
+ * @param client - Provider transport for the two reads.
+ * @param taskId - The erasure task the provider accepted.
+ * @returns The outcome an erasure retry is judged by.
+ */
+async function erasureOutcome(client: JubianClient, taskId: number): Promise<ErasureOutcome> {
+  let read: Awaited<ReturnType<typeof taskAndSubtasks>>
+  try { read = await taskAndSubtasks(client, taskId, 'provider') }
+  catch (_error) { return 'unreadable' } // An unread task is never taken as failed.
+  const status = (value: string | null | undefined) => (value ?? '').trim().toLowerCase()
+  const own = status(read.task.status)
+  if ((SUCCESS_STATUSES as readonly string[]).includes(own)
+    || read.page.rows.some(row => row.video_url !== null || (SUCCESS_STATUSES as readonly string[]).includes(status(row.status)))) return 'succeeded'
+  if (ACTIVE_STATUSES.includes(own) || read.page.rows.some(row => ACTIVE_STATUSES.includes(status(row.status)))) return 'running'
+  return (FAILED_STATUSES as readonly string[]).includes(own) ? 'failed' : 'unreadable'
 }
 
 /** Resolve the selected media version and provider identities for paid video processing. */
@@ -1848,7 +1873,7 @@ async function storyboardCreationDirectory(explicit: string | undefined, workspa
 
 /** What a replayed erasure key tells the agent: the first submission's task, and how a failed one is tried again. */
 const ERASE_REPLAYED = ' 这是同一个 key 第一次提交的回放，没有新建任务。先用 jubian_video subtasks 回读那个任务：'
-  + '它在剧变那边失败了，用户又明确要求重试时，用一个新的 idempotency_key 重新提交（免费通道照样带 only_if_verified_free），不自动重试；'
+  + '它在剧变那边失败了，用户又明确要求重试时，用一个新的 idempotency_key 重新提交，erasure_fallback_for_key 填这个 key、resubmit_basis 填用户要求重交的原话（免费通道照样带 only_if_verified_free），不自动重试；'
   + '还在跑或结果不明时只回读，不重交。这段视频的去字幕历史用 jubian_video tasks（task_type=10、parent_result_id=原视频结果 ID）查，'
   + '能用的去字幕模型和价钱用 jubian_catalog models（task_type=10）看。'
 
@@ -2115,6 +2140,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     case 'erase_subtitle': {
       const key = requireKey(args.idempotency_key)
       const originalKey = args.erasure_fallback_for_key === undefined ? undefined : requireKey(args.erasure_fallback_for_key)
+      if (originalKey !== undefined && !args.resubmit_basis?.trim()) {
+        throw new JubianError('INVALID_ARGUMENT', 'erasure_fallback_for_key needs resubmit_basis: the person\'s own words asking to erase this video again')
+      }
       const taskId = need(args.task_id)
       const onlyIfVerifiedFree = args.only_if_verified_free === true
       const hasCallerEstimate = args.estimated_cost_cny !== undefined || args.estimate_basis !== undefined
@@ -2196,9 +2224,13 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             && evidence.responseSha256 !== null) await attempt.rememberRejection(evidence.responseSha256)
           throw error
         })
+      // How the previous attempt's tasks ended is read before any lock, since a terminal state does not change.
+      const previous = source === undefined || originalKey === undefined ? undefined
+        : new Map(await Promise.all(((await ledger.find(originalKey))?.task_ids ?? [])
+          .map(async id => [id, await erasureOutcome(client, id)] as const)))
       const result = source === undefined ? await submit() : await withEraseAttempt(ledger, {
         projectId: source.media.scriptId, taskId, originalResultId: source.media.firstResultId,
-      }, { key, originalKey }, submit, deps.signal)
+      }, { key, originalKey }, previous, submit, deps.signal)
       if (onlyIfVerifiedFree && result.replayed) {
         const prior = await ledger.find(key)
         if (prior?.quoted_amount !== '0.00' || prior.quote_unit !== 'CNY'

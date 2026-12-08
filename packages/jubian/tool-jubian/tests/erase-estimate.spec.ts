@@ -25,6 +25,8 @@ async function fixture(options: {
   expectedQuote?: string
   catalogueFailureCode?: number
   firstErasureResponse?: Record<string, unknown>
+  /** How the accepted erasure task 429001 reads back: its status and child rows, or a failing read. */
+  erasureTask?: { status: string; rows?: Record<string, unknown>[] } | 'unreadable'
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-erase-estimate-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
@@ -44,7 +46,14 @@ async function fixture(options: {
         ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) as Record<string, unknown> } : {}) }
       calls.push(call)
       let data: unknown
-      if (call.method === 'GET' && call.path === '/admin/aigc/video/task/42') {
+      if (call.path === '/admin/aigc/video/task/429001'
+        || (call.path === '/admin/aigc/video/task/sub/list' && call.body?.aigcVideoTaskId === 429001)) {
+        if (options.erasureTask === undefined || options.erasureTask === 'unreadable') {
+          return new Response(JSON.stringify({ code: 500, msg: 'private provider detail' }), { status: 200 })
+        }
+        data = call.method === 'GET' ? { id: 429001, scriptId: 2708, taskStatus: options.erasureTask.status, taskType: 10 }
+          : { total: options.erasureTask.rows?.length ?? 0, rows: options.erasureTask.rows ?? [] }
+      } else if (call.method === 'GET' && call.path === '/admin/aigc/video/task/42') {
         data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1, taskName: 'fixture-source' }
       } else if (call.method === 'POST' && call.path === '/admin/aigc/video/task/sub/list') {
         data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded', duration: 13.5,
@@ -296,12 +305,12 @@ describe('verified-free-only erasure', () => {
 describe('erasure fallback through the real ledger', () => {
   const original = { ...ARGS, ...ESTIMATE, model_id: MODELS[0] }
   const alternate = { ...ARGS, ...ESTIMATE, model_id: MODELS[1], idempotency_key: 'alternate',
-    erasure_fallback_for_key: ARGS.idempotency_key }
+    erasure_fallback_for_key: ARGS.idempotency_key, resubmit_basis: '换个渠道再去一次字幕' }
   const missingPosition = { code: 500, msg: '字幕位置信息不能为空' }
 
-  it('admits one different channel after the exact no-job rejection and replays it after restart', async () => {
+  it('sends a new key after the exact no-job rejection only with the person\'s words, and replays it after restart', async () => {
     const { client, ledger, root, calls, paidCalls } = await fixture({
-      firstErasureResponse: missingPosition,
+      firstErasureResponse: missingPosition, erasureTask: { status: 'running' },
     })
     await expect(storyboardMethod(client, ledger, original)).rejects.toMatchObject({
       responseEvidence: { definitiveRejection: 'subtitle_erase_missing_position' },
@@ -310,8 +319,11 @@ describe('erasure fallback through the real ledger', () => {
       outcome: 'unknown', http_status: 200, application_code: 500,
     })
     const restarted = new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' })
-    await expect(storyboardMethod(client, restarted, { ...alternate, model_id: MODELS[0] }))
-      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    const { resubmit_basis: _words, ...unasked } = alternate
+    await expect(storyboardMethod(client, restarted, unasked)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    const { erasure_fallback_for_key: _previous, ...unlinked } = alternate
+    await expect(storyboardMethod(client, restarted, unlinked))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED', detail: expect.stringContaining('只有用户明确要求重交时') as string })
     expect(paidCalls()).toHaveLength(1)
     await expect(storyboardMethod(client, restarted, alternate)).resolves.toMatchObject({
       outcome: 'accepted', accepted_task_id: '429001',
@@ -322,9 +334,38 @@ describe('erasure fallback through the real ledger', () => {
       replayed: true, accepted_task_id: '429001',
     })
     expect(calls).toHaveLength(afterAcceptance)
-    await expect(storyboardMethod(client, restarted, { ...alternate, idempotency_key: 'third' }))
-      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    // The accepted alternate's task is still running: a third key that names it is refused and only reconciles.
+    await expect(storyboardMethod(client, restarted, { ...alternate, idempotency_key: 'third', erasure_fallback_for_key: 'alternate' }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED', detail: expect.stringContaining('任务 429001 还在跑') as string })
     expect(paidCalls()).toHaveLength(2)
+  })
+
+  it('allows the same channel again after the original was rejected', async () => {
+    const { client, ledger, paidCalls } = await fixture({ firstErasureResponse: missingPosition })
+    await expect(storyboardMethod(client, ledger, original)).rejects.toThrow()
+    await expect(storyboardMethod(client, ledger, { ...alternate, model_id: MODELS[0] })).resolves.toMatchObject({ outcome: 'accepted' })
+    expect(paidCalls()).toHaveLength(2)
+  })
+
+  it.each([
+    { kind: 'confirmed failed', erasureTask: { status: 'failed', rows: [{ id: 1, aigcVideoTaskId: 429001, taskStatus: 'failed' }] }, sent: true },
+    { kind: 'still running', erasureTask: { status: 'running' }, sent: false, detail: '还在跑' },
+    { kind: 'succeeded', erasureTask: { status: 'succeeded' }, sent: false, detail: '已经有成功的结果' },
+    { kind: 'failed with a result file', erasureTask: { status: 'failed', rows: [{ id: 1, taskStatus: 'failed',
+      resultList: [{ taskType: 10, tosVideoUrl: 'https://media.example.test/erased.mp4' }] }] }, sent: false, detail: '已经有成功的结果' },
+    { kind: 'unreadable', erasureTask: 'unreadable' as const, sent: false, detail: '读不到' },
+  ])('after an accepted original whose task is $kind, a new key on the same channel is sent=$sent', async ({ erasureTask, sent, detail }) => {
+    const { client, ledger, paidCalls } = await fixture({ erasureTask })
+    await expect(storyboardMethod(client, ledger, original)).resolves.toMatchObject({ outcome: 'accepted', accepted_task_id: '429001' })
+    const retry = storyboardMethod(client, ledger, { ...alternate, model_id: MODELS[0] })
+    if (sent) {
+      await expect(retry).resolves.toMatchObject({ outcome: 'accepted' })
+      expect(paidCalls()).toHaveLength(2)
+    } else {
+      await expect(retry).rejects.toMatchObject({ code: 'CONTRACT_CHANGED', detail: expect.stringContaining(detail ?? '') as string })
+      expect(paidCalls()).toHaveLength(1)
+      expect(await ledger.find(alternate.idempotency_key)).toBeUndefined()
+    }
   })
 
   it.each([

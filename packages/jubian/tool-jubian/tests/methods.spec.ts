@@ -2926,7 +2926,7 @@ describe('jubian_storyboard', () => {
       task_id: 428322, script_id: 2708, model_id: 'quzimuToB', video_width: 720, video_height: 1280,
       estimated_cost_cny: '1.00', estimate_basis: 'Offline body fixture' })
     expect(replayed).toMatchObject({ replayed: true })
-    expect(replayed.next).toContain('用一个新的 idempotency_key 重新提交')
+    expect(replayed.next).toContain('用一个新的 idempotency_key 重新提交，erasure_fallback_for_key 填这个 key、resubmit_basis 填用户要求重交的原话')
     expect(replayed.next).toContain('task_type=10、parent_result_id')
     expect(calls.length).toBe(3)
   })

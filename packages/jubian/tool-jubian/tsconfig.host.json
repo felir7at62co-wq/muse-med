@@ -28,6 +28,7 @@
     "src/image.ts",
     "src/image-continuity.ts",
     "src/methods.ts",
+    "src/erase-attempt.ts",
     "src/media-download.ts",
     "src/upscale-price.ts",
     "src/subtitle-price.ts",
