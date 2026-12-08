@@ -1,5 +1,6 @@
 /** `muse_script_fetch`: a library script's version saved into the workspace one episode per file, never through the context. */
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -9,6 +10,8 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConsoleError, type MuseConsoleClient } from '../src/console.ts'
 import { mountMuseScriptFetch } from '../src/script-fetch.ts'
+
+vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
 const contexts: Context[] = []
 const directories: string[] = []
@@ -41,10 +44,11 @@ async function fixture(ability: ReturnType<typeof library>, bot?: { id: string; 
   const cwd = await mkdtemp(join(tmpdir(), 'muse-script-fetch-'))
   directories.push(cwd)
   let next = 0
-  const call = async (args: object, where: string | null = cwd) => (await executeToolFixture(ctx, {
-    name: 'muse_script_fetch', arguments: args, callId: ToolCallId(`fetch-${++next}`), signal: new AbortController().signal,
-    ...where === null ? {} : { agent: { id: 's-1', session: { header: { cwd: where } } } } as never })).value as Record<string, unknown>
-  return { ctx, fiber, cwd, call }
+  const invoke = (args: object, where: string | null = cwd, signal = new AbortController().signal) => executeToolFixture(ctx, {
+    name: 'muse_script_fetch', arguments: args, callId: ToolCallId(`fetch-${++next}`), signal,
+    ...where === null ? {} : { agent: { id: 's-1', session: { header: { cwd: where } } } } as never })
+  const call = async (args: object, where: string | null = cwd) => (await invoke(args, where)).value as Record<string, unknown>
+  return { ctx, fiber, cwd, call, invoke }
 }
 
 it('registers one deferred tool that names how to find a script first, and removes it on unload', async () => {
@@ -54,6 +58,7 @@ it('registers one deferred tool that names how to find a script first, and remov
   expect(schema?.deferLoading).toBe(true)
   expect(schema?.description).toContain('scripts.list')
   expect(f.ctx.tools.get('muse_script_fetch')?.presentCall?.({ id: 42, version: 2 })).toEqual({ card: 'generic', title: '剧本 42 第2版', kind: 'read' })
+  expect(f.ctx.tools.get('muse_script_fetch')?.presentCall?.({ id: 42 })).toMatchObject({ title: '剧本 42' })
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
 })
@@ -103,7 +108,9 @@ it('turns console refusals and bad arguments into fixed codes and writes nothing
   const ability = library(2)
   const f = await fixture(ability)
   expect(await f.call({ id: 0 })).toMatchObject({ state: 'failed', code: 'invalid' })
+  expect(await f.call({ id: 42, version: 0 })).toMatchObject({ state: 'failed', code: 'invalid' })
   expect(await f.call({ id: 42 }, null)).toMatchObject({ state: 'failed', code: 'workspace-required' })
+  expect(await f.call({ id: 42 }, join(f.cwd, 'missing'))).toMatchObject({ state: 'failed', code: 'workspace-required' })
   ability.mockRejectedValueOnce(new MuseConsoleError('forbidden'))
   const refused = await f.call({ id: 42 })
   expect(refused).toMatchObject({ state: 'failed', code: 'forbidden' })
@@ -112,5 +119,85 @@ it('turns console refusals and bad arguments into fixed codes and writes nothing
   expect(await f.call({ id: 42, version: 9 })).toMatchObject({ state: 'failed', code: 'not-found' })
   ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read', result: { nothing: true } })
   expect(await f.call({ id: 42 })).toMatchObject({ state: 'failed', code: 'invalid-response' })
+  expect(await readdir(f.cwd)).toEqual([])
+})
+
+const script = { id: 42, title: '对白' }
+const edition = (episodes: readonly { order: number; content: string }[], total = episodes.length) => ({
+  result: { script, episodes: { version: 3, total, episodes } },
+})
+
+it('saves a version without optional metadata and reports the count for non-Chinese text', async () => {
+  const ability = library(1).mockResolvedValueOnce(edition([{ order: 1, content: 'Night shift 1' }]))
+  const f = await fixture(ability)
+  const saved = await f.call({ id: 42 })
+  expect(saved).toMatchObject({ state: 'saved', title: '对白', episodes: 1, han: { total: 0, min: 0, avg: 0, max: 0 } })
+  expect(saved).not.toHaveProperty('kind')
+  expect(saved).not.toHaveProperty('workId')
+  expect(await readFile(join(f.cwd, '底子', '对白（剧本42·第3版）', '第1集.md'), 'utf8')).toBe('Night shift 1')
+})
+
+it.each([
+  { title: 'empty', answer: edition([]), code: 'empty' },
+  { title: 'short', answer: edition([], 2), code: 'invalid-response' },
+  { title: 'duplicate', answer: edition([{ order: 1, content: '甲' }, { order: 1, content: '乙' }]), code: 'invalid-response' },
+  { title: 'too large', answer: () => edition([{ order: 1, content: 'x'.repeat(8 * 1024 * 1024 + 1) }]), code: 'invalid-response' },
+])('reports a $title script before writing files', async ({ answer, code }) => {
+  const f = await fixture(library(0).mockResolvedValueOnce(typeof answer === 'function' ? answer() : answer))
+  await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'failed', code })
+  expect(await readdir(f.cwd)).toEqual([])
+})
+
+it('keeps existing changes and reuses an exact copy in the next numbered folder', async () => {
+  const f = await fixture(library(1))
+  const folder = join('底子', '真千金驾到_统统闪开（剧本42·第3版）')
+  await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'saved', path: folder })
+  const first = join(f.cwd, folder, '第1集.md')
+  await writeFile(first, '本地改稿')
+  await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'saved', path: `${folder}-2` })
+  expect(await readFile(first, 'utf8')).toBe('本地改稿')
+  await writeFile(join(f.cwd, folder, 'notes.txt'), '保留')
+  await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'saved', path: `${folder}-2`, alreadyThere: true })
+})
+
+it('leaves existing files and occupied edition names intact when no name is free', async () => {
+  const f = await fixture(library(1))
+  const base = join(f.cwd, '底子')
+  const folder = '真千金驾到_统统闪开（剧本42·第3版）'
+  await mkdir(base)
+  await writeFile(join(base, folder), '已有内容')
+  await Promise.all(Array.from({ length: 49 }, async (_, index) => { await mkdir(join(base, `${folder}-${index + 2}`)) }))
+  await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'failed', code: 'write-failed' })
+  expect(await readFile(join(base, folder), 'utf8')).toBe('已有内容')
+  expect(await readdir(base)).toHaveLength(50)
+})
+
+it('removes the new edition folder when writing the second episode fails', async () => {
+  const f = await fixture(library(2))
+  const base = join(f.cwd, '底子')
+  const editionFolder = join(base, '真千金驾到_统统闪开（剧本42·第3版）')
+  const original = fs.open
+  let firstEpisode: string | undefined
+  const open = vi.spyOn(fs, 'open').mockImplementation(async (path, ...args) => {
+    if (path === join(editionFolder, '第2集.md')) {
+      firstEpisode = await readFile(join(editionFolder, '第1集.md'), 'utf8')
+      throw new Error('second episode unavailable')
+    }
+    return await original(path, ...args)
+  })
+  try { await expect(f.call({ id: 42 })).resolves.toMatchObject({ state: 'failed', code: 'write-failed' }) }
+  finally { open.mockRestore() }
+  expect(firstEpisode).toContain('第1场')
+  expect(await readdir(base)).toEqual([])
+})
+
+it('leaves no files when the caller cancels while the console is reading', async () => {
+  const cancel = new AbortController()
+  const reason = new Error('cancelled script read')
+  const ability = library(1).mockImplementationOnce(async () => { cancel.abort(reason); throw reason })
+  const f = await fixture(ability)
+  await expect(f.invoke({ id: 42 }, f.cwd, cancel.signal)).resolves.toMatchObject({ isError: true })
+  expect(ability).toHaveBeenCalledOnce()
+  expect(cancel.signal.aborted).toBe(true)
   expect(await readdir(f.cwd)).toEqual([])
 })
