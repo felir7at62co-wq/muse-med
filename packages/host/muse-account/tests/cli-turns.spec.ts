@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
-import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
+import { MuseConsoleError, type MuseConsoleAbilities, type MuseConsoleAbility } from '../src/console.ts'
 import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 
 const contexts: Context[] = []
@@ -45,7 +45,7 @@ async function setup(who?: ConsoleAsker) {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(ShellEnv)
   const client = {
-    abilities: vi.fn(async () => LIST),
+    abilities: vi.fn<() => Promise<MuseConsoleAbilities>>(async () => LIST),
     ability: vi.fn(async (name: string, _args: Record<string, unknown>, _labels: unknown) =>
       ({ version: 2, at: 5, do: name, result: name === 'tasks.candidates' ? CANDIDATES : { name } })),
     dispose: () => {},
@@ -198,6 +198,9 @@ it('returns the catalog, preserves the console refusal reason, and handles a hal
       ? await raw(socket, request('abilities') + '\n')
       : await raw(socket, request('abilities'), true)
     expect(catalog).toMatchObject({ ok: true, abilities: { me: LIST.me } })
+    client.abilities.mockResolvedValueOnce({ version: LIST.version, at: LIST.at, me: LIST.me, abilities: LIST.abilities })
+    const catalogWithoutMoneyUnit = await raw(socket, request('abilities') + '\n')
+    expect(catalogWithoutMoneyUnit.abilities).not.toHaveProperty('moneyUnit')
     client.abilities.mockRejectedValueOnce(new MuseConsoleError('sign-in-required', 'Sign in on the account page.'))
     expect(await raw(socket, request('abilities') + '\n')).toMatchObject({
       ok: false, code: 'sign-in-required', reason: 'Sign in on the account page.',

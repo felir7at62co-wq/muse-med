@@ -287,8 +287,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     let written: string | undefined
     try {
       const name = await freeName(root)
-      written = name
       const handle = await open(join(root, name), 'wx')
+      written = name
       let bytes = 0, newlines = 0
       try {
         for (;;) {
@@ -373,6 +373,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         case 'export': return await saveRecords(exec, argsOf(args.args))
         case 'unreadable': return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
         case 'done': return json({ state: 'done', do: doName, result: outcome.answer })
+        /* v8 ignore next -- ConsoleReadOutcome is a closed union. */
         default: return assertNever(outcome)
       }
     },
@@ -470,9 +471,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }))
 
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
-    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+    scope.effect(() => scope.approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
 }
 
