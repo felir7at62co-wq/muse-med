@@ -10,11 +10,13 @@ test('the call log is off unless MUSE_CREDIT_SUPPLIER_LOG names a route and mode
  assert.equal(resolveSupplierChargeOptions({}),null);
  assert.equal(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:''}),null);
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/deepseek-v4.1-flash'}),
-  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,imageWaitMs:3600000,quotaPerYuan:500000,selfIntervalMs:60000,selfOverlapMs:900000,selfPagesPerMinute:40,selfMaxPages:40});
+  {route:'jubian',model:'deepseek-v4.1-flash',maxIntervalMs:90000,reads:16,windowMs:1200000,unmatchedMs:600000,imageWaitMs:3600000,quotaPerYuan:500000,selfIntervalMs:60000,selfOverlapMs:120000,selfPagesPerMinute:40,selfMaxPages:40,selfLookupPages:10,catchUpMs:172800000,catchUpEveryMs:1800000});
  assert.deepEqual(resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/ZHIPU/GLM-5.3-Flash',MUSE_CREDIT_SUPPLIER_LOG_MS:'5000',MUSE_CREDIT_SUPPLIER_LOG_READS:'1000',
   MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS:'60000',MUSE_CREDIT_SUPPLIER_UNMATCHED_MS:'60000',MUSE_CREDIT_SUPPLIER_IMAGE_WAIT_MS:'1800000',MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN:'1000',
-  MUSE_CREDIT_SUPPLIER_SELF_MS:'10000',MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS:'0',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'600',MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES:'1'}),
-  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,unmatchedMs:60000,imageWaitMs:1800000,quotaPerYuan:1000,selfIntervalMs:10000,selfOverlapMs:0,selfPagesPerMinute:600,selfMaxPages:1});
+  MUSE_CREDIT_SUPPLIER_SELF_MS:'10000',MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS:'0',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'600',MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES:'1',
+  MUSE_CREDIT_SUPPLIER_SELF_LOOKUP_PAGES:'0',MUSE_CREDIT_SUPPLIER_CATCHUP_MS:'0',MUSE_CREDIT_SUPPLIER_CATCHUP_EVERY_MS:'60000'}),
+  {route:'jubian',model:'ZHIPU/GLM-5.3-Flash',maxIntervalMs:5000,reads:1000,windowMs:60000,unmatchedMs:60000,imageWaitMs:1800000,quotaPerYuan:1000,selfIntervalMs:10000,selfOverlapMs:0,selfPagesPerMinute:600,selfMaxPages:1,selfLookupPages:0,catchUpMs:0,catchUpEveryMs:60000});
+ assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_CATCHUP_MS:'604800001'}),/MUSE_CREDIT_SUPPLIER_CATCHUP_MS must be a whole number from 0 to 604800000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE:'0'}),/MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE must be a whole number from 1 to 600/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m',MUSE_CREDIT_SUPPLIER_SELF_MS:'5000'}),/MUSE_CREDIT_SUPPLIER_SELF_MS must be a whole number from 10000 to 600000/);
  assert.throws(()=>resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'deepseek-v4.1-flash'}),/must be <route>\/<model>/);
@@ -213,45 +215,91 @@ test('the personal log is read by time with the access token, page by page until
  assert.throws(()=>createSupplierSelfLog({origin:'http://gw.example',credential:()=>null,quotaPerYuan:1,onEntries:()=>{},intervalMs:1,overlapMs:0,backMs:0,pagesPerMinute:1,maxPages:1}),/over https/);
 });
 
-test('an amount 剧变 fills in on the same entry seven minutes later is still handed over with the default 15-minute reach',async t=>{
+/** A fake personal log that answers only the entries whose time falls in the asked window (and of the asked model), 100 per page, newest first, as 剧变 does. */
+function fakeLog(log,asked=[]){
+ return async url=>{
+  const q=new URL(url).searchParams,from=Number(q.get('start_timestamp')),to=Number(q.get('end_timestamp')),model=q.get('model_name'),number=Number(q.get('p'));
+  asked.push({from,to,model,page:number});
+  const hits=log.filter(item=>item.created_at>=from&&item.created_at<=to&&(!model||item.model_name===model)).sort((a,b)=>b.created_at-a.created_at);
+  return page(hits.slice((number-1)*100,number*100),hits.length);
+ };
+}
+
+test('an amount 剧变 fills in on an entry it logged minutes earlier is found by a lookup of that model, not by reading everything again',async t=>{
  t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
- // A fake personal log that answers only the entries whose time falls in the asked window, as 剧变 does.
- const log=[];let clock=1_800_000_000_000;const amounts=[];
+ const log=[],asked=[];let clock=1_800_000_000_000,waiting=null;const amounts=[];
  const {selfOverlapMs,unmatchedMs}=resolveSupplierChargeOptions({MUSE_CREDIT_SUPPLIER_LOG:'jubian/m'});
+ assert.equal(selfOverlapMs,120000,'forward reads overlap by two minutes');
  const reader=createSupplierSelfLog({origin:'https://gw.example',credential:()=>({user:42,token:'sk-access',revision:'r1'}),quotaPerYuan:500000,intervalMs:60000,
-  overlapMs:selfOverlapMs,backMs:unmatchedMs,pagesPerMinute:40,maxPages:40,onEntries:entries=>amounts.push(...entries.map(entry=>[entry.requestId,entry.micros])),now:()=>clock,
-  fetch:async url=>{const q=new URL(url).searchParams,from=Number(q.get('start_timestamp')),to=Number(q.get('end_timestamp'));
-   return page(log.filter(item=>item.created_at>=from&&item.created_at<=to));}});
- const call=row('jubianimg0001',0,{created_at:clock/1000-10});log.push(call);
+  overlapMs:selfOverlapMs,backMs:unmatchedMs,pagesPerMinute:40,maxPages:40,lookups:()=>waiting?[{model:'gpt-image-2',start:waiting-300000,end:clock}]:[],
+  onEntries:entries=>amounts.push(...entries.map(entry=>[entry.requestId,entry.micros])),now:()=>clock,fetch:fakeLog(log,asked)});
+ const call=row('jubianimg0001',0,{created_at:clock/1000-10,model_name:'gpt-image-2'});log.push(call);
+ for(let i=0;i<300;i++)log.push(row('jubianchat'+String(i).padStart(4,'0'),2,{created_at:clock/1000-5+i*1.4}));
+ waiting=clock-10000;
  await reader.poll();
- assert.deepEqual(amounts,[['jubianimg0001',0]],'剧变 first logs the image at 0');
+ assert.deepEqual([...new Set(amounts.filter(([id])=>id.startsWith('jubianimg')).map(([,micros])=>micros))],[0],'剧变 first logs the image at 0');
  for(let minute=1;minute<=7;minute++){clock+=60000;if(minute===7)call.quota=100000;await reader.poll();}
- assert.deepEqual(amounts,[['jubianimg0001',0],['jubianimg0001',200000]],'the amount filled in seven minutes later is read');
+ assert.deepEqual(amounts.filter(([id])=>id.startsWith('jubianimg')).at(-1),['jubianimg0001',200000],'the amount filled in seven minutes later is read');
+ assert.ok(asked.filter(item=>!item.model).slice(1).every(item=>item.to-item.from<=200),'after the first, forward reads reach back no further than the last window\'s end and two minutes');
+ assert.ok(asked.some(item=>item.model==='gpt-image-2'),'the image is looked up by its model');
 });
 
-test('while an image waits the read reaches as far back as reachMs asks, and back to the overlap once it does not',async t=>{
+test('lookups follow a complete forward window, keep within lookupPages, and hand over an amount handed over before',async t=>{
  t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
- let reach=0;const s=selfLog({reachMs:()=>reach});const now=1_800_000_000;
- s.replies.push(page([]));await s.reader.poll();
- assert.equal(s.requests.at(-1).query.start_timestamp,String(now-600),'the first read reaches the chat wait');
- s.clock+=60000;reach=3900000;s.replies.push(page([]));await s.reader.poll();
- assert.equal(s.requests.at(-1).query.start_timestamp,String(now+60-3900),'an image waiting for 60 minutes pulls the start back');
- s.clock+=60000;reach=0;s.replies.push(page([]));await s.reader.poll();
- assert.equal(s.requests.at(-1).query.start_timestamp,String(now+60-2-120),'without a waiting image the read overlaps the last by overlapMs');
+ const now=1_800_000_000;
+ const s=selfLog({lookupPages:2,lookups:()=>[{model:'gemini-4-hydrogen',start:(now-3600)*1000,end:(now-1800)*1000},{start:(now-600)*1000,end:now*1000+5000}]});
+ s.replies.push(page([row('abcdefgh0001',2)]),page(rows(10,100)),page([row('abcdefgh0001',2)]));
+ assert.equal(await s.reader.poll(),102);
+ assert.deepEqual(s.requests.map(item=>[item.query.model_name,item.query.p,item.query.start_timestamp,item.query.end_timestamp]),
+  [[undefined,'1',String(now-600),String(now-2)],['gemini-4-hydrogen','1',String(now-3600),String(now-1800)],['gemini-4-hydrogen','2',String(now-3600),String(now-1800)]],
+  'the second page of the first lookup uses up lookupPages; a lookup never reaches past two seconds before now');
+ assert.equal(s.handed.filter(id=>id==='abcdefgh0001').length,2,'a lookup hands over an entry the forward read already handed over');
 });
 
-test('a window holding more entries than one read may take is shortened, and the rest is read as soon as there is room',async t=>{
+test('a window too long for one read goes on at its next page in the next read, never from the start, and the read after moves on from its end',async t=>{
  t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
  const s=selfLog({maxPages:2,overlapMs:60000});const now=1_800_000_000;
  const fire=async()=>{await s.timers.at(-1).fn();await new Promise(resolve=>setImmediate(resolve));};
- s.replies.push(page(rows(0,100),1000),page(rows(0,100),180),page(rows(100,80),180));
+ s.replies.push(page(rows(0,100),450),page(rows(100,100),450));
  s.reader.start();await fire();
- const ends=s.requests.map(item=>Number(item.query.end_timestamp));
- assert.equal(ends[0],now-2);assert.ok(ends[1]<now-2);assert.equal(ends[2],ends[1]);
- assert.equal(s.timers.at(-1).ms,1000);
- s.replies.push(page([]));await fire();
- assert.deepEqual([s.requests.at(-1).query.start_timestamp,s.requests.at(-1).query.end_timestamp],[String(ends[1]-60),String(now-2)]);
+ assert.deepEqual(s.requests.map(item=>item.query.p),['1','2']);assert.equal(s.reads.length,0);
+ assert.deepEqual(s.reader.health().window,{start:now-600,end:now-2,page:3});
+ assert.equal(s.timers.at(-1).ms,1000,'an unfinished window is read on as soon as there is room');
+ s.clock+=1000;s.replies.push(page(rows(200,100),450),page(rows(300,100),450));await fire();
+ s.clock+=1000;s.replies.push(page(rows(400,50),450));await fire();
+ assert.deepEqual(s.requests.map(item=>[item.query.p,item.query.start_timestamp,item.query.end_timestamp]),
+  [['1',String(now-600),String(now-2)],['2',String(now-600),String(now-2)],['3',String(now-600),String(now-2)],['4',String(now-600),String(now-2)],['5',String(now-600),String(now-2)]]);
+ assert.equal(s.handed.length,450);assert.deepEqual(s.reads.map(read=>[read.entries,read.pages]),[[450,5]]);
+ assert.equal(s.reader.health().lastCompleteAt,s.clock);assert.equal(s.reader.health().window,null);
  assert.equal(s.timers.at(-1).ms,60000);
+ s.clock+=60000;s.replies.push(page([]));await fire();
+ assert.deepEqual([s.requests.at(-1).query.start_timestamp,s.requests.at(-1).query.end_timestamp],[String(now-2-60),String(now+62-2)]);
+});
+
+test('a read that never ends is given up and reading goes on, a failing sweep stops nothing, and a stall is reported once',async t=>{
+ const errors=t.mock.method(console,'error',()=>{});const lines=t.mock.method(console,'log',()=>{});
+ let ticks=0;
+ const s=selfLog({pollTimeoutMs:120000,stallMs:300000,onTick:()=>{ticks++;throw Error('database is locked');}});
+ const fire=async index=>{const timer=s.timers[index??s.timers.length-1];const done=timer.fn();await new Promise(resolve=>setImmediate(resolve));return done;};
+ let hang;s.replies.push(new Promise(resolve=>{hang=resolve;}));
+ s.reader.start();
+ const scheduled=s.timers[0];scheduled.fn();await new Promise(resolve=>setImmediate(resolve));
+ const guard=s.timers[1];assert.equal(guard.ms,120000,'each read has a deadline');
+ s.clock+=120000;guard.fn();await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(ticks,1,'the sweep runs after a read given up');
+ assert.equal(s.timers.at(-1).ms,60000,'and the next read is scheduled');
+ hang(page(rows(0,3)));await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(s.handed.length,0,'a read given up hands nothing over when it ends after all');
+ for(let minute=0;minute<3;minute++){s.clock+=60000;s.replies.push({ok:false,status:502,headers:new Headers(),body:null});await fire();}
+ assert.equal(ticks,4,'a sweep that throws never stops the schedule');
+ s.clock+=60000;s.replies.push(page(rows(0,3)));await fire();
+ assert.equal(s.handed.length,3);
+ const said=errors.mock.calls.map(call=>call.arguments[0]);
+ assert.deepEqual(said.filter(line=>/given up|sweep failed|no complete read/.test(line)),[
+  '[muse-credit] a 剧变 personal-log read took more than 120 s; it is given up and reading goes on',
+  '[muse-credit] the supplier sweep failed: database is locked',
+  "[muse-credit] no complete read of 剧变's personal log for 5 minutes; charges keep their estimates until reads complete"]);
+ assert.ok(lines.mock.calls.some(call=>call.arguments[0]==='[muse-credit] 剧变 personal log reads complete again'));
 });
 
 test('the personal log keeps to its page budget, waits out a 429, and stops with a refused token until another is saved',async t=>{
@@ -267,7 +315,7 @@ test('the personal log keeps to its page budget, waits out a 429, and stops with
  await s.reader.poll();assert.deepEqual(s.refused,['r1']);
  s.clock+=60000;await s.reader.poll();assert.equal(s.requests.length,3);
  s.access={...s.access,revision:'r2'};s.replies.push(page([]));await s.reader.poll();assert.equal(s.requests.length,4);
- assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 personal log unreadable (429, next read in 300 s); the next read starts where the last complete one ended',
+ assert.deepEqual(errors.mock.calls.map(call=>call.arguments[0]),['[muse-credit] 剧变 personal log unreadable (429, next read in 300 s); the next read goes on where this one stopped',
   "[muse-credit] 剧变 refused the owner's access token (401); charges are read from the key's call log until a new token is saved"]);
 });
 

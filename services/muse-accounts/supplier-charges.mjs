@@ -39,19 +39,21 @@ export const SUPPLIER_ACCESS_CONNECTOR='jubian-billing';
 const SELF_PAGE_SIZE=100;
 // Entries are read up to this many seconds before now, so an entry written while pages are read cannot move a read page.
 const SELF_SETTLE_SECONDS=2;
-// Default reach of each personal-log read before the last one ended: 剧变 logs some image calls at 0 and fills in the amount on the same
-// entry minutes later (1.5–7 minutes on 12-05), and only a read whose window still holds the entry sees the new amount.
-const SELF_OVERLAP_MS=900000;
+// Default reach of each forward personal-log read before the last one ended. An amount 剧变 fills in later on an entry it already
+// logged (an image at ¥0, 1.5–7 minutes later on 12-05) is found by a lookup of that entry's model, not by reaching back.
+const SELF_OVERLAP_MS=120000;
 
 /**
  * Resolve the reader's settings from the gateway environment; none when `MUSE_CREDIT_SUPPLIER_LOG` is unset.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,unmatchedMs:number,imageWaitMs:number,quotaPerYuan:number,selfIntervalMs:number,selfOverlapMs:number,selfPagesPerMinute:number,selfMaxPages:number}|null}
+ * @returns {{route:string,model:string,maxIntervalMs:number,reads:number,windowMs:number,unmatchedMs:number,imageWaitMs:number,quotaPerYuan:number,selfIntervalMs:number,selfOverlapMs:number,selfPagesPerMinute:number,selfMaxPages:number,selfLookupPages:number,catchUpMs:number,catchUpEveryMs:number}|null}
  *   Settings: the `route/model` (the route ends at the first `/`) whose 剧变 address and key read the log, the longest wait
  *   between reads, how many reads any window of `windowMs` may hold, how long a charge waits for its entry before it is
  *   reported as unmatched (it stays `estimated`), how long an image waits for an amount above ¥0 before it is charged its quote
  *   (`MUSE_CREDIT_SUPPLIER_IMAGE_WAIT_MS`, default one hour), 剧变's quota per 元, and for the personal log: the time between reads, how far
- *   each read reaches back before the last one ended, how many pages any minute may hold and how many pages one read may take.
+ *   each forward read reaches back before the last one ended, how many pages any minute may hold, how many pages one read may take
+ *   and how many of them one read's lookups may take; and how far back (0 for none) and how often the catch-up looks up charges that
+ *   missed 剧变's amount (credit.mjs).
  * @throws {Error} A malformed value, too few reads per window to read every `maxIntervalMs`, or the retired
  *   `MUSE_CREDIT_SUPPLIER_FALLBACK_MS`.
  */
@@ -70,7 +72,8 @@ export function resolveSupplierChargeOptions(env){
   reads:number('MUSE_CREDIT_SUPPLIER_LOG_READS',16,1,1000),windowMs:number('MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS',1200000,60000,86400000),
   unmatchedMs:number('MUSE_CREDIT_SUPPLIER_UNMATCHED_MS',600000,60000,86400000),imageWaitMs:number('MUSE_CREDIT_SUPPLIER_IMAGE_WAIT_MS',3600000,60000,86400000),quotaPerYuan:number('MUSE_CREDIT_SUPPLIER_QUOTA_PER_YUAN',500000,1,1e12),
   selfIntervalMs:number('MUSE_CREDIT_SUPPLIER_SELF_MS',60000,10000,600000),selfOverlapMs:number('MUSE_CREDIT_SUPPLIER_SELF_OVERLAP_MS',SELF_OVERLAP_MS,0,3600000),
-  selfPagesPerMinute:number('MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE',40,1,600),selfMaxPages:number('MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES',40,1,1000)};
+  selfPagesPerMinute:number('MUSE_CREDIT_SUPPLIER_SELF_PAGES_PER_MINUTE',40,1,600),selfMaxPages:number('MUSE_CREDIT_SUPPLIER_SELF_MAX_PAGES',40,1,1000),
+  selfLookupPages:number('MUSE_CREDIT_SUPPLIER_SELF_LOOKUP_PAGES',10,0,600),catchUpMs:number('MUSE_CREDIT_SUPPLIER_CATCHUP_MS',172800000,0,604800000),catchUpEveryMs:number('MUSE_CREDIT_SUPPLIER_CATCHUP_EVERY_MS',1800000,60000,86400000)};
  if(Math.ceil(options.windowMs/options.reads)>options.maxIntervalMs)throw Error(`MUSE_CREDIT_SUPPLIER_LOG_READS (${options.reads}) is too few to read every MUSE_CREDIT_SUPPLIER_LOG_MS (${options.maxIntervalMs}) within MUSE_CREDIT_SUPPLIER_LOG_WINDOW_MS (${options.windowMs})`);
  return options;
 }
@@ -268,17 +271,17 @@ const accessHeaders=({user,token})=>({authorization:'Bearer '+token,'new-api-use
 
 /**
  * Read one page of 剧变's personal log: the consume entries whose time lies between `start` and `end` (seconds, both included),
- * newest first, `SELF_PAGE_SIZE` per page.
- * @param {{origin:string,access:{user:number,token:string},start:number,end:number,page:number,quotaPerYuan:number,fetch?:typeof fetch,timeoutMs?:number}} input
- *   剧变's https origin, the owner's access token, the times, the page number from 1, quota per 元 and test seams.
+ * newest first, `SELF_PAGE_SIZE` per page, of one model when `model` names 剧变's model name.
+ * @param {{origin:string,access:{user:number,token:string},start:number,end:number,page:number,model?:string,quotaPerYuan:number,fetch?:typeof fetch,timeoutMs?:number}} input
+ *   剧变's https origin, the owner's access token, the times, the page number from 1, the model, quota per 元 and test seams.
  * @returns {Promise<{entries:object[],items:number,total:number|null,bytes:number}>} The page as parseSelfLogPage reads it, and its size.
  * @throws {Error} With `refused: true` on 401 or 403; with `status` and `retryAfter` (the 429 answer's header, else null) on another
  *   refusal; plain otherwise (a failed fetch, an answer over 16 MiB or one that is not a page).
  */
-export async function fetchSelfLogPage({origin,access,start,end,page,quotaPerYuan,fetch:request=globalThis.fetch,timeoutMs=15000}){
+export async function fetchSelfLogPage({origin,access,start,end,page,model,quotaPerYuan,fetch:request=globalThis.fetch,timeoutMs=15000}){
  const url=new URL('/api/log/self',origin);
  if(url.protocol!=='https:')throw Error('the 剧变 personal log must be read over https');
- url.search=new URLSearchParams({p:String(page),page_size:String(SELF_PAGE_SIZE),type:String(CONSUME),start_timestamp:String(start),end_timestamp:String(end)}).toString();
+ url.search=new URLSearchParams({p:String(page),page_size:String(SELF_PAGE_SIZE),type:String(CONSUME),start_timestamp:String(start),end_timestamp:String(end),...model?{model_name:model}:{}}).toString();
  const response=await request(url,{headers:accessHeaders(access),redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
  if(response.status===401||response.status===403){await response.body?.cancel();throw Object.assign(Error('refused'),{refused:true,status:response.status});}
  if(!response.ok){await response.body?.cancel();throw Object.assign(Error('status'),{status:response.status,retryAfter:response.status===429?response.headers.get('retry-after'):null});}
@@ -309,83 +312,132 @@ export async function testSupplierAccess({origin,user,token,fetch:request=global
 
 /**
  * Read 剧变's charges from the owner's personal log with the owner's access token.
- * Each read asks for the consume entries from `overlapMs` before the end of the last complete read, or from `reachMs()` before now
- * when that is earlier (on the first read, and never earlier than, the longest of `backMs`, `overlapMs` and `reachMs()` before now) to
- * two seconds before now, page by page until a page is not full. `reachMs` lets an image that 剧变 logged at ¥0 see its later amount. A window whose first page
- * counts more entries than `maxPages` pages hold, or whose pages run past `maxPages`, is shortened and its later part read next;
- * a read stops when the last minute already holds `pagesPerMinute` pages and goes on as soon as there is room. A 401 or 403 calls
- * `onUnauthorized` with the token's revision and stops reading with that token; a 429 waits for its `Retry-After`.
- * @param {{origin:string,credential:()=>({user:number,token:string,revision:string}|null),onUnauthorized?:(revision:string)=>void,onRead?:(read:{revision:string,entries:number,pages:number,bytes:number,ms:number})=>void,quotaPerYuan:number,onEntries:(entries:object[])=>void,onTick?:()=>void,intervalMs:number,overlapMs:number,backMs:number,reachMs?:()=>number,pagesPerMinute:number,maxPages:number,fetch?:typeof fetch,timeoutMs?:number,now?:()=>number,setTimeout?:typeof setTimeout,clearTimeout?:typeof clearTimeout}} options
- *   剧变's origin, the current token, what runs when 剧变 refuses it, what runs after each complete read, quota per 元, the
- *   receiver of new or changed entries, what runs after every scheduled read, the schedule and page limits above, and test seams.
- * @returns {{poll:()=>Promise<number>,start:()=>void,stop:()=>void}} One read now (resolves to the number of entries handed over),
- *   and the schedule: the first read at start, each next one `intervalMs` later, or as soon as there is room while reads are behind.
+ *
+ * Forward reads: each read asks for the consume entries from `overlapMs` before the end of the last window read to the end, two
+ * seconds before now (on the first read, and never earlier than, `backMs` before now), page by page until a page is not full. 剧变
+ * gives an entry the time it writes it, so a window that has ended never gains an entry and its pages stay the same: a window that
+ * runs out of the page budget (`pagesPerMinute` in any minute, at most `maxPages` in one read) is carried on at its next page by the
+ * next read, never started again, and the read after that moves on from its end. Charges older than `backMs` that a read skipped
+ * (after a long pause) are left to the lookups.
+ *
+ * Lookups: after a forward window is complete, `lookups()` names narrower reads, `{model?, start, end}` in epoch milliseconds,
+ * one model's entries (剧变's model name) in a time window, read page by page with what is left of the budget, at most
+ * `lookupPages` pages per read, in the order given. They find what a forward read cannot: an amount 剧变 fills in on an entry it
+ * logged earlier (an image at ¥0) and the entries of charges that still wait. Their entries are handed over even when the same
+ * amount was handed over before.
+ *
+ * A 401 or 403 calls `onUnauthorized` with the token's revision and stops reading with that token; a 429 waits for its
+ * `Retry-After`. A read that has not finished after `pollTimeoutMs` is given up (its window is read again from the start) and the
+ * schedule goes on; a throw from `onTick` is logged once and the schedule goes on. When no window has been read completely for
+ * `stallMs` one line says so, and one line says when reads complete again.
+ * @param {{origin:string,credential:()=>({user:number,token:string,revision:string}|null),onUnauthorized?:(revision:string)=>void,onRead?:(read:{revision:string,entries:number,pages:number,bytes:number,ms:number})=>void,quotaPerYuan:number,onEntries:(entries:object[])=>void,onTick?:()=>void,intervalMs:number,overlapMs:number,backMs:number,lookups?:()=>Array<{model?:string,start:number,end:number}>,lookupPages?:number,pagesPerMinute:number,maxPages:number,pollTimeoutMs?:number,stallMs?:number,fetch?:typeof fetch,timeoutMs?:number,now?:()=>number,setTimeout?:typeof setTimeout,clearTimeout?:typeof clearTimeout}} options
+ *   剧变's origin, the current token, what runs when 剧变 refuses it, what runs after each complete forward window, quota per 元, the
+ *   receiver of new or changed entries, what runs after every scheduled read, the schedule, lookups and limits above, and test seams.
+ * @returns {{poll:()=>Promise<number>,start:()=>void,stop:()=>void,health:()=>({lastCompleteAt:number|null,behind:boolean,window:{start:number,end:number,page:number}|null})}}
+ *   One read now (resolves to the number of entries handed over), the schedule (the first read at start, each next one `intervalMs`
+ *   later, or as soon as there is room while a window is unfinished), and the reader's state: when a forward window was last read
+ *   completely (epoch ms), whether one is unfinished, and which.
  */
-export function createSupplierSelfLog({origin,credential,onUnauthorized=()=>{},onRead=()=>{},quotaPerYuan,onEntries,onTick=()=>{},intervalMs,overlapMs,backMs,reachMs=()=>0,pagesPerMinute,maxPages,
- fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
+export function createSupplierSelfLog({origin,credential,onUnauthorized=()=>{},onRead=()=>{},quotaPerYuan,onEntries,onTick=()=>{},intervalMs,overlapMs,backMs,lookups=()=>[],lookupPages=10,pagesPerMinute,maxPages,
+ pollTimeoutMs=300000,stallMs=300000,fetch:request=globalThis.fetch,timeoutMs=15000,now=Date.now,setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
  if(new URL(origin).protocol!=='https:')throw Error('the 剧变 personal log must be read over https');
  const sent=[],seen=new Map();
- let cursor=null,quietUntil=0,failing=false,refused=null,behind=false,timer,run=0;
+ let cursor=null,window=null,quietUntil=0,failing=false,refused=null,behind=false,timer,run=0,epoch=0,lastCompleteAt=null,startedAt=null,stalled=false,tickFailed=false;
  const room=()=>{while(sent.length&&sent[0]<=now()-60000)sent.shift();return sent.length<pagesPerMinute;};
- async function page(access,start,end,number){
+ async function page(access,{start,end,model},number,own){
   sent.push(now());
-  try{return await fetchSelfLogPage({origin,access,start,end,page:number,quotaPerYuan,fetch:request,timeoutMs});}
-  catch(error){
+  try{
+   const read=await fetchSelfLogPage({origin,access,start,end,page:number,model,quotaPerYuan,fetch:request,timeoutMs});
+   if(own!==epoch)throw Object.assign(Error('abandoned'),{abandoned:true});
+   return read;
+  }catch(error){
    const wait=error?.status===429?retryAfterMs(error.retryAfter,now()):null;
    if(wait!==null){quietUntil=now()+wait;error.status=`429, next read in ${Math.ceil(wait/1000)} s`;}
    throw error;
   }
  }
- function hand(entries){
-  const fresh=entries.filter(entry=>seen.get(entry.requestId)!==entry.micros);
+ function hand(entries,again=false){
+  const fresh=again?entries:entries.filter(entry=>seen.get(entry.requestId)!==entry.micros);
   for(const entry of fresh){seen.delete(entry.requestId);seen.set(entry.requestId,entry.micros);}
   while(seen.size>MAX_SEEN)seen.delete(seen.keys().next().value);
   if(fresh.length)onEntries(fresh);
   return fresh.length;
  }
+ // The forward window: a new one starts where the last one ended; an unfinished one goes on at its next page.
+ async function forward(access,own,count){
+  if(window?.revision!==access.revision)window=null;
+  if(!window){
+   const started=now(),floor=Math.floor((started-Math.max(backMs,overlapMs))/1000),last=Math.floor(started/1000)-SELF_SETTLE_SECONDS;
+   window={revision:access.revision,start:cursor===null?floor:Math.max(floor,cursor-Math.ceil(overlapMs/1000)),end:last,page:1,entries:0,pages:0,bytes:0,started};
+  }
+  for(let taken=0;;taken++){
+   if(taken>=maxPages||!room()){behind=true;return false;}
+   const read=await page(access,window,window.page,own);
+   window.pages++;window.bytes+=read.bytes;const handed=hand(read.entries);window.entries+=handed;count.handed+=handed;
+   if(read.items<SELF_PAGE_SIZE)break;
+   window.page++;
+  }
+  const done=window;window=null;cursor=done.end;behind=false;lastCompleteAt=now();
+  if(stalled){stalled=false;console.log("[muse-credit] 剧变 personal log reads complete again");}
+  onRead({revision:access.revision,entries:done.entries,pages:done.pages,bytes:done.bytes,ms:now()-done.started});
+  return true;
+ }
+ async function lookup(access,own,count){
+  const last=Math.floor(now()/1000)-SELF_SETTLE_SECONDS;let taken=0;
+  for(const item of lookups()){
+   const range={start:Math.floor(item.start/1000),end:Math.min(last,Math.ceil(item.end/1000)),model:item.model};
+   if(range.end<range.start)continue;
+   for(let number=1;;number++){
+    if(taken>=lookupPages||!room())return;
+    const read=await page(access,range,number,own);taken++;count.handed+=hand(read.entries,true);
+    if(read.items<SELF_PAGE_SIZE)break;
+   }
+  }
+ }
  async function poll(){
-  behind=false;
+  const own=epoch,count={handed:0};
   if(now()<quietUntil)return 0;
   const access=credential();
   if(!access||access.revision===refused)return 0;
-  const started=now(),reach=reachMs(),floor=Math.floor((started-Math.max(backMs,overlapMs,reach))/1000),last=Math.floor(started/1000)-SELF_SETTLE_SECONDS;
-  const start=Math.max(floor,cursor===null?floor:Math.min(cursor-Math.ceil(overlapMs/1000),Math.floor((started-reach)/1000)));
-  let end=last,handed=0,pages=0,bytes=0;
-  try{
-   window:for(;;){
-    for(let number=1;;number++){
-     if(number>maxPages&&end-start>1){end=start+Math.floor((end-start)/2);continue window;}
-     if(!room()){behind=true;return handed;}
-     const read=await page(access,start,end,number);pages++;bytes+=read.bytes;handed+=hand(read.entries);
-     if(number===1&&read.total!==null&&read.total>maxPages*SELF_PAGE_SIZE&&end-start>1){end=start+Math.max(1,Math.floor((end-start)*maxPages*SELF_PAGE_SIZE/read.total));continue window;}
-     if(read.items<SELF_PAGE_SIZE)break window;
-    }
-   }
-  }catch(error){
+  startedAt??=now();
+  try{if(await forward(access,own,count))await lookup(access,own,count);}
+  catch(error){
+   if(error?.abandoned)return count.handed;
    if(error?.refused){
-    refused=access.revision;onUnauthorized(access.revision);
+    refused=access.revision;window=null;onUnauthorized(access.revision);
     console.error(`[muse-credit] 剧变 refused the owner's access token (${error.status}); charges are read from the key's call log until a new token is saved`);
-    return handed;
+    return count.handed;
    }
-   if(!failing)console.error('[muse-credit] 剧变 personal log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); the next read starts where the last complete one ended');
-   failing=true;return handed;
+   if(!failing)console.error('[muse-credit] 剧变 personal log unreadable ('+String(error?.status??error?.cause?.code??error?.name??'error')+'); the next read goes on where this one stopped');
+   failing=true;return count.handed;
   }
   if(failing)console.log('[muse-credit] 剧变 personal log readable again');
-  failing=false;cursor=end;behind=end<last;
-  onRead({revision:access.revision,entries:handed,pages,bytes,ms:now()-started});
-  return handed;
+  failing=false;
+  return count.handed;
  }
  function nextDelay(at){
   let next=Math.max(behind?at+1000:at+intervalMs,quietUntil);
   if(!room())next=Math.max(next,sent[0]+60000);
   return next-at;
  }
+ // One scheduled read, given up after `pollTimeoutMs`; then the sweep and the stall check, whatever happened.
+ async function scheduled(){
+  let guard;
+  const expired=new Promise(resolve=>{guard=later(()=>resolve(true),pollTimeoutMs);guard.unref?.();});
+  const timedOut=await Promise.race([poll().then(()=>false,()=>false),expired]);
+  cancel(guard);
+  if(timedOut){epoch++;window=null;console.error(`[muse-credit] a 剧变 personal-log read took more than ${Math.round(pollTimeoutMs/1000)} s; it is given up and reading goes on`);}
+  try{onTick();}catch(error){if(!tickFailed){tickFailed=true;console.error('[muse-credit] the supplier sweep failed: '+String(error?.message??error).slice(0,200));}}
+  const since=lastCompleteAt??startedAt;
+  if(!stalled&&since!==null&&now()-since>=stallMs){stalled=true;console.error(`[muse-credit] no complete read of 剧变's personal log for ${Math.round((now()-since)/60000)} minutes; charges keep their estimates until reads complete`);}
+ }
  function schedule(ms,own){
-  timer=later(()=>{poll().finally(()=>{onTick();if(own===run)schedule(nextDelay(now()),own);});},ms);timer.unref?.();
+  timer=later(()=>{scheduled().finally(()=>{if(own===run)schedule(nextDelay(now()),own);});},ms);timer.unref?.();
  }
  return {poll,
   start(){if(timer)return;schedule(0,++run);},
-  stop(){if(timer)cancel(timer);timer=undefined;run++;}};
+  stop(){if(timer)cancel(timer);timer=undefined;run++;},
+  health:()=>({lastCompleteAt,behind,window:window?{start:window.start,end:window.end,page:window.page}:null})};
 }
 
 /**

@@ -74,7 +74,7 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, supplierUnmatchedMs?, supplierImageWaitMs?, onSupplierSettled?, onSupplierQuoted?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, supplierUnmatchedMs?, supplierImageWaitMs?, supplierCatchUpMs?, supplierCatchUpEveryMs?, onSupplierSettled?, onSupplierQuoted?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
  * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet. `supplierUnmatchedMs`, when set, makes
@@ -89,11 +89,12 @@ export function parseMoneyTree(value){
  * `chatRates` (chat-rates.mjs, one per gateway by default) learns each model's price from the chat calls 剧变's amount settles, seeded at
  * creation from the calls the ledger settled that way in the last day; a model 剧变's list prices only with a ratio is charged at the
  * learned price (basis `learned`, never above the ratio's price) and, without one, at the ratio's price capped by
- * `prices.chatRatioCapPerMillion`.
+ * `prices.chatRatioCapPerMillion`. `supplierCatchUpMs` (default two days, 0 for none) and `supplierCatchUpEveryMs` (default 30 minutes)
+ * set how far back and how often the catch-up looks up charges that missed 剧变's amount (`supplierSweep`, `supplierLookups`).
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`, `embeddingCharge`), 剧变's own charges
- * (`supplierResume`, `supplierReachMs`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
+ * (`supplierResume`, `supplierLookups`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now,chatRates=createChatRates({now})}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,supplierCatchUpMs=172800000,supplierCatchUpEveryMs=1800000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now,chatRates=createChatRates({now})}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -305,6 +306,40 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  for(const row of store.supplierChatSamples(now()-86400000))chatRates.observe(row.model,row.key,row.units,row.micros,row.updatedAt);
  // Image charges wait apart, for `supplierImageWaitMs`; `zero` marks one whose entry 剧变 has logged at ¥0 so far.
  const images=new Map();
+ // 剧变's own name for a model the gateway priced (glm-5.3-flash-260828 is ZHIPU/GLM-5.3-Flash in its log), learned from the entries
+ // that settled a charge; a lookup of a model with no learned name uses the gateway's name.
+ const supplierNames=new Map();
+ const supplierName=model=>typeof model==='string'&&model?supplierNames.get(model)??model:null;
+ function learnName(model,named){
+  if(typeof model!=='string'||!model||typeof named!=='string'||!named||supplierNames.get(model)===named)return;
+  supplierNames.set(model,named);while(supplierNames.size>1000)supplierNames.delete(supplierNames.keys().next().value);
+ }
+ // The catch-up (owner 12-08: only charges written since r59 started): every `supplierCatchUpEveryMs`, the chat charges written in
+ // the last `supplierCatchUpMs` (not before the ledger's `supplier_catchup_from` mark) and older than `supplierUnmatchedMs` that are
+ // still estimated at a price other than 剧变's list (the list is near 剧变's amount), the `BACKLOG_LIMIT` largest, wait for 剧变's
+ // amount again in `catching`, and `supplierLookups` reads each one's model from its start to a minute after it was settled, in turn.
+ const catching=new Map(),SUPPLIER_LOOKUPS=3,BACKLOG_LIMIT=200;
+ let backlogWindows=[],backlogTurn=0,caughtUpAt=-Infinity;
+ function catchUp(){
+  caughtUpAt=now();catching.clear();backlogWindows=[];backlogTurn=0;
+  const from=store.catchUpFrom();
+  if(from===null||!(supplierCatchUpMs>0))return;
+  const floor=Math.max(from,now()-supplierCatchUpMs);
+  const rows=store.supplierBacklog(floor,now()-supplierUnmatchedMs).filter(row=>row.basis!=='list'&&!awaiting.has(row.requestId))
+   .sort((a,b)=>b.micros-a.micros).slice(0,BACKLOG_LIMIT);
+  const spans=new Map();
+  for(const row of rows){
+   const name=supplierName(row.model);if(!name)continue;
+   catching.set(row.requestId,{key:row.key,model:row.model,basis:row.basis,micros:row.micros});
+   if(!spans.has(name))spans.set(name,[]);
+   spans.get(name).push([row.createdAt-5000,(row.settledAt??row.createdAt)+60000]);
+  }
+  for(const [model,list] of spans){
+   list.sort((a,b)=>a[0]-b[0]);
+   for(const [start,end] of list){const last=backlogWindows.at(-1);if(last?.model===model&&start<=last.end)last.end=Math.max(last.end,end);else backlogWindows.push({model,start,end});}
+  }
+  if(catching.size)console.log(`[muse-credit] catch-up: ${catching.size} charges written since ${new Date(floor).toISOString()} still wait for 剧变's amount; looking them up in ${backlogWindows.length} windows`);
+ }
  const bounded=(map,id,value)=>{map.delete(id);map.set(id,value);while(map.size>SUPPLIER_LIMIT)map.delete(map.keys().next().value);};
  let settledHookFailed=false,quotedHookFailed=false;
  function supplierBooked(key,micros){
@@ -417,7 +452,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * After a restart, wait again for 剧变's amount for every charge the ledger still holds `estimated` with 剧变's request id and
-   * settled within the last `supplierUnmatchedMs`, or `supplierImageWaitMs` for an image; older ones were reported before the restart.
+   * settled within the last `supplierUnmatchedMs`, or `supplierImageWaitMs` for an image; older ones are left to the catch-up.
    * Call before the call log is read.
    * @returns {number} Charges waiting again (0 without the call log).
    */
@@ -429,13 +464,17 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    return rows.length;
   },
   /**
-   * How far back the personal log must be read so that a waiting image's late amount is seen: from five minutes before the oldest
-   * waiting image was charged, at most `supplierImageWaitMs` and five minutes back; 0 while no image waits.
-   * @returns {number} Milliseconds.
+   * The narrow reads of 剧变's personal log the gateway needs now (supplier-charges.mjs `lookups`), as `{model, start, end}` in epoch
+   * milliseconds with 剧变's model name: for each model with an image waiting for its amount, from five minutes before the oldest
+   * such image to now; then the next `SUPPLIER_LOOKUPS` windows of the catch-up, in turn.
+   * @returns {Array<{model:string,start:number,end:number}>} Reads.
    */
-  supplierReachMs(){
-   let oldest=Infinity;for(const item of images.values())oldest=Math.min(oldest,item.at);
-   return oldest===Infinity?0:Math.min(now()-oldest,supplierImageWaitMs)+300000;
+  supplierLookups(){
+   const oldest=new Map();
+   for(const item of images.values()){const name=supplierName(item.model);if(name)oldest.set(name,Math.min(oldest.get(name)??Infinity,item.at));}
+   const reads=[...oldest].map(([model,at])=>({model,start:at-300000,end:now()}));
+   for(let taken=0;taken<SUPPLIER_LOOKUPS&&taken<backlogWindows.length;taken++){reads.push(backlogWindows[backlogTurn%backlogWindows.length]);backlogTurn++;}
+   return reads;
   },
   /**
    * Charge chat and image calls what 剧变 charged (entries of `createSupplierCharges`, a settled task's under its pre-charge's request id): a waiting charge is settled `exact` at 剧变's amount with
@@ -446,11 +485,11 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   supplierCharges(entries){
    let changed=0;
-   for(const {requestId,micros} of entries){
-    const waiting=awaiting.get(requestId);
-    if(waiting){awaiting.delete(requestId);supplierSettle(waiting.key,micros,requestId,waiting.model);changed++;continue;}
+   for(const {requestId,micros,model:named} of entries){
+    const waiting=awaiting.get(requestId)??catching.get(requestId);
+    if(waiting){awaiting.delete(requestId);catching.delete(requestId);learnName(waiting.model,named);supplierSettle(waiting.key,micros,requestId,waiting.model);changed++;continue;}
     const image=images.get(requestId);
-    if(image){if(imageEntry(requestId,image,micros))changed++;continue;}
+    if(image){learnName(image.model,named);if(imageEntry(requestId,image,micros))changed++;continue;}
     const done=settled.get(requestId);
     if(done){
      if(done.micros!==micros){
@@ -467,13 +506,14 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Stop waiting for 剧变's charge after `supplierUnmatchedMs`: such charges stay `estimated` at the amount they were settled
-   * at, pending reconciliation, and one journal line counts them and their amount by model and basis. 剧变's call log keeps
-   * only its newest 1000 entries, so the gateway cannot read their entries again. Unmatched entries are dropped after the same time.
+   * at, pending reconciliation, and one journal line counts them and their amount by model and basis; the catch-up (run from here
+   * every `supplierCatchUpEveryMs`) looks up those not at 剧变's list price again. Unmatched entries are dropped after the same time.
    * An image whose `supplierImageWaitMs` has passed without an amount above ¥0 settles at its quote instead (one line each).
    * @returns {number} Charges reported as unmatched.
    */
   supplierSweep(){
    if(supplierUnmatchedMs===null)return 0;
+   if(now()-caughtUpAt>=supplierCatchUpEveryMs)catchUp();
    const imageCutoff=now()-supplierImageWaitMs;
    for(const [id,item] of [...images])if(item.at<=imageCutoff)imageQuoted(id,item);
    const cutoff=now()-supplierUnmatchedMs,counts={};let unmatched=0,micros=0;

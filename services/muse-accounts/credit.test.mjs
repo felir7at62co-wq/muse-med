@@ -143,6 +143,34 @@ test('a model 剧变 prices only with a ratio is charged at the price learned fr
  assert.equal(store.charge('chat:stale').basis,'ratio','calls settled more than a day before start are not read');
 });
 
+test('a charge that missed 剧变\'s amount is looked up again under 剧变\'s name for its model, only since the catch-up mark and for two days, and a list price is left alone',t=>{
+ t.mock.method(console,'error',()=>{});const lines=t.mock.method(console,'log',()=>{});
+ const db=new DatabaseSync(':memory:'),clock={t:Date.UTC(2026,11,9,2)};
+ const {store,credit}=setup({db,clock,supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ const call=(id,model,upstream)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:3000,maxTokens:100});
+  credit.chatFinish({requestId:id,bytes:3000,record:{requested_model:model,answered_model:model,forwarded_model:model,usage:{prompt_tokens:1000,completion_tokens:10},upstream_request_id:upstream}});};
+ call('a','ratio','jubiancatch01');
+ credit.supplierCharges([{requestId:'jubiancatch01',micros:30,model:'ZHIPU/Ratio'}]);
+ clock.t+=1000;const missed=clock.t;call('b','ratio','jubiancatch02');call('c','m','jubiancatch03');
+ credit.supplierSweep();
+ clock.t+=600001;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[],'both were still waiting at the first catch-up; then both were reported unmatched');
+ clock.t+=1800000;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[{model:'ZHIPU/Ratio',start:missed-5000,end:missed+60000}],'the ratio charge is read from its start to a minute after it settled, under the name 剧变 logs that model by');
+ assert.ok(lines.mock.calls.some(line=>/^\[muse-credit\] catch-up: 1 charges written since .* still wait for 剧变's amount; looking them up in 1 windows$/.test(line.arguments[0])));
+ assert.equal(credit.supplierCharges([{requestId:'jubiancatch02',micros:40,model:'ZHIPU/Ratio'}]),1);
+ assert.deepEqual([store.charge('chat:b').basis,store.charge('chat:b').micros],['supplier',40]);
+ assert.equal(store.charge('chat:c').basis,'list','a list price is not looked up again');
+ clock.t+=1000;call('d','ratio','jubiancatch04');
+ db.prepare("UPDATE meta SET value=? WHERE key='supplier_catchup_from'").run(String(clock.t+1));
+ clock.t+=1800000;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[],'a charge written before the catch-up mark is never looked up');
+ db.prepare("UPDATE meta SET value=? WHERE key='supplier_catchup_from'").run('0');
+ clock.t+=1800000;credit.supplierSweep();assert.equal(credit.supplierLookups().length,1);
+ clock.t+=2*86400000;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[],'a charge written more than two days ago is not looked up');
+});
+
 test('without a learned price a ratio price stops at chatRatioCapPerMillion, and a list price is never capped',()=>{
  const {store,credit}=setup({prices:{...DEFAULT_CREDIT_PRICES,chatRatioCapPerMillion:0.5}});give(credit,'p:ann',500);
  const run=(id,model)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:300000,maxTokens:1000});
@@ -300,9 +328,9 @@ test('an image 剧变 logs at ¥0 waits for its amount up to the image wait, the
   credit.genHold({account:'ann',requestId:id,kind:'image',model:'gpt-image-2.5-flare',quoteFen:20});
   credit.genSettle({account_id:'ann',request_id:id,model:'gpt-image-2.5-flare',units_json:'{}'},{status:'done',cost_fen:20,cost_state:'estimated',units_json:JSON.stringify({images:1,upstream_request_id:upstream})});
  };
- assert.equal(credit.supplierReachMs(),0,'no image waits yet');
- image('f1','jubianflare01');image('f2','jubianflare02');
- assert.equal(credit.supplierReachMs(),300000,'the reader reaches five minutes before the oldest waiting image');
+ assert.deepEqual(credit.supplierLookups(),[],'no image waits yet');
+ const charged=clock.t;image('f1','jubianflare01');image('f2','jubianflare02');
+ assert.deepEqual(credit.supplierLookups(),[{model:'gpt-image-2.5-flare',start:charged-300000,end:charged}],'the reader looks up the image model from five minutes before the oldest waiting image');
  // 剧变 logs both at ¥0 first: neither settles, and each first ¥0 is logged once.
  assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:0},{requestId:'jubianflare02',micros:0}]),0);
  assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:0}]),0);
@@ -310,7 +338,7 @@ test('an image 剧变 logs at ¥0 waits for its amount up to the image wait, the
  assert.equal(logs.mock.calls.filter(call=>String(call.arguments[0]).includes('at ¥0; waiting up to 60 minutes')).length,2);
  // The chat wait (10 minutes) passing does not end an image's wait.
  clock.t+=600000;assert.equal(credit.supplierSweep(),0);assert.equal(store.charge('gen:ann:f1').state,'estimated');
- assert.equal(credit.supplierReachMs(),900000);
+ assert.deepEqual(credit.supplierLookups(),[{model:'gpt-image-2.5-flare',start:charged-300000,end:charged+600000}]);
  // 剧变 fills in f1 forty minutes on: it settles at 剧变's charge.
  clock.t+=1800000;assert.equal(credit.supplierCharges([{requestId:'jubianflare01',micros:200000}]),1);
  assert.deepEqual([store.charge('gen:ann:f1').state,store.charge('gen:ann:f1').micros,store.charge('gen:ann:f1').basis],['exact',200000,'supplier']);
@@ -321,7 +349,7 @@ test('an image 剧变 logs at ¥0 waits for its amount up to the image wait, the
  assert.deepEqual([store.charge('gen:ann:f2').state,store.charge('gen:ann:f2').micros,store.charge('gen:ann:f2').basis],['exact',200000,'quote']);
  assert.deepEqual(quoted,[{key:'gen:ann:f2',micros:200000}]);
  assert.ok(errors.mock.calls.some(call=>call.arguments[0]==='[muse-credit] 剧变 logged image call jubianflare02 at ¥0 for 60 minutes; charged its quote of 200000 micro-yuan (gpt-image-2.5-flare)'));
- assert.equal(credit.supplierReachMs(),0,'nothing waits any more');
+ assert.deepEqual(credit.supplierLookups(),[],'nothing waits any more');
  assert.equal(credit.supplierCharges([{requestId:'jubianflare02',micros:200000}]),0,'an amount after the wait changes nothing');
  assert.equal(store.charge('gen:ann:f2').micros,200000);
  // An image whose ¥0 entry arrived before its charge waits the same way.

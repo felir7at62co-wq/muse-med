@@ -159,6 +159,9 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    db.exec(CHARGE_DAYS);
    db.prepare("INSERT INTO meta(key,value) VALUES('charge_days_build',?)").run(String(now()));
   });
+  // The first start of a gateway that catches up on charges still waiting for 剧变's amount (r59, owner 12-08: only from then on):
+  // the catch-up never reaches charges written before this mark. Removing the mark sets it again at the next open.
+  db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('supplier_catchup_from',?)").run(String(now()));
  }
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
@@ -454,6 +457,19 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    * @param {number} [limit] Most rows (default 100000).
    * @returns {Array<{key:string,model:string|null,units:object,micros:number,updatedAt:number}>} Charges.
    */
+  /** When the catch-up on charges waiting for 剧变's amount may start (the `supplier_catchup_from` mark). @returns {number|null} Epoch milliseconds, or null without the mark. */
+  catchUpFrom(){const row=db.prepare("SELECT value FROM meta WHERE key='supplier_catchup_from'").get();return row?Number(row.value):null;},
+  /**
+   * Chat charges still `estimated` with 剧变's request id, last written in `[from, to)`: what the catch-up looks up in 剧变's log.
+   * @param {number} from Epoch milliseconds.
+   * @param {number} to Epoch milliseconds.
+   * @param {number} [limit] Most rows (default 20000), oldest first.
+   * @returns {Array<{key:string,model:string|null,requestId:string,createdAt:number,settledAt:number|null,micros:number,basis:string|null}>} Charges.
+   */
+  supplierBacklog(from,to,limit=20000){
+   return db.prepare("SELECT key,model_answered,upstream_request_id,created_at,settled_at,micros,basis FROM charges WHERE updated_at>=? AND updated_at<? AND state='estimated' AND kind='chat' AND upstream_request_id IS NOT NULL ORDER BY updated_at LIMIT ?")
+    .all(from,to,limit).map(row=>({key:row.key,model:row.model_answered,requestId:row.upstream_request_id,createdAt:Number(row.created_at),settledAt:row.settled_at===null?null:Number(row.settled_at),micros:Number(row.micros??0),basis:row.basis}));
+  },
   supplierChatSamples(since,limit=100000){
    return db.prepare("SELECT key,model_answered,units_json,micros,updated_at FROM charges WHERE updated_at>=? AND kind='chat' AND basis='supplier' AND state='exact' ORDER BY updated_at DESC LIMIT ?")
     .all(since,limit).reverse().map(row=>({key:row.key,model:row.model_answered,units:JSON.parse(row.units_json),micros:Number(row.micros),updatedAt:Number(row.updated_at)}));
