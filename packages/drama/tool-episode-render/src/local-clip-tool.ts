@@ -8,6 +8,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { fileSha256 } from './cache.ts'
 import { createFileCaptureChannel, createMediaToolkit } from './ffmpeg.ts'
 import { localClipRepairBindingSchema } from './local-clip-evidence.ts'
+import { maxLocalClipRanges } from './local-clip-ranges.ts'
 import { repairLocalClip } from './local-clip.ts'
 import { endingRestoreBindingSchema, restoreEnding } from './restore-ending.ts'
 import { registerSourceClockConformTool } from './source-clock-conform-tool.ts'
@@ -52,15 +53,21 @@ export const regionalEvidence = {
 export function registerLocalClipTool(scope: Context, settings: RenderSettings, verifyVisualRepair?: VisualRepairEvidenceVerifier): void {
   scope.tools.register(defineTool({
     name: 'drama_repair_clip',
-    description: '用同一时钟局部裁切原片画面及原声，或同时修正错误构图。返回全新的候选文件和来源回执。'
+    description: '在同一原片上同步裁切画面和原声，或用完整源帧范围换序。返回新候选和来源回执。'
       + '先实看原片并核定帧边界，处理后重新审看实际输出，并用当前选片重做字幕对齐。'
-      + '这项工具只做本地裁切，不生成视频、不会修改原片，也不能代替审核。',
+      + '工具在本地处理，保留原片，复验由当前会话另行完成。',
     parameters: {
       project: { type: 'string', required: true, description: '当前工作区内的项目根目录。' },
       episode: { type: 'integer', required: true, description: '本集正整数集号。' },
       input: { type: 'string', required: true, description: '项目内的原始下载视频。相对路径基于项目。' },
-      start_ms: { type: 'integer', required: true, description: '起点，取实际视频帧边界，毫秒。' },
-      end_ms: { type: 'integer', required: true, description: '不包含此时间点，取实际视频帧边界，毫秒。' },
+      start_ms: { type: 'integer', description: '裁切起点，取实际视频帧边界，毫秒。与 end_ms 一起使用。' },
+      end_ms: { type: 'integer', description: '裁切结束点，取实际视频帧边界，毫秒。与 start_ms 一起使用。' },
+      frame_ranges: { type: 'array',
+        description: '换序使用原片帧号，从 0 开始、左闭右开，按播放顺序列出 2–' + String(maxLocalClipRanges) + ' 段。每帧恰好使用一次，至少一段改变顺序。单独使用。',
+        items: { type: 'object', additionalProperties: false, properties: {
+          start_frame: { type: 'integer', required: true },
+          end_frame: { type: 'integer', required: true },
+        } } },
       crop: { type: 'object', additionalProperties: false, description: '可选源画面裁切框，单位为像素。', properties: {
         x: { type: 'integer', required: true }, y: { type: 'integer', required: true },
         width: { type: 'integer', required: true }, height: { type: 'integer', required: true },
@@ -68,7 +75,7 @@ export function registerLocalClipTool(scope: Context, settings: RenderSettings, 
       ...verifyVisualRepair === undefined ? {} : { visual_evidence: regionalEvidence },
     },
     output: jsonEvidenceOutput,
-    execute: async ({ project, episode, input, start_ms, end_ms, crop, visual_evidence }, exec) => {
+    execute: async ({ project, episode, input, start_ms, end_ms, frame_ranges, crop, visual_evidence }, exec) => {
       const session = exec.agent?.session
       if (session === undefined || session.header.origin === 'subagent') throw new Error('请在普通 Muse 会话内制作局部裁切候选。')
       const policy = scope.sandboxPolicy.resolve({ session })
@@ -96,8 +103,12 @@ export function registerLocalClipTool(scope: Context, settings: RenderSettings, 
         channel: settings.channel ?? createFileCaptureChannel(exec.signal) })
       const repair = await repairLocalClip(toolkit, { project: projectPath, episode, input: inputPath,
         ...(expectedInputSha256 === undefined ? {} : { expectedInputSha256 }),
-        startMs: start_ms, endMs: end_ms, ...(crop === undefined ? {} : { crop }) }, exec.signal)
-      return { ...localClipRepairBindingSchema.parse(repair), pictureClock: repair.pictureClock }
+        ...(start_ms === undefined ? {} : { startMs: start_ms }), ...(end_ms === undefined ? {} : { endMs: end_ms }),
+        ...(frame_ranges === undefined ? {} : { frameRanges: frame_ranges.map(({ start_frame, end_frame }) => ({
+          startFrame: start_frame, endFrame: end_frame,
+        })) }), ...(crop === undefined ? {} : { crop }) }, exec.signal)
+      const { frameOrder, ...binding } = localClipRepairBindingSchema.parse(repair)
+      return { ...binding, pictureClock: repair.pictureClock, ...(frameOrder === undefined ? {} : { frameOrder }) }
     },
   }))
   registerSourceClockConformTool(scope, settings)

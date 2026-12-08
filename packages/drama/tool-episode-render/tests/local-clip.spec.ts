@@ -35,6 +35,7 @@ it('refuses invalid source paths or boundaries, stale authorization and an alias
   const noProcess = { ...toolkit, channel: { run: () => { throw new Error('unexpected media command') } } }
   await writeFile(args.input, 'input identity')
   await expect(repairLocalClip(noProcess, { ...args, episode: 0 })).rejects.toThrow(/正整数集号/u)
+  await expect(repairLocalClip(noProcess, { ...args, startMs: 1500 })).rejects.toThrow(/非负毫秒起点/u)
   await expect(repairLocalClip(noProcess, { ...args, input: '.' })).rejects.toThrow(/项目内 MP4/u)
   await expect(repairLocalClip(noProcess, { ...args, expectedInputSha256: 'a'.repeat(64) })).rejects.toThrow(/已审看的版本/u)
   await writeFile(args.input, '')
@@ -255,5 +256,75 @@ it.skipIf(!hasFfmpeg)('retains an exact sample clock beyond the 64-second AAC ti
   } finally {
     await runner.dispose()
     await rm(project, { recursive: true, force: true })
+  }
+}, 45_000)
+
+it.skipIf(!hasFfmpeg)('reorders one source with the native tool and keeps each video range and its audio together', async () => {
+  const { args, runner } = await repairFixture()
+  const command = async (params: readonly string[]) => {
+    const result = await runner.runCommand(ffmpeg, params)
+    expect(result.code, result.stderr).toBe(0)
+  }
+  await command(['-n', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=24:duration=3',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=1',
+    '-filter_complex', '[1:a][2:a][3:a]concat=n=3:v=0:a=1[track]', '-map', '0:v', '-map', '[track]',
+    '-threads', '1', '-c:v', 'libx264', '-c:a', 'aac', args.input])
+  const original = await fileSha256(args.input)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: args.project })
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const agent = await driver.create(SessionId('local-clip-reorder'), {}, { cwd: args.project })
+  registerLocalClipTool(ctx, resolveSettings({ ffmpegPath: ffmpeg, ffprobePath: ffprobe }))
+  const primary = [
+    { start_frame: 0, end_frame: 24 }, { start_frame: 48, end_frame: 72 }, { start_frame: 24, end_frame: 48 },
+  ]
+  const run = (frame_ranges = primary, extra = {}) => executeModelToolFixture(ctx, {
+    name: 'drama_repair_clip', callId: ToolCallId('local-clip-reorder'),
+    arguments: { project: args.project, episode: args.episode, input: args.input, frame_ranges, ...extra },
+    signal: new AbortController().signal, agent,
+  })
+  for (const rejected of [
+    await run([{ start_frame: 24, end_frame: 72 }, { start_frame: 0, end_frame: 23 }]),
+    await run([{ start_frame: 24, end_frame: 72 }, { start_frame: 0, end_frame: 25 }]),
+    await run([{ start_frame: 24, end_frame: 71 }, { start_frame: 0, end_frame: 24 }]),
+    await run([{ start_frame: 0, end_frame: 24 }, { start_frame: 24, end_frame: 72 }]),
+    await run(primary, { start_ms: 0, end_ms: 1000 }),
+  ]) expect(rejected).toMatchObject({ isError: true })
+  expect(await readdir(join(args.project, 'editing'))).toEqual([])
+
+  const repaired = await run()
+  expect(repaired.isError, JSON.stringify(repaired.content)).toBe(false)
+  if (repaired.isError) throw new Error('Native reorder tool did not complete')
+  const binding = localClipRepairBindingSchema.parse(repaired.value)
+  expect(repaired.meta).toMatchObject({ [TOOL_BODY_META_KEY]: binding })
+  expect(binding).toMatchObject({ startMs: 0, endMs: 3000, durationSeconds: 3, original: { sha256: original },
+    frameOrder: { frameRate: '24/1', sourceFrameCount: 72, audioSampleRate: 48000, audioSampleCount: 144000,
+      ranges: [{ startFrame: 0, endFrame: 24 }, { startFrame: 48, endFrame: 72 }, { startFrame: 24, endFrame: 48 }] },
+    pictureClock: { status: 'matching', matchingSamples: 4 } })
+  expect(await fileSha256(args.input)).toBe(original)
+  expect(await fileSha256(binding.output.path)).toBe(binding.output.sha256)
+  expect(await readdir(dirname(binding.output.path))).toEqual(['clip.mp4'])
+
+  const pcm = async (input: string, label: string) => {
+    const path = join(args.project, label + '.pcm')
+    await command(['-n', '-v', 'error', '-i', input, '-vn', '-c:a', 'pcm_s16le', '-f', 's16le', path])
+    return await readFile(path)
+  }
+  const raw = await pcm(args.input, 'source')
+  const output = await pcm(binding.output.path, 'reordered')
+  for (const [index, source] of [0, 2, 1].entries()) {
+    let products = 0, sourceEnergy = 0, outputEnergy = 0
+    for (let offset = 9600; offset < 86400; offset += 2) {
+      const a = raw.readInt16LE(source * 96000 + offset)
+      const b = output.readInt16LE(index * 96000 + offset)
+      products += a * b
+      sourceEnergy += a * a
+      outputEnergy += b * b
+    }
+    expect(products / Math.sqrt(sourceEnergy * outputEnergy)).toBeGreaterThan(0.98)
   }
 }, 45_000)

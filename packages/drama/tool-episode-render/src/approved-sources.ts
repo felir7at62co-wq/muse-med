@@ -94,8 +94,9 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
   const output = await evidenceFile(paths.project, row.video, label, staged)
   const parsed = localClipRepairBindingSchema.safeParse({ project: staged?.project ?? await realpath(paths.project),
     episode: paths.episode, original: { path: original, sha256: originalSha256 }, output: { path: output, sha256: videoSha256 },
-    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds })
-  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。`)
+    startMs: operation.start_ms, endMs: operation.end_ms, durationSeconds: operation.duration_seconds,
+    ...(operation.frame_order === undefined ? {} : { frameOrder: operation.frame_order }) })
+  if (!parsed.success) throw new Error(`${label} 局部裁切审核缺少本次工具的原片、区间或时长记录。换序时须保留本次工具回执的实际分段顺序。`)
   capture(original, originalSha256)
   return parsed.data
 }
@@ -246,6 +247,10 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     const separate = hasSeparateAudio(paths.project, row)
     const approved = row.package === undefined ? undefined : reviews.get(row.package)
     const label = `EP${paths.episode} 镜头 ${row.shot}${row.package === undefined ? '' : ` P${row.package}`}`
+    if (delivering && (approved?.row.same_source_dialogue !== undefined
+      || [row.video, row.audio].some(file => file.split(/[\\/]/u).some(part => /^same-source-dialogue-trial-/iu.test(part))))) {
+      throw new Error(label + ' SOURCE_SAME_SOURCE_DIALOGUE: 同源试听只能作为待核候选，当前 Bot 缺少正式选源的原单和读音证据核对。')
+    }
     if (approved?.row.status !== 'approved') {
       if (delivering && (requireContent || separate || reviews.size > 0)) {
         throw new Error(`${label} 缺少本集选源审核，独立原声音频须有明确来源后才能归档。`)

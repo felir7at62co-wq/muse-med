@@ -1,31 +1,33 @@
-/** Fit a local picture repair and its retained sound onto one measured source clock. */
+/** Edit picture and original sound together on one measured source clock. */
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, rmdir } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileSha256 } from './cache.ts'
 import { firstStreamOfType, frameRateOf, MediaCommandError, probeMedia, runFfmpeg } from './ffmpeg.ts'
+import { localClipFrameOrderSchema, localClipSampleRate as OUTPUT_SAMPLE_RATE, maxLocalClipRanges,
+  type LocalClipFrameOrder, type LocalClipFrameRange } from './local-clip-ranges.ts'
 import { episodeNumberOf } from './paths.ts'
-import { measurePictureClock } from './picture-clock-readback.ts'
+import { measurePictureClock, type PictureClockSample } from './picture-clock-readback.ts'
 import type { MediaToolkit } from './types.ts'
 
 const LOCAL_MP4_INPUT = ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0']
-const OUTPUT_SAMPLE_RATE = 48000
 const INPUT_LIMIT_SECONDS = 120
 const INPUT_LIMIT_BYTES = 1024 ** 3
 
-/** A finite interval on the input MP4, with an optional rectangle in stored pixels. */
+/** Select either one interval for trimming or a frame partition for reordering. */
 export interface LocalClipRepairArgs {
   readonly project: string
   readonly episode: number
   readonly input: string
   /** Exact previously reviewed bytes required by the strict local repair entry. */
   readonly expectedInputSha256?: string
-  readonly startMs: number
-  readonly endMs: number
+  readonly startMs?: number
+  readonly endMs?: number
+  readonly frameRanges?: readonly LocalClipFrameRange[]
   readonly crop?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 }
 
-/** Evidence issued by the trim tool after encoding, probing and hashing a new clip. */
+/** Evidence issued after encoding, probing and hashing a new clip. */
 export interface LocalClipRepairBinding {
   readonly project: string
   readonly episode: string
@@ -34,6 +36,7 @@ export interface LocalClipRepairBinding {
   readonly startMs: number
   readonly endMs: number
   readonly durationSeconds: number
+  readonly frameOrder?: LocalClipFrameOrder
   /** Diagnostic from the local readback. Stored receipts issued by older versions may omit it. */
   readonly pictureClock: { readonly status: 'matching' | 'unverified'; readonly matchingSamples: number }
 }
@@ -94,23 +97,82 @@ async function verifyDecodedClock(toolkit: MediaToolkit, path: string, fps: numb
   return audioSamples
 }
 
+function trimInterval(args: LocalClipRepairArgs): { startMs: number; endMs: number } | undefined {
+  const { startMs, endMs, frameRanges, crop } = args
+  if (frameRanges !== undefined) {
+    if (startMs !== undefined || endMs !== undefined || crop !== undefined
+      || frameRanges.length < 2 || frameRanges.length > maxLocalClipRanges) {
+      throw new Error('分段换序需要 2–8 段帧范围，且不能同时裁切时间或画面。')
+    }
+    return undefined
+  }
+  if (startMs === undefined || endMs === undefined || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs)
+    || startMs < 0 || endMs <= startMs || endMs > INPUT_LIMIT_SECONDS * 1000) {
+    throw new Error('返工需要非负毫秒起点和较大的结束毫秒，源片最长 120 秒。')
+  }
+  return { startMs, endMs }
+}
+
+function frameSample(frame: number, fps: number): number {
+  return Math.round(frame * OUTPUT_SAMPLE_RATE / fps)
+}
+
+function reorderedMedia(input: string, order: LocalClipFrameOrder, fps: number): string[] {
+  const inputs = order.ranges.flatMap(() => ['-threads', '1', '-noautorotate', ...LOCAL_MP4_INPUT, '-i', input])
+  const videos: string[] = [], audio: string[] = [], sourceAudio: string[] = []
+  const [numerator, denominator] = order.frameRate.split('/')
+  const filters = order.ranges.flatMap(({ startFrame, endFrame }, index) => {
+    const video = '[v' + String(index) + ']'
+    const sound = '[a' + String(index) + ']'
+    const source = '[s' + String(index) + ']'
+    videos.push(video)
+    audio.push(sound)
+    sourceAudio.push(source)
+    return [
+      '[' + String(index) + ':v]trim=start_frame=' + String(startFrame) + ':end_frame=' + String(endFrame)
+        + ',setpts=PTS-STARTPTS' + video,
+      source + 'atrim=start_sample=' + String(frameSample(startFrame, fps)) + ':end_sample=' + String(frameSample(endFrame, fps))
+        + ',asettb=1/' + String(OUTPUT_SAMPLE_RATE) + ',asetpts=N' + sound,
+    ]
+  })
+  // Decode each video range independently. A split across reordered HD video
+  // would retain the earlier ranges in RAM while waiting for the later ones.
+  const count = String(order.ranges.length)
+  const graph = ['[0:a]aresample=' + String(OUTPUT_SAMPLE_RATE) + ',asplit=' + count + sourceAudio.join(''),
+    ...filters,
+    videos.join('') + 'concat=n=' + count + ':v=1:a=0,settb=' + String(denominator) + '/' + String(numerator) + ',setpts=N[picture]',
+    audio.join('') + 'concat=n=' + count + ':v=0:a=1,asettb=1/' + String(OUTPUT_SAMPLE_RATE) + ',asetpts=N[sound]',
+  ].join(';')
+  return [...inputs, '-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[picture]', '-map', '[sound]', '-threads:v', '1']
+}
+
+function reorderPictureSamples(order: LocalClipFrameOrder, fps: number): PictureClockSample[][] {
+  let outputFrame = 0
+  return order.ranges.flatMap(({ startFrame, endFrame }) => {
+    const start = outputFrame
+    const length = endFrame - startFrame
+    outputFrame += length
+    if (start === startFrame) return []
+    return [[...new Set([0.25, 0.75].map(fraction => Math.floor(length * fraction)))].map(offset => ({
+      referenceSeconds: (startFrame + offset) / fps, outputSeconds: (start + offset) / fps,
+    }))]
+  })
+}
+
 /**
- * Produce a separate project-local repair. Millisecond endpoints must come from
- * rounded frame boundaries. Trim both picture and original sound to that same
- * window, and do not synthesize audio samples for uncovered time.
+ * Produce a separate project-local repair. A trim uses rounded millisecond
+ * endpoints. A reorder uses every original frame exactly once in a new order.
+ * Both operations use the same cut points for picture and original sound.
  * @param toolkit - Project subprocess owner and bundled media binaries.
- * @param args - Source MP4, episode, bounded interval and optional crop.
+ * @param args - Source MP4, episode and trim or ordered frame ranges.
  * @param signal - Owning tool cancellation. The subprocess channel owns child teardown.
  * @returns The source/output identities and measured clip duration.
  */
 export async function repairLocalClip(toolkit: MediaToolkit, args: LocalClipRepairArgs,
   signal?: AbortSignal): Promise<LocalClipRepairBinding> {
   signal?.throwIfAborted()
-  if (!Number.isSafeInteger(args.episode) || args.episode < 1
-    || !Number.isSafeInteger(args.startMs) || !Number.isSafeInteger(args.endMs)
-    || args.startMs < 0 || args.endMs <= args.startMs || args.endMs > INPUT_LIMIT_SECONDS * 1000) {
-    throw new Error('返工需要正整数集号、非负毫秒起点和较大的结束毫秒，源片最长 120 秒。')
-  }
+  if (!Number.isSafeInteger(args.episode) || args.episode < 1) throw new Error('返工需要正整数集号。')
+  const trim = trimInterval(args)
   const project = await realpath(args.project)
   const source = await realpath(resolve(project, args.input))
   if (!inside(project, source) || extname(source).toLowerCase() !== '.mp4') throw new Error('返工源必须是项目内 MP4。')
@@ -156,27 +218,35 @@ export async function repairLocalClip(toolkit: MediaToolkit, args: LocalClipRepa
       || Math.abs((video.durationSeconds ?? 0) - frameCount / fps) > 0.001) {
       throw new Error('返工要求零起点、可核恒定帧率的视频和一条原声轨。')
     }
-    const first = Math.round(args.startMs * fps / 1000)
-    const end = Math.round(args.endMs * fps / 1000)
-    if (end > frameCount || end <= first || Math.round(first * 1000 / fps) !== args.startMs
-      || Math.round(end * 1000 / fps) !== args.endMs) {
+    const first = trim === undefined ? 0 : Math.round(trim.startMs * fps / 1000)
+    const end = trim === undefined ? frameCount : Math.round(trim.endMs * fps / 1000)
+    if (end > frameCount || end <= first || (trim !== undefined && (Math.round(first * 1000 / fps) !== trim.startMs
+      || Math.round(end * 1000 / fps) !== trim.endMs))) {
       throw new Error('返工切点须为源帧边界四舍五入后的毫秒值，且必须在源片内。')
+    }
+    let frameOrder: LocalClipFrameOrder | undefined
+    if (trim === undefined) {
+      const parsed = localClipFrameOrderSchema.safeParse({ frameRate: rate, sourceFrameCount: frameCount,
+        audioSampleRate: OUTPUT_SAMPLE_RATE, audioSampleCount: frameSample(frameCount, fps), ranges: args.frameRanges })
+      if (!parsed.success) throw new Error('分段换序须按原片帧号，无遗漏、重叠或重复地覆盖全部帧，并改变至少一段顺序。')
+      frameOrder = parsed.data
     }
     const crop = args.crop === undefined ? '' : `,${validateCrop(args.crop, width, height)}`
     const decodedAudioSamples = await verifyDecodedClock(probe, snapshot, fps, audioRate, frameCount)
     const duration = (end - first) / fps
-    const firstSample = Math.round(first * OUTPUT_SAMPLE_RATE / fps)
-    const endSample = Math.round(end * OUTPUT_SAMPLE_RATE / fps)
+    const firstSample = frameSample(first, fps)
+    const endSample = frameSample(end, fps)
     const audioEnd = Math.min(audio.durationSeconds ?? 0, decodedAudioSamples / audioRate)
     if (endSample > Math.round(audioEnd * OUTPUT_SAMPLE_RATE)) throw new Error('返工原声未覆盖所选视频区间。')
     // One timestamp tick per sample avoids rounding down an integer sample index during a long trim.
-    const audioTrim = `aresample=${OUTPUT_SAMPLE_RATE},atrim=start_sample=${firstSample}:end_sample=${endSample},`
-      + `asettb=1/${OUTPUT_SAMPLE_RATE},asetpts=N`
+    const audioTrim = 'aresample=' + String(OUTPUT_SAMPLE_RATE) + ',atrim=start_sample=' + String(firstSample)
+      + ':end_sample=' + String(endSample) + ',asettb=1/' + String(OUTPUT_SAMPLE_RATE) + ',asetpts=N'
+    const videoTrim = 'trim=start_frame=' + String(first) + ':end_frame=' + String(end) + ',setpts=PTS-STARTPTS' + crop
+    const selection = frameOrder === undefined
+      ? ['-noautorotate', ...LOCAL_MP4_INPUT, '-i', snapshot, '-map', '0:v:0', '-map', '0:a:0', '-vf', videoTrim, '-af', audioTrim]
+      : reorderedMedia(snapshot, frameOrder, fps)
     signal?.throwIfAborted()
-    await runFfmpeg(toolkit, ['-n', '-v', 'error', '-xerror', '-noautorotate', ...LOCAL_MP4_INPUT, '-i', snapshot,
-      '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1',
-      '-vf', `trim=start_frame=${first}:end_frame=${end},setpts=PTS-STARTPTS${crop}`,
-      '-af', audioTrim,
+    await runFfmpeg(toolkit, ['-n', '-v', 'error', '-xerror', ...selection, '-map_metadata', '-1', '-map_chapters', '-1',
       '-r', rate, '-fps_mode', 'cfr', '-c:v', 'libx264', '-preset', 'fast', '-crf', '16', '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-ar', String(OUTPUT_SAMPLE_RATE), '-b:a', '320k',
       '-video_track_timescale', rate.slice(0, rate.indexOf('/')), '-movie_timescale', String(OUTPUT_SAMPLE_RATE),
@@ -195,20 +265,26 @@ export async function repairLocalClip(toolkit: MediaToolkit, args: LocalClipRepa
     }
     const outputSamples = await verifyDecodedClock(probe, output, fps, OUTPUT_SAMPLE_RATE, end - first)
     const outputHash = await fileSha256(output, signal)
-    const sampleFrames = [...new Set([0.25, 0.55, 0.8].map(fraction => Math.floor((end - first) * fraction)))]
-    const pictures = await measurePictureClock(toolkit, {
-      reference: snapshot, output,
-      samples: sampleFrames.map(frame => ({ referenceSeconds: (first + frame) / fps, outputSeconds: frame / fps })),
-      ...(args.crop === undefined ? {} : { referenceCrop: args.crop }),
-    }, signal)
-    const mismatches = pictures.samples.filter(sample => sample.status === 'mismatched')
-    if (mismatches.length >= 2) {
-      const times = mismatches.map(sample => sample.referenceSeconds.toFixed(3)).join('、')
-      throw new Error(`LOCAL_CLIP_PICTURE_CLOCK: 候选画面与原片 ${times} 秒不符。请复查剪切范围后再生成候选。`)
+    const sampleGroups = frameOrder === undefined
+      ? [[...new Set([0.25, 0.55, 0.8].map(fraction => Math.floor((end - first) * fraction)))].map(frame => ({
+        referenceSeconds: (first + frame) / fps, outputSeconds: frame / fps,
+      }))]
+      : reorderPictureSamples(frameOrder, fps)
+    const observations: Awaited<ReturnType<typeof measurePictureClock>>['samples'][number][] = []
+    for (const samples of sampleGroups) {
+      const pictures = await measurePictureClock(toolkit, { reference: snapshot, output, samples,
+        ...(args.crop === undefined ? {} : { referenceCrop: args.crop }) }, signal)
+      observations.push(...pictures.samples)
     }
-    const matchingSamples = pictures.samples.filter(sample => sample.status === 'matching').length
+    const mismatches = observations.filter(sample => sample.status === 'mismatched')
+    if (mismatches.length >= (frameOrder === undefined ? 2 : 1)) {
+      const times = mismatches.map(sample => sample.referenceSeconds.toFixed(3)).join('、')
+      throw new Error('LOCAL_CLIP_PICTURE_CLOCK: 候选画面与原片 ' + times + ' 秒不符。请复查分段和顺序后再生成候选。')
+    }
+    const matchingSamples = observations.filter(sample => sample.status === 'matching').length
     const pictureStatus = matchingSamples >= 2 && mismatches.length === 0
-      && pictures.samples.every(sample => sample.reason !== 'unavailable') ? 'matching' : 'unverified'
+      && observations.every(sample => frameOrder === undefined ? sample.reason !== 'unavailable' : sample.status === 'matching')
+      ? 'matching' : 'unverified'
     if (outputSamples < endSample - firstSample || await fileSha256(snapshot, signal) !== sourceHash
       || await fileSha256(source, signal) !== sourceHash || await fileSha256(output, signal) !== outputHash) {
       throw new Error('返工输出解码不完整，或原片及候选发生变化。')
@@ -216,7 +292,8 @@ export async function repairLocalClip(toolkit: MediaToolkit, args: LocalClipRepa
     await rm(snapshot)
     finished = true
     return { project, episode, original: { path: source, sha256: sourceHash }, output: { path: output, sha256: outputHash },
-      startMs: args.startMs, endMs: args.endMs, durationSeconds, pictureClock: { status: pictureStatus, matchingSamples } }
+      startMs: trim?.startMs ?? 0, endMs: trim?.endMs ?? Math.round(end * 1000 / fps), durationSeconds,
+      ...(frameOrder === undefined ? {} : { frameOrder }), pictureClock: { status: pictureStatus, matchingSamples } }
   } finally {
     if (!finished) {
       await canonicalDirectory(directory)
