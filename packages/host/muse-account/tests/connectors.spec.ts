@@ -1,19 +1,19 @@
 /** Gateway connectors: the client's requests and refusals, drama spend over a period with its cache, and the three deferred tools. */
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { MuseConnectorClient, MuseConnectorError, type MuseConnectorClientOptions, type MuseNexusDay } from '../src/connectors.ts'
-import { MuseNexusSpend } from '../src/nexus.ts'
+import { afterEach, expect, it, vi } from 'vitest'
+import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
+import { MuseNexusSpend, type NexusAnswer } from '../src/nexus.ts'
 import { mountMuseConnectorTools } from '../src/connector-tools.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -21,6 +21,8 @@ const contexts: Context[] = []
 const dirs: string[] = []
 const closers: (() => Promise<void>)[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(closers.splice(0).map(close => close()))
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
@@ -35,25 +37,24 @@ const row = (drama: string, [sphd, sphmp, sphgx, adq, jl]: [number, number, numb
 const day = (date: string, rows: MuseNexusDay['rows'], patch: Partial<MuseNexusDay> = {}): MuseNexusDay =>
   ({ date, rows, summary: { matches: true, detail_total: 0, summary_total: 0 }, fetched_at: NOW, intraday: date === '2026-11-27', cached: false, ...patch })
 
-async function client(
-  reply: (url: URL, init?: RequestInit) => Response | Promise<Response>, options: Partial<MuseConnectorClientOptions> = {},
-) {
+function requestAddress(input: Parameters<typeof fetch>[0]): URL {
+  return new URL(input instanceof Request ? input.url : input)
+}
+
+async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>, maxReplyBytes = 1_000_000) {
   const home = await temp('muse-connectors-')
   const sessionFile = join(home, 'session.json')
   await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=login-token-1' })
-  const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(new URL(input instanceof Request ? input.url : input), init))
-  return { fetcher,
-    client: new MuseConnectorClient({
-      baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes: 1_000_000, fetcher, ...options,
-    }),
-  }
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(requestAddress(input), init))
+  return { fetcher, sessionFile,
+    client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes, fetcher }) }
 }
 
 it('reads the gateway with the Muse login only, names the web page, and maps the gateway refusals', async () => {
   const { client: reads, fetcher } = await client(() => json(200, { connectors: [{ id: 'nexus', state: 'ready', checked_at: NOW }] }))
   expect(await reads.states()).toEqual([{ id: 'nexus', state: 'ready', checked_at: NOW }])
   const [url, init] = fetcher.mock.calls[0]!
-  expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors`)
+  expect(requestAddress(url).href).toBe(`${origin}/api/muse/connectors`)
   expect(init?.headers).toEqual({ cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' })
   expect(reads.pageUrl('nexus')).toBe(`${origin}/console/connectors?c=nexus`)
   for (const [status, code, mapped] of [[409, 'connector_expired', 'expired'], [409, 'connector_not_connected', 'not-connected'], [502, 'connector_upstream_failed', 'upstream-failed'],
@@ -96,10 +97,141 @@ it('stores the 剧变 token with the Muse login, never returns it, and asks for 
   fetcher.mockResolvedValueOnce(json(202, { started: false, queued: true }))
   expect(await calls.jubianRefresh(42)).toEqual({ started: false, queued: true })
   const [refreshUrl, refresh] = fetcher.mock.calls.at(-1)!
-  expect(refreshUrl instanceof Request ? refreshUrl.url : refreshUrl?.toString()).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
+  expect(requestAddress(refreshUrl).href).toBe(`${origin}/api/muse/connectors/jubian/refresh`)
   expect(refresh).toMatchObject({ method: 'POST', body: JSON.stringify({ project: 42 }) })
   fetcher.mockResolvedValueOnce(json(409, { code: 'connector_not_connected' }))
   await expect(calls.jubianRefresh(42)).rejects.toMatchObject({ code: 'not-connected' })
+})
+
+it('queries the requested spend day and resolves library scripts and temporary download links without Bot labels', async () => {
+  const requested = day('2026-11-26', [row('临时样片', [10, 0, 0, 0, 0])])
+  const { client: calls, fetcher } = await client(() => json(200, requested))
+  expect(calls.pageUrl()).toBe(`${origin}/console/connectors`)
+  await expect(calls.nexusDay(requested.date)).resolves.toEqual(requested)
+  expect(requestAddress(fetcher.mock.calls[0]![0]).href).toBe(`${origin}/api/muse/connectors/nexus/day?date=2026-11-26`)
+
+  fetcher.mockResolvedValueOnce(json(200, { items: [{ id: 'draft-file', name: '第1集.docx' }] }))
+  await expect(calls.shellScripts('test drama')).resolves.toEqual({ items: [{ id: 'draft-file', name: '第1集.docx' }] })
+  expect(requestAddress(fetcher.mock.calls[1]![0]).href).toBe(`${origin}/api/muse/connectors/drama-shell/dramas/test%20drama/scripts`)
+  const link = { url: 'https://downloads.example.test/script.docx', expires_at: NOW + 60_000 }
+  fetcher.mockResolvedValueOnce(json(200, link))
+  await expect(calls.shellFileUrl('draft-file')).resolves.toEqual(link)
+  expect(requestAddress(fetcher.mock.calls[2]![0]).href).toBe(`${origin}/api/muse/connectors/drama-shell/files/draft-file/url`)
+})
+
+it.each([
+  [400, 'invalid-input'], [401, 'sign-in-required'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'],
+  [503, 'not-configured'], [502, 'unavailable'],
+] as const)('maps HTTP %i even if a gateway sends an unreadable failure response', async (status, code) => {
+  const { client: calls } = await client(() => new Response('temporarily unavailable', { status }))
+  await expect(calls.states()).rejects.toMatchObject({ code })
+})
+
+it('rejects oversized and malformed success responses before interpreting the payload', async () => {
+  const { client: calls, fetcher } = await client(() => json(200, { connectors: [] }), 25)
+  const oversized = new Response('{}', { headers: { 'content-length': '100' } })
+  const read = vi.spyOn(oversized, 'arrayBuffer')
+  fetcher.mockResolvedValueOnce(oversized)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(read).not.toHaveBeenCalled()
+  fetcher.mockResolvedValueOnce(new Response(' '.repeat(26)))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(new Response('{'))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(calls.states()).resolves.toEqual([])
+})
+
+it('reports absent or inaccessible local sessions before attempting a request', async () => {
+  const { client: calls, fetcher, sessionFile } = await client(() => json(200, { connectors: [] }))
+  await rm(sessionFile)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'sign-in-required' })
+  await mkdir(sessionFile)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('distinguishes provider disconnects from deadlines before or during a gateway read', async () => {
+  const { client: calls, fetcher } = await client(() => json(200, { connectors: [] }))
+  fetcher.mockRejectedValueOnce(new Error('Connection closed early'))
+  await expect(calls.states()).rejects.toMatchObject({ code: 'unavailable' })
+
+  const duringRequest = new AbortController()
+  const duringBody = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(duringRequest.signal).mockReturnValueOnce(duringBody.signal)
+  fetcher.mockImplementationOnce(async () => {
+    duringRequest.abort()
+    throw new Error('Request deadline')
+  })
+  await expect(calls.states()).rejects.toMatchObject({ code: 'timeout' })
+
+  const slow = json(200, { connectors: [] })
+  vi.spyOn(slow, 'arrayBuffer').mockImplementationOnce(async () => {
+    duringBody.abort()
+    throw new Error('Body deadline')
+  })
+  fetcher.mockResolvedValueOnce(slow)
+  await expect(calls.states()).rejects.toMatchObject({ code: 'timeout' })
+})
+
+it('passes the login through the default gateway transport', async () => {
+  const { sessionFile, fetcher } = await client(() => json(200, { connectors: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  const service = new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5000, maxReplyBytes: 1000 })
+  await expect(service.states()).resolves.toEqual([])
+  expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ cookie: '__Host-muse=login-token-1' })
+})
+
+it('routes drama creation and upload control calls through the signed-in gateway', async () => {
+  const { client: calls, fetcher } = await client(() => json(500, {}))
+  const requestId = 'test-create-id-01'
+  const create = { title: '样片', episode_count: 12, drama_type: 'anime' } as const
+  const drama = { id: 42, title: create.title, episodes: 12, can_manage: true, group: '样片组', status: 'draft' }
+  const type = { file_name: 'episode-01.mp4', resource_type: 'video', content_type: 'video/mp4' }
+  const fields = { file_name: type.file_name, resource_type: type.resource_type, size: 24, file_md5: 'a'.repeat(32), episode_no: 1 }
+  const location = { object_key: 'demo/episode-01.mp4', upload_id: 'local-upload' }
+  const file = { id: 12, name: type.file_name, resource_type: type.resource_type, episode: 1, bytes: 24, md5: fields.file_md5, status: 'ready' }
+  const address = 'https://storage.example.test/episode-01.mp4'
+  const registration = { ...fields, object_key: location.object_key }
+  const multipart = { ...type, part_count: 1, episode_no: 1 }
+  const complete = { ...fields, ...location, parts: [{ part_number: 1, etag: 'part-1' }] }
+  const cases = [
+    { path: 'me', response: { name: 'tester', role: 'editor' }, send: () => calls.shellMe() },
+    { path: `creates/${requestId}`, method: 'PUT', body: create, response: { request_id: requestId, created: true, drama },
+      send: () => calls.shellCreate(requestId, create) },
+    { path: `creates/${requestId}`, response: { request_id: requestId, state: 'created', drama_id: '42' },
+      send: () => calls.shellCreateStatus(requestId) },
+    { path: 'dramas/42', response: drama, send: () => calls.shellDrama('42') },
+    { path: 'dramas/42/files', response: { items: [file] }, result: [file], send: () => calls.shellFiles('42') },
+    { path: 'dramas/42/files/presign', method: 'POST', body: type,
+      response: { upload_url: address, headers: {}, object_key: location.object_key, demo: false },
+      send: () => calls.shellPresign('42', type) },
+    { path: 'dramas/42/files', method: 'POST', body: registration, response: file,
+      send: () => calls.shellRegister('42', registration) },
+    { path: 'dramas/42/files/instant', method: 'POST', body: fields, response: { hit: true, file },
+      send: () => calls.shellInstant('42', fields) },
+    { path: 'dramas/42/files/multipart/init', method: 'POST', body: multipart, response: { ...location, part_urls: [address] },
+      send: () => calls.shellMultipartInit('42', multipart) },
+    { path: 'dramas/42/files/multipart/complete', method: 'POST', body: complete, response: file,
+      send: () => calls.shellMultipartComplete('42', complete) },
+    { path: 'dramas/42/files/multipart/abort', method: 'POST', body: location, response: { aborted: true },
+      result: undefined, send: () => calls.shellMultipartAbort('42', location) },
+  ]
+  for (const test of cases) {
+    fetcher.mockResolvedValueOnce(json(200, test.response))
+    await expect(test.send()).resolves.toEqual('result' in test ? test.result : test.response)
+    const [url, init] = fetcher.mock.calls.at(-1)!
+    expect(requestAddress(url).href).toBe(`${origin}/api/muse/connectors/drama-shell/${test.path}`)
+    expect(init?.method ?? 'GET').toBe(test.method ?? 'GET')
+    expect(init?.body).toBe(test.body === undefined ? undefined : JSON.stringify(test.body))
+    expect(init?.headers).toMatchObject({ cookie: '__Host-muse=login-token-1', origin })
+  }
+  calls.dispose()
+  fetcher.mockImplementationOnce(async (_input, init) => {
+    init?.signal?.throwIfAborted()
+    return json(200, { name: 'tester' })
+  })
+  await expect(calls.shellMe()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
 })
 
 it('builds a period from gateway days, keeps settled days on disk and moves a corrected copy aside', async () => {
@@ -164,67 +296,80 @@ it('reads at most the configured days, and stops at an expired connection withou
   await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
-it('keeps the days already read when the gateway stops and preserves their freshness and reconciliation status', async () => {
+it('reports days left unread after the station refuses the rest of a period', async () => {
   const directory = await temp('muse-nexus-partial-')
+  const nexusDay = vi.fn<MuseConnectorClient['nexusDay']>().mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
+  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 0, fetchDaysPerQuery: 10, account: async () => 'alice', now: () => NOW })
+  await expect(spend.query({ from: '2026-11-22', to: '2026-11-24', limit: 3 })).rejects.toMatchObject({ code: 'rate-limited' })
+  expect(nexusDay.mock.calls.map(([date]) => date)).toEqual(['2026-11-22'])
+  nexusDay.mockClear()
+  nexusDay.mockResolvedValueOnce(day('2026-11-23', [row('春山', [25, 0, 0, 0, 0])], {
+    summary: { matches: false, detail_total: 25, summary_total: 23 }, fetched_at: '2026-11-27T00:00:00Z',
+  })).mockRejectedValueOnce(new MuseConnectorError('expired'))
+  const answer = await spend.query({ from: '2026-11-23', to: '2026-11-26', limit: 3 })
+  expect(nexusDay.mock.calls.map(([date]) => date)).toEqual(['2026-11-23', '2026-11-24'])
+  expect(answer.coverage).toEqual({ days: [{ day: '2026-11-23', intraday: false,
+    fetchedAt: Date.parse('2026-11-27T00:00:00Z'), check: 'mismatch' }], notRead: ['2026-11-24', '2026-11-25', '2026-11-26'], stopped: 'expired' })
+  nexusDay.mockRejectedValueOnce(new Error('The connector failed before reading a report'))
+  await expect(spend.query({ from: '2026-11-27', to: '2026-11-27', limit: 1 })).rejects.toThrow('connector failed')
+})
+
+it('refuses unsupported periods before reading any days', async () => {
   const nexusDay = vi.fn<MuseConnectorClient['nexusDay']>()
-    .mockResolvedValueOnce(day('2026-11-18', [], { fetched_at: '2026-11-18T01:00:00Z',
-      summary: { matches: false, detail_total: 2, summary_total: 3 } }))
-    .mockResolvedValueOnce(day('2026-11-19', [], { fetched_at: 'unavailable', summary: null }))
-    .mockResolvedValueOnce(day('2026-11-20', [], { fetched_at: null }))
-    .mockRejectedValue(new MuseConnectorError('expired'))
-  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 0, fetchDaysPerQuery: 31,
-    account: async () => 'alice', now: () => NOW })
-  const partial = await spend.query({ from: '2026-11-18', to: '2026-11-23', limit: 5 })
-  expect(partial.coverage).toEqual({ days: [
-    { day: '2026-11-18', fetchedAt: Date.parse('2026-11-18T01:00:00Z'), intraday: false, check: 'mismatch' },
-    { day: '2026-11-19', fetchedAt: NOW, intraday: false, check: 'unknown' },
-    { day: '2026-11-20', fetchedAt: NOW, intraday: false, check: 'match' },
-  ], notRead: ['2026-11-21', '2026-11-22', '2026-11-23'], stopped: 'expired' })
-  expect(nexusDay).toHaveBeenCalledTimes(4)
-
-  nexusDay.mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
-  await expect(spend.query({ from: '2026-11-25', to: '2026-11-26', limit: 5 })).rejects.toMatchObject({ code: 'rate-limited' })
-  const failure = new Error('transport failed')
-  nexusDay.mockRejectedValueOnce(failure)
-  await expect(spend.query({ from: '2026-11-25', to: '2026-11-26', limit: 5 })).rejects.toBe(failure)
+  const spend = new MuseNexusSpend({ nexusDay }, { directory: await temp('muse-nexus-dates-'), settledTtlMs: 0,
+    fetchDaysPerQuery: 10, account: async () => 'alice', now: () => NOW })
+  for (const [from, to] of [
+    ['11-23', '2026-11-26'], ['2026-11-23', '11-26'], ['2026-11-26', '2026-11-23'],
+    ['2026-09-01', '2026-11-28'], ['2026-08-01', '2026-11-27'],
+  ] as const) await expect(spend.query({ from, to, limit: 4 })).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(nexusDay).not.toHaveBeenCalled()
 })
 
-it('rereads a settled day when its cache record belongs to a different date', async () => {
-  const directory = await temp('muse-nexus-bad-cache-')
-  const date = '2026-11-23'
-  const nexusDay = vi.fn(async () => day(date, [row('甲', [1, 0, 0, 0, 0])]))
-  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 31,
-    account: async () => 'alice', now: () => NOW })
-  const query = { from: date, to: date, limit: 1 }
-  await spend.query(query)
-  const [folder] = await readdir(directory)
-  if (folder === undefined) throw new Error('expected an account cache folder')
-  const file = join(directory, folder, 'days', `${date}.json.gz`)
-  await writeFile(file, gzipSync(JSON.stringify({ day: '2026-11-22', fetchedAt: NOW, rows: [] })))
-  await expect(spend.query(query)).resolves.toMatchObject({ totals: { yuan: 1, shown: 1, dramas: 1 } })
-  expect(nexusDay).toHaveBeenCalledTimes(2)
+it('refreshes a damaged cached day and leaves a repeated report in one file', async () => {
+  const directory = join(await temp('muse-nexus-cache-repair-'), 'reports')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  const date = '2026-11-19'
+  const nexusDay = vi.fn<MuseConnectorClient['nexusDay']>(async () => day(date, [row('春山', [30, 0, 0, 0, 0])], {
+    summary: null, fetched_at: 'unknown',
+  }))
+  try {
+    const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 0, fetchDaysPerQuery: 10, account: async () => 'alice' })
+    const read = () => spend.query({ from: date, to: date, limit: 2 })
+    expect((await read()).coverage.days[0]).toMatchObject({ day: date, fetchedAt: NOW, check: 'unknown' })
+    const [key] = await readdir(directory)
+    if (key === undefined) throw new Error('Expected an account cache')
+    await read()
+    await expect(readdir(join(directory, key, 'superseded'))).rejects.toHaveProperty('code', 'ENOENT')
+    await writeFile(join(directory, key, 'days', date + '.json.gz'), gzipSync(JSON.stringify({ day: '2026-01-01', fetchedAt: NOW, rows: [] })))
+    nexusDay.mockResolvedValueOnce(day(date, [row('春山', [30, 0, 0, 0, 0])], { fetched_at: null }))
+    const refreshed = await read()
+    expect(refreshed.totals).toMatchObject({ yuan: 30, dramas: 1 })
+    expect(refreshed.coverage.days[0]).toMatchObject({ day: date, fetchedAt: NOW })
+    expect(nexusDay).toHaveBeenCalledTimes(3)
+  } finally { clock.mockRestore() }
 })
 
-it('pages channel-sorted dramas with deterministic tie order and optional names', async () => {
-  const directory = await temp('muse-nexus-channel-sort-')
-  const date = '2026-11-27'
-  const rows = [row('B', [1, 10, 0, 0, 30]), { ...row('A', [1, 20, 0, 0, 0], ''), online: 'Alias' },
-    { ...row('C', [4, 0, 0, 0, 0]), online: '' }]
-  vi.setSystemTime(NOW)
-  onTestFinished(() => { vi.useRealTimers() })
-  const spend = new MuseNexusSpend({ nexusDay: async () => day(date, rows) },
-    { directory, settledTtlMs: 0, fetchDaysPerQuery: 31, account: async () => 'alice' })
-  const query = { from: date, to: date, group: 'wechat', sort: 'sphd', limit: 1 } as const
-  const first = await spend.query(query)
-  expect(first).toMatchObject({ period: { today: date, includesToday: true }, next: 1, dramas: [{ drama: 'C', online: null, yuan: 4 }] })
-  const second = await spend.query({ ...query, offset: 1 })
-  expect(second).toMatchObject({ next: 2, dramas: [{ drama: 'A', online: 'Alias', type: null, yuan: 21 }] })
-  const fallback = await spend.query({ ...query, sort: 'jl', limit: 3 })
-  expect(fallback.dramas.map(item => item.drama)).toEqual(['A', 'B', 'C'])
-  expect(fallback.next).toBeNull()
+it('searches online titles and pages rows by the requested spend channel', async () => {
+  const f = [
+    { ...row('春山一号', [15, 0, 0, 0, 35], ''), online: '来时的星光' },
+    { ...row('春山二号', [20, 0, 0, 0, 5], ''), online: '' },
+    row('春山三号', [20, 0, 0, 0, 50]),
+  ]
+  const nexusDay = vi.fn<MuseConnectorClient['nexusDay']>(async date => day(date, f))
+  const spend = new MuseNexusSpend({ nexusDay }, { directory: await temp('muse-nexus-sorting-'), settledTtlMs: 0,
+    fetchDaysPerQuery: 1, account: async () => 'alice', now: () => NOW })
+  const period = { from: '2026-11-27', to: '2026-11-27', limit: 1 }
+  const search = await spend.query({ ...period, drama: ' 星光 ', sort: 'sphd' })
+  expect(search.dramas).toMatchObject([{ drama: '春山一号', online: '来时的星光', type: null, total: 50 }])
+  const first = await spend.query({ ...period, sort: 'sphd' })
+  expect(first.next).toBe(1)
+  const next = await spend.query({ ...period, sort: 'sphd', offset: 1 })
+  expect([first.dramas[0]?.drama, next.dramas[0]?.drama].sort()).toEqual(['春山三号', '春山二号'])
+  const last = await spend.query({ ...period, sort: 'sphd', offset: 2 })
+  expect(last).toMatchObject({ dramas: [{ drama: '春山一号' }], next: null })
 })
 
-async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
+async function tools(options: { cwd?: string; bot?: { id: string; name: string }; scriptDirectory?: string; systemClock?: true } = {}) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const query = vi.fn<MuseNexusSpend['query']>()
@@ -235,7 +380,8 @@ async function tools(options: { cwd?: string; bot?: { id: string; name: string }
     // A stand-in for DS Bot's Bot team, which names the Bot of the calling session.
     if (options.bot !== undefined) scope.provide('museCallLabels', { bot: () => options.bot } as never)
     mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
-      { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
+      { scriptDirectory: options.scriptDirectory ?? '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000,
+        ...options.systemClock ? {} : { now: () => NOW } })
   } })
   await fiber.await()
   const agent = options.cwd === undefined ? undefined
@@ -366,137 +512,152 @@ it('says a drama under exam is held, without downloading, whether search marked 
   expect(await readdir(join(cwd, '剧本库', '剧壳', '新剧'))).toEqual([])
 })
 
-it('uses the expected connector routes for creating a drama and registering its files', async () => {
-  const requestId = 'fixture-create-request-1'
-  const create = { title: '海边邮局', episode_count: 3 }
-  const drama = { id: 'stage 1', title: create.title, episodes: 3, can_manage: true, group: '编剧组', status: null }
-  const file = { id: 'script 2', name: '第2集.md', resource_type: 'script', episode: 2, bytes: 15, md5: null, status: null }
-  const fileType = { file_name: file.name, resource_type: file.resource_type, content_type: 'text/markdown' }
-  const kind = { file_name: file.name, resource_type: file.resource_type, size: 15, file_md5: 'a'.repeat(32), episode_no: 2 }
-  const upload = { object_key: 'drama/script.md', upload_id: 'parts-fixture' }
-  const signed = 'https://storage.example/script.md'
-  const base = '/api/muse/connectors/drama-shell'
-  const path = base + '/dramas/' + encodeURIComponent(drama.id)
-  const { client: shell, fetcher } = await client(() => json(500, {}))
-  const cases: {
-    call: () => Promise<unknown>
-    path: string
-    method: string
-    payload?: object
-    reply: object
-    result?: unknown
-  }[] = [
-    { call: async () => await shell.shellMe(), path: base + '/me', method: 'GET', reply: { name: '编辑', team: '编剧组' } },
-    { call: async () => await shell.shellCreate(requestId, create), path: base + '/creates/' + requestId,
-      method: 'PUT', payload: create, reply: { request_id: requestId, created: true, drama } },
-    { call: async () => await shell.shellCreateStatus(requestId), path: base + '/creates/' + requestId,
-      method: 'GET', reply: { request_id: requestId, state: 'created', drama_id: drama.id } },
-    { call: async () => await shell.shellDrama(drama.id), path, method: 'GET', reply: drama },
-    { call: async () => await shell.shellScripts(drama.id), path: path + '/scripts', method: 'GET', reply: { items: [{ id: file.id, name: file.name }] } },
-    { call: async () => await shell.shellFileUrl(file.id), path: base + '/files/' + encodeURIComponent(file.id) + '/url', method: 'GET', reply: { url: signed } },
-    { call: async () => await shell.shellFiles(drama.id), path: path + '/files', method: 'GET', reply: { items: [file] }, result: [file] },
-    { call: async () => await shell.shellPresign(drama.id, fileType), path: path + '/files/presign', method: 'POST',
-      payload: fileType, reply: { upload_url: signed, headers: {}, object_key: upload.object_key, demo: false } },
-    { call: async () => await shell.shellRegister(drama.id, { ...kind, object_key: upload.object_key }), path: path + '/files',
-      method: 'POST', payload: { ...kind, object_key: upload.object_key }, reply: file },
-    { call: async () => await shell.shellInstant(drama.id, kind), path: path + '/files/instant',
-      method: 'POST', payload: kind, reply: { hit: true, file } },
-    { call: async () => await shell.shellMultipartInit(drama.id, { ...fileType, part_count: 1 }), path: path + '/files/multipart/init',
-      method: 'POST', payload: { ...fileType, part_count: 1 }, reply: { ...upload, part_urls: [signed] } },
-    { call: async () => await shell.shellMultipartComplete(drama.id, { ...kind, ...upload, parts: [{ part_number: 1, etag: 'sample-etag' }] }),
-      path: path + '/files/multipart/complete', method: 'POST', payload: { ...kind, ...upload, parts: [{ part_number: 1, etag: 'sample-etag' }] }, reply: file },
-  ]
-  for (const entry of cases) {
-    fetcher.mockResolvedValueOnce(json(200, entry.reply))
-    expect(await entry.call()).toEqual(entry.result ?? entry.reply)
-    const [url, init] = fetcher.mock.calls.at(-1) ?? []
-    expect(url instanceof Request ? url.url : url?.toString()).toBe(origin + entry.path)
-    expect(init?.method ?? 'GET').toBe(entry.method)
-    expect(init?.body).toBe(entry.payload === undefined ? undefined : JSON.stringify(entry.payload))
+it('normalizes dates and spend filters and reports unavailable periods without including them in the totals', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  const f = await tools({ systemClock: true })
+  const today = '2026-11-27', date = '2026-11-06'
+  const answer: NexusAnswer = {
+    period: { from: date, to: today, today, days: 22, includesToday: true },
+    coverage: { days: [], notRead: [date], stopped: null },
+    totals: { yuan: 0, shown: 0, dramas: 0 }, groups: [], channels: [], types: [], days: [], dramas: [], next: null,
   }
-  fetcher.mockResolvedValueOnce(json(200, { aborted: true }))
-  await shell.shellMultipartAbort(drama.id, upload)
-  const [abortUrl, abortInit] = fetcher.mock.calls.at(-1) ?? []
-  expect(abortUrl instanceof Request ? abortUrl.url : abortUrl?.toString()).toBe(origin + path + '/files/multipart/abort')
-  expect(abortInit).toMatchObject({ method: 'POST', body: JSON.stringify(upload) })
-})
-
-it('uses ordinary HTTP status codes when a gateway refusal sends no JSON object', async () => {
-  const { client: reads, fetcher } = await client(() => json(200, day('2026-11-26', [])))
-  expect(reads.pageUrl()).toBe(origin + '/console/connectors')
-  expect(await reads.nexusDay('2026-11-26')).toMatchObject({ date: '2026-11-26' })
-  const statuses = [[400, 'invalid-input'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'], [502, 'unavailable']] as const
-  for (const [status, code] of statuses) {
-    fetcher.mockResolvedValueOnce(new Response('gateway refused', { status }))
-    await expect(reads.states()).rejects.toMatchObject({ code })
+  f.query.mockResolvedValue(answer)
+  for (const [range, from, to] of [
+    ['yesterday', '2026-11-26', '2026-11-26'], ['30d', '2026-10-29', today], ['month', '2026-11-01', today],
+  ]) {
+    const result = await f.call('drama_spend_query', { range })
+    expect(f.query).toHaveBeenLastCalledWith({ from, to, group: 'all', limit: 20, offset: 0 })
+    expect(result).toMatchObject({ state: 'ok', freshness: { newestFetch: null, oldestFetch: null, notRead: [date] } })
+    expect(result.notes).toEqual(expect.arrayContaining([expect.stringContaining('天数到上限')]))
   }
-  fetcher.mockRejectedValueOnce(new Error('fixture network error'))
-  await expect(reads.states()).rejects.toMatchObject({ code: 'unavailable' })
-})
-
-it('refuses oversized and malformed connector responses', async () => {
-  const { client: reads, fetcher } = await client(() => json(200, {}), { maxReplyBytes: 20 })
-  fetcher.mockResolvedValueOnce(new Response('{}', { headers: { 'content-length': '21' } }))
-    .mockResolvedValueOnce(new Response(' '.repeat(21)))
-    .mockResolvedValueOnce(new Response('invalid JSON'))
-  for (const _ of [1, 2, 3]) {
-    await expect(reads.states()).rejects.toMatchObject({ code: 'invalid-response' })
-  }
-})
-
-it('reports a deadline during either the gateway request or the response body read', async () => {
-  const waitForAbort = async (signal: AbortSignal | null | undefined): Promise<never> => {
-    if (signal == null) throw new Error('Expected a gateway deadline signal')
-    signal.throwIfAborted()
-    return await new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => { reject(new Error('fixture timeout')) }, { once: true })
-    })
-  }
-  const beforeReply = await client(async (_url, init) => await waitForAbort(init?.signal), { requestTimeoutMs: 15 })
-  await expect(beforeReply.client.states()).rejects.toMatchObject({ code: 'timeout' })
-  const duringBody = await client((_url, init) => {
-    const response = json(200, { connectors: [] })
-    vi.spyOn(response, 'arrayBuffer').mockImplementation(async () => await waitForAbort(init?.signal))
-    return response
-  }, { requestTimeoutMs: 15 })
-  await expect(duringBody.client.states()).rejects.toMatchObject({ code: 'timeout' })
-})
-
-it('requires a readable session and supports the default browser fetch implementation', async () => {
-  const directory = await temp('muse-missing-connector-session-')
-  const missing = await client(() => json(200, {}), { sessionFile: join(directory, 'missing.json') })
-  await expect(missing.client.states()).rejects.toMatchObject({ code: 'sign-in-required' })
-  expect(missing.fetcher).not.toHaveBeenCalled()
-  const inaccessible = await client(() => json(200, {}), { sessionFile: directory })
-  await expect(inaccessible.client.states()).rejects.toMatchObject({ code: 'unavailable' })
-  expect(inaccessible.fetcher).not.toHaveBeenCalled()
-
-  const sessionFile = join(directory, 'valid.json')
-  await writeMuseSession(sessionFile, { baseUrl: origin, username: 'fixture', cookie: '__Host-muse=local-test-session' })
-  const defaultClient = new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5000, maxReplyBytes: 10_000 })
-  const globalFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(200, { connectors: [] }))
-  try {
-    expect(await defaultClient.states()).toEqual([])
-    expect(globalFetch).toHaveBeenCalledTimes(1)
-  } finally {
-    globalFetch.mockRestore()
-  }
-})
-
-it('aborts the connector request when its owner is disposed', async () => {
-  const received = Promise.withResolvers<AbortSignal>()
-  const pending = await client(async (_url, init) => {
-    const signal = init?.signal
-    if (signal == null) throw new Error('Expected a connector request signal')
-    const reply = new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => { reject(new Error('fixture request aborted')) }, { once: true })
-    })
-    received.resolve(signal)
-    return await reply
+  const channels = { sphd: 4, sphmp: 0, sphgx: 0, adq: 0, jl: 0 }
+  f.query.mockResolvedValueOnce({ ...answer, coverage: { days: [{ day: date, intraday: false, fetchedAt: NOW, check: 'mismatch' }],
+    notRead: [today], stopped: 'rate-limited' },
+  days: [{ day: date, yuan: 4, dramas: 1, channels }],
+  dramas: [{ drama: '春山', online: '春山剧场', type: null, yuan: 4, total: 4, channels: { sphd: 4 } }],
+  daily: { drama: '春山', days: [{ day: date, yuan: 4, channels }] },
   })
-  const failure = expect(pending.client.states()).rejects.toMatchObject({ code: 'unavailable' })
-  const signal = await received.promise
-  pending.client.dispose()
-  await failure
-  expect(signal.aborted).toBe(true)
+  const filtered = await f.call('drama_spend_query', {
+    from: date, to: '2026-11-28', group: 'wechat', type: ' 自制剧 ', daily: ' 春山 ', sort: 'sphd', offset: 2,
+  })
+  expect(f.query).toHaveBeenLastCalledWith({ from: date, to: today, group: 'wechat', type: '自制剧', daily: '春山',
+    sort: 'sphd', offset: 2, limit: 20 })
+  expect(filtered).toMatchObject({ state: 'ok', dramas: [{ drama: '春山', online: '春山剧场', channels: { 视频号端: 4 } }],
+    daily: { drama: '春山', days: [{ day: date, yuan: 4 }] } })
+  expect(filtered.notes).toEqual(expect.arrayContaining([expect.stringContaining('一分钟内'), expect.stringContaining('对不上')]))
+  f.query.mockResolvedValueOnce({ ...answer, coverage: { ...answer.coverage, stopped: '来源暂停更新' } })
+  const partial = await f.call('drama_spend_query', { from: date, to: date })
+  expect(f.query).toHaveBeenLastCalledWith({ from: date, to: date, group: 'all', limit: 20, offset: 0 })
+  expect(partial.notes).toEqual(expect.arrayContaining([expect.stringContaining('来源暂停更新')]))
+  clock.mockRestore()
+})
+
+it('retains safe connector guidance and shows which arguments describe a call', async () => {
+  const f = await tools()
+  f.query.mockRejectedValueOnce(new Error('internal fixture details'))
+    .mockRejectedValueOnce(new MuseConnectorError('upstream-failed', '稍后再读'))
+  expect(await f.call('drama_spend_query', {})).toMatchObject({ state: 'error', code: 'unavailable' })
+  expect(await f.call('drama_spend_query', {})).toMatchObject({ state: 'error', code: 'upstream-failed', reason: '稍后再读' })
+  for (const args of [
+    { from: '2026-11-21', to: '27/11' }, { drama: '剧'.repeat(101) }, { type: '类'.repeat(101) },
+    { daily: '剧'.repeat(201) }, { offset: -1 },
+  ]) expect(await f.call('drama_spend_query', args)).toMatchObject({ code: 'invalid-input' })
+  expect(f.query).toHaveBeenCalledTimes(2)
+  for (const [name, args, title] of [
+    ['drama_spend_query', { daily: '每日' }, '每日'], ['drama_spend_query', { drama: '剧名' }, '剧名'],
+    ['drama_spend_query', {}, '7d'], ['drama_spend_query', { range: 'month' }, 'month'],
+    ['drama_spend_query', { from: '2026-11-01' }, '2026-11-01…'],
+    ['drama_spend_query', { from: '2026-11-01', to: '2026-11-02' }, '2026-11-01…2026-11-02'],
+    ['drama_script_search', { keyword: '山' }, '山'], ['drama_script_download', { name: '山' }, '山'],
+    ['drama_script_download', { id: '4' }, '4'], ['drama_script_download', {}, '剧本'],
+  ] as const) {
+    const tool = f.ctx.tools.get(name)
+    expect(tool?.presentCall?.(args)).toMatchObject({ card: 'generic', title })
+    expect(tool?.output.render(args, { state: 'ok' })).toEqual([{ type: 'text', text: '{"state":"ok"}' }])
+  }
+})
+
+it('handles search pagination and names the requested drama after older search results are evicted', async () => {
+  const cwd = await realpath(await temp('muse-scripts-paged-'))
+  const f = await tools({ cwd })
+  for (const args of [{ keyword: ' ' }, { keyword: '剧'.repeat(101) }, { keyword: '剧', page: 0 }, { keyword: '剧', page: 10_001 }]) {
+    expect(await f.call('drama_script_search', args)).toMatchObject({ code: 'invalid-input' })
+  }
+  f.shellSearch.mockResolvedValueOnce({ items: [], page: 2, has_more: false })
+  expect(await f.call('drama_script_search', { keyword: ' 春山 ', page: 2 })).toMatchObject({ state: 'ok', page: 2, dramas: [] })
+  expect(f.shellSearch).toHaveBeenLastCalledWith('春山', 2, { bot: undefined })
+  for (let page = 1; page <= 11; page++) {
+    const items = Array.from({ length: page === 11 ? 1 : 200 }, (_, i) => {
+      const id = (page - 1) * 200 + i + 1
+      return { id, name: '候选' + String(id), summary: '', exam: '' }
+    })
+    f.shellSearch.mockResolvedValueOnce({ items, page, has_more: page < 11 })
+    expect(await f.call('drama_script_search', { keyword: '候选', page })).toMatchObject({ state: 'ok', page })
+  }
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '剧本.txt' }] })
+  f.shellFileUrl.mockRejectedValue(new MuseConnectorError('forbidden'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ folder: join('剧本库', '剧壳', '剧壳-1'), files: [] })
+  expect(await f.call('drama_script_download', { id: '2001' })).toMatchObject({ folder: join('剧本库', '剧壳', '候选2001'), files: [] })
+  f.shellSearch.mockResolvedValueOnce({ items: [{ id: 4, name: '相近', summary: '', exam: '', market: '女频', status: '已上线' }], page: 1, has_more: false })
+  expect(await f.call('drama_script_download', { name: '准确' })).toMatchObject({ state: 'choose',
+    dramas: [{ id: '4', name: '相近', market: '女频', status: '已上线' }] })
+})
+
+it('refuses script downloads without a workspace or when their directory resolves outside it', async () => {
+  const noWorkspace = await tools()
+  expect(await noWorkspace.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'no-workspace' })
+  const cwd = await realpath(await temp('muse-scripts-root-'))
+  const outside = await realpath(await temp('muse-scripts-outside-'))
+  const f = await tools({ cwd })
+  for (const args of [{ id: '../4' }, {}, { name: '剧'.repeat(101) }]) {
+    expect(await f.call('drama_script_download', args)).toMatchObject({ code: 'invalid-input' })
+  }
+  f.shellScripts.mockResolvedValueOnce({ items: [] })
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ state: 'ok', files: [] })
+  f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('exam'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ state: 'exam', id: '1' })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '文件.txt' }] })
+  await symlink(outside, join(cwd, '剧本库'), 'junction')
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'invalid-input' })
+  const escaping = await tools({ cwd, scriptDirectory: '../outside' })
+  escaping.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '文件.txt' }] })
+  expect(await escaping.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'invalid-input' })
+  expect(f.shellFileUrl).not.toHaveBeenCalled()
+  expect(escaping.shellFileUrl).not.toHaveBeenCalled()
+})
+
+it('keeps complete scripts and discards rejected, oversized, empty or interrupted downloads', async () => {
+  const cwd = await realpath(await temp('muse-scripts-transfer-'))
+  const f = await tools({ cwd })
+  f.shellFileUrl.mockResolvedValue({ url: 'https://fixture.invalid/signed', expires_at: NOW + 60_000 })
+  const fetcher = vi.spyOn(globalThis, 'fetch')
+  const attempts = [
+    { response: () => Promise.resolve(new Response('bad request', { status: 403 })), note: '下载失败' },
+    { response: () => Promise.resolve(new Response(null, { status: 204 })), note: '下载失败' },
+    { response: () => Promise.reject(new Error('fixture network failure')), note: '下载失败' },
+    { response: () => Promise.resolve(new Response('x', { headers: { 'content-length': '1001' } })), note: '文件太大' },
+    { response: () => Promise.resolve(new Response('x'.repeat(1001))), note: '文件太大' },
+    { response: () => Promise.resolve(new Response('')), note: '下载失败' },
+    { response: () => Promise.resolve(new Response(new ReadableStream({
+      pull(controller) { controller.error(new Error('fixture stream failure')) },
+    }))), note: '下载失败' },
+  ]
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '...', bytes: null }] })
+  for (const { response, note } of attempts) {
+    fetcher.mockImplementationOnce(response)
+    const failed = await f.call('drama_script_download', { id: '1' })
+    expect(failed).toMatchObject({ state: 'ok', folder: join('剧本库', '剧壳', '剧壳-1'), files: [] })
+    expect(failed.notes).toEqual(expect.arrayContaining([expect.stringContaining(note)]))
+    expect(await readdir(join(cwd, '剧本库', '剧壳', '剧壳-1'))).toEqual([])
+  }
+  fetcher.mockResolvedValueOnce(new Response('script'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({
+    state: 'ok', files: [{ path: join('剧本库', '剧壳', '剧壳-1', '未命名'), bytes: 6 }],
+  })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '...', bytes: 6 }, { id: 2, name: '后续.txt' }] })
+  f.shellFileUrl.mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({
+    state: 'error', code: 'rate-limited', id: '1', files: [{ path: join('剧本库', '剧壳', '剧壳-1', '未命名'), skipped: true }],
+  })
+  expect(await readFile(join(cwd, '剧本库', '剧壳', '剧壳-1', '未命名'), 'utf8')).toBe('script')
 })
