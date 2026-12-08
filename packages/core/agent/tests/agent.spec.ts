@@ -1,6 +1,6 @@
 import { unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { describe, expect, expectTypeOf, it, onTestFinished } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
@@ -189,6 +189,28 @@ describe('AgentRegistry', () => {
     expect(sites[0]).toMatch(/at .*agent\.spec\.ts:\d+:\d+/u)
   })
 
+  it('records a stack-free disposal failure and still detaches the Agent', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    const warnings: string[] = []
+    const listener = ctx.on('agent/disposed', () => { throw 'legacy disposal failure' })
+    const log = vi.spyOn(ctx.logger, 'warn').mockImplementation((message: unknown) => { warnings.push(String(message)) })
+    try {
+      const detach = await ctx.agents.register(stubAgent('stack-free'))
+      await detach()
+      expect(ctx.agents.list()).toEqual([])
+      expect(warnings).toEqual([
+        'agent "stack-free": agent/disposed listener threw: legacy disposal failure',
+        'agent "stack-free": agent/disposed listener failure site (first of "legacy disposal failure"): no stack',
+      ])
+    } finally {
+      listener()
+      log.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('awaits each creation listener before the next listener and registration completion', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
@@ -225,13 +247,17 @@ describe('AgentRegistry', () => {
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
     const lifecycle: string[] = []
-    ctx.on('agent/created', ({ agent }) => void lifecycle.push(`created:${agent.id}`))
+    const initializer = new AbortController()
+    ctx.on('agent/created', ({ agent, signal }) => {
+      expect(signal).toBe(initializer.signal)
+      lifecycle.push(`created:${agent.id}`)
+    })
     ctx.on('agent/disposed', ({ agent }) => void lifecycle.push(`disposed:${agent.id}`))
 
     const first = stubAgent('split')
     const detachFirst = ctx.agents.enter(first)
     expect(lifecycle).toEqual([])
-    await ctx.agents.announce(first, 'startup')
+    await ctx.agents.announce(first, 'startup', initializer.signal)
     await expect(ctx.agents.announce(first, 'startup')).rejects.toThrow(/already announced/)
     detachFirst()
     detachFirst()
