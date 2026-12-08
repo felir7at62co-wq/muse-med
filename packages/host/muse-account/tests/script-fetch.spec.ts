@@ -1,6 +1,6 @@
 /** `muse_script_fetch`: a library script's version saved into the workspace one episode per file, never through the context. */
 import * as fs from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -41,7 +41,7 @@ async function fixture(ability: ReturnType<typeof library>, bot?: { id: string; 
     mountMuseScriptFetch(scope, { ability })
   } })
   await fiber.await()
-  const cwd = await mkdtemp(join(tmpdir(), 'muse-script-fetch-'))
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-script-fetch-')))
   directories.push(cwd)
   let next = 0
   const invoke = (args: object, where: string | null = cwd, signal = new AbortController().signal) => executeToolFixture(ctx, {
