@@ -1306,11 +1306,14 @@ it('does not post a card removed before the queued web publication', async () =>
 it('does not restore a version removed from a card during image saving', async () => {
   const entered = Promise.withResolvers<undefined>()
   const release = Promise.withResolvers<undefined>()
+  const finished = Promise.withResolvers<Awaited<ReturnType<MuseImageGeneration['saveInto']>>>()
   const f = await fixture('yes', undefined, undefined, undefined, images => ({
     ...images, saveInto: async (...params) => {
       entered.resolve(undefined)
       await release.promise
-      return await images.saveInto(...params)
+      const result = images.saveInto(...params)
+      finished.resolve(result)
+      return await result
     },
   }))
   f.client.job.mockResolvedValueOnce(job('job-1', 'done'))
@@ -1323,7 +1326,7 @@ it('does not restore a version removed from a card during image saving', async (
   } finally {
     release.resolve(undefined)
   }
-  await vi.waitFor(() => { expect(f.client.media).toHaveBeenCalled() }, { timeout: 5000 })
+  expect(await finished.promise).toEqual([expect.objectContaining({ path: expect.any(String) })])
   await f.fiber.dispose()
   const card = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))
   expect(card.items[0]?.versions).toEqual([])
