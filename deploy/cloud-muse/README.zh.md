@@ -133,6 +133,22 @@ python3 transcript_regress.py check <cases.json> <root> --exam-list <exam-list.j
 
 用例的剧名、红果编号或考题名单（exam_ops 的 `exam-list.json`，`entries[].title/names/works`）里任何一条的名字对得上，就在读稿子之前拒绝，拒绝信息只写用例编号，所以考题剧和学习剧不会变成回归材料。用例文件引了字幕、写了原片位置，所以放在 git 之外。退出码：每条都好了是 0，有又错了或要人看是 1，用法或输入错误（含被拒的用例）是 2。
 
+## 说话人声纹比对
+
+[`team/voiceprint_match.py`](team/voiceprint_match.py) 给出一集里每句 ASR 听起来像哪个角色的参考声、像到什么程度。转写 Bot 定说话人时，除了看画面，还能拿声音核一遍；ASR 的说话人编号只在一个文件里算数，还常把两个相近的声音并成一组。它用 CAM++ 说话人模型（3D-Speaker，中文，16 kHz，Apache-2.0），经 sherpa-onnx 在一个 CPU 线程上跑，一集几秒钟。
+
+```sh
+python3 voiceprint_match.py enrol <剧目录> <角色> <集号>:<起>-<止> [...] [--note "<画面怎么看出是这个角色>"]
+python3 voiceprint_match.py refs <剧目录> [--remove <角色>[/<片段>]] [--json]
+python3 voiceprint_match.py match <剧目录> <集号> [--json] [--short 1.5] [--close-call 0.1] [--no-match 0.35] [--min-ref 4]
+```
+
+参考声由 Bot 挑。`enrol` 从 `原片/<NNNN>.mp4` 切出这些片段，每段存成 16 kHz 的 WAV 放进 `声纹/参考声/<角色>/`，把它的声纹向量写进 `声纹/参考声.json`，并打印这一段和每个已登记角色有多像。`match` 用版本号最大的 `transcript/raw/<NNNN>-v<K>.json`，把每一句和每个角色的平均参考声比。每句给出第一名和第二名角色及各自的分数、两者的差、句长、ASR 编号、每个角色的分数，有 `episodes/第N集.md` 时还给出稿里的说话人，以及标记 `short`、`close_call`、`no_match`、`group_mixed`（这句的第一名不是同一 ASR 编号里多数句子的第一名）和 `ref_insufficient`。每个角色给出参考声的秒数和段数，不到 4 秒的标「参考声不足」。标记只做标记，不藏任何句子；各条线都是选项，并写进结果文件 `声纹/比对/第N集-<UTC 时间>.json`，稿里的「已核（声纹）」就指向这个文件。分数到多少算已核，不写在工具里，写在公司知识库里，和在那条线上量到的准确率一起写。
+
+工具只往这部剧的 `声纹/` 里写，在里面不跟随符号链接。参考声只属于这一部剧，不跨剧共用，随工作区清理一起清；剧交了以后，WAV 和剧的其他媒体一起搬去 TOS，向量留下。退出码：0 做完；2 没东西可比或输入不对，缺原片时会写出取回它的 `media_restore.py request` 命令；3 环境没装好。
+
+环境放在 `/opt/muse-voiceprint`（约 120 MB），和系统 Python 及其包分开。在 Mac 上，[`voiceprint/fetch.sh`](voiceprint/fetch.sh) `<kit 目录>` 下载 [`voiceprint/requirements.txt`](voiceprint/requirements.txt) 里钉死的 Linux x86_64、CPython 3.14 的包（sherpa-onnx 和 sherpa-onnx-core 2.0.3，Apache-2.0；numpy 2.5.5，BSD-3-Clause）和模型，四个文件都对照 [`voiceprint/SHA256SUMS`](voiceprint/SHA256SUMS) 核过。把 kit 和 `voiceprint/` 目录拷到服务器。在服务器上以 root 跑 [`voiceprint/install.sh`](voiceprint/install.sh) `<kit 目录>`：它再核一遍 kit，在一个新目录里用 `pip --target` 把包装进 `lib/`、把模型放进 `models/`，算一个向量当检查。检查过了才把这个目录挪成 `/opt/muse-voiceprint`，原来有的留成 `/opt/muse-voiceprint.old-<时间>`。脚本和 `team/` 里的其他脚本一样放到 `/var/lib/muse-cloud/workspace/tools/voiceprint_match.py`，并在 `tools/MANIFEST.md` 里加一行。要撤掉，删掉脚本和 `/opt/muse-voiceprint`；各部剧的 `声纹/` 目录留着。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。

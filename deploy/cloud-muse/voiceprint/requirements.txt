@@ -1,0 +1,6 @@
+# Python packages of team/voiceprint_match.py on the cloud server: Linux x86_64, CPython 3.14. fetch.sh downloads exactly these
+# files and install.sh installs them with pip --require-hashes into <home>/lib. Licences: sherpa-onnx and sherpa-onnx-core
+# Apache-2.0; numpy BSD-3-Clause with bundled MIT, 0BSD, Zlib and CC0 parts.
+numpy==2.5.5 --hash=sha256:c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe
+sherpa-onnx==2.0.3 --hash=sha256:449cc737d771de3b930d54219bb9c33462f7874e4cbb183fcd3de0951a625f52
+sherpa-onnx-core==2.0.3 --hash=sha256:3c4e54ed9ac03ef8cc9b7340dc18a1203017bdd0e4ecc9923562560006d881e0
