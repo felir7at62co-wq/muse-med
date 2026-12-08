@@ -138,7 +138,7 @@ An unsupported selector reports the first unmatched field and up to six current 
 
 ### Downloading media
 
-`downloadMedia()` is the one function in this package that opens a socket. It fetches one bounded payload from a fixed allowlist of media origins and returns the bytes with their digest:
+`downloadMedia()` fetches one bounded payload from a fixed allowlist and returns the bytes with their digest. The default list includes the Jubian Southeast Asia media origin `https://jubian-drama.tos-ap-southeast-1.volces.com`. An unsupported origin is rejected before the request, and a transfer deadline is reported as a network timeout.
 
 ```ts
 import { downloadMedia, type VideoSubtask } from '@deepseek-ai/dsh-jubian-api'
