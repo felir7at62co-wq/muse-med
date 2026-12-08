@@ -9,8 +9,8 @@ import { reconcileEpisodeDownloads, resolveEpisodeDownloadOptions } from '../src
 import { videoMethod } from '../src/methods.ts'
 import { readVideoSources, resolveVideoSourceOptions } from '../src/video-sources.ts'
 
-vi.mock(import('node:fs/promises'), async (importOriginal) => {
-  const fs = await importOriginal()
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
   return { ...fs, readdir: vi.fn(fs.readdir) }
 })
 

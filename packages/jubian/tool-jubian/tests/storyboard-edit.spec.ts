@@ -581,6 +581,23 @@ describe('advisory subject marker review', () => {
     expect(writes()).toEqual([])
   })
 
+  it('checks numeric legacy identities in an unpaged project list with text project IDs', async () => {
+    boards[0]!.storyboardMaterialList = [{ assetId: 8128, materialKey: 'lead', fileName: '阿舟' }]
+    materialsPayload = [{ ...materials[0], hsAssetId: 8128, scriptId: ' 2708 ' }, { hsAssetId: -1 }, { materialKey: true }]
+
+    expect((await preview({ name: 'board 1' })).subject_marker_review).toMatchObject({
+      status: 'ok', cards: [{ image_markers: 1, unreadable_references: [] }],
+    })
+  })
+
+  it('recognizes audio through its project material key when the prompt label is neutral', async () => {
+    materials.push({ materialKey: 'tone', materialType: 'audio', scriptId: 2708 })
+    const plan = await preview({ prompt: `${config.prompt} @[旁白](tone)` })
+
+    expect(plan.subject_marker_review).toMatchObject({ status: 'ok',
+      cards: [{ image_markers: 1, audio_markers: 1, unreadable_references: [] }] })
+  })
+
   it('reports an unknown key without blocking the save', async () => {
     const plan = await preview({ prompt: '@[阿舟](lead) @[未知角色](ghost)' })
     expect(plan).toMatchObject({ status: 'needs_reselect', subject_marker_review: { status: 'needs_attention',
@@ -620,6 +637,15 @@ describe('advisory subject marker review', () => {
     expect(String((plan.subject_marker_review as Record<string, unknown>).next)).toContain('没有图片主体标记')
   })
 
+  it('reports the missing image and unused audio key together', async () => {
+    const plan = await preview({ prompt: '@[声线一](unknown-voice)' })
+
+    expect(plan.subject_marker_review).toMatchObject({ status: 'needs_attention', cards: [{
+      status: 'image_marker_missing_and_unreadable_references', image_markers: 0, audio_markers: 1,
+      unreadable_references: [{ slot: 'audio', key: 'unknown-voice', reason: 'unresolved' }],
+    }] })
+  })
+
   it('bounds the listed references and keeps the omitted count', async () => {
     const prompt = Array.from({ length: 25 }, (_, index) => `@[未知${index}](ghost-${index})`).join(' ')
     const plan = await preview({ prompt })
@@ -634,6 +660,35 @@ describe('advisory subject marker review', () => {
     expect(plan.status).toBe('ready')
     expect(plan.subject_marker_review).toEqual({ status: 'unavailable', cards: [],
       next: '项目素材核对读取失败；本次保存不受影响，但提示词引用未核对。' })
+  })
+
+  it('keeps unknown keys unclassified when the material list has more pages', async () => {
+    materialsPayload = { rows: [], total: 1000 }
+    const plan = await preview({ name: 'board 1' })
+
+    expect(plan.subject_marker_review).toMatchObject({ status: 'ok', cards: [{ unreadable_references: [] }] })
+    expect(plan.subject_marker_review).toHaveProperty('next', expect.stringContaining('项目素材列表超过一页'))
+  })
+
+  it('reports the review as unavailable if the material total is invalid', async () => {
+    materialsPayload = { rows: materials, total: -1 }
+
+    expect((await preview({ name: 'board 1' })).subject_marker_review).toMatchObject({ status: 'unavailable', cards: [] })
+  })
+
+  it('propagates unexpected failures from the project material read before writing', async () => {
+    const failure = new TypeError('material list integration failed')
+    const request = client.request.bind(client)
+    const read = vi.spyOn(client, 'request').mockImplementation(async (input) => {
+      if (input.path.startsWith('/aigc/material/list?')) throw failure
+      return await request(input)
+    })
+    try {
+      await expect(preview({ name: 'board 1' })).rejects.toBe(failure)
+      expect(writes()).toEqual([])
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('keeps previewing when a project material row carries no usable identity', async () => {

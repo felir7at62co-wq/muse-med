@@ -8,7 +8,7 @@ import { resolveMaterialChannelIds } from '@deepseek-ai/dsh-jubian-api'
 import { assetMethod } from '../src/methods.ts'
 import { bodyHash } from '../src/write.ts'
 import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, selectImageAssetVersion,
-  type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest } from '../src/asset-publish.ts'
+  type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest, type AssetVersionSelection } from '../src/asset-publish.ts'
 
 vi.mock(import('@deepseek-ai/dsh-jubian-api'), async (importOriginal) => {
   const api = await importOriginal()

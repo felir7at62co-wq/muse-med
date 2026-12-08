@@ -1938,9 +1938,9 @@ it('reports a rejected transcription with its error code and requires a receipt 
   const f = await setup()
   await expect(refreshAudioTranscriptions(f.project, [], f.account, config)).rejects.toThrow('requires at least one receipt')
   const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
-  f.setJob({ id: first.job_id, status: 'failed', error_code: 'quota_exhausted' })
+  f.setJob({ id: first.job_id, status: 'failed', error_code: 'provider_rejected' })
   expect(await refreshAudioTranscriptions(f.project, [first.receipt], f.account, config)).toEqual({
-    items: [{ receipt: first.receipt, job_id: first.job_id, status: 'failed', error_code: 'quota_exhausted' }],
+    items: [{ receipt: first.receipt, job_id: first.job_id, status: 'failed', error_code: 'provider_rejected' }],
   })
   expect(f.counts().submits).toBe(1)
 })

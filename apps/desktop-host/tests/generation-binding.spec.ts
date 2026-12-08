@@ -11,7 +11,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { captureGenerationSessionBinding, acquireGenerationSessionBinding } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
+import { captureGenerationSessionBinding, acquireGenerationSessionBinding, GenerationSessionBindings } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import { MockAdapter, textResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import { OwnedWorkspaceStorage } from '../src/workspace-owned-storage.ts'
 
@@ -75,6 +75,7 @@ describe('native generation execution binding', () => {
     partial.provide('workingDirectory', h.ctx.workingDirectory)
     await expect(acquireGenerationSessionBinding(partial, h.agent, captured.binding, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
     await expect(captureGenerationSessionBinding(partial, h.agent, new AbortController().signal, () => 'test operation')).resolves.toBeUndefined()
+    await expect(new GenerationSessionBindings(partial).capture(h.agent, new AbortController().signal, 'test operation')).resolves.toBeUndefined()
     await h.ctx.workingDirectory.set(h.agent, h.root)
   })
 

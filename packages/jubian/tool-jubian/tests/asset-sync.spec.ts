@@ -3,18 +3,20 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Tools from '@deepseek-ai/dsh-tools'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import { ASSET_SYNC_SERVICE, jubianAssetSync, type AssetSyncDeps, type JubianAssetSync } from '../src/asset-sync.ts'
 import * as Jubian from '../src/index.ts'
 
-vi.mock(import('node:fs/promises'), async (importOriginal) => {
-  const fs = await importOriginal()
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
   return { ...fs, readFile: vi.fn(fs.readFile) }
 })
 
@@ -51,6 +53,7 @@ it('is provided by the loaded plugin and registers a project image once under it
     }
     if (path === '/aigc/material/list') return Response.json({ code: 200, data: { total: 1, rows: [material] } })
     if (path === '/aigc/asset/list') return Response.json({ code: 200, data: { total: rows.length, rows } })
+    if (path === '/model/charge/getSelectList' && url.searchParams.get('taskType') === '1') return Response.json({ code: 200, data: [] })
     return Response.json({ code: 200, data: rows.find(row => path === `/aigc/asset/${String(row.id)}`) ?? null })
   })
   try {
@@ -60,7 +63,8 @@ it('is provided by the loaded plugin and registers a project image once under it
       { id: 'tools', name: 'cordis:tools' }, { id: 'credentials', name: 'cordis:credentials',
         config: { JUBIANAI_ADMIN_TOKEN: 'offline-asset-sync' } },
       { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://asset-sync.invalid/prod-api',
-        ledgerRoot: join(root, 'ledger'), workspaceSecrets: false } },
+        ledgerRoot: join(root, 'ledger'), workspaceSecrets: false, assetNameMaxChars: 8,
+        imageAllowedRoutes: [{ modelId: 'gemini-image-fixture', platformId: 'fixture' }] } },
     ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools,
       credentials: MemoryCredentials, jubian: Jubian } })
     ctx = configured.ctx
@@ -69,6 +73,17 @@ it('is provided by the loaded plugin and registers a project image once under it
     const request = { projectDir: dir, kind: 'prop' as const, name: '钢夹-v1', url: imageUrl, key: 'muse-asset-trap-1' }
     expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
     expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
+    const oversizedName = '一件超出字数限制的道具'
+    await expect(sync?.register({ ...request, name: oversizedName, key: 'too-long' }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    const rejected = await executeToolFixture(ctx, { name: 'jubian_asset', callId: ToolCallId('long-asset-name'),
+      arguments: { method: 'register', script_id: 2708, asset_type: 3, asset_name: oversizedName,
+        asset_url: imageUrl, idempotency_key: 'too-long' }, signal: new AbortController().signal })
+    expect(rejected.isError).toBe(true)
+    const catalogue = await executeToolFixture(ctx, { name: 'jubian_catalog', callId: ToolCallId('video-models'),
+      arguments: { method: 'models', task_type: 1 }, signal: new AbortController().signal })
+    expect(catalogue.isError).toBe(false)
+    expect(catalogue.value).toEqual({ models: [] })
     expect(posts).toEqual([{ scriptId: 2708, assetName: '钢夹-v1', assetType: 3, isLocal: 1, url: imageUrl }])
     await expect(sync?.register({ ...request, url: 'https://media.example/other.png' })).rejects.toThrow()
     await expect(sync?.publish(request)).resolves.toMatchObject({ state: 'matchable', assetId: 601, materialId: 802 })
@@ -84,6 +99,15 @@ it('is provided by the loaded plugin and registers a project image once under it
     await ctx?.fiber.dispose()
     transport.mockRestore()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects an invalid configured card-history limit before registering asset tools', async () => {
+  const ctx = new Context()
+  try {
+    await expect(Jubian.apply(ctx, { cardReadLimit: 0 })).rejects.toThrow('cardReadLimit must be an integer 1..100000')
+  } finally {
+    await ctx.fiber.dispose()
   }
 })
 
