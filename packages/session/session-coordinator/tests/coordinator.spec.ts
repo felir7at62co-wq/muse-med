@@ -12,7 +12,7 @@ import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subage
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianVideoSelection } from '@deepseek-ai/dsh-tool-jubian'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { MuseAccountFullDetails, MuseAccountGroupId, MuseAccountId, MuseAccountRelayDetails, MuseFeishuDepartmentId } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountDetails, MuseAccountFullDetails, MuseAccountGroupId, MuseAccountId, MuseAccountRelayDetails, MuseAccountStatus, MuseFeishuDepartmentId } from '@deepseek-ai/dsh-muse-account/types'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
@@ -60,6 +60,51 @@ describe('routing-only Main Session', () => {
     const events = agent.session.snapshotEvents()
     expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'muse-router-opening')).toHaveLength(1)
     await expect(test.service.requireMain(agent)).rejects.toThrow(/owner request/i)
+  })
+
+  it.each(['signed-out', 'unavailable', 'gateway-refusal', 'verified'] as const)('retains the Main Session while the account profile is %s', async (profile) => {
+    const test = await fixture(undefined, { greetOnOpen: true })
+    const id = brandString<MuseAccountId>('opening-route-account')
+    const details = vi.fn<() => Promise<MuseAccountDetails>>(async () => ({
+      protocol: 'account-data-v1', account: { id, username: '林月' },
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' },
+    }))
+    if (profile === 'unavailable') details.mockRejectedValue(new Error('Profile service unavailable'))
+    if (profile === 'gateway-refusal') details.mockRejectedValue('Profile service unavailable')
+    const loginIdentity = vi.fn(async () => 'opening-ticket')
+    const status = async (): Promise<MuseAccountStatus> => profile === 'signed-out' ? { state: 'signed-out' }
+      : { state: 'signed-in', username: '林月', verified: true }
+    test.ctx.provide('museAccount', { status, details, loginIdentity })
+
+    const first = await test.service.openMain()
+    const agent = test.ctx.agents.get(first)
+    if (!agent) throw new Error('Missing Main Session')
+    await agent.whenIdle()
+    expect(await test.service.openMain()).toBe(first)
+    const openings = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-router-opening')
+    expect(openings).toHaveLength(1)
+    expect(JSON.stringify(openings[0]).includes('林月')).toBe(profile === 'verified')
+    expect(details).toHaveBeenCalledTimes(profile === 'signed-out' ? 0 : 2)
+    if (profile === 'signed-out') expect(loginIdentity).not.toHaveBeenCalled()
+  })
+
+  it.each([2, 3])('stops opening when the login changes during identity read %d', async (changedAt) => {
+    const test = await fixture(undefined, { greetOnOpen: true })
+    const details = async (): Promise<MuseAccountDetails> => ({
+      protocol: 'account-data-v1',
+      account: { id: brandString<MuseAccountId>('opening-race-account'), username: '林月' },
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' },
+    })
+    const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: '林月', verified: true })
+    let reads = 0
+    test.ctx.provide('museAccount', { status, details, loginIdentity: async () => ++reads < changedAt ? 'original' : 'changed' })
+
+    await expect(test.service.openMain()).rejects.toThrow('Muse account changed while opening its conversation')
+    expect(reads).toBe(changedAt)
+    const openings = test.ctx.agents.list().flatMap(agent => agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-router-opening'))
+    expect(openings).toEqual([])
   })
 
   it('uses verified names and departments from either account protocol', () => {
