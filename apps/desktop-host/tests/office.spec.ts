@@ -33,18 +33,21 @@ it('enables native Office tools in working presets without enabling them in the 
     const rows = parseYaml(readFileSync(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8'), {
       customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => ({ __jsExpr: value }) }],
     }) as { id?: string; name?: string }[]
+    expect(rows.some(row => row.name === '@deepseek-ai/dsh-tool-episode-subtitles'), preset).toBe(false)
     const office = rows.filter(row => row.id === 'tool-office')
     if (preset === 'bot-coordinator' || preset === 'minimal') expect(office, preset).toEqual([])
     else expect(office, preset).toEqual([{ id: 'tool-office', name: '@deepseek-ai/dsh-tool-office' }])
   }
 })
 
-it.each([[undefined, true], ['advisory', true], [undefined, false]] as const)(
-  'loads Desktop Office with review policy %s and recovery %s, then removes it on disposal', async (reviewMode, recoveryEnabled) => {
+it.each([[undefined, true, undefined], ['advisory', true, 9], [undefined, false, undefined]] as const)(
+  'loads Desktop Office with review %s, recovery %s and subtitle width %s, then removes its tools on disposal',
+  async (reviewMode, recoveryEnabled, subtitleWidth) => {
     const root = await mkdtemp(join(tmpdir(), 'desktop-office-'))
     const ctx = new Context()
     try {
       ctx.baseUrl = pathToFileURL(root).href + '/'
+      if (subtitleWidth !== undefined) ctx.provide('museAccount', {})
       await ctx.plugin(Loader)
       ctx.loader.builtins.include = Include
       expect('default' in desktopOffice).toBe(false)
@@ -73,6 +76,7 @@ it.each([[undefined, true], ['advisory', true], [undefined, false]] as const)(
         '  config:', `    source: ${JSON.stringify(join(root, 'runtime', 'primary-runtime'))}`,
         ...(reviewMode === undefined ? [] : [`    docxReviewMode: ${reviewMode}`]),
         ...(recoveryEnabled ? [] : ['    sourceRecovery: false']),
+        ...(subtitleWidth === undefined ? [] : ['    episodeSubtitles:', `      maxChars: ${subtitleWidth}`]),
       ].join('\n'))
       await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
       await ctx.loader.await()
@@ -82,6 +86,7 @@ it.each([[undefined, true], ['advisory', true], [undefined, false]] as const)(
       await vi.waitFor(() => {
         expect(ctx.tools.schemas().map(tool => tool.name).toSorted()).toEqual([
           'manuscript_revision', ...(recoveryEnabled ? ['source_recover'] : []),
+          ...(subtitleWidth === undefined ? [] : ['episode_subtitles']),
           'jianying_draft', 'screenplay_export_docx', ...(process.platform === 'win32' ? ['jianying_draft_remove'] : []),
         ].toSorted())
       })
