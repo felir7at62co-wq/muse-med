@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
+import { Config } from '../src/index.ts'
+import { VideoPrep } from '../src/prep.ts'
 import { PrepFrameStore, type PrepFrameInput } from '../src/prep-frame-store.ts'
 import { PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
 import { PrepStore } from '../src/prep-store.ts'
@@ -111,6 +113,49 @@ it('stores no frame images when prepFrameMaxBytes is zero, and decodes them in t
   expect(counter.decodes()).toBeGreaterThan(0)
   expect(await sets(h.prepDirectory)).toBe(0)
 }, 120_000)
+
+it('initializes preprocessing without a reusable scan when scan storage is disabled', async () => {
+  const h = await setup()
+  const prep = new VideoPrep(h.ctx, Config({}), h.prepDirectory, 'fixture')
+  try {
+    await prep.prepare()
+    const key = PrepKey('a'.repeat(64))
+    expect(await prep.cachedScan(key, 4)).toBeUndefined()
+    expect(await prep.frameImages(key, [{ id: 'F00001', time: 0, exposed: false, reasons: [] }])).toEqual(new Map())
+  } finally { await prep.dispose() }
+})
+
+it('keeps preprocessing available when the startup frame sweep fails', async () => {
+  const h = await setup(REVIEW)
+  const prep = new VideoPrep(h.ctx, Config(REVIEW), h.prepDirectory, 'fixture', 'scan-fixture')
+  const sweep = vi.spyOn(PrepFrameStore.prototype, 'sweep').mockRejectedValueOnce(new Error('fixture sweep unavailable'))
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  try {
+    await expect(prep.prepare()).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalledWith('video preprocessing could not sweep frame images: fixture sweep unavailable')
+    expect(await prep.hasRoom()).toBe(true)
+  } finally {
+    sweep.mockRestore()
+    warn.mockRestore()
+    await prep.dispose()
+  }
+})
+
+it('keeps its scan when decoded frames cannot fit in the frame store', async () => {
+  const h = await setup(REVIEW)
+  await mkdir(join(h.root, 'drama'))
+  const video = await clip(h, 'red-blue', 'drama/first.mp4')
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  const write = vi.spyOn(PrepFrameStore.prototype, 'write').mockResolvedValue(false)
+  await h.load({ prepDirectory: h.prepDirectory })
+  expect((await h.call('drama_prep', { directory: 'drama' })).isError).toBe(false)
+  await vi.waitFor(() => {
+    expect(write).toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('they do not fit prepFrameMaxBytes'))
+  }, { timeout: 30_000 })
+  expect(await sets(h.prepDirectory)).toBe(0)
+  expect((await inspect(h, { method: 'scan', file_path: video })).frames.length).toBeGreaterThan(0)
+}, 60_000)
 
 async function frameStore(maxBytes: number, ttlMs = 3_600_000) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-prep-frames-'))
