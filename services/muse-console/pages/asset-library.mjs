@@ -9,6 +9,8 @@ const css = `
 .asset-heading,.asset-control,.asset-dialog-head,.asset-dialog-actions{display:flex;align-items:center}
 .asset-heading{justify-content:space-between;flex-wrap:wrap;gap:12px;margin:4px 0 8px}
 .asset-heading h1{font-size:28px;line-height:1.35;letter-spacing:-.02em}
+.asset-heading-actions,.asset-page{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.asset-page{justify-content:flex-end;padding-top:10px;font-size:12px;color:var(--ink2)}
 .asset-summary{color:var(--ink2);margin:4px 0 0;font-size:13px}
 .asset-search,.asset-categories{display:none}
 [data-enhanced] .asset-search,[data-enhanced] .asset-categories{display:flex}
@@ -81,46 +83,56 @@ function imageGroup(images, column, text = '') {
   return `<div data-column="${column}"${notes ? ' class="asset-notes"' : ''}>${notes ? '<span>备注</span>' : ''}<div class="asset-media">${tiles}</div></div>`;
 }
 
-function assetRecord(row) {
-  const terms = [...row.tags, row.text, ...row.images.map(image => image.label)].join(' ');
+function assetRecord(row, base) {
+  const terms = [...row.tags, row.project, row.text, ...row.images.map(image => image.label)].join(' ');
   const first = row.images[0]?.label;
   const catalogDetails = row.images.length === 1 && row.text.startsWith(first + ' · ');
   const caption = catalogDetails ? '' : row.text;
   const pictures = imageGroup(row.images, 'images', row.text);
   const notes = imageGroup(row.notes, 'notes');
-  return `<article class="asset-record${caption || notes ? ' asset-record-detail' : ''}" data-asset-row="${escape(row.id)}" data-asset-terms="${escape(terms)}">
-    ${caption ? `<p class="asset-copy">${escape(caption)}</p>` : ''}
+  const project = row.project ? `<a class="t" href="${escape(base+'/assets?'+new URLSearchParams({p:row.project}))}">${escape(row.project)}</a>` : '';
+  return `<article class="asset-record${project || caption || notes ? ' asset-record-detail' : ''}" data-asset-row="${escape(row.id)}" data-asset-terms="${escape(terms)}">
+    ${project || caption ? `<p class="asset-copy">${project}${project && caption ? ' · ' : ''}${escape(caption)}</p>` : ''}
     ${pictures}
     ${notes}
   </article>`;
 }
 
+function projectPageLinks(base, {current=1,hasNext=false}={}) {
+  if(current===1&&!hasNext)return '';
+  const link=(label,page)=>`<a class="btn" href="${escape(base+'/assets'+(page===1?'':'?ap='+page))}">${label}</a>`;
+  return `${current>1?link('上一页',current-1):''}<span>第 ${number(current)} 页</span>${hasNext?link('下一页',current+1):''}`;
+}
+
 /**
  * Render image records by subject with their attachments and original-file previews.
- * @param {{rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>}>,notice?:string,includesProjects?:boolean,sync?:boolean}} data Visible records, source notice, project asset presence and live catalog availability.
+ * @param {{base?:string,rows:Array<{id:string,tags:string[],images:Array<{url:string,thumb?:string,label:string}>,text:string,notes:Array<{url:string,thumb?:string,label:string}>,project?:string}>,notice?:string,showProjectLinks?:boolean,projectPage?:{current:number,hasNext:boolean},sync?:boolean}} data Visible records, source status, project navigation and refresh setting.
  * @returns {string} HTML body for the console layout.
  */
-export function assetLibraryBody({rows, notice = '', includesProjects = false, sync = false}) {
-  const title = includesProjects ? '资产库' : '人物参考';
-  const imageLabel = includesProjects ? '资产图' : '人物图';
+export function assetLibraryBody({base='/console',rows,notice='',showProjectLinks=false,projectPage,sync=false}) {
+  const title = showProjectLinks ? '资产库' : '人物参考';
+  const imageLabel = showProjectLinks ? '资产图' : '人物图';
   const groups = assetLibraryGroups(rows);
   const imageCount = rows.reduce((count, row) => count + row.images.length, 0);
+  const pager = projectPageLinks(base,projectPage);
   return `<style>${css}</style><section class="asset-library" data-asset-library${sync ? ' data-sync-ms="30000"' : ''}>
     <header class="asset-heading"><div><h1 data-asset-title>${title}</h1><p class="asset-summary" data-asset-summary data-image-label="${imageLabel}" aria-live="polite">${number(rows.length)} 条记录 · ${number(imageCount)} 张${imageLabel}</p></div>
-      <label class="asset-control asset-search">${icon(searchIcon)}<input type="search" placeholder="搜索题材、人物或文本" aria-label="搜索题材、人物或文本" data-asset-search></label>
+      <div class="asset-heading-actions">${showProjectLinks?`<a class="btn" href="${escape(base+'/assets?tab=projects')}">按项目浏览</a>`:''}<label class="asset-control asset-search">${icon(searchIcon)}<input type="search" placeholder="搜索题材、人物或文本" aria-label="搜索题材、人物或文本" data-asset-search></label></div>
     </header>
     <nav class="asset-categories" data-asset-categories aria-label="资产分类">
       <button type="button" data-asset-category="" aria-pressed="true">全部</button>
       ${groups.filter(group => group.title).map(group => `<button type="button" data-asset-category="${group.id}" aria-pressed="false">${group.title}</button>`).join('')}
+      ${pager&&!groups.some(group=>group.id==='project')?'<button type="button" data-asset-category="project" aria-pressed="false">项目资产</button>':''}
     </nav>
     <p class="asset-notice" data-asset-notice role="status"${notice ? '' : ' hidden'}>${escape(notice)}</p>
     <div class="asset-groups" data-asset-groups>
       ${groups.map(group => `<section class="asset-group" data-asset-group="${group.id}"${group.title ? ` aria-labelledby="asset-group-${group.id}"` : ''}>
         ${group.title ? `<h2 id="asset-group-${group.id}">${group.title}</h2>` : ''}
-        <div data-asset-entries>${group.rows.map(assetRecord).join('')}</div>
+        <div data-asset-entries>${group.rows.map(row=>assetRecord(row,base)).join('')}</div>
       </section>`).join('')}
     </div>
     <p class="asset-empty" data-asset-empty${rows.length ? ' hidden' : ''}>${rows.length ? '没有匹配的资产记录' : '暂无资产记录'}</p>
+    <nav class="asset-page" data-asset-page aria-label="项目资产分页"${pager?'':' hidden'}>${pager}</nav>
     <dialog class="asset-dialog" data-asset-viewer aria-labelledby="asset-viewer-title"><header class="asset-dialog-head"><h2 class="asset-dialog-title" id="asset-viewer-title"></h2><div class="asset-dialog-tools"><button type="button" class="asset-control" data-original aria-pressed="false">原始尺寸</button><button type="button" class="asset-control" data-close autofocus>关闭</button></div></header>
       <figure><img alt="" referrerpolicy="no-referrer"></figure><div class="asset-dialog-actions"><button type="button" class="asset-control" data-previous>上一张</button><span data-position aria-live="polite"></span><button type="button" class="asset-control" data-next>下一张</button></div>
     </dialog>

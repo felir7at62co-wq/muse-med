@@ -149,7 +149,7 @@ test('a failed TOS page leaves the characters already read from both prefixes in
       next: collection === 'ancient' ? 1 : null, truncated: false};
   }};
   const request = await serve(t, {characters, assetLibrary: {rows: async () => records}});
-  const response = await request(base + '/assets?tab=refs&c=ancient');
+  const response = await request(base + '/assets?part=asset-library');
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.equal([...html.matchAll(/<article[^>]* data-asset-row=/gu)].length, 3);
@@ -158,6 +158,22 @@ test('a failed TOS page leaves the characters already read from both prefixes in
   assert.match(html, /alt="palace-actor"/u);
   assert.match(html, /alt="city-actor"/u);
   assert.match(html, /部分资产记录未能读取/u);
+});
+
+test('a non-advancing continuation keeps the first page and marks the catalog incomplete', async t => {
+  const calls=[];
+  const characters={async page(collection,{from}) {
+    calls.push([collection,from]);
+    const items=collection==='urban'?[{id:'retained',imageKey:CHARACTER_PREFIXES.urban+'retained/image.png',tags:[],era:[],appearance:[]}]:[];
+    return {items,next:items.length?0:null,truncated:false};
+  }};
+  const request=await serve(t,{characters});
+  const response=await request(base+'/assets');
+  assert.equal(response.status,200);
+  const html=await response.text();
+  assert.match(html,/alt="retained"/u);
+  assert.match(html,/部分资产记录未能读取/u);
+  assert.deepEqual(calls,[['ancient',0],['urban',0]]);
 });
 
 test('live groups need no local copy and a failed read preserves only previously observed cloud membership', async t => {

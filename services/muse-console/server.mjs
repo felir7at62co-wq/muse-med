@@ -70,8 +70,8 @@ import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categor
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
-import {listProjects,projectDetail,projectAssetRecords} from './projects.mjs';
-import {projectsBody,projectBody,projectAssetsBody,projectHref} from './pages/projects.mjs';
+import {listProjects,projectDetail,projectAssetRecords,assetPreviews} from './projects.mjs';
+import {projectsBody,projectBody,assetsBody,projectAssetsBody,projectHref} from './pages/projects.mjs';
 import {assetLibraryBody} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
@@ -116,7 +116,8 @@ const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=c
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
-const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url));
+const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
+const ASSET_RECORDS_PER_PAGE=24;
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
 const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
@@ -293,6 +294,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
+ const assetLibraryScript=base+'/assets/asset-library.js?v='+ASSET_LIBRARY_VERSION;
  const readCharacterLibrary=createCharacterLibraryReader(sources.characters);
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now,warnMs:config.connectorWarnDays*86_400_000});
@@ -867,9 +869,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return links;
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
- async function projectLibraryRows(ctx){
-  if(!sources.media)return [];
-  const records=projectAssetRecords(ctx.records(),{scope:ctx.scope,opens:projectOpener(ctx)});
+ async function projectLibraryRows(ctx,offset){
+  if(!sources.media)return {rows:[],hasNext:false};
+  const records=projectAssetRecords(ctx.records(),{scope:ctx.scope,opens:projectOpener(ctx),offset,limit:ASSET_RECORDS_PER_PAGE+1});
+  const hasNext=records.length>ASSET_RECORDS_PER_PAGE;
+  if(hasNext)records.pop();
   const refs=records.flatMap(record=>record.refs);
   const [originals,thumbs]=await Promise.all([signed(ctx,refs,'full'),signed(ctx,refs,'thumb')]);
   const rows=[];
@@ -879,9 +883,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const url=originals.get(ref)?.url;
     if(url)images.push({url,thumb:thumbs.get(ref)?.url,label:record.text||record.project});
    }
-   if(images.length)rows.push({id:record.id,tags:[],images,text:[record.project,record.text].filter(Boolean).join(' · '),notes:[]});
+   if(images.length)rows.push({id:record.id,tags:[],images,text:record.text,notes:[],project:record.project});
   }
-  return rows;
+  return {rows,hasNext};
  }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
  const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
@@ -1441,7 +1445,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
-   if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8');return;}
+   if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===ASSET_LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
@@ -1598,12 +1602,22 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
    }
+   if(path==='/assets'&&params.get('tab')==='projects'){
+    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
+    const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
+    picturePage(res,ctx,{active:'assets',title:'按项目浏览资产',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;
+   }
    if(path==='/assets'){
+    const showProjects=params.get('tab')!=='refs'&&!!sources.media;
+    const pageNumber=/^[1-9][0-9]{0,5}$/.test(params.get('ap')??'')?Number(params.get('ap')):1;
+    const offset=(pageNumber-1)*ASSET_RECORDS_PER_PAGE;
     const imported=await sources.assetLibrary?.rows()??[];
-    const [characters,projects]=await Promise.all([readCharacterLibrary(imported),projectLibraryRows(ctx)]);
-    const body=assetLibraryBody({rows:[...characters.rows,...projects],notice:characters.notice,includesProjects:projects.length>0,sync:!!sources.characters});
+    const [characters,projects]=await Promise.all([readCharacterLibrary(imported),showProjects?projectLibraryRows(ctx,offset):null]);
+    const body=assetLibraryBody({base,rows:[...characters.rows,...(projects?.rows??[])],notice:characters.notice,
+     showProjectLinks:showProjects,projectPage:projects?{current:pageNumber,hasNext:projects.hasNext}:undefined,sync:!!sources.characters||showProjects});
     if(params.get('part')==='asset-library'){send(res,200,body);return;}
-    picturePage(res,ctx,{active:'assets',title:'资产库',body,script:base+'/assets/asset-library.js'});return;
+    picturePage(res,ctx,{active:'assets',title:showProjects?'资产库':'人物参考',body,script:assetLibraryScript});return;
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);

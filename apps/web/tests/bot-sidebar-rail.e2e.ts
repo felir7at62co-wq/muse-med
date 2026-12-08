@@ -255,6 +255,8 @@ it('keeps the Bot rail clickable and restores the classic sidebar on release', a
           await dragGrip(page, 100)
           await expectDocked(page, 'rail', 88)
           const wide = await geometry(page)
+          const railRight = wide.column!.right
+          expect(Math.abs(wide.main.left - railRight)).toBeLessThanOrEqual(1)
           expect(wide.shellCollapsed).toBe(true)
           expect(wide.shell.width).toBeLessThanOrEqual(1)
           expect(wide.shellRail).toBe(false)
@@ -300,7 +302,9 @@ it('keeps the Bot rail clickable and restores the classic sidebar on release', a
           const classicOpen = await geometry(page)
           await page.getByRole('button', { name: 'Restore fixture Bot mode' }).click()
           await expectDocked(page, 'rail', 88)
-          expected.push(`${platform}/${colorScheme}: ${JSON.stringify({ wide, narrow, restored, classicOpen })}`)
+          // The web seam can differ by one CSS pixel within the alignment asserted above.
+          const alignedWide = { ...wide, main: { ...wide.main, left: railRight, width: wide.main.right - railRight } }
+          expected.push(`${platform}/${colorScheme}: ${JSON.stringify({ wide: alignedWide, narrow, restored, classicOpen })}`)
           expect(tripwire.pageErrors).toEqual([])
           expect(tripwire.warnings).toEqual([])
           expect(sidebarCrashes).toEqual([])

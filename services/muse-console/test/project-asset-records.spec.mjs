@@ -35,6 +35,7 @@ test('only completed asset images in accessible projects enter the library in so
   {id:'project:visible',project:'可打开',text:'人物设定',refs:visibleRefs},
   {id:'project:second',project:'可打开',text:'人物设定',refs:[ref(8)]},
  ]);
+ assert.deepEqual(projectAssetRecords(db,{scope,opens,offset:1,limit:1}),[records[1]]);
  assert.deepEqual(projectAssetRecords(db,{scope:{all:true,sees:null}}).map(record=>record.id),['project:other','project:visible','project:second']);
 });
 
@@ -81,6 +82,7 @@ test('a signed-in member sees original project images alongside imported records
  assert.deepEqual([...html.matchAll(/<article[^>]* data-asset-row="([^"]+)"/gu)].map(match=>match[1]),['imported','project:signed']);
  assert.match(html,/<h2 id="asset-group-project">项目资产<\/h2>/u);
  assert.match(html,/<h1 data-asset-title>资产库<\/h1>/u);
+ assert.match(html,/href="\/console\/assets\?p=%E5%8F%AF%E8%A7%81%E9%A1%B9%E7%9B%AE"/u);
  assert.match(html,/href="https:\/\/media\.example\/full\/portrait\.png"/u);
  assert.match(html,/src="https:\/\/media\.example\/thumb\/portrait\.png"/u);
  assert.doesNotMatch(html,/unsigned\.png|另组项目/u);

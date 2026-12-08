@@ -1,6 +1,5 @@
 /**
- * The project list, one project (总览), and its assets (资产). Pictures are signed links the gateway gave for this viewer; an output
- * the viewer may not open shows as an empty frame. No script: tabs are links and details open in place.
+ * Project pages and the project asset directory. The gateway signs the pictures for the current viewer.
  */
 import {escape,number,time,day,tint,initial,seg,icon} from '../html.mjs';
 import {PROJECT_STAGES} from '../projects.mjs';
@@ -30,6 +29,7 @@ a.tile:hover .pic{border-color:var(--line2)}
 .strip a.film i{position:absolute;left:4px;bottom:4px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;pointer-events:none}
 .strip a.film i::after{content:"";border-left:6px solid #fff;border-top:4px solid transparent;border-bottom:4px solid transparent;margin-left:2px}
 details.epd>summary{list-style:none;cursor:pointer}details.epd>summary::-webkit-details-marker{display:none}
+.lp{grid-template-columns:minmax(180px,1fr) minmax(220px,1.4fr) 64px 64px 64px;min-width:700px;min-height:72px}.lp .mini4{display:flex;gap:6px}.lp .mini4 .pic{width:64px;height:36px;aspect-ratio:auto;border-radius:5px}
 details.ad{min-width:0}details.ad>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0}details.ad>summary::-webkit-details-marker{display:none}
 details.ad[open]{grid-column:1 / -1;display:flex;flex-direction:column;gap:10px}details.ad[open]>summary .pic{display:none}details.ad[open]>summary b{font-size:14px}
 .adet{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--card) 96%,var(--ink))}.adet .pic{aspect-ratio:auto;max-height:520px;object-fit:contain}
@@ -114,6 +114,18 @@ ${entry.refs.length?`<div class="strip">${entry.refs.map(ref=>{const full=fulls.
 ${visible.length>1?`<div class="card" style="margin-top:12px"><div class="rows" style="padding:8px">${visible.map(row=>`<div class="line">${av(row.account,nameOf)}<span class="rbody">${`<span class="two"><b>${escape(nameOf(row.account))}</b><span>${escape(departmentOf(row.account))}</span></span>`}<span class="track"><i style="width:${lead?(100*row.total/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${fen(row.total)}</b><span>${[row.video?'视频 '+fen(row.video):'',row.image?'图 '+fen(row.image):''].filter(Boolean).join(' · ')}</span></span></div>`).join('')}</div></div>`:''}</div>`:'';
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:true,href:here},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:false,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}<span class="steps" role="img" aria-label="做到 ${escape(PROJECT_STAGES[project.stage])}">${steps}</span></div>
 ${head}${pictures}<div id="episodes">${episodes}</div><div><p class="st">生成记录</p><div class="card"><div class="tw"><div class="row gr th"><span>时间</span><span>人</span><span>内容</span><span></span><span style="text-align:right">花费</span></div>${records||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div></div></div>${spend}`;
+}
+
+/**
+ * List each project's asset previews and output counts.
+ * @param {{base:string,projects:object[],thumbs:Map<string,{url:string}>,firsts:Map<string,string[]>,connected:boolean}} data Visible projects, their newest asset previews and source availability.
+ * @returns {string} Page body.
+ */
+export function assetsBody({base,projects,thumbs,firsts,connected}){
+ const rows=projects.filter(project=>project.counts.assets>0).sort((a,b)=>b.lastAt-a.lastAt).map(project=>`<div class="row lp hov"><span class="two"><b><a class="t" href="${escape(projectHref(base,project.name,'assets'))}">${escape(project.name)}</a></b><span>${escape(day(project.lastAt))}</span></span>
+<span class="mini4">${(firsts.get(project.name)??[]).map(ref=>picture(thumbs,ref,project.name)).join('')}</span><span class="num">${number(project.counts.assets)}</span><span class="num off">${number(project.counts.shots)}</span><span class="num off">${number(project.counts.posters)}</span></div>`).join('');
+ return `<style>${PROJECTS_CSS}</style><div class="head"><h1>按项目浏览资产</h1><a class="btn" href="${escape(base+'/assets')}">返回资产库</a></div>
+<div class="card"><div class="tw"><div class="row lp th"><span>剧名</span><span>预览</span><span style="text-align:right">资产</span><span style="text-align:right">镜头</span><span style="text-align:right">海报</span></div>${rows||`<div class="row" style="grid-template-columns:1fr"><span class="note">${connected?'还没有资产图':'生成记录还没接上'}</span></div>`}</div></div>`;
 }
 
 /**

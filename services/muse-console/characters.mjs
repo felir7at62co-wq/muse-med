@@ -40,13 +40,19 @@ export function createCharacterLibraryReader(source){
  let pending;
  async function readPrefix(collection,prefix){
   const observed=new Map();
+  const signal=AbortSignal.timeout(15_000);
   let from=0,incomplete=false;
   try{
    do{
-    const page=await source.page(collection,{from,limit:60});
+    const page=await source.page(collection,{from,limit:60,signal});
     for(const item of page.items)observed.set(prefix+item.id+'/metadata.json',item);
     incomplete ||= page.truncated;
-    from=page.next;
+    const next=page.next;
+    if(next!==null&&(signal.aborted||!Number.isSafeInteger(next)||next<=from||next>=LIST_PAGE*LIST_PAGES||next>=page.total)){
+     incomplete=true;
+     break;
+    }
+    from=next;
    }while(from!==null);
   }catch(error){
    if(error?.name!=='SourceError')throw error;
@@ -145,7 +151,7 @@ export function parseCharacter(json,prefix,key){
 /**
  * Build the reader.
  * @param {{fetch?:typeof fetch,now?:()=>number,timeoutMs?:number,deadlineMs?:number,ttlMs?:number,failTtlMs?:number}} [options] Carrier, clock, per-request and per-page time limits, cache lifetimes.
- * @returns {{page:(collection:'ancient'|'urban',options?:{from?:number,limit?:number})=>Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>}} Reader.
+ * @returns {{page:(collection:'ancient'|'urban',options?:{from?:number,limit?:number,signal?:AbortSignal})=>Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>}} Reader.
  */
 export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.now,timeoutMs=12_000,deadlineMs=15_000,ttlMs=30_000,failTtlMs=30_000}={}){
  const lists=new Map(),metas=new Map(),pending=new Map();
@@ -201,13 +207,14 @@ export function createCharacterSource({fetch:request=globalThis.fetch,now=Date.n
   /**
    * One page of character metadata. A complete listing also omits characters whose named image is absent.
    * @param {'ancient'|'urban'} collection Which prefix.
-   * @param {{from?:number,limit?:number}} [options] Offset into the sorted list and page size (at most 60).
+   * @param {{from?:number,limit?:number,signal?:AbortSignal}} [options] Offset into the sorted list, page size (at most 60), and optional overall deadline.
    * @returns {Promise<{items:object[],total:number,from:number,next:number|null,truncated:boolean}>} Characters, how many there are, the next offset, and whether the listing was cut at the page bound.
    */
-  async page(collection,{from=0,limit=24}={}){
-   if(!(collection in CHARACTER_PREFIXES))throw new SourceError('invalid');
+  async page(collection,{from=0,limit=24,signal:overall}={}){
+   if(!Object.hasOwn(CHARACTER_PREFIXES,collection))throw new SourceError('invalid');
    const start=Number.isSafeInteger(from)&&from>0?Math.min(from,100_000):0,size=Number.isSafeInteger(limit)&&limit>0?Math.min(limit,60):24;
-   const signal=AbortSignal.timeout(deadlineMs),prefix=CHARACTER_PREFIXES[collection];
+   const deadline=AbortSignal.timeout(deadlineMs),prefix=CHARACTER_PREFIXES[collection];
+   const signal=overall?AbortSignal.any([overall,deadline]):deadline;
    const listing=await cached(lists,collection,()=>keysOf(collection,signal));
    const wanted=listing.keys.slice(start,start+size),items=[];
    for(let at=0;at<wanted.length;at+=CONCURRENCY){
