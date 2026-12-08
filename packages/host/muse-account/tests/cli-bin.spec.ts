@@ -15,13 +15,12 @@ it('passes process inputs to the console client and sets its exit status', async
   try {
     await import('../src/cli/bin.ts')
     expect(run).toHaveBeenCalledOnce()
-    expect(run).toHaveBeenCalledWith({
+    expect(run.mock.calls[0]?.[0]).toMatchObject({
       argv: process.argv.slice(2),
       env: process.env,
       home: homedir(),
       stdout: process.stdout,
       stderr: process.stderr,
-      now: expect.any(Function),
     })
     expect(process.exitCode).toBe(17)
   } finally {

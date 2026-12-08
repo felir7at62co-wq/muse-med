@@ -111,7 +111,7 @@ async function raw(socket: string, line: string, halfClose = false): Promise<Rec
 /** Observe a real accepted connection when the command host starts its request timer. */
 function observeRequestSocket(): Promise<Socket> {
   const { promise, resolve } = Promise.withResolvers<Socket>()
-  const setTimeout = Reflect.get(Socket.prototype, 'setTimeout') as Socket['setTimeout']
+  const setTimeout = Reflect.get(Socket.prototype, 'setTimeout')
   vi.spyOn(Socket.prototype, 'setTimeout').mockImplementation(function (this: Socket, ms, callback) {
     if (ms === 10_000) resolve(this)
     return setTimeout.call(this, ms, callback)
