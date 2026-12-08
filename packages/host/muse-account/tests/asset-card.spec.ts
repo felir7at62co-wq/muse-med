@@ -120,7 +120,7 @@ const LIST = { project: 'drama', title: '春山回眸见仙君', items: [
 it('lists the assets with a quote each, keeps the list in the project and names the card for the chat', async () => {
   const f = await fixture()
   const result = await f.call('muse_asset_card', LIST)
-  expect(result).toMatchObject({ project: f.project, card_file: 'assets/asset-card.json', title: '春山回眸见仙君', left_to_make: 3, left_quote_fen: 180, spent_fen: 0,
+  expect(result).toMatchObject({ project: f.project, card_file: join('assets', 'asset-card.json'), title: '春山回眸见仙君', left_to_make: 3, left_quote_fen: 180, spent_fen: 0,
     items: [{ id: 'a1', category: 'character', name: '陈山', state: 'not-made', versions: 0, quote_fen: 60 }, { id: 'a2' }, { id: 'a3' }] })
   expect(f.client.quote).toHaveBeenCalledTimes(3)
   const saved = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))

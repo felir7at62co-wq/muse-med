@@ -1,15 +1,18 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseConnectorError, type MuseConnectorClient, type MuseShellCreated, type MuseShellDramaInfo, type MuseShellFile } from '../src/connectors.ts'
 import { classifyShellFile, mountMuseShellUploadTool } from '../src/shell-upload.ts'
+
+vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
 const contexts: Context[] = []
 const dirs: string[] = []
@@ -463,17 +466,26 @@ it('a create the gateway answers ends the doubt, and a run that stopped before c
   expect(g.client.shellCreate).toHaveBeenCalledTimes(2)
 })
 
-it('creates nothing in a folder it cannot write, and creates nothing when the gateway cannot settle a create request', async () => {
+it('creates nothing if the operating system refuses a folder write', async () => {
   const readOnly = await fixture()
-  const folder = await dramaFolder(readOnly.cwd)
-  await chmod(folder, 0o555)
-  try {
-    const refused = await readOnly.call({ folder: '成片/雨夜' })
-    expect(refused).toMatchObject({ state: 'error', code: 'folder-read-only' })
-    expect(readOnly.client.shellCreate).not.toHaveBeenCalled()
-    expect(readOnly.spend.ask).not.toHaveBeenCalled()
-  } finally { await chmod(folder, 0o755) }
-  // An older gateway has no create request to ask about.
+  const folder = await realpath(await dramaFolder(readOnly.cwd))
+  const originalWrite = fs.writeFile
+  const write = vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+    const [path] = args
+    if (typeof path === 'string' && dirname(path) === folder && path.endsWith('.probe')) {
+      throw Object.assign(new Error('Folder write refused'), { code: 'EACCES' })
+    }
+    await originalWrite(...args)
+  })
+  onTestFinished(() => { write.mockRestore() })
+
+  const refused = await readOnly.call({ folder: '成片/雨夜' })
+  expect(refused).toMatchObject({ state: 'error', code: 'folder-read-only' })
+  expect(readOnly.client.shellCreate).not.toHaveBeenCalled()
+  expect(readOnly.spend.ask).not.toHaveBeenCalled()
+})
+
+it('creates nothing when the gateway cannot settle a create request', async () => {
   const old = await fixture()
   await dramaFolder(old.cwd)
   old.client.shellCreateStatus.mockRejectedValue(new MuseConnectorError('not-found'))
@@ -590,12 +602,13 @@ it('an answer 剧壳 refused before acting is a failure, not a doubt', async () 
 it('spells a skipped file name so it cannot pass for a list item or a reason, and keeps it verbatim in the result', async () => {
   const f = await fixture()
   const folder = await dramaFolder(f.cwd)
-  // A name that would read as a line of its own naming a second file, with a reason of its own.
-  const forged = '伪造\n· 第9集.mp4（不是能传的类型）'
+  const suffix = '· 第9集.mp4（不是能传的类型）'
+  const forged = process.platform === 'win32' ? `伪造 ${suffix}` : `伪造\n${suffix}`
   await writeFile(join(folder, forged), 'x')
   const done = await f.call({ folder: '成片/雨夜' })
   const card = (f.spend.ask.mock.calls[0]?.[0] as { reason: string }).reason
-  const escaped = '伪造\\x0a\\· 第9集.mp4\\（不是能传的类型\\）'
+  const escapedSuffix = '\\· 第9集.mp4\\（不是能传的类型\\）'
+  const escaped = process.platform === 'win32' ? `伪造 ${escapedSuffix}` : `伪造\\x0a${escapedSuffix}`
   expect(card).toContain(escaped)
   // The forged newline starts no line, and the forged parentheses close nothing early.
   expect(card.split('\n').filter(line => line.startsWith('· 第9集'))).toEqual([])
