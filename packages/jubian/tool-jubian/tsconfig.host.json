@@ -44,6 +44,7 @@
     "src/asset-register-receipt.ts",
     "src/voice-slot.ts",
     "src/voice-coordination.ts",
+    "src/gateway-video.ts",
     "src/audio-operation-lock.ts",
     "src/audio-asset-delete.ts",
     "src/character-reference-qa-authorization.ts",
