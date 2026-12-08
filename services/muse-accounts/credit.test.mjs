@@ -171,6 +171,30 @@ test('a charge that missed 剧变\'s amount is looked up again under 剧变\'s n
  assert.deepEqual(credit.supplierLookups(),[],'a charge written more than two days ago is not looked up');
 });
 
+test('a chat call 剧变 logs at ¥0 before it reconciles waits for the amount filled in later, looked up by its model; a list-priced call at ¥0 is charged ¥0',t=>{
+ const errors=t.mock.method(console,'error',()=>{});t.mock.method(console,'log',()=>{});
+ const clock={t:Date.UTC(2026,11,9,2)};
+ const {store,credit}=setup({clock,supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ const call=(id,model,upstream)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:3000,maxTokens:100});
+  credit.chatFinish({requestId:id,bytes:3000,record:{requested_model:model,answered_model:model,forwarded_model:model,usage:{prompt_tokens:1000,completion_tokens:10},upstream_request_id:upstream}});};
+ const at=clock.t;call('g1','ratio','jubianzero01');call('d1','m','jubianzero02');
+ assert.equal(credit.supplierCharges([{requestId:'jubianzero01',micros:0,model:'gemini-4-hydrogen'},{requestId:'jubianzero02',micros:0,model:'m'}]),1);
+ assert.deepEqual([store.charge('chat:g1').state,store.charge('chat:g1').basis],['estimated','ratio'],'the ¥0 entry of a ratio-priced call settles nothing');
+ assert.deepEqual([store.charge('chat:d1').state,store.charge('chat:d1').micros,store.charge('chat:d1').basis],['exact',0,'supplier'],'a list-priced call at ¥0 is charged ¥0');
+ clock.t+=900000;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[{model:'gemini-4-hydrogen',start:at-300000,end:clock.t}],'it is looked up under 剧变\'s name past the chat wait');
+ assert.equal(credit.supplierCharges([{requestId:'jubianzero01',micros:0}]),0);
+ assert.equal(credit.supplierCharges([{requestId:'jubianzero01',micros:789000}]),1);
+ assert.deepEqual([store.charge('chat:g1').state,store.charge('chat:g1').micros,store.charge('chat:g1').basis],['exact',789000,'supplier']);
+ assert.deepEqual(credit.supplierLookups(),[]);
+ // An entry at ¥0 that came before the call settled waits the same way; one never filled in stops waiting after the image wait.
+ credit.supplierCharges([{requestId:'jubianzero03',micros:0}]);call('g2','ratio','jubianzero03');
+ assert.equal(store.charge('chat:g2').state,'estimated');assert.equal(credit.supplierLookups().length,1);
+ clock.t+=3600000;credit.supplierSweep();
+ assert.deepEqual(credit.supplierLookups(),[]);assert.equal(store.charge('chat:g2').state,'estimated','it stays estimated');
+ assert.ok(errors.mock.calls.some(call=>call.arguments[0]==='[muse-credit] {"code":"supplier_charge_zero_unfilled","charges":1}'));
+});
+
 test('without a learned price a ratio price stops at chatRatioCapPerMillion, and a list price is never capped',()=>{
  const {store,credit}=setup({prices:{...DEFAULT_CREDIT_PRICES,chatRatioCapPerMillion:0.5}});give(credit,'p:ann',500);
  const run=(id,model)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:300000,maxTokens:1000});

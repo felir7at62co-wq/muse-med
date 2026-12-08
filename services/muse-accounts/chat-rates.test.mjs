@@ -54,5 +54,5 @@ test('a call 剧变 corrected replaces its earlier amount, and each model keeps 
  clock.t+=60000;
  near(rates.yuan('m',{input:1e6,cached:0,output:0}).yuan,5,0.001,'only the newest three');
  rates.observe('m','chat:f',{input:0,cached:0,output:0},5000);rates.observe('m','chat:g',{input:10,cached:0,output:0},0);rates.observe('','chat:h',{input:10},1);
- assert.equal(rates.status().m.samples,3,'calls without tokens or amount teach nothing');
+ assert.equal(rates.status().m.samples,3,'calls without tokens, at ¥0 (剧变 fills the amount in later) or without a model teach nothing');
 });

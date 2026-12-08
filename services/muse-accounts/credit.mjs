@@ -319,13 +319,18 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  // still estimated at a price other than 剧变's list (the list is near 剧变's amount), the `BACKLOG_LIMIT` largest, wait for 剧变's
  // amount again in `catching`, and `supplierLookups` reads each one's model from its start to a minute after it was settled, in turn.
  const catching=new Map(),SUPPLIER_LOOKUPS=3,BACKLOG_LIMIT=200;
+ // 剧变 logs a call it reconciles with its upstream (a model priced other than by its list: the Gemini models) at ¥0 first and fills
+ // in the amount on the same entry later (12-08: ¥0 at 18:05, ¥0.79 after reconciling): such a ¥0 entry does not settle the charge;
+ // it waits in `zeroChats` for up to `supplierImageWaitMs`, looked up by its model, and one still at ¥0 then stays estimated.
+ const zeroChats=new Map();
+ const waitsForFill=(basis,micros)=>micros===0&&basis!=='list'&&basis!=='supplier';
  let backlogWindows=[],backlogTurn=0,caughtUpAt=-Infinity;
  function catchUp(){
   caughtUpAt=now();catching.clear();backlogWindows=[];backlogTurn=0;
   const from=store.catchUpFrom();
   if(from===null||!(supplierCatchUpMs>0))return;
   const floor=Math.max(from,now()-supplierCatchUpMs);
-  const rows=store.supplierBacklog(floor,now()-supplierUnmatchedMs).filter(row=>row.basis!=='list'&&!awaiting.has(row.requestId))
+  const rows=store.supplierBacklog(floor,now()-supplierUnmatchedMs).filter(row=>row.basis!=='list'&&!awaiting.has(row.requestId)&&!zeroChats.has(row.requestId))
    .sort((a,b)=>b.micros-a.micros).slice(0,BACKLOG_LIMIT);
   const spans=new Map();
   for(const row of rows){
@@ -379,7 +384,11 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(entry){early.delete(requestId);imageEntry(requestId,item,entry.micros);}
    return;
   }
-  if(entry){early.delete(requestId);supplierSettle(key,entry.micros,requestId,model);return;}
+  if(entry){
+   early.delete(requestId);
+   if(waitsForFill(basis,entry.micros))bounded(zeroChats,requestId,{key,at,model,basis,micros});else supplierSettle(key,entry.micros,requestId,model);
+   return;
+  }
   bounded(awaiting,requestId,{key,at,model,basis,micros});
  }
 
@@ -465,13 +474,13 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * The narrow reads of 剧变's personal log the gateway needs now (supplier-charges.mjs `lookups`), as `{model, start, end}` in epoch
-   * milliseconds with 剧变's model name: for each model with an image waiting for its amount, from five minutes before the oldest
-   * such image to now; then the next `SUPPLIER_LOOKUPS` windows of the catch-up, in turn.
+   * milliseconds with 剧变's model name: for each model with an image or a chat call 剧变 logged at ¥0 waiting for its amount, from
+   * five minutes before the oldest such call to now; then the next `SUPPLIER_LOOKUPS` windows of the catch-up, in turn.
    * @returns {Array<{model:string,start:number,end:number}>} Reads.
    */
   supplierLookups(){
    const oldest=new Map();
-   for(const item of images.values()){const name=supplierName(item.model);if(name)oldest.set(name,Math.min(oldest.get(name)??Infinity,item.at));}
+   for(const item of [...images.values(),...zeroChats.values()]){const name=supplierName(item.model);if(name)oldest.set(name,Math.min(oldest.get(name)??Infinity,item.at));}
    const reads=[...oldest].map(([model,at])=>({model,start:at-300000,end:now()}));
    for(let taken=0;taken<SUPPLIER_LOOKUPS&&taken<backlogWindows.length;taken++){reads.push(backlogWindows[backlogTurn%backlogWindows.length]);backlogTurn++;}
    return reads;
@@ -486,8 +495,12 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   supplierCharges(entries){
    let changed=0;
    for(const {requestId,micros,model:named} of entries){
-    const waiting=awaiting.get(requestId)??catching.get(requestId);
-    if(waiting){awaiting.delete(requestId);catching.delete(requestId);learnName(waiting.model,named);supplierSettle(waiting.key,micros,requestId,waiting.model);changed++;continue;}
+    const waiting=awaiting.get(requestId)??catching.get(requestId)??zeroChats.get(requestId);
+    if(waiting){
+     awaiting.delete(requestId);catching.delete(requestId);learnName(waiting.model,named);
+     if(waitsForFill(waiting.basis,micros)){if(!zeroChats.has(requestId))bounded(zeroChats,requestId,{...waiting,at:waiting.at??now()});continue;}
+     zeroChats.delete(requestId);supplierSettle(waiting.key,micros,requestId,waiting.model);changed++;continue;
+    }
     const image=images.get(requestId);
     if(image){learnName(image.model,named);if(imageEntry(requestId,image,micros))changed++;continue;}
     const done=settled.get(requestId);
@@ -523,6 +536,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
     const name=(item.model??'?')+' '+item.basis;counts[name]=(counts[name]??0)+1;
    }
    for(const [id,item] of early){if(item.at>cutoff)break;early.delete(id);}
+   let unfilled=0;for(const [id,item] of [...zeroChats])if(item.at<=imageCutoff){zeroChats.delete(id);unfilled++;}
+   if(unfilled)console.error('[muse-credit] '+JSON.stringify({code:'supplier_charge_zero_unfilled',charges:unfilled}));
    if(unmatched)console.error('[muse-credit] '+JSON.stringify({code:'supplier_charge_unmatched',charges:unmatched,micros,by_model:counts}));
    return unmatched;
   },

@@ -10,8 +10,9 @@
  * input, cached input and output: least squares on each call's price per token against the shares of its tokens in the three
  * classes, with no negative price (the best fit over the subsets of the three classes), then the tenth of the calls that fit worst
  * dropped and the rest fitted again, so that a call 剧变 logged before it reconciled the amount does not move the price. A model
- * with fewer than `minSamples` such calls has no learned price. A call settled again (剧变 corrected its amount) replaces its
- * earlier sample.
+ * with fewer than `minSamples` such calls has no learned price. A call settled at ¥0 teaches nothing: 剧变 logs a call it
+ * reconciles at ¥0 first and fills in the amount later (12-08: ¥0 at 18:05, ¥0.79 after reconciling). A call settled again (剧变
+ * corrected its amount) replaces its earlier sample.
  */
 
 const CLASSES=3,TRIM_SHARE=0.1,REFIT_MS=60000;
