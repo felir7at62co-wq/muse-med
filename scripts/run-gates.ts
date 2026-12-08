@@ -4,11 +4,12 @@
  * Package scripts own public aggregate names; this runner owns their validated
  * dependency graphs, scheduler environment, and process diagnostics.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import type { Readable } from 'node:stream'
 import { CLIENT_BUILD_PROFILE_SELECTOR } from './client-build-environment.ts'
 import { COVERAGE_EXEMPT_ENV, coverageExemptHeavySuites } from './coverage-exempt.ts'
 import { COVERAGE_PARTITIONS_ENV, parseCoveragePartitionCount } from './coverage-partitions.ts'
@@ -1644,10 +1645,16 @@ function descendantPidsAsync(root: number, platform: NodeJS.Platform): { promise
   const [command, args] = platform === 'win32'
     ? ['powershell', processTableArgs('win32')]
     : ['ps', processTableArgs('posix')]
-  const child = spawn(command, args, {
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: platform === 'win32' ? 10000 : undefined,
-  })
+  let child: ChildProcessByStdio<null, Readable, null>
+  try {
+    child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: platform === 'win32' ? 10000 : undefined,
+    })
+  } catch (_error) {
+    // A failed sample leaves the existing descendant cache available for cancellation.
+    return { promise: Promise.resolve([]), cancel: () => {} }
+  }
   child.stdout.setEncoding('utf8')
   let stdout = ''
   let settled = false
