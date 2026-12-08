@@ -9,7 +9,7 @@ export type CookieProblem = 'empty' | 'too-long' | 'control' | 'json' | 'segment
 export class CookieFormatError extends Error {
   constructor(readonly problem: CookieProblem) {
     super(({ empty: 'Cookie 是空的', 'too-long': 'Cookie 太长', control: 'Cookie 里有换行或控制字符', json: 'Cookie JSON 的格式不对',
-      segment: 'Cookie 里有格式不对的一段（每段应是 名字=值，值里不能有空白或分号）', 'none': 'Cookie 里没有可用的一段' } satisfies Record<CookieProblem, string>)[problem]);
+      segment: 'Cookie 里有格式不对的一段', 'none': 'Cookie 里没有可用的一段' } satisfies Record<CookieProblem, string>)[problem]);
     this.name = 'CookieFormatError';
   }
 }

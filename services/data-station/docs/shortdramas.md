@@ -4,7 +4,7 @@
 
 ## 凭据
 
-- 管理员粘贴整行 `Cookie` 请求头（可以带 `Cookie:` 前缀），或 Cookie-Editor 导出的 JSON 数组；服务端统一存成请求头文本。每段必须是 `名字=值`，名字只含字母、数字、`_`、`.`、`-`，值里没有空白和分号；整段不超过 16 KB；名字重复时留第一个。格式不对返回 400，说明哪一类问题，不重复粘贴的内容。
+- 管理员粘贴整行 `Cookie` 请求头（可以带 `Cookie:` 前缀），或 Cookie-Editor 导出的 JSON 数组；服务端统一存成请求头文本。每段必须是 `名字=值`，名字只含字母、数字、`_`、`.`、`-`，值里没有空白和分号；整段不超过 16 KB；名字重复时留第一个。格式不对返回 400，用固定的一句话说明哪一类问题（Cookie 是空的 / Cookie 太长 / Cookie 里有换行或控制字符 / Cookie JSON 的格式不对 / Cookie 里有格式不对的一段 / Cookie 里没有可用的一段），不重复粘贴的内容。
 - JSON 导出里带 `expirationDate` 的 Cookie 取最早的到期日，存为 `cookieExpiresAt`；整行 Cookie 没有到期信息，到期靠读取失败（`login-expired`）发现。
 - 存在表 `shortdramas_credentials`（一行），AES-256-GCM，附加数据 `muse-data-shortdramas-credential-v1`。密钥来自环境变量 `MUSE_DATA_SHORTDRAMAS_KEY_FILE`：32 字节、私有（0600 或 0640）、不是符号链接、路径不在 `.muse` 或 `.dsh` 下，**不复用 ADX 的密钥**。没配密钥时 `manageable` 为 false，保存返回 503。密钥文件单独备份，不放进数据库备份；丢了只是已存的 Cookie 读不出，管理员重新保存即可。
 - 已存的 Cookie 只在读取函数里解密。任何响应、状态、日志、错误信息都不含它的任何片段；管理员自己也看不到。存着的记录读不出来（密钥换了、数据损坏）时按「没配置」处理，不抛出细节。
