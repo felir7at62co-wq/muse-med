@@ -1,9 +1,15 @@
 /** The one-line load report: what it counts, that it reads and resets, and that it stops with its owner. */
 
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { Context } from '@deepseek-ai/cordis'
 import { isJsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountLoadReport } from '../src/load-report.ts'
+
+vi.mock(import('node:perf_hooks'), async (original) => {
+  const hooks = await original()
+  return { ...hooks, monitorEventLoopDelay: vi.fn(hooks.monitorEventLoopDelay) }
+})
 
 const contexts: Context[] = []
 
@@ -58,5 +64,17 @@ describe('the load report', () => {
     await ctx.fiber.dispose()
     vi.advanceTimersByTime(5_000)
     expect(lines).toHaveLength(1)
+  })
+
+  it('reports zero delay before the monitor provides a finite sample', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { monitorEventLoopDelay: createMonitor } = await vi.importActual<typeof import('node:perf_hooks')>('node:perf_hooks')
+    const histogram = createMonitor({ resolution: 20 })
+    vi.spyOn(histogram, 'percentile').mockReturnValue(Number.NaN)
+    vi.mocked(monitorEventLoopDelay).mockReturnValueOnce(histogram)
+    const { ctx, lines } = reportingContext()
+    mountLoadReport(ctx, 1_000, () => ({ evictions: 0, listCalls: 0 }))
+    vi.advanceTimersByTime(1_000)
+    expect(lines[0]).toContain('event loop delay p99 0.0 ms')
   })
 })
