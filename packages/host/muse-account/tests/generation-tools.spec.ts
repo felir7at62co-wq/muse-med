@@ -121,7 +121,7 @@ const ref = (value: string) => brandString<MuseGenerationRef>(value)
 const job = (state: MuseGenerationJob['state'], outputs: MuseGenerationJob['outputs']): MuseGenerationJob =>
   ({ job_id: brandString<MuseGenerationJobId>('job-1'), kind: 'video', state, outputs })
 const receipt = (job: string, request: string) => ({ job_id: brandString<MuseGenerationJobId>(job), request_id: brandString<MuseGenerationRequestId>(request), state: 'queued' as const })
-const folder = 'source/media/generated/job-1'
+const folder = join('source', 'media', 'generated', 'job-1')
 
 it('defers four generation tools and removes every registration on unload', async () => {
   const f = await fixture(), names = f.ctx.tools.schemas().map(row => row.name)
@@ -274,14 +274,14 @@ it('saves every output of a done job from its signed link into the working folde
     { ref: ref('out-2'), url: host.link('/out/2'), expires_at: 1, kind: 'image', mime: 'image/webp; charset=binary' }])
   const result = await f.save({ job_id: 'job-1' })
   expect(result).toMatchObject({ state: 'saved', job_id: 'job-1', files: [
-    { index: 1, ref: 'out-1', path: `${folder}/1.png`, bytes: png.length }, { index: 2, ref: 'out-2', path: `${folder}/2.webp`, bytes: webp.length }] })
+    { index: 1, ref: 'out-1', path: join(folder, '1.png'), bytes: png.length }, { index: 2, ref: 'out-2', path: join(folder, '2.webp'), bytes: webp.length }] })
   expect(String(result.guidance)).toContain('present')
   expect(JSON.stringify(result)).not.toMatch(/https?:|secret-signature/u)
   expect(f.client.media).toHaveBeenCalledWith(['out-1', 'out-2'], expect.any(AbortSignal))
   expect(await readFile(join(f.cwd, folder, '1.png'))).toEqual(png)
   expect(await readFile(join(f.cwd, folder, '2.webp'))).toEqual(webp)
   expect((await readdir(join(f.cwd, folder))).sort()).toEqual(['1.png', '2.webp'])
-  expect(await f.save({ job_id: 'job-1', dir: 'shots' })).toMatchObject({ state: 'saved', files: [{ path: 'shots/job-1/1.png' }, { path: 'shots/job-1/2.webp' }] })
+  expect(await f.save({ job_id: 'job-1', dir: 'shots' })).toMatchObject({ state: 'saved', files: [{ path: join('shots', 'job-1', '1.png') }, { path: join('shots', 'job-1', '2.webp') }] })
 })
 
 it('refuses a job that is not done and folders or sound sources outside the working folder before downloading', async () => {
@@ -312,7 +312,7 @@ it('never replaces a file and reports gone, failed and oversized items one by on
     { ref: ref('out-5'), url: host.link('/out/5'), expires_at: 1, kind: 'image' }])
   const result = await f.save({ job_id: 'job-1' })
   expect(result).toMatchObject({ state: 'partial', files: [{ index: 1, code: 'exists' }, { index: 2, code: 'gone' },
-    { index: 3, code: 'download-failed' }, { index: 4, code: 'file-too-large' }, { index: 5, path: `${folder}/5.png`, bytes: 4 }] })
+    { index: 3, code: 'download-failed' }, { index: 4, code: 'file-too-large' }, { index: 5, path: join(folder, '5.png'), bytes: 4 }] })
   expect(host.seen).not.toContain('/out/1')
   expect(await readFile(join(f.cwd, folder, '1.png'), 'utf8')).toBe('mine')
   expect((await readdir(join(f.cwd, folder))).sort()).toEqual(['1.png', '5.png'])
@@ -340,12 +340,12 @@ it('puts the source sound back into a saved silent video, or keeps it silent whe
   f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }]))
   f.client.media.mockResolvedValue([{ ref: ref('out-1'), url: host.link('/out/1'), expires_at: 1, kind: 'video', mime: 'video/mp4' }])
   const restored = await f.save({ job_id: 'job-1', audio_from: 'clip.mp4' })
-  expect(restored).toMatchObject({ state: 'saved', files: [{ path: `${folder}/1.mp4`, audio: 'restored' }] })
+  expect(restored).toMatchObject({ state: 'saved', files: [{ path: join(folder, '1.mp4'), audio: 'restored' }] })
   const streams = await execute('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', join(f.cwd, folder, '1.mp4')])
-  expect(streams.stdout.trim().split('\n').sort()).toEqual(['audio', 'video'])
+  expect(streams.stdout.trim().split(/\r?\n/u).sort()).toEqual(['audio', 'video'])
   expect(await readdir(join(f.cwd, folder))).toEqual(['1.mp4'])
   const kept = await f.save({ job_id: 'job-1', audio_from: 'mute.mp4', dir: 'quiet' })
-  expect(kept).toMatchObject({ state: 'saved', files: [{ path: 'quiet/job-1/1.mp4', bytes: silent.length, audio: 'source-has-no-audio' }] })
+  expect(kept).toMatchObject({ state: 'saved', files: [{ path: join('quiet', 'job-1', '1.mp4'), bytes: silent.length, audio: 'source-has-no-audio' }] })
   expect(await readFile(join(f.cwd, 'quiet/job-1/1.mp4'))).toEqual(silent)
   f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'video' }, { ref: ref('out-2'), type: 'video' }]))
   expect(await f.save({ job_id: 'job-1', audio_from: 'clip.mp4', dir: 'pair' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
@@ -505,7 +505,7 @@ it('saves the images done within the wait into dir in the same call, and reports
   f.client.job.mockImplementation(async id => (id === 'job-2' ? failed : done))
   f.client.media.mockResolvedValue([{ ref: ref('out-1'), url: host.link('/out/1'), expires_at: 1, kind: 'image', mime: 'image/png' }])
   const made = await f.callAs('image_generate', { request_id: 'poster', dir: 'posters', items: [{ prompt: '竖版海报', ratio: '9:16' }, { prompt: '横版海报' }] })
-  expect(made).toMatchObject({ jobs: [{ job_id: 'job-1', result: { state: 'done', saved: [{ index: 1, ref: 'out-1', path: 'posters/job-1/1.png' }] } },
+  expect(made).toMatchObject({ jobs: [{ job_id: 'job-1', result: { state: 'done', saved: [{ index: 1, ref: 'out-1', path: join('posters', 'job-1', '1.png') }] } },
     { job_id: 'job-2', result: { state: 'failed' } }] })
   expect((made.jobs as Array<{ result: object }>)[1]!.result).not.toHaveProperty('saved')
   expect(String(made.guidance)).toContain('result.saved')
@@ -645,7 +645,7 @@ it('reads and saves several jobs at once, and lists short rows with notes shared
   f.client.media.mockResolvedValue([{ ref: ref('out-job-1'), url: host.link('/out/1'), expires_at: 1, kind: 'image', mime: 'image/png' }])
   const saved = await f.save({ job_ids: ['job-1', 'job-3'] })
   expect(saved).toMatchObject({ state: 'partial', summary: '2 个任务：1 个全部存好，共 1 个文件；1 个没存全', jobs: [
-    { job_id: 'job-1', state: 'saved', files: [{ path: 'source/media/generated/job-1/1.png' }] }, { job_id: 'job-3', state: 'failed', code: 'not-ready' }] })
+    { job_id: 'job-1', state: 'saved', files: [{ path: join('source', 'media', 'generated', 'job-1', '1.png') }] }, { job_id: 'job-3', state: 'failed', code: 'not-ready' }] })
   expect(await f.save({ job_ids: ['job-1'], job_id: 'job-1' })).toMatchObject({ code: 'invalid-input' })
 })
 
