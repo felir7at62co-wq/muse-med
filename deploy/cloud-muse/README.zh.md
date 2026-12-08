@@ -138,9 +138,9 @@ python3 transcript_regress.py check <cases.json> <root> --exam-list <exam-list.j
 [`team/voiceprint_match.py`](team/voiceprint_match.py) 给出一集里每句 ASR 听起来像哪个角色的参考声、像到什么程度。转写 Bot 定说话人时，除了看画面，还能拿声音核一遍；ASR 的说话人编号只在一个文件里算数，还常把两个相近的声音并成一组。它用 CAM++ 说话人模型（3D-Speaker，中文，16 kHz，Apache-2.0），经 sherpa-onnx 在一个 CPU 线程上跑，一集几秒钟。
 
 ```sh
-python3 voiceprint_match.py enrol <剧目录> <角色> <集号>:<起>-<止> [...] [--note "<画面怎么看出是这个角色>"]
-python3 voiceprint_match.py refs <剧目录> [--remove <角色>[/<片段>]] [--json]
-python3 voiceprint_match.py match <剧目录> <集号> [--json] [--short 1.5] [--close-call 0.1] [--no-match 0.35] [--min-ref 4]
+python3 voiceprint_match.py enrol <drama workspace> <character> <episode>:<start>-<end> [...] [--note "<how the picture shows it is this character>"]
+python3 voiceprint_match.py refs <drama workspace> [--remove <character>[/<clip>]] [--json]
+python3 voiceprint_match.py match <drama workspace> <episode> [--json] [--short 1.5] [--close-call 0.1] [--no-match 0.35] [--min-ref 4]
 ```
 
 参考声由 Bot 挑。`enrol` 从 `原片/<NNNN>.mp4` 切出这些片段，每段存成 16 kHz 的 WAV 放进 `声纹/参考声/<角色>/`，把它的声纹向量写进 `声纹/参考声.json`，并打印这一段和每个已登记角色有多像。`match` 用版本号最大的 `transcript/raw/<NNNN>-v<K>.json`，把每一句和每个角色的平均参考声比。每句给出第一名和第二名角色及各自的分数、两者的差、句长、ASR 编号、每个角色的分数，有 `episodes/第N集.md` 时还给出稿里的说话人，以及标记 `short`、`close_call`、`no_match`、`group_mixed`（这句的第一名不是同一 ASR 编号里多数句子的第一名）和 `ref_insufficient`。每个角色给出参考声的秒数和段数，不到 4 秒的标「参考声不足」。标记只做标记，不藏任何句子；各条线都是选项，并写进结果文件 `声纹/比对/第N集-<UTC 时间>.json`，稿里的「已核（声纹）」就指向这个文件。分数到多少算已核，不写在工具里，写在公司知识库里，和在那条线上量到的准确率一起写。
