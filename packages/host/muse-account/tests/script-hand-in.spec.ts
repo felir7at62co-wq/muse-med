@@ -1,6 +1,7 @@
 /** `muse_script_hand_in`: the episodes come from workspace files; every turn hands in, and the reviews are told as reminders. */
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import * as fileOps from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,10 +11,12 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConsoleError } from '../src/console.ts'
-import type { MuseScriptHandIn } from '../src/console.ts'
+import type { MuseConsoleClient } from '../src/console.ts'
 import { createExamTextCheck, type ExamTextCheck } from '../src/knowledge-guard.ts'
 import { EXAM_REFUSAL, mountMuseScriptHandIn, type ScriptHandInOptions } from '../src/script-hand-in.ts'
 import type { ScriptFileReview, ScriptReviewEvidence } from '../src/script-hand-in.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 const contexts: Context[] = []
 const directories: string[] = []
@@ -50,7 +53,8 @@ async function setup({ reviews = reviewedAll(), options = { roots: [] } }: Setup
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  const client = { handIn: vi.fn(async (_body: MuseScriptHandIn) => ({ id: 41, version: 1, created: true, kind: 'refine', parent: { scriptId: 7, version: 2, inferred: false }, claimed: false })) }
+  const client = { handIn: vi.fn<MuseConsoleClient['handIn']>(async () => ({ id: 41, version: 1, created: true,
+    kind: 'refine', parent: { scriptId: 7, version: 2, inferred: false }, claimed: false })) }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     if (reviews !== null) scope.provide('museScriptReview', { reviewedFiles: reviews } satisfies ScriptReviewEvidence as never)
     mountMuseScriptHandIn(scope, client as never, options)
@@ -59,8 +63,8 @@ async function setup({ reviews = reviewedAll(), options = { roots: [] } }: Setup
   return { ctx, client, fiber, reviews }
 }
 
-const run = (ctx: Context, args: Record<string, unknown>, cwd?: string) =>
-  executeToolFixture(ctx, { name: 'muse_script_hand_in', callId: ToolCallId('hand-in'), signal: new AbortController().signal, arguments: args,
+const run = (ctx: Context, args: Record<string, unknown>, cwd?: string, signal = new AbortController().signal) =>
+  executeToolFixture(ctx, { name: 'muse_script_hand_in', callId: ToolCallId('hand-in'), signal, arguments: args,
     ...cwd === undefined ? {} : { agent: { session: { id: 'S1', header: { cwd } } } } as never })
 /** The Session starts its next turn, as the loop's own event tells the tool. */
 const nextTurn = (ctx: Context, turn: number) => { ctx.emit('session/event', { id: 'S1' } as never, { type: 'turn/start', data: { turn } } as never) }
@@ -73,6 +77,10 @@ const refine = {
 it('registers the tool and removes it on unload', async () => {
   const { ctx, fiber } = await setup()
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_script_hand_in'])
+  const tool = ctx.tools.get('muse_script_hand_in')
+  expect(tool?.presentCall?.({ check: true })).toMatchObject({ title: '问交稿的复核情况' })
+  expect(tool?.presentCall?.({ title: '回来' })).toMatchObject({ title: '回来' })
+  expect(tool?.presentCall?.({})).toMatchObject({ title: '交稿' })
   await fiber.dispose()
   expect(ctx.tools.schemas()).toEqual([])
 })
@@ -227,6 +235,7 @@ it('words the library\'s refusals for the person', async () => {
     [new MuseConsoleError('conflict', 'claim_row_not_moved'), '可以原样再交一次'],
     [new MuseConsoleError('not-found', 'parent_not_found'), 'parent 写的剧本'],
     [new MuseConsoleError('invalid', 'invalid_episodes'), '字段不对'],
+    [new MuseConsoleError('unavailable', 'unknown_reply'), '现在连不上管理台，稍后再交'],
     [new MuseConsoleError('timeout'), '先用 muse_console_read'],
   ] as const) {
     client.handIn.mockRejectedValueOnce(error)
@@ -234,6 +243,27 @@ it('words the library\'s refusals for the person', async () => {
     expect(outcome).toContain('"state":"failed"')
     expect(outcome).toContain(words)
   }
+})
+
+it('reports the lineage and version returned by the library without adding an absent Bot', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  client.handIn.mockResolvedValueOnce({ id: 41, version: 3, created: false,
+    lineage: { source: 'original', method: 'refine' }, parent: { scriptId: 7, version: 2, inferred: true } })
+  const receipt = await run(ctx, { scriptId: 41, title: '回来', bot: '', scope: 'whole', episodes: refine.episodes }, cwd)
+  expect(receipt.value).toMatchObject({ state: 'done', scriptId: 41, version: 3, created: false, source: 'original', method: 'refine',
+    parent: { scriptId: 7, version: 2, inferred: true } })
+  expect(text(receipt)).toContain('管理台按原剧推测的')
+  expect(text(receipt)).toContain('新的一版')
+  expect(client.handIn.mock.calls[0]?.[0]).not.toHaveProperty('bot')
+
+  client.handIn.mockResolvedValueOnce({ id: 42, version: 1, created: true, parent: null })
+  expect((await run(ctx, { source: 'original', title: '独立原稿', episodes: refine.episodes }, cwd)).value)
+    .toMatchObject({ state: 'done', scriptId: 42, parent: null })
+  client.handIn.mockRejectedValueOnce(new Error('Private gateway message'))
+  const failed = await run(ctx, { ...refine, scriptId: 41 }, cwd)
+  expect(failed.value).toMatchObject({ state: 'failed', code: 'unavailable' })
+  expect(text(failed)).not.toContain('Private gateway message')
 })
 
 it('takes audience and genre as written, and offers the usual audiences as examples', async () => {
@@ -320,6 +350,91 @@ it('answers a check with the same reminders, sends nothing, and needs no title',
   expect(gapped.client.handIn).not.toHaveBeenCalled()
 })
 
+it('distinguishes invalid episode input and unavailable review from a completed hand-in check', async () => {
+  const cwd = await workspace()
+  const reviews = reviewedAll()
+  const { ctx, client } = await setup({ reviews })
+  const invalid = await run(ctx, { check: true, episode_files: { dir: ' ', pattern: '第{n}集.md', from: 1, to: 2 } }, cwd)
+  expect(invalid.value).toMatchObject({ state: 'checked' })
+  expect(text(invalid.value)).toContain('episode_files 要写 dir')
+  expect((await run(ctx, { check: true, episode_files: null }, cwd)).isError).toBe(true)
+  const directory = await run(ctx, { check: true, episodes: [{ order: 1, file: '精修' }] }, cwd)
+  expect(directory.value).toMatchObject({ state: 'checked', problem: '第 1 集的 精修 不是文件。' })
+  reviews.mockRejectedValueOnce(new Error('Review service failed'))
+  const broken = await run(ctx, { check: true, episodes: refine.episodes }, cwd)
+  expect(broken.isError).toBe(true)
+  expect(text(broken)).toContain('Review service failed')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('refuses missing workspace files, unsupported fields and oversized submissions before contacting the library', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const missing = await run(ctx, refine, join(cwd, 'no-workspace'))
+  expect(text(missing)).toContain('当前对话的工作目录找不到了')
+  const unsupported = await run(ctx, { ...refine, method: '', source: 'mystery' }, cwd)
+  expect(unsupported.isError).toBe(true)
+  const nonText = await run(ctx, { ...refine, tags: { genre: [42] } }, cwd)
+  expect(nonText.isError).toBe(true)
+  await truncate(join(cwd, '精修', '第1集.md'), 7 * 1024 * 1024 + 1)
+  expect(text(await run(ctx, refine, cwd))).toContain('一次最多交 7 MB 的正文')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('reports a vanished file and keeps unexpected read failures out of a submitted receipt', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  const target = await realpath(join(cwd, '精修', '第1集.md'))
+  const actual = await vi.importActual<typeof fileOps>('node:fs/promises')
+  const stat = vi.spyOn(fileOps, 'stat').mockImplementation(async (...args) => {
+    if (args[0] === target) throw Object.assign(new Error('Fixture file disappeared'), { code: 'ENOENT' })
+    return await actual.stat(...args)
+  })
+  try {
+    expect(text(await run(ctx, refine, cwd))).toContain('不是文件')
+  } finally {
+    stat.mockRestore()
+  }
+  const read = vi.spyOn(fileOps, 'readFile').mockImplementation(async (...args) => {
+    if (args[0] === target) throw new Error('Fixture file is no longer readable')
+    return await actual.readFile(...args)
+  })
+  try {
+    expect((await run(ctx, refine, cwd)).isError).toBe(true)
+  } finally {
+    read.mockRestore()
+  }
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('reports all requested episodes when the review lookup has incomplete records', async () => {
+  const cwd = await workspace()
+  const episodes = Array.from({ length: 13 }, (_, index) => ({ order: index + 1, file: `第${index + 1}集.md` }))
+  await Promise.all(episodes.map(episode => writeFile(join(cwd, episode.file), '场1 林一：回来了。')))
+  const reviews = reviewedAll().mockImplementationOnce(async (_exec, paths) => paths.slice(0, 12)
+    .map(path => ({ path, reviewed: false })))
+  const { ctx, client } = await setup({ reviews })
+  const check = await run(ctx, { check: true, episodes }, cwd)
+  expect(check.value).toMatchObject({ state: 'checked', review: { isolated: [], without: episodes.map(episode => episode.order) } })
+  expect(text(check.value)).toContain('等 13 集')
+  expect(text(check.value)).not.toContain('第 0 集')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
+it('stops before writing to the library when cancellation arrives during the review lookup', async () => {
+  const cwd = await workspace()
+  const controller = new AbortController()
+  const reviews = reviewedAll().mockImplementationOnce(async (_exec, paths) => {
+    controller.abort()
+    return paths.map(path => ({ path, reviewed: true, whole: true }))
+  })
+  const { ctx, client } = await setup({ reviews })
+  const cancelled = await run(ctx, refine, cwd, controller.signal)
+  expect(cancelled.isError).toBe(true)
+  expect(reviews).toHaveBeenCalledOnce()
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
 it('still refuses a hand-in that names no title, and writes the rules hard in the tool\'s description', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()
@@ -345,6 +460,7 @@ it('answers the same new script again in one turn with the first receipt, and te
   const first = text(await run(ctx, refine, cwd))
   expect(first).toContain('"state":"done"')
   expect(first).not.toContain('一本')
+  ctx.emit('session/event', { id: 'S1' } as never, { type: 'model/selection', data: { provider: 'studio', model: 'writer' } } as never)
   // The same title, status and files: the first receipt, and the console is not asked again.
   const again = text(await run(ctx, refine, cwd))
   expect(again).toContain('"deduplicated":true')
