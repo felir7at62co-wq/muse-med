@@ -21,7 +21,7 @@ afterEach(async () => {
 
 let calls = 0
 
-async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: boolean } = {}) {
+async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: boolean; bots?: Record<string, string> } = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-')))
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-root-')))
   cleanups.push(() => rm(cwd, { recursive: true, force: true }), () => rm(root, { recursive: true, force: true }))
@@ -29,6 +29,9 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
   cleanups.push(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(FileHistory, options.withoutRoot === true ? config : Object.assign({ root }, config))
+  const bots = options.bots
+  // The Host's Bot team (DS Bot) names the Bot a session belongs to.
+  if (bots !== undefined) ctx.effect(() => ctx.provide('museCallLabels', { bot: (id: string) => bots[id] === undefined ? undefined : { id, name: bots[id] } }))
   // File tools as the real ones behave: intent waterfall before a write, observation after a read or write.
   ctx.effect(() => ctx.tools.register(defineContentToolFixture({
     name: 'fake_write', description: 'Fixture write',
@@ -59,7 +62,7 @@ async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: bo
   // A shell command writing the disk directly.
   ctx.effect(() => ctx.tools.register(defineContentToolFixture({
     name: 'bash', description: 'Fixture shell',
-    parameters: { path: { type: 'string' }, text: { type: 'string' } },
+    parameters: { path: { type: 'string' }, text: { type: 'string' }, command: { type: 'string' }, workdir: { type: 'string' } },
     async execute(args: { path: string; text: string }) {
       await writeFile(join(cwd, args.path), args.text)
       return [{ type: 'text', text: 'ran' }]
@@ -87,7 +90,7 @@ const REREAD_ADVICE = '要改这些文件，先重读再写；这条提示不是
 
 describe('file history notices', () => {
   it('tells the session whose file another session rewrote with a file tool, once', async () => {
-    const t = await boot()
+    const t = await boot({}, { bots: { other: '转写24' } })
     const editor = t.session('editor'), other = t.session('other')
     await t.run(editor, 'fake_write', { path: 'release.md', text: '挂起\n' })
     await t.run(other, 'fake_read', { path: 'release.md' })
@@ -95,7 +98,7 @@ describe('file history notices', () => {
     expect(t.notice(rewrite)).toBeFalsy()
     const next = await t.run(editor, 'fake_read', { path: 'release.md' })
     const line = t.notice(next)!
-    expect(line).toMatch(/^release\.md：该文件已被会话 other 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 改写；你上次看到的版本留在 (\S+)$/u)
+    expect(line).toMatch(/^release\.md：该文件已被 Bot 转写24 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 改写；你上次看到的版本留在 (\S+)$/u)
     const kept = /留在 (\S+)$/u.exec(line)![1]!
     expect(kept.startsWith(t.root)).toBe(true)
     expect(await readFile(kept, 'utf8')).toBe('挂起\n')
@@ -103,16 +106,16 @@ describe('file history notices', () => {
   })
 
   it('names the session whose shell call rewrote the file', async () => {
-    const t = await boot()
+    const t = await boot({}, { bots: { shell: '转写24' } })
     const editor = t.session('editor'), shell = t.session('shell')
     await t.run(editor, 'fake_write', { path: 'frames.md', text: 'F00001\n' })
     expect(t.notice(await t.run(shell, 'bash', { path: 'frames.md', text: 'tNNN\n' }))).toBeFalsy()
     const seen = await t.run(editor, 'fake_write', { path: 'other.md', text: 'x' })
-    expect(t.notice(seen)).toMatch(/frames\.md：该文件已被会话 shell（运行命令期间）于 .* 改写；你上次看到的版本留在 /u)
+    expect(t.notice(seen)).toMatch(/frames\.md：该文件已被 Bot 转写24（运行命令期间）于 .* 改写；你上次看到的版本留在 /u)
   })
 
   it('lists every session whose command was running and marks the reader as one of them', async () => {
-    const t = await boot()
+    const t = await boot({}, { bots: { other: '审稿3', editor: '转写24' } })
     const editor = t.session('editor'), other = t.session('other')
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })
@@ -135,15 +138,16 @@ describe('file history notices', () => {
     release()
     await background
     expect(t.notice(result)).toMatch(
-      /^frames\.md：该文件已被会话 other 或 editor（你自己）（运行命令期间，当时共 2 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 .* 改写；你上次看到的版本留在 /u,
+      /^frames\.md：该文件已被 Bot 审稿3 或 Bot 转写24（你自己）（运行命令期间，当时共 2 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 .* 改写；你上次看到的版本留在 /u,
     )
   })
 
   it('names at most five sessions, marks the reader family, and counts the rest', () => {
     const sessions = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
-    const line = FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined, id => id === 'b' ? 'family' : undefined)
-    expect(line).toContain('该文件已被会话 a 或 b（你的上级或下级会话） 或 c 或 d 或 e 等 7 个（运行命令期间，当时共 7 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 ')
-    expect(FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined)).not.toContain('你自己')
+    const names = (id: string): string => id.toUpperCase()
+    const line = FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined, id => id === 'b' ? 'family' : undefined, names)
+    expect(line).toContain('该文件已被 Bot A 或 Bot B（你的上级或下级会话） 或 Bot C 或 Bot D 或 Bot E 等 7 个（运行命令期间，当时共 7 个会话在跑命令，分不清是哪个；其中有你自己这一条线，也可能是你自己写的）于 ')
+    expect(FileHistory.noticeLine('f.md', 'rewritten', { kind: 'shell', sessions }, 0, undefined, () => undefined, names)).not.toContain('你自己')
   })
 
   it('ends every notice by asking the session to reread before writing', async () => {
@@ -179,12 +183,12 @@ describe('file history notices', () => {
   })
 
   it('says a file the session found missing was created', async () => {
-    const t = await boot()
+    const t = await boot({}, { bots: { other: '审稿3' } })
     const editor = t.session('editor'), other = t.session('other')
     await t.run(editor, 'fake_read', { path: 'reply.md' }).catch(() => undefined)
     await t.run(other, 'fake_write', { path: 'reply.md', text: '收到\n' })
     const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))
-    expect(line).toMatch(/^reply\.md：该文件已被会话 other 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 创建$/u)
+    expect(line).toMatch(/^reply\.md：该文件已被 Bot 审稿3 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 创建$/u)
   })
 
   it('stays quiet about its own writes and its family', async () => {
@@ -196,6 +200,67 @@ describe('file history notices', () => {
     await t.run(grandchild, 'bash', { path: 'draft.md', text: '3' })
     expect(t.notice(await t.run(lead, 'fake_write', { path: 'draft.md', text: '4' }))).toBeFalsy()
     expect(t.notice(await t.run(child, 'fake_read', { path: 'draft.md' }))).toBeFalsy()
+  })
+
+  it('names no session id: a writer without a Bot name is another session', async () => {
+    const t = await boot()
+    const editor = t.session('editor-1'), other = t.session('other-2'), shell = t.session('shell-3')
+    await t.run(editor, 'fake_write', { path: 'a.md', text: '1' })
+    await t.run(editor, 'fake_write', { path: 'b.md', text: '1' })
+    await t.run(other, 'fake_write', { path: 'a.md', text: '2' })
+    await t.run(shell, 'bash', { path: 'b.md', text: '2' })
+    const text = t.rawNotice(await t.run(editor, 'fake_read', { path: 'a.md' }))!
+    expect(text).toMatch(/a\.md：该文件已被其他会话于 \d{4}-/u)
+    expect(text).toMatch(/b\.md：该文件已被其他会话（运行命令期间）于 \d{4}-/u)
+    expect(text).not.toMatch(/editor-1|other-2|shell-3|会话 /u)
+  })
+
+  it('does not report a file the session changed with its own shell command, nor one a family member changed', async () => {
+    const t = await boot({}, { bots: { editor: '转写24', helper: '转写25' } })
+    const editor = t.session('editor'), helper = t.session('helper', 'editor')
+    await writeFile(join(t.cwd, 'frames.md'), 'F00001\n')
+    await t.run(editor, 'bash', { command: 'cat frames.md', path: 'readme.md', text: 'x' })
+    await t.run(editor, 'bash', { command: 'echo F00002 >> frames.md', path: 'frames.md', text: 'F00001\nF00002\n' })
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toBeFalsy()
+    await t.run(helper, 'bash', { command: 'echo F00003 >> frames.md', path: 'frames.md', text: 'F00001\nF00002\nF00003\n' })
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'm' }))).toBeFalsy()
+  })
+
+  it('notices another Bot\'s rewrite of a file the session only named in a shell command', async () => {
+    const t = await boot({}, { bots: { editor: '转写24', other: '转写25' } })
+    const editor = t.session('editor'), other = t.session('other')
+    await writeFile(join(t.cwd, 'frames.md'), 'F00001\n')
+    // No file tool ever read the file; the first command only names it.
+    await t.run(editor, 'bash', { command: 'cat frames.md', path: 'readme.md', text: 'x' })
+    await t.run(other, 'bash', { command: 'echo F00002 > frames.md', path: 'frames.md', text: 'F00002\n' })
+    const line = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))!
+    expect(line).toMatch(/^frames\.md：该文件已被 Bot 转写25（运行命令期间）于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 改写$/u)
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'm' }))).toBeFalsy()
+  })
+
+  it('looks for the files a command names under its workdir, and only inside the working directory', async () => {
+    const t = await boot({}, { bots: { other: '转写25' } })
+    const editor = t.session('editor'), other = t.session('other')
+    await mkdir(join(t.cwd, 'ep1'))
+    await writeFile(join(t.cwd, 'ep1', 'frames.md'), 'F00001\n')
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-outside-')))
+    cleanups.push(() => rm(outside, { recursive: true, force: true }))
+    await writeFile(join(outside, 'far.md'), 'x\n')
+    await t.run(editor, 'bash', { command: `cat frames.md ${join(outside, 'far.md')}`, workdir: 'ep1', path: 'readme.md', text: 'x' })
+    await writeFile(join(outside, 'far.md'), 'y\n')
+    await t.run(other, 'bash', { command: 'echo F00002 > ep1/frames.md', path: 'ep1/frames.md', text: 'F00002\n' })
+    const text = t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))!
+    expect(text).toMatch(/^ep1\/frames\.md：该文件已被 Bot 转写25（运行命令期间）于 /u)
+    expect(text).not.toContain('far.md')
+  })
+
+  it('does not take a command it cannot read for a file: options, variables, globs, URLs and missing words', async () => {
+    const t = await boot()
+    const editor = t.session('editor')
+    await writeFile(join(t.cwd, 'real.md'), 'x\n')
+    await t.run(editor, 'bash', { command: 'grep -rn $HOME *.md https://example.com/a.md ghost.md real.md', path: 'readme.md', text: 'x' })
+    await writeFile(join(t.cwd, 'real.md'), 'y\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toMatch(/^real\.md：该文件已被其他程序/u)
   })
 
   it('keeps a copy of the content a file tool replaces', async () => {
@@ -336,5 +401,26 @@ describe('file history store', () => {
     await mkdir(join(directory, `${String(2).padStart(15, '0')}-${digest}.bak`, 'occupied'), { recursive: true })
     await expect(history.capture(path, 2)).rejects.toThrow()
     expect((await readdir(directory)).filter(name => name.endsWith('.tmp'))).toEqual([])
+  })
+})
+
+
+describe('the files a command names', () => {
+  it('reads each word that can be a path, once, under the directory the command runs in', () => {
+    const base = '/work/ep1'
+    expect(FileHistory.mentionedPaths('cat 第3集.md > out.md; sed -i s/a/b/ "my file.md" \'it.md\' 2>err.log', base)).toEqual([
+      '/work/ep1/cat', '/work/ep1/第3集.md', '/work/ep1/out.md', '/work/ep1/sed', '/work/ep1/s/a/b', '/work/ep1/my file.md', '/work/ep1/it.md',
+      '/work/ep1/err.log',
+    ])
+    expect(FileHistory.mentionedPaths('cp /abs/a.md ../b.md a.md a.md', base)).toEqual(['/work/ep1/cp', '/abs/a.md', '/work/b.md', '/work/ep1/a.md'])
+  })
+
+  it('skips options, variables, globs, URLs, home paths and assignments', () => {
+    expect(FileHistory.mentionedPaths('ls -la $HOME ~/x *.md ?.md [a].md `pwd` https://x.test/a.md KEY=v ${y}', '/w')).toEqual(['/w/ls'])
+  })
+
+  it('stops after fifty words', () => {
+    const command = Array.from({ length: 80 }, (_unused, index) => `f${index}.md`).join(' ')
+    expect(FileHistory.mentionedPaths(command, '/w')).toHaveLength(50)
   })
 })

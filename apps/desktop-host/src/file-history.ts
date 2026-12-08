@@ -12,12 +12,13 @@
  * file no longer matches the file gets one line per such file, unless the change came from itself,
  * an ancestor or a descendant. When commands of several sessions were running at the change, the line
  * lists them and marks the reader's own; each notice ends with a reminder to reread before writing.
- * Shell writes are seen only for files some file tool touched before.
+ * A session is named by its Bot name, never by its session id; a writer without a Bot name is called another session.
+ * Shell writes are seen only for files some file tool touched before or that a shell command names.
  * @module
  */
 
 import { createHash } from 'node:crypto'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -137,6 +138,7 @@ function changeOf(before: string | undefined, after: string | undefined): FileCh
  * @param at - when the change was found, Unix epoch milliseconds.
  * @param copy - where the content the session last saw is kept, if it was copied.
  * @param relation - how a named session relates to the session reading the line; marks its own sessions.
+ * @param botName - the Bot name of a session, undefined for a session of no Bot; session ids are never written.
  * @returns one line.
  */
 export function noticeLine(
@@ -146,12 +148,33 @@ export function noticeLine(
   at: number,
   copy: string | undefined,
   relation: (id: string) => SessionRelation | undefined = () => undefined,
+  botName: (id: string) => string | undefined = () => undefined,
 ): string {
   let who = '其他程序（没有会话的命令对得上，可能是后台命令或别的进程）'
-  if (writer.kind === 'tool') who = `会话 ${writer.session} `
-  else if (writer.kind === 'shell') who = shellWho(writer.sessions, relation)
+  if (writer.kind === 'tool') who = writerName(writer.session, relation, botName)
+  else if (writer.kind === 'shell') who = shellWho(writer.sessions, relation, botName)
   const kept = copy === undefined ? '' : `；你上次看到的版本留在 ${copy}`
-  return `${file}：该文件已被${who}于 ${formatTime(at)} ${CHANGE_WORDS[change]}${kept}`
+  return `${file}：该文件已被${/^[A-Za-z]/u.test(who) ? ' ' : ''}${who}于 ${formatTime(at)} ${CHANGE_WORDS[change]}${kept}`
+}
+
+/**
+ * Name one session in a notice: the reader as yourself, a Bot by its name, any other session as another session.
+ * @param id - the session.
+ * @param relation - how the session relates to the reader.
+ * @param botName - the Bot name of a session.
+ * @returns the phrase, with the spacing the notice line expects around it.
+ */
+function writerName(
+  id: string,
+  relation: (id: string) => SessionRelation | undefined,
+  botName: (id: string) => string | undefined,
+): string {
+  const kind = relation(id)
+  const name = botName(id)
+  const bot = name === undefined || name === '' ? undefined : `Bot ${name}`
+  if (kind === 'self') return '你自己'
+  if (kind === 'family') return bot === undefined ? '你的上级或下级会话' : `${bot}（你的上级或下级会话）`
+  return bot === undefined ? '其他会话' : `${bot} `
 }
 
 /** How a session named in a notice relates to the session reading it: that session itself, or its ancestor or descendant. */
@@ -167,20 +190,53 @@ const REREAD_ADVICE = '要改这些文件，先重读再写；这条提示不是
  * Name the sessions whose commands were running when a file changed, marking the reader's own.
  * @param sessions - sessions with a running shell or code call.
  * @param relation - how a session relates to the reader.
+ * @param botName - the Bot name of a session.
  * @returns the phrase for the notice line.
  */
-function shellWho(sessions: readonly string[], relation: (id: string) => SessionRelation | undefined): string {
-  const mark = (id: string): string => {
+function shellWho(
+  sessions: readonly string[],
+  relation: (id: string) => SessionRelation | undefined,
+  botName: (id: string) => string | undefined,
+): string {
+  const named: string[] = []
+  let others = 0
+  for (const id of sessions) {
+    const name = botName(id)
+    const bot = name === undefined || name === '' ? undefined : `Bot ${name}`
     const kind = relation(id)
-    if (kind === 'self') return `${id}（你自己）`
-    return kind === 'family' ? `${id}（你的上级或下级会话）` : id
+    if (kind === 'self') named.push(bot === undefined ? '你自己' : `${bot}（你自己）`)
+    else if (kind === 'family') named.push(bot === undefined ? '你的上级或下级会话' : `${bot}（你的上级或下级会话）`)
+    else if (bot === undefined) others++
+    else named.push(bot)
   }
-  const [only] = sessions
-  if (sessions.length === 1 && only !== undefined) return `会话 ${mark(only)}（运行命令期间）`
-  const shown = sessions.slice(0, SHOWN_SESSIONS).map(mark).join(' 或 ')
-  const more = sessions.length > SHOWN_SESSIONS ? ` 等 ${sessions.length} 个` : ''
+  const entries = [...named.slice(0, SHOWN_SESSIONS), ...others === 0 ? [] : [others === 1 ? '其他会话' : `其他会话 ${others} 个`]]
+  const hidden = named.length > SHOWN_SESSIONS ? ` 等 ${named.length + others} 个` : ''
+  const shown = entries.join(' 或 ')
+  if (sessions.length === 1) return `${shown}（运行命令期间）`
   const mine = sessions.some(id => relation(id) !== undefined) ? '；其中有你自己这一条线，也可能是你自己写的' : ''
-  return `会话 ${shown}${more}（运行命令期间，当时共 ${sessions.length} 个会话在跑命令，分不清是哪个${mine}）`
+  return `${shown}${hidden}（运行命令期间，当时共 ${sessions.length} 个会话在跑命令，分不清是哪个${mine}）`
+}
+
+/** Words of one command that a session's shell tools may have taken for a file, per call. */
+const MENTIONED_LIMIT = 50
+
+/**
+ * The files a shell command names: each word that is not an option, a variable, a glob or a URL, taken as a path
+ * under the directory the command runs in, with redirection and separator characters trimmed. Whether a word is a
+ * file is for the caller to find out.
+ * @param command - the shell command line.
+ * @param base - absolute directory the command runs in.
+ * @returns up to {@link MENTIONED_LIMIT} absolute candidate paths, each once.
+ */
+export function mentionedPaths(command: string, base: string): string[] {
+  const found = new Set<string>()
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/gu)) {
+    const word = (match[1] ?? match[2] ?? match[3] ?? '').replace(/^[\d&]*[<>]+&?/u, '').replace(/^[(]+|[;|&)]+$/gu, '')
+    if (word === '' || word.startsWith('-') || word.startsWith('~') || /[$*?[\]`{}=]|:\/\//u.test(word)) continue
+    found.add(isAbsolute(word) ? word : resolve(base, word))
+    if (found.size >= MENTIONED_LIMIT) break
+  }
+  return [...found]
 }
 
 /**
@@ -203,6 +259,18 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
   const known = new Map<string, Known>()
   /** Running shell or code calls by call id, with their session ids. */
   const shells = new Map<string, string>()
+
+  /** The Bot a session belongs to, from the Host's `museCallLabels` service (DS Bot) when one is loaded. */
+  function botNameOf(id: string): string | undefined {
+    const service: unknown = ctx.get('museCallLabels')
+    const bot: unknown = typeof service === 'object' && service !== null ? Reflect.get(service, 'bot') : undefined
+    if (typeof bot !== 'function') return undefined
+    let found: unknown
+    // A failing service leaves the writer unnamed; a notice never fails for want of a name.
+    try { found = Reflect.apply(bot, service, [id]) } catch (_error) { return undefined }
+    const name: unknown = typeof found === 'object' && found !== null ? Reflect.get(found, 'name') : undefined
+    return typeof name === 'string' ? name : undefined
+  }
 
   function warn(action: string, error: unknown): void {
     ctx.logger.warn(`file history: ${action} failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -310,7 +378,7 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
         if (current !== undefined && !ownWork(state, current.writer)) {
           const kept = seen.copy === undefined ? undefined : join(state.store.root, seen.copy)
           lines.push(noticeLine(display(state, path), changeOf(seen.signature, signature), current.writer, current.at, kept,
-            id => relationOf(state, id)))
+            id => relationOf(state, id), botNameOf))
         }
         state.seen.set(path, { signature, copy })
       }
@@ -380,8 +448,35 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     })
   }
 
-  ctx.on('tools/pre-execute', (exec, next) => {
-    if (exec.agent !== undefined && shellTools.has(exec.name)) shells.set(exec.callId, exec.agent.session.id)
+  /**
+   * Treat the files a shell command names as touched by the session, so a later rewrite by another session is noticed
+   * even if no file tool ever read them. Only their signature is kept; nothing is copied.
+   */
+  async function touchMentioned(state: SessionState, exec: ToolExecution): Promise<void> {
+    const args: unknown = exec.arguments
+    const command: unknown = typeof args === 'object' && args !== null ? Reflect.get(args, 'command') : undefined
+    if (typeof command !== 'string') return
+    const workdir: unknown = Reflect.get(args as object, 'workdir')
+    const base = typeof workdir === 'string' && workdir !== '' ? resolve(state.cwd, workdir) : state.cwd
+    await state.store.run(async () => {
+      for (const path of mentionedPaths(command, base)) {
+        const inside = relative(state.cwd, path)
+        if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) continue
+        const signature = await fileSignature(path)
+        if (signature === undefined) continue
+        await reconcile(state, path, signature)
+        if (!state.seen.has(path)) state.seen.set(path, { signature, copy: undefined })
+      }
+    })
+  }
+
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.agent !== undefined && shellTools.has(exec.name)) {
+      const state = stateOf(exec)
+      // Before this call counts as running, so a change made earlier is not charged to it.
+      if (state !== undefined) await touchMentioned(state, exec).catch((error: unknown) => { warn('registering the files a command names', error) })
+      shells.set(exec.callId, exec.agent.session.id)
+    }
     return next()
   })
 
