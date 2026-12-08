@@ -1,5 +1,5 @@
 /** Image contact sheets use the real filesystem, attachment store and sharp; only the OCR bridge process is substituted. */
-import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as Os from 'node:os'
@@ -127,6 +127,74 @@ it('refuses unbounded columns, rows and tile width before reading an image', asy
   }
 })
 
+it('reports the rotated dimensions of an EXIF-oriented image', async () => {
+  const h = await setup()
+  const file = 'rotated.jpg'
+  await sharp({ create: { width: 90, height: 40, channels: 3, background: 'white' } })
+    .withMetadata({ orientation: 6 }).jpeg().toFile(join(h.root, file))
+  const result = await h.sheet({ file_paths: [file], ocr: false })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ items: [{ width: 40, height: 90 }] })
+})
+
+it('skips image metadata with no usable dimensions', async () => {
+  const h = await setup()
+  const metadata = await sharp(join(h.root, h.images[0]!)).metadata()
+  vi.spyOn(sharp.prototype as sharp.Sharp, 'metadata').mockResolvedValueOnce({ ...metadata, width: 0 })
+  const result = await h.sheet({ file_paths: h.images.slice(0, 2), ocr: false })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ items: [{ error: 'Not a decodable image' }, { cell: 1, page: 1 }] })
+})
+
+it('reports a file that changes while it is being read and keeps the other image', async () => {
+  const h = await setup()
+  const [changed, stable] = h.images
+  const readBytes = h.ctx.fs.readBytes.bind(h.ctx.fs)
+  vi.spyOn(h.ctx.fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
+    const bytes = await readBytes(target, signal, maxBytes)
+    if (target.displayPath === join(h.root, changed!)) {
+      await writeFile(target.displayPath, Buffer.concat([bytes, Buffer.from('fixture update')]))
+    }
+    return bytes
+  })
+  const result = await h.sheet({ file_paths: [changed, stable], ocr: false })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ items: [
+    { error: 'Image changed while it was read' },
+    { page: 1, cell: 1 },
+  ] })
+})
+
+it('reports a backend read failure per image even when it rejects with plain text', async () => {
+  const h = await setup()
+  vi.spyOn(h.ctx.fs, 'readBytes').mockRejectedValueOnce('fixture image unavailable')
+  const result = await h.sheet({ file_paths: h.images.slice(0, 2), ocr: false })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ items: [{ error: 'fixture image unavailable' }, { page: 1, cell: 1 }] })
+})
+
+it('refuses an image contact request without a model route before reading files', async () => {
+  const h = await setup()
+  const read = vi.spyOn(h.ctx.fs, 'readBytes')
+  const result = await executeToolFixture(h.ctx, {
+    callId: ToolCallId('without-image-route'), name: 'image_contact_sheet',
+    arguments: { file_paths: h.images }, signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('requires a resolved image-capable model route')
+  expect(read).not.toHaveBeenCalled()
+})
+
+it.each([
+  [{ maxContactPixels: 1024 }, 'Grid dimensions exceed image limits'],
+  [{ maxContactBytes: 1024 }, 'Complete contact-sheet output exceeds maxContactBytes'],
+] as const)('rejects a completed grid that exceeds its output limit', async (options, expected) => {
+  const h = await setup(options)
+  const result = await h.sheet({ file_paths: h.images, ocr: false })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain(expected)
+})
+
 it('returns bounded recognized text per image and reports an unavailable engine without failing', async () => {
   const h = await setup({ maxContactOcrCharacters: 8 })
   vi.mocked(Os.platform).mockReturnValue('darwin')
@@ -139,15 +207,16 @@ it('returns bounded recognized text per image and reports an unavailable engine 
         ...frame, image_width: 40, image_height: 30, lines: index === 0
           ? [{ text: 'HELLO', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] },
             { text: 'WORLD AGAIN', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] }]
-          : [] })) }))
+          : index === 2 ? [{ text: 'EXACTLY8', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] },
+            { text: 'EXTRA', bounding_box: { x: 0, y: 0, width: 1, height: 1 }, words: [] }] : [] })) }))
     },
     close: async () => { worker.closed += 1 },
   }))
-  const result = await h.sheet({ file_paths: h.images.slice(0, 2) })
+  const result = await h.sheet({ file_paths: h.images.slice(0, 3) })
   expect(open).toHaveBeenCalledOnce()
   expect(worker.closed).toBe(1)
   expect(result.value).toMatchObject({ ocr: { status: 'ok', language_used: 'en-US' },
-    items: [{ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true }, { ocr_text: [] }] })
+    items: [{ ocr_text: ['HELLO', 'WOR'], ocr_truncated: true }, { ocr_text: [] }, { ocr_text: ['EXACTLY8'], ocr_truncated: true }] })
   const unavailable = await setup({ ocrEngine: 'windows-native' })
   const missing = await unavailable.sheet({ file_paths: unavailable.images.slice(0, 1) })
   expect(missing.isError).toBe(false)
