@@ -201,3 +201,87 @@ it('checks filters, counts days and writes the request and table for a read', as
   expect(rankCommand(view)).toBe('muse rank --platform 番茄 --list "男频 · 阅读榜" --date 2026-12-01 --q 都市')
   expect(rankTable(view, 10).split('\n').slice(2)).toEqual(['| # | 剧名 | 在读 | 涨跌 |', '| --- | --- | --- | --- |', '| 4 | 长夜 ／ 将明 | — | ↓2 |'])
 })
+
+it('rejects out-of-range rank filters before asking the station to read a list', async () => {
+  const { station } = await fixture()
+  const filter: MuseRankFilter = {
+    platform: 'hongguo', list: 'AI 热播榜', category: 'ai', from: '2026-12-01', to: '2026-12-04', q: '', page: 1, limit: 20,
+  }
+  for (const patch of [
+    { category: 'real' as const }, { from: '2026-02-30' }, { to: '2026-12-32' }, { from: null },
+    { page: 100_001 }, { page: 1.5 }, { page: 0 }, { limit: 51 }, { limit: 1.5 }, { q: 'a'.repeat(201) },
+  ]) {
+    await expect(readRank(station, options, { ...filter, ...patch })).rejects.toEqual(new MuseDataError('invalid-input'))
+  }
+  expect(station.rankBoard).not.toHaveBeenCalled()
+  expect(rankSpanDays('not a date', '2026-12-04')).toBe(0)
+  expect(rankSpanDays('2026-12-01', 'not a date')).toBe(0)
+})
+
+it('displays the source ID and word count for an untitled collected novel', async () => {
+  const { station } = await fixture()
+  station.catalog.mockResolvedValueOnce({ total: 1, page: 1, limit: 10, items: [{
+    ...work(12, '原题', 0), platform: 'fanqie', sourceId: '12', title: null, metrics: [], wordCount: 45_000,
+    board: '', rank: null, author: null, observedAt: '2026-12-01T01:00:00Z', firstCollectedAt: '2026-12-01T00:00:00Z',
+  }] })
+  const filter: MuseRankFilter = {
+    platform: 'fanqie', list: 'all', category: null, from: '2026-12-01', to: '2026-12-01', q: '', page: 1, limit: 10,
+  }
+  const view = await readRank(station, options, filter)
+  expect(view).toMatchObject({ period: 'day', days: 1, covered: null, items: [{ position: null, title: '12', values: [null, 45_000] }] })
+  expect(rankTable(view, 1)).toContain('| 1 | 12 | — | 45000 |')
+  expect(rankTable(view, 1)).not.toContain('涨跌')
+})
+
+it('keeps the Douyin category and leaves uncollected topic metrics empty', async () => {
+  const { station } = await fixture()
+  station.douyinCollection.mockResolvedValueOnce({ total: 2, page: 1, limit: 10, items: [
+    { id: 'douyin-mix:1', title: '漫剧', category: 'manju', firstCollectedAt: '2026-12-01', work: work(1, '漫剧', 0), topic: null },
+    { id: 'douyin-mix:2', title: '新剧', category: null, firstCollectedAt: '2026-12-01', work: null, topic: { views: null, gain: null, rising: false } },
+  ] })
+  const filter: MuseRankFilter = { platform: 'douyin', list: 'all', category: null, from: null, to: null, q: '', page: 1, limit: 10 }
+  const view = await readRank(station, options, filter)
+  expect(view.items).toMatchObject([
+    { category: 'manju', tags: ['都市', '逆袭', '甜宠'], values: [null, null], rising: null },
+    { category: null, tags: [], values: [null, null], rising: false },
+  ])
+})
+
+it('matches untitled Douyin works by tags and suppresses day-to-day changes for a date range', async () => {
+  const { station } = await fixture()
+  station.douyinGain.mockResolvedValueOnce({
+    from: '2026-12-01', to: '2026-12-04', days: ['2026-12-01'], category: null,
+    items: [{
+      position: 8, work: { ...work(7, '旧题', 0), title: null, tags: ['都市 喜剧'] },
+      topic: { hashtagId: '7', name: null }, gain: 30, gainDays: 1, views: null, rising: false, rankChange: 5,
+    }],
+  })
+  const filter: MuseRankFilter = {
+    platform: 'douyin', list: 'douyin-gain', category: 'real', from: '2026-12-01', to: '2026-12-04', q: ' 都市 喜剧 ', page: 1, limit: 10,
+  }
+  const view = await readRank(station, { ...options, categories: [] }, filter)
+  expect(view).toMatchObject({ period: 'range', covered: 1, labels: { category: 'real' }, items: [{ position: 8, title: '7', values: [30, null], change: null }] })
+  expect(view.command).toContain('--q "都市 喜剧"')
+  expect(rankTable(view, 1)).toContain('| 8 | 7 | 30 | — | — | — |')
+})
+
+it('formats missing, zero and positive rank changes on a daily board', async () => {
+  const { station } = await fixture()
+  const items = [
+    { ...work(1, '旧题', 500), title: null },
+    { ...work(2, '海港来信', 400), rankChange: 0 },
+    { ...work(3, '星港来信', 300), rankChange: 2 },
+  ].map((entry, index) => ({ position: index + 1, daysOnBoard: 1, averageRank: null, bestRank: null, work: entry }))
+  station.rankBoard.mockResolvedValueOnce(board({
+    period: 'day', start: '2026-12-01', end: '2026-12-01', daysInPeriod: 1, days: [{ date: '2026-12-01' }], items,
+  }))
+  const filter: MuseRankFilter = {
+    platform: 'hongguo', list: '综合收藏榜', category: null, from: '2026-12-01', to: '2026-12-01', q: '', page: 1, limit: 10,
+  }
+  const view = await readRank(station, options, filter)
+  expect(rankTable(view, 3).split('\n').slice(4)).toEqual([
+    '| 1 | 1 | 500 | 50 | — |',
+    '| 2 | 海港来信 | 400 | 40 | 0 |',
+    '| 3 | 星港来信 | 300 | 30 | ↑2 |',
+  ])
+})
