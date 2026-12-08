@@ -1,5 +1,5 @@
 /** Full administrator grants and removals through the account gateway with the saved account token. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -16,6 +16,7 @@ const prepared = { version: 1, confirmation: 'c'.repeat(48), expiresAt: 120_000,
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
@@ -30,7 +31,7 @@ async function fixture(reply: Reply, overrides: Partial<MuseAdministratorsOption
   if (signedIn) await writeMuseSession(sessionFile, { baseUrl: origin, username: 'owner', cookie: `__Host-muse=${token}` })
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => await reply(urlOf(input), init))
   const client = new MuseAdministratorsClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 60_000, fetcher, ...overrides })
-  return { client, fetcher }
+  return { client, fetcher, sessionFile }
 }
 
 const code = async (promise: Promise<unknown>) => await promise.then(() => 'resolved', (error: unknown) => museAdministratorFailure(error).code)
@@ -99,4 +100,22 @@ it('stops at its deadline and when disposed', async () => {
   const pending = client.list()
   client.dispose()
   expect(await code(pending)).toBe('unavailable')
+})
+
+it('uses the platform fetcher and refuses to send a request if the saved login is unreadable', async () => {
+  const f = await fixture(() => Response.json(listed))
+  vi.stubGlobal('fetch', f.fetcher)
+  const client = new MuseAdministratorsClient({ baseUrl: origin, sessionFile: f.sessionFile, requestTimeoutMs: 60_000 })
+  expect(await client.list()).toMatchObject({ self: owner, available: true })
+  await writeFile(f.sessionFile, '{')
+  expect(await code(client.list())).toBe('unavailable')
+  expect(f.fetcher).toHaveBeenCalledOnce()
+})
+
+it('handles an HTTP sign-in refusal and an unrecognized JSON error', async () => {
+  const denied = await fixture(() => new Response('sign in', { status: 401 }))
+  const unknown = await fixture(() => Response.json({ error: 'unavailable details' }, { status: 503 }))
+  expect(await code(denied.client.list())).toBe('sign-in-required')
+  expect(await code(unknown.client.list())).toBe('unavailable')
+  expect(museAdministratorFailure(new Error('unexpected')).code).toBe('unavailable')
 })

@@ -63,16 +63,13 @@ export function scanScriptContamination(text: string): ScriptContaminationFindin
 }
 
 function lineRanges(lines: readonly number[]): string {
-  const ranges: string[] = []
-  let first: number | undefined, last = 0
+  const ranges: Array<{ first: number; last: number }> = []
   for (const line of lines) {
-    if (first !== undefined && line === last + 1) { last = line; continue }
-    if (first !== undefined) ranges.push(first === last ? String(first) : `${first}–${last}`)
-    first = line
-    last = line
+    const previous = ranges.at(-1)
+    if (previous !== undefined && line === previous.last + 1) previous.last = line
+    else ranges.push({ first: line, last: line })
   }
-  if (first !== undefined) ranges.push(first === last ? String(first) : `${first}–${last}`)
-  return ranges.join('、')
+  return ranges.map(({ first, last }) => first === last ? String(first) : `${first}–${last}`).join('、')
 }
 
 /** Contaminated lines quoted in a refusal; every line number is still listed. */

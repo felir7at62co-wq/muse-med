@@ -30,7 +30,7 @@ export function novelToc(text: string, chapterCount: number, titles: readonly st
   const lines = text.split('\n')
   // A chapter's title line stands between a blank line before it (or the file start) and a blank line after it.
   const framed = (index: number) => (index === 0 || lines[index - 1]?.trim() === '') && lines[index + 1]?.trim() === ''
-  const starts: number[] = []
+  const starts: Array<{ line: number; title: string }> = []
   if (titles !== null) {
     if (titles.length !== chapterCount) return null
     let from = 0
@@ -40,18 +40,20 @@ export function novelToc(text: string, chapterCount: number, titles: readonly st
         if (lines[index]?.trim() === title.trim() && framed(index)) { found = index; break }
       }
       if (found < 0) return null
-      starts.push(found)
+      starts.push({ line: found, title: title.trim() })
       from = found + 1
     }
   } else {
-    lines.forEach((line, index) => { if (HEADING.test(line.trim()) && framed(index)) starts.push(index) })
+    lines.forEach((line, index) => {
+      const title = line.trim()
+      if (HEADING.test(title) && framed(index)) starts.push({ line: index, title })
+    })
   }
   if (starts.length !== chapterCount || chapterCount === 0) return null
-  const chapters = starts.map((start, position) => {
-    let end = (starts[position + 1] ?? lines.length) - 1
-    while (end > start && (lines[end]?.trim() ?? '') === '') end -= 1
-    return { chapter: position + 1, title: lines[start]?.trim() ?? '', characters: charactersOf(lines.slice(start + 1, end + 1)),
-      startLine: start + 1, endLine: end + 1 }
+  const chapters = starts.map(({ line, title }, position) => {
+    const body = lines.slice(line + 1, starts[position + 1]?.line ?? lines.length)
+    const lastText = body.findLastIndex(text => text.trim() !== '')
+    return { chapter: position + 1, title, characters: charactersOf(body), startLine: line + 1, endLine: line + lastText + 2 }
   })
   return { basis: titles === null ? 'headings' : 'station-titles', chapters }
 }
