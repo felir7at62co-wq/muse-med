@@ -448,6 +448,17 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    return db.prepare("SELECT * FROM charges WHERE updated_at>=? AND state='estimated' AND upstream_request_id IS NOT NULL ORDER BY settled_at,key LIMIT 50000").all(since).map(chargeView);
   },
   /**
+   * Chat charges 剧变's own amount settled (basis `supplier`) and last written at or after `since`, the newest `limit` of them, oldest
+   * first: what the gateway's learned chat prices start from (credit.mjs).
+   * @param {number} since Epoch milliseconds.
+   * @param {number} [limit] Most rows (default 100000).
+   * @returns {Array<{key:string,model:string|null,units:object,micros:number,updatedAt:number}>} Charges.
+   */
+  supplierChatSamples(since,limit=100000){
+   return db.prepare("SELECT key,model_answered,units_json,micros,updated_at FROM charges WHERE updated_at>=? AND kind='chat' AND basis='supplier' AND state='exact' ORDER BY updated_at DESC LIMIT ?")
+    .all(since,limit).reverse().map(row=>({key:row.key,model:row.model_answered,units:JSON.parse(row.units_json),micros:Number(row.micros),updatedAt:Number(row.updated_at)}));
+  },
+  /**
    * One person's spending from the running daily totals.
    * @param {object} input `{account, from?, to?}` Beijing days `YYYY-MM-DD` (inclusive).
    * @returns {{byKind:Array<{kind:string,calls:number,micros:number}>,byDay:Array<{day:string,micros:number}>}} Totals.

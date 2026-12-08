@@ -17,13 +17,15 @@ import {createHash} from 'node:crypto';
 import {readFileSync,statSync} from 'node:fs';
 import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
 import {UPSTREAM_REQUEST_ID as UPSTREAM_ID} from './model-request-metadata.mjs';
+import {createChatRates} from './chat-rates.mjs';
 
 /** Ledger modes. */
 export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 /** The one-time opening grant per person (owner, 12-01): ¥5000. */
 export const OPENING_YUAN=5000;
-/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
-export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{},embeddingPerMillion:{'doubao-embedding-vision-251215':0.7}});
+/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」).
+ * `chatRatioCapPerMillion` caps, in 元 per million tokens (input and output together), a chat price taken from a model's bare 剧变 ratio while the gateway has learned no price for that model (chat-rates.mjs); `chatHoldCapYuan` caps what one chat request holds before it runs. */
+export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{},embeddingPerMillion:{'doubao-embedding-vision-251215':0.7},chatRatioCapPerMillion:5,chatHoldCapYuan:2});
 /** What a transcription costs at its list price, in micros, as the ledger charges it.
  * @param {number} duration Verified audio seconds.
  * @param {number} yuanPerHour List price per audio hour.
@@ -84,10 +86,14 @@ export function parseMoneyTree(value){
  * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
  * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). `onSupplierQuoted({key, micros})` runs when an
  * image settles at its quote that way. A throw from either is logged once and never undoes the write.
+ * `chatRates` (chat-rates.mjs, one per gateway by default) learns each model's price from the chat calls 剧变's amount settles, seeded at
+ * creation from the calls the ledger settled that way in the last day; a model 剧变's list prices only with a ratio is charged at the
+ * learned price (basis `learned`, never above the ratio's price) and, without one, at the ratio's price capped by
+ * `prices.chatRatioCapPerMillion`.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`, `embeddingCharge`), 剧变's own charges
  * (`supplierResume`, `supplierReachMs`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now,chatRates=createChatRates({now})}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -208,16 +214,29 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   openingChecked.add(id);
   if((store.wallet('p:'+id)?.received??0)===0)openOne(account(id),openingBefore);
  }
- /** Chat price of one call: the configured per-model price when there is one, else 剧变's list. */
+ /**
+  * Chat price of one call: the configured per-model price when there is one, else 剧变's list. A model the list prices only with a
+  * ratio (剧变's placeholder before it reconciles the call with its upstream) is priced at the price learned from 剧变's own
+  * amounts for that model, never above the ratio's; without a learned price, at the ratio's price capped by `chatRatioCapPerMillion`.
+  */
  function chatYuan(model,{input,cached,output}){
   const own=prices.chatPerMillion?.[model];
   if(own&&[own.input,own.cached,own.output].every(value=>typeof value==='number'&&value>=0)){
    const hit=Math.min(cached,input);
    return {yuan:((input-hit)*own.input+hit*own.cached+output*own.output)/1e6,state:own.estimate===true?'estimate':'configured',version:null};
   }
-  return pricing?.tokenYuan(model,{input,cached,output});
+  const list=pricing?.tokenYuan(model,{input,cached,output});
+  if(list?.state!=='estimated'||list.yuan===null||list.yuan===undefined)return list;
+  const learned=chatRates.yuan(model,{input,cached,output});
+  if(learned)return {yuan:Math.min(learned.yuan,list.yuan),state:'learned',version:list.version};
+  const cap=prices.chatRatioCapPerMillion;
+  return typeof cap==='number'&&cap>=0?{...list,yuan:Math.min(list.yuan,(input+output)*cap/1e6)}:list;
  }
- const basisOf=price=>!price||price.yuan===null||price.yuan===undefined?'unpriced':price.state==='exact'?'list':price.state==='configured'||price.state==='estimate'?price.state:'ratio';
+ const basisOf=price=>!price||price.yuan===null||price.yuan===undefined?'unpriced':price.state==='exact'?'list':['configured','estimate','learned'].includes(price.state)?price.state:'ratio';
+ // The input and cache hits of each conversation's last finished call (by `session_key`, else account and model), so that a hold
+ // counts the part of the next call's input the supplier will likely read from its cache. Bounded; kept in memory only.
+ const lastUsage=new Map(),LAST_USAGE_LIMIT=5000;
+ const usageKey=(account,sessionKey,model)=>sessionKey?'s:'+sessionKey:'a:'+account+':'+model;
  // Input, output and cache-hit tokens as the supplier reported them (OpenAI or Responses field names).
  const tokensOf=(usage={})=>({input:usage?.prompt_tokens??usage?.input_tokens,output:usage?.completion_tokens??usage?.output_tokens,
   cached:usage?.prompt_cache_hit_tokens??usage?.prompt_tokens_details?.cached_tokens??usage?.input_tokens_details?.cached_tokens??0});
@@ -241,10 +260,24 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    awaitSupplier(key+':f'+index,attempt.upstream_request_id,attempt.forwarded_model??model,basisOf(price),micros);
   });
  }
- function chatEstimate(model,bytes,maxTokens){
+ /**
+  * What a chat request holds before it runs: its input (request bytes ÷ 3 tokens) and output limit (`max_tokens`, else 8192) at the
+  * price of the model it goes to, with the part of the input its conversation's last call read from the supplier's cache counted at
+  * the cached price, and at most `chatHoldCapYuan`. A call that costs more than it held is charged in full when it settles.
+  */
+ function chatEstimate(model,bytes,maxTokens,usageAt){
   const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
-  const price=chatYuan(model,{input,cached:0,output});
-  return price&&price.yuan!==null&&price.yuan!==undefined?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+  const last=lastUsage.get(usageAt);
+  const cached=last&&last.input>0?Math.floor(Math.min(last.input,input)*Math.min(1,last.cached/last.input)):0;
+  const price=chatYuan(model,{input,cached,output});
+  const micros=price&&price.yuan!==null&&price.yuan!==undefined?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+  const cap=prices.chatHoldCapYuan;
+  return typeof cap==='number'&&cap>=0?Math.min(micros,Math.ceil(cap*MICROS_PER_YUAN)):micros;
+ }
+ function rememberUsage(at,{input,cached}){
+  if(!Number.isSafeInteger(input)||input<=0)return;
+  lastUsage.delete(at);lastUsage.set(at,{input,cached:Number.isSafeInteger(cached)?Math.min(cached,input):0});
+  while(lastUsage.size>LAST_USAGE_LIMIT)lastUsage.delete(lastUsage.keys().next().value);
  }
  function settleGeneration(row,fields){
   if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
@@ -268,6 +301,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  // reconciliation by 剧变 moves only the difference. All three are bounded and kept in memory; the ledger keeps every waiting
  // charge `estimated` with its request id, so `supplierResume` rebuilds `awaiting` after a restart.
  const awaiting=new Map(),early=new Map(),settled=new Map(),SUPPLIER_LIMIT=50000;
+ // Learned chat prices start from the chat calls 剧变's amount settled in the last day.
+ for(const row of store.supplierChatSamples(now()-86400000))chatRates.observe(row.model,row.key,row.units,row.micros,row.updatedAt);
  // Image charges wait apart, for `supplierImageWaitMs`; `zero` marks one whose entry 剧变 has logged at ¥0 so far.
  const images=new Map();
  const bounded=(map,id,value)=>{map.delete(id);map.set(id,value);while(map.size>SUPPLIER_LIMIT)map.delete(map.keys().next().value);};
@@ -291,10 +326,15 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   if(!item.zero){item.zero=true;console.log(`[muse-credit] 剧变 logged image call ${requestId} at ¥0; waiting up to ${Math.round(supplierImageWaitMs/60000)} minutes for its amount`);}
   return false;
  }
- function supplierSettle(key,micros,requestId){
+ // A chat charge 剧变's amount settled or corrected teaches its model's price (chat-rates.mjs), under the model the call was priced as.
+ function learn(key,micros,model){
+  const charge=store.charge(key);
+  if(charge?.kind==='chat')chatRates.observe(model??charge.model_answered,key,charge.units,micros);
+ }
+ function supplierSettle(key,micros,requestId,model){
   const result=store.settle({key,micros,state:'exact',labels:{basis:'supplier'}});
-  if(result)bounded(settled,requestId,{key,micros,corrections:0});
-  if(result?.micros===micros)supplierBooked(key,micros);
+  if(result)bounded(settled,requestId,{key,micros,corrections:0,model});
+  if(result?.micros===micros){supplierBooked(key,micros);learn(key,micros,model);}
  }
  function awaitSupplier(key,requestId,model,basis,micros,at=now(),image=false){
   if(supplierUnmatchedMs===null||typeof requestId!=='string'||!requestId)return;
@@ -304,7 +344,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(entry){early.delete(requestId);imageEntry(requestId,item,entry.micros);}
    return;
   }
-  if(entry){early.delete(requestId);supplierSettle(key,entry.micros,requestId);return;}
+  if(entry){early.delete(requestId);supplierSettle(key,entry.micros,requestId,model);return;}
   bounded(awaiting,requestId,{key,at,model,basis,micros});
  }
 
@@ -332,12 +372,16 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   chatBegin({account:id,requestId,model,bytes,maxTokens,labels={}}){
    const current=mode();if(current==='off')return null;
    ensureOpened(id);
-   const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens),need:'positive',enforce:current==='enforce',
+   const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens,usageKey(id,labels.session_key,model)),need:'positive',enforce:current==='enforce',
     labels:{...labels,...placeLabels(id),model_requested:model}});
    return result.ok?null:refusal(id,result);
   },
   /** Re-estimate the hold when another model of the chain answers. @param {object} input `{requestId, model, bytes, maxTokens}`. @returns {void} */
-  chatAttempt({requestId,model,bytes,maxTokens}){if(mode()!=='off')store.rehold(chatKey(requestId),chatEstimate(model,bytes,maxTokens),{model_answered:model});},
+  chatAttempt({requestId,model,bytes,maxTokens}){
+   if(mode()==='off')return;
+   const charge=store.charge(chatKey(requestId));if(!charge||charge.state!=='held')return;
+   store.rehold(chatKey(requestId),chatEstimate(model,bytes,maxTokens,usageKey(charge.account,charge.session_key,model)),{model_answered:model});
+  },
   /**
    * Settle a finished chat request from its metadata record: measured usage at the answering model's 剧变 price; no usage
    * after the supplier answered charges the input estimate; a request no supplier answered is released.
@@ -358,6 +402,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    // is still charged until 剧变's own per-call charge says otherwise.
    if((record?.upstream_error||record?.upstream_answer_error)&&!(output>0)&&!record?.upstream_answer_output){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
+    rememberUsage(usageKey(charge.account,charge.session_key,charge.model_requested),{input,cached});
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
     store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
@@ -403,7 +448,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    let changed=0;
    for(const {requestId,micros} of entries){
     const waiting=awaiting.get(requestId);
-    if(waiting){awaiting.delete(requestId);supplierSettle(waiting.key,micros,requestId);changed++;continue;}
+    if(waiting){awaiting.delete(requestId);supplierSettle(waiting.key,micros,requestId,waiting.model);changed++;continue;}
     const image=images.get(requestId);
     if(image){if(imageEntry(requestId,image,micros))changed++;continue;}
     const done=settled.get(requestId);
@@ -411,8 +456,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
      if(done.micros!==micros){
       const corrections=done.corrections+1;
       const moved=store.correct({correctionId:'supplier-'+corrections,chargeKey:done.key,micros:micros-done.micros,reason:'剧变 reconciled'});
-      bounded(settled,requestId,{key:done.key,micros,corrections});changed++;
-      if(moved)supplierBooked(done.key,micros);
+      bounded(settled,requestId,{key:done.key,micros,corrections,model:done.model});changed++;
+      if(moved){supplierBooked(done.key,micros);learn(done.key,micros,done.model);}
      }
      continue;
     }

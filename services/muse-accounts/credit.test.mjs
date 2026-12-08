@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:http';
 import {createCreditHttp} from './credit-http.mjs';
 import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
-import {createCredit,parseMoneyTree,parseMode} from './credit.mjs';
+import {createCredit,parseMoneyTree,parseMode,DEFAULT_CREDIT_PRICES} from './credit.mjs';
 
 // 1 元 per million tokens in, 4 元 out; `gem` is 100 times dearer.
 const pricing={tokenYuan:(model,{input,output})=>({yuan:(input*1+output*4)/1e6*(model==='gem'?100:1),state:model==='ratio'?'estimated':'exact',version:'v1'})};
@@ -24,12 +24,12 @@ const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',n
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
-function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,db=new DatabaseSync(':memory:')}={}){
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)},supplierUnmatchedMs=null,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,prices,db=new DatabaseSync(':memory:')}={}){
  const store=createCreditStore(db,{migrate:true,now:()=>clock.t});
  const sent=[];
  const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
  const state={mode};
- const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,now:()=>clock.t});
+ const credit=createCredit({store,pricing,prices,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,supplierUnmatchedMs,supplierImageWaitMs,onSupplierSettled,onSupplierQuoted,now:()=>clock.t});
  return {store,credit,sent,state,clock,accounts};
 }
 const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
@@ -103,6 +103,71 @@ test('a chat request is charged at the price of the model that answered, from me
 });
 
 const gemRecord=(id,extra={})=>({requested_model:'m',answered_model:'gem',forwarded_model:'gem',usage:{prompt_tokens:2000,completion_tokens:500,prompt_cache_hit_tokens:1000},upstream_request_id:id,...extra});
+
+// What 剧变 really charged for a `ratio` model call (元 per million tokens: 0.4 uncached, 0.04 cached, 1.6 out), against the list's
+// ratio price of 1 in and 4 out with no cache discount.
+const reconciled=({input,cached,output})=>Math.round((input-cached)*0.4+cached*0.04+output*1.6);
+const ratioCall=i=>({input:100000,cached:(i%10)*9000,output:100+i*10});
+function settleRatioCalls(credit,count,from=0){
+ for(let i=from;i<from+count;i++){
+  const units=ratioCall(i),id='jubianratio'+String(i).padStart(4,'0');
+  credit.chatBegin({account:'ann',requestId:'r'+i,model:'ratio',bytes:300000,maxTokens:1000});
+  credit.chatFinish({requestId:'r'+i,bytes:300000,record:{requested_model:'ratio',answered_model:'ratio',forwarded_model:'ratio',usage:{prompt_tokens:units.input,completion_tokens:units.output,prompt_cache_hit_tokens:units.cached},upstream_request_id:id}});
+  credit.supplierCharges([{requestId:id,micros:reconciled(units)}]);
+ }
+}
+
+test('a model 剧变 prices only with a ratio is charged at the price learned from 剧变\'s own amounts, which a new gateway starts from',()=>{
+ const db=new DatabaseSync(':memory:'),clock={t:Date.UTC(2026,11,9,2)};
+ const {store,credit}=setup({db,clock,supplierUnmatchedMs:600000});give(credit,'p:ann',500);
+ settleRatioCalls(credit,19);
+ const finish=(credit,id)=>credit.chatFinish({requestId:id,bytes:300000,record:{requested_model:'ratio',answered_model:'ratio',forwarded_model:'ratio',usage:{prompt_tokens:100000,completion_tokens:300,prompt_cache_hit_tokens:50000},upstream_request_id:'jubian'+id}});
+ credit.chatBegin({account:'ann',requestId:'early',model:'ratio',bytes:300000,maxTokens:1000});finish(credit,'early');
+ assert.deepEqual([store.charge('chat:early').basis,store.charge('chat:early').micros],['ratio',101200],'19 calls teach no price yet; the ratio price is under the default cap');
+ settleRatioCalls(credit,1,19);
+ credit.chatBegin({account:'ann',requestId:'late',model:'ratio',bytes:300000,maxTokens:1000});
+ const expected=reconciled({input:100000,cached:50000,output:300});
+ assert.ok(store.charge('chat:late').held<=reconciled({input:100000,cached:0,output:1000})+50,'the hold is at the learned price too');
+ finish(credit,'late');
+ const charge=store.charge('chat:late');
+ assert.equal(charge.basis,'learned');assert.equal(charge.state,'estimated');
+ assert.ok(Math.abs(charge.micros-expected)<=expected*0.02,`${charge.micros} is the learned price of ${expected}`);
+ credit.supplierCharges([{requestId:'jubianlate',micros:expected}]);
+ assert.deepEqual([store.charge('chat:late').basis,store.charge('chat:late').micros],['supplier',expected],'剧变\'s amount still settles it');
+ const again=createCredit({store,pricing,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people},supplierUnmatchedMs:600000,now:()=>clock.t});
+ again.chatBegin({account:'ann',requestId:'restart',model:'ratio',bytes:300000,maxTokens:1000});finish(again,'restart');
+ assert.equal(store.charge('chat:restart').basis,'learned','the ledger\'s settled calls of the last day teach the new gateway');
+ clock.t+=86400000+1;
+ const later=createCredit({store,pricing,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people},now:()=>clock.t});
+ later.chatBegin({account:'ann',requestId:'stale',model:'ratio',bytes:300000,maxTokens:1000});finish(later,'stale');
+ assert.equal(store.charge('chat:stale').basis,'ratio','calls settled more than a day before start are not read');
+});
+
+test('without a learned price a ratio price stops at chatRatioCapPerMillion, and a list price is never capped',()=>{
+ const {store,credit}=setup({prices:{...DEFAULT_CREDIT_PRICES,chatRatioCapPerMillion:0.5}});give(credit,'p:ann',500);
+ const run=(id,model)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:300000,maxTokens:1000});
+  credit.chatFinish({requestId:id,bytes:300000,record:{requested_model:model,answered_model:model,forwarded_model:model,usage:{prompt_tokens:100000,completion_tokens:1000}}});return store.charge('chat:'+id);};
+ const capped=run('a','ratio');
+ assert.deepEqual([capped.basis,capped.micros],['ratio',50500],'101000 tokens at ¥0.5 per million');
+ const listed=run('b','m');
+ assert.deepEqual([listed.basis,listed.micros],['list',104000]);
+});
+
+test('a hold counts the cache hits of the conversation\'s last call and stops at chatHoldCapYuan',()=>{
+ const prices={...DEFAULT_CREDIT_PRICES,chatPerMillion:{cm:{input:10,cached:1,output:40}}};
+ const {store,credit}=setup({prices});give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'h1',model:'cm',bytes:300000,maxTokens:1000,labels:{session_key:'s1'}});
+ assert.equal(store.charge('chat:h1').held,1040000,'100k tokens in, 1000 out, nothing known about the cache');
+ credit.chatFinish({requestId:'h1',bytes:300000,record:{requested_model:'cm',answered_model:'cm',forwarded_model:'cm',usage:{prompt_tokens:100000,completion_tokens:500,prompt_cache_hit_tokens:95000}}});
+ credit.chatBegin({account:'ann',requestId:'h2',model:'cm',bytes:315000,maxTokens:1000,labels:{session_key:'s1'}});
+ assert.equal(store.charge('chat:h2').held,235000,'95% of the last call\'s 100k tokens hit the cache: 10k new at 10, 95k at 1, 1000 out at 40');
+ credit.chatBegin({account:'ann',requestId:'h3',model:'cm',bytes:315000,maxTokens:1000,labels:{session_key:'s2'}});
+ assert.equal(store.charge('chat:h3').held,1090000,'another conversation knows nothing of s1');
+ credit.chatBegin({account:'ann',requestId:'h4',model:'cm',bytes:3000000,maxTokens:1000});
+ assert.equal(store.charge('chat:h4').held,2*Y,'a million tokens hold ¥2, the cap');
+ credit.chatFinish({requestId:'h4',bytes:3000000,record:{requested_model:'cm',answered_model:'cm',forwarded_model:'cm',usage:{prompt_tokens:1000000,completion_tokens:1000}}});
+ assert.equal(store.charge('chat:h4').micros,10040000,'the call is charged in full when it settles');
+});
 
 test('a chat charge settles again at 剧变\'s own amount when its call-log entry arrives, before or after the answer',()=>{
  const booked=[];
