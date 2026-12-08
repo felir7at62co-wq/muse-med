@@ -30,6 +30,8 @@ const excludedPrefixes = [
   'deploy/gateway/r53-20261205/',
   'deploy/gateway/r54-20261207/',
   'deploy/gateway/r55-20261207/',
+  'deploy/gateway/r56-20261207/',
+  'deploy/gateway/r57-20261208/',
 ]
 const gitOutputLimit = 64 * 1024 * 1024
 // One 41-byte line per object; 1.2 million objects produce about 49 MiB.

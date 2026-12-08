@@ -65,6 +65,12 @@ test('quotes and costs come from the cached list; unknown prices stay null and n
  const ratio=pricing.imageCost({model:'gpt-image-2.6-sunburst',usage:{input:100,output:1000,image:0,cached:0},images:1,quoteFen:50});
  assert.deepEqual(ratio,{fen:Math.ceil((100+1000*2)*37.5/500000*100),state:'estimated',version:'test'},'ratio-only rows are estimates');
  assert.deepEqual(pricing.imageCost({model:'gpt-image-2.5-sunburst',images:1,quoteFen:19}),{fen:19,state:'estimated',version:null},'without usage the quote stands, and so does its version');
+ // A size outside the table's ratios scales the 1:1 output count by pixels: 2560×1440 is 3.52 times 1024×1024.
+ const squareImage=pricing.image({model:'gpt-image-2.5-sunburst',quoteTokens:{input:300,output:{'1:1':1200,'2:3':1800},perRef:1100},count:1,ratio:'1:1'});
+ const wideImage=pricing.image({model:'gpt-image-2.5-sunburst',quoteTokens:{input:300,output:{'1:1':1200,'2:3':1800},perRef:1100},count:1,ratio:'16:9',pixels:2560*1440});
+ const scaledImage=pricing.image({model:'gpt-image-2.5-sunburst',quoteTokens:{input:300,output:Math.ceil(1200*2560*1440/1048576),perRef:1100},count:1});
+ assert.equal(wideImage.fen,scaledImage.fen);assert.ok(wideImage.fen>squareImage.fen);
+ assert.equal(pricing.image({model:'gemini-3.1-flash-image',fenPerImage:9,count:1,pixels:4096*4096}).fen,9,'a measured price per image does not scale');
  assert.equal(pricing.image({model:'gemini-3.1-flash-image',fenPerImage:9,count:1}).fen,9);
  assert.equal(pricing.image({model:'gemini-3.1-flash-image',fenPerImage:9,count:1}).version,'measured 9 fen/image');
  assert.deepEqual(pricing.imageCost({model:'gemini-3.1-flash-image',fenPerImage:9,images:2,quoteFen:18}),{fen:18,state:'estimated',version:'measured 9 fen/image'});

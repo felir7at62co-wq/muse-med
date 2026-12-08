@@ -80,7 +80,7 @@ test('gateway CLI starts through a release directory symlink and serves video pr
    child.once('error',error=>{clearTimeout(timer);reject(error);});
    child.once('close',code=>{clearTimeout(timer);reject(Error('Gateway exited ('+code+'): '+output));});
   });
-  assert.equal((await stat(join(dir,'bot-team.sqlite'))).isFile(),true);
+  await assert.rejects(stat(join(dir,'bot-team.sqlite')),{code:'ENOENT'});// the retired Bot team ledger is not created any more
   const call=(path,options={})=>fetch('http://127.0.0.1:'+port+path,{signal:AbortSignal.timeout(5000),...options});
   const login=await call('/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'editor',password:'pw'}),redirect:'manual'});
   assert.equal(login.status,303);
