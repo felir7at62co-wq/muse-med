@@ -5290,7 +5290,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-audio-transcribe`
 
 - `inject`: `tools` · `museAccount`
-- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:44`](../packages/drama/tool-audio-transcribe/src/index.ts)
+- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:46`](../packages/drama/tool-audio-transcribe/src/index.ts)
 
 ```ts config-catalog
 /** Deployment media executables and bounded local staging. */
@@ -5316,6 +5316,26 @@ export interface Config {
   readonly uploadRetryBudgetMs: number
   /** Largest number of files one batch start accepts. */
   readonly maxBatchInputs: number
+  /** Host-provisioned assets for local Mandarin pronunciation checks. */
+  readonly pronunciation?: PronunciationConfig
+}
+
+/** Trusted host assets and minimum separation for the pilot comparison. */
+export interface PronunciationConfig extends OfflineSpeechConfig {
+  /** Minimum score separation required for consistent pinyin windows, from 8 to 50. Defaults to 8. */
+  readonly minimumMargin?: number
+}
+
+/** Provisioned assets. The model never supplies executable or package paths. */
+export interface OfflineSpeechConfig {
+  /** Absolute path to the deployment-provisioned Python executable. */
+  readonly pythonPath: string
+  /** Absolute path to the verified directory containing the local speech runtime dependencies. */
+  readonly libraryDir: string
+  /** Lowercase SHA-256 digest of the dependency tree, ordered by relative file path. */
+  readonly librarySha256: string
+  /** Absolute path to the local model directory containing the pinned model files. */
+  readonly modelDir: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-audio-transcribe -->
@@ -5542,7 +5562,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:96`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:97`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**

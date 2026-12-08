@@ -23,6 +23,8 @@ The Host tool `audio_transcribe` turns a local audio or video file into a timed 
 
 Desktop mounts this tool in Standard, PTC, Creative, Editing, and Short Drama presets, excluding Minimal. Sign in to Muse Account before starting a task; the gateway separately enables transcription. The model cannot supply provider credentials.
 
+A deployment can enable `audio_transcribe pronunciation` by provisioning a local Python interpreter, a verified runtime library, and the pinned Mandarin pinyin model. Configure `pronunciation.pythonPath`, `pronunciation.libraryDir`, `pronunciation.librarySha256`, and `pronunciation.modelDir`. The optional `pronunciation.minimumMargin` defaults to 8. The tool compares a target syllable with an alternate reading across two or three overlapping windows of one file inside the session's project. It returns source and window digests and an evidence ID without signing in, uploading audio, or submitting a cloud job. The result helps locate a phrase for human review and always leaves `listening_verified` false.
+
 ```json
 {"method":"start","project":"<project root>","input":"<authorized local audio or video>","language":"zh","purpose":"screenplay"}
 {"method":"start","project":"<project root>","inputs":["<episode 1 media>","<episode 2 media>"],"language":"zh","purpose":"screenplay"}
