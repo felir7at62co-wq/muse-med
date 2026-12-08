@@ -38,7 +38,7 @@ export async function externalTestParent(ctx: Context, cwd?: string): Promise<Ag
  * @param cwd - Optional working directory recorded on the parent's Session.
  * @returns The registered parent and its disposer.
  */
-export async function registerExternalTestParent(ctx: Context, cwd?: string) {
+export async function registerExternalTestParent(ctx: Context, cwd?: string): Promise<{ parent: Agent; dispose: () => Promise<void> }> {
   await parentStore(ctx)
   const session = ctx.sessions.create(SessionId(randomUUID()), {
     meta: cwd === undefined ? {} : { cwd },
@@ -60,7 +60,8 @@ export async function registerExternalTestParent(ctx: Context, cwd?: string) {
     whenIdle: () => Promise.resolve(),
     runMaintenance: task => task(new AbortController().signal),
   }
-  return { parent, dispose: ctx.agents.register(parent) }
+  const dispose = await ctx.agents.register(parent)
+  return { parent, dispose }
 }
 
 /** Start through the activation service while preserving a backend fixture's workspace input. */
