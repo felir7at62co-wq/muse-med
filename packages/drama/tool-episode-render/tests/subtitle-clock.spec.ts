@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ResolvedShot } from '../src/prepare.ts'
-import { changedShots, readSubtitleClockReceipt, StaleSubtitleClockError, subtitleClockPath, subtitleClockRows,
+import { changedInputs, changedShots, readSubtitleClockReceipt, StaleSubtitleClockError, subtitleClockPath, subtitleClockRows,
   verifySubtitleClock, writeDerivedSubtitleClock, writeSubtitleClock, type SubtitleClockReceiptV2 } from '../src/subtitle-clock.ts'
 import { cleanup, tempProject } from './harness.ts'
 
@@ -104,6 +104,12 @@ it('does not convert unreadable clock paths into unbound manual subtitles', asyn
   await expect(writeDerivedSubtitleClock(f.source, f.target, text)).rejects.toMatchObject({ code: 'EISDIR' })
 })
 
+it('reports a malformed receipt separately from a missing receipt', async () => {
+  const f = await fixture()
+  await writeFile(subtitleClockPath(f.source), '{')
+  await expect(readSubtitleClockReceipt(f.source)).rejects.toThrow('字幕时钟回执不是 JSON')
+})
+
 const producer = { producer: 'episode_subtitles', rules_sha256: 'e'.repeat(64), review_pending: 3 }
 
 async function threeShots() {
@@ -159,12 +165,30 @@ it('names exactly the shots whose duration, picture or sound changed', async () 
   await expect(verifySubtitleClock(f.source, '02', () => trimmed)).rejects.toBeInstanceOf(StaleSubtitleClockError)
 })
 
+it('identifies changed input files from their recorded digests and flags input files absent from legacy receipts', async () => {
+  const f = await fixture()
+  const inputs = { lines_sha256: sha('lines'), names_sha256: sha('names'), decisions_sha256: sha('decisions') }
+  await writeSubtitleClock(f.source, text, '01', f.shots, undefined, producer)
+  const legacy = (await readSubtitleClockReceipt(f.source))?.receipt
+  if (legacy?.version !== 2) throw new Error('Expected a version 2 subtitle clock receipt')
+  const current = { ...inputs, rules_sha256: producer.rules_sha256 }
+  expect(changedInputs(legacy, current)).toEqual(['lines', 'names', 'decisions'])
+
+  await writeSubtitleClock(f.source, text, '01', f.shots, undefined, { ...producer, inputs })
+  const receipt = (await readSubtitleClockReceipt(f.source))?.receipt
+  if (receipt?.version !== 2) throw new Error('Expected a version 2 subtitle clock receipt')
+  expect(changedInputs(receipt, current)).toEqual([])
+  expect(changedInputs(receipt, { ...current, rules_sha256: sha('updated rules'), names_sha256: sha('updated names') }))
+    .toEqual(['rules', 'names'])
+})
+
 it.each([
   { version: 3 },
   { shots: [{ shot: 1, duration_us: 0, video_sha256: 'a'.repeat(64), audio_sha256: 'a'.repeat(64) }] },
   { shots: 'none' },
   { review_pending: -1 },
   { rules_sha256: 'short' },
+  { inputs: { lines_sha256: 'short', names_sha256: sha('names'), decisions_sha256: sha('decisions') } },
 ])('rejects an invalid version 2 receipt: %j', async (change) => {
   const f = await fixture()
   await writeFile(subtitleClockPath(f.source), JSON.stringify({ version: 2, srt_sha256: sha(text), source_clock_sha256: 'a'.repeat(64),

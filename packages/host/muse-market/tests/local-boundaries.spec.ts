@@ -44,6 +44,52 @@ it('requires explicit activation migration and a valid invocation name', async (
   expect(await f.local.captureDefaults()).toEqual([])
 })
 
+it('retries a failed default verification only after the default changes', async () => {
+  const f = await fixture(), item = await f.local.install(f.archive)
+  await f.local.initializeActivation()
+  const selection = { skillName: 'fixture-skill', target: item.release.id, expected: null }
+  await f.local.setDefault(selection)
+  const failure = new Error('Archive unavailable')
+  const verify = vi.spyOn(f.local, 'verify').mockRejectedValueOnce(failure)
+  try {
+    await expect(f.local.captureDefaults()).rejects.toBe(failure)
+    verify.mockImplementationOnce(async () => {
+      await f.local.setDefault({ ...selection, target: null, expected: item.release.id })
+      throw failure
+    })
+    const commit = vi.fn()
+    await expect(f.local.captureDefaults(commit)).resolves.toEqual([])
+    expect(commit).toHaveBeenCalledExactlyOnceWith([])
+  } finally {
+    verify.mockRestore()
+  }
+})
+
+it.each([false, true])('leaves Session selection untouched when defaults change on every verification attempt (read fails: %s)',
+  async (failRead) => {
+    const f = await fixture(), item = await f.local.install(f.archive)
+    await f.local.initializeActivation()
+    const selection = { skillName: 'fixture-skill', target: item.release.id, expected: null }
+    await f.local.setDefault(selection)
+    const secondWriter = new MuseMarketLocal({ root: f.root, limits })
+    const original = f.local.verify.bind(f.local)
+    const verify = vi.spyOn(f.local, 'verify').mockImplementation(async (release) => {
+      await secondWriter.setDefault({ ...selection, target: null, expected: item.release.id })
+      await secondWriter.setDefault(selection)
+      if (failRead) throw new Error('Archive changed during verification')
+      return await original(release)
+    })
+    const commit = vi.fn()
+    try {
+      await expect(f.local.captureDefaults(commit)).rejects.toThrow('defaults-changing')
+      expect(verify).toHaveBeenCalledTimes(3)
+      expect(commit).not.toHaveBeenCalled()
+    } finally {
+      verify.mockRestore()
+    }
+    expect((await f.local.captureDefaults())[0]?.release.id).toBe(item.release.id)
+  })
+
 it('captures a Skill with no optional when-to-use field', async () => {
   const f = await fixture()
   const item = await f.local.install(createMarketPackage(manifest, { ...resources,

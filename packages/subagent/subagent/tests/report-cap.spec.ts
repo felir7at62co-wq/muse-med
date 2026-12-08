@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -10,6 +10,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import SubagentRuntime from '../src/index.ts'
+import * as ReportBounds from '../src/report-bound.ts'
 import { boundClosingText, closingTextLength, reportCap } from '../src/report-bound.ts'
 import { mountLocalActivations } from './local-activation.ts'
 import { bindSubagentActivation } from './manager-internals.ts'
@@ -55,7 +56,7 @@ it.each([9, 11])('keeps surrogate pairs intact with a %i-character limit', async
   expect(text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u)
 })
 
-async function settleWith(config: object, childText: string, cwd: string | undefined) {
+async function settleWith(config: object, childText: string, cwd: string | undefined, parentDetached = false) {
   const ctx = new Context()
   await mountLocalActivations(ctx)
   await mountAgentLoopTestDependencies(ctx)
@@ -66,6 +67,16 @@ async function settleWith(config: object, childText: string, cwd: string | undef
   const adapter = new MockAdapter([textResponse(childText), textResponse('Parent received the report.')])
   ctx.llm.registerAdapter(['mock'], adapter)
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, cwd === undefined ? {} : { cwd })
+  const original = boundClosingText
+  const shorten = parentDetached ? vi.spyOn(ReportBounds, 'boundClosingText') : undefined
+  const get = ctx.agents.get.bind(ctx.agents)
+  let restoreLookup: (() => void) | undefined
+  shorten?.mockImplementationOnce(async (...args) => {
+    const bounded = await original(...args)
+    const lookup = vi.spyOn(ctx.agents, 'get').mockImplementation(id => id === parent.id ? undefined : get(id))
+    restoreLookup = () => { lookup.mockRestore() }
+    return bounded
+  })
   const activation = await ctx.subagents.startActivation({
     provider: 'spawn', label: 'Write the report', delivery: 'parent', signal: new AbortController().signal,
     parent, prompt: [{ type: 'text', text: 'Write the long report.' }],
@@ -73,10 +84,14 @@ async function settleWith(config: object, childText: string, cwd: string | undef
   try {
     await ctx.subagents.waitForTreeWork(parent)
     await parent.whenIdle()
-    const notices = adapter.requests[1]!.messages.filter(message => message.role === 'user')
-    return JSON.stringify(notices)
+    const notices = adapter.requests[1]?.messages.filter(message => message.role === 'user')
+    if (parentDetached) expect(shorten).toHaveBeenCalledOnce()
+    return JSON.stringify(notices ?? [])
   } finally {
+    restoreLookup?.()
+    shorten?.mockRestore()
     await activation.dispose()
+    await ctx.fiber.dispose()
   }
 }
 
@@ -106,6 +121,20 @@ it('says so when the whole report could not be saved, because the parent has no 
   expect(delivered.length).toBeLessThan(2000)
 })
 
+it('does not wake a parent that left the registry while its child report was being saved', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-report-detached-'))
+  try {
+    const report = 'recorded details '.repeat(200)
+    const delivered = await settleWith({ maxReportCharacters: 500, reportBudgetCharacters: 0 }, report, cwd, true)
+    expect(delivered).toBe('[]')
+    const saved = await readdir(join(cwd, '.muse', 'subagent-reports'))
+    expect(saved).toHaveLength(1)
+    expect(await readFile(join(cwd, '.muse', 'subagent-reports', saved[0]!), 'utf8')).toBe(report)
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
 it('delivers a report whole when it fits, and every report whole when the bound is switched off', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'dsh-report-cap-'))
   try {
@@ -130,7 +159,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     const adapter = new MockAdapter([textResponse('Parent read the message.')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd })
-    const child = await ctx.agentLoop.create(SessionId('child'), { provider: 'mock', model: 'mock' }, { cwd })
+    const child = await ctx.agentLoop.create(SessionId('报告'), { provider: 'mock', model: 'mock' }, { cwd })
     bindSubagentActivation(ctx, child, parent)
     const long = `MESSAGE-START ${'finding '.repeat(500)}MESSAGE-END`
     await ctx.subagents.sendMessage(child, parent.id, [{ type: 'text', text: long }], { signal: new AbortController().signal })
@@ -142,6 +171,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     expect(delivered.length).toBeLessThan(2500)
     const saved = await readdir(join(cwd, '.muse', 'subagent-reports'))
     expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatch(/^agent-.*\.md$/u)
     expect(await readFile(join(cwd, '.muse', 'subagent-reports', saved[0]!), 'utf8')).toBe(long)
     await ctx.fiber.dispose()
   } finally {

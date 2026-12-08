@@ -3,6 +3,9 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
+import { PREP_SCAN_FORMAT_VERSION } from '../src/prep-key.ts'
+import { storedScanFrames } from '../src/prep-scan.ts'
+import type { PrepScanEntry } from '../src/prep-store.ts'
 import { scanPreparingNotice } from '../src/review.ts'
 import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
 
@@ -14,6 +17,15 @@ vi.mock('node:os', async (importOriginal) => {
 afterEach(cleanupPrepFixtures)
 
 const REVIEW = { requireCompleteReview: true, prepPoolSize: 1 } as const
+
+it('reuses a stored scan only for its original duration and within the current frame budget', () => {
+  const entry: PrepScanEntry = { format: PREP_SCAN_FORMAT_VERSION, key: 'source', processing: 'processing',
+    duration_seconds: 2, frames: [{ id: 'F00001', time: 0, reasons: ['opening'] }] }
+
+  expect(storedScanFrames(entry, 2, 1)).toEqual([{ ...entry.frames[0], exposed: false }])
+  expect(storedScanFrames(entry, 2.5, 1)).toBeUndefined()
+  expect(storedScanFrames(entry, 2, 0)).toBeUndefined()
+})
 
 /** Whether one media command is a pass of the whole-video scan. */
 const isScan = (argv: readonly string[]): boolean => argv.some(value => value.includes('metadata=print')
@@ -85,6 +97,20 @@ it('scans in the call when the background scan failed', async () => {
   await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000 })
   expect(await scan(h, file)).toEqual(live)
   expect(counter.scans(), 'the refused background pass, then the call\'s own two passes').toBe(3)
+  expect(await scan(h, file)).toEqual(live)
+  expect(counter.scans(), 'the next call scans directly after the known failure').toBe(5)
+}, 120_000)
+
+it('scans in the call when the background scan finishes without room to save its frames', async () => {
+  const h = await setup(REVIEW)
+  const file = await clip(h, 'red-blue')
+  await h.load({})
+  const live = await scan(h, file)
+  const counter = scanCounter()
+  await h.load({ prepDirectory: h.prepDirectory, prepWaitMs: 60_000, prepMaxBytes: 1 })
+
+  expect(await scan(h, file)).toEqual(live)
+  expect(counter.scans()).toBe(4)
 }, 120_000)
 
 it('prepares the scan of every episode drama_prep reads ahead, so scanning a later episode decodes nothing', async () => {

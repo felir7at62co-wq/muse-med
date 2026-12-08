@@ -129,21 +129,20 @@ export function mountMuseSecretRedaction(
       // Signed out is the usual reason. Any other failure leaves the tokens already seen and the cookie pattern.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn('Muse sign-in file could not be read to mask its token in tool results.')
     }
-    for (const match of text.matchAll(MUSE_COOKIE)) {
-      if (match[1] !== undefined) seen.add(match[1])
-    }
+    for (const match of text.matchAll(MUSE_COOKIE)) seen.add(match[1] as string)
     return [...seen]
   }
+  const readKeys = options.keys
   let keys: readonly string[] = []
-  let stale = options.keys !== undefined
-  const changed = (): void => { stale = options.keys !== undefined }
+  let stale = true
+  const changed = (): void => { stale = true }
   ctx.on('credentials/record-updated', changed)
   ctx.on('credentials/reference-updated', changed)
   const storedKeys = async (): Promise<readonly string[]> => {
-    if (!stale || options.keys === undefined) return keys
+    if (readKeys === undefined || !stale) return keys
     stale = false
     try {
-      keys = [...new Set((await options.keys()).filter(key => key.length >= MIN_KEY_LENGTH))]
+      keys = [...new Set((await readKeys()).filter(key => key.length >= MIN_KEY_LENGTH))]
     } catch (_error) {
       // The values could not be listed: keep masking the last list and read again at the next result.
       stale = true

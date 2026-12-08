@@ -118,7 +118,8 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
-  const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
+  const watchRoot = join(root, 'jubian', 'generation-watches')
+  const store = new GenerationWatchStore(watchRoot)
   const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, false)
   if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
@@ -131,7 +132,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber }
+  return { ctx: current, root, requests, agent, store, watchRoot, ledger, plan, invoke, workspace, directoryFiber }
 }
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
@@ -175,8 +176,8 @@ it('keeps the original key available for reconciliation when its watch cannot be
   const key = f.plan.idempotencyKey
   const runId = createHash('sha256').update(JSON.stringify([f.agent.id, [key]])).digest('hex')
   const checkpoint = `${runId}.json`
-  const path = join(f.store.root, checkpoint)
-  await mkdir(f.store.root, { recursive: true })
+  const path = join(f.watchRoot, checkpoint)
+  await mkdir(f.watchRoot, { recursive: true })
   await writeFile(path, '{incomplete')
 
   const result = await f.invoke({ method: 'submit_video_batch', video_previews: [{ preview_path: f.plan.preview_path, idempotency_key: key }] })

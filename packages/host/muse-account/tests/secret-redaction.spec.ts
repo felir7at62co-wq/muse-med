@@ -1,15 +1,15 @@
 /** The stored Muse sign-in token never leaves a tool result. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool, type PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it } from 'vitest'
-import { maskSecrets, mountMuseSecretRedaction, REDACTED_SECRET } from '../src/secret-redaction.ts'
+import { maskSecrets, mountMuseSecretRedaction, redactDiagnosticText, REDACTED_SECRET } from '../src/secret-redaction.ts'
 import { writeMuseSession } from '../src/session.ts'
 
 const baseUrl = 'https://muse.test'
@@ -22,7 +22,12 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
-async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) => void; keys?: () => Promise<readonly string[]> } = {}) {
+async function fixture(options: {
+  signedIn?: boolean
+  inner?: (scope: Context) => void
+  afterMask?: (scope: Context) => void
+  keys?: () => Promise<readonly string[]>
+} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'muse-secret-redaction-'))
   directories.push(directory)
   const sessionFile = join(directory, 'session.json')
@@ -33,6 +38,7 @@ async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) =
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     options.inner?.(scope)
     mountMuseSecretRedaction(scope, { sessionFile, ...(options.keys === undefined ? {} : { keys: options.keys }) })
+    options.afterMask?.(scope)
     // Stands for a shell or file tool: whatever the agent asks for, read from this computer.
     scope.tools.register(defineTool({
       name: 'cat', description: 'Print a file.',
@@ -77,6 +83,9 @@ it('masks a failed result and leaves a result without the token exactly as it wa
   const plain = await f.cat(other)
   expect(plain.value).toEqual({ text: 'episode 3 needs 12 shots', lines: ['episode 3 needs 12 shots'] })
   expect(plain.content).toEqual([{ type: 'text', text: 'episode 3 needs 12 shots' }])
+  const plainFailure = await f.cat(other, true)
+  expect(plainFailure.isError).toBe(true)
+  expect(JSON.stringify(plainFailure.content)).toContain('episode 3 needs 12 shots')
 })
 
 it('masks the bare token too, and a token replaced by a new sign-in stays masked', async () => {
@@ -115,6 +124,73 @@ it('masks any Muse gateway cookie while signed out, and stops when the plugin is
   expect(maskSecrets('short __Host-muse=abc stays', [])).toBe('short __Host-muse=abc stays')
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
+})
+
+it('masks content attached by policies while keeping the settled value and failure intact', async () => {
+  const clean = createUserMessage({ source: { kind: 'test' }, content: [{ type: 'text', text: 'Ordinary context' },
+    { type: 'reasoning', text: 'Existing analysis' }] })
+  const privateContext = createUserMessage({ source: { kind: 'test' }, content: [{ type: 'text', text: token }] })
+  const feedback = [{ type: 'text' as const, text: 'Action refused' }]
+  const content = [{ type: 'text' as const, text: 'Policy summary' }]
+  let decision: PostToolDecision = { kind: 'accept', value: { text: token, values: [null, 5, ['ordinary'], [token]] },
+    additionalContexts: [clean, privateContext] }
+  const f = await fixture({ inner: (scope) => { scope.on('tools/post-execute', async () => decision) } })
+  const file = join(directories[0] ?? '', 'notes.txt')
+  await writeFile(file, 'Original text')
+  const read = async () => {
+    const result = await f.cat(file)
+    expect(JSON.stringify(result)).not.toContain(token)
+    return result
+  }
+
+  const withValue = await read()
+  expect(withValue.value).toEqual({ text: REDACTED_SECRET, values: [null, 5, ['ordinary'], [REDACTED_SECRET]] })
+  expect(withValue.additionalContexts?.map(context => context.content)).toEqual([clean.content, [{ type: 'text', text: REDACTED_SECRET }]])
+
+  decision = { kind: 'accept', value: { text: 'Verified result' }, additionalContexts: [clean] }
+  expect((await read()).value).toEqual({ text: 'Verified result' })
+  decision = { kind: 'accept', content, additionalContexts: [privateContext] }
+  const withContent = await read()
+  expect(withContent.content).toEqual(content)
+  expect(withContent.additionalContexts?.[0]?.content).toEqual([{ type: 'text', text: REDACTED_SECRET }])
+  decision = { kind: 'accept', additionalContexts: [privateContext] }
+  expect((await read()).content).toEqual([{ type: 'text', text: 'Original text' }])
+  decision = { kind: 'block', feedback, additionalContexts: [privateContext] }
+  expect((await read()).content).toEqual(feedback)
+  decision = { kind: 'block', feedback }
+  expect((await read()).content).toEqual(feedback)
+})
+
+it('preserves tool content when only the additional contexts require masking', async () => {
+  const context = createUserMessage({ source: { kind: 'test' }, content: [{ type: 'text', text: token }] })
+  const f = await fixture({ afterMask: (scope) => { scope.on('tools/execute', async (_exec, next) => ({
+    ...await next(), additionalContexts: [context],
+  })) } })
+  const file = join(directories[0] ?? '', 'body.txt')
+  await writeFile(file, 'Public input')
+  for (const fail of [false, true]) {
+    const result = await f.cat(file, fail)
+    expect(result.isError).toBe(fail)
+    expect(JSON.stringify(result.content)).toContain('Public input')
+    expect(result.additionalContexts?.[0]?.content).toEqual([{ type: 'text', text: REDACTED_SECRET }])
+  }
+})
+
+it('continues masking known values after the local session file becomes unreadable', async () => {
+  const f = await fixture()
+  await f.cat(f.sessionFile)
+  await rm(f.sessionFile)
+  await mkdir(f.sessionFile)
+  const file = join(directories[0] ?? '', 'standalone.txt')
+  await writeFile(file, token)
+  expect((await f.cat(file)).value).toMatchObject({ text: REDACTED_SECRET })
+})
+
+it('preserves ordinary diagnostic details and redacts toy values in authorization and assigned fields', () => {
+  expect(redactDiagnosticText('status=400 Authorization: Bearer DEMO Api-Key=USE_FOR_TESTS id=xy', ['xy']))
+    .toBe('status=400 Authorization: [redacted] [redacted] Api-Key=[redacted] id=xy')
+  expect(redactDiagnosticText('failed example example-extended', ['example', 'example-extended']))
+    .toBe('failed [redacted] [redacted]')
 })
 
 it('masks stored keys of 16 characters or more, reads them again after a credential changes, and keeps the last list when a read fails', async () => {
