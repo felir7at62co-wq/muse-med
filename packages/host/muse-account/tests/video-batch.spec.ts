@@ -2,6 +2,7 @@
 import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import * as Timers from 'node:timers/promises'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
@@ -10,6 +11,8 @@ import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
 import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
+
+vi.mock('node:timers/promises', async importOriginal => ({ ...await importOriginal<typeof Timers>() }))
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
 afterEach(async () => {
@@ -1006,6 +1009,58 @@ it('uploads a reference without supplying a first frame to the gateway', async (
   expect(upload.mock.calls.map(([cwd, path]) => [cwd, path])).toEqual([['/work', 'reference.png']])
   expect(submitted[0]?.body).toMatchObject({ refs: ['up-reference.png'] })
   expect(submitted[0]?.body).not.toHaveProperty('first_frame')
+})
+
+it('halts before any upload or charge when a file draft reaches the worker without a directory', async () => {
+  const { client } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: '邮局内景', duration_sec: 5, files: ['reference.png'] }] }],
+  })
+  const displayedWithoutWarning = { ...draft, needsFolder: false }
+  const start = await batches.start(displayedWithoutWarning, { sessionId: 'fixture-session', cwd: undefined })
+  expect(await settled(batches, start.batch_id)).toMatchObject({
+    state: 'stopped', totals: { failed: 1 }, stop: { reason: 'failed', text: '需要在一个有工作目录的对话里使用本机文件。' },
+  })
+  expect(upload).not.toHaveBeenCalled()
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('reports an unexpected polling failure and retains the accepted job for inspection', async () => {
+  const { client, submitted } = gateway()
+  const { batches, warn } = await setup(client)
+  const failure = new Error('fixture polling clock failed')
+  const delay = vi.spyOn(Timers, 'setTimeout').mockRejectedValueOnce(failure)
+  try {
+    const start = await started(batches, [episode('1', [5])])
+    expect(await settled(batches, start.batch_id)).toMatchObject({
+      state: 'stopped', totals: { running: 1 }, stop: { reason: 'failed', text: '出片后台出错。' },
+    })
+    expect(batches.view(start.batch_id, '1').shots?.[0]?.job_id).toBe(`job-${start.batch_id}-1`)
+    expect(submitted).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith(`muse-account: video batch ${start.batch_id} stopped after an unexpected failure`, failure)
+  } finally { delay.mockRestore() }
+})
+
+it('points to the uncertain shot after earlier shots completed and a read-back still cannot confirm it', async () => {
+  const { client, submitted } = gateway()
+  const submit = client.submit.getMockImplementation()
+  if (!submit) throw new Error('Fixture gateway submission implementation missing')
+  client.submit.mockImplementation(async (...args) => {
+    if (args[2].prompt === '第1集第2镜') throw new MuseGenerationError('uncertain')
+    return await submit(...args)
+  })
+  const { batches } = await setup(client)
+  const initial = await started(batches, [episode('1', [5, 5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ totals: { done: 1, uncertain: 1 } })
+
+  const draft = await batches.replan(initial.batch_id, {})
+  await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({
+    state: 'stopped', stop: { reason: 'uncertain', episode: '1', shot: '2' }, totals: { done: 1, uncertain: 1 },
+  })
+  expect(keys(submitted, initial.batch_id)).toEqual(['-1'])
 })
 
 it('stops the workspace upload queue when its first reference fails', async () => {

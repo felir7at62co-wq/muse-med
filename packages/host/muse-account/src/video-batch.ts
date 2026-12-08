@@ -1412,8 +1412,13 @@ export class MuseVideoBatches {
     const all = shotsOf(record)
     record.state = all.every(({ shot }) => shot.state === 'done') ? 'done' : 'stopped'
     if (record.state === 'stopped' && record.stop === undefined) {
-      const uncertain = all.find(({ shot }) => shot.state === 'uncertain')
-      record.stop = { reason: 'uncertain', ...(uncertain === undefined ? {} : { episode: uncertain.episode.episode, shot: uncertain.shot.shot }) }
+      record.stop = { reason: 'uncertain' }
+      for (const { episode, shot } of all) {
+        if (shot.state !== 'uncertain') continue
+        record.stop.episode = episode.episode
+        record.stop.shot = shot.shot
+        break
+      }
     }
     record.finished_at = new Date().toISOString()
     this.live.delete(record.batch_id)
