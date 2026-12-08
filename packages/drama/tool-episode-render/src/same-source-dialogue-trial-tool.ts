@@ -28,7 +28,7 @@ export function registerSameSourceDialogueTrialTool(scope: Context, settings: Re
   verifyClip: LocalClipRepairVerifier): void {
   scope.tools.register(defineTool({
     name: 'drama_trial_same_source_dialogue',
-    description: '在已由 drama_repair_clip 换序并回读画面的同一支候选内，做一个可试听的同源单音替换实验。'
+    description: '在已由 drama_repair_clip 换序并回读画面的同一支候选内，做一个可试听的同源单音替换实验。结果只是试听候选：保留原片、试听回执和待核结果，读音和听感对不对要另有证据，不能直接当正式成片归档。'
       + '使用换序后的48kHz时钟，画面、时长及窗外声音保持原样。'
       + '返回独立待验文件和技术回执，不登记读音通过，不用于正式选源。',
     parameters: {

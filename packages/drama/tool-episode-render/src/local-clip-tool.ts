@@ -53,7 +53,7 @@ export const regionalEvidence = {
 export function registerLocalClipTool(scope: Context, settings: RenderSettings, verifyVisualRepair?: VisualRepairEvidenceVerifier): void {
   scope.tools.register(defineTool({
     name: 'drama_repair_clip',
-    description: '在同一原片上同步裁切画面和原声，或用完整源帧范围换序。返回新候选和来源回执。'
+    description: '在同一原片上同步裁切画面和原声，或用完整源帧范围换序。返回新候选和来源回执。换序时画面和原声按同一个时钟一起重排；选源审核时保存回执里实际的 frame_order，再按它重新生成字幕时间。'
       + '先实看原片并核定帧边界，处理后重新审看实际输出，并用当前选片重做字幕对齐。'
       + '工具在本地处理，保留原片，复验由当前会话另行完成。',
     parameters: {
