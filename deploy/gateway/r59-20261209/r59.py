@@ -65,7 +65,7 @@ ASR limits only when asked), and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = 'ab7e96ef0b6fe513a5eb78d6f249c9e9b8534ec5'
+COMMIT = '79e1a1a1413e8a181fe6553fe1cbf2859c36466f'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261208-r57'; NEW = f'{R}/20261209-r59'
