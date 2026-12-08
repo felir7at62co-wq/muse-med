@@ -24,6 +24,16 @@ curl --unix-socket /run/muse-data/backup.sock -X POST 'http://localhost/backup/p
 curl --unix-socket /run/muse-data/backup.sock -X POST 'http://localhost/backup/resume'
 ```
 
+## The backup script
+
+`deploy/data-backup.sh run` runs on the server as root and copies the data directory into `backups/mirror/live` and the `access/` directory into `backups/mirror/access`. It takes the release lock `/srv/muse-data-web/.release.lock`, so it never overlaps a release or another backup, and `data-backup.sh check` tests every precondition without copying: the service is active, the socket answers and is idle, and there is room beside the mirror.
+
+1. Hot passes: `rsync` while the station keeps writing, repeated until one takes at most `MUSE_BACKUP_HOT_TARGET_SECONDS` (default 10). The result of a hot pass is not a backup.
+2. `POST /backup/pause`, then a delta copy of the PGlite files, a checksum pass over the files changed since the last hot pass began, and a comparison of every file's name, size and modification time between source and copy.
+3. `POST /backup/resume`. A resume that answers `409` means the pause had ended by itself before the copy was done, and the backup is marked failed.
+
+`backups/mirror/STATE` starts with `INCONSISTENT` while a backup runs or after one failed, and with `CONSISTENT` only after the comparison and the resume both succeeded. The script resumes the station on any failure. Settings come from `MUSE_BACKUP_*` environment variables whose defaults are the cloud's paths; the top of the script lists them. Exit status 3 means a precondition failed and nothing was touched.
+
 ## What the pause guarantees
 
 The held transaction writes nothing, and the checkpoint has flushed every earlier change, so the PGlite files in the data directory stay as they are until the release. A copy made inside the pause opens like a database that was shut down right after a checkpoint: start-up has no log to replay.
