@@ -401,7 +401,7 @@ it('refuses publication if the confinement service disappears after the workspac
   const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
   client.download.mockImplementationOnce(async (_id, _index, save) => {
     let sandboxReads = 0
-    const lookup = vi.spyOn(reflector, 'get').mockImplementation((name, strict) => {
+    const lookup = vi.spyOn(reflector, 'get').mockImplementation((name, strict): unknown => {
       if (name === 'sandbox' && ++sandboxReads > 1) return undefined
       return get(name, strict)
     })
