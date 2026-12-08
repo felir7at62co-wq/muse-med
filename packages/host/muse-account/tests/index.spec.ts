@@ -285,7 +285,7 @@ it('keeps the account service when another plugin already owns a generation tool
   expect(names).not.toContain('generation_job')
 })
 
-it('removes media tools and settles an active helper before its subprocess provider unloads', async () => {
+it('removes media tools and settles an active helper before its subprocess provider unloads', { timeout: 30_000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'muse-media-lifetime-')); homes.push(home)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)

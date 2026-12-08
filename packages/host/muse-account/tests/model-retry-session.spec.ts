@@ -10,6 +10,7 @@ import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import type { NormalRetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as modelErrors from '../src/model-errors.ts'
 import { MuseModels } from '../src/models.ts'
 import { writeMuseSession } from '../src/session.ts'
 import { oldSessionFixture, waitForIdle } from './model-routing-fixture.ts'
@@ -174,4 +175,18 @@ it('logs the original class, code and a quote-free message when a client excepti
     + ' code="REQUEST_HEADERS" message="pi-ai request header preparation failed for provider …"',
   ])
   expect(warnings.join('\n')).not.toContain('Secret')
+})
+
+it('logs a provider finish with an unrecognized error using only the available structured facts', async () => {
+  const { ctx, agent, server } = await harness([{ events: textEvents }])
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  const filter = modelErrors.safeMuseModelStream
+  vi.spyOn(modelErrors, 'safeMuseModelStream').mockImplementationOnce((_source, report) => filter(async function* () {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'unrecognized code', message: 'Supplier diagnostic' } } }
+  }, report))
+  const events = await send(ctx, agent)
+  expect(server.requests).toHaveLength(0)
+  expect(of(events, 'turn/end').map(event => event.data.reason)).toMatchObject([{ kind: 'error', error: { code: 'UNKNOWN' } }])
+  expect(warn).toHaveBeenCalledWith(`Muse model failure reported as UNKNOWN: provider="${ROUTE}" model="${MODEL}"`
+    + ' source=finish errorClass=null code=null message=null')
 })

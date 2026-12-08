@@ -73,6 +73,42 @@ it('requests the catalog for the login that replaced the account during retired-
   expect(f.ctx.llm.listProviders().map(provider => provider.id)).toEqual(['muse-cloud-studio'])
 })
 
+it('skips a catalog fetch when the saved login changes between the two authorization reads', async () => {
+  const f = await fixture()
+  const readSession = sessionStorage.readMuseSession
+  vi.spyOn(sessionStorage, 'readMuseSession').mockImplementationOnce(async (...args) => {
+    const previous = await readSession(...args)
+    await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, username: 'bob', cookie: '__Host-muse=bob-session' })
+    return previous
+  })
+  await f.models.refresh()
+  expect(f.fetcher).not.toHaveBeenCalled()
+  expect(f.ctx.llm.listProviders()).toEqual([])
+
+  await f.models.refresh()
+  expect(f.fetcher).toHaveBeenCalledOnce()
+  expect(new Headers(f.fetcher.mock.calls[0]?.[1]?.headers).get('cookie')).toBe('__Host-muse=bob-session')
+  expect(f.ctx.llm.listProviders().map(provider => provider.id)).toEqual(['muse-cloud-studio'])
+})
+
+it('stops a refresh when withdrawing its old adapters triggers disposal', async () => {
+  const f = await fixture()
+  await f.models.refresh()
+  await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, username: 'bob', cookie: '__Host-muse=bob-session' })
+  let disposal: Promise<void> | undefined
+  const off = f.ctx.on('llm/adapters-updated', () => {
+    off()
+    disposal = f.models.dispose()
+  })
+  try {
+    await f.models.refresh()
+    expect(disposal).toBeDefined()
+    await disposal
+    expect(f.fetcher).toHaveBeenCalledOnce()
+    expect(f.ctx.llm.listProviders()).toEqual([])
+  } finally { off() }
+})
+
 it('ignores an old provider-catalog rejection after a new login replaces the account', async () => {
   const f = await fixture()
   await f.models.refresh()

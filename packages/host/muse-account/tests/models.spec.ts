@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { createAssistantMessage, createToolResultMessage, createUserMessage, LlmAdapter, LlmError, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createAssistantMessage, createMessage, createToolResultMessage, createUserMessage, LlmAdapter, LlmError,
+  ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { MuseModels } from '../src/models.ts'
@@ -296,15 +297,17 @@ it('completes catalog refresh while preserving a newer model selection committed
   }
 })
 
-it('stops waiting for the initial-default write on disposal, so an unload that waits for the refresh finishes', async () => {
+it.each(['before waiting', 'while waiting'] as const)('finishes a refresh when disposal begins %s for the initial-default write', async (when) => {
   const fixture = await directProviderFixture(false)
   await login()
   let entered!: () => void, release!: () => void
   const started = new Promise<void>((resolve) => { entered = resolve })
   const gate = new Promise<void>((resolve) => { release = resolve })
   const replace = fixture.ctx.settings.replace.bind(fixture.ctx.settings)
+  let disposal: Promise<void> | undefined
   // Holds the write the way a Loader that is unloading this plugin holds it.
   vi.spyOn(fixture.ctx.settings, 'replace').mockImplementation(async (...args) => {
+    if (when === 'before waiting') disposal = models.dispose()
     entered(); await gate; await replace(...args)
   })
   models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
@@ -312,7 +315,7 @@ it('stops waiting for the initial-default write on disposal, so an unload that w
   const refreshing = models.refresh()
   try {
     await started
-    await expect(models.dispose()).resolves.toBeUndefined()
+    await expect(disposal ?? models.dispose()).resolves.toBeUndefined()
     await expect(refreshing).resolves.toBeUndefined()
   } finally {
     release()
@@ -1232,6 +1235,16 @@ it('does not repair a newly announced Agent after account ownership has been dis
   } finally { release.resolve(undefined); await creating; off() }
 })
 
+it('preserves a personal model on Agent startup when there is no saved Muse login', async () => {
+  const fixture = await oldSessionFixture(true)
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(suppliedCatalog))
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000, fetcher })
+  const selection = { provider: 'deepseek-official', model: 'deepseek-flash' }
+  const agent = await fixture.driver.create(SessionId('startup-without-muse-login'), selection, { cwd: root })
+  expect(agent.model.current()).toEqual(selection)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
 it('repairs an externally registered startup Agent using the account-owned cancellation signal', async () => {
   const fixture = await oldSessionFixture(false); await login()
   models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
@@ -1508,6 +1521,24 @@ it.each([
   })]))
   expect(server.headers[0]?.authorization).toBe('Bearer alice-session')
   expect(server.paths).toEqual([`/api/desktop-models/${provider}/chat/completions`])
+})
+
+it('forwards a mid-conversation system message to a compatible 剧变 Flash route', async () => {
+  const server = await mockServer([{ events: textEvents }])
+  await login('alice', server.url)
+  const model = 'deepseek-v4.1-flash'
+  models = new MuseModels(ctx, { baseUrl: server.url, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json({ providers: [{ id: 'jubian', name: '剧变', models: [{
+      id: model, name: model, contextWindow: 128000, maxTokens: 8192, input: ['text'], reasoningEfforts: false,
+    }] }] }) })
+  await models.refresh()
+  const user = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  const system = createMessage({ role: 'system', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'Updated instructions' }] })
+  const result = await assemble(ctx, { provider: 'muse-cloud-jubian', model, messages: [user('first'), system, user('next')] })
+  expect(result.finish).toEqual({ kind: 'stop' })
+  expect(server.requests[0]).toMatchObject({ messages: [
+    { role: 'user', content: 'first' }, { role: 'system', content: 'Updated instructions' }, { role: 'user', content: 'next' },
+  ] })
 })
 
 it('gives every account route the configured retry policy', async () => {
