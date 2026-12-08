@@ -13,7 +13,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
-import type { MuseConsoleAbility } from '../src/console.ts'
+import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
+import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 
 const contexts: Context[] = []
 let home: string
@@ -87,12 +88,17 @@ async function muse(argv: string[], env: Record<string, string>) {
 }
 
 /** One raw request line on the socket and its reply. */
-async function raw(socket: string, line: string): Promise<Record<string, unknown>> {
+async function raw(socket: string, line: string, halfClose = false): Promise<Record<string, unknown>> {
   return await new Promise((resolve, reject) => {
     let text = ''
-    const connection = connect(socket, () => { connection.write(line) })
+    const connection = connect(socket, () => {
+      if (halfClose) connection.end(line)
+      else connection.write(line)
+    })
     connection.on('data', (chunk) => { text += chunk.toString('utf8') })
-    connection.on('end', () => { resolve(JSON.parse(text) as Record<string, unknown>) })
+    connection.on('end', () => {
+      try { resolve(JSON.parse(text) as Record<string, unknown>) } catch (error: unknown) { reject(error) }
+    })
     connection.on('error', reject)
   })
 }
@@ -164,6 +170,66 @@ it('refuses a change, an export, an unknown credential and a malformed request o
   })
   expect(replies.map(reply => reply.code)).toEqual(['change-not-in-v1', 'not-in-v1', 'turn-ended', 'invalid-request'])
   expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('returns the catalog, preserves the console refusal reason, and handles a half-closed command', async () => {
+  const { call, client } = await setup('owner')
+  const checked = await call(async (env) => {
+    const socket = env.DSH_MUSE_SOCKET ?? ''
+    const request = (operation: string) => JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: operation, args: {} })
+    const catalog = process.platform === 'win32'
+      ? await raw(socket, request('abilities') + '\n')
+      : await raw(socket, request('abilities'), true)
+    expect(catalog).toMatchObject({ ok: true, abilities: { me: LIST.me } })
+    client.abilities.mockRejectedValueOnce(new MuseConsoleError('sign-in-required', 'Sign in on the account page.'))
+    expect(await raw(socket, request('abilities') + '\n')).toMatchObject({
+      ok: false, code: 'sign-in-required', reason: 'Sign in on the account page.',
+    })
+    client.abilities.mockRejectedValueOnce(new Error('Local fixture connection ended.'))
+    expect(await raw(socket, request('abilities') + '\n')).toMatchObject({ ok: false, code: 'unavailable' })
+    expect(await raw(socket, request('scripts.missing') + '\n')).toMatchObject({ ok: false, code: 'not-found' })
+    client.abilities.mockResolvedValueOnce({ ...LIST,
+      abilities: [ability('usage.person', { available: false, reason: 'Temporarily offline.' })] })
+    expect(await raw(socket, request('usage.person') + '\n')).toMatchObject({ ok: false, code: 'not-available', guidance: 'Temporarily offline.' })
+    client.abilities.mockResolvedValueOnce({ ...LIST, abilities: [ability('usage.person', { available: false })] })
+    expect(await raw(socket, request('usage.person') + '\n')).toMatchObject({ ok: false, code: 'not-available' })
+    client.ability.mockRejectedValueOnce(new MuseConsoleError('forbidden', 'This view requires a lead.'))
+    expect(await raw(socket, request('usage.person') + '\n')).toMatchObject({
+      ok: false, code: 'forbidden', reason: 'This view requires a lead.',
+    })
+    expect(await raw(socket, '{"version":2}\n')).toMatchObject({ ok: false, code: 'invalid-request' })
+    return ''
+  })
+  expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
+})
+
+it('gives an outside turn guidance when the console candidate result cannot be projected', async () => {
+  const { call, client } = await setup('elsewhere')
+  client.ability.mockResolvedValueOnce({ version: 2, at: 5, do: 'tasks.candidates', result: { name: 'incomplete response' } })
+  const checked = await call(async (env) => {
+    const request = { version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.candidates', args: {} }
+    expect(await raw(env.DSH_MUSE_SOCKET ?? '', JSON.stringify(request) + '\n')).toMatchObject({ ok: false, code: 'unreadable' })
+    return ''
+  })
+  expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
+})
+
+it('ends a request exceeding the configured byte limit without consulting the console', async () => {
+  const { call, client } = await setup('owner')
+  const checked = await call(async (env) => {
+    const bytes = await new Promise<number>((resolve, reject) => {
+      const socket = connect(env.DSH_MUSE_SOCKET ?? '', () => { socket.end(' '.repeat(TURN_REQUEST_MAX_BYTES + 1)) })
+      let received = 0
+      socket.on('data', (chunk) => { received += Buffer.byteLength(chunk) })
+      socket.on('error', reject)
+      socket.on('close', () => { resolve(received) })
+    })
+    expect(bytes).toBe(0)
+    return ''
+  })
+  expect(checked.isError, JSON.stringify(checked.content)).toBe(false)
+  expect(client.ability).not.toHaveBeenCalled()
+  expect(client.abilities).not.toHaveBeenCalled()
 })
 
 it('keeps the socket private to this user, and unloading removes it and the variables', async () => {
