@@ -388,6 +388,19 @@ function seedScript(state,{title='导出太慢',episodes=3}={}){
  return {id:Number(stored.id??row.id),version:Number(row.current_version)};
 }
 
+test('scripts.read gives each episode its 字数 (letters and digits, the production count) beside its Chinese characters and its whole length',async()=>{
+ const fixture=await readFixture();
+ try{
+  const {id}=seedScript(fixture.state(),{title:'数字数',episodes:2});
+  const reader=fixture.contextOfViewer('u3'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const read=await abilities.get('scripts.read').run(reader,{id});
+  assert.deepEqual(read.episodes.episodes.map(episode=>[episode.words,episode.han,episode.content.length]),[[6,5,6],[6,5,6]],'第1集的正文: 6 letters and digits, 5 Chinese characters');
+  assert.equal(read.script.words,12);
+  assert.match(shown(abilities.get('scripts.read')).summary,/每集带字数 `words`（不含标点，生产标准按它算/);
+  assert.match(shown(abilities.get('scripts.list')).summary,/字数（不含标点，`words`，生产标准的口径）、字符数（含标点，`chars`）/);
+ } finally{fixture.close();}
+});
+
 test('a script change is planned from the drama and performed through the action\'s own rule',async()=>{
  const fixture=await readFixture();
  try{
@@ -408,8 +421,16 @@ test('a script change is planned from the drama and performed through the action
   assert.equal(listed.hold.progress,null);
   assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold.nextStep,listed.hold.nextStep,'scripts.read says the same');
   assert.equal((await script.get('scripts.list').run(claimer,{who:'free'})).rows.some(row=>row.id===id),false,'who=free leaves a held drama out');
-  // A second claim is refused as a plan, before anything is written.
-  await assert.rejects(()=>script.get('scripts.claim').plan(claimer,{id}),error=>error.code==='conflict');
+  // The same group choosing again (a retry, a repeat) gets the first answer back and nothing is written twice.
+  const again=await script.get('scripts.claim').plan(claimer,{id});
+  assert.match(again.card,/已经是.+选的（.+），没有再做一遍/);
+  const repeated=await script.get('scripts.claim').commit(claimer,again);
+  assert.equal(repeated.changed,false);
+  assert.equal(repeated.task,null,'no second task row');
+  assert.equal(repeated.claim.account,'u3');
+  // Another group's person is refused as a plan, before anything is written, and the answer says who holds it.
+  await assert.rejects(()=>script.get('scripts.claim').plan(fixture.contextOfViewer('u4'),{id}),error=>error.code==='conflict'&&/已经被.+选了/.test(error.reason));
+  assert.deepEqual(failureOf(Object.assign(Error('conflict'),{code:'conflict',reason:'已经被一组选了'})),{error:'conflict',reason:'已经被一组选了'});
   // After the claim, the claimant may change the script; someone outside the drama may not.
   assert.equal(await script.get('scripts.finalize').plan(claimer,{id,version}).then(plan=>plan.version),version);
   const outsider=fixture.contextOfViewer('u4');
@@ -658,6 +679,101 @@ test('a task change says what each field becomes and refuses a version someone e
   assert.match(undo.card,/撤回任务表的改动：1 批/);
   await list.get('tasks.undo').commit(user,undo);
   assert.equal(fixture.state().prepare('SELECT note FROM tasks WHERE id=?').get(task.id).note,'先做前六集');
+ } finally{fixture.close();}
+});
+
+test('tasks.list answers in pages, cuts a long note and says so, and gives the whole note on request',async()=>{
+ const fixture=await readFixture();
+ try{
+  const user=fixture.contextOfViewer('u2');
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const long='备'.repeat(300);
+  for(const title of ['甲戏','乙戏','丙戏'])await list.get('tasks.create').commit(user,await list.get('tasks.create').plan(user,{fields:{title,episodes:3,note:long}}));
+  const first=await list.get('tasks.list').run(user,{limit:2});
+  assert.equal(first.rows.length,2);
+  assert.ok(first.total>=3);
+  assert.equal(first.next,'2');
+  assert.equal(first.rows[0].note_more,true);
+  assert.equal(Array.from(first.rows[0].note).length,201,'200 characters and the cut mark');
+  const second=await list.get('tasks.list').run(user,{limit:2,cursor:first.next});
+  assert.equal(second.rows.length,Math.min(2,first.total-2));
+  assert.equal(new Set([...first.rows,...second.rows].map(row=>row.id)).size,first.rows.length+second.rows.length,'a page starts where the last ended');
+  const whole=await list.get('tasks.list').run(user,{limit:1,note_full:true});
+  assert.equal(whole.rows[0].note,long);
+  assert.equal(whole.rows[0].note_more,undefined);
+  const all=await list.get('tasks.list').run(user,{});
+  assert.equal(all.rows.length,all.total,'under the default page everything is there');
+  assert.equal(all.next,null);
+ } finally{fixture.close();}
+});
+
+test('a script the folder library took in as 定稿 is marked as not confirmed by anyone, and a lead can take it back out',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'转写收口'});
+  // What the folder sync leaves: 定稿 from its description, nobody behind it.
+  state.prepare("UPDATE scripts SET status='final',source='folder',final_by=NULL,final_at=NULL WHERE id=?").run(id);
+  const lead=fixture.contextOfViewer('u2'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const row=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(row.final_unconfirmed,true);
+  assert.match(row.status_note,/入库时按旧规矩记为定稿，没有人在管理台确认/);
+  assert.equal(Object.hasOwn(row,'final_by'),false,'the account stays out of the list');
+  assert.equal((await abilities.get('scripts.read').run(lead,{id})).script.final_unconfirmed,true);
+  // Taking it back out works although nobody finalized it; a script that is not final says so.
+  const plan=await abilities.get('scripts.unfinal').plan(lead,{id});
+  await abilities.get('scripts.unfinal').commit(lead,plan);
+  assert.equal(state.prepare('SELECT status FROM scripts WHERE id=?').get(id).status,'checking');
+  const after=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(after.final_unconfirmed,undefined);
+  assert.match(after.status_note,/没有验收记录或放行条的记待查/);
+  state.prepare("UPDATE scripts SET status='final',final_by=?,final_basis=? WHERE id=?").run('主编1','README.md「验收记录（主编1 实跑）」',id);
+  const reviewed=(await abilities.get('scripts.list').run(lead,{q:'转写收口'})).rows.find(item=>item.id===id);
+  assert.equal(reviewed.final_unconfirmed,undefined);
+  assert.match(reviewed.status_note,/凭 README\.md「验收记录（主编1 实跑）」算定稿，复核：主编1/);
+  state.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_basis=NULL WHERE id=?").run(id);
+  await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{id}),error=>error.code==='invalid'&&/不是定稿/.test(error.reason));
+  await assert.rejects(()=>abilities.get('scripts.unfinal').plan(lead,{scriptId:id}),error=>error.code==='invalid'&&/参数 id/.test(error.reason));
+ } finally{fixture.close();}
+});
+
+test('a final script with versions after the final one says so to Muse, and one without says nothing about it',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'定稿过的剧'}),quiet=seedScript(state,{title:'没变过的剧'}).id;
+  state.prepare("UPDATE scripts SET status='final',final_version=1,current_version=3 WHERE id=?").run(id);
+  state.prepare("UPDATE scripts SET status='final',final_version=1 WHERE id=?").run(quiet);
+  const lead=fixture.contextOfViewer('u2'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const listed=(await abilities.get('scripts.list').run(lead,{q:'定稿过的剧'})).rows.find(row=>row.id===id);
+  assert.equal(listed.versions_after_final,2);
+  assert.equal(listed.final_version,1);
+  assert.match(listed.status_note,/这本已经定稿（定稿的是第 1 版），之后又多了 2 个新版本；你的修改记成新版本，等复核/);
+  assert.equal((await abilities.get('scripts.read').run(lead,{id})).script.versions_after_final,2);
+  const calm=(await abilities.get('scripts.list').run(lead,{q:'没变过的剧'})).rows.find(row=>row.id===quiet);
+  assert.deepEqual([calm.versions_after_final,calm.status_note],[undefined,undefined]);
+ } finally{fixture.close();}
+});
+
+test('scripts.list takes a page size and a brief form that keeps what picks a script out',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  for(const title of ['一号剧','二号剧','三号剧'])seedScript(state,{title});
+  const claimer=fixture.contextOfViewer('u3');
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const held=seedScript(state,{title:'有人做的剧'}).id;
+  await abilities.get('scripts.claim').commit(claimer,await abilities.get('scripts.claim').plan(claimer,{id:held}));
+  const page=await abilities.get('scripts.list').run(claimer,{limit:2,brief:true});
+  assert.equal(page.rows.length,2);
+  assert.ok(page.total>=4&&page.next==='2');
+  for(const row of page.rows)assert.deepEqual(Object.keys(row).sort(),['episodes','hold','id','kind','state','status','title']);
+  const mine=(await abilities.get('scripts.list').run(claimer,{brief:true,q:'有人做'})).rows;
+  assert.equal(mine.length,1);
+  assert.match(mine[0].hold.who,/ · Muse$/);
+  assert.equal(Object.hasOwn(mine[0].hold,'nextStep'),false,'brief leaves the next step to scripts.read');
+  const full=(await abilities.get('scripts.list').run(claimer,{q:'有人做'})).rows[0];
+  assert.ok(full.hold.nextStep,'the default list stays whole');
  } finally{fixture.close();}
 });
 

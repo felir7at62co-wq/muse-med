@@ -11,10 +11,11 @@
  * and not on the pages: a script of the 对照考试名单 (exams.mjs) keeps its row but carries `exam`, the entry's sentence,
  * instead of its text.
  */
+import {wordCount} from './words.mjs';
 import {usageData,personData,recordsData,recordsSpend,generationsData,callsData,routeHealth,ledgerUsageData} from './pagedata.mjs';
 import {quotaPeople,quotaQuery,filterQuotaPeople,walletWords} from './quota-people.mjs';
 import {manages,canSee} from './access.mjs';
-import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader,unconfirmedFinal,statusNote,versionsAfterFinal} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {categoryId} from './categories.mjs';
@@ -181,12 +182,15 @@ export const answers={
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
   // 没人做, 我们组的 and 商务购本, as the library's tabs (owner 12-03).
   const tab=ctx.params.get('who'),holdOf=holdReader(ctx);
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,free:tab==='free',groups:tab==='ours'?groupsOf(ctx).mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,free:tab==='free',groups:tab==='ours'?groupsOf(ctx).mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,limit:/^\d{1,3}$/.test(ctx.params.get('limit')??'')?Number(ctx.params.get('limit')):undefined,...libraryFilters(ctx.params,ctx.segments??null)});
   // `who` is who saved the current version, 「人名 · Bot名」 as the pages show it (who.mjs). A drama under exam stays
   // listed with `exam`, so Muse knows it exists and why it cannot be fetched.
   const who=whoFor(ctx),held=heldFor(ctx);
-  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
-   ...held(row.id)===null?{}:{exam:held(row.id)}})),next:listing.next};
+  const rows=listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,final_by,...row})=>({...row,...unconfirmedFinal({...row,final_by})?{final_unconfirmed:true}:{},...versionsAfterFinal(row)>0?{versions_after_final:versionsAfterFinal(row)}:{},...statusNote({...row,final_by})===null?{}:{status_note:statusNote({...row,final_by})},who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim),
+   ...held(row.id)===null?{}:{exam:held(row.id)}}));
+  // `brief` keeps what picks a script out of the list: which one it is, how far it is, and who has it (the rest is in scripts.read).
+  const brief=({id,title,kind,episodes,state,status,hold,exam})=>({id,title,kind,episodes,state,status,hold:hold===null?null:{groupName:hold.groupName,who:hold.who},...exam===undefined?{}:{exam}});
+  return {stats:scriptStats(ctx.state),total:listing.total,rows:ctx.params.get('brief')==='1'?rows.map(brief):rows,next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
@@ -260,11 +264,11 @@ export const answers={
   // A script under exam answers its details without any episode: `episodes` is null and `exam` says why.
   const exam=heldFor(ctx)(id);
   const part=exam!==null?null:getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
-  // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
-  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
+  // Each episode's 字数 (`words`: letters and digits, no punctuation, the count the production standards use), beside its Chinese characters alone (`han`) and its whole length.
+  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,words:wordCount(episode.content),han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,claim,...shown}=script;
-  return {script:{...shown,hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+  return {script:{...shown,...unconfirmedFinal({...shown,final_by})?{final_unconfirmed:true}:{},...versionsAfterFinal(shown)>0?{versions_after_final:versionsAfterFinal(shown)}:{},...statusNote({...shown,final_by})===null?{}:{status_note:statusNote({...shown,final_by})},hold:holdReader(ctx)(found.script.id,claim)},...exam===null?{}:{exam},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
    // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
    madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },

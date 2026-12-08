@@ -457,8 +457,21 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
 });
 
-test('a drama without a workbench project says its videos live on the overview and links there',()=>{
- const html=workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
+test('the workbench 资产 tab fits a picture whole in its frame instead of cutting it (UX-036)',()=>{
+ const html=workbenchBody({base:'/console',name:'剧 A',tab:'assets',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
   cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0});
- assert.match(html,/这部剧还没有工作台视频项目。总览里的视频是直接生成的/);assert.match(html,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览看视频<\/a>/);
+ assert.match(html,/\.was img,\.was \.wempty\{display:block;width:100%;aspect-ratio:3\/4;object-fit:contain;/);
+ assert.doesNotMatch(html,/\.was img,\.was \.wempty\{[^}]*object-fit:cover/);
+});
+
+test('a drama without a workbench project says what its overview holds: videos made outside a project, or none',()=>{
+ const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
+  cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});
+ const some=body(2);
+ assert.match(some,/这部剧还没有工作台视频项目。总览里的 2 条视频是直接生成的/);assert.match(some,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览看视频<\/a>/);
+ for(const none of [body(0),body(undefined)]){
+  assert.match(none,/总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.doesNotMatch(none,/总览里的视频是直接生成的|回总览看视频/,'nothing is promised on the overview when it has no video');
+  assert.match(none,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览<\/a>/);
+ }
 });

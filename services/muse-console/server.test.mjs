@@ -1196,6 +1196,32 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
  }finally{await app.close();}
 });
 
+test('a project\'s pictures are named by their asset card, so a character is found by name and not by the start of its prompt',async()=>{
+ const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
+ const prompt='白底横版人物资产卡，16:9，同一段提示词前缀';
+ const jobs=[
+  {id:'j1',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 林小满',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
+  {id:'j2',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 周远',fen:40,outputs:[{ref:ref(2),kind:'image'}],ago:8000},
+  {id:'j3',account:'u3',project:'雨夜便利店',purpose:'asset',prompt:prompt+' 林小满 二版',fen:40,outputs:[{ref:ref(3),kind:'image'}],ago:7000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ const titles=html=>[...html.matchAll(/class="tile"[^>]*>[^]*?<b>([^<]*)<\/b>/g)].map(match=>match[1]);
+ const app=await serve({jobs,media});
+ try{
+  putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:'雨夜便利店',items:[
+   {id:'character-lin',category:'character',name:'林小满',versions:[{n:1,state:'done',ref:ref(1)},{n:2,state:'done',ref:ref(3)}]},
+   {id:'character-zhou',category:'character',name:'周远',versions:[{n:1,state:'done',ref:ref(2)}]}]}});
+  const page='/console/project?p='+encodeURIComponent('雨夜便利店');
+  for(const path of [page,'/console/assets?p='+encodeURIComponent('雨夜便利店')]){
+   const named=titles(await (await app.get('c',path)).text());
+   assert.deepEqual([...named].sort(),['周远','林小满 · v1','林小满 · v2'],path);
+   assert.match(await (await app.get('c',path)).text(),/\.thumbs:not\(\.tall\) \.pic\{object-fit:contain\}/,'a character sheet fits its frame whole (UX-036)');
+  }
+  // Without a card the prompt still titles the picture.
+  const bare=await serve({jobs,media});
+  try{assert.ok(titles(await (await bare.get('c',page)).text()).every(title=>title.startsWith('白底横版人物资产卡')));}finally{await bare.close();}
+ }finally{await app.close();}
+});
+
 test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and money shows only for the people one sees',async()=>{
  const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
  const jobs=[
@@ -1635,6 +1661,25 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
   const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
   assert.match(month,/数据榜 · 题材|30 天走势/);
   assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+ }finally{await app.close();}
+});
+
+test('everything behind 用户管理 refuses a lead and a member: the page, its partial and its changes, with no account data in the refusal',async()=>{
+ const app=await serve();
+ try{
+  const before=app.state.prepare('SELECT COUNT(*) n FROM people_log').get?.()??null;
+  for(const who of ['lead','c']){
+   const page=await app.get(who,'/console/admin');
+   assert.equal(page.status,403,who);
+   const html=await page.text();
+   assert.match(html,/没有权限/);
+   assert.doesNotMatch(html,/class="row acc"|组织名单里在用的账号|data-key="p:|accounts\.js/,'the refusal holds no account data and not the page\'s script');
+   assert.equal((await app.get(who,'/console/admin?part=1')).status,403,who+' partial');
+   for(const path of ['/console/admin/people','/console/admin/people/undo'])assert.equal((await app.post(who,path,{op:'group',to:'none',pick:'u3',batch:'1'})).status,403,who+' '+path);
+  }
+  const after=app.state.prepare('SELECT COUNT(*) n FROM people_log').get?.()??null;
+  assert.deepEqual(after,before,'nothing was written for them');
+  assert.equal((await app.get('adm','/console/admin')).status,200);
  }finally{await app.close();}
 });
 
@@ -2147,6 +2192,57 @@ test('tags on the web: whoever may change the script sets all three kinds in one
  }finally{await app.close();}
 });
 
+test('a 定稿 script with versions after the final one says so on the list and the script page, and marks which version was final',async()=>{
+ const app=await serve();
+ try{
+  const add=(title,at,text)=>addVersion(app.state,{scriptKey:'folder:'+title,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
+  const changed=add('改过的剧',1000,'一').id;add('改过的剧',2000,'二');add('改过的剧',3000,'三');
+  const still=add('没动的剧',1000,'一').id;
+  app.state.prepare('UPDATE scripts SET final_version=1 WHERE id IN (?,?)').run(changed,still);
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.equal((list.match(/定稿后有 2 个新版本/g)??[]).length,1,'only the script that gained versions');
+  const page=await (await app.get('c','/console/scripts/'+changed)).text();
+  assert.match(page,/<a class="tg c-gray" href="#versions">定稿后有 2 个新版本<\/a>/);
+  assert.match(page,/<div class="card" id="versions">/);
+  assert.match(page,/v1<\/a><\/span>[^]*?定稿的版本/);
+  assert.equal((page.match(/定稿之后/g)??[]).length,2,'v2 and v3 are marked');
+  assert.doesNotMatch(await (await app.get('c','/console/scripts/'+still)).text(),/定稿后有/);
+ }finally{await app.close();}
+});
+
+test('the library list searches and filters in one form, and a script page leads back to the list',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:回列表',meta:{title:'回列表的剧',platform:'hongguo',workId:'hongguo:back',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts?q=%E5%9B%9E&status=checking&sort=chars&who=free&category=unset&pending=1')).text();
+  assert.match(list,/<form class="flt" id="scripts-filter" method="get" action="\/console\/scripts">/);
+  assert.match(list,/<input type="search" name="q" form="scripts-filter" value="回" aria-label="搜索"/,'the search box submits with the filters');
+  assert.doesNotMatch(list,/<input type="hidden" name="q"/,'the typed word is not stored a second time');
+  for(const [name,value] of [['status','checking'],['sort','chars'],['who','free'],['category','unset']])assert.match(list,new RegExp(`<input type="hidden" name="${name}" value="${value}">`),name+' stays when the filters are submitted');
+  assert.doesNotMatch(list,/<form class="sf"/,'no second form that would drop the filters');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/<a class="backlink" data-list href="\/console\/scripts"><svg[^>]*>[^]*?<\/svg>剧本库<\/a>/);
+  assert.match(await (await app.get('c','/console/assets/library.js')).text(),/muse-scripts-list/,'the script that keeps the query is served with the page');
+ }finally{await app.close();}
+});
+
+test('a 定稿 that only the folder import made says so on the list and the script page; one a person finalized does not',async()=>{
+ const app=await serve();
+ try{
+  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const imported=script('folder:入库的','入库的剧'),checked=script('folder:复核的','复核的剧');
+  app.state.prepare("UPDATE scripts SET final_by='u3',final_at=5 WHERE id=?").run(checked);
+  backfillOrigins(app.state,1);
+  const mark=/入库定稿·未人工确认/g;
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.equal((list.match(mark)??[]).length,1,'only the one nobody finalized is marked');
+  assert.match(await (await app.get('c','/console/scripts/'+imported)).text(),mark);
+  assert.doesNotMatch(await (await app.get('c','/console/scripts/'+checked)).text(),mark);
+ }finally{await app.close();}
+});
+
 test('风格 on the web: the library shows 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with their numbers and filters by them, the script page sets it, and the candidate list takes it as a filter',async()=>{
  const data={rankOptions:async()=>({...RANK_OPTIONS,categories:[{id:'manju',label:'漫剧',hint:'3D 漫剧'},{id:'ai',label:'AI剧',hint:'AI 真人短剧'},{id:'real',label:'真人剧',hint:null}]})};
  const app=await serve({data});
@@ -2282,6 +2378,50 @@ test('the download page is public, runs only its own scripts and stays out of se
   assert.equal(page.headers.get('cache-control'),'no-store');
   assert.equal((await app.get(null,'/console/download/data.json',{method:'POST'})).status,405);
  }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
+});
+
+test('the workbench of a drama with no video project promises nothing on the overview when the overview has no video',async()=>{
+ const app=await serve({videoProjects:{projects:async()=>[],project:async()=>null,me:async()=>null}});
+ try{
+  const page=await (await app.get('c','/console/workbench?p='+encodeURIComponent('空剧'))).text();
+  const note=/<p class="wnote"[^>]*>([^]*?)<\/p>/.exec(page)?.[1]??'(no wnote: '+(/<title>([^<]*)/.exec(page)?.[1]??'')+')';
+  assert.match(note,/这部剧还没有工作台视频项目。总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.doesNotMatch(note,/总览里的视频是直接生成的|回总览看视频/);
+ }finally{await app.close();}
+});
+
+test('the library and the script page call letters and digits 字数 (不含标点) and every character 字符数 (含标点), and never both 字',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:字数',meta:{title:'数字数的剧',platform:'hongguo',workId:'hongguo:wc',status:'checking',kind:'transcribe',durationSeconds:120},
+   episodes:[{order:1,title:'第1集',content:'今天，我们走。'},{order:2,title:'第2集',content:'AI 剧！16:9。'}],submittedAt:1,source:'folder'}).id;
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.match(list,/>字数（不含标点）<\/span>/);assert.match(list,/>字符\/分钟（含标点）<\/span>/);
+  assert.match(list,/<span class="sl">字数（不含标点）<span class="est">/,'the library total');
+  assert.match(list,/<span class="num">11<\/span>/,'the row shows the 字数 (5 + 6), not the 17 characters');
+  assert.doesNotMatch(list,/>字符数<\/span>|>字数<\/span>|<span class="sl">字数</,'no bare 字数 without saying what it leaves out');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/<b>11<\/b> 字数（不含标点）<\/span>/);assert.match(page,/<b>17<\/b> 字符数（含标点）<\/span>/);
+  assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">5 字数<\/span>/);assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">6 字数<\/span>/);
+  assert.doesNotMatch(page,/汉字<\/|\d 字<\/span>/,'no count is called 字 or 汉字 on the page');
+ }finally{await app.close();}
+});
+
+test('a downloaded script gives each episode one heading, and the download says it is Markdown',async()=>{
+ const app=await serve();
+ try{
+  const id=addVersion(app.state,{scriptKey:'folder:下载',meta:{title:'下载的剧',platform:'hongguo',workId:'hongguo:dl',status:'checking',kind:'transcribe'},
+   episodes:[{order:1,title:'第1集',content:'甲'},{order:2,title:'第2集 钩子',content:'乙'},{order:3,title:'',content:'丙'},{order:4,title:'第 04 集',content:'丁'},{order:5,title:'第7集',content:'戊'},{order:6,title:'雨夜',content:'己'}],submittedAt:1,source:'folder'}).id;
+  const file=await app.get('c','/console/scripts/'+id+'/download');
+  assert.equal(file.status,200);
+  assert.match(file.headers.get('content-type'),/text\/markdown/);
+  const text=await file.text();
+  assert.deepEqual(text.split('\n').filter(line=>line.startsWith('# ')),['# 第1集','# 第2集 钩子','# 第3集','# 第4集','# 第5集 第7集','# 第6集 雨夜'],'the number once, and a title only when it says more');
+  const page=await (await app.get('c','/console/scripts/'+id)).text();
+  assert.match(page,/下载 Markdown<\/a>/);
+  assert.match(await (await app.get('c','/console/scripts')).text(),/aria-label="下载 Markdown"/);
+ }finally{await app.close();}
 });
 
 test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
