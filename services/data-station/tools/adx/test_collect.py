@@ -190,7 +190,7 @@ class AdxCaptureTests(unittest.TestCase):
     def test_long_terminal_paste_is_not_echoed(self):
         master, slave = pty.openpty()
         process = subprocess.Popen([sys.executable, '-c', 'from collect import read_secret; print("LENGTH=", len(read_secret()))'],
-                                   stdin=slave, stdout=slave, stderr=slave)
+                                   stdin=slave, stdout=slave, stderr=slave, cwd=Path(__file__).resolve().parent)
         os.close(slave)
         try:
             self.assertTrue(select.select([master], [], [], 5)[0])
