@@ -329,6 +329,33 @@ it('skips a listed file that another process deleted before its link check', asy
   expect(vanished).toBe(true)
 }, 30_000)
 
+it('refreshes skipped episodes when a listed name or its file type changes', async () => {
+  const h = await setup(REVIEW)
+  const directory = join(h.root, 'drama')
+  await mkdir(join(directory, '第1集.mp4'), { recursive: true })
+  await mkdir(join(directory, '第2集.mp4'), { recursive: true })
+  const list = h.ctx.fs.listDir.bind(h.ctx.fs)
+  const lstat = h.ctx.fs.lstat.bind(h.ctx.fs)
+  let name = '第1集.mp4'
+  let becameLink = false
+  vi.spyOn(h.ctx.fs, 'listDir').mockImplementation(async (target, signal) => (await list(target, signal))
+    .filter(entry => entry.name === name)
+    .map(entry => ({ ...entry, type: becameLink ? 'file' : entry.type })))
+  vi.spyOn(h.ctx.fs, 'lstat').mockImplementation(async (path, options, signal) => {
+    const info = await lstat(path, options, signal)
+    return becameLink && path === join(directory, name) && info ? { ...info, type: 'symlink' } : info
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+
+  const skipped = async () => (await run(h)).skipped
+  expect(await skipped()).toEqual([{ name, reason: '不是普通文件' }])
+  expect(await skipped()).toEqual([{ name, reason: '不是普通文件' }])
+  becameLink = true
+  expect(await skipped()).toEqual([{ name, reason: '是软链接，不是普通文件' }])
+  name = '第2集.mp4'
+  expect(await skipped()).toEqual([{ name, reason: '是软链接，不是普通文件' }])
+})
+
 it('skips a FIFO under a video name even when no size is reported for it', async () => {
   if (process.platform === 'win32') return
   const h = await setup(REVIEW)
