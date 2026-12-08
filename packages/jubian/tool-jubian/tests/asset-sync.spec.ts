@@ -1,5 +1,5 @@
 /** The asset sync service puts one project image into the project's 剧变 asset library through the loaded plugin. */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -10,8 +10,13 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
-import { ASSET_SYNC_SERVICE, jubianAssetSync, type JubianAssetSync } from '../src/asset-sync.ts'
+import { ASSET_SYNC_SERVICE, jubianAssetSync, type AssetSyncDeps, type JubianAssetSync } from '../src/asset-sync.ts'
 import * as Jubian from '../src/index.ts'
+
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+  const fs = await importOriginal()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 async function project(root: string, config?: object): Promise<string> {
   const dir = join(root, 'drama')
@@ -66,11 +71,13 @@ it('is provided by the loaded plugin and registers a project image once under it
     expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
     expect(posts).toEqual([{ scriptId: 2708, assetName: '钢夹-v1', assetType: 3, isLocal: 1, url: imageUrl }])
     await expect(sync?.register({ ...request, url: 'https://media.example/other.png' })).rejects.toThrow()
+    await expect(sync?.publish(request)).resolves.toMatchObject({ state: 'matchable', assetId: 601, materialId: 802 })
     const picked = { projectDir: dir, kind: 'prop' as const, scriptId: 2708, assetId: 601, materialId: 802,
       url: imageUrl, castingKey: 'card-choice-trap' }
     expect(await sync?.selectVersion(picked)).toMatchObject({ state: 'matchable', assetId: 601, materialId: 802 })
     expect(await sync?.selectVersion(picked)).toMatchObject({ state: 'matchable', materialId: 802 })
     await expect(sync?.selectVersion({ ...picked, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
+    await expect(sync?.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
     expect(casts).toEqual(['/aigc/material/confirm/802'])
     expect(posts).toHaveLength(1)
   } finally {
@@ -83,8 +90,8 @@ it('is provided by the loaded plugin and registers a project image once under it
 it('uploads only images inside a project that names a 剧变 project, and passes a refusal on', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-asset-upload-'))
   try {
-    const upload = vi.fn(async () => ({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 }))
-    const register = vi.fn()
+    const upload = vi.fn<NonNullable<AssetSyncDeps['steps']>['upload']>(async () => ({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 }))
+    const register = vi.fn<NonNullable<AssetSyncDeps['steps']>['register']>()
     const sync = jubianAssetSync({ client: new JubianClient({ credential: async () => 'token' }), ledger: new JubianLedger({ root: join(root, 'ledger') }),
       scan: { pageSize: 10, pageLimit: 1 }, publish: { inventory: { pageSize: 10, pageLimit: 1 }, waitMs: 0, pollMs: 500 },
       steps: { upload, register, publish: vi.fn() } })
@@ -96,9 +103,21 @@ it('uploads only images inside a project that names a 剧变 project, and passes
     expect(upload).toHaveBeenCalledWith(expect.anything(), Buffer.from('png'), {})
     await writeFile(join(root, 'outside.png'), Buffer.from('png'))
     expect(await sync.upload({ projectDir: dir, file: '../../outside.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
-    upload.mockResolvedValueOnce({ uploaded: false, status: 'alignment_required', guidance: '两条边必须是 16 的倍数' } as never)
+    expect(await sync.upload({ projectDir: dir, file: 'missing.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
+    upload.mockResolvedValueOnce({ uploaded: false, status: 'alignment_required', guidance: '两条边必须是 16 的倍数' })
     expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'refused', reason: '两条边必须是 16 的倍数' })
+    upload.mockResolvedValueOnce({ uploaded: false })
+    expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png', signal: new AbortController().signal }))
+      .toEqual({ state: 'refused', reason: '图片没有上传' })
     expect(register).not.toHaveBeenCalled()
+    register.mockResolvedValueOnce({})
+    expect(await sync.register({ projectDir: dir, kind: 'prop', name: '钢夹', url: 'https://media.example/up.png', key: 'pending' }))
+      .toEqual({ status: 'unconfirmed', scriptId: 2708, assetId: null })
+
+    const invalid = await project(join(root, 'invalid'), { jubian_script_id: 'unknown' })
+    await expect(sync.upload({ projectDir: invalid, file: 'assets/道具/钢夹-v1.png' })).rejects.toThrow('project_config.json 读不出 jubian_script_id')
+    vi.mocked(readFile).mockImplementationOnce(async () => { throw 'configuration unavailable' })
+    await expect(sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).rejects.toThrow('configuration unavailable')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -123,6 +142,7 @@ it('publishes an uploaded image of a bound project, as a new asset or as a versi
     expect(publish).toHaveBeenLastCalledWith(client, ledger, { scriptId: 2708, assetType: 1, name: '全剧｜角色｜陈山',
       url: 'https://media.example/up.png', key: 'k' }, { ...timing, scan: { pageSize: 10, pageLimit: 1 }, signal: controller.signal, register })
     await expect(sync.publish({ ...request, name: '全剧｜角色｜一个非常非常长的名字' })).rejects.toThrow()
+    await expect(sync.publish({ ...request, scriptId: 2709 })).rejects.toThrow('剧变项目已改变')
     const bare = await project(join(root, 'bare'))
     await expect(sync.publish({ ...request, projectDir: bare })).rejects.toThrow(/jubian_script_id/)
     const plain = jubianAssetSync({ client, ledger, scan: { pageSize: 10, pageLimit: 1 }, publish: { ...timing, waitMs: 0 } })
