@@ -3,7 +3,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { isJsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mountLoadReport } from '../src/load-report.ts'
+import { constants } from 'node:perf_hooks'
+import { GcTally, mountLoadReport } from '../src/load-report.ts'
 
 const contexts: Context[] = []
 
@@ -37,11 +38,23 @@ describe('the load report', () => {
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^session-controller load, last 60 s: event loop delay p99 \d+\.\d ms, max \d+\.\d ms; /u)
     expect(lines[0]).toContain('Agents disposed for idleness 3; session/list calls 5;')
-    expect(lines[0]).toMatch(/JSON walks 2 taking \d+\.\d ms$/u)
+    expect(lines[0]).toMatch(
+      /JSON walks 2 taking \d+\.\d ms; GC \d+ pauses, longest \d+\.\d ms, major \d+\.\d ms; event loop busy \d+\.\d%$/u,
+    )
 
     vi.advanceTimersByTime(60_000)
     expect(lines).toHaveLength(2)
-    expect(lines[1]).toContain('Agents disposed for idleness 0; session/list calls 0; JSON walks 0 taking 0.0 ms')
+    expect(lines[1]).toContain('Agents disposed for idleness 0; session/list calls 0; JSON walks 0 taking 0.0 ms; GC ')
+  })
+
+  it('reports the event loop busy share as a percentage between 0 and 100', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx, lines } = reportingContext()
+    mountLoadReport(ctx, 1_000, () => ({ evictions: 0, listCalls: 0 }))
+    vi.advanceTimersByTime(1_000)
+    const busy = Number(/event loop busy (\d+\.\d)%$/u.exec(lines[0] ?? '')?.[1])
+    expect(busy).toBeGreaterThanOrEqual(0)
+    expect(busy).toBeLessThanOrEqual(100)
   })
 
   it('logs nothing when the interval is 0, and stops when its owner is disposed', async () => {
@@ -58,5 +71,34 @@ describe('the load report', () => {
     await ctx.fiber.dispose()
     vi.advanceTimersByTime(5_000)
     expect(lines).toHaveLength(1)
+  })
+})
+
+describe('the garbage collection tally', () => {
+  const major = { kind: constants.NODE_PERFORMANCE_GC_MAJOR }
+  const minor = { kind: constants.NODE_PERFORMANCE_GC_MINOR }
+
+  it('counts collections, keeps the longest, and adds up only the major ones', () => {
+    const tally = new GcTally()
+    tally.add({ duration: 3, detail: minor })
+    tally.add({ duration: 410.5, detail: major })
+    tally.add({ duration: 20, detail: major })
+    tally.add({ duration: 1.5, detail: { kind: constants.NODE_PERFORMANCE_GC_INCREMENTAL } })
+    expect(tally.take()).toEqual({ pauses: 4, longestMs: 410.5, majorMs: 430.5 })
+  })
+
+  it('reads and resets in one step, and answers zeros before any collection', () => {
+    const tally = new GcTally()
+    expect(tally.take()).toEqual({ pauses: 0, longestMs: 0, majorMs: 0 })
+    tally.add({ duration: 7, detail: major })
+    tally.take()
+    expect(tally.take()).toEqual({ pauses: 0, longestMs: 0, majorMs: 0 })
+  })
+
+  it('counts an entry without a kind as a collection that is not major', () => {
+    const tally = new GcTally()
+    tally.add({ duration: 5 })
+    tally.add({ duration: 6, detail: { kind: 'unknown' } })
+    expect(tally.take()).toEqual({ pauses: 2, longestMs: 6, majorMs: 0 })
   })
 })

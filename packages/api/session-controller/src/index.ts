@@ -131,7 +131,10 @@ export interface Config {
    * Agents above `maxResidentAgents` are disposed regardless.
    */
   readonly maxIdleEvictionsPerSweep?: number
-  /** Integral milliseconds between one-line load reports in the log (event loop delay and what the controller counted); `0` logs none. */
+  /**
+   * Integral milliseconds between one-line load reports in the log (event loop delay, what the controller counted,
+   * garbage collections and how busy the event loop was); `0` logs none.
+   */
   readonly loadReportIntervalMs?: number
   /**
    * Positive integral count of Web Agents kept resident; idle Agents above it
