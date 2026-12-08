@@ -89,6 +89,7 @@ export const ROUTES={
  '/data/settings':{ability:'data.settings'},
  '/data/collect':{ability:'data.collect'},
  '/data/douyin':{never:'抖音账号要贴浏览器 cookie，只在网页上由管理员登记和管，不经过模型。'},
+ '/connectors/adx':{never:'ADX Cookie 和 VPN 凭证只由管理员在网页连接器页填写，不经过模型；Muse 给出网页链接。'},
  '/data/lvpaopao/login':{never:'发起登录后要有人在旁边用手机扫码，只在网页上点。'},
  '/data/lvpaopao/screen':{never:'这是绿泡泡采集端微信登录窗口的截图，给扫码的人看，不给模型。'},
  '/admin':{ability:'people.list'},

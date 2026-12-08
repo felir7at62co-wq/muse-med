@@ -9,11 +9,14 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 20693f8675dcbcc6
-  zh: f6abb1fc55b4af0d
+  en: 1535c6c6da0078bb
+  zh: 75653c9ff3720c94
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-adx-board:
+  en: 5ea91b4827a3a427
+  zh: 0f8a3c8b0e79ebf5
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-douyin-clips:
   en: 92e5fdb559d90d7e
   zh: 92e5fdb559d90d7e

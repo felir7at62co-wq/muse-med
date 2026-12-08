@@ -1,4 +1,4 @@
-/** Data-station tools (全收录 search, 立即转写 requeue, daily Douyin curve): schema, arguments, model-visible results and failures. */
+/** Data-station tools (全收录 search, 立即转写, Douyin curve, ADX heat board): schema, arguments, model-visible results, failures. */
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -27,17 +27,19 @@ async function fixture(pageSize = 10) {
   const douyinCurve = vi.fn<MuseDataStationClient['douyinCurve']>()
   const douyinClips = vi.fn<MuseDataStationClient['douyinClips']>()
   const saveAudience = vi.fn<MuseDataStationClient['saveAudience']>()
+  const adxBoard = vi.fn<MuseDataStationClient['adxBoard']>()
   const rank = { rankOptions: vi.fn<MuseDataStationClient['rankOptions']>(), rankBoard: vi.fn<MuseDataStationClient['rankBoard']>(),
     catalog: vi.fn<MuseDataStationClient['catalog']>(), douyinGain: vi.fn<MuseDataStationClient['douyinGain']>(),
     douyinCollection: vi.fn<MuseDataStationClient['douyinCollection']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience, ...rank }, { pageSize, now: () => new Date('2026-12-04T04:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
+    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience, adxBoard, ...rank }, { pageSize, now: () => new Date('2026-12-04T04:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
   } })
   await fiber.await()
   let next = 0
   const run = async (name: string, args: object) => (await executeToolFixture(ctx, {
     name, arguments: args, callId: ToolCallId(`data-${++next}`), signal: new AbortController().signal })).value
-  return { ctx, fiber, works, rush, douyinCurve, douyinClips, saveAudience,
+  return { ctx, fiber, works, rush, douyinCurve, douyinClips, saveAudience, adxBoard,
+    adx: async (args: object) => await run('data_station_adx_board', args),
     clips: async (args: object) => await run('data_station_douyin_clips', args),
     call: async (args: object) => await run('data_station_search', args),
     requeue: async (args: object) => await run('data_station_requeue', args),
@@ -48,7 +50,7 @@ it('registers deferred Chinese search and requeue tools, presents their calls an
   const f = await fixture(15)
   const schema = f.ctx.tools.schemas().find(row => row.name === 'data_station_search')
   expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_rank', 'data_station_search', 'data_station_requeue', 'data_station_douyin_curve',
-    'data_station_douyin_clips'])
+    'data_station_douyin_clips', 'data_station_adx_board'])
   expect(f.ctx.tools.schemas().every(row => row.deferLoading)).toBe(true)
   expect(schema?.deferLoading).toBe(true)
   expect(schema?.description).toContain('全收录')
@@ -201,4 +203,61 @@ it('reports growth only when a clip has readings at distinct times', async () =>
   const result = await f.clips({ id: 'hongguo:1', readings: 1 })
   expect(result).toMatchObject({ clips: [{ clipId: '11', likes: 5 }] })
   expect(JSON.stringify(result)).not.toContain('likesGained')
+})
+
+const adxEntry = (rank: number, title: string, tags: string[] | null, heat: string | null, total: string | null) => ({
+  rank, sourceId: String(1000 + rank), title, tags, sourceMetrics: { consumeNum: heat, totalConsumeNum: total } })
+const adxData = (patch: Partial<Awaited<ReturnType<MuseDataStationClient['adxBoard']>>> = {}) => ({
+  configured: true, lastAttempt: { status: 'complete' as const, reason: null, finishedAt: '2026-12-04T01:10:00.000Z' },
+  latest: { boardDate: '2026-12-03', observedAt: '2026-12-04T01:00:00.000Z', coverage: { total: 3, pagesRead: 1 }, entries: [
+    adxEntry(1, '好一个乖乖女', ['都市', '逆袭'], '2w', '30w'), adxEntry(2, '她回家了', null, '1.5w', null), adxEntry(3, '重生之家庭', ['家庭'], null, '9w')] },
+  ...patch,
+})
+
+it('reads the ADX heat board with ADX\'s own heat text, how old it is and how the last collection went', async () => {
+  const f = await fixture()
+  f.adxBoard.mockResolvedValueOnce(adxData())
+  expect(await f.adx({})).toEqual({ state: 'ok', board: 'ADX 短剧热力榜', date: '2026-12-03', collectedAt: '2026-12-04T01:00:00.000Z', daysOld: 1,
+    covered: 3, total: 3, page: 1, pages: 1, lastCollection: { state: 'ok', at: '2026-12-04T01:10:00.000Z' }, works: [
+      { rank: 1, title: '好一个乖乖女', tags: ['都市', '逆袭'], heat: '2w', totalHeat: '30w' },
+      { rank: 2, title: '她回家了', heat: '1.5w' }, { rank: 3, title: '重生之家庭', tags: ['家庭'], totalHeat: '9w' }] })
+  f.adxBoard.mockResolvedValueOnce(adxData())
+  expect(await f.adx({ q: '家庭', limit: 1 })).toMatchObject({ total: 1, covered: 3, works: [{ rank: 3, title: '重生之家庭' }] })
+  f.adxBoard.mockResolvedValueOnce(adxData())
+  expect(await f.adx({ limit: 2, page: 2 })).toMatchObject({ total: 3, page: 2, pages: 2, works: [{ rank: 3 }] })
+  f.adxBoard.mockResolvedValueOnce(adxData())
+  expect(await f.adx({ q: '不存在' })).toMatchObject({ total: 0, works: [], guidance: '没有剧名或标签对得上 q 的作品，去掉 q 再试。' })
+  expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({ q: ' 乖乖女 ' })).toEqual({ card: 'generic', title: '乖乖女', kind: 'read' })
+  expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({})).toEqual({ card: 'generic', title: 'ADX 热力榜', kind: 'read' })
+})
+
+it('keeps giving the last complete ADX board when the latest collection failed or came back far shorter, and says so', async () => {
+  const f = await fixture()
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: 'login-expired', finishedAt: '2026-12-04T03:00:00.000Z' } }))
+  expect(await f.adx({ limit: 1 })).toMatchObject({ date: '2026-12-03',
+    lastCollection: { state: 'failed', at: '2026-12-04T03:00:00.000Z', reason: expect.stringContaining('重新保存 ADX 的 Cookie') as string },
+    guidance: '最近一次采集没有成功，下面是 2026-12-03 的榜单，不是最新的。' })
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'suspect', reason: 'shrunk', finishedAt: '2026-12-04T03:00:00.000Z', detail: { total: 40, previousTotal: 99 } } }))
+  expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'suspect', read: 40, previousBoard: 99 },
+    guidance: '最近一次采集读到的部数少了一半以上，没有采用，下面是 2026-12-03 的榜单，不是最新的。' })
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: 'something-new', finishedAt: '2026-12-04T03:00:00.000Z' } }))
+  expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'failed', reason: '这次采集没有完成' } })
+})
+
+it('explains an ADX board that does not exist yet and refuses arguments the station would not accept', async () => {
+  const f = await fixture()
+  f.adxBoard.mockResolvedValueOnce(adxData({ configured: false, latest: null, lastAttempt: null }))
+  expect(await f.adx({})).toEqual({ state: 'ok', board: 'ADX 短剧热力榜', total: 0, works: [], guidance: 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「连接器」里配置 ADX。' })
+  f.adxBoard.mockResolvedValueOnce(adxData({ latest: null, lastAttempt: { status: 'failed', reason: 'vpn-down', finishedAt: '2026-12-04T03:00:00.000Z' } }))
+  expect(await f.adx({})).toMatchObject({ total: 0, works: [], lastCollection: { state: 'failed', reason: 'ADX 的 VPN 没连上' },
+    guidance: 'ADX 还没有采到完整的一版榜单；lastCollection 是最近一次采集的结果。稍后再试。' })
+  f.adxBoard.mockClear()
+  expect(await f.adx({ limit: 51 })).toMatchObject({ state: 'error', code: 'invalid-input', guidance: 'q 最多 200 字，limit 是 1 到 50，page 是从 1 开始的整数。' })
+  expect(await f.adx({ q: 'x'.repeat(201) })).toMatchObject({ code: 'invalid-input' })
+  expect(await f.adx({ page: 0 })).toMatchObject({ code: 'invalid-input' })
+  expect(f.adxBoard).not.toHaveBeenCalled()
+  f.adxBoard.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
+  expect(await f.adx({})).toEqual({ state: 'error', code: 'novel-not-offered', guidance: '数据站还没有开放 ADX 热力榜，要等数据站下一次发版。' })
+  f.adxBoard.mockRejectedValueOnce(new MuseDataError('team-access-required'))
+  expect(await f.adx({})).toMatchObject({ state: 'error', code: 'team-access-required' })
 })

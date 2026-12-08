@@ -94,6 +94,20 @@ const douyinCollection = z.object({
   })).max(100),
   total: count, page: count, limit: count,
 })
+const adxBoard = z.object({
+  configured: z.boolean(),
+  latest: z.object({
+    boardDate: beijingDay, observedAt: z.string().max(64), coverage: z.object({ total: count, pagesRead: count }),
+    entries: z.array(z.object({
+      rank: count, sourceId: z.string().max(160), title: label, tags: z.array(label).max(100).nullable(),
+      sourceMetrics: z.object({ consumeNum: z.string().max(100).nullable(), totalConsumeNum: z.string().max(100).nullable() }),
+    })).max(1000),
+  }).nullable(),
+  lastAttempt: z.object({
+    status: z.enum(['complete', 'failed', 'suspect']), reason: label.nullable(), finishedAt: z.string().max(64),
+    detail: z.object({ total: count, previousTotal: count }).nullish(),
+  }).nullable(),
+})
 const stage = z.enum(['queued', 'downloading', 'transcribing', 'checking', 'published', 'failed', 'needs-attention', 'rejected'])
 const job = z.object({
   workId, state: stage, lane: z.enum(['manual', 'new', 'backlog']), requestedBy: label.nullable(),
@@ -166,6 +180,11 @@ export type MuseDataTopicCurve = z.infer<typeof topicCurve>
 export type MuseDataDouyinClips = z.infer<typeof douyinClips>
 /** A saved audience note. */
 export type MuseDataAudienceNote = z.infer<typeof audienceNote>
+/**
+ * The ADX daily ranking (短剧热力榜) the station collected: the newest complete board with the source's own heat text, and
+ * how the latest collection attempt went, which can be newer than the board.
+ */
+export type MuseAdxBoard = z.infer<typeof adxBoard>
 /** Beijing dates of one rank read, inclusive; absent means the station's default for the list. */
 export interface MuseRankSpan {
   readonly from?: string
@@ -371,6 +390,14 @@ export class MuseDataStationClient {
     spanQuery(query, request)
     if (request.q.trim() !== '') query.set('q', request.q.trim())
     return douyinCollection.parse(await this.exchange(`/douyin-collection?${query}`, undefined, true))
+  }
+
+  /**
+   * The ADX daily ranking: the newest complete board and the state of the latest collection.
+   * @returns The board, null `latest` before any complete board exists; `novel-not-offered` while the station does not open the route.
+   */
+  async adxBoard(): Promise<MuseAdxBoard> {
+    return adxBoard.parse(await this.exchange('/adx/board', undefined, true))
   }
 
   /**
