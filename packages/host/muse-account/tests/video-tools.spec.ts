@@ -9,6 +9,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationClient, MuseGenerationError } from '../src/generation.ts'
 import type { MuseGenerationSaver } from '../src/generation-tools.ts'
@@ -416,6 +417,12 @@ it('reads, lists, stops and resumes batches, asking again only for a resume, and
   expect((f.spend.ask.mock.calls[0]![0] as { reason: string }).reason.split('\n')).toContain('报价 ¥15.00 · 花费上限 ¥16.50')
   const stopped = await done(f, started.batch_id)
   expect(stopped).toMatchObject({ state: 'stopped', stop: { reason: 'failed', episode: '1', shot: '2', text: '额度不足', alternatives: [{ id: 'seedance-2.5' }] } })
+  expect(await f.call('video_batch', { action: 'list' })).toMatchObject({ batches: [
+    { batch_id: started.batch_id, stop: { alternatives: ['seedance-2.5'] } },
+  ] })
+  expect(await f.call('video_batch', { action: 'stop', batch_id: started.batch_id })).toMatchObject({
+    state: 'ok', view: { state: 'stopped', stop: { reason: 'failed' } },
+  })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })).view).toMatchObject({ shots: [
     { shot: '1', state: 'done', outputs: [{ ref: `out-${String(started.batch_id)}-1` }] }, { shot: '2', state: 'failed' }, { shot: '3', state: 'queued' }] })
   // The idle conversation starts a turn with the notice instead of waiting for the person's next message.
@@ -483,6 +490,35 @@ it('says plainly that an uncertain shot may already have been charged and is rea
   expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-1', '-2'])
 })
 
+it('confirms a readback-only resume even when there are no new shots to submit', async () => {
+  const f = await fixture({ saved })
+  f.gateway.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const started = await f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(await done(f, started.batch_id)).toMatchObject({ state: 'stopped', totals: { uncertain: 1 } })
+  expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
+  const card = f.spend.ask.mock.calls.at(-1)?.[0] as { reason: string } | undefined
+  expect(card?.reason).toContain('另有 1 镜上次结果不确定')
+  expect(await done(f, started.batch_id)).toMatchObject({ state: 'done', totals: { done: 1 } })
+  expect(f.gateway.client.submit.mock.calls.map(call => call[1])).toEqual([
+    `${String(started.batch_id)}-1`, `${String(started.batch_id)}-1`,
+  ])
+})
+
+it('shows the previous charge when seeking consent to retry a failed shot', async () => {
+  const f = await fixture({ saved, decide: () => ({
+    state: 'failed', error: { kind: 'upstream', text: 'Fixture job failed' }, cost: { fen: 250, state: 'exact' },
+  }) })
+  const started = await f.call('video_generate', { episodes: [shots('1', 1, 5)] })
+  expect(await done(f, started.batch_id)).toMatchObject({ state: 'stopped', totals: { failed: 1 } })
+  f.spend.ask.mockResolvedValueOnce({ go: false, reason: 'Retry declined' })
+  expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({
+    state: 'not-confirmed', reason: 'Retry declined',
+  })
+  const card = f.spend.ask.mock.calls.at(-1)?.[0] as { reason: string } | undefined
+  expect(card?.reason).toContain('上次已扣 ¥2.50，这次重出再扣 ¥5.00')
+  expect(f.gateway.client.submit).toHaveBeenCalledTimes(1)
+})
+
 it('never switches a refused model by itself, and leaves another one to the agent\'s choice by quality and price', async () => {
   const f = await fixture({ saved })
   f.gateway.client.videoEstimate.mockRejectedValueOnce(new MuseGenerationError('upstream-unavailable', '供应商拒绝了这个模型', undefined, undefined,
@@ -520,11 +556,38 @@ it('tells a conversation about its batch that a restart interrupted, when it is 
   await tellInterruptedVideoBatches(f.ctx, later)
   expect(notices(f.agent)).toHaveLength(1)
   expect(notices(f.agent)[0]?.text).toContain(`视频批次 ${String(started.batch_id)}（雨夜）中断了：出完 0/2 镜。`)
+  const unrelated = await f.driver.create(SessionId(`video-${randomUUID()}`), {}, { cwd: f.cwd })
+  expect(notices(unrelated)).toEqual([])
   const opened = await f.driver.create(SessionId(elsewhere), {}, { cwd: f.cwd })
   // The conversation opened later is told too, and starts a turn with it like an open one.
   await vi.waitFor(() => { expect(notices(opened)).toMatchObject([{ turned: true }]) })
   expect(notices(opened)[0]?.text).toContain(`视频批次 ${String(other.batch_id)}（雨夜）中断了`)
   await vi.waitFor(() => { expect(notices(f.agent)).toMatchObject([{ turned: true }]) })
+  await f.fiber.dispose()
+  await f.ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    mountMuseVideoTools(scope, later, { maxEpisodes: 3, maxShots: 8 })
+  } }).await()
+  const confirmations = f.spend.ask.mock.calls.length
+  expect(await f.call('video_batch', { action: 'resume', batch_id: other.batch_id })).toMatchObject({ state: 'resumed' })
+  expect(f.spend.ask).toHaveBeenCalledTimes(confirmations)
+  expect(f.gateway.client.submit).toHaveBeenCalledTimes(3)
+})
+
+it('delivers a notice only when the controller can open its Session', async () => {
+  const f = await fixture()
+  const cold = new Context()
+  contexts.push(cold)
+  const notify = videoBatchNotifier(cold)
+  const id = f.agent.session.id
+  expect(await notify(id, 'first fixture notice', 'Update')).toBe(false)
+  const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>()
+    .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed') })
+    .mockResolvedValueOnce({ agent: f.agent })
+  cold.provide('sessionController', { resolveAgent } as never)
+  expect(await notify(id, 'failed fixture notice', 'Update')).toBe(false)
+  expect(await notify(id, 'delivered fixture notice', 'Update')).toBe(true)
+  expect(resolveAgent.mock.calls).toEqual([[id], [id]])
+  await vi.waitFor(() => { expect(notices(f.agent).map(notice => notice.text)).toEqual([expect.stringContaining('delivered fixture notice')]) })
 })
 
 it('says on the card and in the result that a batch without a price has no spending stop', async () => {
@@ -568,4 +631,114 @@ it('names each failed portrait on the money card with the shots that use it, in 
     '…（还有 1 个人像入库没通过，同样改用原图）'])
   expect([lines.length, lines[10], lines.at(-2), lines.at(-1)]).toEqual([35, '第 1 集 2 镜 8 秒 ¥8.00', '第 24 集 1 镜 4 秒 ¥4.00', '…（还有 2 集）'])
   expect((await done(f, result.batch_id))?.state).toBe('done')
+})
+
+it('describes each video operation on its tool card with the parameters provided', async () => {
+  const f = await fixture()
+  for (const [name, args, title, kind] of [
+    ['video_settings', { action: 'get' }, 'Video settings', 'read'],
+    ['video_settings', { action: 'set', model: 'seedance-2.0' }, 'Video settings: seedance-2.0', 'edit'],
+    ['video_settings', { action: 'set' }, 'Video settings: ', 'edit'],
+    ['video_generate', { episodes: [], quote: true }, '0 episode(s) (quote)', 'execute'],
+    ['video_generate', {}, '0 episode(s)', 'execute'],
+    ['video_generate', { batch_id: 'draft' }, 'draft', 'execute'],
+    ['video_batch', { action: 'list' }, 'video batches', 'read'],
+    ['video_batch', { action: 'get', batch_id: 'draft' }, 'draft', 'read'],
+    ['video_batch', { action: 'stop', batch_id: 'draft' }, 'draft', 'execute'],
+    ['video_batch', { action: 'resume', batch_id: 'draft' }, 'draft', 'execute'],
+    ['video_batch', { action: 'save', batch_id: 'draft' }, 'draft', 'edit'],
+  ] as const) {
+    const tool = f.ctx.tools.get(name)
+    expect(tool?.presentCall?.(args)).toEqual({ card: 'generic', title, kind })
+    expect(tool?.output.render(args, { state: 'ok' })).toEqual([{ type: 'text', text: '{"state":"ok"}' }])
+  }
+})
+
+it('preserves partial saved settings and explains a model or Bot settings failure', async () => {
+  const f = await fixture({ saved: { model: saved.model, seconds: saved.seconds, saved_at: saved.saved_at } })
+  const state = await f.call('video_settings', { action: 'get' })
+  expect(state.settings).toMatchObject({ model: saved.model })
+  expect(state.settings).not.toHaveProperty('resolution')
+  expect(state.settings).not.toHaveProperty('ratio')
+  const model = await f.call('video_generate', { model: 'retired-model', episodes: [shots('1', 1, 4)] })
+  expect(model).toMatchObject({ state: 'model-unusable', model: 'retired-model' })
+  expect(model).not.toHaveProperty('resolution')
+  f.settings.set.mockRejectedValueOnce(Object.assign(new Error('No Bot in this Session'), { code: 'bot/not-a-bot' }))
+  expect(await f.call('video_settings', { action: 'set', model: saved.model })).toMatchObject({ state: 'failed', code: 'not-a-bot' })
+  f.settings.set.mockRejectedValueOnce(new Error('Fixture settings transport failed'))
+  expect(await f.call('video_settings', { action: 'set', model: saved.model })).toMatchObject({ state: 'failed' })
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+})
+
+it('uses ordinary approval when available and sends nothing when the command has no Session', async () => {
+  const f = await fixture({ saved, noSpend: true })
+  const request = vi.fn<Context['approval']['request']>().mockResolvedValue('allowed-once')
+  f.ctx.provide('approval', { request } as never)
+  const args = { model: saved.model, episodes: [shots('1', 1, 4)] }
+  expect(await f.call('video_generate', args, false)).toMatchObject({ state: 'not-confirmed' })
+  expect(request).not.toHaveBeenCalled()
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+  const started = await f.call('video_generate', args)
+  expect(started).toMatchObject({ state: 'started' })
+  expect(request).toHaveBeenCalledTimes(1)
+  const decision = request.mock.calls[0]?.[0]
+  expect(decision?.agent.session.id).toBe(f.agent.session.id)
+  expect(decision?.toolName).toBe('video_generate')
+  await done(f, started.batch_id)
+})
+
+it('keeps an unconfirmed narrower batch awaiting and drops it on request', async () => {
+  const f = await fixture({ saved })
+  const plan = await f.call('video_generate', { quote: true, episodes: [shots('1', 1, 5), shots('2', 1, 5)] })
+  expect(plan).toMatchObject({ state: 'quoted' })
+  f.spend.ask.mockResolvedValueOnce({ go: false, reason: 'Fixture declined' })
+  const rejected = await f.call('video_generate', { batch_id: plan.batch_id, to_episode: '1' })
+  expect(rejected).toMatchObject({ state: 'not-confirmed', reason: 'Fixture declined' })
+  expect((await f.call('video_batch', { action: 'get', batch_id: plan.batch_id })).view?.state).toBe('awaiting')
+  expect(await f.call('video_batch', { action: 'save', batch_id: plan.batch_id })).toMatchObject({ code: 'unavailable' })
+  expect(await f.call('video_batch', { action: 'stop', batch_id: plan.batch_id })).toMatchObject({ state: 'dropped' })
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+})
+
+it('requires a workspace before confirming a batch that uses local image files', async () => {
+  const f = await fixture({ saved })
+  const args = { model: saved.model, episodes: [{ episode: '1', shots: [
+    { shot: '1', prompt: 'Fixture', duration_sec: 5, files: ['character.png'] },
+  ] }] }
+  expect(await f.call('video_generate', args, false)).toMatchObject({ state: 'failed', code: 'invalid-input' })
+  expect(f.spend.ask).not.toHaveBeenCalled()
+  f.spend.ask.mockResolvedValueOnce({ go: false, reason: 'Fixture declined' })
+  expect(await f.call('video_generate', args)).toMatchObject({ state: 'not-confirmed' })
+  expect(f.spend.ask).toHaveBeenCalledTimes(1)
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+})
+
+it('reports saved, existing and failed shots and refuses a batch blocked by the workspace policy', async () => {
+  const result = (jobId: string) => ({
+    job_id: brandString<MuseGenerationJobId>(jobId), ref: brandString<MuseGenerationRef>(`fixture-${jobId}`),
+  })
+  const save = vi.fn<MuseGenerationSaver>()
+  const f = await fixture({ saved, save })
+  const started = await f.call('video_generate', { episodes: [{ episode: '..', shots: [
+    { shot: '第一镜', prompt: 'Opening', duration_sec: 5 }, { shot: '第二镜', prompt: 'End', duration_sec: 5 },
+  ] }] })
+  expect((await done(f, started.batch_id))?.state).toBe('done')
+  save.mockImplementationOnce(async (_exec, request) => {
+    const { job_id, ref } = result(request.job_id)
+    return { state: 'partial', job_id, files: [{ index: 1, ref, path: 'chosen/first.mp4', bytes: 10 },
+      { index: 2, ref, path: 'chosen/second.mp4', bytes: 10 }, { index: 3, ref, code: 'exists' }, { index: 4, ref, code: 'gone' }] }
+  }).mockRejectedValueOnce(new MuseGenerationError('unavailable'))
+  const args = { action: 'save', batch_id: started.batch_id, episode: '..', dir: 'chosen' }
+  expect(await f.call('video_batch', args)).toMatchObject({ state: 'partial',
+    summary: '存好 2 个文件；1 个之前已存过；2 个没存成', episodes: [{ episode: '..', folder: 'chosen',
+      failed: [{ shot: '第一镜', code: 'gone' }, { shot: '第二镜', code: 'unavailable' }] }] })
+  expect(save).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ dir: 'chosen', stem: '第一镜',
+    folder: [started.batch_id, '_'] }))
+  save.mockImplementation(async (_exec, request) => {
+    const { job_id, ref } = result(request.job_id)
+    return { state: 'failed', job_id, files: [{ index: 1, ref, code: 'gone' }] }
+  })
+  expect(await f.call('video_batch', args)).toMatchObject({ state: 'failed', summary: '存好 0 个文件；2 个没存成' })
+  save.mockRejectedValueOnce(new MuseGenerationError('read-only'))
+  expect(await f.call('video_batch', args)).toMatchObject({ state: 'failed', code: 'read-only' })
 })
