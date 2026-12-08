@@ -41,6 +41,7 @@ async function fixture(t){
  for(let i=0;i<20;i++)charge('chat:many-'+i,'bob','chat',6.5,at(10)+i,{bot:'转写13'});
  charge('chat:small','ann','chat',0.1,at(11),{bot:'Muse',session:hash('sess-said')});
  for(let i=0;i<21;i++)charge('chat:unlabelled-'+i,'bob','search',5,at(11)+i);
+ charge('embed:kb-1','svc-kb-embedding','embedding',0.3,at(11));
  const transfer=(key,via,actor,yuan,created)=>db.prepare('INSERT INTO transfers(request_key,leg,from_id,to_id,micros,actor,via,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(key,0,'company','p:ann',Math.round(yuan*Y),actor,via,null,created);
  transfer('console:1','console','admin',100,at(12));transfer('opening:ann','opening','system',5000,at(12));transfer('muse:1','muse','ann',10,at(13));
  const correction=(id,reason)=>db.prepare('INSERT INTO corrections(correction_id,charge_key,account,micros,reason,created_at) VALUES(?,?,?,?,?,?)').run(id,'gen:ann:said','ann',200000,reason,at(14));
@@ -93,6 +94,7 @@ test('each spending decision of the day lands in one pile, and the report quotes
  for(const label of Object.values(PILES))assert.ok(report.includes(label),label);
  assert.match(report,/\| 04:00 \| 博 \| 剪辑 \| 转高清 \| ¥0\.26 \| 人最后一句没有明说要花钱，1 分钟前 \|/,'times are Shanghai time');
  assert.match(report,/核完已删/);
+ assert.match(report,/\| 知识库向量 \| 1 \| ¥0\.30 \|/,'the knowledge base\'s embedding charges are named');
  assert.match(report,/没有 Bot 标签的聊天和搜索当天共 ¥105\.00/);
  assert.match(report,/找会话的检查：当天带会话标签的聊天和搜索涉及 2 个会话，服务器上找到 1 个（50%）。.*按 Bot：Muse 1\/1，改编5 0\/1。/);
  const line=summaryLine({...result,copiesDeleted:true});

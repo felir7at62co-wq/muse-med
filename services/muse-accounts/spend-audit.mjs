@@ -30,7 +30,7 @@ export const VAGUE=Object.freeze(['可以','可以的','好','好的','好吧','
 /** Session message sources: a person; another agent, the coordinator or a schedule; an approval answer. Others are injected context. */
 const PERSON=new Set(['user','bot','user-question-reply']),DISPATCH=new Set(['agent-message','muse-coordination','schedule']),APPROVAL=new Set(['user-approval']);
 const AUDITED=['image','video','upscale','erase','asr'],GEN=new Set(['image','video','upscale','erase']);
-const KIND_NAMES={image:'出图',video:'出视频',upscale:'转高清',erase:'擦字幕',asr:'转写',chat:'聊天',search:'联网搜索',transfer:'额度转账'};
+const KIND_NAMES={image:'出图',video:'出视频',upscale:'转高清',erase:'擦字幕',asr:'转写',chat:'聊天',search:'联网搜索',embedding:'知识库向量',transfer:'额度转账'};
 /** Result piles, in report order. */
 export const PILES=Object.freeze({card:'有确认：花钱卡',approval:'有确认：会话里批准',said:'有确认：明说',dispatched:'有确认：派活',console:'有确认：管理员转账',automatic:'自动发放（规则）',vague:'含糊',suspicious:'可疑',unlabelled:'对不上：没有会话标签',offserver:'对不上：会话不在服务器上'});
 const CONFIRMED=new Set(['card','approval','said','dispatched','console','automatic']);
