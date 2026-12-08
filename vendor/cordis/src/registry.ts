@@ -138,6 +138,8 @@ export namespace Plugin {
     name?: string
     /** Every live fiber of this plugin (one per `ctx.plugin()` call). */
     fibers: DisposableList<Fiber>
+    /** The live fibers of this plugin that declare each service name in `inject`, so a service change visits only them. */
+    injectors: Map<string, Set<Fiber>>
     /** The executable entrypoint all fibers share (registry identity key). */
     callback: globalThis.Function
     /** Standard-schema validator applied to each fiber's config. */
@@ -323,7 +325,7 @@ export class RegistryService {
     if (!runtime) {
       let name = plugin.name
       if (name === 'apply') name = undefined
-      runtime = { name, callback, fibers: new DisposableList(), Config: plugin.Config }
+      runtime = { name, callback, fibers: new DisposableList(), injectors: new Map(), Config: plugin.Config }
       this._internal.set(callback, runtime)
     }
 

@@ -3,15 +3,20 @@
  *
  * The episodes are read from Markdown files in the calling Session's working folder or in a folder `scriptHandInRoots`
  * names, so the script's text never passes through a tool argument the model writes; a symbolic link counts where it
- * leads. A draft of a new script (not final, no `scriptId`) is handed in without a card,
- * so a Bot can hand one in on a schedule at night (owner decision 2026-11-30): the account's own turns, its schedules and
- * its own Bot room only. A final script, or a new version of a script already in the library, first shows the person one card (DS Bot's
- * `museSpend.ask`, asked under every permission mode): the title, what kind of work it is, the drama it came from, the
- * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
- * Only a yes sends it; a group cannot show that card, so from the Bot room it is asked in the Bot's own chat instead.
- * A chat app's turn and someone else using this Muse send nothing either way. Where the Host has the 考题 fingerprint
- * check (`knowledgeGuard`, knowledge-guard.ts), every episode file's whole text and then the fields sent beside them are
- * checked before the card; a hit sends nothing, the model is told only {@link EXAM_REFUSAL}, and the check logs where.
+ * leads. Every turn hands in a new script, a new version of a library script and a
+ * final script, with no card and no refusal by who asked (owner decision 2026-12-07: the tools are open to the Agent and
+ * the rules are written hard, so it judges the way a person would). The rules are in the tool's description and the
+ * manuscript delivery skill: review every episode before handing in, a final script wants the whole script reviewed in
+ * whole files with episodes numbered from 1, a final script is locked, and with a reminder left the editor (or whoever gave
+ * the work) says in the conversation that it may go in, which the writer cannot say for them. The tool checks the review of each file (the
+ * desktop manuscript tools' `museScriptReview`, which looks at the file's current bytes; the review is the isolated read-only
+ * one) and says in its answer which episodes it covers and what is missing, as reminders the Agent weighs; it never refuses
+ * for them. The reminders and who allowed the hand-in are kept with the version on the console. Handing in the same new
+ * script (title, status and every file's hash) again in one turn answers the receipt of the first, and a different one in
+ * that turn goes in with a reminder that it makes one more. With `check: true` it only gives those reminders, so
+ * a long script is not written first and found wanting after. Where the Host has the 考题 fingerprint check
+ * (`knowledgeGuard`, knowledge-guard.ts), every episode file's whole text and then the fields sent beside them are checked
+ * before anything is sent; a hit sends nothing, the model is told only {@link EXAM_REFUSAL}, and the check logs where.
  * The console decides who may add to which script, records who handed it in, and never deletes; this tool adds no
  * permission of its own.
  *
@@ -20,8 +25,9 @@
  * library script names its `method` and `parent`, and a new version of a library script keeps that script's own. What is
  * missing is refused before anything is read, telling Muse to ask the person.
  */
+import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -29,12 +35,41 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
-import { notThePersonsTurn, type OwnerAsk } from './console-tools.ts'
 import type { ExamTextCheck } from './knowledge-guard.ts'
 import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
 
 /** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
 export const SCRIPT_HAND_IN_TOOL = 'muse_script_hand_in'
+
+/** Why a file's review does not back a hand-in: none was recorded, it names problems, it did not finish, or the file changed since. */
+export type ScriptReviewGap = 'missing' | 'issues' | 'unfinished' | 'stale'
+
+/** One file's review in the calling Session. */
+export interface ScriptFileReview {
+  /** The file as asked about. */
+  readonly path: string
+  /** Whether the file's current bytes carry a consistent review with nothing unresolved. */
+  readonly reviewed: boolean
+  /** Whether the review read the whole file, not only episode seams or repeated plot; absent when it is not reviewed. */
+  readonly whole?: boolean
+  /** What keeps an unreviewed file from counting; absent when it is reviewed. */
+  readonly gap?: ScriptReviewGap
+}
+
+/**
+ * Whether files carry a review in the calling Session; the desktop manuscript tools provide it as `museScriptReview`.
+ * A hand-in a person does not answer a card for needs every file's review, and a Session without this service hands in
+ * nothing on such a turn.
+ */
+export interface ScriptReviewEvidence {
+  /**
+   * Each file's review in the call's Session, as a `reviewed` manuscript delivery would require it.
+   * @param exec - The running tool call; its agent owns the Session whose records are read.
+   * @param paths - Absolute paths of files inside the Session's working folder.
+   * @returns One entry per path, in order.
+   */
+  reviewedFiles(exec: ToolRunContext, paths: readonly string[]): Promise<readonly ScriptFileReview[]>
+}
 
 /** Most text one hand-in reads from the working folder; the console takes 8 MiB of JSON. */
 const HAND_IN_MAX_BYTES = 7 * 1024 * 1024
@@ -50,8 +85,6 @@ const SOURCES = {
 const WORK_PLATFORMS: Partial<Record<MuseScriptHandInSource, string>> = {
   douyin_video: 'douyin', hongguo_video: 'hongguo', lvpaopao_video: 'lvpaopao', qimao_novel: 'qimao', fanqie_novel: 'fanqie',
 }
-/** The usual methods; Muse may name another when the work is something else. */
-const METHODS: Readonly<Record<string, string>> = { swap: '换梗', adapt: '改编', refine: '精修' }
 const TAG_KINDS = { audience: '受众', genre: '题材', custom: '标签' } as const
 /** The audiences the library uses most, offered as examples; any other audience is written as it is. */
 const AUDIENCES = ['熟龄女性·家庭婚姻', '熟龄女性·长辈归来', '熟龄男性·年代致富', '全年龄·甜宠豪门', '女频·古装宅斗'] as const
@@ -74,10 +107,77 @@ export interface ScriptHandInOptions {
   readonly examCheck?: ExamTextCheck | undefined
 }
 
-/** A chat app's turn hands nothing in; the person goes on in Muse with the files already prepared. */
-const CHAT_REFUSAL = '聊天软件里发来的不能往剧本库交稿：要本人在 Muse 里提出，定稿和新一版还要本人在卡片上看一次。'
-  + '准备好的分集文件留在工作目录里，不用重做；请用户到 Muse 里这个 Bot 自己的私聊说一声交稿，到时用同样的文件和剧名、来源、集数、标签再交。'
-  + NOTHING_SENT
+const CHECKED = '这次只问了，什么都没交。'
+/** Said with every final script handed in: what a final script means afterwards. */
+const FINAL_LOCKED = '定稿以后这本剧本被锁住，不能再加版本；定错了要组长、管理员或主人撤回（网页上，或他们本人在 Muse 里用 muse_console_change 的 scripts.unfinal），撤回后回到待查。'
+/** What to do with the reminders, said wherever they are listed. */
+const WEIGH_REMINDERS = '先补核再交。提醒没消掉还要交的，要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。'
+/** The review of every file stands in the Session; where the lookup is missing nothing can be said about it. */
+const NO_LOOKUP = '这里查不到分集文件的复核记录，没法替你核：自己确认每一集都用 continuity 复核过、复核后没再改。'
+const GAPS: Record<ScriptReviewGap, string> = {
+  missing: '没复核过', issues: '复核有没解决的问题', unfinished: '复核没做完', stale: '复核后改过',
+}
+
+/** Episode numbers as a short phrase: 第 1–3、5 集. */
+function spans(orders: readonly number[]): string {
+  const runs: { from: number; to: number }[] = []
+  for (const order of [...orders].sort((x, y) => x - y)) {
+    const last = runs.at(-1)
+    if (last !== undefined && order === last.to + 1) last.to = order
+    else runs.push({ from: order, to: order })
+  }
+  return `第 ${runs.map(run => run.from === run.to ? String(run.from) : `${run.from}–${run.to}`).join('、')} 集`
+}
+
+/** What the reviews of the episode files say, and the reminders to weigh because of it. */
+interface ReviewReport {
+  readonly reminders: string[]
+  /** Episodes the isolated read-only review (continuity) covers; empty when nothing could be looked up. */
+  readonly isolated: number[]
+  /** Episodes without a valid review; empty when nothing could be looked up. */
+  readonly without: number[]
+}
+
+/**
+ * What the files' reviews say about handing in, as reminders for the Agent to weigh; nothing here refuses.
+ * @param reviews - The reviews of the episode files, or `null` when there is no way to look.
+ * @param orderOf - Episode number by file path.
+ * @param final - Whether the hand-in is a final script.
+ * @param whole - Whether the whole script is handed in (`scope` is not `episodes`).
+ * @returns The episodes the isolated review covers and the ones without it, with one sentence per thing worth weighing:
+ * none when every file is reviewed and a final script meets its terms.
+ */
+function remindersOf(reviews: readonly ScriptFileReview[] | null, orderOf: ReadonlyMap<string, number>, final: boolean,
+  whole: boolean): ReviewReport {
+  if (reviews === null) return { reminders: [NO_LOOKUP], isolated: [], without: [] }
+  const out: string[] = []
+  const numberOf = (review: ScriptFileReview): number => orderOf.get(review.path) ?? 0
+  const missing = reviews.filter(review => !review.reviewed)
+  const isolated = reviews.filter(review => review.reviewed).map(numberOf).sort((x, y) => x - y)
+  const without = missing.map(numberOf).sort((x, y) => x - y)
+  if (missing.length > 0) {
+    const named = missing.slice(0, 12).map(review => `第 ${numberOf(review)} 集（${GAPS[review.gap ?? 'missing']}）`)
+    out.push(`隔离评审（continuity）核过：${isolated.length === 0 ? '没有' : spans(isolated)}；没有有效复核：${named.join('、')}${missing.length > 12 ? ` 等 ${missing.length} 集` : ''}`)
+  }
+  if (final) {
+    if (!whole) out.push('定稿：这次没有交整部（scope 写了 episodes）')
+    const orders = [...orderOf.values()].sort((x, y) => x - y)
+    const hole = orders.findIndex((order, index) => order !== index + 1)
+    if (hole !== -1) out.push(`定稿：集号不连续，缺第 ${hole + 1} 集`)
+    const partial = reviews.filter(review => review.reviewed && review.whole !== true).map(numberOf)
+    if (partial.length > 0) out.push(`定稿：${spans(partial)}只做了局部复核（跨集接缝、重复情节或一段行），要对整个文件复核`)
+  }
+  return { reminders: out, isolated, without }
+}
+
+/**
+ * The reminders in the words of an answer.
+ * @param reminders - What {@link remindersOf} found.
+ * @returns A sentence listing them with what to do about them, or nothing when there are none.
+ */
+function reminderSentence(reminders: readonly string[]): string {
+  return reminders.length === 0 ? '' : `提醒：${reminders.join('；')}。${WEIGH_REMINDERS}`
+}
 
 /** The console's own refusals, in words the person can act on. */
 const REFUSALS = {
@@ -94,7 +194,9 @@ const REFUSALS = {
   invalid_source: 'source 只能是原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走它们自己的导入，不用交稿。',
   invalid_method: '做法名最多 20 个字，不能带逗号。',
   work_required: '转写和小说转剧本要写 work：原剧或原著在数据站的编号和名字。' + ASK_PERSON + '原剧是哪部？',
-  parent_required: '换梗、改编、精修要写 parent：在剧本库哪份剧本的哪一版上改的。' + ASK_PERSON + '是在哪份剧本上改的？',
+  parent_required: '换梗、改编、精修要写 parent：在剧本库哪份剧本的哪一版上改的（管理台靠它知道这份稿从哪本来，交接和计入才对得上）。'
+    + '找法：原稿是从剧本库读来的就用读到的那一版；否则用 muse_console_read do:"scripts.list" 按剧名找到编号，再用 scripts.read 看有哪些版本。'
+    + '真的找不到：把「原稿编号没找到，查过哪些地方」照实告诉主编（或派活的人）和用户，问清楚是在哪份剧本上改的，别猜编号。',
 } as const satisfies Record<string, string>
 const FAILURES = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录后再交。',
@@ -125,14 +227,47 @@ function within(root: string, path: string): boolean {
 class HandInRefusal extends Error {}
 
 /**
+ * The episodes a call names: the written-out `episodes`, or the numbered files `episode_files` names (a folder, a file name
+ * with the number in it, and a range of numbers), never both.
+ * @param args - The call's arguments.
+ * @returns The episodes to read; none when the call names none.
+ */
+function episodesOf(args: Record<string, unknown>): EpisodeArg[] {
+  const written = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+  if (args.episode_files === undefined) return written
+  if (written.length > 0) throw new HandInRefusal('episodes 和 episode_files 写一个就够，不要两个都写。')
+  const named: unknown = args.episode_files
+  const field = (name: string): unknown => typeof named === 'object' && named !== null ? Reflect.get(named, name) : undefined
+  const dir = field('dir'), pattern = field('pattern'), from = field('from'), to = field('to')
+  if (typeof dir !== 'string' || dir.trim() === '' || typeof pattern !== 'string') {
+    throw new HandInRefusal('episode_files 要写 dir（目录）、pattern（文件名，里面写 {n} 代表集号）、from 和 to（集号范围）。')
+  }
+  if (!/\{n{1,3}\}/u.test(pattern) || /[/\\]/u.test(pattern)) {
+    throw new HandInRefusal('episode_files.pattern 是文件名（不带目录），里面要有 {n} 代表集号，如 "第{n}集.md"；{nn}、{nnn} 补零成两位、三位。')
+  }
+  if (typeof from !== 'number' || typeof to !== 'number' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to)
+    || from < 1 || to < from || to - from + 1 > HAND_IN_MAX_EPISODES) {
+    throw new HandInRefusal(`episode_files 的 from、to 要是整数，从 1 起、from 不大于 to，最多 ${HAND_IN_MAX_EPISODES} 集。`)
+  }
+  return Array.from({ length: to - from + 1 }, (_unused, at) => {
+    const order = from + at
+    const file = pattern.replace(/\{(n{1,3})\}/gu, (_match, digits: string) => String(order).padStart(digits.length, '0'))
+    return { order, file: join(dir, file) }
+  })
+}
+
+/**
  * Read the episodes: each a regular file inside the working folder or one of `roots` (a symbolic link may not lead out of
  * them), in the order given, at most {@link HAND_IN_MAX_BYTES} in all.
  * @param cwd - The Session's working folder; relative file names resolve against it.
  * @param roots - Further folders whose files may be handed in.
  * @param episodes - Episode numbers, files and optional titles.
- * @returns The episodes with their text, each with its file below the folder it was read from.
+ * @returns The episodes with their text, each with its file below the folder it was read from, and each one's resolved file.
  */
-async function readEpisodes(cwd: string, roots: readonly string[], episodes: readonly EpisodeArg[]): Promise<ReadEpisode[]> {
+async function readEpisodes(cwd: string, roots: readonly string[], episodes: readonly EpisodeArg[]): Promise<{
+  read: ReadEpisode[]
+  files: { order: number; path: string }[]
+}> {
   const folders: string[] = []
   try { folders.push(await realpath(cwd)) } catch (_error) { throw new HandInRefusal('当前对话的工作目录找不到了。') }
   for (const root of roots) {
@@ -141,7 +276,7 @@ async function readEpisodes(cwd: string, roots: readonly string[], episodes: rea
   const where = roots.length === 0 ? '只能交当前工作目录里的文件。' : `只能交当前工作目录和 ${roots.join('、')} 里的文件。`
   const seen = new Set<number>()
   let bytes = 0
-  const out: ReadEpisode[] = []
+  const out: ReadEpisode[] = [], files: { order: number; path: string }[] = []
   for (const episode of episodes) {
     if (!Number.isSafeInteger(episode.order) || episode.order < 1 || episode.order > 10_000 || seen.has(episode.order)) {
       throw new HandInRefusal(`集号 ${String(episode.order)} 不对：从 1 起，每集一个，不能重复。`)
@@ -149,7 +284,10 @@ async function readEpisodes(cwd: string, roots: readonly string[], episodes: rea
     seen.add(episode.order)
     const named = isAbsolute(episode.file) ? resolve(episode.file) : resolve(cwd, episode.file)
     let full: string
-    try { full = await realpath(named) } catch (_error) { throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}。`) }
+    try { full = await realpath(named) } catch (_error) {
+      const folderThere = await stat(dirname(named)).then(info => info.isDirectory(), () => false)
+      throw new HandInRefusal(`找不到第 ${episode.order} 集的文件 ${episode.file}${folderThere ? '' : `：目录 ${dirname(episode.file)} 不存在，检查目录名`}。`)
+    }
     const folder = folders.find(root => full !== root && within(root, full))
     if (folder === undefined) throw new HandInRefusal(where)
     const info = await stat(full).catch(() => undefined)
@@ -162,8 +300,9 @@ async function readEpisodes(cwd: string, roots: readonly string[], episodes: rea
     if (contamination.length > 0) throw new HandInRefusal(describeScriptContamination(episode.file, contamination))
     out.push({ episode: { order: episode.order, ...(episode.title === undefined ? {} : { title: episode.title }), content },
       place: relative(folder, full) })
+    files.push({ order: episode.order, path: full })
   }
-  return out
+  return { read: out, files }
 }
 
 /** One kind's values as written, or a refusal naming the rule. */
@@ -174,34 +313,6 @@ function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | un
   if (clean.length > 12) throw new HandInRefusal(REFUSALS.too_many_tags)
   if (clean.some(value => lengthOf(value) > 20 || /[,，、;；\n]/u.test(value))) throw new HandInRefusal(REFUSALS.invalid_tags)
   return clean
-}
-
-/**
- * The card the person answers: everything the library will record that they can check.
- * @param body - What will be sent.
- * @returns Card text.
- */
-function cardOf(body: MuseScriptHandIn): string {
-  const chars = body.episodes.reduce((total, episode) => total + lengthOf(episode.content.trim()), 0)
-  const orders = body.episodes.map(episode => episode.order).sort((a, b) => a - b)
-  const lines = [`交到剧本库：${body.title}${body.scriptId === undefined ? '（新剧本）' : `（剧本 #${body.scriptId} 的新一版）`}`]
-  if (body.scriptId !== undefined) lines.push('来源、做法沿用这本剧本的')
-  if (body.source !== undefined) {
-    const work = body.work === undefined ? '' : `；原剧或原著：${[body.work.title, body.work.workId].filter(Boolean).join(' · ')}`
-    lines.push(`来源：${SOURCES[body.source]}${work}`)
-  }
-  if (body.method !== undefined && body.parent !== undefined) {
-    lines.push(`做法：${METHODS[body.method] ?? body.method}，在剧本库 #${body.parent.scriptId} 第 ${body.parent.version} 版上改的`)
-  }
-  lines.push(`${orders.length} 集（第 ${orders[0]}–${orders.at(-1)} 集），共 ${chars} 字${body.scope === 'episodes' ? '；只交了一部分集' : ''}`)
-  lines.push(`状态：${body.status === 'final' ? '定稿（定了就锁住，要改得先撤回）' : '待查'}${body.bot ? `；做的 Bot：${body.bot}` : ''}`)
-  const tags = Object.entries(TAG_KINDS).flatMap(([kind, label]) => {
-    const values = body.tags?.[kind as keyof typeof TAG_KINDS]
-    return values === undefined || values.length === 0 ? [] : [`${label}：${values.join('、')}`]
-  })
-  if (tags.length > 0) lines.push(tags.join('；'))
-  lines.push('交进去以后剧本库里不能删，只能再交新一版。')
-  return lines.join('\n')
 }
 
 /**
@@ -237,6 +348,21 @@ function originOf(args: {
   return { source, work: { platform, workId, ...title ? { title } : {} } }
 }
 
+/** A new script handed in during one turn, kept to answer the same hand-in again and to say what the turn already made. */
+interface SentScript {
+  /** The title, status and each file's order and hash, so the same files under the same title are the same hand-in. */
+  readonly key: string
+  /** How to name it: `#41「回来」第 1 版`. */
+  readonly label: string
+  /** What the first hand-in answered. */
+  readonly receipt: Record<string, JsonValue>
+}
+
+/** Most reminders and characters of each kept with a version on the console. */
+const REMINDERS_KEPT = 20
+const REMINDER_CHARS = 300
+const ALLOWED_BY_CHARS = 100
+
 /**
  * Whether a hand-in reaches a held exam entry: each episode file's whole text (a hand-in is new to the library, so all of
  * it counts), then the fields sent beside the files as one text. The check is synchronous, so the Host gets a turn
@@ -259,28 +385,38 @@ async function reachesExam(check: ExamTextCheck, body: MuseScriptHandIn, read: r
 
 /**
  * Mount `muse_script_hand_in`.
- * @param ctx - Tool scope; `museSpend` is read for the card and for who is asking, `approval` to ask under every mode.
+ * @param ctx - Tool scope; the desktop manuscript tools' `museScriptReview` is read for the reminders.
  * @param client - Console calls with the saved Muse sign-in.
  * @param options - Further folders to read from, and the exam check.
  */
 export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, options: ScriptHandInOptions): void {
-  const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
-
+  // The latest turn's new scripts, by Session; a later turn of the Session replaces them, and the mount owns the maps.
+  const sent = new Map<string, { readonly turn: string; readonly scripts: SentScript[] }>()
+  const turns = new Map<string, string>()
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/start') turns.set(session.id, String(event.data.turn))
+  })
   ctx.tools.register(defineTool({
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
-    description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。'
+    description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版，或定稿），用这台电脑上登录的 Muse 账号。'
       + '正文从当前工作目录里按集的 Markdown 文件读'
       + (options.roots.length === 0 ? '' : `，${options.roots.join('、')} 里的也能交（写绝对路径）`) + '，不要把正文写进参数。'
       + '每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），'
       + '转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；'
-      + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），这时不用写 source；'
+      + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；'
       + '给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
       + '我们自己的 Bot 知道就直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
-      + '新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜、这个账号自己的 Bot 群聊里也能交；定稿和新一版群里弹不了卡，要到 Bot 自己的私聊里交；'
-      + '定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次，点了才交。'
-      + '只有用户说了定稿才写 final:true。剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。',
+      + '规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。'
+      + '定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。'
+      + '这个工具不拦你，什么轮次都能交；它会在结果里列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），你自己判断：先补核再交。'
+      + '有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。'
+      + '带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。'
+      + '同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。'
+      + '写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。'
+      + '几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。',
     parameters: {
-      title: { type: 'string', required: true, description: '剧名，1–200 字，和交付的文件一致。' },
+      check: { type: 'boolean', description: 'true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。' },
+      title: { type: 'string', description: '剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。' },
       source: { type: 'string', enum: Object.keys(SOURCES),
         description: '新剧本第一版、没有做法时写：douyin_video、hongguo_video、lvpaopao_video 视频转剧本，qimao_novel、fanqie_novel 小说转剧本，original 原创。' },
       work: { type: 'object', additionalProperties: false, description: '转写和小说转剧本的原剧或原著：{workId, title?}，workId 是数据站编号，如 hongguo:123、fanqie:7276384138653862966。', properties: {
@@ -290,16 +426,25 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       parent: { type: 'object', additionalProperties: false, description: '写了 method 时必写：在剧本库哪份的哪一版上做的，{scriptId, version}。', properties: {
         scriptId: { type: 'integer', required: true }, version: { type: 'integer', required: true },
       } },
-      episodes: { type: 'array', required: true, description: '按集的 Markdown 源稿，路径相对当前工作目录。', items: {
+      episodes: { type: 'array', description: '按集的 Markdown 源稿，路径相对当前工作目录；交稿时必写（整部按集号命名的，可以用 episode_files 代替），check 时不用。', items: {
         type: 'object', additionalProperties: false, properties: {
           order: { type: 'integer', required: true, description: '第几集，从 1 起。' },
           file: { type: 'string', required: true, description: '这一集的 Markdown 文件。' },
           title: { type: 'string', description: '这一集的集名；不写就是「第 N 集」。' },
         },
       } },
+      episode_files: { type: 'object', additionalProperties: false,
+        description: '整部是按集号命名的文件时，不用逐集写 episodes（二选一）：{dir, pattern, from, to}。dir 是目录（相对当前工作目录），'
+          + 'pattern 是文件名，{n} 换成集号（{nn}、{nnn} 补零成两位、三位），from 到 to 是集号范围，'
+          + '如 {dir:"稿", pattern:"第{n}集.md", from:1, to:50}。集名都是「第 N 集」；要写集名就用 episodes。目录只写这一次，写对。',
+        properties: {
+          dir: { type: 'string', required: true }, pattern: { type: 'string', required: true },
+          from: { type: 'integer', required: true }, to: { type: 'integer', required: true },
+        } },
       bot: { type: 'string', description: '做这份的 Bot 名字，如「换梗1」。' },
+      allowedBy: { type: 'string', description: '带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。' },
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
-      final: { type: 'boolean', description: '用户明确说定稿时才写 true；默认待查。' },
+      final: { type: 'boolean', description: '定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。' },
       scope: { type: 'string', enum: ['whole', 'episodes'], description: 'whole 整部（默认）；episodes 只交了一部分集。' },
       tags: { type: 'object', additionalProperties: false,
         description: '{audience?, genre?, custom?}：受众、题材、自定义标签，每类最多 12 个，每个最多 20 字、不带逗号，可以新建。'
@@ -310,34 +455,61 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         } },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    presentCall: args => ({ card: 'generic', title: args.title, kind: 'execute' }),
+    presentCall: args => ({ card: 'generic', title: args.check === true ? '问交稿的复核情况' : args.title ?? '交稿', kind: 'execute' }),
     async execute(args, exec: ToolRunContext): Promise<JsonValue> {
-      // Who asked decides before anything is read: a chat app's turn and someone else's hand nothing in.
-      const gate = ask()
-      if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_SENT }
-      const who = gate.whoAsked?.(exec) ?? 'unknown'
-      if (who === 'chat') return { state: 'refused', guidance: CHAT_REFUSAL }
-      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('交稿', NOTHING_SENT)
+      const evidence = ctx.get('museScriptReview') as ScriptReviewEvidence | undefined
       const cwd = exec.agent?.session.header.cwd
+      const final = args.final === true
+      const whole = args.scope !== 'episodes'
+      // What the files' reviews say, as reminders: a lookup failing to exist or a file without review is told, not refused.
+      const remind = async (files: readonly { order: number; path: string }[]): Promise<ReviewReport> => {
+        const orderOf = new Map(files.map(file => [file.path, file.order]))
+        return remindersOf(evidence === undefined ? null : await evidence.reviewedFiles(exec, files.map(file => file.path)),
+          orderOf, final, whole)
+      }
+      if (args.check === true) {
+        if (cwd === undefined) return { state: 'checked', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + CHECKED }
+        let named: EpisodeArg[]
+        try { named = episodesOf(args) } catch (error) {
+          if (!(error instanceof HandInRefusal)) throw error
+          return { state: 'checked', problem: error.message, guidance: error.message + CHECKED }
+        }
+        if (named.length === 0) {
+          return { state: 'checked', reminders: [], guidance: '写了 episodes（或 episode_files）才能查每集的复核；规矩：交稿前每一集都要用 continuity 复核过，定稿要整部、集号连续、每集整文件核完。' + CHECKED }
+        }
+        try {
+          const report = await remind((await readEpisodes(cwd, options.roots, named)).files)
+          return {
+            state: 'checked', reminders: report.reminders, ...report.isolated.length + report.without.length === 0 ? {} : { review: { isolated: report.isolated, without: report.without } },
+            guidance: (reminderSentence(report.reminders) || '每一集都有有效的复核。') + CHECKED,
+          }
+        } catch (error) {
+          if (!(error instanceof HandInRefusal)) throw error
+          return { state: 'checked', problem: error.message, guidance: error.message + CHECKED }
+        }
+      }
       if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
+      let files: { order: number; path: string }[] = []
       let body: MuseScriptHandIn
       let read: ReadEpisode[]
       try {
         const origin = originOf(args)
-        const title = args.title.trim()
+        const title = (args.title ?? '').trim()
         if (title === '' || lengthOf(title) > 200) throw new HandInRefusal('剧名要 1–200 字。')
-        const episodes = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+        const episodes = episodesOf(args)
         if (episodes.length === 0 || episodes.length > HAND_IN_MAX_EPISODES) throw new HandInRefusal(`一次交 1–${HAND_IN_MAX_EPISODES} 集。`)
         const tags = args.tags === undefined ? undefined : Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
           const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
           return values === undefined ? [] : [[tagKind, values]]
         }))
-        read = await readEpisodes(cwd, options.roots, episodes)
+        const reading = await readEpisodes(cwd, options.roots, episodes)
+        read = reading.read
+        files = reading.files
         body = {
           title, ...origin, episodes: read.map(item => item.episode),
           ...(args.bot === undefined || args.bot === '' ? {} : { bot: args.bot }),
           ...(args.scriptId === undefined ? {} : { scriptId: args.scriptId }),
-          status: args.final === true ? 'final' : 'checking',
+          status: final ? 'final' : 'checking',
           ...(args.scope === undefined ? {} : { scope: args.scope }),
           ...(tags === undefined ? {} : { tags }),
         }
@@ -349,29 +521,50 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       if (options.examCheck !== undefined && await reachesExam(options.examCheck, body, read)) {
         return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
-      // A new script's draft needs no card: it is only 待查 in the library, and finalizing it still asks the person.
-      const draft = body.status !== 'final' && body.scriptId === undefined
-      if (!draft) {
-        const answer = await gate.ask({ exec, tool: SCRIPT_HAND_IN_TOOL, reason: cardOf(body), nothing: NOTHING_SENT })
-        if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
+      // The same new script again in this turn answers the first receipt; another one is told it makes one more.
+      const sessionId = exec.agent?.session.id ?? ''
+      const turn = turns.get(sessionId) ?? ''
+      const memory = sent.get(sessionId)
+      const earlier = memory !== undefined && memory.turn === turn ? memory.scripts : []
+      const newScript = args.scriptId === undefined
+      const key = createHash('sha256').update(JSON.stringify([body.title, body.status,
+        body.episodes.map(episode => [episode.order, createHash('sha256').update(episode.content).digest('hex')])])).digest('hex')
+      const again = newScript ? earlier.find(item => item.key === key) : undefined
+      if (again !== undefined) {
+        return { ...again.receipt, deduplicated: true, guidance: `这一轮已经交过同样的稿：${again.label}，没有再交。` }
       }
+      const report = await remind(files)
+      const reminders = [...report.reminders]
+      if (newScript && earlier.length > 0) reminders.push(`这一轮已经交过 ${earlier.map(item => item.label).join('、')}，再交会多一本`)
       if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_SENT }
+      const allowedBy = typeof args.allowedBy === 'string' ? args.allowedBy.trim().slice(0, ALLOWED_BY_CHARS) : ''
+      const kept = reminders.length === 0 ? {} : {
+        reminders: reminders.slice(0, REMINDERS_KEPT).map(reminder => reminder.slice(0, REMINDER_CHARS)),
+        ...allowedBy === '' ? {} : { allowedBy },
+      }
       try {
-        const stored = await client.handIn(body)
+        const stored = await client.handIn({ ...body, ...kept })
         const parent = stored.parent === null ? '没连到原稿'
           : `从 #${stored.parent.scriptId} 第 ${stored.parent.version} 版来${stored.parent.inferred === true ? '（管理台按原剧推测的）' : ''}`
-        return {
+        const result: Record<string, JsonValue> = {
           state: 'done', scriptId: stored.id, version: stored.version, created: stored.created,
           ...typeof stored.lineage?.source === 'string' ? { source: stored.lineage.source } : {},
           ...typeof stored.lineage?.method === 'string' ? { method: stored.lineage.method } : {},
-          status: body.status === 'final' ? 'final' : 'checking',
-          confirmed: draft ? 'draft-without-card' : 'card',
+          status: final ? 'final' : 'checking',
+          reminders,
+          ...report.isolated.length + report.without.length === 0 ? {} : { review: { isolated: report.isolated, without: report.without } },
           parent: stored.parent === null ? null
             : { scriptId: stored.parent.scriptId, version: stored.parent.version, inferred: stored.parent.inferred === true },
-          guidance: `已交进剧本库：#${stored.id} 第 ${stored.version} 版（${stored.created ? '新剧本' : '新的一版'}），${parent}。`
-            + (draft ? '这是初稿，没有弹卡，记在这个账号名下、状态待查；定稿要本人在卡片上确认。' : '')
+          guidance: `已交进剧本库：#${stored.id} 第 ${stored.version} 版（${stored.created ? '新剧本' : '新的一版'}），${parent}，记在这个账号名下，`
+            + (final ? '已定稿。' + FINAL_LOCKED : '状态待查。') + reminderSentence(reminders)
             + '剧本库里的编号用来写以后的 parent 和 scriptId。',
         }
+        // Remember what this turn made, to answer the same hand-in again.
+        if (newScript && stored.created) {
+          const label = `#${stored.id}「${body.title}」第 ${stored.version} 版`
+          sent.set(sessionId, { turn, scripts: [...earlier, { key, label, receipt: result }] })
+        }
+        return result
       } catch (error) {
         const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
         const reason = error instanceof MuseConsoleError ? error.reason : undefined
@@ -380,10 +573,4 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       }
     },
   }))
-
-  ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
-    scope.effect(() => approval.allowMoneyAsks(SCRIPT_HAND_IN_TOOL), `muse-account: ${SCRIPT_HAND_IN_TOOL} asks under every policy`)
-  })
 }

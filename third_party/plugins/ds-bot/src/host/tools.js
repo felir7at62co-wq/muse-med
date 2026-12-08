@@ -584,12 +584,16 @@ export function install(rt) {
           if (!joins && rt.botOf(target.id) === undefined) rt.dropWork(exchangeId)
           throw error
         }
+        // A message is never an interruption; what stops a working Bot at once is stop_bot, which only a Main Bot has.
+        const stopNote = rt.isMain(sender.id)
+          ? ' To stop its current work now instead, use stop_bot; it can stop just one of the Bot\'s Sessions.'
+          : ' To stop its current work now instead, ask the Main Bot or the user to stop it.'
         const sent = toUser
           ? `Delivered to ${target.name}. It will answer the user in its own chat; nothing comes back to you, so point the user to ${target.name}'s chat instead of relaying.`
           : working && steer
-            ? `Delivered to ${target.name} while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it.`
+            ? `Delivered to ${target.name} while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it.${stopNote}`
             : working
-              ? `Queued for ${target.name}: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it.`
+              ? `Queued for ${target.name}: it reads your message after its current work. Its reply will arrive later as a new message; do not wait for it.${stopNote}`
               : `Delivered to ${target.name}. Its reply will arrive later as a new message; do not wait for it.`
         const asker = rt.ownsWork(sender.id, work) ? rt.botOf(state.works[work].from)?.name : undefined
         const notes = [
@@ -1814,6 +1818,19 @@ export function install(rt) {
     setTimeout(() => void blockGoal(id), 0)
   })
 
+  // Config `capabilitySkillWrites`: `bots` (the default) lets a Bot change skills with the four capability tools; `owner` leaves
+  // skills to the owner's pages and the owner API, so those tools refuse anything that is a skill or a pack that lists one.
+  // The Bot's own learning (`host/learning.js`) saves a skill only after the user approves its card and is not one of these tools.
+  const skillWrites = rt.config?.capabilitySkillWrites ?? 'bots'
+  if (!['bots', 'owner'].includes(skillWrites)) throw new Error(`ds-bot: capabilitySkillWrites must be one of bots, owner, not ${skillWrites}`)
+  const SKILL_WRITES_REFUSED = 'Skills are changed by the administrators, not by Bots. 改技能请走意见箱：用 muse_feedback_submit（category 选 suggestion），标题以「【技能改法】<技能名>」开头，正文写技能名、要换的老段、新段、为什么、证据。'
+  const heldSkill = name => {
+    const item = rt.own(state.capabilities?.items ?? {}, String(name ?? ''))
+    return item?.kind === 'skill' || (item?.kind === 'pack' && (item.items ?? []).some(child => rt.own(state.capabilities?.items ?? {}, child)?.kind === 'skill'))
+  }
+  const refusesSkillWrite = (args, { listed = false } = {}) => skillWrites === 'owner'
+    && (heldSkill(args.name) || args.kind === 'skill' || (listed && args.kind === 'pack' && (args.items ?? []).some(child => heldSkill(child))))
+
   rt.teamTools.push(defineTool({
     name: 'list_capabilities',
     description: 'List shared MCP servers, skills, and packs, plus the capabilities attached to you.',
@@ -1859,6 +1876,7 @@ export function install(rt) {
       await rt.load()
       const self = rt.selfOf(exec.agent?.id)
       if (!rt.botOf(self)) return 'Only Bots on the team can use save_capability.'
+      if (refusesSkillWrite(args, { listed: true })) return SKILL_WRITES_REFUSED
       try {
         const item = await rt.capabilitySave(args, { botId: self })
         const approval = item.kind === 'mcp' && item.transport === 'stdio' && !item.approved
@@ -1877,6 +1895,7 @@ export function install(rt) {
       await rt.load()
       const self = rt.selfOf(exec.agent?.id)
       if (!rt.botOf(self)) return 'Only Bots on the team can use delete_capability.'
+      if (refusesSkillWrite(args)) return SKILL_WRITES_REFUSED
       try {
         await rt.capabilityDelete(args.name, { botId: self })
         return `Deleted ${args.name}; it was removed from every Bot and pack. The change applies from their next message.`
@@ -1896,6 +1915,7 @@ export function install(rt) {
         await rt.load()
         const self = rt.selfOf(exec.agent?.id)
         if (!rt.botOf(self)) return `Only Bots on the team can use ${name}.`
+        if (refusesSkillWrite(args)) return SKILL_WRITES_REFUSED
         try {
           const result = await rt.changeCapabilityAttachment(endpoint, args, self)
           const attached = rt.own(state.capabilities.items, args.name)

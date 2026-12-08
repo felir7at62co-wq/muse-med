@@ -331,7 +331,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:113`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:114`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -350,6 +350,13 @@ export interface Config {
   readonly idleAgentTtlMs?: number
   /** Positive integral milliseconds between idle Agent sweeps. */
   readonly idleSweepIntervalMs?: number
+  /**
+   * Positive integral count of Agents one sweep disposes for idleness; the rest wait for the next sweep, oldest first.
+   * Agents above `maxResidentAgents` are disposed regardless.
+   */
+  readonly maxIdleEvictionsPerSweep?: number
+  /** Integral milliseconds between one-line load reports in the log (event loop delay and what the controller counted); `0` logs none. */
+  readonly loadReportIntervalMs?: number
   /**
    * Positive integral count of Web Agents kept resident; idle Agents above it
    * are disposed least recently used first. Unbounded when omitted.
@@ -3052,7 +3059,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:86`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:87`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */

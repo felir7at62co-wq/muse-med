@@ -1,9 +1,9 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Events } from '@deepseek-ai/cordis'
-import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
+import { NamedEntries, bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -1035,5 +1035,118 @@ describe('unknown tool suggestions', () => {
     expect(await run(ctx, 'ask_user')).toBe('Error: unknown tool "ask_user"')
     expect(await run(ctx, 'ask_user', owner.key))
       .toBe('Error: unknown tool "ask_user"; visible tools with similar names: ask_user_question')
+  })
+})
+
+describe('the derived tool view of a scope', () => {
+  /** Count the reads of a layer's tool table: one per derivation of any scope's view, none for a reused view. */
+  function countDerivations(): () => number {
+    const entries = vi.spyOn(NamedEntries.prototype, 'entries')
+    onTestFinished(() => { entries.mockRestore() })
+    return () => entries.mock.calls.length
+  }
+  const names = (ctx: Context, key?: Agent): string[] => ctx.tools.definitions(key).map(definition => definition.name)
+
+  it('is derived once while no layer it depends on changes', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    ctx.tools.register(tool('global_one'))
+    a.scope.ctx.tools.register(tool('own_one'))
+    expect(names(ctx, a.key)).toEqual(['global_one', 'own_one'])
+
+    const derivations = countDerivations()
+    for (let read = 0; read < 5; read++) expect(names(ctx, a.key)).toEqual(['global_one', 'own_one'])
+    expect(derivations()).toBe(0)
+  })
+
+  it('is not derived again for scopes whose layers did not change', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    const b = await mintAgentScope(ctx, 'b')
+    ctx.tools.register(tool('shared'))
+    a.scope.ctx.tools.register(tool('a_one'))
+    b.scope.ctx.tools.register(tool('b_one'))
+    expect(names(ctx, a.key)).toEqual(['shared', 'a_one'])
+    expect(names(ctx, b.key)).toEqual(['shared', 'b_one'])
+
+    const derivations = countDerivations()
+    a.scope.ctx.tools.register(tool('a_two'))
+    expect(names(ctx, b.key)).toEqual(['shared', 'b_one'])
+    expect(derivations()).toBe(0)
+    expect(names(ctx, a.key)).toEqual(['shared', 'a_one', 'a_two'])
+    expect(derivations()).toBeGreaterThan(0)
+  })
+
+  it('shows a global registration and its removal to every scope at the next read', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    const b = await mintAgentScope(ctx, 'b')
+    ctx.tools.register(tool('shared'))
+    expect(names(ctx, a.key)).toEqual(['shared'])
+    expect(names(ctx, b.key)).toEqual(['shared'])
+    expect(names(ctx)).toEqual(['shared'])
+
+    const unregister = ctx.tools.register(tool('late'))
+    expect(names(ctx, a.key)).toEqual(['shared', 'late'])
+    expect(names(ctx, b.key)).toEqual(['shared', 'late'])
+    expect(names(ctx)).toEqual(['shared', 'late'])
+    unregister()
+    expect(names(ctx, a.key)).toEqual(['shared'])
+    expect(names(ctx, b.key)).toEqual(['shared'])
+    expect(names(ctx)).toEqual(['shared'])
+  })
+
+  it('shows a restriction, and its lifting, to the restricted scope only', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    const b = await mintAgentScope(ctx, 'b')
+    ctx.tools.register(tool('bash'))
+    ctx.tools.register(tool('read'))
+    expect(names(ctx, a.key)).toEqual(['bash', 'read'])
+    expect(names(ctx, b.key)).toEqual(['bash', 'read'])
+
+    const lift = a.scope.ctx.tools.restrict({ deny: ['bash'] })
+    expect(names(ctx, a.key)).toEqual(['read'])
+    expect(names(ctx, b.key)).toEqual(['bash', 'read'])
+    lift()
+    expect(names(ctx, a.key)).toEqual(['bash', 'read'])
+    expect(names(ctx, b.key)).toEqual(['bash', 'read'])
+  })
+
+  it('follows a scope layer that is reclaimed and created again', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    ctx.tools.register(tool('shared'))
+    const unregister = a.scope.ctx.tools.register(tool('first'))
+    expect(names(ctx, a.key)).toEqual(['shared', 'first'])
+    unregister()
+    expect(names(ctx, a.key)).toEqual(['shared'])
+    a.scope.ctx.tools.register(tool('second'))
+    expect(names(ctx, a.key)).toEqual(['shared', 'second'])
+  })
+
+  it('follows the scope parent when it is moved to another scope', async () => {
+    const ctx = await mount()
+    const first = await mintAgentScope(ctx, 'first')
+    const second = await mintAgentScope(ctx, 'second')
+    first.scope.ctx.tools.register(tool('from_first'))
+    second.scope.ctx.tools.register(tool('from_second'))
+    const child = { id: 'child' as SessionId } as Agent
+    const binding = bindScopeParent(child, first.key)
+    expect(names(ctx, child)).toEqual(['from_first'])
+
+    binding.rebind(second.key)
+    expect(names(ctx, child)).toEqual(['from_second'])
+  })
+
+  it('gives a listener of the change event the view that includes the change that fired it', async () => {
+    const ctx = await mount()
+    const a = await mintAgentScope(ctx, 'a')
+    expect(names(ctx, a.key)).toEqual([])
+    const seen: string[] = []
+    ctx.on('tools/change', () => { seen.push(names(ctx, a.key).join(',')) })
+    a.scope.ctx.tools.register(tool('one'))
+    ctx.tools.register(tool('two'))
+    expect(seen).toEqual(['one', 'two,one'])
   })
 })

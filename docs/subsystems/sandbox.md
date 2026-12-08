@@ -233,6 +233,21 @@ resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy
 registerWritableRoot(session: Session, directory: string): () => void
 
 /**
+ * Register a local directory for capability-specific write checks.
+ * The registration does not change the resolved sandbox policy.
+ * @param directory - Absolute path to a directory on the execution host.
+ * @returns Disposer for this registration.
+ * @throws When a directory is relative or contains a NUL byte.
+ */
+registerProtectedWriteRoot(directory: string): () => void
+
+/**
+ * Snapshot the roots for a capability's explicit checks on this host.
+ * @returns A detached list of distinct registered paths.
+ */
+getProtectedWriteRoots(): readonly string[]
+
+/**
  * Read the session override without applying the deployment default.
  * @param session - session whose log supplies the override.
  * @returns the last logged mode, or `undefined` without one.

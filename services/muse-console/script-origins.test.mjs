@@ -101,7 +101,7 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.deepEqual(ids({spend:'gt100w'}),[]);
  assert.deepEqual(ids({platform:'hongguo'}),[base.id,swap.id].sort(),'a script without its own platform has its drama\'s');
  assert.deepEqual(ids({q:'芬德拉'}),[base.id,swap.id].sort());
- assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{source:undefined,method:undefined,pending:undefined,kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined});
+ assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{source:undefined,method:undefined,pending:undefined,kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined,category:undefined});
  assert.deepEqual(libraryFilters(new URLSearchParams('source=hongguo_video&method=换梗&pending=1')),{...libraryFilters(new URLSearchParams()),source:'hongguo_video',method:'换梗',pending:true});
  assert.equal(libraryFilters(new URLSearchParams('source=bogus')).source,undefined);
  setTags(db,{id:base.id,kind:'genre',values:['都市'],actor:'u3',now:4});setTags(db,{id:swap.id,kind:'audience',values:['都市'],actor:'u4',now:4});
@@ -123,20 +123,20 @@ test('上线平台 and 授权 hold one code each, share the tag log with undo, n
  const db=fresh();originsSchema(db);
  const a=handIn(db,{body:{title:'甲',kind:'transcribe',drama:{title:'甲剧',platform:'fanqie'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
  const b=handIn(db,{body:{title:'乙',kind:'transcribe',drama:{title:'乙剧',platform:'hongguo'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:2});
- assert.deepEqual(choicesOf(db,a.id),{release:null,license:null});
+ assert.deepEqual(choicesOf(db,a.id),{release:null,license:null,category:null});
  setTags(db,{id:a.id,kind:'release',values:'hongguo',actor:'u2',now:3});
  setTags(db,{id:a.id,kind:'license',values:['pending'],actor:'u2',now:4});
- assert.deepEqual(choicesOf(db,a.id),{release:'hongguo',license:'pending'});
+ assert.deepEqual(choicesOf(db,a.id),{release:'hongguo',license:'pending',category:null});
  assert.throws(()=>setTags(db,{id:a.id,kind:'license',values:['pending','granted'],actor:'u2',now:5}),/invalid_choice/);
  assert.throws(()=>setTags(db,{id:a.id,kind:'release',values:'douyin',actor:'u2',now:5}),/invalid_choice/);
  // The free tags never show them, and the system never guesses them.
  assert.deepEqual(Object.keys(tagsOf(db,a.id)),['genre','audience','custom']);
  systemGuess(db,{id:b.id,tags:{release:['all']},now:6});
- assert.deepEqual(choicesOf(db,b.id),{release:null,license:null});
+ assert.deepEqual(choicesOf(db,b.id),{release:null,license:null,category:null});
  // A hand-in may bring them; a kind a person set stays as the person set it.
  handInTags(db,{id:b.id,tags:{release:'all',license:'none'},actor:'u3',now:7});
  handInTags(db,{id:a.id,tags:{license:'granted'},actor:'u3',now:8});
- assert.deepEqual(choicesOf(db,b.id),{release:'all',license:'none'});
+ assert.deepEqual(choicesOf(db,b.id),{release:'all',license:'none',category:null});
  assert.equal(choicesOf(db,a.id).license,'pending');
  assert.throws(()=>handInTags(db,{id:b.id,tags:{license:'yes'},actor:'u3',now:9}),/invalid_choice/);
  // 撤回 clears what the change set; clearing is a change of its own.
@@ -167,7 +167,7 @@ test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 
  assert.match(list,/<span class="tg c-red">红果视频转剧本<\/span><\/span><a href="\/console\/data\?platform=hongguo&amp;q=%E7%9B%9B%E5%A4%8F%E8%8A%AC%E5%BE%B7%E6%8B%89&amp;open=hongguo%3A7">/);
  assert.match(list,/<span class="tg c-orange">换梗<\/span><a href="\/console\/scripts\/1\?version=2">← 甲 v2<\/a><span class="tg c-gray">推测<\/span><\/span><span>源自 红果视频转剧本 · 盛夏芬德拉<\/span>/);
  assert.match(list,/<span class="miss">来源待补<\/span>/);
- assert.match(list,/<span class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><\/span>/,'受众 first');
+ assert.match(list,/<span class="aud"><span class="tg c-gray">风格未分<\/span><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><\/span>/,'受众 first');
  assert.match(list,/<select name="source" aria-label="来源"><option value="">来源<\/option><option value="douyin_video">抖音视频转剧本<\/option><option value="hongguo_video" selected>/);
  assert.match(list,/<option value="jubian">剧变导入<\/option>/);
  assert.match(list,/<option value="续写">续写<\/option>/,'a 做法 Muse named itself is offered');
@@ -178,6 +178,21 @@ test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 
  assert.doesNotMatch(page,/上线平台|choice_release/);
  assert.match(page,/<span class="ec" title="汉字">10 字<\/span>/,'punctuation is not counted');
  assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
+});
+
+test('a version that went in with reminders says so on the script page, with who allowed it and what the reminders were',()=>{
+ const episodes=[{order:1,title:'第1集',content:'白清枚：今天这局，我不让。'}];
+ const lineage={source:{value:'original',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'original'},pending:null};
+ const page=versions=>scriptBody({base:'/console',script:{id:1,title:'甲',kind:'original',status:'checking',current_version:2,episodes:1,chars:10,cpm:null,claim:null},versions,version:2,episodes,
+  tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:false,csrf:''});
+ const row=(number,extra)=>({number,chars:10,submitted_by:'丙',account:'u3',bot:null,changed:null,submitted_at:number,source:'muse',episodes:1,reminders:null,allowed_by:null,...extra});
+ const shown=page([row(2,{reminders:['隔离评审（continuity）核过：第 1 集；没有有效复核：第 2 集（没复核过）','<script>x</script>'],allowed_by:'番茄主编'}),row(1,{})]);
+ assert.match(shown,/<summary>带提醒交的 · 谁让交的：番茄主编<\/summary>/);
+ assert.match(shown,/没有有效复核：第 2 集（没复核过）/);
+ assert.doesNotMatch(shown,/<script>x/,'reminders are escaped');
+ assert.equal((shown.match(/带提醒交的/g)??[]).length,1,'only the version that went in with them');
+ assert.match(page([row(2,{reminders:['没有有效复核：第 1 集'],allowed_by:null})]),/带提醒交的 · 没写谁让交的/);
+ assert.doesNotMatch(page([row(1,{})]),/带提醒交的/);
 });
 
 test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only people who may change it see the forms',()=>{
@@ -204,7 +219,7 @@ test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only p
  assert.match(html,/<span>上一版<\/span><span><a href="\/console\/scripts\/1\?version=1">盛夏 v1<\/a><\/span>/);
  assert.match(html,/<span>谁做的<\/span><span>丙 · 换梗1<\/span>/);
  assert.match(html,/<input type="text" name="lineage_parent" value="1@1"/);
- assert.match(html,/<h3>受众与标签<\/h3><div class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">丙<\/span><\/div>/);
+ assert.match(html,/<h3>受众与标签<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div><div class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">丙<\/span><\/div>/);
  assert.match(html,/常用受众：熟龄女性·家庭婚姻、女频·古装宅斗；也可以直接写别的/);
  assert.match(html,/action="\/console\/scripts\/2\/tags\/undo"/);
  assert.match(html,/甜宠/);
