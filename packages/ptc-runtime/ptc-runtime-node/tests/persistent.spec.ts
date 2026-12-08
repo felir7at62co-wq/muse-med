@@ -256,7 +256,9 @@ describe.each([
     const entered = Promise.withResolvers<undefined>()
     const admit = Object.getOwnPropertyDescriptor(OutputLedger.prototype, 'admit')?.value as OutputLedger['admit']
     const logAdmission = vi.spyOn(OutputLedger.prototype, 'admit')
-    onTestFinished(() => { logAdmission.mockRestore() })
+    const timeoutMs = action === 'timeout' ? 37_123 : null
+    const deadline = timeoutMs === null ? undefined : vi.spyOn(globalThis, 'setTimeout')
+    onTestFinished(() => { logAdmission.mockRestore(); deadline?.mockRestore() })
     // The file marker can become visible before the independent control pipe delivers the log.
     logAdmission.mockImplementation(function (this: OutputLedger, text, sink) {
       const admitted = admit.call(this, text, sink)
@@ -264,12 +266,19 @@ describe.each([
       return admitted
     })
     const pending = run(`${prefix} console.log("before stop"); fs.writeFileSync("entered-loop", "ready"); while (true) {}`, {
-      timeoutMs: action === 'timeout' ? 1000 : null, signal: controller.signal,
+      timeoutMs, signal: controller.signal,
     })
     try {
       await Promise.race([entered.promise, pending.then(() => { throw new Error('Evaluation ended before the Host received its log') })])
       await expect.poll(async () => readFile(join(cwd, 'entered-loop'), 'utf8')).toBe('ready')
-      if (action === 'abort') controller.abort()
+      if (deadline) {
+        const scheduled = deadline.mock.calls.find(([, delay]) => delay === timeoutMs)
+        if (!scheduled) throw new Error('The Host did not schedule the evaluation deadline')
+        const [expire] = scheduled
+        expire()
+      } else {
+        controller.abort()
+      }
       const result = await pending
       expect(result.logs).toEqual(['before stop'])
       expect(result.error?.kind).toBe(action)
@@ -277,7 +286,7 @@ describe.each([
       expect((await run('typeof kept')).value).toBe('undefined')
     } finally {
       controller.abort()
-      try { await pending } finally { logAdmission.mockRestore() }
+      try { await pending } finally { logAdmission.mockRestore(); deadline?.mockRestore() }
     }
     expect(Object.getOwnPropertyDescriptor(OutputLedger.prototype, 'admit')).toMatchObject({ value: admit })
   })
