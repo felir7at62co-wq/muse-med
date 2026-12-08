@@ -981,7 +981,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   // This tool spends money, so its spending is asked under every permission mode, as image_generate's is.
   ctx.inject(['approval'], (scope) => {
-    scope.effect(() => scope.approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
+    const approval = scope.get('approval') as { allowMoneyAsks(name: string): () => void }
+    scope.effect(() => approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
   })
 
   const requestProject = async (sessionId: unknown, project: unknown, signal: AbortSignal): Promise<string | Response> => {
