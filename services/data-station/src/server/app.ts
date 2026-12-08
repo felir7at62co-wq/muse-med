@@ -37,6 +37,8 @@ import type { DouyinClipCollector } from './hits/douyin-clips.ts';
 import { registerClipRoutes } from './hits/clip-routes.ts';
 import type { ServiceIdentity } from './hits/service-auth.ts';
 import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
+import { registerShortdramasRoutes } from './shortdramas/routes.ts';
+import type { ShortdramasService } from './shortdramas/service.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
 import { registerAdxRoutes } from './adx/routes.ts';
 import type { AdxStore } from './adx/store.ts';
@@ -99,6 +101,8 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   // The 抖音日增榜 and the 抖音全部收录 with each drama's days.
   { method: 'GET', path: /^\/api\/(?:douyin-topic\/board|douyin-collection)$/ },
   { method: 'GET', path: /^\/api\/adx\/board$/ },
+  // The 短剧创作者中心 ranking and the state of its connector.
+  { method: 'GET', path: /^\/api\/shortdramas\/(?:status|ranking)$/ },
   { method: 'GET', path: /^\/api\/douyin-collection\/[^/]+\/days$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   // The daily Douyin topic curve of one drama, and every drama's newest reading.
@@ -203,6 +207,8 @@ export function createApp(options: {
   lvpaopao?: { store: LvpaopaoStore; service?: ServiceIdentity };
   /** ADX ranking store and its separate collector identity. */
   adx?: { store: AdxStore; credentials: AdxCredentials; service?: ServiceIdentity };
+  /** 短剧创作者中心 connector: members read its ranking and status, administrators keep its login. */
+  shortdramas?: { service: ShortdramasService };
 }): { app: Hono; waitForCollections: () => Promise<void> } {
   const app = new Hono();
   const mode = options.mode ?? 'local-preview';
@@ -570,6 +576,7 @@ export function createApp(options: {
   else for (const path of ['/api/works/:id/douyin-clips', '/api/douyin-clips/status']) app.get(path, c => c.json({ error: '抖音切片收集尚未开启' }, 503));
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
   if (options.adx) registerAdxRoutes(app, options.adx.store, options.adx.credentials, identity);
+  if (options.shortdramas) registerShortdramasRoutes(app, options.shortdramas.service, identity);
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
     ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}) });
   registerDouyinDownloadRoutes(app, { manager: options.douyinDownloads, identity, service: Boolean(options.service),

@@ -47,6 +47,11 @@ import { AdxStore } from './adx/store.ts';
 import { AdxCredentials, loadAdxKey } from './adx/credentials.ts';
 import { DouyinSourceStore } from './douyin-source-store.ts';
 import { feishuSender, loadFeishuWebhook, LvpaopaoWatchdog } from './lvpaopao/watchdog.ts';
+import { loadKeyFile } from './key-file.ts';
+import { RequestGate, ShortdramasClient } from './shortdramas/client.ts';
+import { ShortdramasCredentials } from './shortdramas/credentials.ts';
+import { ShortdramasService } from './shortdramas/service.ts';
+import { ShortdramasStore } from './shortdramas/store.ts';
 import { loadRankSettings } from './rank-settings.ts';
 import { DouyinCollection } from './douyin-collection.ts';
 
@@ -61,6 +66,7 @@ const lvpaopaoService = config.lvpaopaoTokenFile ? await loadServiceIdentity(con
 const adxService = config.adxTokenFile ? await loadServiceIdentity(config.adxTokenFile, 'adx-collector', 'MUSE_DATA_ADX_TOKEN_FILE') : undefined;
 const adxKey = config.adxKeyFile ? await loadAdxKey(config.adxKeyFile) : undefined;
 const lvpaopaoWebhook = config.lvpaopaoAlertWebhookFile ? await loadFeishuWebhook(config.lvpaopaoAlertWebhookFile) : undefined;
+const shortdramasKey = config.shortdramasKeyFile ? await loadKeyFile(config.shortdramasKeyFile, 'MUSE_DATA_SHORTDRAMAS_KEY_FILE') : undefined;
 // Feishu departments admit members beyond the private list and label everyone's department; the last good sync is kept on disk.
 const directory = museSignIn && config.feishuDirectory
   ? new FeishuDirectory({ ...config.feishuDirectory, cacheFile: join(config.dataDirectory, 'feishu-directory.json') }) : undefined;
@@ -207,6 +213,11 @@ try {
   await adx.initialize();
   const adxCredentials = new AdxCredentials(database, adxKey, Boolean(adxService));
   await adxCredentials.initialize();
+  const shortdramasCredentials = new ShortdramasCredentials(database, shortdramasKey);
+  await shortdramasCredentials.initialize();
+  const shortdramasStore = new ShortdramasStore(database, config.shortdramasDailyLimit);
+  await shortdramasStore.initialize();
+  const shortdramas = new ShortdramasService(shortdramasCredentials, shortdramasStore, new ShortdramasClient(), new RequestGate(config.shortdramasGapMs), { cacheMs: config.shortdramasCacheMs });
   const lvpaopaoWatchdog = new LvpaopaoWatchdog(lvpaopao, lvpaopaoWebhook ? feishuSender(lvpaopaoWebhook) : null);
   const douyinSearch = managed ? new DouyinSearchService(managed.search, (keys, key) => repository.worksByTitle('hongguo', keys, key), {
     cache: new DouyinSearchCache(database, { ttlMs: config.douyinSearchCacheMs }),
@@ -240,12 +251,12 @@ try {
     ...(douyinCollection ? { douyinCollection } : {}),
     ...(clipCollector ? { douyinClips: clipCollector } : {}), enabledPlatforms: DATA_PLATFORMS, port: config.port };
   const consoleMode = config.authentication === 'console';
-  const { app } = createApp({ ...shared, accountIdentity, identity, service, adx: { store: adx, credentials: adxCredentials, ...(adxService ? { service: adxService } : {}) }, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
+  const { app } = createApp({ ...shared, accountIdentity, identity, service, shortdramas: { service: shortdramas }, adx: { store: adx, credentials: adxCredentials, ...(adxService ? { service: adxService } : {}) }, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
     ...(consoleMode ? { surface: 'machine' as const } : { staticRoot: config.staticRoot }) });
   // The console socket: member and administrator API only, the viewer named by the console's headers.
   // People on the private list keep their station id over the socket (bookshelf, today's Douyin downloads).
   const fromConsole = consoleMode ? await createConsoleIdentity(config.identityFile!) : undefined;
-  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), adx: { store: adx, credentials: adxCredentials }, lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
+  const consoleApp = fromConsole ? createApp({ ...shared, identity: async (request: Request) => fromConsole(request), shortdramas: { service: shortdramas }, adx: { store: adx, credentials: adxCredentials }, lvpaopao: { store: lvpaopao }, surface: 'console' }).app : undefined;
   if (!consoleMode && process.env.MUSE_DATA_CONSOLE_SOCKET) console.log(`[muse-data-web] console socket not opened (authentication ${config.authentication})`);
   let consoleServer: ReturnType<typeof createAdaptorServer> | undefined;
   if (consoleApp && config.consoleSocket) {

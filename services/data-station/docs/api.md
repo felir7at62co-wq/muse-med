@@ -179,6 +179,10 @@ Muse 工具使用只认服务令牌的同一套接口 `/api/service/douyin/downl
 
 记录增加 `errorCode`（安全错误码或 null）、`nextRetryAt`（下次自动重试最早 UTC 时间或 null）、`cooldownRounds`（已进入冷却的轮数）；`attempts` 累计尝试次数。等待重试仍是 `state: "queued"`，客户端保持轮询，不再提交新的下载请求。重试沿用原 ID、对象路径和每日额度；`done` 不会再次排队。`failed` 表示需要人工处理，保留原因；人工重新请求同一作品会清空重试计数。旧版本未携带新增字段的响应不由服务端伪造重试时间。
 
+## 短剧创作者中心
+
+成员读 `GET /api/shortdramas/status` 和 `GET /api/shortdramas/ranking`；管理员用 `/api/admin/shortdramas/credentials`、`/settings`、`/probe` 保存加密的公司 Cookie、暂停读取和试读。读取方式、原因码和每个字段见 [shortdramas.md](shortdramas.md)。
+
 ## 剧本绑定与个人书架
 
 | 方法与路径 | 内容 |

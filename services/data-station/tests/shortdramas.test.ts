@@ -1,0 +1,380 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { chmod, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server/app.ts';
+import { DataRepository } from '../src/server/repository.ts';
+import { loadKeyFile } from '../src/server/key-file.ts';
+import { RequestGate, ShortdramasClient, type Fetcher } from '../src/server/shortdramas/client.ts';
+import { CookieFormatError, ShortdramasCredentials, parseCookieInput } from '../src/server/shortdramas/credentials.ts';
+import { ShortdramasReadError, parseRanking } from '../src/server/shortdramas/parse.ts';
+import { ShortdramasService } from '../src/server/shortdramas/service.ts';
+import { ShortdramasStore, beijingDay } from '../src/server/shortdramas/store.ts';
+import type { UserIdentity } from '../src/shared/types.ts';
+
+const origin = 'http://127.0.0.1:4317';
+const SECRET = 'abc123secretvalue';
+const COOKIE = `sid_guard=${SECRET}; uid=u-9`;
+const identities: Record<string, UserIdentity> = { member: { id: 'm', name: '成员', role: 'member' }, admin: { id: 'a', name: '管理员', role: 'admin' } };
+
+/** A 100-row source response; every field the station keeps is present. */
+function board(total = 100): { code: 0; data: { list: Record<string, unknown>[] } } {
+  return { code: 0, data: { list: Array.from({ length: total }, (_, index) => ({
+    book_id: String(7714349585551854654n + BigInt(index)), rank: String(index + 1), title: `测试剧${index + 1}`, genre_type: 2, rank_type: 'hot', rank_value: 42.5 - index * 0.1,
+    change_type: 1, change_num: '3', hot_value_trend: [{ Date: '20261207', HotValue: 42.5 }, { Date: 'bad', HotValue: 1 }],
+    directors: [{ user_name: '导演甲', role_name: '导演' }], script_writers: [{ user_name: '编剧乙' }], actors: [{ user_name: '演员丙', role_name: '主演' }],
+    production_companies: [{ user_name: '测试剧场' }], video_desc: '测试简介', extra_secret_field: 'must-not-pass' })) } };
+}
+
+describe('Cookie paste', () => {
+  it('takes a header line, with or without the Cookie: prefix, and keeps the first of a repeated name', () => {
+    expect(parseCookieInput('a=1; b=2;')).toEqual({ header: 'a=1; b=2', expiresAt: null });
+    expect(parseCookieInput('Cookie: a=1; b=2; a=3').header).toBe('a=1; b=2');
+  });
+
+  it('takes a Cookie-Editor export and finds the earliest end', () => {
+    const exported = JSON.stringify([{ name: 'sid', value: 'x', domain: '.shortdramas.com', expirationDate: 1_900_000_000 }, { name: 'uid', value: 'y', expirationDate: 1_800_000_000 }, { name: 'sess', value: 'z' }]);
+    const parsed = parseCookieInput(exported);
+    expect(parsed.header).toBe('sid=x; uid=y; sess=z');
+    expect(parsed.expiresAt?.toISOString()).toBe(new Date(1_800_000_000 * 1000).toISOString());
+  });
+
+  it.each([
+    ['', 'empty'], ['a=1\nb=2', 'control'], ['a b=1', 'segment'], ['a=1 2', 'segment'], ['novalue', 'segment'], [';;', 'none'], ['[1]', 'json'], ['[]', 'json'], ['[{"name":"a b","value":"1"}]', 'segment'], ['x'.repeat(16_385), 'too-long'],
+  ])('refuses %j as %s without quoting it', (input, problem) => {
+    expect.assertions(3);
+    try { parseCookieInput(input); } catch (error) {
+      expect(error).toBeInstanceOf(CookieFormatError);
+      expect((error as CookieFormatError).problem).toBe(problem);
+      expect((error as Error).message).not.toContain(input.trim() || 'never-empty');
+    }
+  });
+});
+
+describe('credential storage', () => {
+  let database: PGlite;
+  beforeEach(() => { database = new PGlite(); });
+  afterEach(async () => { await database.close(); });
+
+  it('stores the Cookie encrypted, reports only state and decrypts it for the station alone', async () => {
+    const credentials = new ShortdramasCredentials(database, Buffer.alloc(32, 7));
+    await credentials.initialize();
+    expect(await credentials.status()).toEqual({ manageable: true, saved: false, updatedAt: null, cookieExpiresAt: null });
+    await credentials.save(COOKIE);
+    const status = await credentials.status();
+    expect(status).toMatchObject({ manageable: true, saved: true });
+    expect(JSON.stringify(status)).not.toContain(SECRET);
+    const row = (await database.query<{ sealed: Uint8Array }>('SELECT sealed FROM shortdramas_credentials')).rows[0]!;
+    expect(Buffer.from(row.sealed).toString('latin1')).not.toContain(SECRET);
+    expect(await credentials.header()).toBe(COOKIE);
+    await expect(new ShortdramasCredentials(database, Buffer.alloc(32, 8)).header()).rejects.toThrow();
+  });
+
+  it('refuses to save without a key and reports that nothing can be managed', async () => {
+    const credentials = new ShortdramasCredentials(database, undefined);
+    await credentials.initialize();
+    expect((await credentials.status()).manageable).toBe(false);
+    await expect(credentials.save(COOKIE)).rejects.toThrow('尚未配置');
+    expect(await credentials.header()).toBeNull();
+  });
+
+  it('accepts only a private key file of 32 bytes', async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), 'shortdramas-key-')));
+    try {
+      const key = join(directory, 'key');
+      await writeFile(key, Buffer.alloc(32, 1), { mode: 0o600 });
+      expect(await loadKeyFile(key, 'MUSE_DATA_SHORTDRAMAS_KEY_FILE')).toHaveLength(32);
+      await chmod(key, 0o644);
+      await expect(loadKeyFile(key, 'MUSE_DATA_SHORTDRAMAS_KEY_FILE')).rejects.toThrow('MUSE_DATA_SHORTDRAMAS_KEY_FILE must be a private 32-byte key file');
+      await chmod(key, 0o600);
+      await symlink(key, join(directory, 'link'));
+      await expect(loadKeyFile(join(directory, 'link'), 'MUSE_DATA_SHORTDRAMAS_KEY_FILE')).rejects.toThrow();
+      await writeFile(join(directory, 'short'), Buffer.alloc(8), { mode: 0o600 });
+      await expect(loadKeyFile(join(directory, 'short'), 'MUSE_DATA_SHORTDRAMAS_KEY_FILE')).rejects.toThrow();
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+});
+
+describe('ranking validation', () => {
+  it('keeps the listed fields, drops the rest and turns a missing book id into null', () => {
+    const value = board();
+    value.data.list[0]!.book_id = 0;
+    const rows = parseRanking(value);
+    expect(rows).toHaveLength(100);
+    expect(rows[0]).toMatchObject({ id: null, rank: 1, title: '测试剧1', directors: [{ name: '导演甲', role: '导演' }], writers: [{ name: '编剧乙', role: null }], companies: ['测试剧场'], heatTrend: [{ date: '20261207', value: 42.5 }] });
+    expect(JSON.stringify(rows)).not.toContain('must-not-pass');
+  });
+
+  it('keeps a shorter window but fails the whole ranking on a duplicate, a gap, a missing title or a bad number', () => {
+    expect(parseRanking(board(99))).toHaveLength(99);
+    const failing = (change: (list: Record<string, unknown>[]) => void) => { const value = board(); change(value.data.list); return () => parseRanking(value); };
+    for (const check of [
+      failing(list => { list[1]!.book_id = list[0]!.book_id; }), failing(list => { list[1]!.rank = '3'; }),
+      failing(list => { list[2]!.title = '  '; }), failing(list => { list[2]!.rank_value = 'x'; }), failing(list => { list.push({ ...list[0]! }); }),
+    ]) expect(check).toThrow(expect.objectContaining({ reason: 'incomplete' }));
+  });
+
+  it('names a failure code by the source\'s own words without passing them on', () => {
+    const reason = (code: number, msg: string) => { try { parseRanking({ code, msg }); } catch (error) { return (error as ShortdramasReadError).reason; } return null; };
+    expect(reason(-3, '请先登录')).toBe('login-expired');
+    expect(reason(1, '操作过于频繁')).toBe('rate-limited');
+    expect(reason(1, '需要安全验证')).toBe('risk-control');
+    expect(reason(403, 'x')).toBe('access-denied');
+    expect(reason(7, '???')).toBe('site-changed');
+    expect(() => parseRanking({ data: {} })).toThrow(expect.objectContaining({ reason: 'site-changed' }));
+    expect(() => parseRanking({ code: 0, data: { list: 'x' } })).toThrow(expect.objectContaining({ reason: 'site-changed' }));
+  });
+});
+
+/** A station with a fake source, a fake clock that only moves when the gate waits or a test moves it, and a captured log. */
+async function station(options: { key?: Buffer | null; limit?: number; cacheMs?: number } = {}) {
+  const database = new PGlite();
+  const repository = new DataRepository(database);
+  await repository.initialize({ seedDemo: false });
+  let time = Date.parse('2026-12-08T04:00:00.000Z');
+  const now = () => time;
+  const sleeps: number[] = [];
+  const calls: { url: URL; init: RequestInit; at: number }[] = [];
+  const logs: string[] = [];
+  const control: { respond: (url: URL, init: RequestInit) => Response | Promise<Response> } = { respond: () => new Response(JSON.stringify(board())) };
+  const fetcher: Fetcher = async (url, init) => { calls.push({ url, init, at: time }); return control.respond(url, init); };
+  const credentials = new ShortdramasCredentials(database, options.key === null ? undefined : options.key ?? Buffer.alloc(32, 5));
+  await credentials.initialize();
+  const store = new ShortdramasStore(database, options.limit ?? 500, now);
+  await store.initialize();
+  const gate = new RequestGate(2_000, now, async ms => { sleeps.push(ms); time += ms; });
+  const service = new ShortdramasService(credentials, store, new ShortdramasClient(fetcher), gate, { now, log: line => logs.push(line), ...(options.cacheMs ? { cacheMs: options.cacheMs } : {}) });
+  const member = identities.member!;
+  const { app } = createApp({ repository, shortdramas: { service }, identity: async request => identities[request.headers.get('test-user') ?? ''] ?? null,
+    accountIdentity: async request => request.headers.get('X-Muse-Account-Token') === 'a'.repeat(32) ? member : { denied: 'login' } });
+  const call = (path: string, init: { user?: string; method?: string; json?: unknown; headers?: Record<string, string> } = {}) => app.request(`${origin}${path}`, {
+    method: init.method ?? 'GET', headers: { ...(init.method === 'POST' ? { origin } : {}), ...(init.user ? { 'test-user': init.user } : {}), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers },
+    ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}) });
+  const save = async () => {
+    const response = await call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: COOKIE } });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return response;
+  };
+  return { database, service, store, calls, logs, sleeps, control, call, save, advance: (ms: number) => { time += ms; }, clock: () => time, close: () => database.close() };
+}
+
+describe('connector routes', () => {
+  let s: Awaited<ReturnType<typeof station>>;
+  beforeEach(async () => { s = await station(); });
+  afterEach(async () => { await s.close(); });
+
+  it('lets only an administrator see and change the connector, and never shows the Cookie', async () => {
+    for (const [path, method] of [['/api/admin/shortdramas/credentials', 'GET'], ['/api/admin/shortdramas/credentials', 'POST'], ['/api/admin/shortdramas/settings', 'POST'], ['/api/admin/shortdramas/probe', 'POST']] as const) {
+      expect((await s.call(path, { user: 'member', method, ...(method === 'POST' ? { json: { cookie: COOKIE, paused: true } } : {}) })).status).toBe(403);
+    }
+    expect((await s.call('/api/admin/shortdramas/credentials')).status).toBe(401);
+    const saved = await s.save();
+    expect(saved.status).toBe(200);
+    const text = await saved.text();
+    expect(JSON.parse(text)).toMatchObject({ manageable: true, saved: true, paused: false, lastRead: null, budget: { usedToday: 0, limit: 500 } });
+    expect(text).not.toContain(SECRET);
+    expect(await (await s.call('/api/admin/shortdramas/credentials', { user: 'admin' })).text()).not.toContain(SECRET);
+  });
+
+  it('answers a bad paste with the kind of problem and never repeats it', async () => {
+    const bad = await s.call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: `a b=${SECRET}` } });
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).not.toContain(SECRET);
+    expect((await s.call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: COOKIE, extra: 1 } })).status).toBe(400);
+  });
+
+  it('answers 503 when no key is configured', async () => {
+    const bare = await station({ key: null });
+    try {
+      expect((await bare.call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: COOKIE } })).status).toBe(503);
+      expect(await (await bare.call('/api/shortdramas/status', { user: 'member' })).json()).toMatchObject({ configured: false });
+    } finally { await bare.close(); }
+  });
+
+  it('serves a page of the ranking with its age and reuses it for the cache time', async () => {
+    await s.save();
+    const first = await s.call('/api/shortdramas/ranking?board=hongguo_hot&offset=2&limit=3', { user: 'member' });
+    expect(first.status).toBe(200);
+    const body = await first.json() as { source: string; board: string; returned: number; requested: number; offset: number; fromCache: boolean; observedAt: string; cachedAt: string; items: { rank: number; id: string }[] };
+    expect(body).toMatchObject({ source: '短剧创作者中心', board: 'hongguo_hot', returned: 100, requested: 100, offset: 2, fromCache: false });
+    expect(body.items.map(item => item.rank)).toEqual([3, 4, 5]);
+    expect(body.items[0]!.id).toBe('7714349585551854656');
+    expect(body.cachedAt).toBe(body.observedAt);
+    s.advance(10 * 60_000);
+    const second = await (await s.call('/api/shortdramas/ranking?board=hongguo_hot', { user: 'member' })).json() as { fromCache: boolean; observedAt: string; items: unknown[] };
+    expect(second).toMatchObject({ fromCache: true, observedAt: body.observedAt });
+    expect(second.items).toHaveLength(10);
+    expect(s.calls).toHaveLength(1);
+    s.advance(25 * 60_000);
+    expect((await (await s.call('/api/shortdramas/ranking', { user: 'member' })).json() as { fromCache: boolean }).fromCache).toBe(false);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it('checks the query, the sign-in and the board name', async () => {
+    await s.save();
+    expect((await s.call('/api/shortdramas/ranking')).status).toBe(401);
+    for (const query of ['board=nope', 'offset=100', 'offset=-1', 'limit=0', 'limit=26', 'limit=x']) expect((await s.call(`/api/shortdramas/ranking?${query}`, { user: 'member' })).status).toBe(400);
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it('keeps the last result visible to members and reaches desktop Muse by the data prefix, and only the member reads', async () => {
+    await s.save();
+    await s.call('/api/shortdramas/ranking', { user: 'member' });
+    expect(await (await s.call('/api/shortdramas/status', { user: 'member' })).json()).toMatchObject({ configured: true, paused: false, lastRead: { status: 'ok', reason: null, board: 'hongguo_hot', returned: 100 }, budget: { usedToday: 1, limit: 500 } });
+    const desktop = { 'X-Muse-Account-Token': 'a'.repeat(32) };
+    expect((await s.call('/api/muse-client/data/shortdramas/status', { headers: desktop })).status).toBe(200);
+    expect((await s.call('/api/muse-client/data/shortdramas/ranking?board=douyin_hot', { headers: desktop })).status).toBe(200);
+    expect((await s.call('/api/muse-client/data/admin/shortdramas/credentials', { headers: desktop })).status).toBe(404);
+  });
+});
+
+describe('what leaves the station', () => {
+  let s: Awaited<ReturnType<typeof station>>;
+  beforeEach(async () => { s = await station(); await s.save(); });
+  afterEach(async () => { await s.close(); });
+
+  it('sends one fixed GET to the source host with the Cookie only in its header', async () => {
+    await s.service.ranking('douyin_hot', 0, 10);
+    const { url, init } = s.calls[0]!;
+    expect(init.method).toBe('GET');
+    expect(init.redirect).toBe('error');
+    expect(init.body).toBeUndefined();
+    expect(url.origin).toBe('https://www.shortdramas.com');
+    expect(url.pathname).toBe('/api/origin/cp/playlet/rank/list/v:version/');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ rank_channel: '2', rank_type: '1', genre_type: '0', count: '100', aid: '791322' });
+    expect(url.toString()).not.toContain(SECRET);
+    expect((init.headers as Record<string, string>).cookie).toBe(COOKIE);
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    for (const [board, query] of [['hongguo_hot', '1&rank_type=1'], ['hongguo_rating', '1&rank_type=2'], ['hongguo_upcoming', '1&rank_type=3']] as const) {
+      await s.service.ranking(board, 0, 1);
+      expect(s.calls.at(-1)!.url.search).toContain(`rank_channel=${query}`);
+    }
+    expect(s.calls.every(call => call.init.method === 'GET' && call.url.host === 'www.shortdramas.com')).toBe(true);
+  });
+
+  it('holds two requests at least 2 seconds apart, one at a time', async () => {
+    let release: () => void = () => undefined;
+    // Only the first request waits; the second must not even start until the first has ended and the gap has passed.
+    s.control.respond = () => s.calls.length === 1
+      ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify(board()))); })
+      : new Response(JSON.stringify(board()));
+    const first = s.service.ranking('hongguo_hot', 0, 1), second = s.service.ranking('hongguo_rating', 0, 1);
+    await vi_waitFor(() => s.calls.length === 1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(s.calls).toHaveLength(1);
+    s.advance(500);
+    release();
+    await Promise.all([first, second]);
+    expect(s.calls).toHaveLength(2);
+    expect(s.calls[1]!.at - s.calls[0]!.at).toBeGreaterThanOrEqual(2_500);
+    expect(s.sleeps).toEqual([2_000]);
+  });
+
+  it('turns every failure into a fixed code and keeps response, URL and Cookie out of the answer, the status and the log', async () => {
+    const cases: [() => Response | Promise<Response>, string, number][] = [
+      [() => new Response('login', { status: 401 }), 'login-expired', 502], [() => new Response(`${SECRET}`, { status: 403 }), 'access-denied', 502],
+      [() => new Response('', { status: 429 }), 'rate-limited', 429], [() => new Response('', { status: 503 }), 'network', 502],
+      [() => new Response('', { status: 404 }), 'site-changed', 502], [() => new Response(`<html>${SECRET}`), 'site-changed', 502],
+      [() => new Response(JSON.stringify({ code: -3, msg: `请先登录 ${SECRET}` })), 'login-expired', 502],
+      [() => { throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') }); }, 'login-expired', 502],
+      [() => { throw new TypeError(`fetch failed ${SECRET}`); }, 'network', 502],
+      [() => new Response(JSON.stringify((() => { const value = board(); value.data.list[1]!.rank = '5'; return value; })())), 'incomplete', 502],
+      [() => new Response('x'.repeat(4_000_001)), 'site-changed', 502],
+    ];
+    for (const [respond, reason, status] of cases) {
+      s.control.respond = respond;
+      s.advance(31 * 60_000);
+      const response = await s.call('/api/shortdramas/ranking?board=hongguo_upcoming', { user: 'member' });
+      const text = await response.text();
+      expect(response.status, reason).toBe(status);
+      expect(JSON.parse(text).reason).toBe(reason);
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain('shortdramas.com');
+    }
+    const everything = JSON.stringify([s.logs, await s.service.adminStatus()]);
+    expect(everything).not.toContain(SECRET);
+    expect(everything).not.toContain('sid_guard');
+    expect(s.logs.every(line => /^shortdramas read: [a-z_]+ (ok|failed) [a-z-]+$/.test(line))).toBe(true);
+    expect((await s.service.adminStatus()).lastRead).toMatchObject({ status: 'failed', reason: 'site-changed' });
+  });
+
+  it('does not let a failed read take a good ranking away', async () => {
+    await s.service.ranking('hongguo_hot', 0, 1);
+    s.control.respond = () => new Response('', { status: 401 });
+    expect((await s.service.probe())).toMatchObject({ ok: false, reason: 'login-expired', returned: 0, sample: [] });
+    const again = await s.service.ranking('hongguo_hot', 0, 1);
+    expect(again.fromCache).toBe(true);
+  });
+
+  it('keeps reading on the budget of a Beijing day and counts every request, kept across a restart', async () => {
+    const small = await station({ limit: 3 });
+    try {
+      await small.save();
+      for (const board of ['hongguo_hot', 'hongguo_rating', 'hongguo_upcoming'] as const) await small.service.ranking(board, 0, 1);
+      await expect(small.service.ranking('douyin_hot', 0, 1)).rejects.toMatchObject({ reason: 'budget-exhausted' });
+      expect((await small.call('/api/shortdramas/ranking?board=douyin_hot', { user: 'member' })).status).toBe(429);
+      expect(small.calls).toHaveLength(3);
+      expect((await small.service.memberStatus()).budget).toEqual({ usedToday: 3, limit: 3 });
+      const reopened = new ShortdramasStore(small.database, 3, small.clock);
+      expect((await reopened.state()).budget.usedToday).toBe(3);
+      small.advance(24 * 3_600_000);
+      expect(beijingDay(small.clock())).toBe('2026-12-09');
+      expect((await small.service.memberStatus()).budget.usedToday).toBe(0);
+      await small.service.ranking('douyin_hot', 0, 1);
+      expect(small.calls).toHaveLength(4);
+    } finally { await small.close(); }
+  });
+
+  it('sends nothing while paused, but still serves a fresh cached ranking, and says so', async () => {
+    await s.service.ranking('hongguo_hot', 0, 1);
+    expect(await (await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: true } })).json()).toMatchObject({ paused: true });
+    const before = s.calls.length;
+    const miss = await s.call('/api/shortdramas/ranking?board=hongguo_rating', { user: 'member' });
+    expect(miss.status).toBe(503);
+    expect((await miss.json() as { reason: string }).reason).toBe('paused');
+    expect((await s.service.probe())).toMatchObject({ ok: false, reason: 'paused' });
+    expect((await s.service.ranking('hongguo_hot', 0, 1)).fromCache).toBe(true);
+    expect(s.calls).toHaveLength(before);
+    expect((await s.service.memberStatus()).paused).toBe(true);
+    await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: false } });
+    await s.service.ranking('hongguo_rating', 0, 1);
+    expect(s.calls).toHaveLength(before + 1);
+  });
+
+  it('runs a supervised probe past the cache, counts it, caches nothing and returns three names', async () => {
+    const probe = await (await s.call('/api/admin/shortdramas/probe', { user: 'admin', method: 'POST', json: {} })).json();
+    expect(probe).toMatchObject({ ok: true, reason: null, returned: 100, sample: [{ rank: 1, title: '测试剧1' }, { rank: 2, title: '测试剧2' }, { rank: 3, title: '测试剧3' }] });
+    await s.call('/api/admin/shortdramas/probe', { user: 'admin', method: 'POST', json: {} });
+    expect(s.calls).toHaveLength(2);
+    expect((await s.service.adminStatus()).budget.usedToday).toBe(2);
+    expect((await s.service.ranking('hongguo_hot', 0, 1)).fromCache).toBe(false);
+  });
+
+  it('shows that nothing is configured without sending a request', async () => {
+    const empty = await station();
+    try {
+      expect(await empty.service.probe()).toMatchObject({ ok: false, reason: 'not-configured' });
+      expect((await empty.call('/api/shortdramas/ranking', { user: 'member' })).status).toBe(503);
+      expect(empty.calls).toHaveLength(0);
+    } finally { await empty.close(); }
+  });
+
+  it('fails closed when the stored record cannot be read', async () => {
+    await s.database.query("UPDATE shortdramas_credentials SET sealed='\\x00'::bytea");
+    expect(await s.service.probe()).toMatchObject({ ok: false, reason: 'not-configured' });
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it('shares one request between members asking for the same ranking at once', async () => {
+    const results = await Promise.all([s.service.ranking('hongguo_hot', 0, 1), s.service.ranking('hongguo_hot', 0, 5), s.service.ranking('hongguo_hot', 0, 25)]);
+    expect(results.map(result => result.items.length)).toEqual([1, 5, 25]);
+    expect(s.calls).toHaveLength(1);
+  });
+});
+
+/** Waits (by yielding) until a condition holds. */
+async function vi_waitFor(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !condition(); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+  expect(condition()).toBe(true);
+}

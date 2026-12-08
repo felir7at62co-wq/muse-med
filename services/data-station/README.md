@@ -6,6 +6,8 @@ The data station (数据站) is Muse's work-data site at `/data/` on the Muse we
 
 The ADX pilot adds a separate, source-preserving daily heat board and administrator-only credential storage. Its server collector and production integration require separate validation; see [ADX heat board](docs/adx.md).
 
+The 短剧创作者中心 connector keeps one company login Cookie, encrypted, and reads the source's work rankings itself: one fixed GET at a time, at a measured pace and within a daily allowance, with an administrator pause switch. See [短剧创作者中心 connector](docs/shortdramas.md).
+
 Muse uses the station in three ways:
 
 - Desktop Muse reads rankings and the 储备看板 through the member routes with the signed-in account ([`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)).

@@ -36,6 +36,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   /** 数据榜 settings replacing the built-in ones; absent uses the built-in settings. */
   rankFile?: string;
   lvpaopaoTokenFile?: string; lvpaopaoAlertWebhookFile?: string; lvpaopaoOfflineMs: number; adxTokenFile?: string; adxKeyFile?: string; hitEnabled: boolean; hitIntervalMs: number;
+  /** 短剧创作者中心 connector: the key file that seals the company Cookie, the daily allowance of requests, the pause between two requests and how long a ranking is reused. */
+  shortdramasKeyFile?: string; shortdramasDailyLimit: number; shortdramasGapMs: number; shortdramasCacheMs: number;
   /** 储备 job changes pushed to the cloud Muse main Bot; absent leaves the push off. */
   stationEvents?: { url: string; secretFile: string; batchMs: number; pollMs: number };
   /** Private DTK service for Douyin search; absent disables it. */
@@ -120,6 +122,10 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_LVPAOPAO_OFFLINE_MINUTES: z.coerce.number().int().min(5).max(1_440).default(20),
     MUSE_DATA_HIT_RULES_FILE: z.string().optional(),
     MUSE_DATA_RANK_FILE: z.string().optional(),
+    MUSE_DATA_SHORTDRAMAS_KEY_FILE: z.string().optional(),
+    MUSE_DATA_SHORTDRAMAS_DAILY_LIMIT: z.coerce.number().int().min(1).max(5_000).default(500),
+    MUSE_DATA_SHORTDRAMAS_GAP_MS: z.coerce.number().int().min(2_000).max(60_000).default(2_000),
+    MUSE_DATA_SHORTDRAMAS_CACHE_MINUTES: z.coerce.number().int().min(5).max(1_440).default(30),
     MUSE_DATA_HIT_ENABLED: z.enum(['0', '1']).default('1'),
     MUSE_DATA_HIT_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(20),
     MUSE_DATA_STATION_EVENTS_URL: z.string().url().refine(value => /^https?:$/.test(new URL(value).protocol)).optional(),
@@ -193,7 +199,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   const actual = resolve(realpathSync(ancestor), relative(ancestor, directory));
   if (actual !== directory) throw new Error('Symlinked preview database paths are not allowed');
   for (const [name, value] of [['MUSE_DATA_SERVICE_TOKEN_FILE', config.MUSE_DATA_SERVICE_TOKEN_FILE], ['MUSE_DATA_HIT_RULES_FILE', config.MUSE_DATA_HIT_RULES_FILE],
-    ['MUSE_DATA_RANK_FILE', config.MUSE_DATA_RANK_FILE],
+    ['MUSE_DATA_RANK_FILE', config.MUSE_DATA_RANK_FILE], ['MUSE_DATA_SHORTDRAMAS_KEY_FILE', config.MUSE_DATA_SHORTDRAMAS_KEY_FILE],
     ['MUSE_DATA_LVPAOPAO_TOKEN_FILE', config.MUSE_DATA_LVPAOPAO_TOKEN_FILE], ['MUSE_DATA_ADX_TOKEN_FILE', config.MUSE_DATA_ADX_TOKEN_FILE], ['MUSE_DATA_ADX_KEY_FILE', config.MUSE_DATA_ADX_KEY_FILE],
     ['MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE', config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE],
     ['MUSE_DATA_STATION_EVENTS_SECRET_FILE', config.MUSE_DATA_STATION_EVENTS_SECRET_FILE]] as const) {
@@ -275,6 +281,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     lvpaopaoTokenFile: config.MUSE_DATA_LVPAOPAO_TOKEN_FILE, adxTokenFile: config.MUSE_DATA_ADX_TOKEN_FILE, adxKeyFile: config.MUSE_DATA_ADX_KEY_FILE, lvpaopaoAlertWebhookFile: config.MUSE_DATA_LVPAOPAO_ALERT_WEBHOOK_FILE,
     lvpaopaoOfflineMs: config.MUSE_DATA_LVPAOPAO_OFFLINE_MINUTES * 60_000,
     hitEnabled: config.MUSE_DATA_HIT_ENABLED === '1', hitIntervalMs: config.MUSE_DATA_HIT_INTERVAL_MINUTES * 60_000,
+    shortdramasKeyFile: config.MUSE_DATA_SHORTDRAMAS_KEY_FILE, shortdramasDailyLimit: config.MUSE_DATA_SHORTDRAMAS_DAILY_LIMIT,
+    shortdramasGapMs: config.MUSE_DATA_SHORTDRAMAS_GAP_MS, shortdramasCacheMs: config.MUSE_DATA_SHORTDRAMAS_CACHE_MINUTES * 60_000,
     ...(config.MUSE_DATA_STATION_EVENTS_URL && config.MUSE_DATA_STATION_EVENTS_SECRET_FILE ? { stationEvents: {
       url: config.MUSE_DATA_STATION_EVENTS_URL, secretFile: config.MUSE_DATA_STATION_EVENTS_SECRET_FILE,
       batchMs: config.MUSE_DATA_STATION_EVENTS_BATCH_SECONDS * 1_000, pollMs: config.MUSE_DATA_STATION_EVENTS_POLL_SECONDS * 1_000,

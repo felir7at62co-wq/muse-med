@@ -6,6 +6,8 @@
 
 ADX 试点增加独立保留来源的短剧热力日榜和仅管理员可用的凭证存储。服务器采集端和生产接入仍需单独验证，见 [ADX 热力榜](docs/adx.md)。
 
+短剧创作者中心连接器加密保存一份公司登录 Cookie，由数据站自己读取来源的作品榜：只发一种固定的 GET，一次一个、按固定间隔、每天有次数上限，管理员可以暂停。见[短剧创作者中心连接器](docs/shortdramas.md)。
+
 Muse 通过三种方式使用数据站：
 
 - 桌面 Muse 以已登录账号通过成员接口读取榜单和储备看板（[`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)）。
