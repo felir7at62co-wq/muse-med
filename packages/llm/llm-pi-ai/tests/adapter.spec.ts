@@ -1515,6 +1515,16 @@ it('resolves the exact pi-ai image budget for screenshot coordinates', () => {
 })
 
 
+it('requests thought summaries on the configured OpenAI-compatible model', async () => {
+  const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+  const ctx = await harness(server.url, { models: [{ id: 'gemini', googleThoughtSummaries: true }, { id: 'plain' }] })
+  const messages = [createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } })]
+  await expect(assemble(ctx, { model: 'gemini', messages })).resolves.toMatchObject({ finish: { kind: 'stop' } })
+  await expect(assemble(ctx, { model: 'plain', messages })).resolves.toMatchObject({ finish: { kind: 'stop' } })
+  expect(server.requests[0]).toMatchObject({ model: 'gemini', extra_body: { google: { thinking_config: { include_thoughts: true } } } })
+  expect(server.requests[1]).not.toHaveProperty('extra_body.google.thinking_config.include_thoughts')
+})
+
 it('adds Google summaries while retaining unrelated payload and nested parameters', () => {
   const body = { model: 'gemini', messages: [{ role: 'user', content: 'hello' }],
     extra_body: { other: 'keep', google: { project: 'p', thinking_config: { budget: 12 } } } }

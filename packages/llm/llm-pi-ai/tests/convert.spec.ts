@@ -945,6 +945,8 @@ describe('mapStopReason / mapUsage', () => {
       .toMatchObject({ kind: 'error', failure: { code: 'QUOTA', status: 429 } })
     expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'opaque failure' }), undefined, { status: 402 }))
       .toMatchObject({ kind: 'error', failure: { code: 'QUOTA', status: 402 } })
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'opaque failure' }), undefined, { status: 413 }))
+      .toMatchObject({ kind: 'error', failure: { code: 'REQUEST_TOO_LARGE', status: 413 } })
   })
 
   it.each([
