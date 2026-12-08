@@ -946,6 +946,10 @@ export function install(rt) {
           state.questions[id].movedOn = true
           void rt.save().catch(() => {})
         }
+        if (state.views != null && Object.hasOwn(state.views, id) && state.views[id].movedOn !== true) {
+          state.views[id].movedOn = true
+          void rt.save().catch(() => {})
+        }
         setActivity(id, 'thinking')
         entry.turn = event.data.turn
         entry.completedAt = undefined

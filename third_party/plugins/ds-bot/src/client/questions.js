@@ -126,7 +126,7 @@ export function jumpToQuestion(id, tries = 20) {
 }
 
 // How a card closed without an answer on it reads on its badge.
-export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : closed === 'elsewhere' ? 'Answered elsewhere or withdrawn' : closed === 'withdrawn' ? 'Withdrawn' : 'Dismissed')
+export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : closed === 'elsewhere' ? 'Answered elsewhere or withdrawn' : closed === 'withdrawn' ? 'Withdrawn' : closed === 'superseded' ? 'Replaced by a newer card' : 'Dismissed')
 
 // Carries the pending card's height across unmount when an inline answer lands on a
 // separate reply node, so a freshly answered card shrinks smoothly into its folded form

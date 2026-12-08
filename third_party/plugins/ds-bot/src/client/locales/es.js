@@ -1937,6 +1937,7 @@ export const ES = {
   "Only on this computer; the account's total quota is on the gateway": 'Solo en este ordenador; el límite total de la cuenta está en la pasarela',
   'Answered elsewhere or withdrawn': 'Respondido en otro lugar o retirado',
   'Withdrawn': 'Retirada',
+  'Replaced by a newer card': 'Sustituida por una tarjeta más reciente',
   'Waiting for an answer': 'Esperando una respuesta',
   '1 question waiting for your answer': '1 pregunta espera tu respuesta',
   'Feishu settings': 'Ajustes de Feishu',

@@ -82,6 +82,13 @@ export function questionReply(question, answer, { late } = {}) {
 }
 
 
+// A view card answered after the Bot moved on: the reply also says when the card was asked, so the Bot can tell how old it is.
+export function lateViewReply(reply, card, late) {
+  if (reply === undefined || late === undefined) return reply
+  const note = `你 ${late} 发的卡片${typeof card?.title === 'string' && card.title !== '' ? `「${card.title}」` : ''}没人回答之后，用户现在回答了`
+  return { ...reply, text: JSON.stringify({ ...JSON.parse(reply.text), note }) }
+}
+
 // The user's answer to a browser_handoff card: they finished the step, skipped it,
 // or only gave the browser back from its panel. The message carries the reason with
 // the answer, so it still makes sense after a checkpoint drops the card.

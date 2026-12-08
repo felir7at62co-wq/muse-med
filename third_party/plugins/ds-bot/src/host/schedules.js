@@ -180,12 +180,18 @@ export function install(rt) {
 
   // The Bot chats with an unanswered show_view card, and the reason a reminder waits there. An open
   // ask_user card holds nothing: the question stays open in the chat while the run goes in on time.
+  // A view card holds a reminder for its first `scheduleViewHoldMinutes` (default 30, the time a person is likely still
+  // on it; 0 never holds); after that the round goes in with the card still open and the Bot is told about it.
   // `cardWaiting` keeps the chats a reminder was held for, so the save that closes their card rechecks at once.
+  const viewHoldMs = (Number.isFinite(rt.config?.scheduleViewHoldMinutes) && rt.config.scheduleViewHoldMinutes >= 0
+    ? rt.config.scheduleViewHoldMinutes : 30) * 60_000
   let cardWaiting = new Set()
   const cardWaitOf = (sessionId) => {
-    const reason = rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
-    if (reason !== undefined) cardWaiting.add(sessionId)
-    return reason
+    const card = rt.own(rt.state.views ?? {}, sessionId)
+    const holding = card !== undefined && viewHoldMs > 0 && (!Number.isFinite(card.askedAt) || Date.now() - card.askedAt < viewHoldMs)
+    if (!holding) return undefined
+    cardWaiting.add(sessionId)
+    return 'waiting for the user to answer a view card'
   }
 
   const tellSkipped = (skip) => {

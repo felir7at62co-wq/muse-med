@@ -21,6 +21,14 @@ import { twinsText } from './roster.js'
 import { answerSender } from './turns.js'
 import { checkShownView, showViewDescription, showViewParameters } from 'deep-view/core'
 
+/** What an open view card does to the Bot's own chat, in the words of the show_view tool text. */
+function viewWaitNote(holdMinutes) {
+  const minutes = Number.isFinite(holdMinutes) && holdMinutes >= 0 ? holdMinutes : 30
+  return `A view with options, confirm, form or submit ${minutes === 0 ? 'does not hold' : `holds, for the first ${minutes} minutes it is open,`} your scheduled rounds; after that the rounds run with the card still open, and a later answer reaches you with the time you asked. `
+    + 'Waiting for an answer is no reason to stop work that does not depend on it. When nobody is watching, such as in a scheduled round, ask in text or use ask_user with then: "continue", and take back a card you no longer need with withdraw_card. '
+    + 'A decision that belongs to another Bot, such as the editor, goes to that Bot with message_bot, not onto a card.'
+}
+
 export const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] }
 // Longest message im_send passes to a chat; the platform adapters split long text further.
 const IM_SEND_MAX = 4000
@@ -1396,7 +1404,7 @@ export function install(rt) {
   // the sessions ds-bot does not own, while this one shadows it inside them.
   rt.teamTools.push(defineTool({
     name: 'show_view',
-    description: showViewDescription({ where: 'your own chat' }),
+    description: `${showViewDescription({ where: 'your own chat' })} ${viewWaitNote(rt.config?.scheduleViewHoldMinutes)}`,
     parameters: showViewParameters,
     output,
     async execute(args, exec) {
@@ -1412,6 +1420,8 @@ export function install(rt) {
       if (checked.interactive && args.await_reply === false) return 'This view has controls to submit, so it waits for the user\'s answer; call show_view without await_reply: false.'
       const awaitReply = args.await_reply ?? checked.interactive
       if (!awaitReply) return 'The view is on screen.'
+      const open = rt.own(state.views, id)
+      if (open !== undefined) rt.closeCard(id, open, 'superseded')
       state.views[id] = {
         id: randomUUID(),
         ...(exec.callId ? { callId: exec.callId } : {}),

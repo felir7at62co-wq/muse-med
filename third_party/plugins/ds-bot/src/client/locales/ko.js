@@ -1935,6 +1935,7 @@ export const KO = {
   "Only on this computer; the account's total quota is on the gateway": '이 컴퓨터에서만 적용됩니다. 계정 전체 한도는 게이트웨이에 있습니다',
   'Answered elsewhere or withdrawn': '다른 곳에서 답변했거나 철회됨',
   'Withdrawn': '철회됨',
+  'Replaced by a newer card': '새 카드로 대체됨',
   'Paused after {n} rounds with no output': '{n}회 연속 결과가 없어 일시 중지됨',
   'Monitoring task': '모니터링 작업',
   'Waiting for an answer': '답변 대기 중',

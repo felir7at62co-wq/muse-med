@@ -154,6 +154,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'effect ds-bot: live feed route',
     'route GET /api/bot/feed',
     'effect ds-bot: live feed',
+    'on agent/pre-step',
     'effect ds-bot: reminders for unanswered user cards',
     'on session/event',
     'effect ds-bot: im',

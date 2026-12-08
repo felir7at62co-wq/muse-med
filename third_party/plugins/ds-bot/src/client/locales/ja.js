@@ -1903,6 +1903,7 @@ export const JA = {
   "Only on this computer; the account's total quota is on the gateway": 'このコンピューターでのみ有効。アカウント全体の上限はゲートウェイ側です',
   'Answered elsewhere or withdrawn': '別の場所で回答済み、または取り下げ',
   'Withdrawn': '取り下げ済み',
+  'Replaced by a newer card': '新しいカードに置き換え済み',
   'Paused after {n} rounds with no output': '{n} 回続けて成果がなかったため一時停止',
   'Monitoring task': '監視タスク',
   'Waiting for an answer': '回答待ち',

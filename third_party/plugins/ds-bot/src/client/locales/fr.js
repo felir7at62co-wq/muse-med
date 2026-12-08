@@ -1903,6 +1903,7 @@ export const FR = {
   "Only on this computer; the account's total quota is on the gateway": 'Uniquement sur cet ordinateur ; le plafond total du compte est sur la passerelle',
   'Answered elsewhere or withdrawn': 'Répondu ailleurs ou retiré',
   'Withdrawn': 'Retirée',
+  'Replaced by a newer card': 'Remplacée par une carte plus récente',
   'Paused after {n} rounds with no output': 'En pause après {n} tours sans résultat',
   'Monitoring task': 'Tâche de surveillance',
   'Waiting for an answer': 'En attente d’une réponse',

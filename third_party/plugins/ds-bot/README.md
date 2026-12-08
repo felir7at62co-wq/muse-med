@@ -97,6 +97,8 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     memoryReview: true              # false leaves memory to the Bots' own bot_remember calls
     diagnosticsFile: false          # keep the error log in memory only; default <home>/logs/diagnostics.jsonl
     userReplyReminderMs: 1800000    # time before an unanswered question or view card gets one reminder
+    userReplyEscalateMs: 7200000    # time before a card still unanswered is reported once to the Main Bot as a notice; nothing is blocked or closed
+    scheduleViewHoldMinutes: 30     # minutes an open view card holds a timed round of its chat; later the round runs with the card still open; 0 never holds
     autoRetryMinutes: [2, 5, 10, 15]  # delays before a Bot's own-chat turn that a 502/503/504, timeout or dropped connection stopped is tried again; [] turns it off
     scheduleQuietRemindRounds: 3    # quiet scheduled rounds in a row (only reading, a line of reply) before the task's Bot is told and decides; 0 turns it off
     scheduleQuietPauseRounds: 24    # quiet rounds in a row before a task not marked as monitoring is paused; 0 turns it off

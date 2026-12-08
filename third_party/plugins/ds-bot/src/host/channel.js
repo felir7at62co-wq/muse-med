@@ -4,7 +4,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { install as installBtw } from './btw.js'
 import { installCentralMembers } from './central-members.js'
 import { install as installSide } from './side.js'
-import { handoffReply, questionReply, viewReply } from './parts.js'
+import { handoffReply, lateViewReply, questionReply, viewReply } from './parts.js'
 import { createClock } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { readWorkFile } from './work-file.js'
@@ -743,7 +743,7 @@ export function install(rt) {
           if (pending === undefined || pending.id !== body.viewId) return fail('This view is no longer open', 'bot/stale')
           const checked = validateViewAnswer(pending.view, body.action, body.values)
           if (checked.error !== undefined) return fail(checked.error, 'bot/invalid')
-          const reply = viewReply(pending, body.action, body.values)
+          const reply = lateViewReply(viewReply(pending, body.action, body.values), pending, pending.movedOn === true ? askedClock(pending.askedAt) : undefined)
           if (reply === undefined) return fail('Nothing to send', 'bot/invalid')
           // Claim the view before queueing so a second answer is refused.
           delete state.views[sessionId]
