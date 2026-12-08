@@ -263,6 +263,16 @@ it('refuses a refresh without receipts or beyond the batch limit before querying
   expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
 })
 
+it('rejects a refresh with over 100 receipts before querying any of them', async () => {
+  const { call } = await fixture()
+  const receipts = Array.from({ length: 101 }, (_, index) => `transcript/jobs/clip-${index}-v1.json`)
+  const result = await call({ method: 'refresh', project: 'project', receipts })
+
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('refresh accepts at most 100 receipts')
+  expect(refreshAudioTranscriptions).not.toHaveBeenCalled()
+})
+
 it('asks the transcription releases before start, refuses without starting, and passes each input\'s release on', async () => {
   const check = vi.fn<TranscribeReleaseGate['check']>(async ({ inputs }) => (inputs.length > 1
     ? { go: false, reason: '《project》第 2 集没有转写放行；请找 主编1 或主理人，用 transcribe_release 放行。' }

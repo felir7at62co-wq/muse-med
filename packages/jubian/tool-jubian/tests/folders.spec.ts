@@ -130,11 +130,11 @@ describe('moveMethod', () => {
   it.each([[403, 'PERMISSION_DENIED'], [429, 'RATE_LIMITED']] as const)(
     'reports a provider refusal to move an asset with status %i', async (status, code) => {
       const { calls, client } = stubClient(({ method }) => method === 'GET' ? TREE : Response.json({ code: status }, { status }))
-      const failure = await moveMethod(client, ledger, { material_ids: [900], target_folder_id: 11,
+      const failure = await moveMethod(client, ledger, { material_ids: [900, 901], target_folder_id: 11,
         asset_scope_type: 2, root_category_type: 1, idempotency_key: 'move-refused' }).catch((error: unknown) => error)
       expect(failure).toMatchObject({ code })
       const { detail } = failure as { detail: string | undefined }
-      if (status === 403) expect(detail).toContain('移动 material_id=900')
+      if (status === 403) expect(detail).toContain('移动 material_id=900,901')
       else expect(detail).toBe('HTTP 429')
       expect(calls.map(call => call.method)).toEqual(['GET', 'PUT'])
     },

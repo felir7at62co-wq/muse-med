@@ -89,3 +89,30 @@ it('lists usable images and phased voices alongside assets lacking approved refe
     { asset_id: 9, kind: 'voice', usable: true, material_id: null, url: audio, character_id: 'su-wan', voice_period_id: 'adult' },
   ])
 })
+
+it('lists active voice slots and accepts images only with a trusted material identity', async () => {
+  const image = 'https://cdn.example.test/picture.png', voice = 'https://cdn.example.test/voice.wav'
+  const tag = encodeVoiceSlot(4908, 'lead', 'adult')
+  const assets = [
+    { id: 1, assetType: 1, assetName: 'lead', delFlag: 0 },
+    { id: 2, assetType: 4, assetName: `lead voice ${tag}`, assetUrl: voice, delFlag: 0 },
+    { id: 3, assetType: 2, assetName: 'room', delFlag: 0 },
+    { id: 4, assetType: 4, assetName: 'unsafe voice', assetUrl: 'https://user:password@example.test/voice.wav', delFlag: 0 },
+  ]
+  const materials = [
+    { id: 11, assetId: 1, isUsed: 1, hsAssetStatus: 'Active', hsAssetId: 'lead-subject', assetUrl: image },
+    { id: 13, assetId: 3, isUsed: 1, hsAssetStatus: 'Active', hsAssetId: '', assetUrl: image },
+  ]
+  const client = new JubianClient({ baseUrl: 'https://inventory.invalid', credential: async () => 'offline', fetch: async (input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+    const rows = path.includes('/asset/') ? assets : materials
+    return new Response(JSON.stringify({ code: 200, data: { total: rows.length, rows } }))
+  } })
+
+  expect(await readProductionLibrary(client, 4908, 100, 2, new AbortController().signal)).toMatchObject([
+    { asset_id: 1, usable: true, url: image, material_id: 'lead-subject' },
+    { asset_id: 2, usable: true, url: voice, material_id: null, character_id: 'lead', voice_period_id: 'adult' },
+    { asset_id: 3, usable: false, url: image, material_id: null },
+    { asset_id: 4, usable: false, url: null },
+  ])
+})
