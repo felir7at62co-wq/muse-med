@@ -64,15 +64,21 @@ export function costNote(job: Pick<MuseGenerationJob, 'cost' | 'state'>, quoted?
 }
 
 /**
- * What to do after an image model's channel was unavailable: nothing switched by itself, and another model needs the person's
- * choice. An older gateway names its logical model in `hint`, which changes channels without asking, so that model is ruled out.
+ * Who decides on another image model and what the person hears: the agent decides, asks first when the model costs more, and
+ * says in its reply which model it used and what it cost.
+ */
+export const OTHER_IMAGE_MODEL = '换不换别的模型由你判断：比原来的贵就先问对方，对方同意再换；换了就在回复里说清这次用的是哪个模型、多少钱'
+
+/**
+ * What to do after an image model's channel was unavailable: nothing switched by itself, and another model is the agent's call.
+ * An older gateway names its logical model in `hint`, which changes channels without asking, so that model is ruled out.
  * @param error - The job's error.
  * @param family - The image model family a call without a named model uses.
  * @returns The note.
  */
 function unavailableNote(error: NonNullable<MuseGenerationJob['error']>, family: string): string {
-  return `这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问；否则不点名模型再出，会用第一个可用的 ${family} 模型，`
-    + `卡片上写明模型和价钱。${family} 以外的模型，先用 ask_user_question 把 generation_job models 列出的模型和价格给对方选`
+  return `这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问。不点名模型再出会用第一个能用的 ${family} 模型，`
+    + `卡片上写明模型和价钱；也可以在 model 里点名 generation_job models 列出的别的模型。${OTHER_IMAGE_MODEL}`
     + (error.hint === undefined ? '' : `；不要改用 ${error.hint}，它会不问就换渠道`)
 }
 
@@ -111,7 +117,7 @@ export function modelNotes(models: MuseGenerationModels, family: string): string
   const chosen = defaultImageModel(models.image, family, {})
   const now = chosen === undefined ? `现在没有能用的 ${family} 模型` : `现在是 ${chosen.id}`
   const order = members.length === 0 ? '' : `，顺序 ${members.map(model => model.id).join(' → ')}`
-  const notes = [`不点名模型的出图用 ${family} 里第一个能用的模型，${now}${order}；用 ${family} 以外的模型前先问对方`]
+  const notes = [`不点名模型的出图用 ${family} 里第一个能用的模型，${now}${order}，它出错时不会自动换；${OTHER_IMAGE_MODEL}`]
   for (const model of [...models.image.models, ...models.video.models]) {
     if (model.unavailable !== undefined) notes.push(`${model.id} 暂不可用：${model.unavailable.reason}`)
     else if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)

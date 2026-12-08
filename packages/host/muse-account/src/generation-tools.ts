@@ -15,7 +15,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import { callBotOf } from './call-labels.ts'
-import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
+import { jobNotes, modelNotes, OTHER_IMAGE_MODEL, quotaNote } from './generation-notes.ts'
 import { defaultImageModel } from './image-family.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
@@ -86,17 +86,6 @@ export interface MuseGenerationToolOptions {
   readonly maxOutputBytes: number
   /** Whether this Host's own video tools are registered; without them the tools name the 剧变 connector for video. */
   readonly videoGeneration: boolean
-  /** Video jobs asked for without sound; their saved videos have every audio stream dropped. Absent, saved videos keep their sound. */
-  readonly silentJobs?: MuseSilentJobs | undefined
-}
-
-/** Answers whether a video job was asked for without sound, which a supplier may ignore. */
-export interface MuseSilentJobs {
-  /**
-   * @param jobId - A done video job.
-   * @returns True when the request that made the job asked for no sound.
-   */
-  silent(jobId: MuseGenerationJobId): boolean
 }
 
 /** Save failures decided on this computer; gateway refusals keep their {@link MuseGenerationError} codes. */
@@ -146,7 +135,7 @@ const CHANNELS = ' channels lists each image channel this call could use with th
 
 /**
  * The refusal when no model of the family can take an item: nothing is quoted or submitted, and the image models usable now
- * come with their prices and status for the person to choose from.
+ * come with their prices and status for the agent to decide whether to use one.
  * @param image - The gateway's image models.
  * @param family - The configured model family.
  * @returns An `upstream-unavailable` error, with those models as alternatives when there are any.
@@ -154,9 +143,10 @@ const CHANNELS = ' channels lists each image channel this call could use with th
 function noFamilyModel(image: MuseGenerationModelFamily, family: string): MuseGenerationError {
   const usable = image.models.filter(model => model.unavailable === undefined)
     .map(model => ({ id: model.id, ...(model.price === undefined ? {} : { price: model.price }),
-      ...(model.status === undefined ? {} : { status: model.status }) }))
+      ...(model.status === undefined ? {} : { status: model.status }), ...(model.quality === undefined ? {} : { quality: model.quality }),
+      ...(model.stats === undefined ? {} : { stats: model.stats }) }))
   return new MuseGenerationError('upstream-unavailable',
-    `现在没有能出这张图的 ${family} 模型：都暂不可用、最近出错，或不支持这组比例和张数。没有报价，也没有提交；换别的模型要先问对方。`,
+    `现在没有能出这张图的 ${family} 模型：都暂不可用，或不支持这组比例和张数。没有报价，也没有提交。`,
     undefined, undefined, usable.length === 0 ? undefined : usable)
 }
 
@@ -190,23 +180,31 @@ const NO_BRAND = '\n\n画面要求：不要出现真实品牌、商标或 logo�
 /**
  * How each item of an image call without a named model got its model, in the result of the quote and of the submission.
  * @param family - The configured image model family.
- * @returns The rule {@link defaultImageModel} applies, and to ask before any other model.
+ * @returns The rule {@link defaultImageModel} applies, and what to do before and after using another model.
  */
 function defaultModelRule(family: string): string {
-  return `没点名模型：每一项用网关出图通道顺序里第一个能用、最近一次没出错、支持这一项比例和张数的 ${family} 模型（就是各项的 model）；`
-    + `用 ${family} 以外的模型前先问对方。`
+  return `平时就用 ${family}。没点名模型：每一项用网关出图通道顺序里第一个能用、支持这一项比例和张数的 ${family} 模型（就是各项的 model）；它出错时不会自动换。`
+    + `${OTHER_IMAGE_MODEL}。`
 }
 
 /** How the agent checks a generated image for real brands and unasked text before it shows or uses the image. */
 export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and offer to make it again on an ask_user_question card (image_generate with based_on, or a changed prompt) before using it.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get and wait_seconds, which keeps reading them until they end, instead of spacing the reads out yourself. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
+/** What the agent does with the other models a refusal lists: choosing one is its call, by price, and for video by quality note. */
+const OTHER_MODELS: Readonly<Record<'image' | 'video', string>> = {
+  image: ' Nothing was switched to another model. alternatives lists the models usable now with their prices. Whether to call again with one of them in model is your call: when it costs more than the model that failed, ask the person first and switch only if they agree; when you use another model, tell the person in your reply which model you used and what it cost.',
+  video: ' Nothing was switched to another model. Whether to call again with one of alternatives in model is your call: choose by its quality note, its stats (with enough false, too few jobs to go by), price per second and status, and say in your reply in one sentence which model you used and why.',
+}
+
 /**
  * A tool's refusal or partial failure, without response bodies, links or credentials.
  * @param error - The failure a tool call caught.
+ * @param models - Which tools' models the error's alternatives are: image models are chosen by price with the person asked
+ * before a dearer one, video models by quality note and price.
  * @returns The failed result with its code, the gateway's sentence, alternatives or usable image channels, and fixed guidance.
  */
-export function generationFailure(error: unknown): {
+export function generationFailure(error: unknown, models: 'image' | 'video' = 'image'): {
   readonly state: 'failed'
   readonly code: MuseGenerationFailure | SaveCode
   readonly reason?: string
@@ -217,9 +215,8 @@ export function generationFailure(error: unknown): {
 } {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
   const gateway = error instanceof MuseGenerationError ? error : undefined
-  // A model that failed is never replaced here, and an older gateway's hint is not passed on: the person chooses.
-  const choice = gateway?.alternatives === undefined ? ''
-    : ' Nothing was switched to another model. Put these models with their prices on ask_user_question and let the person choose, then call again with the chosen one in model.'
+  // A model that failed is never replaced here, and an older gateway's hint is not passed on.
+  const choice = gateway?.alternatives === undefined ? '' : OTHER_MODELS[models]
   return { state: 'failed' as const, code, ...(gateway?.reason === undefined ? {} : { reason: gateway.reason }),
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
@@ -505,14 +502,6 @@ async function restoreSound(place: CommandPlace, ffmpeg: string, video: string, 
   return false
 }
 
-/** Copy the picture of `video` without any audio stream into `output`. */
-async function dropSound(place: CommandPlace, ffmpeg: string, video: string, output: string, signal: AbortSignal): Promise<boolean> {
-  const done = await mediaCommand(place, [ffmpeg, '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-i', video,
-    '-map', '0:v', '-c', 'copy', '-an', output], signal)
-  if (done === undefined) await removeTemporary(output)
-  return done !== undefined
-}
-
 /** The fields of FFprobe's JSON report on a video's container duration and its first video stream's frame rates. */
 const probeReport = z.object({ format: z.object({ duration: z.union([z.string(), z.number()]).optional() }).optional(),
   streams: z.array(z.object({ avg_frame_rate: z.string().optional(), r_frame_rate: z.string().optional() })).optional() })
@@ -681,8 +670,8 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
     guidance: guidance.filter(text => text !== '').join(' ') }
 }
 
-/** What a save did to a video's sound: put back from `audio_from`, or dropped because the job was asked for none. */
-export type MuseGenerationSavedSound = 'restored' | 'source-has-no-audio' | 'failed' | 'removed' | 'not-removed'
+/** What a save did to a video's sound put back from `audio_from`. */
+export type MuseGenerationSavedSound = 'restored' | 'source-has-no-audio' | 'failed'
 
 /** A downloaded output after its last step: the file to publish and what happened to its sound. */
 interface Finished {
@@ -843,7 +832,7 @@ export interface MuseGenerationTools {
 /** Where video is made while this Host's own video tools are off, in the agent's words. */
 const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接 → 连接器 → 剧变 里连接'
 
-const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent. audio removed means the job was asked for no sound and the saved video has none; not-removed means that sound could not be removed, so tell the person the saved video still has sound.'
+const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent.'
 
 /** A job as a short row: identity, state, model, labels, result refs, cost and error. */
 function compactJob(job: MuseGenerationJob) {
@@ -1146,10 +1135,6 @@ export function mountMuseGenerationTools(ctx: Context,
       sound = streams.trim() === '' ? 'source-has-no-audio'
         : { ffmpeg: await subprocess.resolveExecutable(options.ffmpegPath, undefined, signal), audio }
     }
-    // A supplier may ignore a request for no sound; FFmpeg can drop it only where the file policy can confine it.
-    const mute = sound === undefined && job.kind === 'video' && options.silentJobs?.silent(job.job_id) === true
-    const ffmpeg = mute && (policy.mode === 'danger-full-access' || services.sandbox !== undefined)
-      ? await subprocess.resolveExecutable(options.ffmpegPath, undefined, signal) : undefined
     // Windows file names cannot hold ':', which a job ID may contain.
     const segments = relative(cwd, target).split(sep).filter(segment => segment !== '')
     const folder = await saveFolder(root, [...segments, ...(args.folder ?? [args.job_id.replaceAll(':', '_')])])
@@ -1158,11 +1143,8 @@ export function mountMuseGenerationTools(ctx: Context,
         const restored = await restoreSound(place, sound.ffmpeg, downloaded, sound.audio, muxed, signal)
         return restored ? { published: muxed, audio: 'restored' } : { published: downloaded, audio: 'failed' }
       }
-      : ffmpeg !== undefined
-        ? async (downloaded: string, muted: string): Promise<Finished> => await dropSound(place, ffmpeg, downloaded, muted, signal)
-          ? { published: muted, audio: 'removed' } : { published: downloaded, audio: 'not-removed' }
-        : (downloaded: string): Promise<Finished> => Promise.resolve({ published: downloaded,
-          ...(sound === 'source-has-no-audio' ? { audio: sound } : mute ? { audio: 'not-removed' } : {}) })
+      : (downloaded: string): Promise<Finished> => Promise.resolve({ published: downloaded,
+        ...(sound === 'source-has-no-audio' ? { audio: sound } : {}) })
     const files = await publishOutputs(client, options, root, folder, job, args.stem, signal, exec.signal, finish)
     const saved = files.filter(file => 'path' in file).length
     return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
@@ -1318,7 +1300,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted: ask the person on ask_user_question before using another model. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use ${options.imageFamily} normally: without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists the ratios it makes in generation_job models: for a ratio, use a model that makes it directly. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -1428,7 +1410,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other video models with prices); when an image model's channel was unavailable, the notes say to ask the person before another model is used; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, notes which ${options.imageFamily} model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which ${options.imageFamily} model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
     parameters: {
       action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
       job_id: { type: 'string', description: 'One job for get or save.' },

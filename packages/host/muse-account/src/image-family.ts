@@ -25,8 +25,9 @@ export function imageFamilyModels(image: MuseGenerationModelFamily, family: stri
 }
 
 /**
- * The model an image item without a named model uses: the first of {@link imageFamilyModels} that did not fail in its latest
- * call and takes the item's ratio and count. The item's quote, the money card and its submission all name this model.
+ * The model an image item without a named model uses: the first of {@link imageFamilyModels} that takes the item's ratio and
+ * count, whether or not its latest call failed, so a failure is reported instead of passing to the next model. The item's
+ * quote, the money card and its submission all name this model.
  * @param image - The gateway's image models.
  * @param family - The model family.
  * @param item - The item's ratio and count; a missing count is one image.
@@ -34,7 +35,6 @@ export function imageFamilyModels(image: MuseGenerationModelFamily, family: stri
  */
 export function defaultImageModel(image: MuseGenerationModelFamily, family: string,
   item: { readonly ratio?: string | undefined; readonly count?: number | undefined }): MuseGenerationModel | undefined {
-  return imageFamilyModels(image, family).find(model => model.status !== 'failing'
-    && (item.ratio === undefined || model.ratios?.includes(item.ratio) !== false)
+  return imageFamilyModels(image, family).find(model => (item.ratio === undefined || model.ratios?.includes(item.ratio) !== false)
     && model.counts?.includes(item.count ?? 1) !== false)
 }

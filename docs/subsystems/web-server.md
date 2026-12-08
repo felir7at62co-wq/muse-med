@@ -354,18 +354,28 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 @Remote('videoModels') async videoModels(): Promise<MuseVideoModelView[]>
 
 /**
- * The video settings a Bot keeps after the person picks a video model in the Bot's settings; nothing is saved here.
- * This Host-only method is absent from the renderer's Remote interface; the caller saves the answer as the Bot's `video` setting.
- * @param saved - The Bot's saved video settings, as stored.
- * @param model - The model picked.
- * @returns The model with each saved choice it also takes.
+ * The video models as {@link videoModels} gives them, with the gateway's remark on their resolutions, for a card that shows
+ * both. This Host-only method is absent from the renderer's Remote interface.
+ * @returns The models, and `resolution_note` when the gateway sent one.
  */
-async videoModelSettings(saved: unknown, model: string): Promise<MuseVideoSettings>
+async videoModelListing(): Promise<{ models: MuseVideoModelView[]; resolution_note?: string }>
+
+/**
+ * Save the video settings the person picked for a Bot on a card or in the Bot's details, as `video_settings` set saves the
+ * agent's: the defaults a batch uses where it names no model or resolution. This Host-only method is absent from the
+ * renderer's Remote interface.
+ * @param sessionId - A Session of the Bot whose settings change: its own chat or one of its group Sessions.
+ * @param choice - What the person picked; fields left out keep their saved value where the model offers it.
+ * @returns The settings as saved.
+ * @throws RemoteError `muse-gen/invalid-input` with the person's sentence as `reason` when the gateway does not offer the
+ * choice or the Session belongs to no Bot, and `muse-gen/unavailable` when no Bot settings are installed.
+ */
+async saveVideoSettings(sessionId: string, choice: MuseVideoSettingsChoice): Promise<MuseVideoSettings>
 
 /**
  * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
  * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
- * @param edits - Model, resolution, ratio, sound and an episode range.
+ * @param edits - Model, resolution, ratio and an episode range; any other field, such as an older card's sound choice, is ignored.
  * @returns The batch as it would be.
  */
 @Remote('videoEstimate') async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading>
