@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { MuseDataError, MuseDataStationClient, museDataFailure } from '../src/data-station.ts'
+import { MuseDataError, MuseDataStationClient, NOVEL_MAX_BYTES, museDataFailure } from '../src/data-station.ts'
 import type { MuseDataStationOptions } from '../src/data-station.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -234,6 +234,30 @@ it('reads, starts, follows and downloads an original novel, checking the text ag
   await expect(client.novelJob('not-a-job')).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
+it('reads the published chapter order and validates IDs before using the bookshelf', async () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const { client, fetcher } = await fixture(() => Response.json({ chapters: [
+    { index: 1, title: '故乡', characters: 1210 },
+    { index: 2, title: '初雪', characters: null },
+  ] }))
+  expect(await client.novelChapters(id)).toEqual(['故乡', '初雪'])
+  expect(sent(fetcher).url).toBe(prefix + '/originals/' + id + '/chapters')
+  await expect(client.novelChapters('missing')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.shelveNovel('missing')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.fetchNovel('hongguo:1')).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('checks file size and media type before accepting an original novel', async () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const artifact = { id, byteLength: 2, sha256: '0'.repeat(64) }
+  const { client, fetcher } = await fixture(() => Response.json({ download: 'waiting' }))
+  await expect(client.novelText({ ...artifact, byteLength: NOVEL_MAX_BYTES + 1 })).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(fetcher).not.toHaveBeenCalled()
+  await expect(client.novelText(artifact)).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(sent(fetcher).headers.get('accept')).toBe('text/plain')
+})
+
 it('tells a route the station keeps from desktop Muse from an unknown work, and reads its novel refusals', async () => {
   const replies: Record<string, Response> = {}
   const { client } = await fixture(url => replies[url] ?? Response.json({ error: '?' }, { status: 500 }))
@@ -242,6 +266,10 @@ it('tells a route the station keeps from desktop Muse from an unknown work, and 
   replies[at] = Response.json({ error: '接口不存在' }, { status: 404 })
   await expect(client.novel(id)).rejects.toMatchObject({ code: 'novel-not-offered' })
   replies[at] = Response.json({ error: '作品不存在' }, { status: 404 })
+  await expect(client.novel(id)).rejects.toMatchObject({ code: 'not-found' })
+  replies[at] = new Response('unable to find work', { status: 404 })
+  await expect(client.novel(id)).rejects.toMatchObject({ code: 'not-found' })
+  replies[at] = Response.json({ error: '详情'.repeat(2048) }, { status: 404 })
   await expect(client.novel(id)).rejects.toMatchObject({ code: 'not-found' })
   replies[`${at}/jobs`] = Response.json({ error: '原文来源要求授权' }, { status: 422 })
   await expect(client.fetchNovel(id)).rejects.toMatchObject({ code: 'novel-refused' })
@@ -271,6 +299,24 @@ it('reads one drama\'s daily Douyin topic curve and tells an unknown work from a
   await expect(client.douyinCurve('hongguo:1', 7)).rejects.toThrow()
 })
 
+it('reads permitted Douyin clip ranges and saves a trimmed audience note', async () => {
+  const id = 'hongguo:1'
+  const note = { text: '喜欢配角', writtenBy: 'alice', writtenAt: '2026-12-04T00:00:00Z', stale: false }
+  const clips = { workId: id, collectedAt: null, nextDueAt: null, note: null, clips: [], comments: [], audience: note }
+  const { client, fetcher } = await fixture(url => Response.json(url.includes('/douyin-clips') ? clips : note))
+  expect(await client.douyinClips(id, 60, 200)).toEqual(clips)
+  expect(sent(fetcher).url).toBe(prefix + '/works/hongguo%3A1/douyin-clips?readings=60&comments=200')
+  expect(await client.saveAudience(id, '  喜欢配角  ')).toEqual(note)
+  expect(sent(fetcher, 1)).toMatchObject({ method: 'POST', url: prefix + '/works/hongguo%3A1/douyin-audience', body: JSON.stringify({ text: note.text }) })
+  for (const [workId, readings, comments] of [['?', 1, 1], [id, 1.5, 1], [id, 0, 1], [id, 61, 1], [id, 1, 201]] as const) {
+    await expect(client.douyinClips(workId, readings, comments)).rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  await expect(client.saveAudience('?', '喜欢配角')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.saveAudience(id, '  ')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.saveAudience(id, '字'.repeat(1001))).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it('reads rank options, a ranking over dates, the collection by heat and both Douyin lists with the member token', async () => {
   const options = { categories: [{ id: 'ai', label: 'AI 剧', hint: null }], defaults: { platform: 'hongguo', list: 'all' }, maxRangeDays: 92,
     platforms: [{ id: 'hongguo', label: '红果', categories: true, defaultList: 'all', lists: [{ id: 'all', label: '全部收录', kind: 'collected', category: null }] }] }
@@ -298,6 +344,10 @@ it('reads rank options, a ranking over dates, the collection by heat and both Do
     `/douyin-collection?${new URLSearchParams({ sort: 'heat', page: '2', limit: '10', to: '2026-12-03' })}`,
   ])
   expect(sent(fetcher).headers.get('x-muse-account-token')).toBe(token)
+  await client.catalog({ platform: 'hongguo', q: ' ', page: 1, limit: 20 })
+  await client.douyinCollection({ q: '  乖乖女  ', page: 2, limit: 10 })
+  expect(new URL(sent(fetcher, 5).url).searchParams.has('q')).toBe(false)
+  expect(new URL(sent(fetcher, 6).url).searchParams.get('q')).toBe('乖乖女')
 })
 
 it('tells a rank route the station has not opened from a list it holds no collection for', async () => {
