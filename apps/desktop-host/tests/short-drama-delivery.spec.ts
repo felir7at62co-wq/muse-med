@@ -707,7 +707,7 @@ async function recordContentObservations(f: Awaited<ReturnType<typeof fixture>>,
   await f.json(f.review.path, f.review.document)
 }
 
-it.skipIf(!hasFfmpeg)('rechecks complete same-audio playback before desktop presentation and both IM attachments', async () => {
+it.skipIf(!hasFfmpeg).each(['present', 'send_file', 'dsh_im_return_file'] as const)('rechecks complete same-audio playback before %s', async (operation) => {
   vi.stubEnv('DSH_FFMPEG_PATH', ffmpeg)
   vi.stubEnv('DSH_FFPROBE_PATH', ffprobe)
   const media = await mkdtemp(join(tmpdir(), 'muse-delivery-playback-'))
@@ -755,37 +755,31 @@ it.skipIf(!hasFfmpeg)('rechecks complete same-audio playback before desktop pres
   const upload = join(f.episode, '00-交付上传', '41.mp4')
   await mkdir(dirname(upload), { recursive: true })
   await writeFile(upload, currentBytes)
-  const operations = [
-    { name: 'present', path: relative(f.root, f.video) },
-    { name: 'send_file', path: relative(f.root, upload) },
-    { name: 'dsh_im_return_file', path: relative(f.root, f.video) },
-  ]
+  const deliveryPath = relative(f.root, operation === 'send_file' ? upload : f.video)
   const presented = () => session.snapshotEvents().filter(event => event.type === 'deliverables/presented')
-  const attempt = (name: string, path: string) => h.ctx.agents.withInitiator(h.owner, () => h.execute(name, path))
-  const noMedia = await attempt('present', operations[0]!.path)
+  const attempt = () => h.ctx.agents.withInitiator(h.owner, () => h.execute(operation, deliveryPath))
+  const noMedia = await attempt()
   expect(noMedia.isError).toBe(true)
   expect(JSON.stringify(noMedia)).toContain('当前入口不能解码核对两版完整音轨')
   expect(presented()).toHaveLength(0)
 
   await h.ctx.plugin(SubprocessLocal)
-  for (const { name, path } of operations) {
-    const accepted = await attempt(name, path)
-    expect(accepted.isError, JSON.stringify(accepted.error)).toBe(false)
-  }
-  expect(presented()).toHaveLength(1)
-  expect(h.sent).toEqual(operations.slice(1).map(operation => operation.path))
+  const accepted = await attempt()
+  expect(accepted.isError, JSON.stringify(accepted.error)).toBe(false)
+  const expectedPresentations = operation === 'present' ? 1 : 0
+  const expectedAttachments = operation === 'present' ? [] : [deliveryPath]
+  expect(presented()).toHaveLength(expectedPresentations)
+  expect(h.sent).toEqual(expectedAttachments)
 
   const changed = await bindPrior(differing)
   const files = contentReview.files.map(item => item.path === prior ? changed.reference
     : item.path === contentReview.path ? { path: item.path, sha256: changed.reviewSha } : item)
   await f.json(f.receipt, { ...receipt, content_review: { path: contentReview.path, sha256: changed.reviewSha, files } })
-  for (const { name, path } of operations) {
-    const refused = await attempt(name, path)
-    expect(refused.isError).toBe(true)
-    expect(JSON.stringify(refused)).toContain('完整播放音轨不一致')
-  }
-  expect(presented()).toHaveLength(1)
-  expect(h.sent).toHaveLength(2)
+  const refused = await attempt()
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused)).toContain('完整播放音轨不一致')
+  expect(presented()).toHaveLength(expectedPresentations)
+  expect(h.sent).toEqual(expectedAttachments)
 }, 30_000)
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {
