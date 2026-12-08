@@ -1111,10 +1111,72 @@ test('update_bot sets, keeps and clears the thinking level', async (t) => {
   await until(() => selected.at(-1)?.sessionId === writer.id && selected.at(-1).reasoningEffort === 'low')
 
   // Left out, the pick is kept; an empty string returns to the model's default.
-  assert.equal(await tool({ instructions: 'Be concise' }), 'Updated Writer.')
+  assert.match(await tool({ instructions: 'Be concise' }), /^Updated Writer\./)
   assert.equal((await current()).effort, 'low')
   assert.equal(await tool({ effort: '' }), 'Updated Writer.')
   assert.equal((await current()).effort, undefined)
+})
+
+// Feedback 0d21c207: instructions can be read back whole, changed in one place, and the receipt says what changed.
+const LONG_INSTRUCTIONS = ['**Job**\nYou write episodes for the drama ' + 'x'.repeat(200), '**Knowledge base**\nRead the shared pages before you start.'].join('\n\n')
+
+test('list_bots returns a Bot\u2019s full instructions only when asked, to itself or to a Main Bot', async (t) => {
+  const { call, stop, sent } = start(undefined, { models: ['deepseek-v4-flash'] })
+  t.after(stop)
+  const chief = (await call('state', {})).value.mainBotId
+  const writer = (await call('create-bot', { name: 'Writer', instructions: LONG_INSTRUCTIONS })).value
+  const other = (await call('create-bot', { name: 'Checker' })).value
+  await until(() => sent.some(entry => entry.sessionId === writer.id) && sent.some(entry => entry.sessionId === other.id))
+  const list = (args, agent) => rt.teamTools.find(d => d.name === 'list_bots').execute(args, { agent: { id: agent } })
+
+  const plain = await list({ bot: 'Writer' }, chief)
+  assert.doesNotMatch(plain, /Read the shared pages/)
+  const full = await list({ bot: 'Writer', instructions: true }, chief)
+  assert.match(full, new RegExp(`instructions of Writer \\(${[...LONG_INSTRUCTIONS].length} characters, 5 lines\\):`))
+  assert.ok(full.includes(LONG_INSTRUCTIONS))
+  assert.ok((await list({ bot: 'Writer', instructions: true }, writer.id)).includes(LONG_INSTRUCTIONS))
+  assert.match(await list({ bot: 'Writer', instructions: true }, other.id), /only a Main Bot or the Bot itself can read Writer's full instructions/)
+  assert.match(await list({ instructions: true }, chief), /name one Bot with bot/)
+})
+
+test('update_bot changes one part of the instructions and leaves the rest as it was', async (t) => {
+  const { call, stop, sent } = start(undefined, { models: ['deepseek-v4-flash'] })
+  t.after(stop)
+  const chief = (await call('state', {})).value.mainBotId
+  const writer = (await call('create-bot', { name: 'Writer', instructions: LONG_INSTRUCTIONS })).value
+  await until(() => sent.some(entry => entry.sessionId === writer.id))
+  const tool = args => rt.teamTools.find(d => d.name === 'update_bot').execute({ bot: 'Writer', ...args }, { agent: { id: chief } })
+  const current = async () => (await call('state', {})).value.bots.find(bot => bot.id === writer.id).instructions
+
+  const receipt = await tool({ old_text: 'Read the shared pages before you start.', new_text: 'Read the shared pages and the style sheet.' })
+  assert.match(receipt, /^Updated Writer\. Instructions: \d+ → \d+ characters\. Removed 1 paragraph: "\*\*Knowledge base\*\*/)
+  assert.match(receipt, /Added 1 paragraph: /)
+  assert.equal(await current(), LONG_INSTRUCTIONS.replace('before you start.', 'and the style sheet.').replace('Read the shared pages ', 'Read the shared pages '))
+
+  // A part that is missing, or named twice, changes nothing and says so.
+  assert.match(await tool({ old_text: 'not in the text', new_text: 'x' }), /not in Writer's current instructions.*Nothing changed/)
+  assert.match(await tool({ old_text: '**', new_text: 'x' }), /occurs 4 times.*Nothing changed/)
+  assert.match(await tool({ old_text: 'Job', new_text: 'Task', instructions: 'whole' }), /either instructions .* or old_text with new_text.*Nothing changed/)
+  assert.match(await tool({ old_text: 'Job' }), /go together.*Nothing changed/)
+  assert.equal(await current(), LONG_INSTRUCTIONS.replace('before you start.', 'and the style sheet.'))
+  // An empty new_text deletes the part.
+  assert.match(await tool({ old_text: '\n\n**Knowledge base**\nRead the shared pages and the style sheet.', new_text: '' }), /Removed 1 paragraph/)
+  assert.equal(await current(), LONG_INSTRUCTIONS.split('\n\n')[0])
+})
+
+test('update_bot with a whole new text reports what it dropped and a heading that now appears twice', async (t) => {
+  const { call, stop, sent } = start(undefined, { models: ['deepseek-v4-flash'] })
+  t.after(stop)
+  const chief = (await call('state', {})).value.mainBotId
+  const writer = (await call('create-bot', { name: 'Writer', instructions: LONG_INSTRUCTIONS })).value
+  await until(() => sent.some(entry => entry.sessionId === writer.id))
+  const tool = args => rt.teamTools.find(d => d.name === 'update_bot').execute({ bot: 'Writer', ...args }, { agent: { id: chief } })
+
+  const receipt = await tool({ instructions: '**Knowledge base**\nCopied from another Bot.\n\n**Knowledge base**\nRead the shared pages before you start.' })
+  assert.match(receipt, /Removed 1 paragraph: "\*\*Job\*\* You write episodes/)
+  assert.match(receipt, /Warning: this heading appears more than once now: \*\*Knowledge base\*\*\./)
+  // The same text again changes nothing, so the receipt stays short.
+  assert.equal(await tool({ instructions: '**Knowledge base**\nCopied from another Bot.\n\n**Knowledge base**\nRead the shared pages before you start.' }), 'Updated Writer.')
 })
 
 test('update_bot checks a level against the model it names, and a failure changes nothing', async (t) => {

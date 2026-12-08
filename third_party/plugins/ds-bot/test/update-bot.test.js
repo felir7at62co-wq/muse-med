@@ -65,7 +65,7 @@ function start(team = TEAM) {
 test('a Bot changes itself by leaving out bot, or by naming itself', async (t) => {
   const { tool, state, stop } = start()
   t.after(stop)
-  assert.equal(await tool('update_bot', { name: 'King', instructions: 'Lead the team' }, 'b2'), 'Updated King.')
+  assert.match(await tool('update_bot', { name: 'King', instructions: 'Lead the team' }, 'b2'), /^Updated King\./)
   const king = state().bots.b2
   assert.equal(king.name, 'King')
   assert.equal(king.instructions, 'Lead the team')
@@ -87,7 +87,7 @@ test('a Bot cannot change another Bot; a Main Bot can', async (t) => {
 test('a group Session changes its own Bot; a Session outside the team changes nothing', async (t) => {
   const { tool, state, stop } = start()
   t.after(stop)
-  assert.equal(await tool('update_bot', { instructions: 'Ship the fix' }, 'g3'), 'Updated Coder.')
+  assert.match(await tool('update_bot', { instructions: 'Ship the fix' }, 'g3'), /^Updated Coder\./)
   assert.equal(state().bots.b3.instructions, 'Ship the fix')
   assert.equal(await tool('update_bot', { name: 'King' }, 'stranger'), 'Only Bots on the team can use update_bot.')
 })
@@ -121,10 +121,10 @@ test('an instructions change lands as a message in the Bot chat', async (t) => {
 
   // A Bot editing itself in its own chat just got the tool result; no second
   // turn queues for it. The same edit from a group Session still reaches it.
-  assert.equal(await tool('update_bot', { instructions: 'Own fix' }, 'b2'), 'Updated Writer.')
+  assert.match(await tool('update_bot', { instructions: 'Own fix' }, 'b2'), /^Updated Writer\./)
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(sent.length, 1)
-  assert.equal(await tool('update_bot', { instructions: 'From the group' }, 'g3'), 'Updated Coder.')
+  assert.match(await tool('update_bot', { instructions: 'From the group' }, 'g3'), /^Updated Coder\./)
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(sent.length, 2)
   assert.equal(sent[1].sessionId, 'b3')
