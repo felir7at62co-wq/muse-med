@@ -237,6 +237,10 @@ export interface MuseGenerationAlternative {
   readonly quality?: string | undefined
   /** What the gateway measured for this model. */
   readonly stats?: MuseGenerationStats | undefined
+  /** Aspect ratios this image model makes, as the gateway's model list gives them. */
+  readonly ratios?: readonly string[] | undefined
+  /** Images per prompt this image model makes, as the gateway's model list gives them. */
+  readonly counts?: readonly number[] | undefined
 }
 
 /** One batch entry for a video price estimate. */

@@ -195,6 +195,47 @@ it('asks each image for no real brands and no readable text unless the asset nee
     .toThrow(/allow_text/)
 })
 
+it('quotes and makes each asset with its own model, and names the assets it cannot quote with the models that make their ratio', async () => {
+  const f = await fixture()
+  const gemini = { id: 'gemini-3.1-flash-image', ratios: ['1:1', '16:9', '9:16'], counts: [1] }
+  const gpt = { id: 'gpt-image-2', price: { unit: 'image' as const, yuan_per_unit: 0.6 }, ratios: ['1:1', '2:3', '3:2'], counts: [1, 2] }
+  // A model the gateway lists without ratios or counts is offered with what is known.
+  const bare = { id: 'flux-pro' }
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] }, image: { models: [gemini, gpt, bare] } })
+  f.client.quote.mockImplementation(async (_operation, body) => ({ fen: 60, basis: '按张', model: (body as { model?: string }).model }))
+  // No gpt-image model makes 16:9 or 9:16: the part fails as a whole, each asset is quoted alone, and the scene is priced.
+  const listed = await f.call('muse_asset_card', LIST)
+  expect(f.client.quote).toHaveBeenCalledTimes(1)
+  expect(listed).toMatchObject({ left_quote_fen: null, items: [{ id: 'a1' }, { id: 'a2', quote_fen: 60 }, { id: 'a3' }],
+    notes: [expect.stringContaining('原因和能用的模型在 cannot_quote 里') as string] })
+  expect((listed['items'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('quote_fen')
+  const refusal = { code: 'upstream-unavailable', reason: expect.stringContaining('现在没有能出这张图的 gpt-image 模型') as string,
+    alternatives: [gemini, gpt, bare] }
+  expect(listed['cannot_quote']).toEqual([{ id: 'a1', name: '陈山', ratio: '16:9', ...refusal }, { id: 'a3', name: '竖版主海报', ratio: '9:16', ...refusal }])
+
+  // Naming a model that makes 16:9 quotes 陈山 with it, beside the poster still on the default family; the model is kept on the
+  // card and 陈山's version is submitted with it.
+  f.client.quote.mockClear()
+  const named = await f.call('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], model: 'gemini-3.1-flash-image' }, LIST.items[2]] })
+  expect(named['cannot_quote']).toEqual([{ id: 'a3', name: '竖版主海报', ratio: '9:16', ...refusal }])
+  expect(named).toMatchObject({ items: [{ id: 'a1', model: 'gemini-3.1-flash-image', quote_fen: 60 }, {}, {}] })
+  expect(f.client.quote.mock.calls.map(call => call[1])).toEqual([expect.objectContaining({ model: 'gemini-3.1-flash-image', ratio: '16:9' })])
+  expect(assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8'))).items[0]?.model).toBe('gemini-3.1-flash-image')
+  // Omitting the model keeps it.
+  await f.call('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], prompt: '陈山，白底横版设定板' }] })
+  expect((await f.card()).items[0]).toMatchObject({ model: 'gemini-3.1-flash-image', quote_fen: 60 })
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-m1' })).toMatchObject({ state: 'submitted', submitted: 1 })
+  expect(f.client.submit.mock.calls[0]?.[2]).toMatchObject({ model: 'gemini-3.1-flash-image', ratio: '16:9' })
+
+  // An empty model goes back to the default family, which cannot make 16:9: the earlier quote, for the other model, is dropped.
+  const back = await f.call('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], model: '' }] })
+  expect(back['cannot_quote']).toEqual([{ id: 'a1', name: '陈山', ratio: '16:9', ...refusal }])
+  expect((await f.card()).items[0]).not.toHaveProperty('model')
+  expect((await f.card()).items[0]).not.toHaveProperty('quote_fen')
+  expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'prop', name: 'x', prompt: 'p', model: '', versions: [] }] }))
+    .toThrow(/model/)
+})
+
 it('records nothing when the owner does not agree', async () => {
   const f = await fixture('no')
   await f.call('muse_asset_card', LIST)

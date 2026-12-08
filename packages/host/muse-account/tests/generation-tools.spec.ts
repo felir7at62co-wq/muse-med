@@ -437,9 +437,9 @@ it('names one gpt-image model per item for its quote, the money card and its sub
     reason: expect.stringContaining('现在没有能出这张图的 gpt-image 模型') as string,
     alternatives: [{ id: 'gpt-image-2.6-sunburst', price: { yuan_per_unit: 0.6 }, status: 'failing' },
       { id: 'gpt-image-2.5-sunburst', price: { unit: 'image', yuan_per_unit: 0.4 } }, { id: 'gemini-3.1-flash-image' }] })
-  // A model without a price or a status is offered with what is known.
-  expect((refused.alternatives as object[]).slice(1)).toEqual([{ id: 'gpt-image-2.5-sunburst', price: { unit: 'image', yuan_per_unit: 0.4 } },
-    { id: 'gemini-3.1-flash-image' }])
+  // A model without a price or a status is offered with what is known, with the ratios and counts it makes.
+  expect((refused.alternatives as object[]).slice(1)).toEqual([{ id: 'gpt-image-2.5-sunburst', price: { unit: 'image', yuan_per_unit: 0.4 },
+    ratios: [...GENERATION_RATIOS], counts: [1, 2] }, { id: 'gemini-3.1-flash-image', ratios: ['1:1'], counts: [1] }])
   expect(String(refused.guidance)).toContain('Whether to call again with one of them in model is your call: when it costs more than the model that failed, ask the person first')
   expect(String(refused.guidance)).toContain('tell the person in your reply which model you used and what it cost')
   expect(f.client.quote).not.toHaveBeenCalled()

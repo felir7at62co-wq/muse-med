@@ -25,7 +25,8 @@ import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
 import {
-  GENERATION_RATIOS, IMAGE_CHECK, generationFailure, type MuseGenerationUploads, type MuseImageGeneration, type MuseImageItem,
+  GENERATION_RATIOS, IMAGE_CHECK, generationFailure, generationResult, type MuseGenerationUploads, type MuseImageGeneration,
+  type MuseImageItem,
 } from './generation-tools.ts'
 import type {
   MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
@@ -224,6 +225,8 @@ export interface AssetItem {
   readonly name: string
   readonly prompt: string
   readonly ratio?: MuseGenerationRatio | undefined
+  /** Image model of this asset's quote and versions; absent, the default family's first available model that makes its ratio. */
+  readonly model?: string | undefined
   /** Reference images, relative to the project. */
   readonly files?: readonly string[] | undefined
   /** Whether the person asked for readable words in the image, such as a prop's title; the prompt then asks only for no real brands. */
@@ -328,6 +331,8 @@ export function assetCardFrom(value: unknown): AssetCard {
       || typeof raw['prompt'] !== 'string' || !Array.isArray(raw['versions'])) return fail(`${at}缺 id、category、name、prompt 或 versions。`)
     const ratio = raw['ratio']
     if (ratio !== undefined && !GENERATION_RATIOS.includes(ratio as MuseGenerationRatio)) fail(`${at}的 ratio 不对。`)
+    const model = raw['model']
+    if (model !== undefined && (typeof model !== 'string' || model === '')) fail(`${at}的 model 要是模型 ID。`)
     const files = raw['files']
     if (files !== undefined && !(Array.isArray(files) && files.every(file => typeof file === 'string'))) fail(`${at}的 files 要是路径列表。`)
     const allowText = raw['allow_text']
@@ -347,8 +352,8 @@ export function assetCardFrom(value: unknown): AssetCard {
     })
     const picked = raw['picked']
     return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
-      ...(ratio === undefined ? {} : { ratio: ratio as MuseGenerationRatio }), ...(files === undefined ? {} : { files: files as string[] }),
-      ...(typeof allowText === 'boolean' ? { allow_text: allowText } : {}),
+      ...(ratio === undefined ? {} : { ratio: ratio as MuseGenerationRatio }), ...optional('model', optionalString(model)),
+      ...(files === undefined ? {} : { files: files as string[] }), ...(typeof allowText === 'boolean' ? { allow_text: allowText } : {}),
       ...(raw['quote_fen'] === undefined ? {} : { quote_fen: fen(raw['quote_fen']) ?? null }),
       ...(typeof picked === 'number' ? { picked } : {}), ...optional('casting_key', optionalString(raw['casting_key'])), versions }
   })
@@ -488,7 +493,7 @@ function summaryOf(project: string, card: AssetCard): object {
   const items = card.items.map((item) => {
     const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
     return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
-      ...(picked?.file === undefined ? {} : { image: picked.file }),
+      ...optional('model', item.model), ...(picked?.file === undefined ? {} : { image: picked.file }),
       ...(picked?.jubian?.state === 'done' && typeof picked.jubian.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
       ...(item.category === 'character' && picked?.portrait !== undefined ? { portrait: `portrait:${picked.portrait.char_id}`,
         portrait_status: picked.portrait.status, ...optional('portrait_fail_reason', picked.portrait.fail_reason) } : {}),
@@ -827,7 +832,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     return relative(project, full).split(sep).join('/')
   }
   const imageItem = (project: string, item: AssetItem): MuseImageItem => ({ prompt: item.prompt,
-    ...(item.ratio === undefined ? {} : { ratio: item.ratio }),
+    ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...optional('model', item.model),
     ...(item.files === undefined || item.files.length === 0 ? {} : { files: item.files.map(file => join(project, file)) }),
     ...(item.allow_text === true ? { allow_text: true } : {}),
     purpose: item.category === 'poster' ? 'poster' : 'asset' })
@@ -840,6 +845,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     name: ASSET_CARD_TOOL, deferLoading: true,
     description: 'Show the asset card in the chat: every image asset of a drama (characters, scenes, props, posters) grouped by kind, with each asset\'s versions, the version in use, what each cost and a quote for the ones not made. The person can generate all, make another version of one, choose the version in use and quote an asset into the chat from the card. '
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
+      + 'Each asset\'s quote is for its model and ratio, the ones muse_asset_generate makes it with; a price or an image from image_generate is for that call alone, and its image never becomes a version on the card. '
+      + 'Assets this call could not quote are in cannot_quote with the gateway\'s code and reason; when the model or ratio is the cause, alternatives or channels list the models with the ratios and counts each makes, and naming one of them in model, or changing ratio, lets the card quote and make that asset. '
       + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
       + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
       + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
@@ -853,6 +860,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         name: { type: 'string', required: true, description: 'Short name, as the script names it.' },
         prompt: { type: 'string', required: true, description: 'Full image prompt.' },
         ratio: { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; the model default when omitted.' },
+        model: { type: 'string', description: 'Image model ID from generation_job models, which lists the ratios and counts each model makes; this asset\'s quote and later versions use it. Omitted keeps the asset\'s model; an empty string goes back to the default: the first available model of the default image family that makes the ratio.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Reference images in the project, such as a character\'s image for a poster.' },
         allow_text: { type: 'boolean', description: 'true when the story needs readable words in the image, such as a prop\'s title, written out in the prompt; otherwise the prompt asks for no readable text. Omitted keeps the asset\'s setting.' },
       } } },
@@ -862,6 +870,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     async execute(args, exec) {
       const project = await toolProject(exec, args.project)
       const notes: string[] = []
+      const cannotQuote: JsonValue[] = []
       const { card } = await update(project, async (saved) => {
         const removed = new Set(args.remove ?? [])
         let items = saved.items.filter(item => !removed.has(item.id))
@@ -874,8 +883,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
           const known = given.id === undefined
             ? items.find(item => item.category === given.category && item.name === given.name.trim())
             : items.find(item => item.id === given.id) ?? fail(`资产卡里没有 ${given.id}。`)
+          const model = given.model === undefined ? known?.model : given.model.trim() === '' ? undefined : given.model.trim()
           const fields = { category: given.category, name: given.name.trim(), prompt: given.prompt,
-            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }),
+            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...optional('model', model), ...(files === undefined ? {} : { files }),
             ...(given.allow_text === undefined ? {} : { allow_text: given.allow_text }) }
           if (known === undefined) {
             next += 1
@@ -884,10 +894,11 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             toQuote.add(item.id)
           } else {
             const changed = known.category !== fields.category || known.prompt !== fields.prompt
-              || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
+              || known.ratio !== (fields.ratio ?? known.ratio) || known.model !== model || files !== undefined
             const versions = known.category === fields.category ? known.versions
               : known.versions.map(version => reclassifyVersion(version, known.category, fields.category))
-            const current = { ...known, ...fields, versions }
+            const { model: _replaced, ...kept } = known
+            const current = { ...kept, ...fields, versions }
             const selected = current.picked === undefined || known.category === current.category
               ? current : chooseAssetVersion(current, current.picked, true)
             items = items.map(item => (item.id === known.id ? selected : item))
@@ -895,21 +906,42 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
           }
         }
         if (items.length > MAX_ITEMS) fail(`一张资产卡最多 ${MAX_ITEMS} 个资产。`)
+        const quoteOf = async (part: readonly AssetItem[]) =>
+          await images.quote(exec, { ...optional('project', args.title ?? saved.title), items: part.map(item => imageItem(project, item)) })
+        const priced = (of: ReadonlyMap<string, number | null | undefined>) => {
+          items = items.map((item) => {
+            if (!of.has(item.id)) return item
+            const { quote_fen: _old, ...rest } = item
+            const fen = of.get(item.id)
+            return fen === undefined ? rest : { ...rest, quote_fen: fen }
+          })
+        }
+        // An unquoted asset loses its earlier quote, which was for another model, ratio or prompt; the next call quotes it again.
+        const refused = (item: AssetItem, error: unknown) => {
+          exec.signal.throwIfAborted()
+          const { state: _state, guidance: _guidance, ...failure } = generationFailure(error)
+          cannotQuote.push(generationResult({ id: item.id, name: item.name, ...optional('model', item.model), ...optional('ratio', item.ratio),
+            ...failure }))
+          priced(new Map([[item.id, undefined]]))
+        }
         const quoting = items.filter(item => toQuote.has(item.id))
         for (let start = 0; start < quoting.length; start += images.maxItems) {
           const part = quoting.slice(start, start + images.maxItems)
           try {
-            const prices = await images.quote(exec, { ...optional('project', args.title ?? saved.title), items: part.map(item => imageItem(project, item)) })
-            const of = new Map(part.map((item, index) => [item.id, prices[index] ?? null]))
-            items = items.map(item => (of.has(item.id) ? { ...item, quote_fen: of.get(item.id) ?? null } : item))
+            const prices = await quoteOf(part)
+            priced(new Map(part.map((item, index) => [item.id, prices[index] ?? null])))
           } catch (error) {
             exec.signal.throwIfAborted()
-            const failure = generationFailure(error)
-            notes.push(`有 ${part.length} 个资产暂时报不出价（${failure.code}${failure.reason === undefined ? '' : `：${failure.reason}`}），卡上先不显示价钱`)
+            // One asset the gateway cannot quote refuses the whole part, so each of several is quoted alone to name the ones it refuses.
+            for (const item of part) {
+              if (part.length === 1) { refused(item, error); continue }
+              try { priced(new Map([[item.id, (await quoteOf([item]))[0] ?? null]])) } catch (alone) { refused(item, alone) }
+            }
           }
         }
         return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), items } }
       })
+      if (cannotQuote.length > 0) notes.push(`有 ${cannotQuote.length} 个资产按现在的提示词、模型和比例报不出价，卡上不显示它们的价钱，muse_asset_generate 也可能出不了；原因和能用的模型在 cannot_quote 里`)
       followAll(project, card)
       // The summary names each character's portrait for video references, so this call waits for their registration.
       await Promise.all(portraitWork(project, card))
@@ -917,14 +949,15 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       const unregistered = options.portraits === undefined ? 0 : latest.items.filter(item => item.category === 'character'
         && item.versions.some(version => version.n === item.picked && version.state === 'done' && version.portrait === undefined)).length
       if (unregistered > 0) notes.push(`有 ${unregistered} 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产卡会再试`)
-      return { ...summaryOf(project, latest), ...(notes.length === 0 ? {} : { notes }) }
+      return { ...summaryOf(project, latest), ...(cannotQuote.length === 0 ? {} : { cannot_quote: cannotQuote }),
+        ...(notes.length === 0 ? {} : { notes }) }
     },
   })), `muse-account: ${ASSET_CARD_TOOL}`)
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: ASSET_GENERATE_TOOL, deferLoading: true,
     description: 'Make images for the asset card through the company gateway, charged to the signed-in person: one new version of each asset named, or of every asset not made yet (and every one whose last try failed) when ids is omitted. '
-      + 'It quotes, asks the owner\'s spending rule once for the whole call (the money card appears only from the owner\'s limit up) and returns once the images are submitted; the card shows each image as it is done and saves it into the project, so nothing more needs calling. '
+      + 'Each asset is made with the model and ratio the card quotes it at. It quotes, asks the owner\'s spending rule once for the whole call (the money card appears only from the owner\'s limit up) and returns once the images are submitted; the card shows each image as it is done and saves it into the project, so nothing more needs calling. '
       + 'An asset already being made is skipped. After an uncertain result, call again with the same request_id and ids to read the original receipts; never use a new request_id for the same images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },

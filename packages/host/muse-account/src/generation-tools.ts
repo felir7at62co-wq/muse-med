@@ -135,7 +135,7 @@ const CHANNELS = ' channels lists each image channel this call could use with th
 
 /**
  * The refusal when no model of the family can take an item: nothing is quoted or submitted, and the image models usable now
- * come with their prices and status for the agent to decide whether to use one.
+ * come with their prices, status and the ratios and counts each makes, for the agent to decide whether to use one.
  * @param image - The gateway's image models.
  * @param family - The configured model family.
  * @returns An `upstream-unavailable` error, with those models as alternatives when there are any.
@@ -144,7 +144,8 @@ function noFamilyModel(image: MuseGenerationModelFamily, family: string): MuseGe
   const usable = image.models.filter(model => model.unavailable === undefined)
     .map(model => ({ id: model.id, ...(model.price === undefined ? {} : { price: model.price }),
       ...(model.status === undefined ? {} : { status: model.status }), ...(model.quality === undefined ? {} : { quality: model.quality }),
-      ...(model.stats === undefined ? {} : { stats: model.stats }) }))
+      ...(model.stats === undefined ? {} : { stats: model.stats }), ...(model.ratios === undefined ? {} : { ratios: model.ratios }),
+      ...(model.counts === undefined ? {} : { counts: model.counts }) }))
   return new MuseGenerationError('upstream-unavailable',
     `现在没有能出这张图的 ${family} 模型：都暂不可用，或不支持这组比例和张数。没有报价，也没有提交。`,
     undefined, undefined, usable.length === 0 ? undefined : usable)
@@ -768,9 +769,11 @@ export interface MuseGenerationSaved {
 /** Saves a done job into the calling conversation's working directory; it throws when the job, folder or file policy refuses. */
 export type MuseGenerationSaver = (exec: ToolRunContext, request: MuseGenerationSaveRequest) => Promise<MuseGenerationSaved>
 
-/** One image prompt: its references (result refs or working-folder files), aspect ratio, count and what it is for. */
+/** One image prompt: its references (result refs or working-folder files), aspect ratio, count, model and what it is for. */
 export interface MuseImageItem {
   readonly prompt: string
+  /** This item's model; absent, the request's model, then the default family's first model that takes the item. */
+  readonly model?: string | undefined
   readonly refs?: readonly string[] | undefined
   readonly files?: readonly string[] | undefined
   readonly ratio?: MuseGenerationRatio | undefined
@@ -1246,18 +1249,20 @@ export function mountMuseGenerationTools(ctx: Context,
   /** One image item as the gateway takes it, with the working-folder files that become its references. */
   function imagePlanned(item: MuseImageItem, model: string | undefined, project: string | undefined): Planned<'image'> {
     if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
+    const named = item.model ?? model
     return { body: { prompt: item.prompt + (item.allow_text === true ? NO_BRAND : NO_BRAND_NO_TEXT),
       ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
       ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
       ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
       ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
-      ...(model === undefined ? {} : { model }), ...generationProject(project) },
+      ...(named === undefined ? {} : { model: named }), ...generationProject(project) },
     files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
   }
 
   /**
-   * The items of one image request as the gateway takes them, each naming its model. Without a named model, one read of the
-   * gateway's model list gives each item its {@link defaultImageModel}, so the quote, the money card and the submission agree.
+   * The items of one image request as the gateway takes them, each naming its model: the item's, else the request's. For the
+   * items naming none, one read of the gateway's model list gives each its {@link defaultImageModel}, so the quote, the money
+   * card and the submission agree.
    * @param exec - The calling tool run.
    * @param request - The request's items, its named model if any, and its drama title.
    * @returns The planned items.
@@ -1265,9 +1270,10 @@ export function mountMuseGenerationTools(ctx: Context,
    */
   async function imagePlans(exec: ToolRunContext, request: MuseImageRequest): Promise<Planned<'image'>[]> {
     const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
-    if (request.model !== undefined) return planned
+    if (planned.every(plan => plan.body.model !== undefined)) return planned
     const { image } = await client.models(exec.signal)
     return planned.map((plan) => {
+      if (plan.body.model !== undefined) return plan
       const chosen = defaultImageModel(image, options.imageFamily, plan.body)
       if (chosen === undefined) throw noFamilyModel(image, options.imageFamily)
       return { ...plan, body: { ...plan.body, model: chosen.id } }
