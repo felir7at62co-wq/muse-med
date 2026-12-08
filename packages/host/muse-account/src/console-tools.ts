@@ -188,7 +188,8 @@ export type ConsoleReadOutcome =
 export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown', name: string,
   args: Record<string, unknown>, labels: MuseCallLabels): Promise<ConsoleReadOutcome> {
   const outside = who === 'elsewhere' || who === 'unknown'
-  if (outside && !OUTSIDE_READS.has(name)) return { kind: 'not-your-turn' }
+  const outsideView = outside ? OUTSIDE_VIEWS.get(name) : undefined
+  if (outside && outsideView === undefined) return { kind: 'not-your-turn' }
   let list: MuseConsoleAbilities
   try { list = await client.abilities() } catch (error) { return failedOf(error) }
   if (name === 'abilities') return { kind: 'list', list }
@@ -199,9 +200,9 @@ export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 
   if (name === 'records.save') return { kind: 'export' }
   try {
     const answer = await client.ability(name, args, labels)
-    if (!outside) return { kind: 'done', answer }
+    if (outsideView === undefined) return { kind: 'done', answer }
     // An outside read in a turn this account did not ask: the rows without who took, asked for, wrote or worked on them.
-    const shown = outsideAnswer(name, answer)
+    const shown = outsideAnswer(outsideView, answer)
     return shown === undefined ? { kind: 'unreadable' } : { kind: 'done', answer: shown }
   } catch (error) { return failedOf(error) }
 }
@@ -309,7 +310,12 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       return { state: 'done', do: 'records.save', file: name, rows: newlines - 1, bytes,
         guidance: `生成记录已存进当前工作区：${name}，${newlines - 1} 行，${bytes} 字节。表格内容没有经过模型的上下文；要读它用读文件的工具。` }
     } catch (error) {
-      if (written !== undefined) await rm(join(root, written), { force: true }).catch(() => {})
+      if (written !== undefined) {
+        try { await rm(join(root, written), { force: true }) }
+        catch (_cleanupError) {
+          return { state: 'failed', code: 'write-failed', guidance: `导出失败，未能删除未完成的文件：${written}。` }
+        }
+      }
       if (error instanceof MuseConsoleError) return failure(error)
       return { state: 'failed', code: 'write-failed', guidance: '导出写到工作区时失败了，半截文件已经删掉，工作区里没有留下它。' }
     } finally {
@@ -372,6 +378,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         case 'export': return await saveRecords(exec, argsOf(args.args))
         case 'unreadable': return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
         case 'done': return json({ state: 'done', do: doName, result: outcome.answer })
+        /* v8 ignore next -- Closed-union exhaustiveness guard. */
         default: return assertNever(outcome)
       }
     },
@@ -469,9 +476,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }))
 
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
-    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+    scope.effect(() => scope.approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
 }
 
@@ -516,16 +521,15 @@ const arrayOf = (value: unknown): readonly unknown[] | undefined => Array.isArra
 
 /**
  * An outside read's answer as a turn this account did not ask sees it.
- * @param name - The outside read.
+ * @param view - Fields the outside turn may see.
  * @param answer - The console's answer, its envelope included.
  * @returns The answer with its result reduced by the read's outside view, or undefined when the read has none or its
  *   result is not in a form the view knows.
  */
-function outsideAnswer(name: string, answer: unknown): JsonRecord | undefined {
-  const view = OUTSIDE_VIEWS.get(name)
+function outsideAnswer(view: OutsideView, answer: unknown): JsonRecord | undefined {
   const envelope = recordOf(answer)
   const result = recordOf(envelope?.result)
-  if (view === undefined || envelope === undefined || result === undefined) return undefined
+  if (envelope === undefined || result === undefined) return undefined
   const shown = view(result)
   return shown === undefined ? undefined : { ...envelope, result: shown }
 }

@@ -14,7 +14,7 @@ import { mountMuseCliTurns } from '../src/cli-turns.ts'
 import { runMuseCli } from '../src/cli/run.ts'
 import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
-import { MuseConsoleError, type MuseConsoleAbility } from '../src/console.ts'
+import { MuseConsoleError, type MuseConsoleAbilities, type MuseConsoleAbility } from '../src/console.ts'
 
 const contexts: Context[] = []
 let home: string
@@ -44,7 +44,7 @@ async function setup(who?: ConsoleAsker) {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(ShellEnv)
   const client = {
-    abilities: vi.fn(async () => LIST),
+    abilities: vi.fn<() => Promise<MuseConsoleAbilities>>(async () => LIST),
     ability: vi.fn(async (name: string, _args: Record<string, unknown>, _labels: unknown) =>
       ({ version: 2, at: 5, do: name, result: name === 'tasks.candidates' ? CANDIDATES : { name } })),
     dispose: () => {},
@@ -273,6 +273,18 @@ it('reports a failed ability lookup without the transport details', async () => 
     return ''
   })
   expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('accepts the ability list when an older console omits its money unit', async () => {
+  const { call, client } = await setup('owner')
+  const { moneyUnit: _moneyUnit, ...older } = LIST
+  client.abilities.mockResolvedValueOnce(older)
+  await call(async (env) => {
+    const reply = await raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'abilities', args: {} })}\n`)
+    expect(reply).toMatchObject({ ok: true, abilities: { outside: false, me: older.me, abilities: older.abilities } })
+    expect(reply).not.toHaveProperty(['abilities', 'moneyUnit'])
+    return ''
+  })
 })
 
 it('reports absent and unavailable reads with their own guidance', async () => {
