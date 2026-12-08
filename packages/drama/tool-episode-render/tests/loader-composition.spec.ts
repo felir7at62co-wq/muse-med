@@ -75,6 +75,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     const project = join(root, 'project')
     await mkdir(project)
     const original = join(project, 'original.mp4'), processed = join(project, 'processed.mp4')
+    const approved = join(project, 'approved-alac.mp4')
     const unrelated = join(root, 'outside-project.mp4')
     const encode = async (args: readonly string[]) => {
       const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', ...args])
@@ -84,6 +85,7 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
       '-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=2',
       '-c:v', 'libx264', '-qp', '0', '-c:a', 'aac', original])
     await encode(['-i', original, '-vf', 'scale=256:192:flags=neighbor', '-c:v', 'libx264', '-qp', '0', '-an', processed])
+    await encode(['-i', original, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-c:a', 'alac', approved])
     await copyFile(original, unrelated)
     const originalId = { path: original, sha256: await fileSha256(original) }
     const processedId = { path: processed, sha256: await fileSha256(processed) }
@@ -128,7 +130,12 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     expect(conform).toMatchObject({ project, episode: '21', original: originalId, processed: processedId,
       clock: { originalRate: '24/1', originalFrames: 48, processedFrames: 48 }, audio: { sampleRate: 48_000 } })
     expect(changed.meta).toMatchObject({ [TOOL_BODY_META_KEY]: conform })
-    for (const { output } of [trim, conform]) {
+    const changedAlac = await call('drama_conform_clip', { ...conformArgs, original: 'approved-alac.mp4' })
+    expect(changedAlac.isError, JSON.stringify(changedAlac.content)).toBe(false)
+    const conformAlac = sourceClockConformBindingSchema.parse(changedAlac.value)
+    expect(conformAlac.original.sha256).toBe(await fileSha256(approved))
+    expect(changedAlac.meta).toMatchObject({ [TOOL_BODY_META_KEY]: conformAlac })
+    for (const { output } of [trim, conform, conformAlac]) {
       expect(await fileSha256(output.path)).toBe(output.sha256)
       expect(await readdir(dirname(output.path))).toEqual(['clip.mp4'])
     }
