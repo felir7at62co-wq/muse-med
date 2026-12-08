@@ -13,6 +13,7 @@ import * as Domain from '@deepseek-ai/dsh-storage-domain'
 import * as Json from '@deepseek-ai/dsh-storage-json'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished } from 'vitest'
+import { z } from 'zod'
 import { openIssuedReceiptLedger, type IssuedReceiptLedger } from '../src/issued-receipts.ts'
 import { createSameSourceDialogueTrialReader, type SameSourceDialogueTrialReader } from '../src/same-source-dialogue-evidence.ts'
 import { sameSourceDialogueTrialSchema, type SameSourceDialogueTrial } from '../src/same-source-dialogue-trial.ts'
@@ -92,7 +93,7 @@ async function fixture(persistent = false) {
     session.append('tool/result', { turn: 1, step: options.resultStep ?? step,
       message: createToolResultMessage({ callId, isError: options.isError ?? false,
         content: [{ type: 'text', text: JSON.stringify(value) }] }),
-      ...(options.body === false ? {} : { meta: { [TOOL_BODY_META_KEY]: value } }) }, { surfaceOp: 'append' })
+      ...(options.body === false ? {} : { meta: { [TOOL_BODY_META_KEY]: z.json().parse(value) } }) }, { surfaceOp: 'append' })
     return callId
   }
   return { root, project, other, trial, args, record, start, ...started }
@@ -157,7 +158,8 @@ it.each(['drama_trial_same_source_dialogue', 'another_tool'])('rejects duplicate
   f.session.append('tool/call', call)
   f.session.append('tool/call', { ...call, name })
   f.session.append('tool/result', { turn: 1, step: 1,
-    message: createToolResultMessage({ callId, isError: false, content: [] }), meta: { [TOOL_BODY_META_KEY]: f.trial } }, { surfaceOp: 'append' })
+    message: createToolResultMessage({ callId, isError: false, content: [] }),
+    meta: { [TOOL_BODY_META_KEY]: z.json().parse(f.trial) } }, { surfaceOp: 'append' })
   expect(() => f.read(f.session, f.trial, signal)).toThrow('SOURCE_SAME_SOURCE_DIALOGUE')
   f.record()
   expect(() => f.read(f.session, f.trial, signal)).not.toThrow()
@@ -258,7 +260,7 @@ it('ignores malformed native arguments instead of issuing from the visible resul
   f.session.append('tool/call', { turn: 1, step: 1, callId, name: 'drama_trial_same_source_dialogue', arguments: '{' })
   f.session.append('tool/result', { turn: 1, step: 1,
     message: createToolResultMessage({ callId, isError: false, content: [] }),
-    meta: { [TOOL_BODY_META_KEY]: f.trial } }, { surfaceOp: 'append' })
+    meta: { [TOOL_BODY_META_KEY]: z.json().parse(f.trial) } }, { surfaceOp: 'append' })
   expect(() => f.read(f.session, f.trial, signal)).toThrow('SOURCE_SAME_SOURCE_DIALOGUE')
 })
 

@@ -177,9 +177,10 @@ it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip 
     expect(() => readTrial(owner.session, trial, signal)).toThrow()
     const trialCall = ToolCallId('logged-dialogue-trial')
     owner.session.append('tool/call', { turn: 1, step: 3, callId: trialCall, name: trialTool.name, arguments: JSON.stringify(trialArgs) })
+    const trialMetadata = z.object({ [TOOL_BODY_META_KEY]: z.json() }).parse(sameSource.meta)
     owner.session.append('tool/result', { turn: 1, step: 3,
       message: createToolResultMessage({ callId: trialCall, isError: false, content: [] }),
-      meta: { [TOOL_BODY_META_KEY]: z.json().parse(sameSource.meta?.[TOOL_BODY_META_KEY]) } }, { surfaceOp: 'append' })
+      meta: trialMetadata }, { surfaceOp: 'append' })
     const issued = readTrial(owner.session, trial, signal)
     expect(issued.trial).toEqual(trial)
     expect(issued.callId).toBe(trialCall)

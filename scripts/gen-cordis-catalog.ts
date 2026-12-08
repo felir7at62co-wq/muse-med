@@ -206,6 +206,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   episodeLocalSourceVerification: 'function-valued repaired-source proof consumer; packages/drama/tool-episode-render/README.md and apps/desktop-host/README.md own its Host contract',
+  episodeSameSourceDialogueTrialReceipt: 'function-valued native dialogue trial receipt reader; packages/drama/tool-episode-render/README.md owns its Host contract',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
