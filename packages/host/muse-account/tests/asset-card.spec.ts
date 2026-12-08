@@ -3,7 +3,7 @@
  * the background into the project, and the card's routes.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -19,7 +19,7 @@ import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
-  assetCardFrom, assetProject, assetStem, gatewayPortraits, mountMuseAssetCard,
+  assetCardFrom, assetProject, assetStem, gatewayPortraits, mountMuseAssetCard, webCardOf,
   type AssetCard, type AssetPortraitOptions, type AssetPortraitService, type AssetSyncService,
 } from '../src/asset-card.ts'
 import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
@@ -30,8 +30,11 @@ import type {
 
 const contexts: Context[] = [], roots: string[] = [], servers: Server[] = []
 afterEach(async () => {
-  for (const server of servers.splice(0)) { server.closeAllConnections(); server.close() }
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve) => {
+    server.close(() => { resolve() })
+    server.closeAllConnections()
+  })))
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
@@ -839,4 +842,450 @@ it('reads a saved portrait and leaves out one it cannot read, so the version is 
   expect(read({ char_id: 'c_1', status: 'pending', checked_at: '2026-12-05T00:00:00.000Z' })).toEqual({ char_id: 'c_1', status: 'pending', checked_at: '2026-12-05T00:00:00.000Z' })
   for (const bad of [null, { char_id: 'x_1', status: 'pending', checked_at: 'now' }, { char_id: 'c_1', status: 'enrolling', checked_at: 'now' },
     { char_id: 'c_1', status: 'pending' }, { status: 'pending', checked_at: 'now' }]) expect(read(bad)).toBeUndefined()
+})
+
+const storedAsset = { id: 'a1', category: 'character', name: '远山', prompt: '蓝色外衣', versions: [] }
+const storedVersion = { n: 1, state: 'done', at: '2026-12-04T02:00:00Z', quote_fen: null, file: 'assets/角色/远山.png' }
+
+it.each([
+  { item: null, error: '不是对象' },
+  { item: { ...storedAsset, ratio: 'not-a-ratio' }, error: 'ratio 不对' },
+  { item: { ...storedAsset, files: 'portrait.png' }, error: 'files 要是路径列表' },
+  { item: { ...storedAsset, files: [7] }, error: 'files 要是路径列表' },
+  { item: { ...storedAsset, versions: [null] }, error: '缺 n、state、at 或 quote_fen' },
+  { item: { ...storedAsset, versions: [{ ...storedVersion, n: '1' }] }, error: '缺 n、state、at 或 quote_fen' },
+  { item: { ...storedAsset, versions: [{ ...storedVersion, state: 'paused' }] }, error: '缺 n、state、at 或 quote_fen' },
+  { item: { ...storedAsset, versions: [{ ...storedVersion, at: null }] }, error: '缺 n、state、at 或 quote_fen' },
+  { item: { ...storedAsset, versions: [{ ...storedVersion, quote_fen: -1 }] }, error: '缺 n、state、at 或 quote_fen' },
+  { item: { ...storedAsset, versions: [{ ...storedVersion, quote_fen: 1.2 }] }, error: '缺 n、state、at 或 quote_fen' },
+])('rejects a saved asset with $error', ({ item, error }) => {
+  expect(() => assetCardFrom({ version: 1, items: [item] })).toThrow(error)
+})
+
+it('retains a reference path and an unpriced version when an old publication record has no recognized category', () => {
+  const parsed = assetCardFrom({ version: 1, items: [{
+    ...storedAsset, files: ['refs/portrait.png'], quote_fen: null, picked: 1,
+    versions: [{ ...storedVersion, jubian_history: { unknown_category: { state: 'done' } } }],
+  }] })
+  expect(parsed.items[0]).toEqual({
+    ...storedAsset, files: ['refs/portrait.png'], picked: 1, quote_fen: null, versions: [storedVersion],
+  })
+  const view = webCardOf('/assets/project', parsed)
+  expect(view.project).toBe('project')
+  expect(JSON.stringify(view)).not.toContain('refs/portrait.png')
+  expect(JSON.stringify(view)).not.toContain('蓝色外衣')
+})
+
+it('publishes bounded failure messages and only the public part of the 剧变 receipt', () => {
+  const parsed = assetCardFrom({ version: 1, items: [{ ...storedAsset, versions: [
+    { ...storedVersion, state: 'failed', reason: '未'.repeat(301), cost_fen: 0, jubian: { state: 'failed' } },
+    { ...storedVersion, n: 2, jubian: { state: 'done', asset_id: '41', material_id: 52, script_id: 2708, url: 'https://media.example/local' } },
+  ] }] })
+  const view = webCardOf(join('projects', '山海'), parsed)
+  expect(view).toMatchObject({ project: '山海', items: [{ versions: [
+    { n: 1, state: 'failed', reason: '未'.repeat(300), cost_fen: 0, jubian: { state: 'failed' } },
+    { n: 2, state: 'done', jubian: { state: 'done', asset_id: '41' } },
+  ] }] })
+  const fields = JSON.stringify(view)
+  expect(fields).not.toContain('https://media.example/local')
+  expect(fields).not.toContain('material_id')
+})
+
+it('resumes jobs from the card after restart and preserves a terminal result for expired, canceled and uncertain jobs', async () => {
+  const f = await fixture()
+  const expired = '2020-01-01T00:00:00.000Z'
+  const current = new Date().toISOString()
+  const pending = (id: string, at: string) => ({ n: 1, state: 'making', at, quote_fen: 60, job_id: id })
+  const jobs = [
+    { jobId: 'expired', at: expired, state: 'failed', reason: '可以用 generation_job get 查任务 expired' },
+    { jobId: 'canceled', at: current, state: 'failed', reason: '任务被取消了' },
+    { jobId: 'uncertain', at: current, state: 'failed', reason: '网关不确定这张图出没出' },
+    { jobId: 'resumed', at: current, state: 'done' },
+  ]
+  f.jobs.set('canceled', job('canceled', 'canceled'))
+  f.jobs.set('uncertain', job('uncertain', 'uncertain'))
+  f.jobs.set('resumed', job('resumed', 'done'))
+  const reads: string[] = []
+  f.client.job.mockImplementation(async (key) => {
+    if (key === 'resumed' && !reads.includes(key)) {
+      reads.push(key)
+      throw new Error('temporary gateway outage')
+    }
+    reads.push(key)
+    return f.jobs.get(key) ?? job(key, 'failed')
+  })
+  await savedCard(f.project, jobs.map(({ jobId, at }, index) => ({
+    ...storedAsset, id: `a${index + 1}`, versions: [pending(jobId, at)],
+  })))
+  await f.until(async () => (await f.card()).items.every(item => item.versions[0]?.state !== 'making'))
+  const versions = (await f.card()).items.map(item => item.versions[0])
+  expect(versions.map(version => version?.state)).toEqual(jobs.map(entry => entry.state))
+  for (const [index, entry] of jobs.entries()) {
+    if (entry.reason !== undefined) expect(versions[index]?.reason).toContain(entry.reason)
+  }
+  expect(versions[3]).toMatchObject({ ref: 'ref-resumed', file: 'assets/角色/远山-v1.png' })
+  expect(reads).not.toContain('expired')
+  expect(reads.filter(key => key === 'resumed')).toHaveLength(2)
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps a finished job and its cost when an image download fails', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const generation = await f.call('muse_asset_generate', { project: 'drama', request_id: 'save-failed' })
+  expect(generation).toMatchObject({ state: 'submitted', submitted: 1 })
+  f.client.media.mockRejectedValue(new MuseGenerationError('gone', 'download unavailable'))
+  f.jobs.set('job-1', job('job-1', 'done', { cost: { fen: 55, state: 'exact' } }))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.state === 'failed')
+  const item = (await f.card()).items[0]
+  expect(item?.versions[0]).toMatchObject({ job_id: 'job-1', state: 'failed', cost_fen: 55, reason: '出好了但没存下来（gone）' })
+  expect(item).not.toHaveProperty('picked')
+})
+
+it.each(['read', 'download'] as const)('aborts a job %s on Host shutdown and leaves its receipt available for the next Host', async (operation) => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const started = Promise.withResolvers<AbortSignal>()
+  const abort = (signal: AbortSignal | undefined): Promise<never> => {
+    if (signal === undefined) throw new Error('expected an asset job signal')
+    const pending = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+    })
+    started.resolve(signal)
+    return pending
+  }
+  if (operation === 'read') f.client.job.mockImplementation(async (_id, signal) => await abort(signal))
+  else f.client.media.mockImplementation(async (_refs, signal) => await abort(signal))
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'save-restart' })
+  if (operation === 'download') f.jobs.set('job-1', job('job-1', 'done'))
+  const signal = await started.promise
+  await f.fiber.dispose()
+  expect(signal.aborted).toBe(true)
+  const saved = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))
+  expect(saved.items[0]?.versions[0]).toMatchObject({ state: 'making', job_id: 'job-1' })
+  if (operation === 'read') expect(f.client.job).toHaveBeenCalledTimes(1)
+  else expect(f.client.media).toHaveBeenCalledTimes(1)
+})
+
+it('posts the newest card after a console connection failure', async () => {
+  const publish = vi.fn<(card: Record<string, unknown>) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('console unavailable')).mockResolvedValue(undefined)
+  const f = await fixture('yes', undefined, publish)
+  const warning = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => undefined)
+  onTestFinished(() => { warning.mockRestore() })
+  await f.call('muse_asset_card', LIST)
+  await f.until(async () => warning.mock.calls.length > 0)
+  await f.call('muse_asset_card', { project: 'drama', title: '春山' })
+  await f.until(async () => publish.mock.calls.length === 2)
+  expect(publish.mock.calls[1]?.[0]).toMatchObject({ project: '春山', items: [{ name: '陈山' }, { name: '山神庙' }, { name: '竖版主海报' }] })
+})
+
+it('skips a pending console post if the card file was removed', async () => {
+  const publish = vi.fn<(card: Record<string, unknown>) => Promise<void>>().mockResolvedValue(undefined)
+  const f = await fixture('yes', undefined, publish)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  await f.call('muse_asset_card', LIST)
+  await rm(join(f.project, 'assets', 'asset-card.json'))
+  await vi.advanceTimersByTimeAsync(10)
+  await f.fiber.dispose()
+  expect(publish).not.toHaveBeenCalled()
+})
+
+it('cancels the timer for a pending console post on Host shutdown', async () => {
+  const publish = vi.fn<(card: Record<string, unknown>) => Promise<void>>().mockResolvedValue(undefined)
+  const f = await fixture('yes', undefined, publish)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  await f.call('muse_asset_card', LIST)
+  expect(vi.getTimerCount()).toBe(1)
+  await f.fiber.dispose()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(publish).not.toHaveBeenCalled()
+})
+
+it('keeps a manually removed version out of the card when its in-flight download settles', async () => {
+  const publish = vi.fn<(card: Record<string, unknown>) => Promise<void>>().mockResolvedValue(undefined)
+  const f = await fixture('yes', undefined, publish)
+  const downloading = Promise.withResolvers<undefined>()
+  const reply = Promise.withResolvers<undefined>()
+  f.jobs.set('job-old', job('job-old', 'done'))
+  f.client.media.mockImplementationOnce(async (refs) => {
+    downloading.resolve(undefined)
+    await reply.promise
+    return refs.map(ref => ({ ref, code: 'gone' }))
+  })
+  await savedCard(f.project, [{ ...storedAsset, versions: [{
+    n: 1, state: 'making', job_id: 'job-old', quote_fen: 60, at: new Date().toISOString(),
+  }] }])
+  await f.card()
+  try {
+    await downloading.promise
+    await savedCard(f.project, [storedAsset])
+  } finally { reply.resolve(undefined) }
+  await f.until(async () => publish.mock.calls.length === 1)
+  expect((await f.card()).items[0]).toMatchObject({ id: 'a1', versions: [] })
+  expect(publish.mock.calls[0]?.[0]).toMatchObject({ items: [{ id: 'a1', versions: [] }] })
+})
+
+it('keeps a made image ready to use when 剧变 refuses its upload, and retries on an explicit pick', async () => {
+  const sync = fakeSync()
+  sync.upload.mockResolvedValueOnce({ state: 'refused', reason: '上传暂时不可用' }).mockRejectedValueOnce('上传服务异常')
+  const f = await fixture('yes', sync)
+  await savedCard(f.project, [made('a1', '远山', {})])
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'failed')
+  expect((await f.card()).items[0]).toMatchObject({ picked: 1, versions: [{ state: 'done', jubian: { state: 'failed', reason: '上传暂时不可用' } }] })
+  expect(sync.upload).toHaveBeenCalledTimes(1)
+  expect(sync.publish).not.toHaveBeenCalled()
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.reason === '上传服务异常')
+  expect(sync.publish).not.toHaveBeenCalled()
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.upload).toHaveBeenCalledTimes(3)
+  expect(sync.publish).toHaveBeenCalledTimes(1)
+})
+
+it('moves an in-flight publication to the old category when the person reclassifies an image', async () => {
+  const sync = fakeSync()
+  const reply = Promise.withResolvers<Awaited<ReturnType<AssetSyncService['publish']>>>()
+  sync.publish.mockImplementationOnce(async () => await reply.promise)
+  const f = await fixture('yes', sync)
+  await savedCard(f.project, [made('a1', '第十二集｜角色｜远山', {})])
+  await f.card()
+  try {
+    await f.until(async () => sync.publish.mock.calls.length === 1)
+    expect(sync.publish.mock.calls[0]?.[0].name).toBe('第十二集｜角色｜远山')
+    await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'scene', name: '远山', prompt: '群山远景' }] })
+  } finally {
+    reply.resolve({ state: 'hosting', scriptId: 2708, assetId: null, materialId: null, hsAssetId: null })
+  }
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.publish.mock.calls.map(([request]) => request.kind)).toEqual(['character', 'scene'])
+  expect((await f.card()).items[0]).toMatchObject({ category: 'scene', versions: [{
+    jubian: { state: 'done', publish_category: 'scene' },
+    jubian_history: { character: { state: 'syncing', status: 'hosting', asset_id: null, publish_category: 'character' } },
+  }] })
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  await f.call('muse_asset_card', { project: 'drama', items: [{ id: 'a1', category: 'poster', name: '远山', prompt: '群山海报' }] })
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  const item = (await f.card()).items[0]
+  expect(item).toMatchObject({ category: 'poster', picked: 1, versions: [{ jubian_history: {
+    character: { state: 'syncing' }, scene: { state: 'done' },
+  } }] })
+  expect(item).not.toHaveProperty('casting_key')
+  expect(sync.publish).toHaveBeenCalledTimes(2)
+})
+
+it('joins an older publication to the current pick and keeps its confirmed ids on a partial readback', async () => {
+  const sync = fakeSync()
+  const reply = Promise.withResolvers<Awaited<ReturnType<AssetSyncService['publish']>>>()
+  const key = 'asset-v1-original'
+  sync.publish.mockImplementationOnce(async () => await reply.promise)
+  const f = await fixture('yes', sync)
+  await savedCard(f.project, [made('a1', '远山', { jubian: {
+    url: 'https://media.example/older-image.png', state: 'syncing', publish_key: key,
+    asset_id: '41', material_id: 0, script_id: 2708, parent_asset_id: null, publish_name: '全剧｜角色｜远山', publish_category: 'character',
+  } })])
+  await f.card()
+  try {
+    await f.until(async () => sync.publish.mock.calls.length === 1)
+    expect(sync.publish.mock.calls[0]?.[0]).toMatchObject({ castingKey: `${key}-confirm`, key })
+    expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  } finally {
+    reply.resolve({ state: 'hosting', scriptId: 2708, assetId: null, materialId: 52, hsAssetId: null })
+  }
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.selectVersion.mock.calls[0]?.[0]).toMatchObject({ assetId: 41, materialId: 52, castingKey: `${key}-confirm` })
+  expect(sync.publish).toHaveBeenCalledTimes(1)
+  expect(sync.upload).not.toHaveBeenCalled()
+})
+
+it('keeps a staged publication available after shutdown aborts the request', async () => {
+  const sync = fakeSync()
+  const publishing = Promise.withResolvers<AbortSignal>()
+  sync.publish.mockImplementation(async ({ signal }) => {
+    if (signal === undefined) throw new Error('expected a publication signal')
+    const pending = new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+    })
+    publishing.resolve(signal)
+    return await pending
+  })
+  const f = await fixture('yes', sync)
+  await savedCard(f.project, [made('a1', '远山', {})])
+  await f.card()
+  const signal = await publishing.promise
+  await f.fiber.dispose()
+  expect(signal.aborted).toBe(true)
+  const saved = assetCardFrom(JSON.parse(await readFile(join(f.project, 'assets', 'asset-card.json'), 'utf8')))
+  expect(saved.items[0]?.versions[0]?.jubian).toMatchObject({ state: 'syncing', publish_key: sync.publish.mock.calls[0]?.[0].key })
+})
+
+it('keeps versions and their receipts when an identical generation request is submitted again', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'first-image' })
+  f.jobs.set('job-1', job('job-1', 'done'))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.state === 'done')
+  f.client.submit.mockRejectedValueOnce(new MuseGenerationError('rate-limited', '请稍后重试'))
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'second-image' })
+  expect((await f.card()).items[0]?.versions[1]).toMatchObject({ n: 2, state: 'failed', reason: '请稍后重试' })
+  const previous = (await f.card()).items[0]?.versions
+  f.client.submit.mockImplementationOnce(async (_operation, key) => ({
+    request_id: key, job_id: brandString<MuseGenerationJobId>('job-1'), state: 'done',
+  }))
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'first-image' }))
+    .toMatchObject({ state: 'submitted', submitted: 1 })
+  expect((await f.card()).items[0]?.versions).toEqual(previous)
+  f.client.submit.mockRejectedValueOnce(new Error('temporarily offline'))
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'third-image' })
+  expect((await f.card()).items[0]?.versions[2]).toMatchObject({ n: 3, state: 'failed', reason: 'unavailable' })
+})
+
+it('asks via the money approval service while the asset tool is mounted', async () => {
+  const f = await fixture()
+  const release = vi.fn()
+  const allowMoneyAsks = vi.fn((name: string) => () => { release(name) })
+  f.ctx.provide('approval', { allowMoneyAsks })
+  await f.until(async () => allowMoneyAsks.mock.calls.some(([name]) => name === 'muse_asset_generate'))
+  await f.fiber.dispose()
+  expect(release).toHaveBeenCalledWith('muse_asset_generate')
+})
+
+it('refuses a conversation without a project workspace before quoting any images', async () => {
+  const f = await fixture()
+  const result = await executeToolFixture(f.ctx, {
+    name: 'muse_asset_card', arguments: { items: LIST.items }, callId: ToolCallId('asset-no-workspace'), signal: new AbortController().signal,
+  })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('需要在一个有工作目录的对话里用资产卡')
+  expect(f.client.quote).not.toHaveBeenCalled()
+})
+
+it('records an unknown price while preserving older asset ids and leaving unpriced receipts out of the spend total', async () => {
+  const f = await fixture()
+  await savedCard(f.project, [{ ...storedAsset, id: 'former-id', picked: 1, versions: [storedVersion] }])
+  f.client.quote.mockResolvedValueOnce({ fen: null, basis: 'gpt-image-2', model: 'gpt-image-2' })
+  const result = await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  expect(result).toMatchObject({ spent_fen: 0, left_quote_fen: null, items: [{ id: 'former-id' }, { id: 'a1', quote_fen: null }] })
+  expect(f.client.quote).toHaveBeenCalledTimes(1)
+  f.client.quote.mockRejectedValueOnce(new Error('gateway down'))
+  const missing = await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  expect(JSON.stringify(missing.notes)).toContain('暂时报不出价（unavailable）')
+})
+
+it('reports the write failure when a project is moved during a quote', async () => {
+  const f = await fixture()
+  const moved = join(f.cwd, 'moved')
+  f.client.quote.mockImplementationOnce(async () => {
+    await rename(f.project, moved)
+    return { fen: 60, basis: 'gpt-image-2' }
+  })
+  const result = await f.raw('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('ENOENT')
+  await expect(readFile(join(moved, 'assets', 'asset-card.json'))).rejects.toHaveProperty('code', 'ENOENT')
+})
+
+it('starts a card at the working directory, records an image reference and refuses missing or non-image files', async () => {
+  const f = await fixture()
+  await mkdir(join(f.cwd, 'refs'))
+  await writeFile(join(f.cwd, 'refs', 'source.png'), PNG)
+  await writeFile(join(f.cwd, 'refs', 'notes.txt'), 'reference notes')
+  const item = { category: 'character', name: '远山', prompt: '灰衣青年' }
+  const result = await f.call('muse_asset_card', { items: [{ ...item, files: [join(f.cwd, 'refs', 'source.png')] }] })
+  expect(result).toMatchObject({ project: f.cwd, items: [{ id: 'a1', versions: 0 }] })
+  const saved = await f.fetchRoute('/api/muse-asset/card', { query: { project: '' } })
+  expect(saved.status).toBe(200)
+  expect(await saved.json()).toMatchObject({ project: f.cwd, card: { items: [{ ...item, files: ['refs/source.png'] }] } })
+  const count = f.client.quote.mock.calls.length
+  for (const [file, reason] of [['refs/missing.png', '找不到参考图'], ['refs/notes.txt', '要是项目里的 png、jpg 或 webp。']]) {
+    expect(JSON.stringify(await f.raw('muse_asset_card', { items: [{ ...item, files: [file] }] }))).toContain(reason)
+  }
+  expect(f.client.quote).toHaveBeenCalledTimes(count)
+})
+
+it('keeps the card readable when the gateway cannot quote a new asset', async () => {
+  const f = await fixture()
+  f.client.quote.mockRejectedValue(new MuseGenerationError('rate-limited', '等待稍后报价'))
+  const listed = await f.call('muse_asset_card', LIST)
+  expect(listed).toMatchObject({ title: LIST.title, left_to_make: 3, left_quote_fen: null, spent_fen: 0 })
+  expect(JSON.stringify(listed.notes)).toContain('暂时报不出价')
+  expect(f.client.submit).not.toHaveBeenCalled()
+  expect((await f.card()).items).toHaveLength(3)
+  f.client.quote.mockResolvedValue({ fen: 60, basis: 'gpt-image-2', model: 'gpt-image-2' })
+  const repriced = await f.call('muse_asset_card', { ...LIST, items: [{ ...LIST.items[0], id: 'a1' }] })
+  expect(repriced).toHaveProperty('items.0.quote_fen', 60)
+})
+
+it('rejects invalid project names, empty asset fields and generation keys before paid work', async () => {
+  const f = await fixture()
+  await writeFile(join(f.cwd, 'article.md'), 'fixture text')
+  const test = async (name: string, args: object, reason: string) => {
+    const result = await f.raw(name, args)
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain(reason)
+  }
+  await test('muse_asset_card', { project: 'missing' }, '找不到项目文件夹')
+  await test('muse_asset_card', { project: 'article.md' }, '项目路径不是文件夹')
+  await test('muse_asset_generate', { project: 'drama', request_id: 'bad/key' }, 'request_id 必须')
+  await test('muse_asset_generate', { project: 'drama', request_id: 'valid-key' }, '还没有资产卡')
+  await test('muse_asset_card', { project: 'drama', items: [{ category: 'prop', name: '  ', prompt: '桌子' }] }, '每个资产都要有名字和提示词')
+  await test('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], prompt: ' ' }] }, '每个资产都要有名字和提示词')
+  await test('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], id: 'missing' }] }, '资产卡里没有 missing')
+  const tooMany = Array.from({ length: 201 }, (_, n) => ({ category: 'prop', name: '桌子 ' + String(n), prompt: '木桌' }))
+  await test('muse_asset_card', { project: 'drama', items: tooMany }, '最多 200 个资产')
+  expect(f.client.submit).not.toHaveBeenCalled()
+  await f.call('muse_asset_card', LIST)
+  await test('muse_asset_generate', { project: 'drama', ids: ['missing'], request_id: 'valid-key' }, '资产卡里没有 missing')
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: [], request_id: 'valid-key' })).toMatchObject({ state: 'nothing' })
+})
+
+it('reports a partially submitted batch with the original job ids when later spending is declined', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { project: 'drama', items: [...LIST.items, { category: 'prop', name: '信', prompt: '破旧信封' }] })
+  f.confirm.mockResolvedValueOnce({ go: true, asked: false }).mockResolvedValueOnce({ go: false, reason: '第二批先不要' })
+  const result = await f.call('muse_asset_generate', { project: 'drama', request_id: 'assets-batch' })
+  expect(result).toMatchObject({ state: 'partial', submitted: 3, of: 4, reason: '第二批先不要' })
+  expect(f.client.submit.mock.calls).toHaveLength(3)
+  expect((await f.card()).items[3]?.versions).toEqual([])
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'another-key' }))
+    .toMatchObject({ state: 'nothing', skipped_making: ['a1'] })
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1', 'a4'], request_id: 'next-image' }))
+    .toMatchObject({ state: 'submitted', submitted: 1, skipped_making: ['a1'] })
+})
+
+it('returns HTTP statuses for a missing card, an invalid pick and an unreadable or non-image file', async () => {
+  const f = await fixture()
+  const empty = await f.fetchRoute('/api/muse-asset/card')
+  expect(await empty.json()).toMatchObject({ project: f.project, card: { items: [] } })
+  const cardRoute = f.routes.get('/api/muse-asset/card')
+  const pickRoute = f.routes.get('/api/muse-asset/pick')
+  if (cardRoute === undefined || pickRoute === undefined) throw new Error('Asset card routes were not registered')
+  expect((await cardRoute.fetch(new Request('http://host.test/api/muse-asset/card'))).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/card', { query: { sessionId: '' } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/card', { query: { sessionId: 'x'.repeat(257) } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/card', { query: { project: 'missing' } })).status).toBe(403)
+  expect((await f.fetchRoute('/api/muse-asset/image', { query: { sessionId: 'missing' } })).status).toBe(404)
+  expect((await f.fetchRoute('/api/muse-asset/image')).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/image', { query: { path: 'image\0.png' } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/image', { query: { path: 'unavailable.png' } })).status).toBe(404)
+  expect((await pickRoute.fetch(new Request('http://host.test/api/muse-asset/pick', { method: 'POST', body: '{' }))).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 4, n: 1 } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: '1' } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1, sessionId: 'missing' } })).status).toBe(404)
+  await f.call('muse_asset_card', LIST)
+  await mkdir(join(f.project, 'assets', 'not-a-file.png'))
+  await writeFile(join(f.project, 'assets', 'notes.txt'), 'not an image')
+  expect((await f.fetchRoute('/api/muse-asset/image', { query: { path: 'assets/notes.txt' } })).status).toBe(404)
+  expect((await f.fetchRoute('/api/muse-asset/image', { query: { path: 'assets/not-a-file.png' } })).status).toBe(404)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'missing', n: 1 } })).status).toBe(400)
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(400)
+  const cardFile = join(f.project, 'assets', 'asset-card.json')
+  await writeFile(cardFile, '{ incomplete')
+  expect((await f.fetchRoute('/api/muse-asset/card')).status).toBe(400)
+  await rm(cardFile)
+  await mkdir(cardFile)
+  expect((await f.fetchRoute('/api/muse-asset/card')).status).toBe(500)
 })
