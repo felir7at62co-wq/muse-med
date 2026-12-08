@@ -110,6 +110,10 @@ export async function apply(ctx, config) {
   await ctx.plugin(SnapshotLvpaopaoBridge)
   await ctx.plugin(CharacterLibraryTos, CharacterLibraryTos.Config({})).await()
   await ctx.plugin(CharacterLibrary.default).await()
+  if (ctx.get('shellEnv') === undefined) {
+    const shellEnv = await importSnapshotPackage('@deepseek-ai/dsh-shell-env', new URL('../../../apps/desktop-host/package.json', import.meta.url))
+    await ctx.plugin(shellEnv).await()
+  }
   const productCtx = ctx.extend({baseUrl: productBaseUrl})
   await productCtx.plugin(NativePreset, {
     id: presetId,
