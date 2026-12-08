@@ -5,6 +5,7 @@ import { lstat, open, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileSha256 } from './cache.ts'
 import type { LocalClipRepairBinding } from './local-clip-evidence.ts'
+import type { SameSourceDialogueSourceBinding } from './same-source-dialogue-origin.ts'
 import { normalizeOcrText } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { z } from 'zod'
 
@@ -54,6 +55,28 @@ export function isLocalDialoguePatchOutput(project: string, output: string): boo
     && file === 'clip.mov' && extra === undefined
 }
 
+/**
+ * Identify the original path of a native same-source dialogue trial.
+ * @param project - Project root.
+ * @param output - Absolute or project-relative source path.
+ * @returns Whether the path has the reserved layout for a pending same-source trial.
+ */
+export function isSameSourceDialogueTrialOutput(project: string, output: string): boolean {
+  const [directory, operation, file, extra] = relative(project, resolve(project, output)).split(sep).map(fileKey)
+  return directory === 'editing' && /^same-source-dialogue-trial-\d{2,}-[a-z0-9]{6}$/iu.test(operation ?? '')
+    && file === 'clip.mp4' && extra === undefined
+}
+
+/**
+ * Identify dialogue edits that require a new subtitle clock tied to the edited sound.
+ * @param project - Project root.
+ * @param output - Absolute or project-relative source path.
+ * @returns Whether this path belongs to either native dialogue edit.
+ */
+export function isDialogueRepairOutput(project: string, output: string): boolean {
+  return isLocalDialoguePatchOutput(project, output) || isSameSourceDialogueTrialOutput(project, output)
+}
+
 /** Exact local artifacts whose successful execution the Host must establish. */
 export interface SourceQaEvidenceBinding {
   readonly mediaPath: string
@@ -65,12 +88,14 @@ export interface SourceQaEvidenceBinding {
   readonly sessionId: string
   readonly reviewId: string
   readonly localDialoguePatch?: LocalDialoguePatchSourceBinding
+  /** An issued reorder and same-source trial with a new pronunciation check. */
+  readonly sameSourceDialogue?: SameSourceDialogueSourceBinding
   /** When present, the Host verifies the exact `drama_repair_clip` result in the reviewing Session. */
   readonly localRepair?: LocalClipRepairBinding
 }
 
 /** Local processing whose originating tool execution the Host must establish for the selected media. */
-export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localDialoguePatch' | 'localRepair'>
+export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localDialoguePatch' | 'localRepair' | 'sameSourceDialogue'>
 
 /** Host-owned access to actual OCR execution and durable video observation records. */
 export type SourceQaVerifier = (binding: SourceQaEvidenceBinding, project?: string) => Promise<void>
@@ -376,12 +401,15 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
 
 async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {}): Promise<Evidence> {
-  const { localDialoguePatch, localRepair } = processing
+  const { localDialoguePatch, localRepair, sameSourceDialogue } = processing
   if (!object(value) || value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。')
   const media = await projectFile(project, value.media_path, staged)
   if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。')
   if (localDialoguePatch === undefined && isLocalDialoguePatchOutput(project, media)) {
     fail('局部修音候选缺少当前会话的正式修音证据。')
+  }
+  if (sameSourceDialogue === undefined && isSameSourceDialogueTrialOutput(project, media)) {
+    fail('同源修音候选缺少原生换序、修音回执与本版读音复测。')
   }
   if (await (staged === undefined ? fileSha256(media) : staged.hash(media)) !== expectedSha256) fail('复验源片已变化。')
   if (!object(value.inspection)) fail('审看身份缺失。')
@@ -398,7 +426,8 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
   const binding: SourceQaEvidenceBinding = { mediaPath: media, mediaSha256: expectedSha256,
     ocrPath: ocr.path, ocrSha256: ocr.sha256, inspectionPath: inspection.path, inspectionSha256: inspection.sha256,
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID'),
-    ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }) }
+    ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }),
+    ...(sameSourceDialogue === undefined ? {} : { sameSourceDialogue }) }
   if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。')
   await verifier(binding, project)
   const files = [{ path: media, sha256: expectedSha256 }, { path: ocr.path, sha256: ocr.sha256 },
@@ -454,6 +483,7 @@ export async function verifySourceQa(input: {
   staged?: SourceQaStagedAccess
   localDialoguePatch?: LocalDialoguePatchSourceBinding
   localRepair?: LocalClipRepairBinding
+  sameSourceDialogue?: SameSourceDialogueSourceBinding
 }): Promise<SourceQaVerification> {
   if (input.staged !== undefined && input.staged.project !== input.project) fail('暂存证据属于另一项目。')
   const qa = input.review.source_qa
@@ -475,17 +505,27 @@ export async function verifySourceQa(input: {
     || repair.output.sha256 !== input.videoSha256 || repair.output.sha256 !== input.originalSha256)) {
     fail('局部裁切候选必须在原制作会话核验工具输出的同片画面和原声。')
   }
+  const trial = input.sameSourceDialogue
+  if (trial !== undefined && (patch !== undefined || repair !== undefined || input.review.subtitle_cleanup !== 'not_required'
+    || !isSameSourceDialogueTrialOutput(input.project, trial.output)
+    || fileKey(trial.project) !== fileKey(input.staged?.project ?? await realpath(input.project))
+    || fileKey(trial.output) !== fileKey(resolve(input.project, input.videoPath))
+    || fileKey(trial.output) !== fileKey(resolve(input.project, input.originalPath))
+    || trial.sha256 !== input.videoSha256 || trial.sha256 !== input.originalSha256)) {
+    fail('同源修音必须核验本次工具输出的同片画面和原声。')
+  }
   const selectedParts = await evidenceSet(input.project, qa.selected, input.videoPath, input.videoSha256,
     input.verifier, input.staged, { ...(patch === undefined ? {} : { localDialoguePatch: patch }),
-      ...(repair === undefined ? {} : { localRepair: repair }) })
+      ...(repair === undefined ? {} : { localRepair: repair }), ...(trial === undefined ? {} : { sameSourceDialogue: trial }) })
   const [selected] = selectedParts
   const files = selectedParts.flatMap(part => part.files)
   let originalParts: readonly [Evidence, ...Evidence[]] | undefined
-  if (repair !== undefined) {
-    // A local cut needs the reviewed original as well as the candidate, and the measured clock of both.
-    originalParts = await evidenceSet(input.project, qa.original, repair.original.path, repair.original.sha256,
+  const editedClip = trial?.trial.reordered ?? repair
+  if (editedClip !== undefined) {
+    // Check both the actual original and the candidate against the measured picture clock.
+    originalParts = await evidenceSet(input.project, qa.original, editedClip.original.path, editedClip.original.sha256,
       input.verifier, input.staged)
-    if (!sameTime(repair.durationSeconds, selected.duration) || repair.endMs / 1000 > originalParts[0].duration + 0.001) {
+    if (!sameTime(editedClip.durationSeconds, selected.duration) || editedClip.endMs / 1000 > originalParts[0].duration + 0.001) {
       fail('局部裁切的源片区间或候选实测时长与工具回执不符。')
     }
     files.push(...originalParts.flatMap(part => part.files))

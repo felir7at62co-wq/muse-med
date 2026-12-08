@@ -52,7 +52,7 @@ import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, re
 import type { DeliveryFrameCut } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
 import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from './approved-sources.ts'
-import { isLocalDialoguePatchOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
+import { isDialogueRepairOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
 import { subtitleReviewWarnings, subtitleTextWarnings, readSubtitleCues, buildAssDocument, formatSrtDocument, normalizeSubtitleDisplay, subtitleDisplayWarnings } from './subtitles.ts'
@@ -200,7 +200,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     if (row === null || typeof row !== 'object') return false
     return (['audio', 'video'] as const).some((field) => {
       const path = (row as Record<string, unknown>)[field]
-      return typeof path === 'string' && isLocalDialoguePatchOutput(originalProject, path)
+      return typeof path === 'string' && isDialogueRepairOutput(originalProject, path)
     })
   })
   if (localDialoguePatch && (!strictSources || !strictSpeech || input.sourceQaVerifier === undefined)) {

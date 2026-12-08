@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createSourceQaStagedAccess, verifySourceQa, type SourceQaVerifier } from '../src/source-qa.ts'
 import { fileSha256 } from '../src/cache.ts'
+import { sameSourceDialogueTrialSchema } from '../src/same-source-dialogue-trial.ts'
 import { cleanup, tempProject, writePlaceholder } from './harness.ts'
 import { sourceQaFixture, sourceQaOcrLine, verifiedSourceQaFixture } from './source-qa-fixture.ts'
 
@@ -52,6 +53,64 @@ it('accepts a fully inspected unchanged original without unnecessary before/afte
   expect(qa.files).toHaveLength(3)
   expect(verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     mediaPath: await realpath(f.input.videoPath), mediaSha256: f.input.videoSha256, reviewId: 'review-selected' }), f.input.project)
+})
+
+
+it('requires independent source observations of the actual same-source trial and its original', async () => {
+  const f = await fixture(true), { project } = f.input
+  const original = await realpath(f.input.originalPath)
+  const outputDirectory = join(project, 'editing', 'same-source-dialogue-trial-24-Ab123z')
+  await mkdir(outputDirectory, { recursive: true })
+  const output = join(outputDirectory, 'clip.mp4')
+  const reordered = join(project, 'reordered.mp4')
+  await copyFile(f.input.videoPath, output)
+  await writePlaceholder(reordered, 'reordered media')
+  const outputSha = await fileSha256(output), originalSha = await fileSha256(original)
+  const selected = await sourceQaFixture(project, output, 'same-source')
+  const originalMedia = { path: original, sha256: originalSha }
+  const trial = sameSourceDialogueTrialSchema.parse({
+    kind: 'muse_same_source_dialogue_trial', version: 1, project, episode: '24',
+    reordered: { project, episode: '24', original: originalMedia, output: { path: reordered, sha256: await fileSha256(reordered) },
+      startMs: 0, endMs: 5000, durationSeconds: 5, pictureClock: { status: 'matching', matchingSamples: 4 },
+      frameOrder: { frameRate: '24/1', sourceFrameCount: 120, audioSampleRate: 48000, audioSampleCount: 240000,
+        ranges: [{ startFrame: 60, endFrame: 120 }, { startFrame: 0, endFrame: 60 }] } },
+    recipe: { target: { startSample: 20_000, endSample: 24_800 }, donor: { startSample: 40_000, endSample: 44_800 },
+      gain: 1, fadeSamples: 200 },
+    output: { path: output, sha256: outputSha }, video: { packetsSha256: outputSha, frames: 120, timeBase: '1/12288' },
+    audio: { sampleRate: 48000, sampleFormat: 's16le', channels: 2, samples: 240_000,
+      beforeSha256: originalSha, afterSha256: outputSha, outsideTargetSha256: originalSha,
+      targetBeforeSha256: originalSha, targetAfterSha256: outputSha },
+    reviewStatus: 'pending_review', listeningVerified: false, sourceApproved: false,
+  })
+  const sameSourceDialogue = { project, episode: '24', output, sha256: outputSha, trial,
+    scriptId: 12, episodeId: 34, storyboardId: 56,
+    original: { ...originalMedia, task_id: 4, subtask_id: 5, first_result_id: 6,
+      receiptPath: join(project, 'original-download.json'), urlSha256: 'a'.repeat(64) },
+    pronunciationEvidenceIds: ['5496c6b5-a416-4932-acc7-7d2baa03a932'] }
+  const review = { subtitle_cleanup: 'not_required', source_qa: { ...f.qa, selected: selected.declaration } }
+  const verifier = vi.fn(verifiedSourceQaFixture)
+  const input = { ...f.input, videoPath: output, originalPath: output, videoSha256: outputSha, originalSha256: outputSha,
+    verifier, review }
+  await expect(verifySourceQa(input)).rejects.toThrow('同源修音候选缺少原生')
+  await expect(verifySourceQa({ ...input, sameSourceDialogue, originalPath: original, originalSha256: originalSha }))
+    .rejects.toThrow('同源修音必须核验本次工具输出的同片画面和原声')
+  await expect(verifySourceQa({ ...input, sameSourceDialogue: { ...sameSourceDialogue, output: reordered } }))
+    .rejects.toThrow('同源修音必须核验本次工具输出的同片画面和原声')
+  expect(verifier).not.toHaveBeenCalled()
+
+  const checked = await verifySourceQa({ ...input, sameSourceDialogue })
+  expect(checked.files).toHaveLength(6)
+  expect(verifier).toHaveBeenNthCalledWith(1, expect.objectContaining({ mediaPath: output, sameSourceDialogue }), project)
+  const originalBinding = verifier.mock.calls[1]?.[0]
+  expect(originalBinding).toMatchObject({ mediaPath: original, mediaSha256: originalSha })
+  expect(originalBinding?.sameSourceDialogue).toBeUndefined()
+
+  const rejectOrigin = vi.fn<SourceQaVerifier>(async (binding) => {
+    if (binding.sameSourceDialogue === undefined) throw Error('Original source inspection was not issued')
+  })
+  await expect(verifySourceQa({ ...input, sameSourceDialogue, verifier: rejectOrigin }))
+    .rejects.toThrow('Original source inspection was not issued')
+  expect(rejectOrigin).toHaveBeenCalledTimes(2)
 })
 
 it('accepts an omitted text decision list when complete OCR found no text', async () => {
