@@ -16,13 +16,14 @@
 import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
+import { platform } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { callBotOf } from './call-labels.ts'
-import { CONSOLE_FAILURES, museConsoleFailure, type MuseConsoleClient } from './console.ts'
+import { CONSOLE_FAILURES, type MuseConsoleClient } from './console.ts'
 import {
   abilitiesInTurn, notThePersonsTurnText, OUTSIDE_READS, OUTSIDE_UNREADABLE, readInTurn, turnOf, type TurnAbilities,
 } from './console-tools.ts'
@@ -113,15 +114,8 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       const execution = turns.get(request.turn)
       if (execution === undefined) return TURN_ENDED
       const who = turnOf(scope, execution)
-      if (request.do === 'abilities') {
-        try {
-          return { ok: true, abilities: await abilitiesInTurn(client, who) }
-        } catch (error) {
-          const failure = museConsoleFailure(error)
-          return refusal(failure.code, CONSOLE_FAILURES[failure.code], failure.reason)
-        }
-      }
-      const outcome = await readInTurn(client, who, request.do, request.args, { bot: callBotOf(scope, execution.agent?.id) })
+      const labels = request.do === 'abilities' ? {} : { bot: callBotOf(scope, execution.agent?.id) }
+      const outcome = await readInTurn(client, who, request.do, request.args, labels, true)
       switch (outcome.kind) {
         case 'not-your-turn':
           return { ok: false, code: 'not-your-turn', guidance: notThePersonsTurnText('读管理台的数据', '什么都没读。',
@@ -134,8 +128,8 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
         case 'failed':
           return refusal(outcome.code, CONSOLE_FAILURES[outcome.code], outcome.reason)
         case 'done': return { ok: true, answer: outcome.answer }
-        // The list is answered above; a read named `abilities` cannot reach here.
-        case 'list': return INVALID
+        case 'list': return { ok: true, abilities: abilitiesInTurn(outcome.list, who) }
+        /* v8 ignore next -- Closed-union exhaustiveness guard. */
         default: return assertNever(outcome)
       }
     }
@@ -159,6 +153,7 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
 
     scope.effect(() => {
       const stop = new AbortController()
+      const windows = platform() === 'win32'
       // Read through a call, because an await in between may see the unload.
       const stopped = (): boolean => stop.signal.aborted
       let place: string | undefined
@@ -166,10 +161,10 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       const server = createServer({ allowHalfOpen: true }, (connection) => { void serve(connection) })
       server.maxConnections = MAX_CONNECTIONS
       const started = (async () => {
-        place = await socketPlace(options.directory)
+        place = await socketPlace(options.directory, windows)
         if (stopped()) return
         await listen(server, place)
-        if (process.platform !== 'win32') await chmod(place, 0o600)
+        if (!windows) await chmod(place, 0o600)
         server.on('error', (error) => { scope.logger.warn('Muse command socket failed', error) })
         if (!stopped()) listening = place
       })().catch((error: unknown) => {
@@ -183,7 +178,7 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
         for (const connection of open) connection.destroy()
         await started
         if (server.listening) await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
-        if (place !== undefined && process.platform !== 'win32') await rm(place, { force: true })
+        if (place !== undefined && !windows) await rm(place, { force: true })
       }
     }, 'muse-account: muse command socket')
   })
@@ -193,11 +188,12 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
  * Where the socket goes: a pipe name on Windows, otherwise this process's file in a directory private to this user. A
  * file a previous process with the same id left there is removed first.
  * @param directory - The socket directory.
+ * @param windows - Use a Windows named pipe.
  * @returns The socket path or pipe name.
  * @throws Error when the directory is not a directory this user owns.
  */
-async function socketPlace(directory: string): Promise<string> {
-  if (process.platform === 'win32') return `\\\\.\\pipe\\muse-cli-${randomBytes(16).toString('hex')}`
+async function socketPlace(directory: string, windows: boolean): Promise<string> {
+  if (windows) return `\\\\.\\pipe\\muse-cli-${randomBytes(16).toString('hex')}`
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const found = await lstat(directory)
   if (!found.isDirectory() || found.uid !== process.getuid?.()) throw new Error('muse command socket directory is not a directory of this user')

@@ -34,7 +34,7 @@ import { defineTool, type ToolExecution, type ToolRunContext } from '@deepseek-a
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { callBotOf, type MuseCallLabels } from './call-labels.ts'
-import { CONSOLE_FAILURES, MuseConsoleError } from './console.ts'
+import { CONSOLE_FAILURES, MuseConsoleError, museConsoleFailure } from './console.ts'
 import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
 
 export { CONSOLE_FAILURES }
@@ -183,15 +183,18 @@ export type ConsoleReadOutcome =
  * @param name - `abilities`, or an ability name.
  * @param args - The ability's arguments as the console takes them.
  * @param labels - The Bot the read is for.
+ * @param shellCatalog - Allow the CLI's catalog request, whose reply is filtered by the shell Host.
  * @returns How the read ended.
  */
 export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown', name: string,
-  args: Record<string, unknown>, labels: MuseCallLabels): Promise<ConsoleReadOutcome> {
+  args: Record<string, unknown>, labels: MuseCallLabels, shellCatalog = false): Promise<ConsoleReadOutcome> {
   const outside = who === 'elsewhere' || who === 'unknown'
   const outsideView = outside ? OUTSIDE_VIEWS.get(name) : undefined
-  if (outside && outsideView === undefined) return { kind: 'not-your-turn' }
+  const listForShell = shellCatalog && name === 'abilities'
+  if (outside && outsideView === undefined && !listForShell) return { kind: 'not-your-turn' }
   let list: MuseConsoleAbilities
-  try { list = await client.abilities() } catch (error) { return failedOf(error) }
+  try { list = await client.abilities() }
+  catch (error) { return failedOf(listForShell ? museConsoleFailure(error) : error) }
   if (name === 'abilities') return { kind: 'list', list }
   const item = list.abilities.find(entry => entry.name === name)
   if (item === undefined) return { kind: 'missing' }
@@ -231,13 +234,11 @@ export interface TurnAbilities {
 /**
  * The ability list for the `muse` command inside a turn. A turn this account did not ask gets only the outside reads'
  * entries, which tell it nothing `readInTurn` would not answer, and never the signed-in person.
- * @param client - Console calls with the saved Muse sign-in.
+ * @param list - The ability catalog from the console.
  * @param who - Who the turn belongs to.
  * @returns The list as that turn sees it.
- * @throws MuseConsoleError when the console cannot answer.
  */
-export async function abilitiesInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown'): Promise<TurnAbilities> {
-  const list = await client.abilities()
+export function abilitiesInTurn(list: MuseConsoleAbilities, who: ConsoleAsker | 'unknown'): TurnAbilities {
   const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
   if (who !== 'elsewhere' && who !== 'unknown') return { outside: false, at: list.at, ...unit, me: list.me, abilities: list.abilities }
   return { outside: true, at: list.at, ...unit, abilities: list.abilities.filter(item => OUTSIDE_READS.has(item.name)) }
@@ -476,7 +477,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }))
 
   ctx.inject(['approval'], (scope) => {
-    scope.effect(() => scope.approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
+    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
 }
 

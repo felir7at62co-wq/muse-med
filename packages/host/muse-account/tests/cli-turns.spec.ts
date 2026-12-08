@@ -1,7 +1,10 @@
 /** The `muse` command inside a Muse turn: a credential for each shell call, and the same read rule as muse_console_read. */
-import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { connect } from 'node:net'
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import * as Fs from 'node:fs/promises'
+import { once } from 'node:events'
+import { connect, Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
+import * as Os from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
@@ -16,6 +19,12 @@ import { TURN_REQUEST_MAX_BYTES } from '../src/cli/turn-wire.ts'
 import type { ConsoleAsker } from '../src/console-tools.ts'
 import { MuseConsoleError, type MuseConsoleAbilities, type MuseConsoleAbility } from '../src/console.ts'
 
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof Os>()
+  return { ...actual, platform: vi.fn(actual.platform) }
+})
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof Fs>() }))
+
 const contexts: Context[] = []
 let home: string
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'muse-turn-')) })
@@ -23,6 +32,7 @@ afterEach(async () => {
   await Promise.all(contexts.splice(0).map(context => context.fiber.dispose()))
   await rm(home, { recursive: true, force: true })
   vi.restoreAllMocks()
+  vi.mocked(Os.platform).mockReturnValue(process.platform)
 })
 
 const ability = (name: string, over: Partial<MuseConsoleAbility> = {}): MuseConsoleAbility =>
@@ -37,7 +47,7 @@ const CANDIDATES = { day: '2026-12-04', lines: { A: [{ title: '甲', taken: { at
 const AGENT = { id: 's-1', session: { header: { id: 's-1', cwd: '/w' } } }
 
 /** A Host with the shell-env registry and the console tools' turn rule, where `who` is DS Bot's answer for every call. */
-async function setup(who?: ConsoleAsker) {
+async function setup(who?: ConsoleAsker, waitForSocket = true) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -45,7 +55,7 @@ async function setup(who?: ConsoleAsker) {
   await ctx.plugin(ShellEnv)
   const client = {
     abilities: vi.fn<() => Promise<MuseConsoleAbilities>>(async () => LIST),
-    ability: vi.fn(async (name: string, _args: Record<string, unknown>, _labels: unknown) =>
+    ability: vi.fn(async (name: string, _args: Record<string, unknown>, _labels: unknown): Promise<unknown> =>
       ({ version: 2, at: 5, do: name, result: name === 'tasks.candidates' ? CANDIDATES : { name } })),
     dispose: () => {},
   }
@@ -65,10 +75,12 @@ async function setup(who?: ConsoleAsker) {
   // `agent: null` makes a call for no agent, like a hook's command.
   const call = async (body: (env: Record<string, string>) => Promise<string>, agent: unknown = AGENT) => {
     inside = body
-    return await executeToolFixture(ctx, { name: 'shell_call', callId: ToolCallId(`c-${Math.random()}`), signal: new AbortController().signal,
+    const result = await executeToolFixture(ctx, { name: 'shell_call', callId: ToolCallId(`c-${Math.random()}`), signal: new AbortController().signal,
       arguments: {}, ...agent === null ? {} : { agent } as never })
+    expect(result.isError, JSON.stringify(result.content)).toBe(false)
+    return result
   }
-  await vi.waitFor(async () => {
+  if (waitForSocket) await vi.waitFor(async () => {
     let env: Record<string, string> = {}
     await call(async (collected) => { env = collected; return '' })
     expect(env).toHaveProperty('DSH_MUSE_TURN')
@@ -105,6 +117,16 @@ async function exchange(socket: string, line: string, halfClose = false): Promis
     connection.on('close', () => { resolve(text) })
     connection.on('error', reject)
   })
+}
+
+async function posixDirectory(): Promise<{ directory: string; restore: () => void }> {
+  vi.mocked(Os.platform).mockReturnValue('linux')
+  const directory = join(home, 'cli')
+  await mkdir(directory)
+  if (Object.hasOwn(process, 'getuid')) return { directory, restore: () => {} }
+  const uid = (await stat(directory)).uid
+  Object.defineProperty(process, 'getuid', { configurable: true, value: () => uid })
+  return { directory, restore: () => { Reflect.deleteProperty(process, 'getuid') } }
 }
 
 it('gives each shell call made for an agent its own credential and the socket, and none to a call without an agent', async () => {
@@ -177,15 +199,16 @@ it('refuses a change, an export, an unknown credential and a malformed request o
   expect(client.ability).not.toHaveBeenCalled()
 })
 
-it('answers a read when the command closes its write side without a trailing line break', async () => {
+it('reads a request without a trailing line break when the command closes its write side', async () => {
   const { call, client } = await setup('owner')
   await call(async (env) => {
     const request = JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'tasks.list', args: {} })
     const text = await exchange(env.DSH_MUSE_SOCKET!, request, true)
-    expect(JSON.parse(text)).toMatchObject({ ok: true })
+    if (process.platform === 'win32') expect(text).toBe('')
+    else expect(JSON.parse(text)).toMatchObject({ ok: true })
     return ''
   })
-  expect(client.ability).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => { expect(client.ability).toHaveBeenCalledTimes(1) })
 })
 
 it('uses only the first request line in a connection', async () => {
@@ -232,6 +255,152 @@ it('ends an in-flight console connection when its Host scope unloads', async () 
     })
   } finally {
     finish.resolve({ version: 2, at: 5, do: 'tasks.list', result: { name: 'tasks.list' } })
+  }
+})
+
+it('ends an incomplete command when the Host request timer expires', async () => {
+  const { call, client } = await setup('owner')
+  const timer = vi.spyOn(Socket.prototype, 'setTimeout')
+  const result = await call(async (env) => {
+    const command = connect(env.DSH_MUSE_SOCKET!)
+    const closed = once(command, 'close')
+    try {
+      const accepted = await vi.waitFor(() => {
+        const index = timer.mock.calls.findIndex(([duration]) => duration === 10_000)
+        const socket: unknown = timer.mock.contexts[index]
+        if (!(socket instanceof Socket)) throw new Error('Expected the Host to start its request timer')
+        return socket
+      })
+      accepted.emit('error', new Error('fixture command transport closed'))
+      accepted.emit('timeout')
+      await closed
+      expect(accepted.destroyed).toBe(true)
+    } finally { command.destroy() }
+    return ''
+  })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(client.abilities).not.toHaveBeenCalled()
+})
+
+it('issues no shell credentials when the Host cannot listen on its command socket', async () => {
+  const binding = Promise.withResolvers<Server>()
+  const listen = vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server) {
+    binding.resolve(this)
+    return this
+  })
+  const { ctx, call, fiber } = await setup('owner', false)
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  const failure = new Error('fixture command socket cannot bind')
+  try {
+    const server = await binding.promise
+    server.emit('error', failure)
+    await vi.waitFor(() => {
+      expect(warn.mock.calls).toContainEqual([expect.stringContaining('socket is unavailable'), failure])
+    })
+    const result = await call(async env => JSON.stringify(env))
+    expect(JSON.stringify(result)).not.toContain('DSH_MUSE_TURN')
+    expect(JSON.stringify(result)).not.toContain('DSH_MUSE_SOCKET')
+  } finally {
+    listen.mockRestore()
+    warn.mockRestore()
+    await fiber.dispose()
+  }
+})
+
+it('refuses a linked socket directory without exposing shell credentials', async () => {
+  vi.mocked(Os.platform).mockReturnValue('linux')
+  const target = join(home, 'fixture-directory')
+  await mkdir(target)
+  await symlink(target, join(home, 'cli'), process.platform === 'win32' ? 'junction' : 'dir')
+  const listen = vi.spyOn(Server.prototype, 'listen')
+  const { call, fiber } = await setup('owner', false)
+  try {
+    const result = await call(async env => JSON.stringify(env))
+    expect(JSON.stringify(result)).not.toContain('DSH_MUSE_SOCKET')
+  } finally { await fiber.dispose() }
+  expect(listen).not.toHaveBeenCalled()
+})
+
+it('does not start listening when the Host unloads during socket directory preparation', async () => {
+  const { directory, restore } = await posixDirectory()
+  const directoryInfo = await stat(directory)
+  const checked = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  const permissions = vi.spyOn(Fs, 'lstat').mockImplementationOnce(async () => {
+    checked.resolve(undefined)
+    await release.promise
+    return directoryInfo
+  })
+  const listen = vi.spyOn(Server.prototype, 'listen')
+  let shutdown: Promise<unknown> | undefined
+  try {
+    const { fiber } = await setup('owner', false)
+    await checked.promise
+    shutdown = fiber.dispose()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    release.resolve(undefined)
+    await shutdown
+    expect(listen).not.toHaveBeenCalled()
+  } finally {
+    release.resolve(undefined)
+    await shutdown
+    permissions.mockRestore()
+    restore()
+  }
+})
+
+it('does not expose credentials when the Host unloads while waiting for its listener', async () => {
+  const binding = Promise.withResolvers<() => void>()
+  vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server, ...args: unknown[]) {
+    const ready = args.find((arg): arg is () => void => typeof arg === 'function')
+    if (ready === undefined) throw new Error('Expected the command listener callback')
+    binding.resolve(ready)
+    return this
+  })
+  vi.mocked(Os.platform).mockReturnValue('win32')
+  const { call, fiber } = await setup('owner', false)
+  const ready = await binding.promise
+  const shutdown = fiber.dispose()
+  try { await new Promise<void>(resolve => setImmediate(resolve)) }
+  finally { ready(); await shutdown }
+  const result = await call(async env => JSON.stringify(env))
+  expect(JSON.stringify(result)).not.toContain('DSH_MUSE_SOCKET')
+})
+
+it('prepares a private POSIX socket directory, replaces a stale endpoint, and removes the new endpoint on unload', async () => {
+  const { directory, restore } = await posixDirectory()
+  const endpoint = join(directory, `${process.pid}.sock`)
+  await writeFile(endpoint, 'stale fixture endpoint')
+  const binding = Promise.withResolvers<{ server: Server; ready: () => void }>()
+  const listen = vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server, ...args: unknown[]) {
+    const ready = args.find((arg): arg is () => void => typeof arg === 'function')
+    if (ready === undefined) throw new Error('Expected the Host to wait for its socket to listen')
+    binding.resolve({ server: this, ready })
+    return this
+  })
+  let owner: Awaited<ReturnType<typeof setup>> | undefined
+  try {
+    owner = await setup('owner', false)
+    const { server, ready } = await binding.promise
+    expect(listen.mock.calls[0]?.[0]).toBe(endpoint)
+    await expect(stat(endpoint)).rejects.toMatchObject({ code: 'ENOENT' })
+    await writeFile(endpoint, 'current fixture endpoint')
+    ready()
+    let socket: string | undefined
+    await vi.waitFor(async () => {
+      await owner?.call(async (env) => { socket = env.DSH_MUSE_SOCKET; return '' })
+      expect(socket).toBe(endpoint)
+    })
+    const failure = new Error('fixture listener failed')
+    const warn = vi.spyOn(owner.ctx.logger, 'warn').mockImplementation(() => {})
+    server.emit('error', failure)
+    expect(warn).toHaveBeenCalledWith('Muse command socket failed', failure)
+    await owner.fiber.dispose()
+    await expect(stat(endpoint)).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await owner?.fiber.dispose()
+    listen.mockRestore()
+    restore()
   }
 })
 
@@ -305,6 +474,7 @@ it('reports absent and unavailable reads with their own guidance', async () => {
 
 it('withholds an outside result that has no supported redacted view', async () => {
   const { call, client } = await setup('elsewhere')
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'data.boards', result: 'fixture unreadable result' })
   await call(async (env) => {
     const reply = await raw(env.DSH_MUSE_SOCKET!, `${JSON.stringify({ version: 1, turn: env.DSH_MUSE_TURN, do: 'data.boards', args: {} })}\n`)
     expect(reply).toMatchObject({ ok: false, code: 'unreadable' })
