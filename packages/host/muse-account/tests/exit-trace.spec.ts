@@ -141,8 +141,8 @@ it('waits for the active sample on disposal and skips overlapping samples', asyn
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   onTestFinished(() => { vi.useRealTimers() })
   const release = Promise.withResolvers<readonly string[]>()
-  const secrets = vi.fn(async () => [])
-    .mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockImplementationOnce(async () => [...await release.promise])
+  const secrets = vi.fn<() => Promise<readonly string[]>>(async () => [])
+    .mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockImplementationOnce(async () => await release.promise)
   await mountExitTrace(ctx, options(folder, { secrets }))
   try {
     await vi.advanceTimersByTimeAsync(80)

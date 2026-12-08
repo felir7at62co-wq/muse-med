@@ -169,7 +169,7 @@ it('saves the verified cached book if the shelf and title metadata are unavailab
   const newest = job({ state: 'running' })
   station.novel.mockResolvedValueOnce(state({ artifact: artifact({ fileName: '...txt', chapterCount: 8 }), job: newest }))
   station.work.mockRejectedValueOnce(new MuseDataError('unavailable'))
-  station.shelveNovel.mockRejectedValueOnce(new MuseDataError('forbidden'))
+  station.shelveNovel.mockRejectedValueOnce(new MuseDataError('novel-refused'))
   station.novelChapters.mockResolvedValueOnce([])
   const fallback = ID.replace(':', '-')
   const result = await call({ id: ID })

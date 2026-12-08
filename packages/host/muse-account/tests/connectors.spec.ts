@@ -425,7 +425,8 @@ it('uses ordinary HTTP status codes when a gateway refusal sends no JSON object'
   const { client: reads, fetcher } = await client(() => json(200, day('2026-11-26', [])))
   expect(reads.pageUrl()).toBe(origin + '/console/connectors')
   expect(await reads.nexusDay('2026-11-26')).toMatchObject({ date: '2026-11-26' })
-  for (const [status, code] of [[400, 'invalid-input'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'], [502, 'unavailable']]) {
+  const statuses = [[400, 'invalid-input'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'], [502, 'unavailable']] as const
+  for (const [status, code] of statuses) {
     fetcher.mockResolvedValueOnce(new Response('gateway refused', { status }))
     await expect(reads.states()).rejects.toMatchObject({ code })
   }

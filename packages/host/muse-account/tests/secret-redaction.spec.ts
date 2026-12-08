@@ -80,7 +80,7 @@ it('masks a failed result and leaves a result without the token exactly as it wa
   expect(await f.cat(other, true)).toMatchObject({ isError: true, error: { message: 'could not parse episode 3 needs 12 shots' } })
 })
 
-const contextWith = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'redaction-fixture' } })
+const contextWith = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 
 it('masks context from an execution wrapper on success and failure', async () => {
   const plain = contextWith('next request context')
