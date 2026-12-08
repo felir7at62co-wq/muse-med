@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {EventEmitter,once} from 'node:events';
 import net from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -13,10 +14,13 @@ const NOW=Date.UTC(2026,10,26,6,5);// 14:05 Shanghai
 const H=3600000;
 const label=ms=>{const d=new Date(ms+8*H),p=n=>String(n).padStart(2,'0');return `${p(d.getUTCMonth()+1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}时`;};
 
-async function door(handler){
- const dir=mkdtempSync(join(tmpdir(),'muse-patrol-')),path=join(dir,'door.sock'),seen=[];
+async function door(t,handler){
+ const dir=mkdtempSync(join(tmpdir(),'muse-patrol-')),seen=[],sockets=new Set();
+ const path=process.platform==='win32'?`\\\\.\\pipe\\muse-patrol-${randomUUID()}`:join(dir,'door.sock');
  let active=0,peak=0;
  const server=net.createServer(socket=>{
+  sockets.add(socket);
+  socket.once('close',()=>sockets.delete(socket));
   let text='';
   socket.on('data',chunk=>{
    text+=chunk;if(!text.includes('\n'))return;
@@ -25,20 +29,24 @@ async function door(handler){
   });
   socket.on('error',()=>{});
  });
- await new Promise(resolve=>server.listen(path,resolve));
- return {path,seen,peak:()=>peak,close:()=>{server.close();rmSync(dir,{recursive:true,force:true});}};
+ t.after(async()=>{
+  try{
+   for(const socket of sockets)socket.destroy();
+   if(server.listening)await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ });
+ const listening=once(server,'listening');server.listen(path);await listening;
+ return {path,seen,peak:()=>peak};
 }
 
-test('client returns results and types failures',async()=>{
- const fake=await door(request=>request.operation==='overview'?{ok:true,result:{host:{}}}:{ok:false,code:'RATE_LIMITED',message:'secret text'});
- try{
-  const client=createDoorClient({socketPath:fake.path});
-  assert.deepEqual(await client.overview(),{host:{}});
-  await assert.rejects(client.logCounts('kernel',2),error=>error.code==='door_refused:RATE_LIMITED'&&!error.message.includes('secret'));
-  assert.deepEqual(fake.seen[1],{operation:'log_counts',args:{unit:'kernel',hours:2}});
-  await assert.rejects(createDoorClient({socketPath:fake.path+'x'}).overview(),{code:'door_missing'});
-  assert.deepEqual(await safeOverview(createDoorClient({socketPath:fake.path+'x'})),{error:'door_missing'});
- }finally{fake.close();}
+test('client returns results and types failures',async t=>{
+ const fake=await door(t,request=>request.operation==='overview'?{ok:true,result:{host:{}}}:{ok:false,code:'RATE_LIMITED',message:'secret text'});
+ const client=createDoorClient({socketPath:fake.path});
+ assert.deepEqual(await client.overview(),{host:{}});
+ await assert.rejects(client.logCounts('kernel',2),error=>error.code==='door_refused:RATE_LIMITED'&&!error.message.includes('secret'));
+ assert.deepEqual(fake.seen[1],{operation:'log_counts',args:{unit:'kernel',hours:2}});
+ await assert.rejects(createDoorClient({socketPath:fake.path+'x'}).overview(),{code:'door_missing'});
+ assert.deepEqual(await safeOverview(createDoorClient({socketPath:fake.path+'x'})),{error:'door_missing'});
 });
 
 test('a socket that refuses the console\'s user is told apart from a missing one',async()=>{
@@ -48,41 +56,38 @@ test('a socket that refuses the console\'s user is told apart from a missing one
  assert.deepEqual(await safeOverview(createDoorClient({socketPath:'/run/x.sock',connect:refusing('EPIPE')})),{error:'door_unavailable'});
 });
 
-test('client times out and caps replies',async()=>{
- const slow=await door(()=>new Promise(()=>{}));
- const big=await door(()=>({ok:true,result:'x'.repeat(2<<20)}));
- try{
-  await assert.rejects(createDoorClient({socketPath:slow.path,timeoutMs:50}).overview(),{code:'door_timeout'});
-  await assert.rejects(createDoorClient({socketPath:big.path}).overview(),{code:'door_unavailable'});
- }finally{slow.close();big.close();}
+test('client times out and caps replies',async t=>{
+ const slow=await door(t,()=>new Promise(()=>{}));
+ const big=await door(t,()=>({ok:true,result:'x'.repeat(2<<20)}));
+ await assert.rejects(createDoorClient({socketPath:slow.path,timeoutMs:50}).overview(),{code:'door_timeout'});
+ await assert.rejects(createDoorClient({socketPath:big.path}).overview(),{code:'door_unavailable'});
 });
 
 const countsReply=(unit,at)=>({ok:true,result:{unit,patterns:[{name:'上架',byHour:{[label(at)]:3,[label(at-H)]:1}}],breakdown:unit==='muse-minimal-accounts'?{by:['route'],rows:[{key:{route:'chat',upstream_status:'402',error_code:'x'},count:2}]}:undefined}});
 
-test('collector reads units one at a time, upserts with max, keeps 7 days and tracks restarts',async()=>{
+test('collector reads units one at a time, upserts with max, keeps 7 days and tracks restarts',async t=>{
  const db=new DatabaseSync(':memory:');patrolSchema(db);
+ t.after(()=>db.close());
  let restarts=1,counts=3;
- const fake=await door(async request=>{
+ const fake=await door(t,async request=>{
   await new Promise(resolve=>setTimeout(resolve,10));
   if(request.operation==='overview')return {ok:true,result:{services:[{unit:'muse-cloud',restarts}]}};
   const reply=countsReply(request.args.unit,NOW);reply.result.patterns[0].byHour[label(NOW)]=counts;return reply;
  });
- try{
-  const units=['muse-minimal-accounts','muse-cloud','kernel'];
-  const collector=createCollector({door:createDoorClient({socketPath:fake.path}),db,units,now:()=>NOW});
-  db.prepare("INSERT INTO patrol_counts VALUES('kernel','上架',?,9,0)").run(NOW-8*24*H);
-  const [a,b]=await Promise.all([collector.runOnce(),collector.runOnce()]);
-  assert.equal(a,b);assert.deepEqual(a.read,units);
-  assert.equal(fake.peak(),1);
-  assert.equal(fake.seen.filter(r=>r.operation==='log_counts').length,3);
-  counts=1;restarts=3;
-  await createCollector({door:createDoorClient({socketPath:fake.path}),db,units,now:()=>NOW+60000}).runOnce();
-  const rows=readCounts(db,0).filter(r=>r.unit==='kernel'&&r.pattern==='上架');
-  assert.equal(rows.length,2);assert.equal(rows.find(r=>r.hourStart===Math.floor(NOW/H)*H).count,3);
-  assert.equal(readBreakdowns(db)['muse-minimal-accounts'].rows[0].key.route,'chat');
-  assert.deepEqual(readBreakdowns(db).kernel.rows,[]);
-  assert.equal(readRestarts(db,0).reduce((s,r)=>s+r.restarts,0),2);
- }finally{fake.close();}
+ const units=['muse-minimal-accounts','muse-cloud','kernel'];
+ const collector=createCollector({door:createDoorClient({socketPath:fake.path}),db,units,now:()=>NOW});
+ db.prepare("INSERT INTO patrol_counts VALUES('kernel','上架',?,9,0)").run(NOW-8*24*H);
+ const [a,b]=await Promise.all([collector.runOnce(),collector.runOnce()]);
+ assert.equal(a,b);assert.deepEqual(a.read,units);
+ assert.equal(fake.peak(),1);
+ assert.equal(fake.seen.filter(r=>r.operation==='log_counts').length,3);
+ counts=1;restarts=3;
+ await createCollector({door:createDoorClient({socketPath:fake.path}),db,units,now:()=>NOW+60000}).runOnce();
+ const rows=readCounts(db,0).filter(r=>r.unit==='kernel'&&r.pattern==='上架');
+ assert.equal(rows.length,2);assert.equal(rows.find(r=>r.hourStart===Math.floor(NOW/H)*H).count,3);
+ assert.equal(readBreakdowns(db)['muse-minimal-accounts'].rows[0].key.route,'chat');
+ assert.deepEqual(readBreakdowns(db).kernel.rows,[]);
+ assert.equal(readRestarts(db,0).reduce((s,r)=>s+r.restarts,0),2);
 });
 
 test('collector reports failed units without throwing',async()=>{

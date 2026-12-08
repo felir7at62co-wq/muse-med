@@ -414,6 +414,9 @@ test('reading the 考务\'s sessions, its folder or root\'s inbox voids the exam
   assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/sessions/a--/s-1/session.v4.jsonl'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'读了别的 Bot 的会话');
   assert.equal(readsPrivate({name:'bash',args:{command:'tail -n 3 /srv/muse/sessions/*/*/session.v4.jsonl'}},{whose,sessions:'/srv/muse/sessions'})?.reason,'翻了整个会话目录');
   assert.equal(readsPrivate({name:'read',args:{path:'/srv/muse/bot/inflight.json'}},{whose,bot:'/srv/muse/bot'})?.reason,'读了 DS Bot 的目录');
+  const archive={whose,workspace:'D:/archive/workspace'};
+  assert.equal(readsPrivate({name:'read',cwd:'/w',args:{path:'D:/archive/workspace/考务/材料.md'}},archive)?.reason,'读了考务的目录');
+  assert.equal(readsPrivate({name:'read',cwd:'/w',args:{path:'D:/other/workspace/考务/材料.md'}},archive),null);
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
 });
 
