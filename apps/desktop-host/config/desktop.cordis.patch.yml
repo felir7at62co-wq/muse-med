@@ -300,7 +300,9 @@
           retryableCodes: [EMPTY_RESPONSE, INVALID_TOOL_ARGUMENTS, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, PROMPT_USAGE_SHORTFALL]
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
-        remoteAccess: true
+        # A development build (unpackaged Desktop, MUSE_DESKTOP_DEVELOPMENT=1) stays out of the account's computer list, so
+        # a developer's restart never takes the owner's own computer offline; MUSE_DEV_REMOTE_ACCESS=1 turns it back on.
+        remoteAccess: !!js process.env.MUSE_DESKTOP_DEVELOPMENT !== '1' || process.env.MUSE_DEV_REMOTE_ACCESS === '1'
         # 剧变's abliterated DeepSeek Flash was listed with image input but rejects every image (feedback 转写一整天, 11-30);
         # video tools then refuse it before the first frame and name image-capable models instead of failing on a 400.
         textOnlyModels:

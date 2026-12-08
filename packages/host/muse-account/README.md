@@ -321,7 +321,7 @@ The Desktop Host mounts this row from [`desktop.cordis.patch.yml`](../../../apps
 | `asrRequestTimeoutMs` | 300,000 | Total ceiling for one upload and gateway response, from 10,000 to 1,800,000 milliseconds. |
 | `asrUploadIdleTimeoutMs` | 30,000 | Time without the transport reading audio bytes or receiving the reply before an upload times out, from 1,000 to 1,800,000 milliseconds. The total ceiling still applies. |
 | `asrQueryTimeoutMs` | 10,000 | Ceiling for one status query and response body, from 1,000 to 30,000 milliseconds, capped by the total ceiling. |
-| `remoteAccess` | `false` | Enable the account-bound desktop connector; Muse Desktop enables it. Requires bridge, Connection and Web server providers. |
+| `remoteAccess` | `false` | Enable the account-bound desktop connector; Muse Desktop enables it, except an unpackaged development build, which stays off the computer list unless `MUSE_DEV_REMOTE_ACCESS=1`. Requires bridge, Connection and Web server providers. |
 | `remoteDeviceName` | Unset | Computer name shown in the account's computer list, 1 to 80 characters without control characters; unset uses the operating-system host name. Muse Desktop sets it through `MUSE_DESKTOP_DEVICE_NAME` to the computer name. For a development build it leaves room for 开发版 and the checkout folder when shortening the name. |
 | `remoteChunkBytes` | 32,768 | Acknowledged chunk size, from 1,024 to 32,768 bytes. |
 | `remoteAckTimeoutMs` | 15,000 | Handshake and acknowledgement deadline, from 1,000 to 120,000 milliseconds. |

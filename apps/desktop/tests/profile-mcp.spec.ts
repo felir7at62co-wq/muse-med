@@ -110,7 +110,8 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.find(row => row.id === 'webserver')).toMatchObject({ name: '@deepseek-ai/dsh-host-webserver' })
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-muse-account')).toEqual([
       { id: 'muse-account', name: '@deepseek-ai/dsh-muse-account', inject: ['tools', 'llm', 'sessions', 'sessionProjections', 'agentDefaultModel', 'museDesktopBridge', 'connection', 'webServer'], config: {
-        remoteAccess: true, webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
+        remoteAccess: { __jsExpr: "process.env.MUSE_DESKTOP_DEVELOPMENT !== '1' || process.env.MUSE_DEV_REMOTE_ACCESS === '1'" },
+        webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
         dataStation: true, generationTools: true, videoGeneration: true, connectors: true, knowledgeTool: true,
         jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN',
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],

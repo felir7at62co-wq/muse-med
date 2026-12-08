@@ -536,6 +536,8 @@ async function main(): Promise<void> {
       ...hostEnvironment, ...hongguo,
       MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
       ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),
+      // An unpackaged build keeps off the account's computer list unless MUSE_DEV_REMOTE_ACCESS=1 (desktop.cordis.patch.yml).
+      ...(app.isPackaged ? {} : { MUSE_DESKTOP_DEVELOPMENT: '1' }),
     }
     // A packaged start sets MUSE_HOME to the product home; its `muse` launcher puts the command on the Host's PATH.
     const museHome = process.env.MUSE_HOME

@@ -321,7 +321,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `asrRequestTimeoutMs` | 300,000 | 一次上传和读取网关响应的总时限，可设为 10,000 至 1,800,000 毫秒。 |
 | `asrUploadIdleTimeoutMs` | 30,000 | 上传期间，网络传输未读取新的音频字节或收到回复的超时毫秒数，可设为 1,000 至 1,800,000；仍受总时限约束。 |
 | `asrQueryTimeoutMs` | 10,000 | 单次状态查询及读取响应的时限，可设为 1,000 至 30,000 毫秒，且不得超过总时限。 |
-| `remoteAccess` | `false` | 启用账号绑定的桌面连接；Muse 桌面默认启用。需要桥接、Connection 和 Web server 提供者。 |
+| `remoteAccess` | `false` | 启用账号绑定的桌面连接；Muse 桌面默认启用，但未打包的开发版不进账号电脑列表，除非设置 `MUSE_DEV_REMOTE_ACCESS=1`。需要桥接、Connection 和 Web server 提供者。 |
 | `remoteDeviceName` | 未设置 | 账号电脑列表里显示的电脑名称，1 至 80 个字符，不含控制字符；未设置时使用操作系统主机名。Muse 桌面端通过 `MUSE_DESKTOP_DEVICE_NAME` 设为电脑名称。开发版缩短名称时为「开发版」和源码目录名留出空间。 |
 | `remoteChunkBytes` | 32,768 | 需确认的数据段大小，可设为 1,024 至 32,768 字节。 |
 | `remoteAckTimeoutMs` | 15,000 | 握手和数据确认超时，可设为 1,000 至 120,000 毫秒。 |
