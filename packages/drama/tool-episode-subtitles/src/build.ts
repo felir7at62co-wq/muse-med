@@ -15,11 +15,12 @@ import { readFile, rename, stat } from 'node:fs/promises'
 import { relative } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { cueRateFindings, formatSrtDocument, InvalidSubtitleClockError, readSubtitleClockReceipt, sourceClockSha256,
-  subtitleClockPath, subtitleClockRows, writeSubtitleClock, type SubtitleClockInputs } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
+  subtitleClockPath, subtitleClockRows, writeSubtitleClock, type SubtitleClockInputs,
+  type SubtitleClockReceiptV2 } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import { readShotTranscript, transcribeShots, type AsrDeps, type AsrOutcome, type AsrRequest } from './asr.ts'
 import { placeShotCues, sourceSpan } from './clock.ts'
 import type { HashCache } from './hash-cache.ts'
-import type { BlockReason, DecisionAction, EpisodeSource, ResolvedEpisode, RulesShot, ShotState, SourceShot,
+import type { BlockReason, DecisionAction, EpisodeSource, ResolvedEpisode, RulesShot, ShotCue, ShotState, SourceShot,
   ShotTranscript, SubtitleRules } from './types.ts'
 
 /** Producer name written into version 2 clock receipts. */
@@ -204,7 +205,7 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
       outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: episode.reason, shots: episode.shots })
       continue
     }
-    const shots = work.get(episode) ?? []
+    const shots = work.get(episode) as ShotWork[]
     const blocked: { shot: number; reason: BlockReason }[] = []
     const transcripts: { item: ShotWork; transcript: ShotTranscript; sha256: string }[] = []
     for (const item of shots) {
@@ -292,8 +293,7 @@ function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], st
   const review: EpisodeReviewItem[] = []
   let clipStartUs = 0
   for (const [position, { shot, durationUs }] of shots.entries()) {
-    const state = states[position]
-    if (state === undefined) continue
+    const state = states[position] as ShotState
     const clipStart = clipStartUs / 1_000_000
     const at = (start: number, end: number) => {
       const span = sourceSpan(shot.window, start, end)
@@ -318,8 +318,8 @@ function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], st
     }
     const starts = new Map([[shot.shot, clipStart]])
     for (const cue of placed) {
-      const source = state.cues[cue.cue]
-      if (source === undefined || cueRateFindings([{ shot: shot.shot, text: cue.text, startSeconds: cue.startSeconds,
+      const source = state.cues[cue.cue] as ShotCue
+      if (cueRateFindings([{ shot: shot.shot, text: cue.text, startSeconds: cue.startSeconds,
         endSeconds: cue.endSeconds, timingSource: 'asr_aligned' }], starts).length === 0) continue
       const entry = clockItem('too_fast', source)
       review.push(entry)
@@ -334,16 +334,17 @@ function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], st
 }
 
 /**
- * Move an SRT at the canonical path that no `episode_subtitles` receipt covers to `<srt>.manual-<stamp>`, with its receipt.
+ * Keep an existing tool-produced SRT or move a manual SRT and its receipt to `<srt>.manual-<stamp>`.
  * @param srt - Canonical SRT path.
  * @param signal - Owning call cancellation.
- * @returns The new path of a moved SRT, or undefined when nothing was there or the SRT is this tool's own.
+ * @returns The receipt for an existing tool-produced SRT or the path of a moved SRT, if present.
  */
-async function setAsideManualSrt(srt: string, signal?: AbortSignal): Promise<string | undefined> {
+async function preserveExistingSrt(srt: string, signal?: AbortSignal):
+Promise<{ receipt?: SubtitleClockReceiptV2; moved?: string }> {
   let current: Buffer
   try { current = await readFile(srt) }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw error
   }
   let receipt
@@ -353,13 +354,13 @@ async function setAsideManualSrt(srt: string, signal?: AbortSignal): Promise<str
     if (!(error instanceof InvalidSubtitleClockError)) throw error
   }
   if (receipt?.version === 2 && receipt.producer === PRODUCER
-    && receipt.srt_sha256 === createHash('sha256').update(current).digest('hex')) return undefined
+    && receipt.srt_sha256 === createHash('sha256').update(current).digest('hex')) return { receipt }
   const stamp = new Date().toISOString().replace(/[-:.]/gu, '')
   let target = `${srt}.manual-${stamp}`
   for (let copy = 2; await exists(target) || await exists(subtitleClockPath(target)); copy++) target = `${srt}.manual-${stamp}-${String(copy)}`
   await rename(srt, target)
   if (await exists(subtitleClockPath(srt))) await rename(subtitleClockPath(srt), subtitleClockPath(target))
-  return target
+  return { moved: target }
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -373,12 +374,9 @@ async function exists(file: string): Promise<boolean> {
 async function publish(episode: ResolvedEpisode, text: string, rulesSha: string, inputs: SubtitleClockInputs, pending: number,
   hash: HashCache, signal?: AbortSignal): Promise<string | undefined> {
   const hashFile = (file: string, hashSignal?: AbortSignal) => hash.sha256(file, hashSignal)
-  const moved = await setAsideManualSrt(episode.files.srt, signal)
-  let current: string | undefined
-  try { current = await readFile(episode.files.srt, 'utf8') }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-  const receipt = current === text ? (await readSubtitleClockReceipt(episode.files.srt, signal))?.receipt : undefined
-  if (receipt?.version === 2 && receipt.rules_sha256 === rulesSha && receipt.review_pending === pending
+  const { moved, receipt } = await preserveExistingSrt(episode.files.srt, signal)
+  if (receipt?.srt_sha256 === createHash('sha256').update(text).digest('hex')
+    && receipt.rules_sha256 === rulesSha && receipt.review_pending === pending
     && JSON.stringify(receipt.inputs) === JSON.stringify(inputs)
     && receipt.source_clock_sha256 === sourceClockSha256(episode.code, await subtitleClockRows(episode.clock, signal, hashFile))) {
     return moved
