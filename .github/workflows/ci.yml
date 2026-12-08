@@ -217,6 +217,13 @@ jobs:
           "$decoder" -version
           printf 'MUSE_RECOVERY_TEST_FFMPEG=%s\n' "$decoder" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Prepare the locked subtitle rules interpreter
+        run: pnpm exec tsx scripts/prepare-ci-subtitle-rules.ts
+
       - name: Run exhaustive coverage
         run: pnpm run check:ci:coverage
 

@@ -200,6 +200,12 @@ jobs:
             & $binary -version
             if ($LASTEXITCODE -ne 0) { throw "$name version probe failed: $LASTEXITCODE" }
           }
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Prepare the locked subtitle rules interpreter
+        shell: pwsh
+        run: pnpm exec tsx scripts/prepare-ci-subtitle-rules.ts
       # The coverage gate builds its required artifacts before starting readers,
       # including compiled CLI loader smokes and the real Web scaffold tests.
       - name: Run Windows coverage

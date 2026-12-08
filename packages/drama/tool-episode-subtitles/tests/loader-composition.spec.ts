@@ -1,6 +1,6 @@
 /** Loader-booted tool with real FFmpeg, the real subprocess provider, the bundled-rules Python and the account client. */
 import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -12,9 +12,47 @@ import Tools from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { readSubtitleClockReceipt } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
-import { expect, it } from 'vitest'
+import * as PrimaryRuntime from '@deepseek-ai/dsh-tool-workspace-dependencies'
+import { expect, it, vi } from 'vitest'
 import * as EpisodeSubtitles from '../src/index.ts'
+import * as Rules from '../src/rules.ts'
 import { hasMedia, realProject, rulesPython, scriptedAccount } from './real-project.ts'
+
+it('rejects missing interpreter configuration before registering the tool', () => {
+  const ctx = new Context()
+  expect(() => EpisodeSubtitles.apply(ctx, {})).toThrow('needs source (bundled runtime) or pythonPath')
+})
+
+it.each(['win32', 'linux'] as const)('resolves the interpreter for the %s bundled layout', async (platform) => {
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  await ctx.plugin(LocalSubprocess)
+  const source = join(process.cwd(), 'fixture-resources', 'primary-runtime')
+  const original = Object.getOwnPropertyDescriptor(process, 'platform')
+  if (original === undefined) throw new Error('Missing platform property')
+  const unavailable = new Error('Primary runtime is unavailable')
+  const runtime = vi.spyOn(PrimaryRuntime, 'resolvePrimaryRuntime').mockRejectedValue(unavailable)
+  const rules = vi.spyOn(Rules, 'pythonRules')
+  try {
+    EpisodeSubtitles.apply(ctx, { source })
+    const python = rules.mock.calls[0]?.[0].python
+    if (python === undefined) throw new Error('Missing interpreter resolver')
+    Object.defineProperty(process, 'platform', { ...original, value: platform })
+    if (platform === 'win32') {
+      await expect(python()).resolves.toBe(join(dirname(source), 'media', 'python', 'python.exe'))
+      expect(runtime).not.toHaveBeenCalled()
+    } else {
+      await expect(python()).rejects.toBe(unavailable)
+      expect(runtime).toHaveBeenCalledExactlyOnceWith(source)
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', original)
+    rules.mockRestore()
+    runtime.mockRestore()
+    await ctx.fiber.dispose()
+  }
+})
 
 it.runIf(hasMedia && rulesPython !== undefined)('builds corrected subtitles end to end and removes its tool and prompt section on disposal', async () => {
   const lines = ['林晨，你终于回来了', '妈说林晨在等你，你买不买']
