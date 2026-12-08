@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, stat as readStat, symlink, writeFile } fr
 import * as Net from 'node:net'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readAheadNote } from '../src/drama-prep.ts'
@@ -379,10 +379,9 @@ it('probes each episode within its own command deadline', async () => {
   await h.load({ prepDirectory: h.prepDirectory })
   const started = Date.now(), probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!spec.argv[0]?.endsWith('ffprobe')) return probe(spec)
+    if (!/^ffprobe(?:\.exe)?$/iu.test(basename(spec.argv[0] ?? ''))) return probe(spec)
     const aborted = new Promise<never>((_resolve, reject) => {
       spec.signal?.addEventListener('abort', () => {
-        _resolve(new Error('unreachable') as never)
         reject(spec.signal?.reason instanceof Error ? spec.signal.reason : new Error('probe aborted'))
       }, { once: true })
     })
@@ -391,7 +390,7 @@ it('probes each episode within its own command deadline', async () => {
       waitForExit: async () => true, collected: { stderr: { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) } } } as never
   })
   await vi.waitFor(async () => {
-    expect((await run(h)).episodes[0]).toMatchObject({ status: 'failed' })
+    expect((await run(h)).episodes[0]).toMatchObject({ status: 'failed', reason: 'Video inspection command timed out' })
   }, { timeout: 20_000 })
   expect(Date.now() - started).toBeGreaterThanOrEqual(2000)
   expect(Date.now() - started).toBeLessThan(15_000)
