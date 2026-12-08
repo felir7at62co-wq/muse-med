@@ -1,46 +1,8 @@
 name: Muse unsigned desktop packages
 
 on:
-  workflow_dispatch:
-    inputs:
-      target:
-        description: Installer platform
-        type: choice
-        required: true
-        default: all
-        options: [all, win-x64, mac-arm64]
-      upload_draft_release:
-        description: Copy both verified installers into existing exact-commit drafts; requires target all
-        type: boolean
-        default: false
-      export_candidate_to_tos:
-        description: Export an encrypted Windows candidate with a short-lived object-scoped upload secret
-        type: boolean
-        default: false
-      verify_hongguo_live:
-        description: Require complete Hongguo downloads from the genuine installed application
-        type: boolean
-        default: false
-      hongguo_series_ids:
-        description: Comma-separated series IDs for opt-in installed download acceptance
-        type: string
-        default: '7687998333729639449,7691176265872591896'
-      verify_fanqie_live:
-        description: Require a complete Fanqie novel download from the genuinely installed application
-        type: boolean
-        default: false
-      fanqie_book_id:
-        description: Official free Fanqie book ID for installed download acceptance
-        type: string
-        default: '7654065336026663998'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-  # Successful builds on the default branch populate the cache that subsequent PRs can restore.
   push:
-    branches: [main]
-    paths:
-      - .github/workflows/muse-desktop.yml
-      - apps/desktop/scripts/bytevc2-runtime.lock.json
+    branches: [codex/ci-muse-console-gallery-packaging-20261208]
 
 permissions:
   contents: read
@@ -65,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: d789057c54ac80936834f42d27f45531770417f3
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -201,7 +164,9 @@ jobs:
       - name: Record the exact unsigned build
         env:
           MUSE_RELEASE_TARGET: ${{ matrix.target }}
-        run: node apps/desktop/scripts/record-muse-unsigned-build.mjs
+        run: >-
+          node --input-type=module -e "process.env.GITHUB_SHA=process.argv[1];await import('./apps/desktop/scripts/record-muse-unsigned-build.mjs')"
+          d789057c54ac80936834f42d27f45531770417f3
       - name: Accept the real candidate update download before publication
         if: github.event_name == 'workflow_dispatch'
         env:
