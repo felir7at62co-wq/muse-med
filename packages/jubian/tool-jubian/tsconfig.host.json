@@ -31,6 +31,7 @@
     "src/media-download.ts",
     "src/upscale-price.ts",
     "src/subtitle-price.ts",
+    "src/erase-attempt.ts",
     "src/model-settings.ts",
     "src/storyboard-edit.ts",
     "src/storyboard-create-readback.ts",
