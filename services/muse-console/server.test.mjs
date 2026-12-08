@@ -2147,6 +2147,25 @@ test('tags on the web: whoever may change the script sets all three kinds in one
  }finally{await app.close();}
 });
 
+test('a 定稿 script with versions after the final one says so on the list and the script page, and marks which version was final',async()=>{
+ const app=await serve();
+ try{
+  const add=(title,at,text)=>addVersion(app.state,{scriptKey:'folder:'+title,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
+  const changed=add('改过的剧',1000,'一').id;add('改过的剧',2000,'二');add('改过的剧',3000,'三');
+  const still=add('没动的剧',1000,'一').id;
+  app.state.prepare('UPDATE scripts SET final_version=1 WHERE id IN (?,?)').run(changed,still);
+  backfillOrigins(app.state,1);
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.equal((list.match(/定稿后有 2 个新版本/g)??[]).length,1,'only the script that gained versions');
+  const page=await (await app.get('c','/console/scripts/'+changed)).text();
+  assert.match(page,/<a class="tg c-gray" href="#versions">定稿后有 2 个新版本<\/a>/);
+  assert.match(page,/<div class="card" id="versions">/);
+  assert.match(page,/v1<\/a><\/span>[^]*?定稿的版本/);
+  assert.equal((page.match(/定稿之后/g)??[]).length,2,'v2 and v3 are marked');
+  assert.doesNotMatch(await (await app.get('c','/console/scripts/'+still)).text(),/定稿后有/);
+ }finally{await app.close();}
+});
+
 test('the library list searches and filters in one form, and a script page leads back to the list',async()=>{
  const app=await serve();
  try{

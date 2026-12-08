@@ -8,7 +8,7 @@
  */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from '../html.mjs';
 import {MUSE,whoReader,whoText} from '../who.mjs';
-import {unconfirmedFinal,LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
+import {unconfirmedFinal,versionsAfterFinal,LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES,SOURCE_CLASSES,sourceClassOf,UPLOAD_SOURCES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 import {DEFAULT_CATEGORIES} from '../categories.mjs';
 
@@ -400,7 +400,7 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  if(signed)meta.push(escape(signed)+(row.submitted_account&&disabledOf(row.submitted_account)?' '+STOPPED:''));
  if(stamp)meta.push(escape(stamp));
  // Title, who holds it, what to do, then the script's own line.
- return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${unconfirmedFinal(row)?chip('gray','入库定稿·未人工确认'):''}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
+ return `<div class="row scr hov${claim?' held':''}" id="s${id}" data-key="s${id}"${did?` data-did="${escape(did)}"`:''}><span class="two"><b><a href="${escape(base+'/scripts/'+id)}">${escape(row.title)}</a></b><span class="st">${claimChip(claim,hold)}</span><span class="act">${lead}${again}${put}</span><span class="l1">${officialChip(row.kind)}${unconfirmedFinal(row)?chip('gray','入库定稿·未人工确认'):''}${versionsAfterFinal(row)>0?chip('gray',`定稿后有 ${versionsAfterFinal(row)} 个新版本`):''}${exam?chip('orange','考试中'):''}${row.archived?chip('gray','已归档'):''}<span>${meta.join(' · ')}</span></span>${said?`<span class="rowerr" role="alert">${typeof said==='string'?escape(said):said.html}</span>`:''}</span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]},categoryChip(row,categories))}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
@@ -484,6 +484,8 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,vers
   const signed=who.version(item),meta=[];
   if(signed)meta.push(escape(signed)+(item.account&&disabledOf(item.account)?' '+STOPPED:''));
   if(VERSION_SOURCES[item.source])meta.push(escape(VERSION_SOURCES[item.source]));
+  // Which one was 定稿 and which came after it (owner 12-08).
+  if(script.status==='final'&&Number.isInteger(script.final_version)){if(item.number===script.final_version)meta.push('定稿的版本');else if(item.number>script.final_version)meta.push('定稿之后');}
   const changed=changedText(item.changed);if(changed)meta.push(escape(changed));
   // A version that went in with reminders says so, with what they were and who said it could go in (owner 12-07).
   if(item.reminders?.length)meta.push(`<details class="rem"><summary>带提醒交的 · ${escape(item.allowed_by?'谁让交的：'+item.allowed_by:'没写谁让交的')}</summary>${item.reminders.map(text=>`<div class="note">${escape(text)}</div>`).join('')}</details>`);
@@ -527,9 +529,9 @@ ${mayAssign?`<form method="post" action="${escape(here+'/assign')}">${hidden}<se
  // An official script lists the other source's official script of the same drama, then its transcriptions.
  const relatedCard=(heading,items)=>items.length?`<div class="card"><div class="tw"><div class="row rel th"><span>${heading}</span><span class="r">集数</span><span>状态</span></div>${items.map(item=>{const [s2,l2]=STATUS[item.status]??['off',item.status];return `<div class="row rel hov"><span class="two"><b><a href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a></b>${OFFICIAL_KINDS.includes(item.kind)?kindChip(item.kind):''}</span><span class="num">${number(item.episodes)}</span>${pill(s2,l2)}</div>`;}).join('')}</div></div>`:'';
  const transcriptions=OFFICIAL_KINDS.includes(script.kind)?relatedCard('正版',related.filter(item=>OFFICIAL_KINDS.includes(item.kind)))+relatedCard('转写版',related.filter(item=>!OFFICIAL_KINDS.includes(item.kind))):'';
- const versionCard=`<div class="card"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
+ const versionCard=`<div class="card" id="versions"><div class="tw"><div class="row ver th"><span>版本</span><span style="text-align:right">字数</span><span>提交</span><span>时间</span></div>${versionRows.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有版本</span></div>'}</div></div>`;
  // Three columns (owner 11-29): what the script is | its episodes | the text. On a narrow window the first two fold.
- return `<style>${SCRIPTS_CSS}</style><a class="backlink" data-list href="${escape(base+'/scripts')}">${icon(ICONS.left)}剧本库</a><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${unconfirmedFinal(script)?chip('gray','入库定稿·未人工确认'):''}${facts?.method?methodChip(facts.method.value):sourceChip(facts?.source?.value)}${archived?chip('gray','已归档'):''}${state==='ok'&&script.status==='final'?`<span title="定稿了，不能直接改；组长、管理员或主人可以撤回">${pill(state,label)}</span>`:pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
+ return `<style>${SCRIPTS_CSS}</style><a class="backlink" data-list href="${escape(base+'/scripts')}">${icon(ICONS.left)}剧本库</a><div class="head"><h1>${escape(script.title)}</h1>${officialChip(script.kind)}${unconfirmedFinal(script)?chip('gray','入库定稿·未人工确认'):''}${versionsAfterFinal(script)>0?`<a class="tg c-gray" href="#versions">定稿后有 ${versionsAfterFinal(script)} 个新版本</a>`:''}${facts?.method?methodChip(facts.method.value):sourceChip(facts?.source?.value)}${archived?chip('gray','已归档'):''}${state==='ok'&&script.status==='final'?`<span title="定稿了，不能直接改；组长、管理员或主人可以撤回">${pill(state,label)}</span>`:pill(state,label)}${low?`<span class="warnline">${icon(WARN)}偏薄 ${number(Math.round(script.cpm))} 字/分钟</span>`:''}<span class="sp"></span>
 ${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(feishuScheduleHref)}">从此版本建排期</a>`:''}<a class="btn" href="${escape(here+'/download?version='+version)}">${icon(ICONS.download)}下载</a></div>
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}

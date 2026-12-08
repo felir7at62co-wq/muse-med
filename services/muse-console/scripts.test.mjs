@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 import {originsSchema,choicesOf,markOf,setTags} from './script-origins.mjs';
@@ -182,6 +182,37 @@ test('a cloud library folder with README.md and unpadded episode names is listed
 test('parseReadme falls back to the folder name and leaves unknown fields empty',()=>{
  const info=parseReadme('没有标题的说明\n- 完成集数：12 集\n',"家里家外");
  assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'checking']);
+});
+
+test('a 定稿 records which version it was, a later version shows as after it, taking it back out forgets it, and one finalized before this was kept is worked out',()=>{
+ const {db}=store();
+ const add=(key,at,text)=>addVersion(db,{scriptKey:key,meta:{title:key,kind:'transcribe',status:'checking'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
+ const {id}=add('甲',1000,'一');
+ add('甲',2000,'二');
+ finalizeScript(db,{id,account:'u1',now:2500,version:2,force:true});
+ let row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.deepEqual([row.status,row.final_version,versionsAfterFinal(row)],['final',2,0]);
+ add('甲',3000,'三');
+ add('甲',4000,'四');
+ row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.equal(row.final_version,2,'the final version stays what it was');
+ assert.equal(versionsAfterFinal(row),2);
+ assert.match(statusNote(row),/（定稿的是第 2 版），之后又多了 2 个新版本；你的修改记成新版本，等复核/);
+ unfinalizeScript(db,{id,account:'u1',now:5000});
+ row=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+ assert.deepEqual([row.status,row.final_version,versionsAfterFinal(row)],['checking',null,0]);
+ assert.doesNotMatch(statusNote(row),/定稿后|之后又多了/,'nothing about versions after a 定稿 that is gone');
+ // Finalized before the version was recorded: the last version saved before its time; an import's own 定稿: its first version.
+ const old=add('乙',1000,'一').id;add('乙',2000,'二');add('乙',9000,'三');
+ db.prepare("UPDATE scripts SET status='final',final_by='u1',final_at=2500,final_version=NULL WHERE id=?").run(old);
+ const imported=addVersion(db,{scriptKey:'folder:丙',meta:{title:'丙',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'一'}],submittedAt:1,source:'folder'}).id;
+ addVersion(db,{scriptKey:'folder:丙',meta:{title:'丙',kind:'transcribe',status:'final'},episodes:[{order:1,title:'',content:'改'}],submittedAt:2,source:'folder'});
+ db.prepare('UPDATE scripts SET final_version=NULL WHERE id=?').run(imported);
+ scriptsSchema(db);
+ assert.equal(db.prepare('SELECT final_version v FROM scripts WHERE id=?').get(old).v,2);
+ assert.equal(db.prepare('SELECT final_version v FROM scripts WHERE id=?').get(imported).v,1);
+ assert.equal(versionsAfterFinal(db.prepare('SELECT * FROM scripts WHERE id=?').get(imported)),1,'the folder\'s later copy shows as after the 定稿');
+ assert.equal(versionsAfterFinal({status:'checking',current_version:5,final_version:1}),0,'only a final script has versions after it');
 });
 
 test('a README with an acceptance record is 定稿 on it and names who accepted; one without is 待查',()=>{

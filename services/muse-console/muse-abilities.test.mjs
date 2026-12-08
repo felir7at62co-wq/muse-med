@@ -724,6 +724,24 @@ test('a script the folder library took in as 定稿 is marked as not confirmed b
  } finally{fixture.close();}
 });
 
+test('a final script with versions after the final one says so to Muse, and one without says nothing about it',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'定稿过的剧'}),quiet=seedScript(state,{title:'没变过的剧'}).id;
+  state.prepare("UPDATE scripts SET status='final',final_version=1,current_version=3 WHERE id=?").run(id);
+  state.prepare("UPDATE scripts SET status='final',final_version=1 WHERE id=?").run(quiet);
+  const lead=fixture.contextOfViewer('u2'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const listed=(await abilities.get('scripts.list').run(lead,{q:'定稿过的剧'})).rows.find(row=>row.id===id);
+  assert.equal(listed.versions_after_final,2);
+  assert.equal(listed.final_version,1);
+  assert.match(listed.status_note,/这本已经定稿（定稿的是第 1 版），之后又多了 2 个新版本；你的修改记成新版本，等复核/);
+  assert.equal((await abilities.get('scripts.read').run(lead,{id})).script.versions_after_final,2);
+  const calm=(await abilities.get('scripts.list').run(lead,{q:'没变过的剧'})).rows.find(row=>row.id===quiet);
+  assert.deepEqual([calm.versions_after_final,calm.status_note],[undefined,undefined]);
+ } finally{fixture.close();}
+});
+
 test('scripts.list takes a page size and a brief form that keeps what picks a script out',async()=>{
  const fixture=await readFixture();
  try{

@@ -156,6 +156,8 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
    // A person's 定稿 on the web stays whatever the folder's description says.
    state.prepare('UPDATE scripts SET status=CASE WHEN final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds) WHERE script_key=?')
     .run(meta.status??null,meta.platform??null,meta.workId??null,meta.episodesTotal??null,meta.durationSeconds??null,scriptKey);
+   // The version this import made final: kept when later versions come, so they show as after it.
+   state.prepare("UPDATE scripts SET final_version=current_version WHERE script_key=? AND status='final' AND final_version IS NULL").run(scriptKey);
    if(!shell&&info?.review)recordFolderReview(state,{key:scriptKey,review:info.review});
   }
   state.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?) ON CONFLICT(folder) DO UPDATE SET mtime=excluded.mtime').run(syncKey,Math.floor(mtime));
