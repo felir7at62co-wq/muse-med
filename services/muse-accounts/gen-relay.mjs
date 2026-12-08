@@ -644,10 +644,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const fen=row.cost_state==='unpriced'?null:row.cost_fen,micros=row.cost_state==='exact'&&Number.isSafeInteger(fen)&&Number.isSafeInteger(row.cost_micros)?row.cost_micros:undefined;
   return {fen:fen??null,yuan:yuan(fen),state:row.cost_state,basis:row.cost_basis??'',...micros===undefined?{}:{micros}};
  }
+ // A video's price per second at the default resolution, `by_resolution` (yuan per second for each resolution 剧变 prices, owner 12-07:
+ // clients read prices from it) and the same figures as a sentence in `basis`, whose wording clients still parse.
  function videoPrice(id){
-  const parts=[];let perSecond=null;
-  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution===VIDEO_DEFAULT_RESOLUTION||perSecond===null)perSecond=q.fen/10000;}
-  return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,basis:'剧变价目表里没有这个模型的价格'};
+  const parts=[],byResolution={};let perSecond=null;
+  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution,ratio:VIDEO_DEFAULT_RATIO});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);byResolution[resolution]=Math.round(q.fen)/10000;if(resolution===VIDEO_DEFAULT_RESOLUTION||perSecond===null)perSecond=q.fen/10000;}
+  return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,by_resolution:byResolution,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,by_resolution:{},basis:'剧变价目表里没有这个模型的价格'};
  }
  // MediaKit standard upscale per output second at ≤30 fps; 31–60 fps doubles it and higher rates quadruple it.
  const upscalePerSecond=resolution=>Math.round(mediakitUpscaleCoefficient(resolution)*MEDIAKIT_PRICES.upscaleStandardPerMinute/60*1e6)/1e6;

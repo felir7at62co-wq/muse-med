@@ -480,6 +480,7 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  assert.equal(a.state,'failed');assert.equal(a.error.kind,'upstream_unavailable');
  assert.equal(a.error.text,'出视频模型 doubao-seedance-2-0-260128 暂时不可用（余额或额度不足），可以换一个模型再试');
  assert.ok(a.error.alternatives.length>=1);assert.ok(a.error.alternatives.every(item=>item.id!=='doubao-seedance-2-0-260128'&&item.price.unit==='second'));
+ assert.ok(a.error.alternatives.every(item=>item.price.by_resolution!==null&&typeof item.price.by_resolution==='object'),'each alternative carries its price per resolution');
  assert.deepEqual({fen:a.cost.fen,state:a.cost.state},{fen:0,state:'exact'});
  mode='timeout';
  const b=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w2',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
@@ -724,7 +725,13 @@ test('models list the logical image model first, concrete models with price and 
  assert.equal(body.video.logical,undefined);
  const seedance=body.video.models.find(m=>m.id==='doubao-seedance-2-0-260128');
  assert.equal(seedance.status,'unknown');assert.equal(seedance.price.unit,'second');assert.match(seedance.price.basis,/720p 每秒约/);assert.deepEqual(seedance.resolutions,['480p','720p','1080p']);
+ // `by_resolution` carries the basis sentence's figures as numbers (yuan per second), one per priced resolution; the 480p one is the unit price.
+ const byResolution=seedance.price.by_resolution,said=Object.fromEntries([...seedance.price.basis.matchAll(/(\d+p) 每秒约 ¥([\d.]+)/g)].map(([,r,y])=>[r,y]));
+ assert.deepEqual(Object.keys(byResolution),Object.keys(said));assert.ok(Object.keys(byResolution).includes('480p'));
+ for(const [resolution,yuan] of Object.entries(byResolution)){assert.equal(typeof yuan,'number');assert.equal(yuan.toFixed(2),said[resolution]);}
+ assert.equal(seedance.price.yuan_per_unit,byResolution['480p']);
  assert.equal(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.yuan_per_unit,null);
+ assert.deepEqual(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.by_resolution,{},'a model 剧变 does not price has no figures');
  // Upscale is listed per resolution (standard tool, ≤30 fps), its single price at the resolution a submit without one gets; erase is ¥1 a minute.
  assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],max_seconds:600,
   price:{unit:'second',yuan_per_unit:0.025,basis:'标准版每分钟 ¥0.75 × 分辨率系数，30 帧以内：720p 每秒 ¥0.0125，1080p 每秒 ¥0.025，2k 每秒 ¥0.05，4k 每秒 ¥0.1；31–60 帧 ×2，60 帧以上 ×4；不选分辨率时按 1080p；按实际输出结算'},
