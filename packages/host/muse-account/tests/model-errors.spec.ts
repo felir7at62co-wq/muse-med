@@ -221,6 +221,8 @@ it('names the refused image or the size limit from the adapter ending, and nothi
     .toBe('剧变内容审核拒收；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型')
   expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (limit 16777216 bytes)'))
     .toBe('请求超过 16 MB 上限，模型网关拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
+  expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (limit 16384 bytes)'))
+    .toBe('请求超过 16 KB 上限，模型网关拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
   expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (request 8074035 bytes)'))
     .toBe('请求 7.7 MB，超过了供应商的请求大小上限；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
   expect(await message('REQUEST_TOO_LARGE', '413 Request Entity Too Large'))

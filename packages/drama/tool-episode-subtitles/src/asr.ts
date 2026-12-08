@@ -6,6 +6,7 @@
  * path-keyed receipt reuse is exact for them. A pack with a receipt is only queried or resumed under its receipt;
  * a shot whose pack ended in failure or an uncertain state stays blocked and is never packed again.
  */
+import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,7 +15,7 @@ import type { AudioAccount, AudioMediaOperations, AudioRunnerConfig, AudioRunRes
   from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
 import { extractSpeechPcm, finishAudioTranscription, probeMediaDuration, readPublishedSegments, SPEECH_SAMPLE_RATE,
   speechWavHeader, startAudioTranscriptionBatch } from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
-import { planPacks, splitPack, type MemberWords, type PackMember } from './asr-pack.ts'
+import { planPacks, splitPack, type PackMember } from './asr-pack.ts'
 import type { BlockReason, ShotTranscript } from './types.ts'
 
 /** Lifecycle of one pack manifest. */
@@ -169,7 +170,8 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
     if (result.status === 'complete' && result.output_json !== undefined) {
       const words = splitPack(await readPublishedSegments(result.output_json, signal), pack)
       for (const member of pack.members) {
-        const own = words.get(member.audio_sha256) as MemberWords
+        const own = words.get(member.audio_sha256)
+        assert(own, 'Pack result must include every member')
         const transcript: ShotTranscript = { version: 1, audio_sha256: member.audio_sha256, samples: member.samples,
           pack: { sha256: pack.sha256, receipt: result.receipt, offset_samples: member.offset_samples },
           ...(result.service_version === undefined ? {} : { service_version: result.service_version }),
@@ -227,7 +229,11 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
   }
 
   const poll = async (pack: PackManifest): Promise<PackManifest> => {
-    if (pack.receipt === undefined) return (await start([pack]))[0] as PackManifest
+    if (pack.receipt === undefined) {
+      const [started] = await start([pack])
+      assert(started, 'Starting one pack must report its state')
+      return started
+    }
     const waitMs = Math.max(0, Math.min(30_000, deadline - Date.now()))
     let result: AudioRunResult
     try {

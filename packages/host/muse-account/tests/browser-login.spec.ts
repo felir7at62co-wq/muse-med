@@ -214,6 +214,34 @@ it('revokes an issued credential after a local save failure even when revocation
 
 const PIN = 'a1b2c3d4e5f60718'
 
+it('returns the configured computers page after approval', async () => {
+  const f = await fixture({ username: 'writer', environment: 'office', workspaceLabel: 'Production' })
+  const computersUrl = f.baseUrl + '/computers'
+  const login = new MuseBrowserLogin({
+    baseUrl: f.baseUrl, sessionFile: f.sessionFile, requestTimeoutMs: 1000, fetcher: f.fetcher, computersUrl,
+  })
+  onTestFinished(() => login.dispose())
+  await login.start()
+  f.approve()
+  await expect(login.check(f.id)).resolves.toMatchObject({ state: 'signed-in', status: { computersUrl } })
+  await expect(readMuseSession(f.sessionFile, f.baseUrl)).resolves.toMatchObject({
+    environment: 'office', workspaceLabel: 'Production',
+  })
+})
+
+it('preserves the account refusal when revoking the device session fails', async () => {
+  const f = await fixture({ username: 'writer', accountId: 'ffffffffffffffff' }, PIN)
+  await f.login.start()
+  f.approve()
+  const original = f.fetcher.getMockImplementation()!
+  f.fetcher.mockImplementation(async (input, init) => {
+    if (new URL(input instanceof Request ? input.url : input).pathname === '/logout') throw new Error('revocation unavailable')
+    return await original(input, init)
+  })
+  await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'account-not-allowed' })
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toBeNull()
+})
+
 it('saves a Feishu session for the pinned account without exposing the account id', async () => {
   const f = await fixture({ username: 'writer', accountId: PIN }, PIN + '\n')
   await f.login.start()

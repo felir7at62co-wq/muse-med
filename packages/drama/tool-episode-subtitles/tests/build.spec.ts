@@ -1,5 +1,5 @@
 /** The build reuses transcripts by audio digest, corrections by content key, and lays out the clock on every call. */
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as files from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -148,28 +148,30 @@ it('reports trim of shot 2 and regenerated shot 4 as changed shots, then re-tran
 
 it('blocks an episode whose package has no approved selection or changed after approval', async () => {
   const { f, build } = await setup(2)
-  await import('node:fs/promises').then(fs => fs.rm(join(f.root, 'reviews', 'ep01-p02.json')))
+  await rm(join(f.root, 'reviews', 'ep01-p02.json'))
   await expect(localEpisodeSelection(f.root, 1, toolkit))
     .resolves.toMatchObject({ kind: 'blocked', reason: 'selection_missing', shots: [2] })
   expect(await build()).toMatchObject({ status: 'blocked', blocked: [{ episode: 1, reason: 'selection_missing', shots: [2] }] })
   expect(await build([1, 2])).toMatchObject({ blocked: [{ episode: 1, reason: 'selection_missing' }, { episode: 2, reason: 'package_missing' }] })
 })
 
-it('reports the current subtitle inputs to a draft builder after a script edit', async () => {
+it('uses the live approved picture clock and current lines when inspecting a local subtitle selection', async () => {
   const { f } = await setup(2)
-  const original = await localEpisodeSelection(f.root, 1, toolkit)
-  if (original.kind !== 'ok') throw new Error('Expected an approved episode')
-  expect(original.manifest).toBe(join(f.root, 'editing', '01-shots.json'))
-  expect(original.clock).toHaveLength(2)
-  expect(original.inputs.rules_sha256).toMatch(/^[a-f0-9]{64}$/)
-
-  await f.editLine(2, '第二句经审核更新')
+  const first = await localEpisodeSelection(f.root, 1, toolkit)
+  if (first.kind !== 'ok') throw new Error('expected an approved selection')
+  expect(first.manifest).toBe(join(f.root, 'editing', '01-shots.json'))
+  expect(first.clock).toHaveLength(2)
+  for (const digest of Object.values(first.inputs)) expect(digest).toMatch(/^[0-9a-f]{64}$/u)
+  await f.editLine(2, '剧本已修改')
   const revised = await localEpisodeSelection(f.root, 1, toolkit)
-  if (revised.kind !== 'ok') throw new Error('Expected the edited episode to stay approved')
-
-  expect(revised.inputs.lines_sha256).not.toBe(original.inputs.lines_sha256)
-  expect(revised.inputs).toMatchObject({ rules_sha256: original.inputs.rules_sha256,
-    names_sha256: original.inputs.names_sha256, decisions_sha256: original.inputs.decisions_sha256 })
+  if (revised.kind !== 'ok') throw new Error('expected editing lines to preserve the approved selection')
+  expect(revised.clock).toEqual(first.clock)
+  expect(revised.inputs).toMatchObject({
+    names_sha256: first.inputs.names_sha256, decisions_sha256: first.inputs.decisions_sha256, rules_sha256: first.inputs.rules_sha256,
+  })
+  expect(revised.inputs.lines_sha256).not.toBe(first.inputs.lines_sha256)
+  await rm(join(f.root, 'reviews', 'ep01-p02.json'))
+  expect(await localEpisodeSelection(f.root, 1, toolkit)).toEqual({ kind: 'blocked', episode: 1, reason: 'selection_missing', shots: [2] })
 })
 
 it('pages review items and rebuilds with decisions without new recognition', async () => {

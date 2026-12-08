@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MuseAsrError } from '@deepseek-ai/dsh-muse-account'
 import * as runner from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { readShotTranscript, transcribeShots, type AsrDeps, type AsrRequest } from '../src/asr.ts'
-import { extractPcm, gateway, runnerMedia, settings } from './fixture.ts'
+import { extractPcm, gateway, project, runnerMedia, settings } from './fixture.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -204,4 +205,82 @@ it('distinguishes start and poll errors from owner cancellation and keeps a resu
   })
   await expect(transcribeShots([shot], f.deps, saved, controller.signal)).rejects.toBe(cancellation)
   expect(start).toHaveBeenCalledTimes(3)
+})
+
+async function setup(shotCount = 2) {
+  const fixture = await project(shotCount)
+  onTestFinished(fixture.cleanup)
+  const service = gateway(fixture.root, fixture.script)
+  const deps: AsrDeps = {
+    root: fixture.root, account: service.account, runner: settings, pacing: { retryBudgetMs: 0 },
+    pollIntervalMs: settings.pollIntervalMs, packSeconds: 3, gapSeconds: settings.gapSeconds, maxBatchInputs: 2,
+    media: { runner: runnerMedia, extractPcm },
+  }
+  const shots = await Promise.all(Array.from({ length: shotCount }, async (_, index) => {
+    const shot = index + 1
+    return { audio_sha256: await fixture.audioSha(shot), audio: join(fixture.root, 'media', '01', `p${shot}-a${shot}.wav`) }
+  }))
+  return { deps, service, shots }
+}
+
+it('retains staged packs after sign-out and submits each pack once after sign-in', async () => {
+  const { deps, service, shots } = await setup()
+  const [first, second] = shots
+  const signedOut = { ...deps.account, status: async () => ({ state: 'signed-out' as const }) }
+  const initial = await transcribeShots([first!, first!, second!], { ...deps, account: signedOut }, { allowNew: true, waitMs: 0 })
+  expect(initial.states.get(first!.audio_sha256)).toEqual({ kind: 'blocked', reason: 'sign_in_required' })
+  expect(initial.states.get(second!.audio_sha256)).toEqual({ kind: 'pending' })
+  expect(initial.pendingPacks).toBe(2)
+  expect(service.submits).toHaveLength(0)
+
+  const resumed = await transcribeShots(shots, deps, { allowNew: false, waitMs: 0 })
+  expect(resumed.pendingPacks).toBe(2)
+  expect(resumed.newSeconds).toBe(0)
+  expect(service.submits).toEqual([[first!.audio_sha256], [second!.audio_sha256]])
+  service.complete()
+  const account = { ...deps.account, audioStatus: async (id: string) => ({
+    ...await deps.account.audioStatus(id), service_version: 'standard-v2' as const,
+  }) }
+  const complete = await transcribeShots(shots, { ...deps, account }, { allowNew: false, waitMs: 0 })
+  expect([...complete.states.values()]).toMatchObject([
+    { kind: 'ready', transcript: { service_version: 'standard-v2' } },
+    { kind: 'ready', transcript: { service_version: 'standard-v2' } },
+  ])
+  expect(service.submits).toHaveLength(2)
+})
+
+it('publishes a silent pack when a completed cloud task has no speech', async () => {
+  const { deps, service, shots } = await setup(1)
+  await transcribeShots(shots, deps, { allowNew: true, waitMs: 0 })
+  const silent = { ...deps.account, audioStatus: async (id: string) => ({ id, status: 'silent' as const }) }
+  const outcome = await transcribeShots(shots, { ...deps, account: silent }, { allowNew: false, waitMs: 0 })
+  expect(outcome.states.get(shots[0]!.audio_sha256)).toMatchObject({
+    kind: 'ready', transcript: { samples: 48_000, silent: true, words: [] },
+  })
+  expect(outcome.pendingPacks).toBe(0)
+  expect(service.submits).toHaveLength(1)
+})
+
+it.each([
+  ['sign-in-required', 'sign_in_required'],
+  ['daily_quota', 'daily_quota'],
+  ['server-not-configured', 'asr_error'],
+] as const)('reports %s with the gateway retry delay on a tracked pack', async (code, reason) => {
+  const { deps, service, shots } = await setup(1)
+  await transcribeShots(shots, deps, { allowNew: true, waitMs: 0 })
+  const audioStatus = vi.fn<typeof deps.account.audioStatus>().mockRejectedValue(new MuseAsrError(code, 17))
+  const result = await transcribeShots(shots, { ...deps, account: { ...deps.account, audioStatus } }, { allowNew: false, waitMs: 0 })
+  expect(result.states.get(shots[0]!.audio_sha256)).toEqual({ kind: 'blocked', reason })
+  expect(result.retryAfter).toBe(17)
+  expect(service.submits).toHaveLength(1)
+})
+
+it('passes the original audio to the runner extractor when no adapter is supplied', async () => {
+  const { deps, service, shots } = await setup(1)
+  const extractor = vi.spyOn(runner, 'extractSpeechPcm').mockImplementation(extractPcm)
+  onTestFinished(() => { extractor.mockRestore() })
+  const result = await transcribeShots(shots, { ...deps, media: { runner: runnerMedia } }, { allowNew: true, waitMs: 0 })
+  expect(extractor.mock.calls.map(([source]) => source)).toEqual([shots[0]!.audio])
+  expect(result.pendingPacks).toBe(1)
+  expect(service.submits).toHaveLength(1)
 })

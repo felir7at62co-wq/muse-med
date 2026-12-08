@@ -172,7 +172,8 @@ it.each([
   const h = await setup(limits)
   const result = await h.sheet({ file_paths: h.images, ocr: false })
   expect(result.isError).toBe(true)
-  expect(result.content.at(0)).toMatchObject({ type: 'text', text: expect.stringContaining(message) })
+  const error = result.content.at(0)
+  expect(error?.type === 'text' ? error.text : undefined).toContain(message)
 })
 
 it('refuses an invocation with no model route before reading an image', async () => {
@@ -181,7 +182,8 @@ it('refuses an invocation with no model route before reading an image', async ()
   const result = await executeModelToolFixture(h.ctx, { callId: ToolCallId('no-image-route'), name: 'image_contact_sheet',
     arguments: { file_paths: h.images }, signal: new AbortController().signal })
   expect(result.isError).toBe(true)
-  expect(result.content.at(0)).toMatchObject({ type: 'text', text: expect.stringContaining('requires a resolved image-capable model route') })
+  const error = result.content.at(0)
+  expect(error?.type === 'text' ? error.text : undefined).toContain('requires a resolved image-capable model route')
   expect(read).not.toHaveBeenCalled()
 })
 
