@@ -1,8 +1,6 @@
 /** Decoder resources retain their exact source and reject incomplete or changed payloads. */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { chmod, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
@@ -37,20 +35,8 @@ async function fixture(target: Bytevc2Target = 'mac-arm64', omit?: string, wrong
   const names = [bytevc2RuntimeFilename(target), 'LIBREMPEG-COPYING.AGPLv3', 'LIBREMPEG-COPYING.GPLv3',
     'LIBREMPEG-LICENSE.md', 'LIBREMPEG-NOTICE.txt', 'LIBREMPEG-X264-LICENSE.txt']
   const memberRoot = target === 'win-x64' ? 'resources/bin/' : '红果短剧.app/Contents/Resources/bin/'
-  let archive = zipSync(Object.fromEntries(names.filter(name => name !== omit).map(name =>
+  const archive = zipSync(Object.fromEntries(names.filter(name => name !== omit).map(name =>
     [memberRoot + name, name === bytevc2RuntimeFilename(target) ? binary : Buffer.from('Original notice\n')])) )
-  if (target === 'win-x64') {
-    const { path7za } = createRequire(import.meta.url)('7zip-bin') as { path7za: string }
-    const extractor = join(root, process.platform === 'win32' ? '7za.exe' : '7za')
-    await copyFile(path7za, extractor); await chmod(extractor, 0o755)
-    const memberDirectory = join(root, 'resources', 'bin'); await mkdir(memberDirectory, { recursive: true })
-    for (const name of names.filter(name => name !== omit)) {
-      await writeFile(join(memberDirectory, name), name === bytevc2RuntimeFilename(target) ? binary : Buffer.from('Original notice\n'))
-    }
-    const packed = join(root, 'fixture.7z')
-    execFileSync(extractor, ['a', '-t7z', packed, 'resources'], { cwd: root, stdio: 'ignore' })
-    archive = new Uint8Array(await readFile(packed))
-  }
   const source = Buffer.from('Exact corresponding source archive fixture\n')
   const targetInputs = { archive: { ...lock.targets[target].archive, bytes: archive.length, sha256: digest(archive) },
     source: { ...lock.targets[target].source, bytes: source.length, sha256: digest(source) },
@@ -62,10 +48,11 @@ async function fixture(target: Bytevc2Target = 'mac-arm64', omit?: string, wrong
 }
 
 it('pins one release and its matching Librempeg source for every Desktop target', () => {
-  expect(lock.release).toBe('8.5')
+  expect(lock.release).toBe('8.9')
   expect(lock.helperRevision).toBe('cb1f8f3eef84999e61b27e2d44664858179bc240')
-  expect(lock.targets['mac-arm64'].archive.sha256).toBe('df90b0632fd147505cd7120b50f1ed4760d4b6dc630d1af8988be6c98bfd3958')
-  expect(lock.targets['mac-x64'].source.sha256).toBe(lock.targets['mac-arm64'].source.sha256)
+  expect(lock.targets['mac-arm64'].archive.sha256).toBe('68ead7c6dd7e3d39addd3b7219b3dc76e8912fcb8ad3816a4c312eafc24e01dc')
+  expect(lock.targets['mac-arm64'].source).toEqual(lock.targets['win-x64'].source)
+  expect(lock.targets['mac-x64'].source).toEqual(lock.targets['win-x64'].source)
   for (const bad of [{ ...lock, release: 'latest' }, { ...lock, targets: {} },
     { ...lock, targets: { ...lock.targets, 'win-x64': { ...lock.targets['win-x64'],
       source: { ...lock.targets['win-x64'].source, url: 'https://example.com/source.tar.gz' } } } }]) {
