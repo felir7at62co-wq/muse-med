@@ -121,6 +121,21 @@ export function assetCardsOf(db,{project,scope}){
 }
 
 /**
+ * The name of each picture the cards of a drama show, by its reference: an asset's name, with the version number when the
+ * asset has more than one picture. The newest card names a picture first.
+ * @param {Array<{items:object[]}>} cards Cards from `assetCardsOf`, newest first.
+ * @returns {Map<string,string>} Reference → name.
+ */
+export function assetLabels(cards){
+ const labels=new Map();
+ for(const card of cards)for(const item of card.items){
+  const made=item.versions.filter(version=>version.ref);
+  for(const version of made)if(!labels.has(version.ref))labels.set(version.ref,made.length>1?`${item.name} · v${version.n}`:item.name);
+ }
+ return labels;
+}
+
+/**
  * Dramas that have a card the viewer may see, with the newest time, for the asset library's list.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{all:boolean,sees:Set<string>|null}} scope The viewer's scope.
