@@ -6,6 +6,7 @@ import * as Media from '../src/media.ts'
 import { PREP_SCAN_FORMAT_VERSION } from '../src/prep-key.ts'
 import { storedScanFrames } from '../src/prep-scan.ts'
 import type { PrepScanEntry } from '../src/prep-store.ts'
+import { VideoPrep } from '../src/prep.ts'
 import { scanPreparingNotice } from '../src/review.ts'
 import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
 
@@ -96,6 +97,21 @@ it('scans in the call when the background scan failed', async () => {
   expect(await scan(h, file)).toEqual(live)
   expect(counter.scans(), 'the refused background pass, then the call\'s own two passes').toBe(3)
 }, 120_000)
+
+it.each(['failed', 'settled'] as const)('scans live when preprocessing is already %s without frames', async (status) => {
+  const h = await setup(REVIEW)
+  const file = await clip(h, 'red-blue')
+  await h.load({ prepDirectory: h.prepDirectory })
+  vi.spyOn(VideoPrep.prototype, 'scanResult').mockResolvedValueOnce(status === 'failed' ? 'failed' : undefined)
+  const request = vi.spyOn(VideoPrep.prototype, 'request').mockImplementation(() => {})
+  const wait = vi.spyOn(VideoPrep.prototype, 'await').mockResolvedValue({ kind: 'settled' })
+  try {
+    const counter = scanCounter()
+    expect(await scan(h, file)).toMatchObject({ complete: false })
+    expect(counter.scans()).toBe(2)
+    expect(wait).toHaveBeenCalledTimes(status === 'settled' ? 1 : 0)
+  } finally { request.mockRestore(); wait.mockRestore() }
+}, 90_000)
 
 it('prepares the scan of every episode drama_prep reads ahead, so scanning a later episode decodes nothing', async () => {
   const h = await setup(REVIEW)
