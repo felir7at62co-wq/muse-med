@@ -471,7 +471,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }))
 
   ctx.inject(['approval'], (scope) => {
-    scope.effect(() => scope.approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+    const approval = scope.get('approval') as { allowMoneyAsks(toolName: string): () => void }
+    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
 }
 

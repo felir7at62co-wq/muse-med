@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { ApiSessionAgentResult } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -580,7 +581,7 @@ it('delivers a notice only when the controller can open its Session', async () =
   const notify = videoBatchNotifier(cold)
   const id = f.agent.session.id
   expect(await notify(id, 'first fixture notice', 'Update')).toBe(false)
-  const resolveAgent = vi.fn<Context['sessionController']['resolveAgent']>()
+  const resolveAgent = vi.fn<(sessionId: SessionId) => Promise<ApiSessionAgentResult>>()
     .mockResolvedValueOnce({ error: new RemoteError('session/not-found', 'Fixture Session was closed') })
     .mockResolvedValueOnce({ agent: f.agent })
   cold.provide('sessionController', { resolveAgent } as never)
@@ -672,7 +673,7 @@ it('preserves partial saved settings and explains a model or Bot settings failur
 
 it('uses ordinary approval when available and sends nothing when the command has no Session', async () => {
   const f = await fixture({ saved, noSpend: true })
-  const request = vi.fn<Context['approval']['request']>().mockResolvedValue('allowed-once')
+  const request = vi.fn<(decision: { agent: Agent; toolName: string }) => Promise<'allowed-once'>>().mockResolvedValue('allowed-once')
   f.ctx.provide('approval', { request } as never)
   const args = { model: saved.model, episodes: [shots('1', 1, 4)] }
   expect(await f.call('video_generate', args, false)).toMatchObject({ state: 'not-confirmed' })

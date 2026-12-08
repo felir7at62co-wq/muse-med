@@ -15,6 +15,7 @@ import { MuseDesktopBridge, type MuseDesktopTunnelOptions } from '../src/desktop
 import { MuseDesktopRemote } from '../src/desktop-remote.ts'
 import { MuseAccountService } from '../src/service.ts'
 import { apply, Config, inject as accountInject } from '../src/index.ts'
+import { MuseConsoleClient } from '../src/console.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -420,6 +421,49 @@ it('mounts opt-in feedback tools in the same account service lifetime', async ()
   await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
   await apply(ctx, Config({ baseUrl, accountHome: home, feedbackTools: true, webSearch: true }))
   expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['muse_feedback_submit', 'muse_feedback_status', 'muse_feedback_download'])
+})
+
+it('registers enabled console, knowledge and account views with their own lifetime', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const ability = vi.spyOn(MuseConsoleClient.prototype, 'ability').mockResolvedValue({ result: {} })
+  const dispose = vi.spyOn(MuseConsoleClient.prototype, 'dispose')
+  const fiber = ctx.plugin({ inject: ['tools'], apply: async (scope: Context) => {
+    await apply(scope, Config({ baseUrl, accountHome: home, consoleTools: true, knowledgeTool: true,
+      adminConsole: true, administrators: true, generationRecords: true }))
+  } })
+  await fiber.await()
+  for (const name of ['muse_console_read', 'muse_console_change', 'muse_console_card', 'muse_script_fetch', 'muse_kb']) {
+    expect(ctx.tools.get(name), name).toBeDefined()
+  }
+  const card = await executeToolFixture(ctx, { name: 'muse_console_card', arguments: { board: 'quota' },
+    callId: ToolCallId('console-quota-card'), signal: new AbortController().signal })
+  expect(card.value).toMatchObject({ board: 'quota', url: baseUrl + '/console/quota' })
+  expect(ability).toHaveBeenCalledExactlyOnceWith('quota.view', {})
+  await expect(account(ctx).adminSystems()).rejects.toMatchObject({ code: 'muse-admin/sign-in-required' })
+  await expect(account(ctx).adminAdministrators()).rejects.toMatchObject({ code: 'muse-admin/sign-in-required' })
+  await expect(account(ctx).generationJobs({})).rejects.toMatchObject({ code: 'muse-gen/sign-in-required' })
+  await fiber.dispose()
+  expect(dispose).toHaveBeenCalledTimes(1)
+  expect(ctx.tools.get('muse_console_card')).toBeUndefined()
+  expect(ctx.tools.get('muse_kb')).toBeUndefined()
+})
+
+it('mounts only the requested knowledge and generation tools without enabling the asset card', async () => {
+  const { ctx, home } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(SubprocessLocal)
+  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  await ctx.plugin(SandboxLocal)
+  await apply(ctx, Config({ baseUrl, accountHome: home, knowledgeTool: true, generationTools: true,
+    assetCard: false, videoGeneration: false }))
+  expect(ctx.tools.get('muse_kb')).toBeDefined()
+  expect(ctx.tools.get('image_generate')).toBeDefined()
+  expect(ctx.tools.get('muse_console_read')).toBeUndefined()
+  expect(ctx.tools.get('muse_asset_card')).toBeUndefined()
 })
 
 it('owns optional sandbox-backed media tool registrations with their providers', async () => {
