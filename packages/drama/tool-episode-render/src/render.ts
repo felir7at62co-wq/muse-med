@@ -307,6 +307,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       ...((strictMusic || bgm !== undefined) && input.bgmPlan !== undefined ? [input.bgmPlan] : []),
       ...(music?.generation_path === undefined ? [] : [music.generation_path]),
       ...(endingAssets === undefined ? [] : [endingAssets.audio, endingAssets.effect])]
+    if (strictSpeech && await pathExists(paths.linePlan)) {
+      await requireProjectAudioFile(input.project, paths.linePlan)
+      more.push(paths.linePlan)
+    }
     const files = [...captured, ...await Promise.all(more.map(file => readRenderResumeFile(file)))]
     if (sourceQa?.files.some((file) => {
       const path = input.sourceQaStage?.stagedPath(file.path) ?? file.path
