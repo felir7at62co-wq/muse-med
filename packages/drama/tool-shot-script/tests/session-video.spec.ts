@@ -222,6 +222,26 @@ it('uses the conversation ceiling, ignores manual overrides and rechecks 30→15
   expect(systems.every(system => JSON.stringify(system) === JSON.stringify(systems[0]))).toBe(true)
 })
 
+it('uses the HappyWan ceiling to plan 44 seconds of action plus a one-second ending', async () => {
+  const w = await workspace()
+  const catalogue: unknown = JSON.parse(await readFile(new URL('../../../jubian/jubian-api/tests/fixtures/catalogue-happywan-20261208.json',
+    import.meta.url), 'utf8'))
+  if (!Array.isArray(catalogue)) throw new Error('Expected the recorded HappyWan catalogue')
+  const f = await sessionVideoShot(w.root, { reviewMode: 'advisory', sessionVideoSelection: true }, false, false, catalogue)
+  cleanups.push(f.dispose)
+  const agent = await f.create('happywan-shot-review')
+  await f.service.select(agent, '121:720p', 0)
+  const script = join(w.root, 'happywan.txt')
+  await writeFile(script, [1, 2].map(index => speakingShot(index, '苏晚：等一下，我还没有说完。',
+    ['出镜人物：苏晚', '核心场景：后厨', '时长：22秒'])).join('\n\n'))
+  const report = await f.run(agent, { ...w.args, script, max_submit_seconds: 30 })
+  expect(report.duration_budget).toMatchObject({ source: 'session', max_submit_seconds: 45,
+    selection: { model_id: 'happywan' } })
+  expect(report.packages).toMatchObject([{ content_seconds: 44, submit_seconds: 45 }])
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  await w.unchanged()
+})
+
 it.each(['missing', 'unknown'] as const)('keeps %s model limits unknown instead of borrowing Seedance or the manual budget', async (kind) => {
   const w = await workspace()
   const f = await fixture(w.root, false)
