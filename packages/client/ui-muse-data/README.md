@@ -67,6 +67,6 @@ Using the card leaves the model prefix unchanged.
 <details>
 <summary>Maintainer notes</summary>
 
-None.
+The platform glyphs use the data station's brand colors from `ui-theme`. The drawer and conversation card use the shared control radii and apply pointer hover styles only on devices that support hover.
 
 </details>
