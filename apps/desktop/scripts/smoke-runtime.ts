@@ -546,11 +546,9 @@ export function apply(ctx) {
     if (existsSync(join(bundled, 'xiaohongshu-reference')) || skills.some(skill => skill.name === 'xiaohongshu-reference')) {
       throw new Error('desktop runtime: XHS must not ship in the product directory or skill registry')
     }
-    const requiredSkills = ['tweet-drama-core', 'tweet-drama-script-convert',
-      'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-      'tweet-drama-shot-asset-match', 'jubian-snatch',
-      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-      'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    const requiredSkills = ['anime-3d-assets', 'character-reference-library', 'protagonist-asset-sheet',
+      'tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
     for (const name of requiredSkills) {
       if (id === 'creation' && !creationSkillNames.has(name)) continue
       const skill = skills.find(value => value.name === name)
@@ -559,14 +557,14 @@ export function apply(ctx) {
       if (isAbsolute(path) || path === '..' || path.startsWith('../') || path.startsWith('..\\\\')) {
         throw new Error('desktop runtime: skill outside product bundle ' + name)
       }
-      if (name === 'shot-script-creator-16-9-3d' || name === 'shot-script-creator-9-16') {
+      if (name.startsWith('shot-script-creator-') || name === 'character-reference-library') {
         const expected = join(bundled, name, 'SKILL.md')
         phase = 'skills-get:' + name
         const loaded = await skillRegistry.get(name, { scope: handle.agent, cwd })
         if (!loaded?.content?.trim() || !loaded.path || !existsSync(expected) || !existsSync(loaded.path)
           || realpathSync.native(skill.path) !== realpathSync.native(expected)
           || realpathSync.native(loaded.path) !== realpathSync.native(expected)) {
-          throw new Error('desktop runtime: shot-writing skill did not load from its packaged resource: ' + name)
+          throw new Error('desktop runtime: skill did not load from its packaged resource: ' + name)
         }
       }
     }
