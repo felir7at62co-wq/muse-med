@@ -330,7 +330,9 @@ it.each(['partial enforcement', 'sandbox unavailable'] as const)(
     }))
     const confinement = vi.spyOn(ctx.sandbox, 'confine')
     if (cause === 'partial enforcement') {
-      confinement.mockImplementationOnce(async argv => ({ argv, enforcement: 'partial', denialSignatures: [], runnerFailureRules: [] }))
+      confinement.mockImplementationOnce(async argv => ({
+        argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+      }))
     } else {
       confinement.mockRejectedValueOnce(new Error('fixture confinement unavailable'))
     }
