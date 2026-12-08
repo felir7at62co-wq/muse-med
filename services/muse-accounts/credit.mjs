@@ -153,12 +153,15 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    if(spent>0&&wallet.available/(spent/RUNWAY_DAYS)<RUNWAY_DAYS){const notice=store.reach({account:id,step:RUNWAY_STEP});if(notice&&!reached)reached={...notice,runway:true};}
   }
   if(!reached)return;
-  const usedMicros=wallet.spent+wallet.held,left=wallet.available,name=nameOf(id);
+  // A service account (`svc-…`, such as svc-kb-embedding) has nobody behind it: its reminders go to the owner and say whose they are.
+  const service=id.startsWith('svc-');
+  const usedMicros=wallet.spent+wallet.held,left=wallet.available,name=service?`服务账号 ${nameOf(id)}`:nameOf(id);
   const text=reached.runway?`${name}，照这三天的花法，你的额度撑不过 ${RUNWAY_DAYS} 天了（还剩 ${yuanText(left)}）。生产机器人花的也在里面，用完就会停。加额度：${link(id)}`
-   :reached.step===100?`${name} 的额度用完了（共 ${yuanText(wallet.received)}）。模型、出图、出视频、转写都先停了，加了额度就能接着用。加额度：${link(id)}`
+   :reached.step===100?(service?`${name} 的额度用完了（共 ${yuanText(wallet.received)}）。用它的功能先停了，加了额度就能接着用。加额度：${link(id)}`
+    :`${name} 的额度用完了（共 ${yuanText(wallet.received)}）。模型、出图、出视频、转写都先停了，加了额度就能接着用。加额度：${link(id)}`)
    :`${name} 的额度已用到 ${reached.step}%（已用 ${yuanText(usedMicros)}，共 ${yuanText(wallet.received)}，还剩 ${yuanText(left)}）。明细和加额度：${link(id)}`;
   const lead=groupOf(id);
-  const recipients=[...new Set([id,...lead&&lead!==id&&reached.step>=80?[lead]:[]])];
+  const recipients=service?(accounts.ownerId===undefined?[]:[accounts.ownerId]):[...new Set([id,...lead&&lead!==id&&reached.step>=80?[lead]:[]])];
   Promise.resolve().then(()=>notify({accounts:recipients,text})).then(()=>store.noticeState(reached.id,'sent'),()=>store.noticeState(reached.id,'failed'));
  }
 

@@ -399,6 +399,19 @@ test('embedding tokens are booked at the list price to the account they are give
  assert.equal(store.charge('embed:off'),null);
 });
 
+test('a service account\'s reminder steps go to the owner and name the service account',async()=>{
+ const {credit,sent}=setup();
+ give(credit,'p:svc-kb-embedding',1,'svc');
+ credit.embeddingCharge('svc-kb-embedding',{requestId:'s1',model:'doubao-embedding-vision-251215',tokens:1_200_000});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(sent.length,1);assert.deepEqual(sent[0].accounts,['owner'],'nobody stands behind a service account');
+ assert.match(sent[0].text,/^服务账号 svc-kb-embedding 的额度已用到 80%（已用 ¥0\.84，共 ¥1\.00，还剩 ¥0\.16）。明细和加额度：https:\/\/x\/svc-kb-embedding$/);
+ credit.embeddingCharge('svc-kb-embedding',{requestId:'s2',model:'doubao-embedding-vision-251215',tokens:300_000});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(sent.map(message=>message.accounts),[['owner'],['owner']]);
+ assert.match(sent[1].text,/^服务账号 svc-kb-embedding 的额度用完了（共 ¥1\.00）。用它的功能先停了，加了额度就能接着用。/);
+});
+
 test('a grant from the company is booked through the receiver\'s department; leads and heads move only their own money',()=>{
  const {store,credit}=setup();
  const result=give(credit,'p:ann',100);
