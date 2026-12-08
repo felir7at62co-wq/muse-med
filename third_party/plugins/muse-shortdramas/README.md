@@ -24,4 +24,4 @@ Configure the plugin in the target profile:
 
 Work rankings cover the first source response of up to 100 works. Topic and IP lists preserve the source page and total. IP selection, ongoing adaptation and publication are separate source counts. A testing count is unknown when the source does not supply it. Existing account status codes remain source codes.
 
-This is an uninstalled candidate. Fixture tests pass, while a real authenticated request through this plugin, its packaged lifecycle, user-specific server authorization and production use still need validation.
+This is an uninstalled candidate. Fixture tests and a local authenticated read through the registered tool passed on 2026-12-08. Packaged profile loading, user-specific server authorization and production use still need validation.
