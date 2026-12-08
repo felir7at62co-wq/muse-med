@@ -4,11 +4,13 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Config } from '../src/index.ts'
 import * as Media from '../src/media.ts'
+import { VideoPrep } from '../src/prep.ts'
 import { PrepFrameStore, type PrepFrameInput } from '../src/prep-frame-store.ts'
-import { PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
+import { framesProcessingVersion, PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
 import { PrepStore } from '../src/prep-store.ts'
-import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
+import { cleanupPrepFixtures, clip, encodeClip, policy, setup, type PrepFixture } from './prep-fixture.ts'
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
@@ -123,6 +125,94 @@ async function frameStore(maxBytes: number, ttlMs = 3_600_000) {
 
 const input = (id: string, size: number): PrepFrameInput => ({ frame: { id, time: 0 }, bytes: new Uint8Array(size).fill(7),
   decodedTime: 0 })
+
+it('clears a failed frame sweep on the next scheduled pass and stops sweeping on disposal', async () => {
+  const h = await setup()
+  const prep = new VideoPrep(h.ctx, Config({ prepFrameTtlHours: 1, prepFrameMaxBytes: 10_000 }), h.prepDirectory, 'ocr', 'scan')
+  const sweep = vi.spyOn(PrepFrameStore.prototype, 'sweep')
+    .mockRejectedValueOnce(new Error('Fixture sweep interrupted')).mockResolvedValue(0)
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    await prep.prepare()
+    expect(warn).toHaveBeenCalledWith('video preprocessing could not sweep frame images: Fixture sweep interrupted')
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(sweep).toHaveBeenCalledTimes(2)
+    await prep.dispose()
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(sweep).toHaveBeenCalledTimes(2)
+  } finally {
+    await prep.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('decodes on demand when prepared images do not fit the frame budget', async () => {
+  const h = await setup(REVIEW)
+  await mkdir(join(h.root, 'drama'))
+  const file = await clip(h, 'red-blue', 'drama/source.mp4')
+  const budgetReached = Promise.withResolvers<undefined>()
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation((message) => {
+    if (String(message).includes('they do not fit prepFrameMaxBytes')) budgetReached.resolve(undefined)
+  })
+  const counter = decodeCounter()
+  try {
+    await h.load({ prepDirectory: h.prepDirectory, prepFrameMaxBytes: 1 })
+    const prepared = await h.call('drama_prep', { directory: 'drama' })
+    expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+    await budgetReached.promise
+    expect(await sets(h.prepDirectory)).toBe(0)
+    const before = counter.decodes()
+    const preview = await inspect(h, { method: 'scan', file_path: file })
+    expect(preview.frames.some(frame => frame.image !== undefined)).toBe(true)
+    expect(counter.decodes()).toBeGreaterThan(before)
+  } finally {
+    warn.mockRestore()
+  }
+}, 60_000)
+
+it('answers only cached images with matching scan positions and usable bytes', async () => {
+  const h = await setup()
+  const config = Config({ prepFrameMaxBytes: 10_000, frameFormat: 'png' })
+  const prep = new VideoPrep(h.ctx, config, h.prepDirectory, 'ocr', 'scan')
+  const version = framesProcessingVersion({ scanProcessing: 'scan', frameMaxDimension: config.frameMaxDimension,
+    frameFormat: config.frameFormat, frameJpegQuality: config.frameJpegQuality })
+  const store = new PrepFrameStore(h.prepDirectory, version, 'png', () => {}, { maxBytes: 10_000, ttlMs: 60_000, lockWaitMs: 5000 })
+  const key = PrepKey('a'.repeat(64))
+  const frame = { id: 'F00001', time: 0, reasons: ['opening' as const], exposed: false }
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  try {
+    await store.write(key, [input(frame.id, 24)])
+    const matching = await prep.frameImages(key, [frame, { ...frame, id: 'F00002' }])
+    expect([...matching.keys()]).toEqual([frame.id])
+    expect(await prep.frameImages(key, [{ ...frame, time: 1 }])).toEqual(new Map())
+    await writeFile(join(h.prepDirectory, key, 'frames', frame.id + '.png'), Buffer.alloc(24))
+    expect(await prep.frameImages(key, [frame])).toEqual(new Map())
+    expect(warn).toHaveBeenCalledWith(`video preprocessing frame ${key}/${frame.id} did not match its record and was not used`)
+  } finally {
+    await prep.dispose()
+  }
+})
+
+it('uses the complete decoder identity without a line break and supports OCR without a scan store', async () => {
+  const h = await setup()
+  const prep = new VideoPrep(h.ctx, Config({}), h.prepDirectory, 'ocr')
+  const file = join(h.root, 'source.mp4')
+  await writeFile(file, 'fixture media bytes')
+  const target = await h.ctx.fs.resolve(file)
+  const info = await h.ctx.fs.stat(target)
+  if (info === undefined) throw new Error('Missing fixture media')
+  vi.spyOn(h.ctx.subprocess, 'resolveExecutable').mockResolvedValue('fixture-ffmpeg')
+  vi.spyOn(Media, 'runMedia').mockResolvedValue({ bytes: Buffer.from('ffmpeg version fixture'), diagnostic: '' })
+  try {
+    const key = await prep.key({ target, info, policy: policy(h.root),
+      metadata: { duration_seconds: 1, width: 32, height: 32, video_codec: 'h264', has_audio: false } }, new AbortController().signal)
+    expect(key).toMatch(/^[0-9a-f]{64}$/u)
+    expect(await prep.cachedScan(key, 1)).toBeUndefined()
+  } finally {
+    await prep.dispose()
+  }
+})
 
 it('gives the least recently read set way to a new one within the budget, and refuses a set larger than the budget', async () => {
   // Each set is one 1,000-byte image plus an index of a few hundred bytes, so two sets fit and a third does not.

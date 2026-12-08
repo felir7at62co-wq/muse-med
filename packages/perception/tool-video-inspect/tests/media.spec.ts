@@ -53,6 +53,27 @@ it('terminates an inspection worker when the provider omits a required stream', 
   expect(f.cleanup).toEqual(['terminate', 'wait'])
 })
 
+it('keeps a partial next response when stdout coalesces the media worker replies', async () => {
+  const stdout = new PassThrough()
+  const requests: string[] = []
+  const stdin = new Writable({ write(chunk: Uint8Array, _encoding, complete) {
+    requests.push(Buffer.from(chunk).toString('utf8'))
+    stdout.write(requests.length === 1 ? Buffer.from('first\nsec') : Buffer.from('ond\n'))
+    complete()
+  } })
+  const f = await fixture('success', { stdout, stdin })
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    expect(Buffer.from(await worker.request('{"index":1}', limits)).toString('utf8')).toBe('first')
+    expect(Buffer.from(await worker.request('{"index":2}', limits)).toString('utf8')).toBe('second')
+    expect(requests).toEqual(['{"index":1}\n', '{"index":2}\n'])
+  } finally {
+    await worker.close()
+    stdout.destroy()
+    stdin.destroy()
+  }
+})
+
 it.each(['decoded data', 'unterminated output', 'write failure'] as const)('ends an inspection worker on %s', async (failure) => {
   const stdout = new PassThrough()
   const stdin = new Writable({ write(_chunk, _encoding, complete) {

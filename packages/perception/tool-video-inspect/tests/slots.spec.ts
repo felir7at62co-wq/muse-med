@@ -84,14 +84,43 @@ it('takes a free slot without queueing, and fails at once while every slot is bu
 })
 
 it('leaves a free slot to a caller already waiting rather than giving it to one that does not queue', async () => {
-  const { slots } = scheduler({ limit: 1, waitMs: 1000 })
+  let short = false
+  const { slots } = scheduler({ limit: 1, waitMs: 1000, shortage: () => short ? 'the available memory is below the limit' : undefined })
   const holder = await ask(slots, 'a')
   const waiting = ask(slots, 'b')
+  short = true
   holder.release()
+  short = false
+  const later = ask(slots, 'later')
   const refused = await slots.acquire({ tool: 'video_inspect', signal: never, queue: false, sessionId: 'c' })
     .catch((failure: unknown) => failure) as Error
   expect(refused.message).toContain('Video inspection is busy')
+  slots.sweep()
   ;(await waiting).release()
+  ;(await later).release()
+})
+
+it('uses the most recent completed slot times to estimate waits in minutes', async () => {
+  const { slots } = scheduler()
+  for (let count = 0; count < 41; count++) {
+    const sample = await ask(slots, 'sample')
+    await vi.advanceTimersByTimeAsync(count < 21 ? 1000 : 120_000)
+    sample.release()
+  }
+  const holder = await ask(slots, 'holder')
+  const waiting = ask(slots, 'waiting').catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(String(await waiting)).toContain('the estimated wait is about 2 minutes')
+  holder.release()
+})
+
+it('reclaims an idle slot that has no session in its diagnostic', async () => {
+  const { slots, warnings } = scheduler()
+  const holder = await ask(slots, undefined)
+  await vi.advanceTimersByTimeAsync(100_000)
+  expect(slots.sweep()).toBe(1)
+  expect(holder.signal.aborted).toBe(true)
+  expect(warnings[0]).toMatch(/^video inspection slot of video_inspect was taken back after 2 minutes/u)
 })
 
 it('gives a freed slot to a waiting caller rather than leaving it idle for a kept place whose caller is away', async () => {
@@ -235,6 +264,18 @@ it('frees a slot once however often it is released', async () => {
   next.release()
 })
 
+it('reports distinct queue positions for calls arriving in the same clock tick', async () => {
+  const { slots } = scheduler()
+  const holder = await ask(slots, 'holder')
+  const first = ask(slots, 'first').catch((error: unknown) => error)
+  const second = ask(slots, 'second').catch((error: unknown) => error)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(String(await first)).toContain('Your place in the queue is 1 of 2')
+  expect(String(await second)).toContain('Your place in the queue is 2 of 2')
+  holder.release()
+  slots.dispose()
+})
+
 it('refuses a call at once with the memory numbers while memory is short, and logs the start of the shortage once', async () => {
   let reason: string | undefined = 'Muse is using 7.5 GB of this computer\'s 8.0 GB memory (start limit 70%)'
   const { slots, warnings } = scheduler({ limit: 2, shortage: () => reason })
@@ -267,4 +308,17 @@ it('holds waiting callers while memory is short and serves them once the periodi
   expect(served).toBe(true)
   ;(await waiting).release()
   slots.dispose()
+})
+
+it('tells a caller why the queue expired when memory blocks a free slot', async () => {
+  let memoryAvailable = true
+  const { slots } = scheduler({ shortage: () => memoryAvailable ? undefined : 'the available memory is below the limit' })
+  const held = await ask(slots, 'holder')
+  const waiting = ask(slots, 'waiting').catch((error: unknown) => error)
+  memoryAvailable = false
+  held.release()
+  await vi.advanceTimersByTimeAsync(1000)
+  const message = String(await waiting)
+  expect(message).toContain('Free slots are held back because the available memory is below the limit')
+  expect(message).not.toContain('Running now:')
 })
