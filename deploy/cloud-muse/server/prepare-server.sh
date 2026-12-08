@@ -322,6 +322,15 @@ YML
   mark rehearsal
 fi
 
+# ---------- hot backup of the small state (the service keeps running; the switch then only adds what changed) ----------
+if ! done_stage hot-backup || ! usable_hot_backup > /dev/null; then
+  rm -f "$OPS/stages/hot-backup.ok"
+  say "hot backup of the small state (low priority; the stop later saves only what changed after it started)"
+  hot_backup || die "hot backup of the small state failed (see $OPS/logs/hot-backup.err)"
+  echo "hot backup bytes: $(stat -c %s "$HOT_TAR")"
+  mark hot-backup
+fi
+
 # ---------- receipt ----------
 live_plugins
 python3 - "$OPS" "$S" "$RELEASE" "$ARCHIVES" "$NEXT" "$REHEARSE" <<'PY'

@@ -2,8 +2,10 @@
 
 usage: python3 prune-backups.py [--keep N] [--apply] [--operations DIR] [--dropin-dir DIR]
 
-A release backup is `release-main-<sha10>/backup/` holding `home-state.tar`, written by switch.sh and read only by that
-release's rollback.sh. The newest N backups by `home-state.tar` time stay (default 3, the owner's choice of 2026-12-05),
+A release backup is `release-main-<sha10>/backup/` holding the small state backup, written by prepare.sh and switch.sh and read
+only by that release's rollback.sh: one `home-state.tar` (the whole thing taken at the stop), or `home-state.hot.tar` taken during prepare
+plus `home-state.delta.tar` taken at the stop. The newest N backups by the time of their newest such file stay (default 3, the owner's
+choice of 2026-12-05),
 and so does the backup of the release the unit runs, wherever it ranks. Only those `backup/` directories are removed:
 logs, dumps and receipts beside them stay, and nothing else under the operations folder is touched. Nothing is removed
 when the running release cannot be read from the drop-ins. Exits 1 at the first directory it fails to remove.
@@ -18,6 +20,7 @@ import shutil
 import sys
 import time
 
+STATE_FILES = ('home-state.tar', 'home-state.delta.tar', 'home-state.hot.tar')
 RELEASE_OPS = re.compile(r'release-main-[0-9a-f]{10}')
 EXEC_RELEASE = re.compile(r'/opt/muse/cloud/releases/\d{8}-main-([0-9a-f]{10})(?![0-9a-f])')
 
@@ -36,16 +39,21 @@ def live_short(dropin_dir: pathlib.Path) -> str:
 
 
 def backups(operations: pathlib.Path) -> list[tuple[float, int, pathlib.Path]]:
-    """(home-state.tar time, bytes, backup directory) for every release backup, newest first; links are skipped."""
+    """(time of the newest state file, bytes, backup directory) for every release backup, newest first; links are skipped."""
     found = []
     for ops in operations.iterdir():
         backup = ops / 'backup'
-        state = backup / 'home-state.tar'
         if (not RELEASE_OPS.fullmatch(ops.name) or ops.is_symlink() or not ops.is_dir() or backup.is_symlink()
-                or not backup.is_dir() or state.is_symlink() or not state.is_file()):
+                or not backup.is_dir()):
+            continue
+        states = [backup / name for name in STATE_FILES]
+        if any(state.is_symlink() for state in states):
+            continue
+        times = [state.stat().st_mtime for state in states if state.is_file()]
+        if not times:
             continue
         size = sum(entry.stat(follow_symlinks=False).st_size for entry in backup.rglob('*'))
-        found.append((state.stat().st_mtime, size, backup))
+        found.append((max(times), size, backup))
     return sorted(found, key=lambda item: item[0], reverse=True)
 
 

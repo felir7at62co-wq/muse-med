@@ -91,10 +91,19 @@ PHASE=stopped
 stop_with_report $UNIT "$PRIOR"
 [ "$(systemctl is-active $UNIT || true)" != active ] || die "service still active"
 
-say "back up small state (home without profiles, attachments, runtimes, caches; root-only)"
-tar -C "$HOME_DIR" --exclude=./profiles --exclude=./attachments --exclude=./dsh-runtimes --exclude=./cache --exclude=./.npm \
-  -cf "$OPS/backup/home-state.tar" .
-chmod 600 "$OPS/backup/home-state.tar"; ls -la "$OPS/backup/home-state.tar" | awk '{print "state backup bytes:", $5}'
+if HOT_T0=$(usable_hot_backup); then
+  say "back up small state: the hot backup of $(TZ=Asia/Shanghai date -d "@$HOT_T0" +%H:%M:%S) is there, saving only what changed since (root-only)"
+  delta_backup "$HOT_T0" || die "state delta backup failed"
+  stat -c 'state delta backup bytes: %s' "$DELTA_TAR"
+else
+  say "back up small state (no recent hot backup: the whole thing at the stop, slower; home without profiles, attachments, runtimes, caches, file-history; root-only)"
+  set +e
+  "$TAR" -C "$HOME_DIR" "${HOME_BACKUP_EXCLUDES[@]}" -cf "$FULL_TAR" .
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || [ "$rc" = 1 ] || die "state backup failed"
+  chmod 600 "$FULL_TAR"; stat -c 'state backup bytes: %s' "$FULL_TAR"
+fi
 
 say "carry the live owner layer and swap profiles"
 [ "$(sha "$LIVE/cordis.patch.yml")" = "$(r ownerLayerSHA)" ] || echo "owner layer changed since prepare; carrying the current one"

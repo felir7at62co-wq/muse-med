@@ -21,7 +21,7 @@ plan() {
   echo "live profile is the new one: $( [ -f "$LIVE/.release-$SHORT" ] && echo yes || echo no)"
   echo "new drop-in installed: $( [ -f "$NEW" ] && [ "$(sha "$NEW")" = "$(r newDropinSHA)" ] && echo yes || echo no); old drop-in backup: $( [ -f "$OLD_BACKUP" ] && echo present || echo absent)"
   echo "config backup: $( [ -f "$OPS/backup/cloud.patch.yml.before" ] && echo present || echo absent)"
-  echo "state backup: $( [ -f "$OPS/backup/home-state.tar" ] && echo present || echo absent)"
+  echo "state backup: $(state_backup_present && echo present || echo absent) (file-history is not in it: a rollback leaves it as it is)"
 }
 if [ "$CHECK_ONLY" = 1 ]; then plan; exit 0; fi
 [ "$(id -u)" = 0 ] || die "run as root"
@@ -60,8 +60,7 @@ if [ -f "$OPS/backup/cloud.patch.yml.before" ] && ! cmp -s "$CONFIG" "$OPS/backu
   cp -p "$OPS/backup/cloud.patch.yml.before" "$CONFIG"; echo "restored cloud.patch.yml"
 fi
 if [ "$RESTORE_STATE" = 1 ]; then
-  [ -f "$OPS/backup/home-state.tar" ] || die "no state backup"
-  tar -C "$HOME_DIR" -xpf "$OPS/backup/home-state.tar"; echo "restored the small state backup taken at the stop"
+  restore_home_state || die "no state backup"
 fi
 systemctl daemon-reload
 OLD_RELEASE=$(sed -n 's/^Environment=MUSE_CLOUD_RELEASE=//p' "$OLD")

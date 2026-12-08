@@ -33,7 +33,7 @@
 
 [切换脚本](switch.sh)在临时 systemd 单元中持发布锁运行。它按准备记录核对待切换配置、下一版配置目录和生效中的服务 drop-in。线上配置目录在准备之后有变动、其中有暂存待装的插件，或 `/opt/muse/cloud/operations` 下有其他操作仍在等待（其 `activate*.sh` 旁没有 `activated.ok`、`rolled-back.ok` 或 `abandoned.ok`）时，切换会停止。停服前会再查一遍。清除这些阻挡之前，先问明该项工作的负责人。空闲检查涵盖运行器批次状态、会话、待处理收件箱或队列、终端、调度及 Bot 工作。使用 `--allow-desk-turns` 放行能识别的转写工作台轮次，或使用 `--restart-busy` 记录在途工作后直接切换前，先查看完整状态。
 
-确认可停止后，脚本写入 `before.json`、停止服务并生成仅 root 可读的状态备份。随后将线上配置目录的用户自定义层复制到下一版本，保留准备结束后写入的模型设置。脚本再交换配置目录，安装发布 drop-in 与待切换的云端配置，等待新 PID 和新客户端就绪。若计划停用数据站 webhook，可在切换前创建 `$OPS/retire-station-events`。切换会备份生效中的 webhook drop-in 并关闭其密钥文件设置。回滚会恢复原 drop-in。停服后失败时默认自动回滚，可用 `--no-auto-rollback` 关闭。
+确认可停止后，脚本写入 `before.json`、停止服务并保存仅 root 可读的状态备份。准备阶段已在服务运行时（低优先级的 `hot-backup` 阶段）备好大部分，停服时只补备份开始之后改过的文件；没有六小时内的热备份时，停服时才做整份备份，很慢（2026-12-08 那次 16 GB 用了 4 分 41 秒）。备份不含 `file-history`（文件工具留的旧版副本，只增不改）：回滚不恢复它，回滚后它保持现状。随后将线上配置目录的用户自定义层复制到下一版本，保留准备结束后写入的模型设置。脚本再交换配置目录，安装发布 drop-in 与待切换的云端配置，等待新 PID 和新客户端就绪。若计划停用数据站 webhook，可在切换前创建 `$OPS/retire-station-events`。切换会备份生效中的 webhook drop-in 并关闭其密钥文件设置。回滚会恢复原 drop-in。停服后失败时默认自动回滚，可用 `--no-auto-rollback` 关闭。
 
 [检查脚本](check.sh)将正在提供的 Bot 客户端与构建产物对比，将 Bot 和会话清单与 `before.json` 对比，并检查飞书是否就绪、绑定是否与保存状态一致。它核对生效版本和配置，默认观察新 PID 和重启次数五分钟，写入 `after.json` 并在通过后生成 `checked.ok`。脚本通过管道把一次性登录链接写到 Git 主机的 `~/Muse云端登录链接.txt`，文件模式为 `0600`。只读的 `--check-only` 输出当前诊断，不发送链接，也不恢复转写运行器。`--accept-feishu-additions` 在主人同意之后接受新增的飞书聊天绑定，例如发布为聊天建的 Bot：切换前已有的每一条绑定都必须不变，取自 `before.json`，早于该开关的发布则取自 `$OPS/feishu-before.json`，它由 `gate.py bindings-from-state <state.json>` 根据保存的状态生成。不带开关时绑定必须完全相同。
 

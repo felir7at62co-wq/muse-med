@@ -104,3 +104,18 @@ def test_two_drop_ins_setting_execstart_stop_the_cleanup(prune, tmp_path):
     with pytest.raises(SystemExit, match='old.conf, release.conf'):
         prune.main(args + ['--apply'])
     assert len(backups_left(operations)) == 7
+
+
+def test_a_hot_backup_with_its_delta_counts_as_the_state_backup(prune, tmp_path):
+    operations, args = host(tmp_path)
+    backup = operations / 'release-main-0000000007' / 'backup'
+    backup.mkdir(parents=True)
+    for name in ('home-state.hot.tar', 'home-state.delta.tar'):
+        (backup / name).write_bytes(b'x' * 10)
+        os.utime(backup / name, (1_800_000_000, 1_800_000_000))
+    assert prune.main(args + ['--apply']) == 0
+    left = sorted(path.parent.name for path in operations.glob('*/backup')
+                  if any((path / name).exists() for name in prune.STATE_FILES))
+    assert 'release-main-0000000007' in left          # the newest, with no home-state.tar at all
+    assert 'release-main-0000000005' in left          # the running release
+    assert 'release-main-0000000003' not in left      # older than the newest three

@@ -34,6 +34,56 @@ say() { printf '== %s %s\n' "$(TZ=Asia/Shanghai date +%H:%M:%S)" "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
 sha() { sha256sum "$1" | cut -c1-64; }
 
+# The small state backup (rollback restores it). It holds the home except what is rebuilt, downloadable or only ever added to.
+# file-history (the file tools' old copies of files, only ever added to) is not in it: a rollback leaves file-history as it is.
+HOME_BACKUP_EXCLUDES=(--exclude=./profiles --exclude=./attachments --exclude=./dsh-runtimes --exclude=./cache --exclude=./.npm --exclude=./file-history)
+TAR=${MUSE_TAR:-tar}                       # GNU tar; a test may point this at another build
+HOT_BACKUP_MAX_AGE_S=${HOT_BACKUP_MAX_AGE_S:-21600}
+set_backup_paths() { HOT_TAR=$OPS/backup/home-state.hot.tar; DELTA_TAR=$OPS/backup/home-state.delta.tar; FULL_TAR=$OPS/backup/home-state.tar; }
+set_backup_paths
+
+# Hot backup: the same tar as the full one, taken while the service runs (low priority), so the stop only has to add what
+# changed after it started. `hot.t0` holds the time it started: every file changed after that is in the delta, which also
+# repairs any file the hot tar read half-written. tar exits 1 for "a file changed while it was read": expected here.
+hot_backup() {
+  local t0 rc; t0=$(date +%s)
+  mkdir -p "$OPS/backup" "$OPS/logs"
+  set +e
+  nice -n 19 ionice -c3 "$TAR" -C "$HOME_DIR" "${HOME_BACKUP_EXCLUDES[@]}" -cf "$HOT_TAR.part" . 2> "$OPS/logs/hot-backup.err"
+  rc=$?
+  set -e
+  if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then rm -f "$HOT_TAR.part"; return "$rc"; fi
+  mv -f "$HOT_TAR.part" "$HOT_TAR"; chmod 600 "$HOT_TAR"
+  printf '%s\n' "$t0" > "$OPS/backup/hot.t0"; chmod 600 "$OPS/backup/hot.t0"
+}
+# Prints the start time of the hot backup when there is one and it is younger than HOT_BACKUP_MAX_AGE_S; else prints nothing and fails.
+usable_hot_backup() {
+  local t0; t0=$(cat "$OPS/backup/hot.t0" 2>/dev/null) || return 1
+  [[ "$t0" =~ ^[0-9]+$ ]] && [ -f "$HOT_TAR" ] && [ $(( $(date +%s) - t0 )) -lt "$HOT_BACKUP_MAX_AGE_S" ] || return 1
+  printf '%s\n' "$t0"
+}
+# What changed since $1 (epoch seconds, by ctime or mtime, so a renamed or copied-with-old-time file counts too).
+delta_backup() {
+  local rc
+  set +e
+  "$TAR" -C "$HOME_DIR" "${HOME_BACKUP_EXCLUDES[@]}" --newer="@$1" -cf "$DELTA_TAR" .
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || [ "$rc" = 1 ] || return "$rc"
+  chmod 600 "$DELTA_TAR"
+}
+# Restore the small state: the hot backup and then the delta over it, else the one full backup.
+restore_home_state() {
+  if [ -f "$HOT_TAR" ] && [ -f "$DELTA_TAR" ]; then
+    "$TAR" -C "$HOME_DIR" -xpf "$HOT_TAR"; "$TAR" -C "$HOME_DIR" -xpf "$DELTA_TAR"; echo "restored the small state backup: hot backup, then what changed at the stop (file-history stays as it is)"
+  elif [ -f "$FULL_TAR" ]; then
+    "$TAR" -C "$HOME_DIR" -xpf "$FULL_TAR"; echo "restored the small state backup taken at the stop (file-history stays as it is)"
+  else
+    return 1
+  fi
+}
+state_backup_present() { [ -f "$FULL_TAR" ] || { [ -f "$HOT_TAR" ] && [ -f "$DELTA_TAR" ]; }; }
+
 # The one drop-in that sets ExecStart (the live release); exactly one must exist.
 exec_dropin() {
   local found; found=$(grep -l '^ExecStart=/' "$DROPIN_DIR"/*.conf 2>/dev/null || true)
