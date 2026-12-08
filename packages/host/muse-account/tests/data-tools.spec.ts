@@ -178,6 +178,8 @@ it('reads a drama\'s Douyin clips with their gains and hot comments, saves an au
   f.douyinClips.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
   expect(await f.clips({ id: 'hongguo:1' })).toEqual({ state: 'error', code: 'novel-not-offered', guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' })
   expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1', audience_summary: 'x' })).toEqual({ card: 'generic', title: 'hongguo:1', kind: 'execute' })
+  expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1' }))
+    .toEqual({ card: 'generic', title: 'hongguo:1', kind: 'read' })
 })
 
 it('retains the saved audience receipt when the following clip read times out', async () => {
@@ -201,4 +203,18 @@ it('reports growth only when a clip has readings at distinct times', async () =>
   const result = await f.clips({ id: 'hongguo:1', readings: 1 })
   expect(result).toMatchObject({ clips: [{ clipId: '11', likes: 5 }] })
   expect(JSON.stringify(result)).not.toContain('likesGained')
+})
+
+it('keeps clips visible when the station has found them without engagement readings', async () => {
+  const f = await fixture()
+  const found = { workId: 'hongguo:1', collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: null, note: null, audience: null, comments: [] }
+  f.douyinClips.mockResolvedValueOnce({ ...found,
+    clips: [{ platform: 'douyin', clipId: '22', url: 'https://www.douyin.com/video/22', title: '新切片', authorName: '作者',
+      publishedAt: null, durationMs: null, coverUrl: null, matchedBy: 'topic', firstSeenAt: found.collectedAt, latest: null, history: [] }] })
+  expect(await f.clips({ id: 'hongguo:1', audience_summary: '  ' })).toMatchObject({ clips: [{ clipId: '22', likes: null, readAt: null }] })
+  expect(f.saveAudience).not.toHaveBeenCalled()
+  f.douyinClips.mockResolvedValueOnce({ ...found, clips: [] })
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ guidance: '上次收集没有认出这部剧的切片。' })
+  f.douyinClips.mockRejectedValueOnce(new MuseDataError('sign-in-required'))
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ code: 'sign-in-required' })
 })

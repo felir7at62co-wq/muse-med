@@ -29,7 +29,6 @@ const READS = { search: 'knowledge.list', read: 'knowledge.read', links: 'knowle
 /** One `do` of the tool. */
 export type KnowledgeDo = keyof typeof READS
 const DOS = Object.keys(READS) as KnowledgeDo[]
-const isDo = (value: unknown): value is KnowledgeDo => typeof value === 'string' && Object.hasOwn(READS, value)
 
 /** Turns that read with the account's own rights; every other turn, an unplaced one included, reads only company-wide pages. */
 export const ACCOUNT_TURNS: ReadonlySet<ConsoleAsker | 'unknown'> = new Set<ConsoleAsker | 'unknown'>(['owner', 'own-schedule', 'account', 'room'])
@@ -105,8 +104,7 @@ export function mountMuseKnowledgeTool(ctx: Context, client: MuseConsoleClient):
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: `知识库 · ${args.do}`, kind: 'read' }),
     async execute(args, exec): Promise<JsonValue> {
-      const reading: unknown = args.do
-      if (!isDo(reading)) return { state: 'refused', guidance: 'do 只能是 search、read 或 links。' }
+      const reading = args.do
       const company = !ACCOUNT_TURNS.has(whoAsked(exec))
       if (company && reading === 'links') {
         return notThePersonsTurn('看公司图的关系', '公司图没有给出。', '全员能读的页照样能用 search 和 read 读。')

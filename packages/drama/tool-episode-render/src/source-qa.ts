@@ -124,15 +124,12 @@ export function createSourceQaStagedAccess(project: string, stage: string, files
     if (await realpath(stage) !== stage || await realpath(file.stagedPath) !== file.stagedPath) {
       throw new Error('Source QA stage file is not canonical')
     }
-    const before = await lstat(file.stagedPath)
-    if (!before.isFile() || before.isSymbolicLink() || before.size !== file.bytes) throw new Error('Source QA stage file changed')
+    const before = await lstat(file.stagedPath, { bigint: true })
+    if (!before.isFile() || before.isSymbolicLink() || before.size !== BigInt(file.bytes)) throw new Error('Source QA stage file changed')
     if (collect && file.bytes > 64 * 1024 * 1024) throw new Error('Source QA evidence exceeds its read limit')
     const handle = await open(file.stagedPath, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
-      const start = await handle.stat()
-      /* v8 ignore if -- the swap must land in the single lstat-to-open gap of this probe; the
-      continuous-rename regression does trigger it on some runs (proven on a Linux lane) but the
-      window is one microtask wide, so the gate counts the arm as not deterministically reachable. */
+      const start = await handle.stat({ bigint: true })
       if (!start.isFile() || start.ino !== before.ino || start.dev !== before.dev) throw new Error('Source QA stage file changed')
       const sha = createHash('sha256'), buffer = Buffer.alloc(65536), chunks: Buffer[] = []
       let size = 0
@@ -145,14 +142,14 @@ export function createSourceQaStagedAccess(project: string, stage: string, files
         if (size > file.bytes) throw new Error('Source QA stage file changed')
         if (collect) chunks.push(Buffer.from(chunk))
       }
-      const end = await handle.stat(), current = await lstat(file.stagedPath)
+      const end = await handle.stat({ bigint: true }), current = await lstat(file.stagedPath, { bigint: true })
       const digest = sha.digest('hex')
       signal.throwIfAborted()
       if (size !== file.bytes || digest !== file.sha256 || end.size !== start.size
-        || end.mtimeMs !== start.mtimeMs || end.ctimeMs !== start.ctimeMs
+        || end.mtimeNs !== start.mtimeNs || end.ctimeNs !== start.ctimeNs
         || !current.isFile() || current.isSymbolicLink() || current.ino !== start.ino || current.dev !== start.dev
         || current.size !== start.size
-        || current.mtimeMs !== start.mtimeMs || current.ctimeMs !== start.ctimeMs
+        || current.mtimeNs !== start.mtimeNs || current.ctimeNs !== start.ctimeNs
         || await realpath(stage) !== stage || await realpath(file.stagedPath) !== file.stagedPath) {
         throw new Error('Source QA stage file changed')
       }
@@ -326,10 +323,9 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
   if (evidence.ocr.text_status !== expectedStatus) fail(`OCR文字结论和实际文字行不符。text_status 须为 ${expectedStatus}。`)
 }
 
-async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
+async function evidence(project: string, value: ObjectValue, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {}): Promise<Evidence> {
   const { localRepair } = processing
-  if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
   if (value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。media_sha256 与本次所选视频的摘要不符。')
   const media = await projectFile(project, value.media_path, staged)
   if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。media_path 不是本次所选视频。')

@@ -35,8 +35,13 @@ export async function apply(ctx, config) {
     // Native package lookup and inventory both read the retained source manifest.
     const anchor = await mkdtemp(fileURLToPath(new URL('../../../apps/desktop-host/.snapshot-hongguo-', import.meta.url)))
     try {
-      await mkdir(join(anchor, 'node_modules'))
-      const linked = new Set()
+      const desktopHost = '@deepseek-ai/dsh-desktop-host'
+      const hostDirectory = fileURLToPath(new URL('../../../apps/desktop-host/', import.meta.url))
+      const self = join(anchor, 'node_modules', desktopHost)
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await mkdir(dirname(self), { recursive: true })
+      await symlink(hostDirectory, self, linkType)
+      const linked = new Set([desktopHost])
       for (const manifestUrl of [new URL('../../../apps/cli/package.json', import.meta.url),
         new URL('../../../apps/desktop-host/package.json', import.meta.url),
         new URL('../../../packages/jobs/jobs/package.json', import.meta.url)]) {
@@ -45,8 +50,7 @@ export async function apply(ctx, config) {
         for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
           if (!name.startsWith('@deepseek-ai/dsh') || linked.has(name)) continue
           await mkdir(join(anchor, 'node_modules', '@deepseek-ai'), { recursive: true })
-          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(anchor, 'node_modules', name),
-            process.platform === 'win32' ? 'junction' : 'dir')
+          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(anchor, 'node_modules', name), linkType)
           linked.add(name)
         }
       }
@@ -110,10 +114,6 @@ export async function apply(ctx, config) {
   await ctx.plugin(SnapshotLvpaopaoBridge)
   await ctx.plugin(CharacterLibraryTos, CharacterLibraryTos.Config({})).await()
   await ctx.plugin(CharacterLibrary.default).await()
-  if (ctx.get('shellEnv') === undefined) {
-    const shellEnv = await importSnapshotPackage('@deepseek-ai/dsh-shell-env', new URL('../../../apps/desktop-host/package.json', import.meta.url))
-    await ctx.plugin(shellEnv).await()
-  }
   const productCtx = ctx.extend({baseUrl: productBaseUrl})
   await productCtx.plugin(NativePreset, {
     id: presetId,

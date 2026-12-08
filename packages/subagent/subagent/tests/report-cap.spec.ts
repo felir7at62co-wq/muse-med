@@ -48,8 +48,8 @@ it('keeps text that fits and otherwise shows its start and end around a note nam
   expect((unsaved[0] as { text: string }).text).toContain('The complete report could not be saved.]')
 })
 
-it('never cuts a surrogate pair where the text is shortened', async () => {
-  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], 11, async () => undefined)
+it.each([9, 11])('keeps surrogate pairs intact with a %i-character limit', async (cap) => {
+  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], cap, async () => undefined)
   const text = (bounded[0] as { text: string }).text
   expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u)
   expect(text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u)
