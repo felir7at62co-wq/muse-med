@@ -328,6 +328,10 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       ],
       "type": "string",
     },
+    "erasure_fallback_for_key": {
+      "description": "仅去字幕备用渠道使用。填写同一原片明确被拒且未受理的原 idempotency_key，并使用新 idempotency_key。",
+      "type": "string",
+    },
     "estimate_basis": {
       "description": "本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。",
       "type": "string",
