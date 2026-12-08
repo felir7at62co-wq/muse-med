@@ -266,7 +266,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   /**
    * Stream the records export into the workspace as one new file. The target is resolved and checked against the
    * workspace before anything is written, a symbolic link or a path that leaves it is refused, an existing file is
-   * never replaced (the name gets a number instead), and a failed or oversized transfer removes what it wrote.
+   * never replaced (the name gets a number instead). Transfer cleanup only removes a file this export opened for exclusive creation.
    * @param exec - The running tool call, which owns the workspace and the cancellation signal.
    * @param args - The export's filters.
    * @returns Only the file's name, row count and size.
@@ -287,8 +287,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     let written: string | undefined
     try {
       const name = await freeName(root)
-      written = name
       const handle = await open(join(root, name), 'wx')
+      written = name
       let bytes = 0, newlines = 0
       try {
         for (;;) {
