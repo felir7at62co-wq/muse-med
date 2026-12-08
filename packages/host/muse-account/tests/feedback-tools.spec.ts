@@ -465,7 +465,7 @@ it('refuses to publish when sandbox service disappears after the workspace reche
   const data = Buffer.from('fixture'), mime = 'application/octet-stream'
   client.download.mockImplementationOnce(async (_id, _index, save) => {
     let rechecked = false
-    const lookup = vi.spyOn(scope, 'get').mockImplementation((name, strict) => {
+    const lookup = vi.spyOn(scope, 'get').mockImplementation(function (name, strict) {
       if (name === 'sandbox') {
         if (rechecked) return undefined
         rechecked = true

@@ -109,14 +109,14 @@ async function raw(socket: string, line: string, halfClose = false): Promise<Rec
 }
 
 /** Observe a real accepted connection when the command host starts its request timer. */
-function observeRequestSocket(): Promise<Socket> {
-  const { promise, resolve } = Promise.withResolvers<Socket>()
-  const setTimeout = Socket.prototype.setTimeout
-  vi.spyOn(Socket.prototype, 'setTimeout').mockImplementation(function (this: Socket, ms, callback) {
-    if (ms === 10_000) resolve(this)
-    return setTimeout.call(this, ms, callback)
+async function observeRequestSocket(): Promise<Socket> {
+  const timer = vi.spyOn(Socket.prototype, 'setTimeout')
+  return await vi.waitFor(() => {
+    const index = timer.mock.calls.findIndex(([ms]) => ms === 10_000)
+    const connection: unknown = timer.mock.contexts[index]
+    if (!(connection instanceof Socket)) throw new Error('Expected the command host to start its request timer')
+    return connection
   })
-  return promise
 }
 
 it('gives each shell call made for an agent its own credential and the socket, and none to a call without an agent', async () => {
