@@ -25,9 +25,10 @@ vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }))
 const SHORTCUT_CATALOG: readonly never[] = []
 
 const renderedTerminal = vi.hoisted(() => vi.fn(() => null))
-vi.mock('../src/client/terminal.tsx', () => ({ TerminalBody: renderedTerminal }))
+const renderedPanelTerminal = vi.hoisted(() => vi.fn(() => null))
+vi.mock('../src/client/terminal.tsx', () => ({ TerminalBody: renderedTerminal, PanelTerminal: renderedPanelTerminal }))
 
-afterEach(() => { cleanup(); renderedTerminal.mockClear() })
+afterEach(() => { cleanup(); renderedTerminal.mockClear(); renderedPanelTerminal.mockClear() })
 
 async function mountPlugin() {
   const ctx = new Context()
@@ -193,6 +194,12 @@ it('opens a terminal for the command target and refuses without a selected Sessi
 it('loads the terminal body implementation when its registered wrapper mounts', async () => {
   render(createElement(LazyTerminalBody, {} as never))
   await waitFor(() => { expect(renderedTerminal).toHaveBeenCalledOnce() })
+})
+
+it('loads the panel terminal from the same deferred chunk when its drawer opens', async () => {
+  render(createElement(LazyPanelTerminal, {} as never))
+  await waitFor(() => { expect(renderedPanelTerminal).toHaveBeenCalledOnce() })
+  expect(renderedTerminal).not.toHaveBeenCalled()
 })
 
 it('retains terminal metadata from dormant layouts and releases its inventory subscription on unload', async () => {

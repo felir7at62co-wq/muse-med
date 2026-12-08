@@ -419,7 +419,7 @@ it('hands in files from a configured folder outside the working folder, and from
   expect(text(await run(ctx, from('shared.md'), cwd))).toContain('"state":"done"')
   expect(client.handIn.mock.calls.map(([body]) => body.episodes[0]?.content)).toEqual(['# 第1集\n\n场1 日 内 书房\n林一：到了。\n', '# 第1集\n\n场1 日 内 书房\n林一：到了。\n'])
   const refused = (await run(ctx, from(join(beside, '第1集.md')), cwd)).value
-  expect(refused).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`只能交当前工作目录和 ${await realpath(shared)} 里的文件。`) })
+  expect(refused).toMatchObject({ state: 'refused', guidance: `只能交当前工作目录和 ${await realpath(shared)} 里的文件。什么都没交。` })
   // The configured folder itself is not a file.
   expect(text(await run(ctx, from(shared), cwd))).toContain('"state":"refused"')
   expect(client.handIn).toHaveBeenCalledTimes(2)
@@ -427,7 +427,7 @@ it('hands in files from a configured folder outside the working folder, and from
   const gone = join(beside, '没有')
   const missing = await setup({ options: { roots: [gone] } })
   const missingRoot = (await run(missing.ctx, refine, cwd)).value
-  expect(missingRoot).toMatchObject({ state: 'refused', guidance: expect.stringContaining(`交稿目录 ${gone} 找不到了`) })
+  expect(missingRoot).toMatchObject({ state: 'refused', guidance: `交稿目录 ${gone} 找不到了，请告诉管理员。什么都没交。` })
   expect(missing.client.handIn).not.toHaveBeenCalled()
 })
 

@@ -188,6 +188,22 @@ describe('directory-picker-browse client half', () => {
     expect(b.createDirectory).toHaveBeenCalledWith(HOME, 'fresh')
   })
 
+  it('fills the environment directory chooser while its owner is mounted', async () => {
+    const b = await bench()
+    const hole = 'workspace.environment.directoryFlow'
+    const dispose = b.slots.register({ name: 'root', children: { [hole]: { kind: 'single', scope: 'root' } } } as never, () => null)
+    try {
+      const fiber = b.ctx.plugin({ inject: [...inject], apply })
+      await fiber.await()
+      expect(b.slots.entries(hole)).toMatchObject([{ component: BrowseDirectoryFlow }])
+      await fiber.dispose()
+      expect(b.slots.entries(hole)).toEqual([])
+    } finally {
+      dispose()
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('adapts the owner conversation onto the dialog: confirm picks, dismissal cancels', async () => {
     const props = owner()
     const listDirectory = vi.fn(async (): Promise<DirectoryListing> => homeListing)

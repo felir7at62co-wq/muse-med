@@ -79,7 +79,7 @@ const cellText = (text: string): string => text.replace(LINE_BREAKS, ' ').replac
 
 /** Columns a character takes in a terminal: two for the East Asian wide ranges, one otherwise. */
 function columnsOf(character: string): number {
-  const code = character.codePointAt(0) ?? 0
+  const code = character.codePointAt(0) as number
   const wide = (code >= 0x1100 && code <= 0x115f) || (code >= 0x2e80 && code <= 0x303e) || (code >= 0x3041 && code <= 0x33ff)
     || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff) || (code >= 0xa000 && code <= 0xa4cf)
     || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f)
@@ -133,12 +133,12 @@ const padTo = (text: string, width: number, right: boolean): string => {
 function tableLines(command: MuseCliCommand, result: MuseCliFields): string[] {
   const rows = command.table.rows(result)
   const cells = rows.map(row => command.table.columns.map(column => clip(cellText(column.value(row, result)), CELL_MAX)))
-  const shown = command.table.columns.map((_, index) => cells.some(row => (row[index] ?? '') !== ''))
+  const shown = command.table.columns.map((_, index) => cells.some(row => row[index] !== ''))
   const columns = command.table.columns.filter((_, index) => shown[index])
   const kept = cells.map(row => row.filter((_, index) => shown[index]))
-  const widths = columns.map((column, index) => Math.max(widthOf(column.label), ...kept.map(row => widthOf(row[index] ?? ''))))
+  const widths = columns.map((column, index) => Math.max(widthOf(column.label), ...kept.map(row => widthOf(row[index] as string))))
   const line = (values: readonly string[]): string =>
-    values.map((value, index) => padTo(value, widths[index] ?? 0, columns[index]?.right === true)).join('  ').trimEnd()
+    values.map((value, index) => padTo(value, widths[index] as number, columns[index]?.right === true)).join('  ').trimEnd()
   return [line(columns.map(column => column.label)), ...kept.map(line)]
 }
 
@@ -167,6 +167,8 @@ export function tableText(line: MuseCliLine, result: unknown, next?: string): st
 
 const ROLES: Readonly<Record<string, string>> = { owner: '主人', admin: '管理员', lead: '组长', member: '员工' }
 
+const roleOf = (role: string): string => ROLES[role] ?? role
+
 /**
  * `muse abilities` for a person.
  * @param list - The ability list; without `me` it is a turn this account did not ask, which sees only the outside reads.
@@ -176,11 +178,11 @@ export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { 
   const rows = list.abilities.map(item => [item.name, item.kind === 'change' ? '改' : '读',
     item.available ? '能' : clip(cellText(item.reason ?? '不能'), CELL_MAX), clip(cellText(item.title), CELL_MAX)])
   const labels = ['能力', '读/改', '能用', '说明']
-  const widths = labels.map((label, index) => Math.max(widthOf(label), ...rows.map(row => widthOf(row[index] ?? ''))))
-  const line = (values: readonly string[]): string => values.map((value, index) => padTo(value, widths[index] ?? 0, false)).join('  ').trimEnd()
+  const widths = labels.map((label, index) => Math.max(widthOf(label), ...rows.map(row => widthOf(row[index] as string))))
+  const line = (values: readonly string[]): string => values.map((value, index) => padTo(value, widths[index] as number, false)).join('  ').trimEnd()
   const head = list.me === undefined
     ? '这一轮不是用户本人在 Muse 里亲手发起的，只能读选题和剧本库的只读数据（不带人名），下面只列这几项。'
-    : `${cellText(list.me.name)}（${ROLES[list.me.role] ?? list.me.role}）能用的能力。第一版命令行只读；改的能力列出来，要等第二版。`
+    : `${cellText(list.me.name)}（${roleOf(list.me.role)}）能用的能力。第一版命令行只读；改的能力列出来，要等第二版。`
   return `${[head, line(labels), ...rows.map(line)].join('\n')}\n`
 }
 
@@ -191,7 +193,7 @@ export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { 
  * @returns The text, ending in a newline.
  */
 export function whoamiText(me: { readonly id: string; readonly name: string; readonly role: string }, origin: string): string {
-  return `${cellText(me.name)}（${ROLES[me.role] ?? me.role}）· 账号 ${cellText(me.id)} · ${origin}\n`
+  return `${cellText(me.name)}（${roleOf(me.role)}）· 账号 ${cellText(me.id)} · ${origin}\n`
 }
 
 /**

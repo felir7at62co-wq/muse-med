@@ -69,6 +69,20 @@ describe('directory-picker-native client half', () => {
     await b.ctx.fiber.dispose()
   })
 
+  it.each([true, false])('uses the native environment chooser only with access %s', async (allowed) => {
+    const b = await bench(() => allowed)
+    const hole = 'workspace.environment.directoryFlow'
+    const dispose = b.slots.register({ name: 'root', children: { [hole]: { kind: 'single', scope: 'root' } } } as never, () => null)
+    try {
+      await b.ctx.plugin({ inject: [...inject], apply }).await()
+      if (allowed) expect(b.slots.entries(hole)).toMatchObject([{ component: NativeDirectoryFlow }])
+      else expect(b.slots.entries(hole)).toEqual([])
+    } finally {
+      dispose()
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('fills both directory-flow holes for declarations before or after apply, and leaves with its fiber', async () => {
     const before = await bench()
     before.declare()
