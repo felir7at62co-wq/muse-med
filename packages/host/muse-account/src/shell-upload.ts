@@ -69,7 +69,8 @@ interface OwnerAsk {
 export type ShellFileKind = 'final' | 'highlight_moment' | 'script' | 'subtitle' | 'poster' | 'lead'
 /** What one file's path says: the 剧壳 kind and episode it is sent as, or why it is not sent. */
 export type ShellFileClass =
-  | { readonly kind: ShellFileKind; readonly episode: number | null }
+  | { readonly kind: 'final'; readonly episode: number }
+  | { readonly kind: Exclude<ShellFileKind, 'final'>; readonly episode: number | null }
   | { readonly kind: null; readonly reason: string }
 
 const LABELS: Record<ShellFileKind, string> = { final: '成片', highlight_moment: '高光', script: '剧本', subtitle: '字幕', poster: '海报', lead: '主角' }
@@ -81,13 +82,11 @@ const TYPES: Record<string, string> = {
   '.doc': 'application/msword', '.txt': 'text/plain', '.srt': 'application/x-subrip', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
 }
 
-interface Item {
+type Item = Exclude<ShellFileClass, { kind: null }> & {
   readonly rel: string
   readonly path: string
   readonly name: string
   readonly size: number
-  readonly kind: ShellFileKind
-  readonly episode: number | null
   readonly type: string
 }
 interface Skipped { readonly name: string; readonly reason: string }
@@ -112,18 +111,19 @@ interface Refusal { readonly state: 'error'; readonly code: string; readonly gui
 const refusal = (code: string, guidance: string, extra: Record<string, JsonValue> = {}): Refusal => ({ state: 'error', code, guidance, ...extra })
 const isRefusal = (value: object): value is Refusal => 'state' in value && value.state === 'error'
 
-const GUIDANCE: Partial<Record<MuseConnectorFailure, string>> = {
+const STOPPING_GUIDANCE: Readonly<Partial<Record<MuseConnectorFailure, string>>> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse。',
   'not-connected': '还没连接剧壳。请用户到 设置 → 连接 → 连接器 → 剧壳 连接。',
   expired: '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。',
   'not-configured': '服务器上还没开剧壳连接器。请用户找管理员。',
   forbidden: '这部剧不是用户所在组的，不能往里传文件。',
-  'rate-limited': '调用太频繁，稍后再调一次会接着传。',
+}
+const GUIDANCE: Readonly<Partial<Record<MuseConnectorFailure, string>>> = {
+  ...STOPPING_GUIDANCE, 'rate-limited': '调用太频繁，稍后再调一次会接着传。',
 }
 const READ_ONLY = '这个文件夹不能写，记不下上传进度；为了不重复建剧，没有建剧也没有上传。请把这部剧放到能写的文件夹里再传。'
 const RECORD_UNREADABLE = `这个文件夹的上传记录（${RECORD}）读不出来；为了不重复建剧，没有继续。请用户看一下这个文件：剧壳里已经有这部剧时，填 drama_id 再调，会按剧壳里已有的文件接着传。`
 const GATEWAY_OUTDATED = '服务器上的网关还是旧版本，不能保证不重复建剧，这次没有建剧。往剧壳里已有的剧里加文件（填 drama_id）可以照常用。'
-const STOPPING: readonly MuseConnectorFailure[] = ['expired', 'not-connected', 'sign-in-required', 'not-configured', 'forbidden']
 // Failures that come before 剧壳 acted on a write: nothing was created or registered.
 const BEFORE_SHELL: readonly MuseConnectorFailure[] = ['invalid-input', 'not-connected', 'expired', 'not-configured', 'forbidden', 'rate-limited', 'sign-in-required', 'not-found']
 const definite = (error: unknown): error is MuseConnectorError => error instanceof MuseConnectorError && BEFORE_SHELL.includes(error.code)
@@ -135,21 +135,18 @@ class FileChanged extends Error {
 /** A write that 剧壳 may have carried out without an answer arriving. */
 class NoAnswer extends Error {}
 
-const CHINESE_DIGITS: Readonly<Record<string, number>> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+const CHINESE_DIGITS = '零一二三四五六七八九'
 const CHINESE_UNITS: Readonly<Record<string, number>> = { 十: 10, 百: 100, 千: 1000 }
 /** A run of Chinese numerals (十二, 二十, 一百零五); Arabic digits never reach it. */
 function chineseNumber(text: string): number {
-  let total = 0, digit = 0, seen = false
+  let total = 0, digit = 0
   for (const char of text) {
     const unit = CHINESE_UNITS[char]
     if (unit === undefined) {
-      const value = CHINESE_DIGITS[char]
-      if (value === undefined) return Number.NaN
-      digit = value
+      digit = CHINESE_DIGITS.indexOf(char.replace('〇', '零').replace('两', '二'))
     } else { total += (digit || 1) * unit; digit = 0 }
-    seen = true
   }
-  return seen ? total + digit : Number.NaN
+  return total + digit
 }
 const episodeNumber = (text: string): number | null => {
   const value = /^\d+$/u.test(text) ? Number(text) : chineseNumber(text)
@@ -181,7 +178,7 @@ function episodeOf(stem: string, loose: boolean): number | null {
   const dated = stem.replace(DATE, ' ').replace(NOT_EPISODE, ' ')
   for (const pattern of MARKED) {
     const named = new Set([...stem.matchAll(pattern)]
-      .map(match => episodeNumber(match[1] ?? '')).filter(episode => episode !== null))
+      .flatMap(match => match.slice(1)).map(episodeNumber).filter(episode => episode !== null))
     if (named.size > 1) return null
     const first = named.values().next()
     if (!first.done) return first.value
@@ -259,10 +256,12 @@ async function scan(folder: string): Promise<{ items: Item[]; skipped: Skipped[]
       if (entry.isDirectory()) { if (depth < 2) await walk(path, depth + 1); continue }
       if (!entry.isFile()) continue
       if (items.length + skipped.length >= MAX_FILES) throw new MuseConnectorError('invalid-input', `文件夹里超过 ${MAX_FILES} 个文件`)
-      const rel = relative(folder, path), found = classifyShellFile(rel), bytes = (await stat(path)).size
+      const rel = relative(folder, path), type = TYPES[extname(entry.name).toLowerCase()], bytes = (await stat(path)).size
+      if (type === undefined) { skipped.push({ name: rel, reason: '不是能传的类型' }); continue }
+      const found = classifyShellFile(rel)
       if (found.kind === null) { skipped.push({ name: rel, reason: found.reason }); continue }
       if (bytes === 0) { skipped.push({ name: rel, reason: '是空文件' }); continue }
-      items.push({ rel, path, name: entry.name, size: bytes, kind: found.kind, episode: found.episode, type: TYPES[extname(entry.name).toLowerCase()] ?? 'application/octet-stream' })
+      items.push({ ...found, rel, path, name: entry.name, size: bytes, type })
     }
   }
   await walk(folder, 0)
@@ -394,13 +393,15 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       if (started.part_urls.length !== count) throw new Error('剧壳给的分片地址数不对')
       const handle = await open(item.path, 'r')
       try {
-        let next = 0, stopped = false
+        const urls = started.part_urls.entries()
+        let stopped = false
         const worker = async (): Promise<void> => {
-          for (let index = next++; index < count && !stopped; index = next++) {
+          for (let part = urls.next(); !part.done && !stopped; part = urls.next()) {
+            const [index, url] = part.value
             const length = Math.min(PART_BYTES, item.size - index * PART_BYTES), chunk = Buffer.alloc(length)
             const { bytesRead } = await handle.read(chunk, 0, length, index * PART_BYTES)
             if (bytesRead !== length) throw new FileChanged()
-            const etag = await put(started.part_urls[index] ?? '', chunk, {}, signal)
+            const etag = await put(url, chunk, {}, signal)
             if (etag === null) throw new Error('存储没有给分片的 ETag')
             parts.push({ part_number: index + 1, etag })
           }
@@ -443,10 +444,12 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
   }
 
   // What became of a create request; a gateway that cannot say is treated as not knowing.
-  async function createState(request: CreateRequest, signal: AbortSignal): Promise<{ state: 'none' | 'uncertain' | 'created'; dramaId: string | null }> {
+  async function createState(request: CreateRequest, signal: AbortSignal): Promise<
+    { state: 'none'; dramaId: null } | { state: 'uncertain'; dramaId: null } | { state: 'created'; dramaId: string }> {
     try {
       const state = await paced(signal, async () => await client.shellCreateStatus(request.requestId))
-      return state.state === 'created' && state.drama_id === null ? { state: 'uncertain', dramaId: null } : { state: state.state, dramaId: state.drama_id }
+      if (state.state === 'created' && state.drama_id !== null) return { state: 'created', dramaId: state.drama_id }
+      return { state: state.state === 'none' ? 'none' : 'uncertain', dramaId: null }
     } catch (error) {
       if (error instanceof MuseConnectorError && error.code === 'not-found') return { state: 'uncertain', dramaId: null }
       throw error
@@ -480,9 +483,8 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
 
   async function newTarget(args: Args, folder: string, items: Item[], notes: string[], signal: AbortSignal): Promise<Target | Refusal> {
     const title = (args.title?.trim() || basename(folder)).slice(0, 100)
-    if (!title) return refusal('invalid-input', '需要剧名。')
     const finals = items.filter(item => item.kind === 'final')
-    const episodes = args.episodes ?? Math.max(0, ...finals.map(item => item.episode ?? 0))
+    const episodes = args.episodes ?? Math.max(0, ...finals.map(item => item.episode))
     if (!Number.isSafeInteger(episodes) || episodes < 1 || episodes > 5000) return refusal('invalid-input', finals.length ? 'episodes 是 1 到 5000 的整数。' : '没有成片可以数集数：新建时要写明 episodes（1 到 5000）。')
     const dramaType = DRAMA_TYPES.find(type => type === args.drama_type) ?? 'live_comic'
     const requestId = randomUUID()
@@ -516,11 +518,11 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     if (args.new_drama === true) {
       const notes: string[] = []
       if (record.dramaId !== null) notes.push(`这个文件夹之前传到第 ${record.dramaId} 号剧，这次另建一部。`)
-      if (pending?.state === 'created') notes.push(`上次建的《${pending.request.title}》已经建好了（第 ${pending.dramaId ?? ''} 号），这次另建一部。`)
+      if (pending?.state === 'created') notes.push(`上次建的《${pending.request.title}》已经建好了（第 ${pending.dramaId} 号），这次另建一部。`)
       if (pending?.state === 'uncertain') notes.push(`上次建《${pending.request.title}》没有收到剧壳的结果；${listed(await namesakes(pending.request.title, signal))}。这次另建一部。`)
       return await newTarget(args, folder, items, notes, signal)
     }
-    if (pending?.state === 'created' && pending.dramaId !== null)
+    if (pending?.state === 'created')
       return await existingTarget(pending.dramaId, record, [`上次建的第 ${pending.dramaId} 号剧已经建好了，这次接着往里传。`], true, signal, recordGone, recordClosed)
     if (pending?.state === 'uncertain') {
       const found = await namesakes(pending.request.title, signal)
@@ -533,7 +535,6 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     return await newTarget(args, folder, items, pending === undefined ? [] : [`上次建《${pending.request.title}》的请求没有发到剧壳，这次重新建。`], signal)
   }
 
-  // What is sent and what 剧壳 already holds; a file is hashed only when something there could match it.
   // What is sent and what 剧壳 already holds; a file is hashed only when something there could match it. The warnings list
   // what the person should see before saying yes: a name 剧壳 holds with other bytes, episodes repeated or missing.
   async function planFiles(target: Target, record: UploadRecord, items: Item[],
@@ -562,7 +563,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     const episodes = target.kind === 'new' ? target.episodes : target.drama.episodes
     const shellFinals = target.kind === 'new' ? [] : target.files.filter(file => file.resource_type === 'final' && file.episode !== null)
     const byEpisode = new Map<number, string[]>()
-    for (const { item } of [...send, ...held]) if (item.kind === 'final' && item.episode !== null) byEpisode.set(item.episode, [...byEpisode.get(item.episode) ?? [], shownName(item.rel)])
+    for (const { item } of [...send, ...held]) if (item.kind === 'final') byEpisode.set(item.episode, [...byEpisode.get(item.episode) ?? [], shownName(item.rel)])
     for (const [episode, names] of [...byEpisode].sort(([a], [b]) => a - b)) {
       if (names.length > 1) warnings.push(`第 ${episode} 集有 ${names.length} 个成片：${names.join('、')}。`)
       if (episodes !== null && episode > episodes) warnings.push(`${names.join('、')} 是第 ${episode} 集，超过了全剧的 ${episodes} 集。`)
@@ -570,8 +571,9 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     // A file already sent to this drama is not listed again; 剧壳 needs no second copy of one episode.
     const sentNames = new Set(Object.entries(record.files).filter(([, entry]) => entry.dramaId === (target.kind === 'new' ? '' : target.id)).map(([rel]) => rel))
     for (const { item } of send) {
-      const there = item.kind === 'final' && !sentNames.has(item.rel) ? shellFinals.filter(file => file.episode === item.episode) : []
-      if (there.length > 0) warnings.push(`第 ${item.episode ?? ''} 集在剧壳里已经有成片（${there.map(file => shownName(file.name)).join('、')}），${shownName(item.rel)} 会再传一个。`)
+      if (item.kind !== 'final' || sentNames.has(item.rel)) continue
+      const there = shellFinals.filter(file => file.episode === item.episode)
+      if (there.length > 0) warnings.push(`第 ${item.episode} 集在剧壳里已经有成片（${there.map(file => shownName(file.name)).join('、')}），${shownName(item.rel)} 会再传一个。`)
     }
     const present = new Set([...byEpisode.keys(), ...shellFinals.map(file => file.episode)])
     if (episodes !== null && byEpisode.size > 0) {
@@ -642,7 +644,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       try { state = await createState(request, signal) }
       catch (_error) { return doubt }
       if (state.state === 'none') { await forget(); return refusal('upstream-failed', '剧壳没有建成这部剧，稍后再调一次。') }
-      if (state.state === 'uncertain' || state.dramaId === null) return doubt
+      if (state.state === 'uncertain') return doubt
       // The gateway recorded the drama; an unreadable answer for it still leaves the next call to settle the request.
       const made = await dramaOf(state.dramaId, signal).catch(() => null)
       return made === null ? doubt : { request_id: request.requestId, created: true, drama: made }
@@ -774,8 +776,10 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
             try { await writeRecord(folder, record) }
             catch (_error) { return result('error', ['上传记录写不进文件夹，已经停下。让文件夹能写以后再调一次，会先对照剧壳里的文件，同名同内容的不会再传。'], { code: 'record-not-written' }) }
           } catch (error) {
-            if (error instanceof MuseConnectorError && STOPPING.includes(error.code))
-              return { ...result('error', [GUIDANCE[error.code] ?? '已停止上传。'], { code: error.code }), guidance: GUIDANCE[error.code] ?? '已停止上传。' }
+            if (error instanceof MuseConnectorError) {
+              const guidance = STOPPING_GUIDANCE[error.code]
+              if (guidance !== undefined) return { ...result('error', [guidance], { code: error.code }), guidance }
+            }
             signal.throwIfAborted()
             const reason = error instanceof MuseConnectorError ? error.reason ?? error.code
               : error instanceof Error ? error.message : String(error)
@@ -800,8 +804,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
   }))
 
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
+    const approval = scope.approval
     scope.effect(() => approval.allowMoneyAsks(SHELL_UPLOAD_TOOL), `muse-account: ${SHELL_UPLOAD_TOOL} asks under every policy`)
   })
 }
