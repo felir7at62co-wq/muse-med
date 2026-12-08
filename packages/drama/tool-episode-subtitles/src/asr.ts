@@ -14,7 +14,7 @@ import type { AudioAccount, AudioMediaOperations, AudioRunnerConfig, AudioRunRes
   from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
 import { extractSpeechPcm, finishAudioTranscription, probeMediaDuration, readPublishedSegments, SPEECH_SAMPLE_RATE,
   speechWavHeader, startAudioTranscriptionBatch } from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
-import { planPacks, splitPack, type PackMember } from './asr-pack.ts'
+import { planPacks, splitPack, type MemberWords, type PackMember } from './asr-pack.ts'
 import type { BlockReason, ShotTranscript } from './types.ts'
 
 /** Lifecycle of one pack manifest. */
@@ -78,6 +78,10 @@ const RESUMABLE = new Set(['upload_busy', 'request_rate', 'queue_full', 'provide
 function dirs(root: string) {
   const transcript = join(root, 'transcript')
   return { shots: join(transcript, 'shots'), packs: join(transcript, 'packs'), pcm: join(transcript, 'packs', 'pcm') }
+}
+
+function pcmPath(directory: string, audioSha: string): string {
+  return join(directory, `${audioSha}.pcm`)
 }
 
 /**
@@ -165,7 +169,7 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
     if (result.status === 'complete' && result.output_json !== undefined) {
       const words = splitPack(await readPublishedSegments(result.output_json, signal), pack)
       for (const member of pack.members) {
-        const own = words.get(member.audio_sha256) ?? { words: [], flags: [] }
+        const own = words.get(member.audio_sha256) as MemberWords
         const transcript: ShotTranscript = { version: 1, audio_sha256: member.audio_sha256, samples: member.samples,
           pack: { sha256: pack.sha256, receipt: result.receipt, offset_samples: member.offset_samples },
           ...(result.service_version === undefined ? {} : { service_version: result.service_version }),
@@ -223,7 +227,7 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
   }
 
   const poll = async (pack: PackManifest): Promise<PackManifest> => {
-    if (pack.receipt === undefined) return (await start([pack]))[0] ?? pack
+    if (pack.receipt === undefined) return (await start([pack]))[0] as PackManifest
     const waitMs = Math.max(0, Math.min(30_000, deadline - Date.now()))
     let result: AudioRunResult
     try {
@@ -254,9 +258,9 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
   if (fresh.length > 0 && options.allowNew) {
     const { pcm, packs } = dirs(deps.root)
     await mkdir(pcm, { recursive: true, mode: 0o700 })
-    const measured: { audio_sha256: string; samples: number; file: string }[] = []
+    const measured: { audio_sha256: string; samples: number }[] = []
     for (const [sha, audio] of fresh) {
-      const file = join(pcm, `${sha}.pcm`)
+      const file = pcmPath(pcm, sha)
       const before = await stat(audio)
       if (deps.media?.extractPcm !== undefined) await deps.media.extractPcm(audio, file, signal)
       else await extractSpeechPcm(audio, file, deps.runner, signal)
@@ -273,21 +277,21 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
         await rm(file, { force: true })
         continue
       }
-      measured.push({ audio_sha256: sha, samples, file })
+      measured.push({ audio_sha256: sha, samples })
     }
     const rate = SPEECH_SAMPLE_RATE
     const plans = planPacks(measured, Math.round(deps.packSeconds * rate), Math.round(deps.gapSeconds * rate), rate)
     const created: PackManifest[] = []
     for (const plan of plans) {
       const wav = join(packs, `${plan.sha256}.wav`)
-      await writePackWav(wav, plan.members, plan.gap_samples, measured)
+      await writePackWav(wav, plan.members, plan.gap_samples, pcm)
       const manifest: PackManifest = { version: 1, sha256: plan.sha256, rate, gap_samples: plan.gap_samples,
         members: plan.members, wav, status: 'staged' }
       await writeJson(join(packs, `${plan.sha256}.json`), manifest)
       created.push(manifest)
       newSeconds += plan.members.reduce((total, member) => total + member.samples, 0) / rate
     }
-    for (const file of measured) await rm(file.file, { force: true })
+    for (const { audio_sha256: audioSha } of measured) await rm(pcmPath(pcm, audioSha), { force: true })
     for (const pack of await start(created)) {
       settled.set(pack.sha256, pack)
       for (const member of pack.members) known.set(member.audio_sha256, pack)
@@ -308,8 +312,7 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
     ...(retryAfter === undefined ? {} : { retryAfter }), ...(wait.released ? { released: true as const } : {}) }
 }
 
-async function writePackWav(target: string, members: readonly PackMember[], gapSamples: number,
-  measured: readonly { audio_sha256: string; file: string }[]): Promise<void> {
+async function writePackWav(target: string, members: readonly PackMember[], gapSamples: number, pcm: string): Promise<void> {
   const dataBytes = members.reduce((total, member) => total + (member.samples + gapSamples) * 2, 0)
   const temporary = `${target}.${String(process.pid)}.tmp`
   const handle = await open(temporary, 'w', 0o600)
@@ -317,10 +320,8 @@ async function writePackWav(target: string, members: readonly PackMember[], gapS
     await handle.write(speechWavHeader(dataBytes))
     const silence = Buffer.alloc(gapSamples * 2)
     for (const member of members) {
-      const source = measured.find(row => row.audio_sha256 === member.audio_sha256)
-      if (source === undefined) throw new Error('Pack member PCM is missing')
-      const pcm = await readFile(source.file)
-      await handle.write(pcm.subarray(0, member.samples * 2))
+      const samples = await readFile(pcmPath(pcm, member.audio_sha256))
+      await handle.write(samples.subarray(0, member.samples * 2))
       await handle.write(silence)
     }
   } finally { await handle.close() }
