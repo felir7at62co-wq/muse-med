@@ -2,7 +2,7 @@
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { readEpisodeDigest } from './episode-digest.ts'
+import { openEpisodeInput, readEpisodeDigest } from './episode-digest.ts'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/cordis'
@@ -314,10 +314,7 @@ function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
  * @returns Exact SHA, byte count and current file version, without the provider download ceiling.
  */
 export async function hashEpisodeFile(path: string, signal: AbortSignal): Promise<EpisodeFileVersion> {
-  signal.throwIfAborted()
-  const before = await lstat(path, { bigint: true })
-  if (!before.isFile()) throw new Error('Episode input must be a regular file')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const { file, before } = await openEpisodeInput(path, signal)
   try {
     const opened = await file.stat({ bigint: true })
     if (!opened.isFile() || !sameFileVersion(before, opened)) {

@@ -1,14 +1,13 @@
 /** Project-owned episode admission and arm-before-running journal adapter. */
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { lstat, realpath, mkdir, open, link, unlink, readdir } from 'node:fs/promises'
+import { lstat, realpath, mkdir, link, unlink, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { attemptIdentitySchema, executionIdentitySchema, runningExecutionSchema,
   executionDrainSchema, episodeHashSchema, readEpisodeRecord } from './episode-delivery.ts'
-import { readEpisodeDigest } from './episode-digest.ts'
+import { openEpisodeInput, readEpisodeDigest } from './episode-digest.ts'
 import type { AttemptIdentity, ExecutionIdentity, EpisodeApprovedSource, EpisodeExecutionId,
   RunningExecution, Sha256 } from './episode-delivery.ts'
 import type { VideoRecoveryDigest } from './types.ts'
@@ -139,10 +138,7 @@ async function directory(path: string): Promise<void> {
 }
 
 async function hashFile(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number; version: FileVersion }> {
-  signal?.throwIfAborted()
-  const before = await lstat(path, { bigint: true })
-  if (!before.isFile()) throw new Error('Episode input must be a regular file')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const { file, before } = await openEpisodeInput(path, signal)
   try {
     const opened = await file.stat({ bigint: true })
     if (opened.dev !== before.dev || opened.ino !== before.ino || !opened.isFile()) {
