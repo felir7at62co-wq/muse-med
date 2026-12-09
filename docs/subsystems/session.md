@@ -1325,6 +1325,13 @@ async tasks(main: Agent): Promise<RoutingTaskList>
  * @returns task in finishing state; completion is published after quiescence.
  */
 report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>
+
+/**
+ * Recognize the exact current worker assignment for an explicitly unattended production request.
+ * @param agent - The live Host tool execution owner, including a child of the assigned worker.
+ * @returns Whether the current assignment has consumed its own original request and brief.
+ */
+isUnattendedProduction(agent: Agent): boolean
 ```
 
 Types: [Agent](core.md) · [ImageAttachmentRef](attachment.md) · [SessionId](core.md) · [ToolCallId](core.md)

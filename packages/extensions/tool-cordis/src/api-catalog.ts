@@ -3941,6 +3941,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }],
         returns: 'task in finishing state; completion is published after quiescence.',
       },
+      {
+        signature: 'isUnattendedProduction(agent: Agent): boolean',
+        description: 'Recognize the exact current worker assignment for an explicitly unattended production request.',
+        parameters: [{ name: 'agent', description: 'The live Host tool execution owner, including a child of the assigned worker.' }],
+        returns: 'Whether the current assignment has consumed its own original request and brief.',
+      },
     ],
   },
   {
