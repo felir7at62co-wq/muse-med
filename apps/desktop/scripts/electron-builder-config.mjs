@@ -81,6 +81,7 @@ export function createElectronBuilderConfig(
     '**/@deepseek-ai/dsh-desktop-host/presets/cordis/skills/**', '**/@openai/codex*/**',
     '**/ds-bot/office.js', '**/ds-bot/link.js',
     ...packagesWindows ? ['**/@deepseek-ai/dsh-tool-video-inspect/scripts/**'] : [],
+    ...packagesMacOS ? ['**/@deepseek-ai/dsh-tool-video-inspect/scripts/ocr_bridge.py'] : [],
     '**/muse-douyin-download/python/**', '**/muse-hongguo-download/**',
     '**/muse-reverse-tools/resources/**', '**/muse-fanqie-download/python/**', '**/muse-lvpaopao/native/**',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,

@@ -163,9 +163,11 @@ function fixture(packaged = false) {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, '# fixture')
   }
-  const ocrBridge = unpacked(join(root, 'node_modules/@deepseek-ai/dsh-tool-video-inspect/scripts/ocr_bridge.ps1'))
-  mkdirSync(dirname(ocrBridge), { recursive: true })
-  writeFileSync(ocrBridge, '# fixture')
+  for (const script of ['ocr_bridge.ps1', 'ocr_bridge.py']) {
+    const path = unpacked(join(root, 'node_modules/@deepseek-ai/dsh-tool-video-inspect/scripts', script))
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, '# fixture')
+  }
   for (const name of ['office-docx', 'office-xlsx', 'office-pptx']) {
     const path = unpacked(join(root, 'node_modules/@deepseek-ai/dsh-desktop-host/skills', name, 'SKILL.md'))
     mkdirSync(dirname(path), { recursive: true })
@@ -890,12 +892,14 @@ it('rejects WeChat acquisition without its packaged Windows bridge', async () =>
   await expect(f.apply(f.ctx)).rejects.toThrow('missing WeChat helper win_bridge.ps1')
 })
 
-it.runIf(process.platform === 'win32')('rejects an installed runtime without its packaged video OCR bridge', async () => {
+it.runIf(process.platform === 'win32' || process.platform === 'darwin')('rejects an installed runtime with its video OCR bridge only inside ASAR', async () => {
   const f = fixture(true)
-  const script = join(f.root, 'node_modules/@deepseek-ai/dsh-tool-video-inspect/scripts/ocr_bridge.ps1')
-    .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
-  rmSync(script)
-  await expect(f.apply(f.ctx)).rejects.toThrow('missing packaged video OCR bridge')
+  const script = process.platform === 'win32' ? 'ocr_bridge.ps1' : 'ocr_bridge.py'
+  const archived = join(f.root, 'node_modules/@deepseek-ai/dsh-tool-video-inspect/scripts', script)
+  rmSync(archived.replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2'))
+  mkdirSync(dirname(archived), { recursive: true })
+  writeFileSync(archived, '# fixture')
+  await expect(f.apply(f.ctx)).rejects.toThrow('missing packaged video OCR bridge ' + script)
 })
 
 it('rejects extra agent-local tools in the minimal preset', async () => {
