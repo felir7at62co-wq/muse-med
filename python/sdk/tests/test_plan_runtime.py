@@ -192,7 +192,10 @@ def test_no_review_provider_keeps_plan_mode_and_reports_tool_failure(tmp_path: P
         _wait_activity(runtime, session)
         first, second = runtime.model.captured()
         assert _GUIDANCE in _effective_system(first) and _GUIDANCE in _effective_system(second)
-        assert "no connected client is showing this session, so a question card cannot be answered" in str(second["messages"])
+        assert (
+            "Error: no connected client is showing this session, so a question card cannot be answered; "
+            "ask the question in your reply instead, or in a Bot conversation use ask_user"
+        ) in str(second["messages"])
         _command(runtime, session, "/plan off")
     events = _read_events(runtime.logs)
     [result] = _of_type(events, "tool/result")

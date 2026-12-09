@@ -1508,94 +1508,129 @@ it('takes back the slot of a Session that ended while its inspection still holds
   expect((await waiting).isError).toBe(false)
 }, 30_000)
 
-it('serves callers that find every slot busy in arrival order once slots free within slotWaitMs', async () => {
-  const h = await setup({ maxConcurrent: 1, slotWaitMs: 20_000 })
-  const entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>()
+function pauseFrameInspection(h: Awaited<ReturnType<typeof setup>>) {
+  const entered = Promise.withResolvers<undefined>()
+  const resume = Promise.withResolvers<undefined>()
   vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (provider, model) => {
     entered.resolve(undefined)
-    await gate.promise
+    await resume.promise
     return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
   })
-  const timers = vi.spyOn(globalThis, 'setTimeout')
-  const waits = () => timers.mock.calls.filter(call => call[1] === 20_000).length
-  const first = h.call({})
-  await entered.promise
-  const finished: string[] = []
-  const second = h.call({ method: 'metadata' }).then((result) => { finished.push('second'); return result })
-  await vi.waitFor(() => { expect(waits()).toBe(1) })
-  const third = h.call({ method: 'metadata' }).then((result) => { finished.push('third'); return result })
-  await vi.waitFor(() => { expect(waits()).toBe(2) })
-  gate.resolve(undefined)
-  expect((await first).isError).toBe(false)
-  expect((await second).isError).toBe(false)
-  expect((await third).isError).toBe(false)
-  expect(finished).toEqual(['second', 'third'])
+  const result = h.call({ frame_count: 1 })
+  const ready = Promise.race([entered.promise, result.then(() => { throw new Error('Inspection ended before holding a slot') })])
+  return { result, ready, resume: () => { resume.resolve(undefined) } }
+}
+
+function observeSlotTimers(waitMs: number, count: number) {
+  const requests = Array.from({ length: count }, () => Promise.withResolvers<undefined>())
+  const schedule = globalThis.setTimeout.bind(globalThis)
+  let next = 0
+  const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args: unknown[]) => {
+    const handle = schedule(callback, delay, ...args)
+    if (delay === waitMs) {
+      requests[next]?.resolve(undefined)
+      next += 1
+    }
+    return handle
+  })
+  return { requests: requests.map(request => request.promise), timers }
+}
+
+it('serves callers that find every slot busy in arrival order once slots free within slotWaitMs', async () => {
+  const h = await setup({ maxConcurrent: 1, slotWaitMs: 20_000 })
+  const first = pauseFrameInspection(h)
+  const pending: Promise<unknown>[] = [first.result]
+  try {
+    await first.ready
+    const { requests: [secondQueued, thirdQueued] } = observeSlotTimers(20_000, 2)
+    const finished: string[] = []
+    const second = h.call({ method: 'metadata' }).then((result) => { finished.push('second'); return result })
+    pending.push(second)
+    await secondQueued
+    const third = h.call({ method: 'metadata' }).then((result) => { finished.push('third'); return result })
+    pending.push(third)
+    await thirdQueued
+
+    first.resume()
+    expect((await first.result).isError).toBe(false)
+    expect((await second).isError).toBe(false)
+    expect((await third).isError).toBe(false)
+    expect(finished).toEqual(['second', 'third'])
+  } finally {
+    first.resume()
+    await Promise.allSettled(pending)
+  }
 }, 30_000)
 
 it('tells a caller to call again when no slot frees within slotWaitMs, and stops waiting on cancellation', async () => {
   const h = await setup({ maxConcurrent: 1, slotWaitMs: 1500 })
-  const entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>()
-  vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (provider, model) => {
-    entered.resolve(undefined)
-    await gate.promise
-    return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
-  })
-  const first = h.call({})
-  await entered.promise
-  const late = await h.call({ method: 'metadata' })
-  expect(late.isError).toBe(true)
-  expect(late.error?.info).toEqual({ name: 'HarnessError', code: 'VIDEO_INSPECT_BUSY' })
-  expect(late.content[0]?.type).toBe('text')
-  expect(late.error?.message).toContain('Video inspection is busy: all 1 inspection slots are in use '
-    + 'and none was freed within 1.5 seconds. Call the tool again; the frames you are currently viewing remain in your context.')
-  const timers = vi.spyOn(globalThis, 'setTimeout')
+  const first = pauseFrameInspection(h)
   const controller = new AbortController()
-  // OCR reads and probes its source before it waits; only its frame decoding and recognition need a slot.
-  mockWindowsOcr()
-  const cancelled = h.ocr({ end_seconds: 1 }, controller.signal)
-  await vi.waitFor(() => { expect(timers.mock.calls.some(call => call[1] === 1500)).toBe(true) })
-  controller.abort(new Error('Stop waiting'))
-  const stopped = await cancelled
-  expect(stopped.isError).toBe(true)
-  expect(JSON.stringify(stopped.content)).not.toContain('VIDEO_INSPECT_BUSY')
-  gate.resolve(undefined)
-  expect((await first).isError).toBe(false)
-  expect((await h.call({ method: 'metadata' })).isError).toBe(false)
+  const pending: Promise<unknown>[] = [first.result]
+  try {
+    await first.ready
+    const late = await h.call({ method: 'metadata' })
+    expect(late.isError).toBe(true)
+    expect(late.error?.info).toEqual({ name: 'HarnessError', code: 'VIDEO_INSPECT_BUSY' })
+    expect(late.content[0]?.type).toBe('text')
+    expect(late.error?.message).toContain('Video inspection is busy: all 1 inspection slots are in use '
+      + 'and none was freed within 1.5 seconds. Call the tool again; the frames you are currently viewing remain in your context.')
+
+    // OCR probes before queuing. Observe the scheduler request after the probe rather than polling for its timer.
+    mockWindowsOcr()
+    const { requests: [queued] } = observeSlotTimers(1500, 1)
+    const cancelled = h.ocr({ end_seconds: 1 }, controller.signal)
+    pending.push(cancelled)
+    await Promise.race([queued, cancelled.then(() => { throw new Error('OCR ended before requesting a slot') })])
+    controller.abort(new Error('Stop waiting'))
+    const stopped = await cancelled
+    expect(stopped.isError).toBe(true)
+    expect(JSON.stringify(stopped.content)).not.toContain('VIDEO_INSPECT_BUSY')
+    first.resume()
+    expect((await first.result).isError).toBe(false)
+    expect((await h.call({ method: 'metadata' })).isError).toBe(false)
+  } finally {
+    controller.abort()
+    first.resume()
+    await Promise.allSettled(pending)
+  }
 }, 30_000)
 
 it('skips a cancelled waiter after handoff and leaves the slot available for the next caller', async () => {
   const h = await setup({ maxConcurrent: 1, slotWaitMs: 20_000 })
-  const entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>()
-  vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockImplementationOnce(async (provider, model) => {
-    entered.resolve(undefined)
-    await gate.promise
-    return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
-  })
-  const first = h.call({})
-  await entered.promise
+  const first = pauseFrameInspection(h)
   const controller = new AbortController()
-  mockWindowsOcr()
-  const timers = vi.spyOn(globalThis, 'setTimeout')
-  const immediate = globalThis.clearTimeout
-  let readsAtCancellation: number | undefined
-  const reads = vi.spyOn(h.ctx.fs, 'resolve')
-  vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
-    immediate(timer)
-    if (timers.mock.results.some((result, index) => timers.mock.calls[index]?.[1] === 20_000
-      && result.type === 'return' && result.value === timer)) {
-      readsAtCancellation = reads.mock.calls.length
-      controller.abort(new Error('Cancelled at handoff'))
-    }
-  })
-  const waiting = h.ocr({ end_seconds: 1 }, controller.signal)
-  const queued = () => timers.mock.calls.some(call => call[1] === 20_000)
-  await vi.waitFor(() => { expect(queued()).toBe(true) })
-  gate.resolve(undefined)
-  expect((await first).isError).toBe(false)
-  expect((await waiting).isError).toBe(true)
-  expect(readsAtCancellation).toBeDefined()
-  expect(reads.mock.calls).toHaveLength(readsAtCancellation!)
-  expect((await h.call({ method: 'metadata' })).isError).toBe(false)
+  const pending: Promise<unknown>[] = [first.result]
+  try {
+    await first.ready
+    mockWindowsOcr()
+    const { requests: [queued], timers } = observeSlotTimers(20_000, 1)
+    const clear = globalThis.clearTimeout
+    let readsAtCancellation: number | undefined
+    const reads = vi.spyOn(h.ctx.fs, 'resolve')
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation((timer) => {
+      clear(timer)
+      if (timers.mock.results.some((result, index) => timers.mock.calls[index]?.[1] === 20_000
+        && result.type === 'return' && result.value === timer)) {
+        readsAtCancellation = reads.mock.calls.length
+        controller.abort(new Error('Cancelled at handoff'))
+      }
+    })
+    const waiting = h.ocr({ end_seconds: 1 }, controller.signal)
+    pending.push(waiting)
+    await Promise.race([queued, waiting.then(() => { throw new Error('OCR ended before requesting a slot') })])
+
+    first.resume()
+    expect((await first.result).isError).toBe(false)
+    expect((await waiting).isError).toBe(true)
+    expect(readsAtCancellation).toBeDefined()
+    expect(reads.mock.calls).toHaveLength(readsAtCancellation!)
+    expect((await h.call({ method: 'metadata' })).isError).toBe(false)
+  } finally {
+    controller.abort()
+    first.resume()
+    await Promise.allSettled(pending)
+  }
 }, 30_000)
 
 it('rejects an unresolved image route, while metadata remains callable without an agent', async () => {

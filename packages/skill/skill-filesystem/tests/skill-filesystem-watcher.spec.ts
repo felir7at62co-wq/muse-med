@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { renameSync, type Stats } from 'node:fs'
-import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import * as files from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 
@@ -711,6 +712,7 @@ describe('skill-filesystem recursive watch strategy', () => {
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'watched-skill')
     const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['watched-skill'])
     expect(watcherHarness.watchers).toHaveLength(0)
     expect(watcherHarness.nativeWatches).toHaveLength(1)
@@ -719,6 +721,7 @@ describe('skill-filesystem recursive watch strategy', () => {
     expect(native.options).toMatchObject({ recursive: true, persistent: true })
     let invalidations = 0
     ctx.on('skills/change', () => { invalidations += 1 })
+    const waitForChanges = (count: number) => vi.waitFor(() => { expect(invalidations).toBe(count) }, { timeout: 5_000 })
 
     await writeFile(join(root, 'notes.txt'), 'x')
     await writeFile(join(root, 'watched-skill/references.md'), 'x')
@@ -729,24 +732,19 @@ describe('skill-filesystem recursive watch strategy', () => {
 
     native.listener('change', join('watched-skill', 'SKILL.md'))
     native.listener('change', join('watched-skill', 'SKILL.md'))
-    await quiet()
-    expect(invalidations).toBe(1)
+    await waitForChanges(1)
 
     await writeSkill(root, 'added-skill')
     native.listener('rename', 'added-skill')
-    await quiet()
-    expect(invalidations).toBe(2)
+    await waitForChanges(2)
     await rm(join(root, 'added-skill'), { recursive: true })
     native.listener('rename', 'added-skill')
-    await quiet()
-    expect(invalidations).toBe(3)
+    await waitForChanges(3)
     await rm(join(root, 'watched-skill/SKILL.md'))
     native.listener('rename', join('watched-skill', 'SKILL.md'))
-    await quiet()
-    expect(invalidations).toBe(4)
+    await waitForChanges(4)
     native.listener('rename', null)
-    await quiet()
-    expect(invalidations).toBe(5)
+    await waitForChanges(5)
 
     native.emitter.emit('error', new Error('native watch failed'))
     await vi.waitFor(() => { expect(watcherHarness.nativeWatches).toHaveLength(2) })
@@ -775,6 +773,74 @@ describe('skill-filesystem recursive watch strategy', () => {
       expect(watcherHarness.watchFiles.some(control => control.path === native.path)).toBe(true)
     })
     await dispose()
+  })
+
+  it('keeps the existing watcher when a root stat still identifies the same directory', async () => {
+    const target = await tempDir('skill-watch-same-root')
+    const home = join(await tempDir('skill-watch-root-alias'), 'home')
+    await symlink(target, home, process.platform === 'win32' ? 'junction' : 'dir')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
+    await ctx.skills.list()
+    const native = watcherHarness.nativeWatches[0]!
+    const observed = await stat(root)
+    expect(native.path).toBe(await realpath(root))
+    const rootWatch = watcherHarness.watchFiles.find(control => control.path === root)!
+    const changed = vi.fn()
+    ctx.on('skills/change', changed)
+
+    rootWatch.listener(observed, observed)
+    await quiet()
+
+    expect(watcherHarness.nativeWatches).toHaveLength(1)
+    expect(native.closeCalls).toBe(0)
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('discards a native observation that finishes after its provider is disposed', async () => {
+    const home = await tempDir('skill-watch-disposed-observation')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    await ctx.skills.list()
+    const started = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+    const readFileInfo = files.lstat
+    const read = vi.spyOn(files, 'lstat').mockImplementationOnce(async (...args) => {
+      started.resolve(undefined)
+      await release.promise
+      return await readFileInfo(...args)
+    })
+    onTestFinished(async () => { release.resolve(undefined); read.mockRestore(); await dispose() })
+    const changed = vi.fn()
+    ctx.on('skills/change', changed)
+    const native = watcherHarness.nativeWatches[0]!
+
+    native.listener('change', join('retained-skill', 'SKILL.md'))
+    await started.promise
+    await dispose()
+    const changesAfterRemoval = changed.mock.calls.length
+    release.resolve(undefined)
+    await quiet()
+
+    expect(native.closeCalls).toBe(1)
+    expect(changed).toHaveBeenCalledTimes(changesAfterRemoval)
+  })
+
+  it('recovers the recursive watch after an observation fails for reasons other than a missing entry', async () => {
+    const home = await tempDir('skill-watch-unreadable-observation')
+    await writeSkill(join(home, '.dsh/skills'), 'retained-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
+    await ctx.skills.list()
+    const native = watcherHarness.nativeWatches[0]!
+    const read = vi.spyOn(files, 'lstat').mockRejectedValueOnce(Object.assign(new Error('File stat refused'), { code: 'EACCES' }))
+    onTestFinished(() => { read.mockRestore() })
+
+    native.listener('change', join('retained-skill', 'SKILL.md'))
+    await vi.waitFor(() => { expect(watcherHarness.nativeWatches).toHaveLength(2) })
+    expect(native.closeCalls).toBe(1)
   })
 
   it('reattaches when a recursive root is replaced while the native watcher opens', async () => {

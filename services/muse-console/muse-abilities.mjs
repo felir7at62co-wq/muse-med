@@ -479,7 +479,7 @@ export function abilitiesFor(reach){
    const collection=args.collection==='urban'?'urban':'ancient',from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0;
    let page;
    try{page=await sources.characters.page(collection,{from,limit:24});}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
-   return {collection,total:page.total,next:page.next,items:page.items.map(item=>({id:item.id,style:item.style,category:item.category,era:item.era,gender:item.gender,appearance:item.appearance,tags:item.tags,image:characterImageUrl(item.imageKey)}))};
+   return {collection,total:page.total,next:page.next,items:page.items.map(item=>({id:item.id,style:item.style,category:item.category,era:item.era,gender:item.gender,appearance:item.appearance,tags:item.tags,image:characterImageUrl(item.imageKey,item.imageRevision)}))};
   }});
  if(sources.data)add({name:'data.boards',kind:'read',title:'数据榜',asker:'account',
   summary:'数据站某个平台的榜单：有哪些榜、选的是哪一天或哪一段、榜上前 100 名的排名、题材标签、指标和名次变化。',

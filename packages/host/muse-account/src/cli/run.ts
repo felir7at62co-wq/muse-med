@@ -179,12 +179,11 @@ function turnStop(refusal: MuseTurnRefusal): Stop {
 }
 
 /**
- * Any failure of a read as this command's failure.
+ * A failure from the console or turn transport as this command's failure.
  * @param error - What was thrown.
  * @returns The stop.
  */
 const readStop = (error: unknown): Stop => {
-  if (error instanceof Stop) return error
   if (error instanceof MuseTurnRefusal) return turnStop(error)
   return consoleStop(error)
 }
@@ -239,39 +238,43 @@ const entryOf = (list: SourceAbilities, name: string): MuseConsoleAbilities['abi
 const notTold = (what: string): Stop => new Stop({ code: 'not-your-turn', exit: MUSE_CLI_EXIT.refused,
   guidance: `这一轮不是用户本人在 Muse 里亲手发起的，所以${what}。什么都没读。` })
 
+type ReadRequestKind = Exclude<MuseCliRequest['kind'], 'help' | 'version'>
+type ReadRequest<Kind extends ReadRequestKind> = { [Name in Kind]: Extract<MuseCliRequest, { kind: Name }> }[Kind]
+type ReadResult = { answer: MuseCliSuccess; text: string }
+
 /**
  * Perform one request.
  * @param request - The parsed request.
  * @param source - Where the reads go.
  * @returns The answer, and how a person reads it.
  */
-async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'version' }>, source: Source): Promise<{ answer: MuseCliSuccess; text: string }> {
+async function perform<Kind extends ReadRequestKind>(request: ReadRequest<Kind>, source: Source): Promise<ReadResult> {
   let list: SourceAbilities
   try { list = await source.abilities() } catch (error) { throw readStop(error) }
   const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
-  switch (request.kind) {
-    case 'abilities': {
+  const execute: { [Name in ReadRequestKind]: (entry: ReadRequest<Name>) => ReadResult | Promise<ReadResult> } = {
+    abilities: () => {
       // The console's list stays as it answered; only a turn this account did not ask says so.
       const { outside, ...answered } = list
       return { answer: { do: 'abilities', at: list.at, args: {}, ...unit, result: outside ? list : answered }, text: abilitiesText(list) }
-    }
-    case 'whoami': {
+    },
+    whoami: () => {
       if (list.me === undefined) throw notTold('不给登录的是谁')
       return { answer: { do: 'whoami', at: list.at, args: {}, result: { me: list.me, origin: source.where } }, text: whoamiText(list.me, source.where) }
-    }
-    case 'do': {
+    },
+    do: async (request) => {
       entryOf(list, request.ability)
       const { at, result } = await read(source, request.ability, request.args)
       return { answer: { do: request.ability, at, args: request.args, ...unit, result }, text: `${JSON.stringify(result, null, 2)}\n` }
-    }
-    case 'read': {
+    },
+    read: async (request) => {
       const item = entryOf(list, request.ability)
       const declared = new Set(Object.keys(item?.args ?? {}))
-      for (const arg of Object.keys(request.args)) {
+      for (const [arg, flag] of Object.entries(request.filledBy)) {
         const waiting = request.line.command.pending?.[arg]
         if (waiting !== undefined && !declared.has(arg)) {
           throw new Stop({ code: 'not-yet', exit: MUSE_CLI_EXIT.refused,
-            guidance: `${request.filledBy[arg] ?? arg} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
+            guidance: `${flag} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
         }
       }
       const me = list.me
@@ -285,12 +288,9 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
       const next = replaced === undefined ? undefined : commandLine(request.line, replaced)
       const answer: MuseCliSuccess = { do: request.ability, at, args: request.args, ...unit, result, ...next === undefined ? {} : { next } }
       return { answer, text: tableText(request.line, result, next) }
-    }
-    default: {
-      const never: never = request
-      throw new Error(`muse: unknown request ${String(never)}`)
-    }
+    },
   }
+  return await execute[request.kind](request)
 }
 
 /** Whether an environment entry holds a value. */

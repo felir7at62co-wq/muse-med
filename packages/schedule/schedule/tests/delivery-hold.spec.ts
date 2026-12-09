@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleHoldCheck, ScheduleSkippedDelivery } from '../src/types.ts'
-import { createAtScheduleRecord, createEveryScheduleRecord, ScheduleId } from '../src/domain.ts'
+import { createAtScheduleRecord, createEveryScheduleRecord, createRRuleScheduleRecord, ScheduleId } from '../src/domain.ts'
 import type { ScheduleTask } from '../src/storage.ts'
 import { agentFor, boundTask, harness } from './harness.ts'
 
@@ -18,7 +18,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function setup(tasks: ScheduleTask[], holdOf: ScheduleHoldCheck, skipped: (skip: ScheduleSkippedDelivery) => void = () => {}) {
+async function setup(tasks: ScheduleTask[], holdOf: ScheduleHoldCheck, skipped?: (skip: ScheduleSkippedDelivery) => void) {
   const test = await harness(); tests.push(test)
   const agent = agentFor(test.ctx)
   test.resolve.mockResolvedValue({ agent })
@@ -141,6 +141,67 @@ it('shows a held delivery in the catalog, and the service delivers it when the h
   expect(target.followup).toHaveBeenCalledTimes(2)
 })
 
+it('does not deliver a held reminder when the hold provider stops after the schedule service', async () => {
+  const test = await harness()
+  tests.push(test)
+  const target = agentFor(test.ctx, 'stopping-target')
+  test.resolve.mockResolvedValue({ agent: target })
+  const remove = test.service.holdDelivery(() => 'waiting for an answer')
+  await test.service.remoteCreate({
+    title: 'Reminder', prompt: 'Check the list', timing: { kind: 'after', after_seconds: 1 },
+    target: { kind: 'session', sessionId: target.session.id },
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(target.followup).not.toHaveBeenCalled()
+
+  await test.ctx.fiber.dispose()
+  remove()
+  await vi.advanceTimersByTimeAsync(60_000)
+
+  expect(target.followup).not.toHaveBeenCalled()
+})
+
+it.each([
+  { notificationFails: false, provider: 'without a notification provider' },
+  { notificationFails: true, provider: 'when the notification provider fails' },
+])('ends the final held occurrence $provider', async ({ notificationFails }) => {
+  const record = createRRuleScheduleRecord(ScheduleId('last-held'), 'Final reminder', 'Check the boards',
+    'DTSTART:20260916T000001Z\nRRULE:FREQ=DAILY;COUNT=1', Date.now() - 2_000)
+  const { updatedAt: _updatedAt, ...task } = boundTask(TARGET, record)
+  const tasks: ScheduleTask[] = [task]
+  const notify = notificationFails ? () => { throw new Error('notification unavailable') } : undefined
+  const test = await setup(tasks, () => 'waiting for a reply', notify)
+  const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+
+  test.runtime.requestDrive()
+  await vi.advanceTimersByTimeAsync(1_000 + LIMITS.heldSkipMs)
+
+  expect(tasks[0]).toMatchObject({ status: 'ended', record: { scheduledAt: record.scheduledAt }, updatedAt: new Date().toISOString() })
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  if (notificationFails) {
+    expect(warn).toHaveBeenCalledWith('schedule: a hold provider failed on the skip of task "last-held": Error: notification unavailable')
+  }
+})
+
+it('keeps the occurrence if saving a skipped round fails after a clock rollback', async () => {
+  const record = createRRuleScheduleRecord(ScheduleId('rolled-back-skip'), 'Final reminder', 'Check the boards',
+    'DTSTART:20260916T000001Z\nRRULE:FREQ=DAILY;COUNT=1', Date.now() - 2_000)
+  const tasks = [boundTask(TARGET, record)]
+  const test = await setup(tasks, () => 'waiting for a reply')
+  const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+  test.commit.mockImplementationOnce(async () => {
+    vi.setSystemTime('2026-09-15T23:00:00Z')
+    throw new Error('storage unavailable')
+  })
+
+  test.runtime.requestDrive()
+  await vi.advanceTimersByTimeAsync(1_000 + LIMITS.heldSkipMs)
+
+  expect(tasks[0]).toMatchObject({ status: 'active', record: { scheduledAt: record.scheduledAt } })
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  expect(warn).toHaveBeenCalledWith('schedule: admission failed for reminder "rolled-back-skip": Error: storage unavailable')
+})
+
 // Feedback 2bed4a6f: a stale view card held a 30-minute check for 5.6 hours; the list said active and the rounds vanished.
 it('skips each round of a recurring task held longer than the skip wait, counts it and tells the providers', async () => {
   const record = createEveryScheduleRecord(ScheduleId('half'), 'Patrol check', 1_800, Date.now() - 1_800_000, 'Patrol')
@@ -211,8 +272,13 @@ it('the service tells the provider whose check held a skipped round, and a resum
   const test = await harness({ config: { heldSkipMinutes: 5 } }); tests.push(test)
   const target = agentFor(test.ctx, 'stale-card')
   test.resolve.mockResolvedValue({ agent: target })
+  const warn = vi.spyOn(test.ctx.logger, 'warn').mockImplementation(() => {})
+  const reason = 'waiting for the user to answer a view card'
+  test.service.holdDelivery(() => reason, { onSkipped: () => { throw new Error('notification unavailable') } })
+  const unreachableNotification = vi.fn()
+  test.service.holdDelivery(() => { throw new Error('card state unavailable') }, { onSkipped: unreachableNotification })
   const skips: ScheduleSkippedDelivery[] = []
-  test.service.holdDelivery(sessionId => (sessionId === target.session.id ? 'waiting for the user to answer a view card' : undefined), { onSkipped: skip => skips.push(skip) })
+  test.service.holdDelivery(sessionId => (sessionId === target.session.id ? reason : undefined), { onSkipped: skip => skips.push(skip) })
   // A provider whose check holds nothing for that Session does not hear of it.
   const others: ScheduleSkippedDelivery[] = []
   test.service.holdDelivery(() => undefined, { onSkipped: skip => others.push(skip) })
@@ -222,7 +288,9 @@ it('the service tells the provider whose check held a skipped round, and a resum
   })
   await vi.advanceTimersByTimeAsync(8 * 60_000)
   expect(skips.length).toBeGreaterThan(0)
-  expect(skips[0]).toMatchObject({ id: created.id, title: 'Patrol', reason: 'waiting for the user to answer a view card', skipped: 1 })
+  expect(skips[0]).toMatchObject({ id: created.id, title: 'Patrol', reason, skipped: 1 })
+  expect(unreachableNotification).not.toHaveBeenCalled()
+  expect(warn).toHaveBeenCalledWith('schedule: a hold provider failed on a skipped round: Error: notification unavailable')
   expect(others).toEqual([])
   expect(await test.service.view({ id: created.id })).toMatchObject({ status: 'active', deliveryHeld: { skipped: skips.length } })
   expect(target.followup).not.toHaveBeenCalled()

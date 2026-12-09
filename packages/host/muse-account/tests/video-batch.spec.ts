@@ -1,7 +1,9 @@
 /** Video batches: planning and the gateway estimate, the background runner, stopping, resuming, restarts and the read model. */
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import * as Timers from 'node:timers/promises'
+import * as Atomic from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
@@ -10,6 +12,9 @@ import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
 import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
+
+vi.mock('node:timers/promises', async importOriginal => ({ ...await importOriginal<typeof Timers>() }))
+vi.mock('@deepseek-ai/dsh-atomic-write', async importOriginal => ({ ...await importOriginal<typeof Atomic>() }))
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
 afterEach(async () => {
@@ -126,6 +131,23 @@ it('refuses plans outside the limits, the model\'s choices or the shot script, b
   expect(fixed.view.totals.seconds).toBe(6)
 })
 
+it('keeps the selected character reference and first frame when using provider defaults', async () => {
+  const { client, submitted } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: null,
+    params: { model: 'seedance-2.5', resolution: null, ratio: null }, seconds: 'script',
+    episodes: [{ episode: '序幕', shots: [{ shot: '1', prompt: '角色参考图和首帧', duration_sec: 5, refs: ['asset-1'], first_frame: 'frame-1' }] }],
+  })
+  expect(draft.needsFolder).toBe(false)
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
+  expect(submitted.map(entry => entry.body)).toEqual([{
+    prompt: '角色参考图和首帧', refs: ['asset-1'], first_frame: 'frame-1', duration_sec: 5,
+    model: 'seedance-2.5', purpose: 'shot', expected_quote_fen: 500,
+  }])
+  expect(upload).not.toHaveBeenCalled()
+})
+
 it('submits in plan order within the concurrency, follows every job to its end, saves the result and tells the conversation once', async () => {
   const { client, submitted } = gateway((_key, reads) => reads >= 2 ? { state: 'done' } : undefined)
   const { batches, make, folder, notify } = await setup(client)
@@ -207,14 +229,14 @@ it('reads a batch saved with a sound choice, reads its uncertain shot back with 
 it('stops the whole batch at a failed shot, follows the shots already submitted, and keeps the gateway\'s sentence and other models', async () => {
   const alternatives = [{ id: 'seedance-2.5', price: { unit: 'second' as const, yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' as const }]
   const { client, submitted } = gateway((key, reads) => key.endsWith('-1')
-    ? { state: 'failed', error: { kind: 'upstream', text: 'seedance-2.0 的供应商额度不足 https://supplier.example/billing', alternatives } }
+    ? { state: 'failed', error: { kind: 'upstream', text: 'seedance-2.0 的供应商额度不足 https://supplier.example/billing', hint: 'seedance-2.5', alternatives } }
     : reads >= 3 ? { state: 'done' } : undefined)
   const { batches, notify } = await setup(client)
   const start = await started(batches, [episode('1', [5, 5, 5, 5])])
   const view = await settled(batches, start.batch_id)
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2'])
   expect(view).toMatchObject({ state: 'stopped', totals: { done: 1, failed: 1, queued: 2 },
-    stop: { reason: 'failed', episode: '1', shot: '1', job_id: `job-${start.batch_id}-1`, text: 'seedance-2.0 的供应商额度不足 …', alternatives } })
+    stop: { reason: 'failed', episode: '1', shot: '1', job_id: `job-${start.batch_id}-1`, text: 'seedance-2.0 的供应商额度不足 …', hint: 'seedance-2.5', alternatives } })
   expect(JSON.stringify(view)).not.toMatch(/https?:/u)
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
   // The failure is told while shot 2 is still being made; the end notice follows once it has ended.
@@ -297,9 +319,9 @@ it('marks a submission without a clear answer uncertain and stops, and stops at 
     stop: { reason: 'failed', shot: '1', text: '本月额度已用完' } })
 })
 
-it('waits as asked after a rate limit and submits the same shot again under the same key', async () => {
+it.each([undefined, 1])('retries a rate limit with delay %s under the same request key', async (retryAfter) => {
   const { client, submitted } = gateway()
-  client.submit.mockRejectedValueOnce(new MuseGenerationError('rate-limited'))
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('rate-limited', undefined, retryAfter))
   const { batches } = await setup(client)
   const start = await started(batches, [episode('1', [5])])
   expect(await settled(batches, start.batch_id)).toMatchObject({ state: 'done' })
@@ -369,6 +391,31 @@ it('stops a resumed batch past the cap on its resume card, on top of what was sp
       expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-2-r1', '-3'])
     }
   }
+})
+
+it('applies the resume cap while earlier in-flight shots still have no quote', async () => {
+  let endFirst = false, endSecond = false
+  const { client, submitted } = gateway((key) => {
+    if (key.endsWith('-1') && endFirst) return { state: 'done', cost: { fen: 750, state: 'exact' } }
+    if (key.endsWith('-2') && endSecond) return { state: 'done' }
+    return undefined
+  })
+  client.videoEstimate.mockResolvedValueOnce({ fen: null, basis: '未定价', items: [{ fen: null, basis: '未定价' }] })
+  const { batches, make } = await setup(client)
+  const initial = await started(batches, [episode('1', [5, 5, 5])])
+  await vi.waitFor(() => { expect(batches.view(initial.batch_id).totals.running).toBe(2) })
+  await batches.dispose()
+
+  const restored = await make()
+  const resume = await restored.replan(initial.batch_id, {})
+  expect(resume.pending).toMatchObject({ shots: 1, estimate_fen: 500, cap_fen: 530 })
+  await restored.start(resume, { sessionId: 'fixture-session', cwd: '/work' })
+  endFirst = true
+  await vi.waitFor(() => { expect(restored.view(initial.batch_id)).toMatchObject({ state: 'running', totals: { running: 1 },
+    stop: { reason: 'over-estimate', text: '这次确认后已花 ¥7.50，超过了 ¥5.30。还有 1 镜没提交。' } }) })
+  endSecond = true
+  expect(await settled(restored, initial.batch_id)).toMatchObject({ state: 'stopped', totals: { queued: 1, done: 2 } })
+  expect(submitted).toHaveLength(2)
 })
 
 it('guards a priced resume of a batch whose first run was unpriced, without carrying prices to the whole batch', async () => {
@@ -779,6 +826,7 @@ it('starts an awaiting batch once with scalar edits, recomputes it without savin
   expect(videoBatchId('session-1', 'ep1-3')).toBe(quoted.batch_id)
   const estimate = await batches.estimate(quoted.batch_id, { from_episode: '2', to_episode: '3', resolution: '480p' })
   expect(estimate).toMatchObject({ state: 'awaiting', params: { resolution: '480p' }, totals: { episodes: 2, shots: 3 } })
+  expect((await batches.estimate(quoted.batch_id, { from_episode: '2' })).episodes.map(entry => entry.episode)).toEqual(['2', '3'])
   expect(batches.view(quoted.batch_id)).toMatchObject({ params: { resolution: '720p' }, totals: { episodes: 3 } })
   await expect(batches.edit(quoted.batch_id, { from_episode: '3', to_episode: '1' })).rejects.toMatchObject({ code: 'invalid-input' })
   await expect(batches.edit(quoted.batch_id, { to_episode: '9' })).rejects.toMatchObject({ code: 'invalid-input' })
@@ -811,6 +859,19 @@ it('ignores an unreadable batch file with a warning and keeps the readable ones'
   const later = await make()
   expect(later.list().map(row => row.batch_id)).toEqual([quoted.batch_id])
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('vb0000000000.json'), expect.anything())
+})
+
+it('retains the episode in a restored notice that recorded no specific shot', async () => {
+  const { client } = gateway()
+  const { batches, make, folder } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await writeFile(join(folder, `${id}.json`), JSON.stringify({ ...draft.record, state: 'interrupted', session_id: 'fixture-session',
+    stop: { reason: 'interrupted', episode: '1' } }))
+  const restored = await make()
+  const notice = vi.fn<(sessionId: string, text: string, summary: string) => boolean>(() => true)
+  await restored.noticeInterrupted(notice)
+  expect(notice.mock.calls[0]?.[1]).toContain('原因：本机 Muse 重启时这一批还在出，第 1 集。')
 })
 
 it('reports done shots without an exact price as partly unpriced', async () => {
@@ -892,4 +953,347 @@ it('stops on a shot refused for a failed portrait nobody confirmed, then names i
   await batches.start(again, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
   expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
+})
+
+it('rejects empty or oversized episode labels, missing shots and invalid shot text before estimating', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const inputs = [
+    episode(' ', [5]),
+    episode('x'.repeat(21), [5]),
+    episode('第1集', []),
+    { episode: '第1集', shots: [{ shot: '', prompt: '海边邮局', duration_sec: 5 }] },
+    { episode: '第1集', shots: [{ shot: 'x'.repeat(41), prompt: '海边邮局', duration_sec: 5 }] },
+    { episode: '第1集', shots: [{ shot: '片头', prompt: ' ', duration_sec: 5 }] },
+    episode('第1集', [0]),
+  ]
+  for (const input of inputs) {
+    await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [input] }))
+      .rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  expect(client.videoEstimate).not.toHaveBeenCalled()
+})
+
+it('rejects an estimate that does not have one result per request item', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  client.videoEstimate.mockResolvedValueOnce({ fen: 500, basis: '按秒', items: [] })
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5])] })).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('refuses to restart a batch that is still awaiting confirmation or running', async () => {
+  const { client } = gateway(() => undefined)
+  const { batches } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: '海边邮局', params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await batches.quote(draft)
+  await expect(batches.replan(id, {})).rejects.toMatchObject({ code: 'invalid-input' })
+  const next = await batches.plan({ batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  const running = await batches.start(next, { sessionId: 'fixture-session', cwd: '/work' })
+  await expect(batches.replan(running.batch_id, {})).rejects.toMatchObject({ code: 'invalid-input' })
+  await batches.dispose()
+})
+
+it('uploads a first frame from the workspace and preserves an output with unknown duration', async () => {
+  const output = { ref: brandString<MuseGenerationRef>('out-unknown-duration'), type: 'video' as const }
+  const { client, submitted } = gateway(() => ({ state: 'done', outputs: [output] }))
+  const { batches, upload, folder } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: '雨夜', params: { model: 'seedance-2.5', resolution: null, ratio: null }, seconds: 'script',
+    episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
+  })
+  const initial = await batches.start(draft, { sessionId: 'fixture-session', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'done' })
+  expect(upload.mock.calls[0]?.slice(0, 2)).toEqual(['/work', 'frame.png'])
+  expect(submitted[0]?.body).toMatchObject({ first_frame: 'up-frame.png', model: 'seedance-2.5' })
+  expect(submitted[0]?.body).not.toHaveProperty('ratio')
+  expect(submitted[0]?.body).not.toHaveProperty('resolution')
+  expect(batches.view(initial.batch_id, '序章').shots?.[0]?.outputs).toEqual([{ ref: output.ref }])
+  await vi.waitFor(async () => {
+    expect((await onDisk(folder, initial.batch_id))[0]?.outputs).toEqual([{ ref: output.ref }])
+  })
+})
+
+it('uploads a reference without supplying a first frame to the gateway', async () => {
+  const { client, submitted } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: '邮局内景', duration_sec: 5, files: ['reference.png'] }] }],
+  })
+  const initial = await batches.start(draft, { sessionId: 'fixture-session', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'done' })
+  expect(upload.mock.calls.map(([cwd, path]) => [cwd, path])).toEqual([['/work', 'reference.png']])
+  expect(submitted[0]?.body).toMatchObject({ refs: ['up-reference.png'] })
+  expect(submitted[0]?.body).not.toHaveProperty('first_frame')
+})
+
+it('halts before any upload or charge when a file draft reaches the worker without a directory', async () => {
+  const { client } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: '邮局内景', duration_sec: 5, files: ['reference.png'] }] }],
+  })
+  const displayedWithoutWarning = { ...draft, needsFolder: false }
+  const start = await batches.start(displayedWithoutWarning, { sessionId: 'fixture-session', cwd: undefined })
+  expect(await settled(batches, start.batch_id)).toMatchObject({
+    state: 'stopped', totals: { failed: 1 }, stop: { reason: 'failed', text: '需要在一个有工作目录的对话里使用本机文件。' },
+  })
+  expect(upload).not.toHaveBeenCalled()
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('reports an unexpected polling failure and retains the accepted job for inspection', async () => {
+  const { client, submitted } = gateway()
+  const { batches, warn } = await setup(client)
+  const failure = new Error('fixture polling clock failed')
+  const delay = vi.spyOn(Timers, 'setTimeout').mockRejectedValueOnce(failure)
+  try {
+    const start = await started(batches, [episode('1', [5])])
+    expect(await settled(batches, start.batch_id)).toMatchObject({
+      state: 'stopped', totals: { running: 1 }, stop: { reason: 'failed', text: '出片后台出错。' },
+    })
+    expect(batches.view(start.batch_id, '1').shots?.[0]?.job_id).toBe(`job-${start.batch_id}-1`)
+    expect(submitted).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith(`muse-account: video batch ${start.batch_id} stopped after an unexpected failure`, failure)
+  } finally { delay.mockRestore() }
+})
+
+it('points to the uncertain shot after earlier shots completed and a read-back still cannot confirm it', async () => {
+  const { client, submitted } = gateway()
+  const submit = client.submit.getMockImplementation()
+  if (!submit) throw new Error('Fixture gateway submission implementation missing')
+  client.submit.mockImplementation(async (...args) => {
+    if (args[1].endsWith('-2')) throw new MuseGenerationError('uncertain')
+    return await submit(...args)
+  })
+  const { batches } = await setup(client)
+  const initial = await started(batches, [episode('1', [5, 5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ totals: { done: 1, uncertain: 1 } })
+
+  const draft = await batches.replan(initial.batch_id, {})
+  await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({
+    state: 'stopped', stop: { reason: 'uncertain', episode: '1', shot: '2' }, totals: { done: 1, uncertain: 1 },
+  })
+  expect(keys(submitted, initial.batch_id)).toEqual(['-1'])
+})
+
+it('stops the workspace upload queue when its first reference fails', async () => {
+  const { client } = gateway()
+  const { batches, upload } = await setup(client, { concurrency: 1 })
+  upload.mockRejectedValueOnce(new Error('fixture upload transport detail'))
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [
+      { shot: '1', prompt: '邮局内景', duration_sec: 5, files: ['reference.png'] },
+      { shot: '2', prompt: '邮局外景', duration_sec: 5, files: ['outside.png'] },
+    ] }],
+  })
+  const initial = await batches.start(draft, { sessionId: 'fixture-session', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'stopped', totals: { failed: 1, queued: 1 },
+    stop: { reason: 'failed', shot: '1', text: '出片后台出错。' } })
+  expect(upload.mock.calls.map(([, path]) => path)).toEqual(['reference.png'])
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('drops a restored quote and preserves a completed batch when stopped again', async () => {
+  const { client } = gateway()
+  const { batches, make, folder } = await setup(client)
+  const quoted = await batches.quote(await batches.plan({ batchId: videoBatchId(undefined), project: null,
+    params: PARAMS, seconds: 5, episodes: [episode('1', [5])] }))
+  const startedBatch = await started(batches, [episode('1', [5])])
+  const completed = await settled(batches, startedBatch.batch_id)
+  await batches.dispose()
+  const restored = await make()
+  expect(await restored.stop(quoted.batch_id)).toBe('dropped')
+  expect(await readdir(folder)).not.toContain(`${quoted.batch_id}.json`)
+  expect(await restored.stop(startedBatch.batch_id)).toEqual(completed)
+})
+
+it('drops an awaiting batch while its edited quote is queued behind a write', async () => {
+  const { client } = gateway()
+  const { batches, folder } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: '雨夜', params: PARAMS, seconds: 5, episodes: [episode('1', [5])] })
+  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const original = Atomic.writeFileAtomic
+  const write = vi.spyOn(Atomic, 'writeFileAtomic').mockImplementationOnce(async (...args) => {
+    entered.resolve(undefined)
+    await release.promise
+    await original(...args)
+  })
+  const first = batches.quote(draft), pending: Promise<unknown>[] = [first]
+  try {
+    await Promise.race([entered.promise, first.then(() => { throw new Error('The initial quote did not enter its write') })])
+    const edited = await batches.edit(id, { resolution: '480p' })
+    const saving = batches.quote(edited), dropping = batches.stop(id)
+    pending.push(saving, dropping)
+    release.resolve(undefined)
+    await expect(dropping).resolves.toBe('dropped')
+    await saving
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(await readdir(folder)).not.toContain(`${id}.json`)
+    expect(client.submit).not.toHaveBeenCalled()
+  } finally {
+    release.resolve(undefined)
+    await Promise.allSettled(pending)
+    write.mockRestore()
+  }
+})
+
+it('persists an interrupted batch if the host unloads before its stopped runner starts', async () => {
+  const { client } = gateway()
+  const ready = Promise.withResolvers<undefined>()
+  const { batches, make, notify } = await setup(client, { detach: async (operation) => {
+    await ready.promise
+    await operation()
+  } })
+  let closing: Promise<void> | undefined
+  try {
+    const initial = await started(batches, [episode('1', [5])])
+    await batches.stop(initial.batch_id)
+    closing = batches.dispose()
+    ready.resolve(undefined)
+    await closing
+    const restored = await make()
+    expect(restored.view(initial.batch_id)).toMatchObject({ state: 'interrupted', stop: { reason: 'stopped-by-person' } })
+    expect(client.submit).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  } finally {
+    ready.resolve(undefined)
+    await closing
+  }
+})
+
+it('follows a job again when a poll fails without interrupting its submission', async () => {
+  const { client } = gateway()
+  client.job.mockRejectedValueOnce(new Error('fixture poll unavailable'))
+  const { batches } = await setup(client)
+  const initial = await started(batches, [episode('1', [5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'done', totals: { done: 1 } })
+  expect(client.submit).toHaveBeenCalledTimes(1)
+  expect(client.job).toHaveBeenCalledTimes(2)
+})
+
+it('retains a refused submission’s recommended model and its measured failure rate', async () => {
+  const { client } = gateway()
+  const alternatives = [{ id: 'seedance-2.5', stats: { window_days: 7, jobs: 42, done: 37, failed: 5, enough: true, fail_rate: 0.12 } }]
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('upstream-unavailable', '供应商维护中', undefined, 'seedance-2.5', alternatives))
+  const { batches, notify } = await setup(client)
+  const initial = await started(batches, [episode('1', [5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'stopped',
+    stop: { reason: 'failed', text: '供应商维护中', hint: 'seedance-2.5', alternatives } })
+  await vi.waitFor(() => { expect(notify.mock.calls[0]?.[1]).toContain('近 7 天 42 单，失败 12%') })
+  expect(client.job).not.toHaveBeenCalled()
+})
+
+it('reports a gateway refusal with no dedicated message or reason', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('not-ready'))
+  const { batches } = await setup(client)
+  const initial = await started(batches, [episode('1', [5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'stopped', stop: { text: '没有完成（not-ready）。' } })
+  expect(client.job).not.toHaveBeenCalled()
+})
+
+it('lists the change from the model’s default resolution when resuming a failed batch', async () => {
+  const { client } = gateway()
+  client.submit.mockRejectedValueOnce(new Error('fixture submit transport detail'))
+  const { batches } = await setup(client)
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '雨夜', seconds: 'script',
+    params: { model: 'seedance-2.5', resolution: null, ratio: null }, episodes: [episode('1', [5])] })
+  const initial = await batches.start(draft, { sessionId: 'fixture-session', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ state: 'stopped', stop: { text: '出片后台出错。' } })
+  const resumed = await batches.replan(initial.batch_id, { resolution: '480p' })
+  expect(resumed.changes).toEqual(['清晰度 默认 → 480p'])
+})
+
+it('rejects a file-backed draft if the confirming turn has no workspace', async () => {
+  const { client } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({
+    batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '序章', shots: [{ shot: '邮局外', prompt: '夜雨中的邮局', duration_sec: 5, first_frame_file: 'frame.png' }] }],
+  })
+  const failure = await batches.start(draft, { sessionId: 'fixture-session', cwd: undefined }).catch((error: unknown) => error)
+  expect(failure).toMatchObject({ code: 'invalid-input' })
+  expect(JSON.stringify(failure)).toContain('工作目录')
+  expect(upload).not.toHaveBeenCalled()
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps a shot uncertain when the gateway cannot confirm an accepted job', async () => {
+  const { client } = gateway(() => ({ state: 'uncertain' }))
+  const { batches } = await setup(client)
+  const view = await started(batches, [episode('序章', [5])])
+  expect(await settled(batches, view.batch_id)).toMatchObject({
+    state: 'stopped', totals: { uncertain: 1 },
+    stop: { reason: 'uncertain', episode: '序章', text: '网关不确定供应商是否受理了这个镜头。' },
+  })
+})
+
+it('keeps a named batch stable without a conversation', () => {
+  expect(videoBatchId(undefined, 'workspace-preview')).toBe(videoBatchId(undefined, 'workspace-preview'))
+  expect(videoBatchId(undefined, 'workspace-preview')).not.toBe(videoBatchId('another-session', 'workspace-preview'))
+})
+
+it('does not submit an unconfirmed draft after its service has closed', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: '海边邮局', params: PARAMS, seconds: 'script',
+    episodes: [episode('1', [5])] })
+  await batches.dispose()
+  await expect(batches.quote(draft)).rejects.toMatchObject({ code: 'unavailable' })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps the completed batch when its end notification fails', async () => {
+  const { client } = gateway()
+  const { batches, notify, warn, folder } = await setup(client)
+  const failure = new Error('fixture conversation no longer reachable')
+  notify.mockRejectedValueOnce(failure)
+  const view = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith('muse-account: the end of video batch ' + view.batch_id + ' could not be told to its conversation', failure)
+  })
+  expect(batches.view(view.batch_id).state).toBe('done')
+  expect((await onDisk(folder, view.batch_id))[0]?.state).toBe('done')
+})
+
+it('warns when the host cannot start a batch runner', async () => {
+  const { client } = gateway()
+  const failure = new Error('fixture worker unavailable')
+  const { batches, warn } = await setup(client, { detach: async () => { throw failure } })
+  const view = await started(batches, [episode('1', [5])])
+  await vi.waitFor(() => {
+    expect(warn).toHaveBeenCalledWith('muse-account: the runner of video batch ' + view.batch_id + ' failed', failure)
+  })
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('warns if a batch cannot be saved after the storage folder changes', async () => {
+  const { client } = gateway()
+  const { batches, folder, warn } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  await rmdir(folder)
+  await writeFile(folder, 'fixture file in place of directory')
+  await batches.quote(draft)
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(warn.mock.calls[0]?.[0]).toContain('was not written')
+  expect(await readFile(folder, 'utf8')).toBe('fixture file in place of directory')
+})
+
+it('persists progress while the gateway job is still running', async () => {
+  const { client } = gateway(() => ({ state: 'running', progress: 0.45 }))
+  const { batches, folder } = await setup(client)
+  const initial = await started(batches, [episode('1', [5])])
+  await vi.waitFor(async () => {
+    expect((await onDisk(folder, initial.batch_id))[0]).toMatchObject({ state: 'running', progress: 0.45 })
+  }, { timeout: 5000 })
+  await batches.dispose()
 })

@@ -610,6 +610,37 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.requests).toHaveLength(1)
   })
 
+  it('keeps the HTTP refusal when both response bodies reject cancellation', async () => {
+    const cancel = vi.fn().mockRejectedValue(new Error('response cleanup refused'))
+    const oversized = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(128 * 1024)) },
+      cancel,
+    }), { status: 413 })
+    const response = oversized()
+    const copy = vi.spyOn(response, 'clone').mockReturnValue(oversized())
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
+    try {
+      const ctx = await harness('http://127.0.0.1:1')
+      const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'REQUEST_TOO_LARGE', status: 413 } })
+      expect(cancel).toHaveBeenCalledTimes(2)
+    } finally {
+      copy.mockRestore()
+      request.mockRestore()
+    }
+  })
+
+  it('preserves the fetch cause when no provider response was received', async () => {
+    const cause = Object.assign(new Error('Connect timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', { cause }))
+    try {
+      const ctx = await harness('http://127.0.0.1:1')
+      const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'TRANSPORT' } })
+      expect(JSON.stringify(result.finish)).toContain('UND_ERR_CONNECT_TIMEOUT')
+    } finally { request.mockRestore() }
+  })
+
   it.each([
     ['content_filter', 'CONTENT_FILTER', false],
     ['network_error', 'TRANSPORT', true],

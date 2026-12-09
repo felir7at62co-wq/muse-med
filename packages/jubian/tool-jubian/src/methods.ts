@@ -752,8 +752,8 @@ async function awaitGeneratedImage(client: JubianClient, assetId: number,
 async function releasedDuring(delay: () => Promise<void>, release: AbortSignal | undefined): Promise<boolean> {
   if (release === undefined) { await delay(); return false }
   if (release.aborted) return true
-  let onAbort = (): void => {}
-  const released = new Promise<true>((resolve) => { onAbort = () => { resolve(true) } })
+  const { promise: released, resolve } = Promise.withResolvers<true>()
+  const onAbort = () => { resolve(true) }
   release.addEventListener('abort', onAbort, { once: true })
   try { return await Promise.race([delay().then(() => false), released]) }
   finally { release.removeEventListener('abort', onAbort) }

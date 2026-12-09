@@ -2,7 +2,6 @@
  * 数据榜 reads shared by the data drawer, the rank card and `data_station_rank`: check a filter against the station's rank
  * options, read the list it names from the endpoint that list's kind uses, and project one {@link MuseRankView}.
  */
-import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { MuseDataError, type MuseDataStationClient, type MuseRankSpan } from './data-station.ts'
 import type {
   MuseDataMetric, MuseDataPlatform, MuseRankColumn, MuseRankFilter, MuseRankItem, MuseRankOptions, MuseRankView,
@@ -25,13 +24,13 @@ const BEIJING_OFFSET_MS = 8 * 3_600_000
 const BEIJING_DAY = /^(\d{4})-(\d{2})-(\d{2})$/u
 
 /** The two metrics each platform's rankings and collection show, as the data drawer has shown them. */
-const PLATFORM_COLUMNS: Record<MuseDataPlatform, readonly string[]> = {
+const PLATFORM_COLUMNS: Record<MuseDataPlatform, readonly (keyof typeof COLUMN_LABELS)[]> = {
   hongguo: ['heat', 'collection'], douyin: ['heat', 'collection'], lvpaopao: ['likes', 'comments'], fanqie: ['currentReaders', 'words'], qimao: ['heat', 'words'],
 }
 const DOUYIN_GAIN_COLUMNS = ['gain', 'views'] as const
 const DOUYIN_COLLECTED_COLUMNS = ['views', 'gain'] as const
 /** Model-facing column names; the drawer and the card show their own localized names by key. */
-const COLUMN_LABELS: Record<string, string> = {
+const COLUMN_LABELS = {
   heat: '热度', collection: '收藏', likes: '点赞', comments: '评论', currentReaders: '在读', words: '字数', gain: '日增', views: '播放量',
 }
 
@@ -58,11 +57,12 @@ export function beijingToday(now: Date): string {
 
 /**
  * Inclusive calendar days from one Beijing date to another.
- * @param from - First date.
- * @param to - Last date.
- * @returns The day count; 0 when either is not a date or `to` is before `from`.
+ * @param from - First date, or null for an open endpoint.
+ * @param to - Last date, or null for an open endpoint.
+ * @returns The day count, or 0 for an incomplete, invalid or reversed range.
  */
-export function rankSpanDays(from: string, to: string): number {
+export function rankSpanDays(from: string | null, to: string | null): number {
+  if (from === null || to === null) return 0
   const start = rankDayNumber(from)
   const end = rankDayNumber(to)
   return start === undefined || end === undefined || end < start ? 0 : end - start + 1
@@ -123,15 +123,15 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
     category: category === null ? null : options.categories.find(entry => entry.id === category)?.label ?? category,
   }
   const base = { filter, kind: found.list.kind, labels, command: rankCommand({ filter, labels }) }
-  switch (found.list.kind) {
-    case 'collected': {
+  const read = {
+    collected: async () => {
       const keys = PLATFORM_COLUMNS[filter.platform]
       const page = await station.catalog({ ...span, platform: filter.platform, q: filter.q, page: filter.page, limit: filter.limit })
       return { ...base, ...collectedDates(filter), columns: columnsOf(keys), total: page.total,
         items: page.items.map(work => item({ id: work.id, title: work.title ?? work.sourceId, category, tags: work.tags,
           values: keys.map(key => metricOf(work, key)), firstCollectedAt: work.firstCollectedAt })) }
-    }
-    case 'douyin-collected': {
+    },
+    'douyin-collected': async () => {
       const page = await station.douyinCollection({ ...span, q: filter.q, page: filter.page, limit: filter.limit })
       return { ...base, ...collectedDates(filter), columns: columnsOf(DOUYIN_COLLECTED_COLUMNS), total: page.total,
         items: page.items.map(drama => item({
@@ -139,8 +139,8 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
           values: [drama.topic?.views ?? null, drama.topic?.gain ?? null], firstCollectedAt: drama.firstCollectedAt,
           rising: drama.topic?.rising ?? null,
         })) }
-    }
-    case 'douyin-gain': {
+    },
+    'douyin-gain': async () => {
       const board = await station.douyinGain(span)
       const listed = board.items.filter(entry => matches(filter.q, entry.work.title ?? entry.work.sourceId, [...entry.work.tags, entry.topic.name ?? '']))
       return { ...base, period: board.from === board.to ? 'day' : 'range', from: board.from, to: board.to, days: rankSpanDays(board.from, board.to),
@@ -149,8 +149,8 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
           position: entry.position, id: entry.work.id, title: entry.work.title ?? entry.work.sourceId, category, tags: entry.work.tags,
           values: [entry.gain, entry.views], change: board.from === board.to ? entry.rankChange : null, rising: entry.rising,
         })) }
-    }
-    case 'board': {
+    },
+    board: async () => {
       const keys = PLATFORM_COLUMNS[filter.platform]
       const board = await station.rankBoard({ ...span, platform: filter.platform, board: filter.list })
       const day = board.period === 'day'
@@ -162,9 +162,9 @@ export async function readRank(station: MuseRankStation, options: MuseRankOption
           values: keys.map(key => metricOf(entry.work, key)), change: day ? entry.work.rankChange ?? null : null,
           ...(day ? {} : { daysOnBoard: entry.daysOnBoard, averageRank: entry.averageRank }),
         })) }
-    }
-    default: return assertNever(found.list.kind, 'rank list kind')
-  }
+    },
+  } satisfies Record<typeof found.list.kind, () => Promise<MuseRankView>>
+  return await read[found.list.kind]()
 }
 
 /**
@@ -217,8 +217,8 @@ function collectedDates(filter: MuseRankFilter): Pick<MuseRankView, 'period' | '
   return { period: filter.from === filter.to ? 'day' : 'range', from: filter.from, to: filter.to, days: rankSpanDays(filter.from, filter.to), covered: null }
 }
 
-function columnsOf(keys: readonly string[]): MuseRankColumn[] {
-  return keys.map(key => ({ key, label: COLUMN_LABELS[key] ?? key }))
+function columnsOf(keys: readonly (keyof typeof COLUMN_LABELS)[]): MuseRankColumn[] {
+  return keys.map(key => ({ key, label: COLUMN_LABELS[key] }))
 }
 
 function metricOf(work: { readonly metrics: readonly MuseDataMetric[]; readonly wordCount: number | null }, key: string): number | null {

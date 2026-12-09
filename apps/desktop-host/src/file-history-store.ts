@@ -5,9 +5,10 @@
  * @module
  */
 
-import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join, sep } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /** Limits one history directory keeps. */
 export interface FileHistoryLimits {
@@ -41,25 +42,6 @@ export interface FileHistoryEntry {
 
 const COPY_SUFFIX = '.bak'
 const JOURNAL = 'journal.jsonl'
-
-/**
- * Write `content` to `target` through a temporary file in the same directory that no other writer
- * shares, so two processes or plugin instances writing the same name both succeed and the last
- * rename wins. A failed write or rename removes its temporary file before rethrowing.
- * @param target - absolute destination path.
- * @param content - bytes or text to write.
- */
-async function replaceFile(target: string, content: Buffer | string): Promise<void> {
-  const slash = target.lastIndexOf('/')
-  const temporary = `${target.slice(0, slash + 1)}.${target.slice(slash + 1)}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`
-  try {
-    await writeFile(temporary, content)
-    await rename(temporary, target)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
-  }
-}
 
 function isMissing(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
@@ -236,7 +218,7 @@ export class FileHistoryStore {
     if (newest?.endsWith(`-${digest}${COPY_SUFFIX}`)) return this.relative(directory, newest)
     await this.ensureUsage()
     const name = `${String(now).padStart(15, '0')}-${digest}${COPY_SUFFIX}`
-    await replaceFile(join(directory, name), bytes)
+    await writeFileAtomic(join(directory, name), bytes, { mode: 0o666 })
     const used = (this.usedBytes ?? 0) + bytes.length
     this.usedBytes = used
     const expired = [...copies, name].slice(0, Math.max(0, copies.length + 1 - this.limits.keepVersions))
@@ -245,7 +227,7 @@ export class FileHistoryStore {
     if (this.budget !== undefined) {
       const deleted = await this.budget.charge({ path: join(directory, name), name, size: bytes.length })
       // The shared limit deleted copies here; count this directory again before its next write.
-      if (deleted.some(path => path.startsWith(`${this.root}/`))) this.usedBytes = undefined
+      if (deleted.some(path => path.startsWith(`${this.root}${sep}`))) this.usedBytes = undefined
     }
     return this.relative(directory, name)
   }
@@ -262,7 +244,7 @@ export class FileHistoryStore {
     const lines = (await readFile(journal, 'utf8')).split('\n').filter(line => line.length > 0)
     const limit = this.limits.keepVersions * 4
     if (lines.length > limit) {
-      await replaceFile(journal, `${lines.slice(-limit).join('\n')}\n`)
+      await writeFileAtomic(journal, `${lines.slice(-limit).join('\n')}\n`, { mode: 0o666 })
     }
   }
 

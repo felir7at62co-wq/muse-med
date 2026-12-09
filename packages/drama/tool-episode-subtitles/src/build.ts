@@ -178,33 +178,31 @@ function workOf(episode: ResolvedEpisode): { shot: SourceShot; durationUs: numbe
  */
 export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, signal?: AbortSignal): Promise<BuildOutcome> {
   const resolved = await deps.source.resolve(request.episodes, signal)
-  const work = new Map<ResolvedEpisode, ShotWork[]>()
+  const work: { episode: ResolvedEpisode; shots: ShotWork[] }[] = []
+  const outcomes = new Map<number, EpisodeOutcome>()
   for (const episode of resolved) {
-    if (episode.kind !== 'ok') continue
+    if (episode.kind !== 'ok') {
+      outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: episode.reason, shots: episode.shots })
+      continue
+    }
     const shots: ShotWork[] = []
     for (const { shot, durationUs } of workOf(episode)) {
       const audioSha = await deps.hash.sha256(shot.audio, signal)
       const transcript = await readShotTranscript(deps.source.root, audioSha)
       shots.push({ shot, durationUs, audioSha, ...(transcript === undefined ? {} : { transcript }) })
     }
-    work.set(episode, shots)
+    work.push({ episode, shots })
   }
-  const misses: AsrRequest[] = [...work.values()].flat().filter(item => item.transcript === undefined)
+  const misses: AsrRequest[] = work.flatMap(entry => entry.shots).filter(item => item.transcript === undefined)
     .map(item => ({ audio_sha256: item.audioSha, audio: item.shot.audio }))
   const asr: AsrOutcome = misses.length > 0 && request.allowAsr
     ? await transcribeShots(misses, deps.asr, { allowNew: true, waitMs: request.waitMs, release: request.release }, signal)
     : { states: new Map(), newSeconds: 0, pendingPacks: 0 }
 
   const rulesSha = await deps.rules.digest()
-  const outcomes = new Map<number, EpisodeOutcome>()
   const ready: ReadyEpisode[] = []
   const requests = new Map<string, RulesShot>()
-  for (const episode of resolved) {
-    if (episode.kind !== 'ok') {
-      outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: episode.reason, shots: episode.shots })
-      continue
-    }
-    const shots = work.get(episode) ?? []
+  for (const { episode, shots } of work) {
     const blocked: { shot: number; reason: BlockReason }[] = []
     const transcripts: { item: ShotWork; transcript: ShotTranscript; sha256: string }[] = []
     for (const item of shots) {
@@ -253,18 +251,19 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
   const ran = requests.size === 0 ? [] : await deps.rules.run([...requests.values()], signal)
   const results = new Map(ran.map(result => [result.key, result]))
   for (const { episode, shots, decisions, changed } of ready) {
-    const states = shots.map((item): ShotState => {
+    const rendered = shots.map((item) => {
       const result = results.get(item.key)
-      if (result !== undefined) {
-        return { shot: item.shot.shot, audio_sha256: item.audioSha, key: item.key, cues: result.cues, items: result.items }
-      }
-      if (item.before === undefined) throw new Error(`EP${episode.code} 镜头 ${String(item.shot.shot)} 缺少字幕规则结果。`)
-      return item.before
+      const state = result === undefined ? item.before
+        : { shot: item.shot.shot, audio_sha256: item.audioSha, key: item.key, cues: result.cues, items: result.items }
+      if (state === undefined) throw new Error(`EP${episode.code} 镜头 ${String(item.shot.shot)} 缺少字幕规则结果。`)
+      return { ...item, state }
     })
-    const { text, review } = layoutEpisode(episode, shots, states, decisions)
+    const { text, review } = layoutEpisode(episode, rendered, decisions)
     const pending = review.filter(row => row.decision === null).length
     const moved = await publish(episode, text, rulesSha, subtitleInputs(episode, decisions), pending, deps.hash, signal)
-    await writeJson(episode.files.state, { version: 1, episode: episode.code, rules_sha256: rulesSha, shots: states })
+    await writeJson(episode.files.state, {
+      version: 1, episode: episode.code, rules_sha256: rulesSha, shots: rendered.map(item => item.state),
+    })
     await writeJson(episode.files.review, { version: 1, episode: episode.code, pending, items: review })
     outcomes.set(episode.episode, { episode: episode.episode, status: pending > 0 ? 'needs_review' : 'ready', pending,
       changed: [...changed].sort((a, b) => a - b), ...(moved === undefined ? {} : { kept: relative(deps.source.root, moved) }) })
@@ -281,19 +280,16 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
 /**
  * Lay one episode out on its clock: cues, clipped or fast cues as review items, and the SRT text.
  * @param episode - Resolved episode.
- * @param shots - Shots in clip order with measured durations.
- * @param states - Correction results in the same order.
+ * @param shots - Shots with their measured durations and correction results, in clip order.
  * @param decisions - Episode decisions by item ID.
  * @returns SRT text and review items on the episode clock.
  */
-function layoutEpisode(episode: ResolvedEpisode, shots: readonly ReadyShot[], states: readonly ShotState[],
+function layoutEpisode(episode: ResolvedEpisode, shots: readonly (ReadyShot & { state: ShotState })[],
   decisions: ReadonlyMap<string, DecisionAction>): { text: string; review: EpisodeReviewItem[] } {
   const placedCues: { startSeconds: number; endSeconds: number; text: string }[] = []
   const review: EpisodeReviewItem[] = []
   let clipStartUs = 0
-  for (const [position, { shot, durationUs }] of shots.entries()) {
-    const state = states[position]
-    if (state === undefined) continue
+  for (const { shot, durationUs, state } of shots) {
     const clipStart = clipStartUs / 1_000_000
     const at = (start: number, end: number) => {
       const span = sourceSpan(shot.window, start, end)

@@ -1,13 +1,20 @@
 /** One episode's cards reconcile with local downloads by receipt, never by file name. */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { reconcileEpisodeDownloads, resolveEpisodeDownloadOptions } from '../src/episode-downloads.ts'
 import { videoMethod } from '../src/methods.ts'
-import { resolveVideoSourceOptions } from '../src/video-sources.ts'
+import { readVideoSources, resolveVideoSourceOptions } from '../src/video-sources.ts'
+
+vi.mock('node:fs/promises', { spy: true })
+
+vi.mock(import('../src/video-sources.ts'), async (importOriginal) => {
+  const sources = await importOriginal()
+  return { ...sources, readVideoSources: vi.fn(sources.readVideoSources) }
+})
 
 type Row = Record<string, unknown>
 const SCRIPT = 5542, EPISODE = 46737
@@ -19,7 +26,7 @@ const UPSCALED: Record<number, string> = { 103: 'https://media.example/c-1080p.m
 
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 
-function fixture() {
+function fixture({ unnamed, pending }: { unnamed?: number; pending?: number } = {}) {
   const calls: { method: string; path: string }[] = []
   const client = new JubianClient({ credential: async () => 'fixture-token', fetch: async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
@@ -31,18 +38,21 @@ function fixture() {
     const task = /^\/admin\/aigc\/video\/task\/(\d+)$/u.exec(path)
     if (path.startsWith('/aigc/storyboard/list?')) {
       data = { total: 6, rows: [...Object.entries(CARDS).map(([id, name]) => ({ id: Number(id), scriptId: SCRIPT,
-        episodeId: EPISODE, storyboardName: name })), { id: 201, scriptId: SCRIPT, episodeId: 46738, storyboardName: 'EP02-P01' }] }
+        episodeId: EPISODE, storyboardName: Number(id) === unnamed ? '' : name })),
+      { id: 201, scriptId: SCRIPT, episodeId: 46738, storyboardName: 'EP02-P01' }] }
     } else if (card !== null && path.includes('/byStoryboard/')) {
       const id = Number(card[1])
-      data = URLS[id] === undefined ? { total: 0, rows: [] } : [{ id: id * 10, scriptId: SCRIPT, storyboardId: id, taskType: 1, taskStatus: 'succeeded' }]
+      data = URLS[id] === undefined ? { total: 0, rows: [] } : [{ id: id * 10, scriptId: SCRIPT, storyboardId: id,
+        taskType: 1, taskStatus: id === pending ? 'processing' : 'succeeded' }]
     } else if (card !== null) {
       data = { id: Number(card[1]), scriptId: SCRIPT }
     } else if (task !== null) {
       const id = Number(task[1])
-      data = { id, scriptId: SCRIPT, storyboardId: id / 10, taskType: 1, taskStatus: 'succeeded' }
+      data = { id, scriptId: SCRIPT, storyboardId: id / 10, taskType: 1, taskStatus: id / 10 === pending ? 'processing' : 'succeeded' }
     } else if (path.startsWith('/admin/aigc/video/task/sub/list?')) {
       const id = Number(body?.aigcVideoTaskId), storyboard = id / 10
-      data = { total: 1, rows: [{ id: id + 1, aigcVideoTaskId: id, scriptId: SCRIPT, storyboardId: storyboard, taskStatus: 'succeeded',
+      data = { total: 1, rows: [{ id: id + 1, aigcVideoTaskId: id, scriptId: SCRIPT, storyboardId: storyboard,
+        taskStatus: storyboard === pending ? 'processing' : 'succeeded',
         modelId: 'doubao-seedance-2.5', resolution: '480p', resultList: [{ firstResultId: id + 2, tosVideoUrl: URLS[storyboard],
           ...UPSCALED[storyboard] === undefined ? {} : { lastTosVideoUrl: UPSCALED[storyboard], lastTaskType: 20,
             lastResultStatus: 'succeeded', hdCount: 1 } }] }] }
@@ -129,6 +139,51 @@ describe('per-episode download reconciliation', () => {
       cards: [{ storyboard_id: 101, status: 'unknown' }, { storyboard_id: 102, status: 'downloaded' }] })
   })
 
+  it('reports malformed receipts and unfinished sources without counting them as missing files', async () => {
+    const invalid = join(root, 'clip.mp4.jubian-video-0123456789abcdef.json')
+    await writeFile(invalid, '{')
+    const result = await reconcileEpisodeDownloads(fixture({ pending: 101 }).client,
+      { script_id: SCRIPT, episode_id: EPISODE, download_dir: root }, resolveVideoSourceOptions(), resolveEpisodeDownloadOptions())
+    expect(result).toMatchObject({ invalid_receipts: [invalid], complete: true,
+      summary: { unknown: [101], not_downloaded: [102, 103, 105], no_source: [104] },
+      cards: [{ storyboard_id: 101, status: 'unknown', sources_complete: true }, {}, {}, {}, {}] })
+  })
+
+  it('counts a shared receipt once, deduplicates reported sources and leaves an unnamed card without a name comparison', async () => {
+    const path = await saved(root, 'a.mp4', URLS[101]!)
+    const sources = await vi.importActual<typeof import('../src/video-sources.ts')>('../src/video-sources.ts')
+    vi.mocked(readVideoSources).mockImplementationOnce(async (...args) => {
+      const found = await sources.readVideoSources(...args)
+      const source = found.sources[0]!
+      return { ...found, sources: [source, source, { ...source, subtask_id: 2001 }] }
+    })
+
+    const result = await reconcileEpisodeDownloads(fixture({ unnamed: 101 }).client,
+      { script_id: SCRIPT, episode_id: EPISODE, download_dir: root }, resolveVideoSourceOptions(), resolveEpisodeDownloadOptions())
+    expect(result).toMatchObject({ summary: { verified_files: 1, name_mismatches: 0 },
+      cards: [{ storyboard_id: 101, name: null, files: [{ path, name_matches_card: null }],
+        sources: [{ subtask_id: 1011 }, { subtask_id: 2001 }] }, {}, {}, {}, {}] })
+  })
+
+  it('treats an exhausted entry budget and a missing nested directory as incomplete receipt evidence', async () => {
+    const args = { script_id: SCRIPT, episode_id: EPISODE, download_dir: root }
+    const sourceOptions = resolveVideoSourceOptions()
+    const { client } = fixture()
+    await mkdir(join(root, 'nested'))
+    await writeFile(join(root, 'unrelated.txt'), 'ignored')
+    const scan = resolveEpisodeDownloadOptions()
+
+    await expect(reconcileEpisodeDownloads(client, args, sourceOptions, { ...scan, scanEntryLimit: 1 }))
+      .resolves.toMatchObject({ complete: false, coverage: { receipt_scan: 'bounded' } })
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(readdir).mockImplementationOnce(fs.readdir).mockImplementationOnce(async () => { throw new Error('nested folder removed') })
+    await expect(reconcileEpisodeDownloads(client, args, sourceOptions, scan))
+      .resolves.toMatchObject({ complete: false, summary: { unknown: [101, 102, 103, 105] } })
+
+    vi.mocked(readdir).mockImplementationOnce(async () => { throw new Error('root folder unavailable') })
+    await expect(reconcileEpisodeDownloads(client, args, sourceOptions, scan)).rejects.toThrow('download_dir cannot be read: error')
+  })
+
   it('runs as the read-only jubian_video episode_downloads method and refuses a relative or missing folder', async () => {
     const ledger = new JubianLedger({ root: '/unused-episode-downloads-fixture' })
     const { client } = fixture()
@@ -138,6 +193,8 @@ describe('per-episode download reconciliation', () => {
       .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
     await expect(videoMethod(client, ledger, { method: 'episode_downloads', script_id: SCRIPT, episode_id: EPISODE,
       download_dir: join(root, 'missing') })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(reconcileEpisodeDownloads(client, { script_id: SCRIPT, episode_id: 0, download_dir: root },
+      resolveVideoSourceOptions(), resolveEpisodeDownloadOptions())).rejects.toThrow('must be positive integers')
     expect(() => resolveEpisodeDownloadOptions({ episodeDownloadScanDepth: 17 })).toThrow('scanDepth')
   })
 })

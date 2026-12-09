@@ -8,8 +8,8 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import LocalFs from '@deepseek-ai/dsh-fs-local'
-import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Llm, { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Sessions, { SessionId, type SessionEventMap } from '@deepseek-ai/dsh-session'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Skills from '@deepseek-ai/dsh-skill'
@@ -18,6 +18,8 @@ import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 
@@ -116,6 +118,28 @@ it('keeps several task skills in effect, restores each after compaction and rele
   }
 })
 
+it('restores a reload notice after compaction when the user invokes a task skill over the budget', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-budget-'))
+  const adapter = new MockAdapter([textResponse('Loaded.'), textResponse('Continuing.')])
+  const ctx = await setup(home, adapter, { taskSkills: ['craft-long'], taskSkillMaxChars: 512 })
+  try {
+    const content = 'Keep the storyboard order. '.repeat(40)
+    ctx.skills.register({ name: 'craft-long', source: 'runtime', description: 'Storyboard working method.', content })
+    const agent = await ctx.agentLoop.create(SessionId('explicit-budget'), agentOptions, { cwd: home })
+    await turn(agent, '/craft-long')
+    expect(invoked(agent)).toEqual(['craft-long'])
+    expect(requestText(adapter)).toContain(content.trim())
+
+    await compact(ctx, agent)
+    await turn(agent, 'Continue.')
+    expect(requestText(adapter)).toContain('The current task skill "craft-long" exceeds the recovery budget.')
+    expect(requestText(adapter)).not.toContain(content.trim())
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 it('moves the task skills in effect to a continuation Session, where they survive compaction', async () => {
   const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-carry-'))
   const adapter = new MockAdapter([
@@ -189,6 +213,10 @@ it('refuses a tool until its task skill is in effect, adds that skill to the con
     toolSkills: [{ tools: ['studio_*'], skill: 'craft-a' }] })
   try {
     const agent = await ctx.agentLoop.create(SessionId('required'), agentOptions, { cwd: home })
+    expect(JSON.stringify(await ctx.systemPrompt.assemble({}))).not.toContain(rules['craft-a'])
+    const standalone = await executeToolFixture(ctx, { name: 'studio_run', arguments: {}, callId: ToolCallId('standalone-studio'),
+      signal: new AbortController().signal })
+    expect(standalone.value).toBe('studio ran')
     await turn(agent, 'Run the studio operation.')
     const [early, free, ready, end, late, again] = results(agent)
     expect(early).toEqual({ error: true,
@@ -196,6 +224,8 @@ it('refuses a tool until its task skill is in effect, adds that skill to the con
     expect(free).toEqual({ error: false, text: 'looked up' })
     expect(ready).toEqual({ error: false, text: 'studio ran' })
     expect(end).toMatchObject({ error: false })
+    expect(ctx.tools.get('end_task_skill', agent)?.presentCall?.({ name: 'craft-a' }))
+      .toEqual({ card: 'generic', title: 'End task skill craft-a', kind: 'other' })
     expect(late).toMatchObject({ error: true })
     expect(late?.text).toContain('the "craft-a" skill, now added to this conversation')
     expect(again).toEqual({ error: false, text: 'studio ran' })
@@ -203,6 +233,86 @@ it('refuses a tool until its task skill is in effect, adds that skill to the con
     // The skill reaches the model in the request that follows the refusal.
     const afterRefusal = adapter.requests[1]?.messages.flatMap(message => message.content).flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
     expect(afterRefusal?.split(rules['craft-a'])).toHaveLength(2)
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('keeps an active skill when historic tool metadata is incomplete or names an older activation', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-tool-skills-metadata-'))
+  const adapter = new MockAdapter([toolCallResponse('load-current', 'skill', { name: 'craft-a' }), textResponse('Loaded.'),
+    toolCallResponse('run-current', 'studio_run', {}), textResponse('Done.')])
+  const ctx = await setup(home, adapter, { taskSkills: ['craft-a'], toolSkills: [{ tools: ['studio_run'], skill: 'craft-a' }] })
+  try {
+    const agent = await ctx.agentLoop.create(SessionId('historic-results'), agentOptions, { cwd: home })
+    await turn(agent, 'Load the working instructions.')
+    const original = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    if (original?.type !== 'tool/result' || original.data.meta === undefined) throw new Error('Expected the first load receipt')
+    const metadata: Exclude<SessionEventMap['tool/result']['meta'], undefined>[] = [
+      null, {}, { [TOOL_BODY_META_KEY]: [] }, { [TOOL_BODY_META_KEY]: { kind: 'unrelated' } },
+      { [TOOL_BODY_META_KEY]: { kind: 'task-skill-loaded', name: 'craft-b', version: 'truncated' } },
+      { [TOOL_BODY_META_KEY]: { kind: 'task-skill-ended', name: 'craft-a', activation: 'unknown' } },
+      { [TOOL_BODY_META_KEY]: { kind: 'task-skill-ended', name: 'craft-a', activation: 0 } },
+      original.data.meta,
+    ]
+    for (const [index, meta] of metadata.entries()) {
+      const callId = ToolCallId(`old-result-${index}`)
+      agent.session.append('tool/call', { turn: 1, step: 1, callId, name: 'lookup', arguments: '{}' })
+      agent.session.append('tool/result', { turn: 1, step: 1, meta,
+        message: createToolResultMessage({ callId, isError: false,
+          content: [{ type: 'text', text: 'Earlier result.' }, { type: 'text', text: 'Some of the original detail is omitted.' }] }) },
+      { surfaceOp: 'append' })
+    }
+    await turn(agent, 'Continue the studio operation.')
+    expect(results(agent).at(-1)).toEqual({ error: false, text: 'studio ran' })
+    expect(requestText(adapter)).toContain(rules['craft-a'])
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('reports a loaded skill whose provider is gone by the next turn', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-tool-skills-removed-'))
+  const adapter = new MockAdapter([toolCallResponse('load', 'skill', { name: 'craft-temporary' }), textResponse('Loaded.'), textResponse('Recall.')])
+  const ctx = await setup(home, adapter, { taskSkills: ['craft-temporary'] })
+  try {
+    const unregister = ctx.skills.register({ name: 'craft-temporary', source: 'runtime', description: 'Temporary instructions.',
+      content: 'Temporary fixture instruction.' })
+    const agent = await ctx.agentLoop.create(SessionId('removed-skill'), agentOptions, { cwd: home })
+    await turn(agent, 'Load the working instructions.')
+    unregister()
+    await compact(ctx, agent)
+    await turn(agent, 'Continue.')
+    expect(requestText(adapter)).toContain('The previously loaded version of "craft-temporary" is unavailable.')
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('requires a fresh activation on an independent fork or a continuation lacking the skill tool at handoff', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-tool-skills-independent-'))
+  const adapter = new MockAdapter([toolCallResponse('load', 'skill', { name: 'craft-a' }), textResponse('Loaded.'),
+    toolCallResponse('fork-studio', 'studio_run', {}), textResponse('Ready for the next request.'), textResponse('Started separately.')])
+  const ctx = await setup(home, adapter, { taskSkills: ['craft-a'], toolSkills: [{ tools: ['studio_run'], skill: 'craft-a' }] })
+  try {
+    const parent = await ctx.agentLoop.create(SessionId('independent-parent'), agentOptions, { cwd: home })
+    await turn(parent, 'Load the studio instructions.')
+    const seed = ctx.sessions.fork(parent.session, undefined, SessionId('historical-prefix'))
+    const { agent: forked } = await ctx.agents.create({ sessionId: SessionId('independent-fork'), seed: seed.snapshotEvents(),
+      inheritedEventCount: seed.inheritedEventCount, meta: { cwd: home, isSeeded: true }, agentOptions })
+    await turn(forked, 'Run the studio operation in this fork.')
+    expect(results(forked).at(-1)).toMatchObject({ error: true })
+    expect(results(forked).at(-1)?.text).toContain('the "craft-a" skill, now added to this conversation')
+
+    const restricted = await ctx.agentLoop.create(SessionId('no-loader-handoff'), agentOptions, { cwd: home })
+    const release = restricted.ctx.tools.restrict({ deny: ['skill'] })
+    try { ctx.emit('task-skill/carry', { from: parent, to: restricted }) }
+    finally { release() }
+    await turn(restricted, 'Start this conversation.')
+    expect(requestText(adapter)).not.toContain(rules['craft-a'])
   } finally {
     await ctx.fiber.dispose()
     await rm(home, { recursive: true, force: true })
@@ -351,6 +461,7 @@ it.each([
   ] }],
   ['a limit of zero', { taskSkills: ['*'], taskSkillLimit: 0 }],
   ['a limit above sixteen', { taskSkills: ['*'], taskSkillLimit: 17 }],
+  ['a recovery budget too small for the named skill notice', { taskSkills: ['skill-' + 'long'.repeat(100)], taskSkillMaxChars: 512 }],
 ] satisfies [string, ToolSkill.Config][])('rejects %s when the plugin loads', async (_label, config) => {
   const home = await mkdtemp(join(tmpdir(), 'muse-tool-skills-config-'))
   try {

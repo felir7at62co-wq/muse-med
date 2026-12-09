@@ -6,7 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import Llm, { ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
@@ -30,7 +30,7 @@ import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as WorkspaceOwned from '../../../../apps/desktop-host/src/workspace-owned-storage.ts'
-import { acquireGenerationSessionBinding, captureGenerationSessionBinding } from '../src/generation-binding.ts'
+import { acquireGenerationSessionBinding, captureGenerationSessionBinding, GenerationSessionBindings, GenerationWorkspaceBusy } from '../src/generation-binding.ts'
 import { ReactLoopAgent } from '../../../core/agent-loop/src/agent.ts'
 import { inboxProjectionDefinition } from '../../../core/agent-loop/src/inbox.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
@@ -41,7 +41,7 @@ import { bodyHash } from '../src/write.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
-async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId } = {}) {
+async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId; videoBatchMaxItems?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const resources: { ctx?: Context; restoreTransport?: () => void } = {}
   onTestFinished(async () => {
@@ -89,7 +89,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot: join(root, 'ledger'), generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      videoBatchMaxItems: 2 } },
+      leaseWaitMs: 0, videoBatchMaxItems: options.videoBatchMaxItems ?? 2 } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
@@ -169,6 +169,46 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
 })
 
+it('refuses an unowned paid dispatch while an unreadable prior watch could own the key', async () => {
+  const f = await host({ recorded: false })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const watchRoot = join(f.root, 'jubian', 'generation-watches')
+  const checkpoint = `${'e'.repeat(64)}.json`
+  await mkdir(watchRoot, { recursive: true })
+  await writeFile(join(watchRoot, checkpoint), '{incomplete fixture checkpoint')
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ put_sent: false, status: 'reconcile_required', conflicting_keys: [item.idempotency_key],
+    unreadable_watch: checkpoint, reconcile_with: 'jubian_storyboard reconcile_video' })
+  expect(result.value).not.toHaveProperty('owner_session')
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
+})
+
+it.each([
+  { failure: new JubianError('CONTRACT_CHANGED', 'private preview path'), category: 'CONTRACT_CHANGED' },
+  { failure: new Error('private ledger path'), category: 'Error' },
+  { failure: 'private provider detail', category: 'string' },
+])('keeps the workspace refusal when read-only reconciliation fails with $category', async ({ failure, category }) => {
+  const f = await host()
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'episode review')
+  if (!captured) throw new Error('Expected owned native binding')
+  const read = vi.spyOn(JubianLedger.prototype, 'find').mockRejectedValueOnce(failure)
+  try {
+    const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+    const [content] = result.content
+    expect(result.isError).toBe(true)
+    expect(content).toMatchObject({ type: 'text', text: expect.stringContaining('episode review') as string })
+    expect(content).toMatchObject({ type: 'text', text: expect.stringContaining(`只读对账本身也失败了（${category}）`) as string })
+    expect(JSON.stringify(result.content)).not.toContain('private')
+    expect(read).toHaveBeenCalledWith(f.plan.idempotencyKey)
+    expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+  } finally {
+    read.mockRestore()
+    captured.lease.release()
+  }
+})
+
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {
   const f = await host()
   const video_previews = Array.from({ length: count }, () => ({
@@ -177,6 +217,26 @@ it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrol
   expect(result.isError).toBe(true)
   expect(await f.store.listActive()).toEqual([])
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('shortens the lease description for a batch with more than three preview keys', async () => {
+  const f = await host({ videoBatchMaxItems: 4 })
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'episode review')
+  if (!captured) throw new Error('Expected owned native binding')
+  const acquire = vi.spyOn(GenerationSessionBindings.prototype, 'acquire')
+  const keys = ['first', 'second', 'third', 'fourth']
+  try {
+    const result = await f.invoke({ method: 'submit_video_batch', video_previews: keys.map(idempotency_key => ({
+      preview_path: f.plan.preview_path, idempotency_key,
+    })) })
+    expect(result.isError).toBe(true)
+    expect(acquire.mock.calls[0]?.[3]).toBe('a paid video submission for key first, second, third and 1 more')
+    expect(await f.store.listActive()).toEqual([])
+    expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+  } finally {
+    acquire.mockRestore()
+    captured.lease.release()
+  }
 })
 
 it('refuses a submission from a Session that has not recorded a request header yet', async () => {
@@ -277,7 +337,7 @@ it('does not acquire a binding for a different or unregistered native Session', 
     .rejects.toThrow('does not name the live native Session')
 })
 
-it('returns no binding when a capability unloads while workspace capture is in flight', async () => {
+it.each(['single', 'shared'] as const)('returns no %s binding when a capability unloads during workspace capture', async (kind) => {
   const f = await host()
   const capture = f.ctx.generationWorkspaceAuthority.capture.bind(f.ctx.generationWorkspaceAuthority)
   vi.spyOn(f.ctx.generationWorkspaceAuthority, 'capture').mockImplementationOnce(async (...args) => {
@@ -285,7 +345,11 @@ it('returns no binding when a capability unloads while workspace capture is in f
     await f.directoryFiber.dispose()
     return identity
   })
-  expect(await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')).toBeUndefined()
+  const signal = new AbortController().signal
+  const captured = kind === 'single'
+    ? await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
+    : await new GenerationSessionBindings(f.ctx).capture(f.agent, signal, 'test operation')
+  expect(captured).toBeUndefined()
 })
 
 it.each(['agent', 'session'] as const)('rechecks an advanced native %s owner before a side effect', async (owner) => {
@@ -319,6 +383,54 @@ it('revokes the native lease synchronously when its announced Session directory 
   captured.lease.release()
 })
 
+it('rejects a guarded submission when the directory changes before the change reaches its lease', async () => {
+  const f = await host()
+  const captured = await captureGenerationSessionBinding(f.ctx, f.agent, new AbortController().signal, () => 'test operation')
+  if (!captured) throw new Error('Expected owned native binding')
+  const cwd = vi.spyOn(f.ctx.workingDirectory, 'get').mockReturnValue(join(f.root, 'moved'))
+  try {
+    expect(() => { captured.lease.assertCurrent() }).toThrow('generation working directory changed')
+  } finally {
+    cwd.mockRestore()
+    captured.lease.release()
+  }
+})
+
+it('releases the workspace and reports a failed owner cleanup', async () => {
+  const f = await host()
+  const register = f.agent.ctx.effect.bind(f.agent.ctx)
+  const effect = vi.spyOn(f.agent.ctx, 'effect').mockImplementation((execute, label) => {
+    const detach = register(execute, label)
+    if (label !== 'generation.executionBinding') return detach
+    return Object.assign(async () => {
+      await detach()
+      throw new Error('owner shutdown failed')
+    }, detach)
+  })
+  const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => {})
+  const signal = new AbortController().signal
+  try {
+    const captured = await captureGenerationSessionBinding(f.ctx, f.agent, signal, () => 'test operation')
+    if (!captured) throw new Error('Expected owned native binding')
+    captured.lease.release()
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith('generation binding cleanup failed: Error: owner shutdown failed')
+    })
+    const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal,
+      { owner: f.agent, describe: () => 'next operation' })
+    workspace.release()
+  } finally {
+    warn.mockRestore()
+    effect.mockRestore()
+  }
+})
+
+it('reports a busy workspace even when the other holder has no description', () => {
+  const failure = new GenerationWorkspaceBusy([])
+  expect(failure.message).toBe('workspace Session is already held by another operation')
+  expect(failure.holders).toEqual([])
+})
+
 it('does not allow a subagent to inherit an ordinary Session generation binding', async () => {
   const f = await host()
   const signal = new AbortController().signal
@@ -335,7 +447,7 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
   const f = await host({ recorded: false })
   const args = { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
   expect((await f.invoke(args)).isError).toBe(false)
-  // oxlint-disable-next-line typescript/unbound-method -- apply preserves the runtime receiver in this decorator.
+  // oxlint-disable-next-line typescript/unbound-method -- The decorator invokes the original with its actual receiver.
   const enroll = GenerationWatchRuntime.prototype.enroll
   const decorated = vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockImplementation(async function (this: GenerationWatchRuntime, ...args) {
     const result = await enroll.apply(this, args)

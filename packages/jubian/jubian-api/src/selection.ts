@@ -299,14 +299,16 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
   // An image selection may never re-purpose a marker that reads as audio at any
   // occurrence; every such key is listed once so the caller can bind it through
   // its own channel.
-  const collisions = markers.filter(marker => audioNamesByKey.has(marker.key) && keys.includes(marker.key))
-    .map(marker => ({ name: audioNamesByKey.get(marker.key) ?? marker.name, key: marker.key }))
+  const namedAudio = markers.flatMap((marker) => {
+    const name = audioNamesByKey.get(marker.key)
+    return name === undefined ? [] : [{ name, key: marker.key }]
+  })
+  const collisions = namedAudio.filter(marker => keys.includes(marker.key))
   if (collisions.length) rejectAudioSelection(collisions)
   // Audio markers with no saved audio material yet stay out of the image key
   // comparison: selection neither binds nor removes them, and audio_preview/audio_apply does.
-  const pendingAudioMarkers = markers.filter(marker => audioNamesByKey.has(marker.key)
-    && !preservedKeys.includes(marker.key))
-    .map(marker => ({ name: markerLabel(audioNamesByKey.get(marker.key) ?? marker.name), key: markerLabel(marker.key) }))
+  const pendingAudioMarkers = namedAudio.filter(marker => !preservedKeys.includes(marker.key))
+    .map(marker => ({ name: markerLabel(marker.name), key: markerLabel(marker.key) }))
   const promptKeys = markers.map(marker => marker.key)
     .filter(key => !preservedKeys.includes(key) && !audioNamesByKey.has(key))
   const difference = promptKeys.findIndex((key, index) => key !== keys[index])
@@ -358,7 +360,7 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
         `PRE_PUT_SUBJECT_UNAVAILABLE: parent asset ${parentKey} has ${rows.length} active confirmed materials; refresh the project selection; no PUT sent`)
     }
     if (isAudioMaterial(row) || isAudioMaterial(asset)) {
-      rejectAudioSelection([{ name: markers.find(marker => marker.key === key)?.name ?? '', key }])
+      rejectAudioSelection(markers.filter(marker => marker.key === key))
     }
     if (integer(row.scriptId) !== scriptId || integer(asset.scriptId) !== scriptId) invalid()
     if (!strictlyUsed(row.isUsed)) invalid()

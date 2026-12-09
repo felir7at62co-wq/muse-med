@@ -171,11 +171,24 @@ it.each(['edit', 'model selection'] as const)('rejects lost audio in the %s read
     ? ['edit_preview', 'edit_apply'] : ['edit_preview', 'edit_apply', 'select_assets'])
 })
 
-it('hashes a readable legacy card with an absent episode field without inventing its identity', async () => {
+it('hashes a readable legacy card with absent episode and sort order fields', async () => {
   const f = await fixture()
   const response = await f.client.request({ method: 'GET', path: '/aigc/storyboard/11' })
-  const read = vi.spyOn(f.client, 'request').mockResolvedValue({ ...response, data: { ...f.state.card, episodeId: undefined } })
-  // Transport JSON omits absent fields; the parser still reports the same actual card.
+  const read = vi.spyOn(f.client, 'request').mockResolvedValue({
+    ...response, data: { ...f.state.card, episodeId: undefined, sortOrder: undefined },
+  })
   await expect(productionCard(f.client, 11)).resolves.toMatchObject({ card: { storyboard_id: 11 } })
   read.mockRestore()
+})
+
+it.each([true, false])('checks the image identity in final readback (matches=%s)', async (matches) => {
+  const f = await fixture()
+  f.state.card.storyboardMaterialList = [{
+    materialType: 'image', materialAssetId: matches ? 101 : 102, materialKey: 'lead',
+    materialUrl: 'https://cdn.example.test/lead.png',
+  }]
+  f.input.expected_snapshot_sha256 = (await productionCard(f.client, 11)).sha256
+  f.input.images = [{ asset_id: 101, material_key: 'lead' }]
+
+  expect(await f.publish()).toMatchObject({ status: matches ? 'saved' : 'readback_mismatch', paid_requests: 0 })
 })

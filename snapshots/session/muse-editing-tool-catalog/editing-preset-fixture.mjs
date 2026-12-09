@@ -35,8 +35,12 @@ export async function apply(ctx, config) {
     // Native package lookup and inventory both read the retained source manifest.
     const anchor = await mkdtemp(fileURLToPath(new URL('../../../apps/desktop-host/.snapshot-hongguo-', import.meta.url)))
     try {
-      await mkdir(join(anchor, 'node_modules'))
-      const linked = new Set()
+      const desktopHost = '@deepseek-ai/dsh-desktop-host'
+      const modules = join(anchor, 'node_modules')
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await mkdir(join(modules, '@deepseek-ai'), { recursive: true })
+      await symlink(fileURLToPath(new URL('../../../apps/desktop-host/', import.meta.url)), join(modules, desktopHost), linkType)
+      const linked = new Set([desktopHost])
       for (const manifestUrl of [new URL('../../../apps/cli/package.json', import.meta.url),
         new URL('../../../apps/desktop-host/package.json', import.meta.url),
         new URL('../../../packages/jobs/jobs/package.json', import.meta.url)]) {
@@ -44,13 +48,11 @@ export async function apply(ctx, config) {
         const requireOwner = createRequire(manifestUrl)
         for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
           if (!name.startsWith('@deepseek-ai/dsh') || linked.has(name)) continue
-          await mkdir(join(anchor, 'node_modules', '@deepseek-ai'), { recursive: true })
-          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(anchor, 'node_modules', name),
-            process.platform === 'win32' ? 'junction' : 'dir')
+          await symlink(dirname(requireOwner.resolve(`${name}/package.json`)), join(modules, name), linkType)
           linked.add(name)
         }
       }
-      await stageSourceMusePlugins(fileURLToPath(new URL('../../../third_party/plugins/', import.meta.url)), join(anchor, 'node_modules'))
+      await stageSourceMusePlugins(fileURLToPath(new URL('../../../third_party/plugins/', import.meta.url)), modules)
       await writeFile(join(anchor, 'package.json'), '{"name":"snapshot-editing-resolution","version":"0.0.0","type":"module"}\n')
       productBaseUrl = pathToFileURL(join(anchor, 'package.json')).href
       productPresetDirectory = join(anchor, presetId)

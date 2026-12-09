@@ -46,7 +46,7 @@ export interface MuseCliPositional {
   readonly arg: string
   readonly help: string
   readonly required: boolean
-  readonly read?: (written: string) => MuseCliArg
+  readonly read: (written: string) => MuseCliArg
 }
 
 /** One parsed command line of a table command. */
@@ -89,7 +89,7 @@ export interface MuseCliCommand {
   readonly summary: string
   readonly examples: readonly string[]
   readonly positional?: MuseCliPositional
-  readonly flags: readonly MuseCliFlag[]
+  readonly flags: readonly [MuseCliFlag, ...MuseCliFlag[]]
   /** The ability one command line reads. */
   readonly ability: (line: MuseCliLine) => string
   /**
@@ -112,7 +112,7 @@ export interface MuseCliCommand {
 // ---- values written in Chinese or English ----
 
 /** Rows of accepted names; the first name is what the console takes, the second is how help writes it. */
-type Names = readonly (readonly [string, ...string[]])[]
+type Names = readonly (readonly [id: string, label: string, ...aliases: string[]])[]
 
 const fold = (text: string): string => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
 
@@ -126,7 +126,7 @@ function oneOf(what: string, names: Names): (written: string) => string {
   return (written) => {
     const wanted = fold(written)
     const row = names.find(row => row.some(name => fold(name) === wanted))
-    if (row === undefined) throw new MuseCliUsageError(`${what} 只能是 ${names.map(row => row[1] ?? row[0]).join('、')}。`)
+    if (row === undefined) throw new MuseCliUsageError(`${what} 只能是 ${names.map(row => row[1]).join('、')}。`)
     return row[0]
   }
 }

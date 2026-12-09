@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
-  assertImageReferenceConsistency, buildNativeVideoPreview, childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates,
-  isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
+  assertImageReferenceConsistency, audioMarkerName, buildNativeVideoPreview, childrenOf, classifyExistingNativeMatches,
+  classifyNewNativeCandidates, isAudioMaterial, isRelatedTaskCandidate, markerLabel, MARKER_LABEL_MAX_CHARS, matchesNativeEpisode,
+  nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
   normalizedPrompt, readBackIdentity, resolveVideoModel, validateVideoDuration, stableJson, stableSha256,
   subjectIdentitySignature, submissionSemantics, taskIdOf, taskSemanticFields, taskStatusOf,
   terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, wireText,
@@ -108,6 +109,19 @@ describe('video replacement channel identity', () => {
     })).toThrow(/素材「.+」保存的通道 ID 和当前资产不一致（extAssetId、extGroupId）；先用 jubian_storyboard select_assets 重新绑定/u)
   })
 
+  it.each([
+    { name: 'lead costume', expected: 'lead costume' },
+    { name: undefined, expected: 'lead' },
+  ])('names the stale channel using the saved material name or key', ({ name, expected }) => {
+    const [lead, guest] = materials(oldChannel)
+    const saved = [{ ...lead, fileName: undefined, materialName: name }, guest]
+    const snapshot = { ...storyboard(oldChannel), storyboardMaterialList: saved,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, materialList: saved }) }
+    expect(() => buildNativeVideoPreview({
+      storyboard: snapshot, assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
+    })).toThrow(`素材「${expected}」保存的通道 ID`)
+  })
+
   it('keeps legacy generation valid when neither channel identifier is present', () => {
     const preview = buildNativeVideoPreview({
       storyboard: STORYBOARD, assets: ASSETS, models: CATALOGUE, createdAt: 'now',
@@ -118,6 +132,12 @@ describe('video replacement channel identity', () => {
     const config = JSON.parse(String(preview.payload.modelConfig)) as Record<string, unknown>
     expect(config.materialList).toEqual(saved)
     expect(validateNativeVideoPreview(preview)).toEqual(preview)
+  })
+
+  it.each([['西装造型', '西装造型'], [undefined, 'lead']])('identifies unnamed stale material by %s or by key', (materialName, label) => {
+    const saved = [{ ...materials(oldChannel)[0], fileName: undefined, materialName }, MATERIALS[1]!]
+    expect(() => validatedVideoMaterials({ ...STORYBOARD, storyboardMaterialList: saved }, assets(newChannel)))
+      .toThrow(`素材「${label}」保存的通道 ID`)
   })
 
   it('does not reuse an existing task for an older channel identity with the same generic asset and image URL', () => {
@@ -254,6 +274,21 @@ it.each([{}, 'invalid', 1])('refuses an unreadable backup model list before prod
 })
 
 describe('canonical hashing and wire reading', () => {
+  it('bounds prompt marker labels before echoing them', () => {
+    expect(markerLabel('\n\t ')).toBe('<blank>')
+    expect(markerLabel('preview https://example.test/fixture')).toBe('<url-like>')
+    const maximum = '镜'.repeat(MARKER_LABEL_MAX_CHARS)
+    expect(markerLabel(`${maximum}尾`)).toBe(`${maximum}…`)
+    expect(markerLabel('  角色\n造型  ')).toBe('角色 造型')
+  })
+
+  it('recognizes provider audio rows and prompt voice labels', () => {
+    expect(isAudioMaterial({ materialType: 'audio' })).toBe(true)
+    expect(isAudioMaterial({ assetType: '4' })).toBe(true)
+    expect(isAudioMaterial({ materialType: 'image', assetType: 1 })).toBe(false)
+    expect(audioMarkerName(' Voice 2 ')).toBe(true)
+    expect(audioMarkerName('镜头示意')).toBe(false)
+  })
   it('reads task records without inventing records from absent data', () => {
     expect(responseRecords(null)).toEqual([])
     expect(responseRecords('unavailable')).toEqual([])
@@ -469,6 +504,19 @@ describe('model and identity readers', () => {
     expect(() => resolveVideoModel([{ ...CATALOGUE[0]!, videoStandards: [
       ...CATALOGUE[0]!.videoStandards, { ...CATALOGUE[0]!.videoStandards[0]!, id: 92 },
     ] }], MODEL_CONFIG)).toThrow()
+  })
+
+  it('refuses a matching catalogue specification that only accepts multiple generations', () => {
+    const videoStandards = [{ ...CATALOGUE[0]!.videoStandards[0], genNum: 2 }]
+    expect(() => resolveVideoModel([{ ...CATALOGUE[0], videoStandards }], MODEL_CONFIG))
+      .toThrow('The selected specification does not support genNum=1.')
+  })
+
+  it('bounds model suggestions and omits names that cannot be used as selectors', () => {
+    const names = ['https://example.test/fixture', ...Array.from({ length: 7 }, (_, index) => `model-${index}`)]
+    expect(() => resolveVideoModel(names.map(modelId => ({ modelId })), MODEL_CONFIG))
+      .toThrow('Current modelId options ["model-0","model-1","model-2","model-3","model-4","model-5"].')
+    expect(() => validateVideoDuration('other-provider-model', 0)).toThrow('Duration must be a positive integer')
   })
 
   it.each([

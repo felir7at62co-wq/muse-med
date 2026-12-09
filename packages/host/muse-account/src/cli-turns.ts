@@ -16,15 +16,15 @@
 import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, rm } from 'node:fs/promises'
 import { createServer, type Server, type Socket } from 'node:net'
+import { platform } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-shell-env'
-import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { callBotOf } from './call-labels.ts'
-import { CONSOLE_FAILURES, museConsoleFailure, type MuseConsoleClient } from './console.ts'
+import { CONSOLE_FAILURES, type MuseConsoleClient } from './console.ts'
 import {
-  abilitiesInTurn, notThePersonsTurnText, OUTSIDE_READS, OUTSIDE_UNREADABLE, readInTurn, turnOf, type TurnAbilities,
+  abilitiesInTurn, formatConsoleRead, notThePersonsTurnText, OUTSIDE_READS, OUTSIDE_UNREADABLE, readInTurn, turnOf, type TurnAbilities,
 } from './console-tools.ts'
 import { MUSE_SOCKET_ENV, MUSE_TURN_ENV, TURN_REQUEST_MAX_BYTES, turnRequest } from './cli/turn-wire.ts'
 
@@ -113,31 +113,20 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       const execution = turns.get(request.turn)
       if (execution === undefined) return TURN_ENDED
       const who = turnOf(scope, execution)
-      if (request.do === 'abilities') {
-        try {
-          return { ok: true, abilities: await abilitiesInTurn(client, who) }
-        } catch (error) {
-          const failure = museConsoleFailure(error)
-          return refusal(failure.code, CONSOLE_FAILURES[failure.code], failure.reason)
-        }
-      }
-      const outcome = await readInTurn(client, who, request.do, request.args, { bot: callBotOf(scope, execution.agent?.id) })
-      switch (outcome.kind) {
-        case 'not-your-turn':
-          return { ok: false, code: 'not-your-turn', guidance: notThePersonsTurnText('读管理台的数据', '什么都没读。',
-            `选题和剧本库的只读数据照样能读，不带人名：muse rank、muse rank douyin、muse rank reserve、muse tasks candidates、muse scripts、muse script（能力 ${[...OUTSIDE_READS].join('、')}）。`) }
-        case 'missing': return { ok: false, code: 'not-found', guidance: `没有 ${request.do} 这一项。muse abilities 看能用的。什么都没读。` }
-        case 'unavailable': return { ok: false, code: 'not-available', guidance: outcome.reason ?? `${request.do} 现在不能用。` }
-        case 'change': return { ok: false, code: 'change-not-in-v1', guidance: `${request.do} 是改东西的。第一版命令行只读，什么都没改。` }
-        case 'export': return { ok: false, code: 'not-in-v1', guidance: `${request.do} 是导出文件，第一版命令行不做；在 Muse 里用管理台工具导出。什么都没读。` }
-        case 'unreadable': return { ok: false, code: 'unreadable', guidance: OUTSIDE_UNREADABLE }
-        case 'failed':
-          return refusal(outcome.code, CONSOLE_FAILURES[outcome.code], outcome.reason)
-        case 'done': return { ok: true, answer: outcome.answer }
-        // The list is answered above; a read named `abilities` cannot reach here.
-        case 'list': return INVALID
-        default: return assertNever(outcome)
-      }
+      const labels = request.do === 'abilities' ? {} : { bot: callBotOf(scope, execution.agent?.id) }
+      const outcome = await readInTurn(client, who, request.do, request.args, labels, true)
+      return formatConsoleRead<Reply>(outcome, {
+        'not-your-turn': () => ({ ok: false, code: 'not-your-turn', guidance: notThePersonsTurnText('读管理台的数据', '什么都没读。',
+          `选题和剧本库的只读数据照样能读，不带人名：muse rank、muse rank douyin、muse rank reserve、muse tasks candidates、muse scripts、muse script（能力 ${[...OUTSIDE_READS].join('、')}）。`) }),
+        missing: () => ({ ok: false, code: 'not-found', guidance: `没有 ${request.do} 这一项。muse abilities 看能用的。什么都没读。` }),
+        unavailable: ({ reason }) => ({ ok: false, code: 'not-available', guidance: reason ?? `${request.do} 现在不能用。` }),
+        change: () => ({ ok: false, code: 'change-not-in-v1', guidance: `${request.do} 是改东西的。第一版命令行只读，什么都没改。` }),
+        export: () => ({ ok: false, code: 'not-in-v1', guidance: `${request.do} 是导出文件，第一版命令行不做；在 Muse 里用管理台工具导出。什么都没读。` }),
+        unreadable: () => ({ ok: false, code: 'unreadable', guidance: OUTSIDE_UNREADABLE }),
+        failed: ({ code, reason }) => refusal(code, CONSOLE_FAILURES[code], reason),
+        done: ({ answer }) => ({ ok: true, answer }),
+        list: ({ list }) => ({ ok: true, abilities: abilitiesInTurn(list, who) }),
+      })
     }
 
     /**
@@ -159,6 +148,7 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
 
     scope.effect(() => {
       const stop = new AbortController()
+      const windows = platform() === 'win32'
       // Read through a call, because an await in between may see the unload.
       const stopped = (): boolean => stop.signal.aborted
       let place: string | undefined
@@ -166,10 +156,10 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       const server = createServer({ allowHalfOpen: true }, (connection) => { void serve(connection) })
       server.maxConnections = MAX_CONNECTIONS
       const started = (async () => {
-        place = await socketPlace(options.directory)
+        place = await socketPlace(options.directory, windows)
         if (stopped()) return
         await listen(server, place)
-        if (process.platform !== 'win32') await chmod(place, 0o600)
+        if (!windows) await chmod(place, 0o600)
         server.on('error', (error) => { scope.logger.warn('Muse command socket failed', error) })
         if (!stopped()) listening = place
       })().catch((error: unknown) => {
@@ -183,7 +173,7 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
         for (const connection of open) connection.destroy()
         await started
         if (server.listening) await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
-        if (place !== undefined && process.platform !== 'win32') await rm(place, { force: true })
+        if (place !== undefined && !windows) await rm(place, { force: true })
       }
     }, 'muse-account: muse command socket')
   })
@@ -193,11 +183,12 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
  * Where the socket goes: a pipe name on Windows, otherwise this process's file in a directory private to this user. A
  * file a previous process with the same id left there is removed first.
  * @param directory - The socket directory.
+ * @param windows - Use a Windows named pipe.
  * @returns The socket path or pipe name.
  * @throws Error when the directory is not a directory this user owns.
  */
-async function socketPlace(directory: string): Promise<string> {
-  if (process.platform === 'win32') return `\\\\.\\pipe\\muse-cli-${randomBytes(16).toString('hex')}`
+async function socketPlace(directory: string, windows: boolean): Promise<string> {
+  if (windows) return `\\\\.\\pipe\\muse-cli-${randomBytes(16).toString('hex')}`
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const found = await lstat(directory)
   if (!found.isDirectory() || found.uid !== process.getuid?.()) throw new Error('muse command socket directory is not a directory of this user')
@@ -238,16 +229,15 @@ async function requestLine(connection: Socket): Promise<string> {
       connection.off('end', onEnd)
       connection.off('close', onClose)
       if (error !== undefined) { reject(error); return }
-      const whole = Buffer.concat(chunks)
-      const found = whole.indexOf(0x0a)
-      const end = found < 0 ? whole.length : found
-      if (end > TURN_REQUEST_MAX_BYTES) { reject(new Error('request too long')); return }
-      resolve(whole.subarray(0, end).toString('utf8'))
+      resolve(Buffer.concat(chunks, bytes).toString('utf8'))
     }
     const onData = (chunk: Buffer): void => {
-      chunks.push(chunk)
-      bytes += chunk.byteLength
-      if (chunk.includes(0x0a) || bytes > TURN_REQUEST_MAX_BYTES) done()
+      const lineBreak = chunk.indexOf(0x0a)
+      const part = lineBreak === -1 ? chunk : chunk.subarray(0, lineBreak)
+      bytes += part.byteLength
+      if (bytes > TURN_REQUEST_MAX_BYTES) { done(new Error('request too long')); return }
+      chunks.push(part)
+      if (lineBreak !== -1) done()
     }
     const onEnd = (): void => { done() }
     const onClose = (): void => { done(new Error('closed before a request')) }

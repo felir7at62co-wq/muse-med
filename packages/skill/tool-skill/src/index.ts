@@ -25,7 +25,7 @@ import {
 } from '@deepseek-ai/dsh-skill'
 
 import { needsCatalogSelection, selectCatalogSkills, type CatalogSourceLimits } from './catalog-selection.ts'
-import { ANY_TASK_SKILL, installTaskSkillRecovery, taskSkillVersion, toolSkillDemand } from './task-skill.ts'
+import { ANY_TASK_SKILL, installTaskSkillRecovery, taskSkillVersion, toolSkillDemand, validateTaskSkillRecoveryBudget } from './task-skill.ts'
 import { pageSkillCatalog, SkillCatalogError } from './catalog-directory.ts'
 export type { SkillCatalogCursor, SkillCatalogRequest, SkillCatalogDirectoryEntry, SkillCatalogPage } from './catalog-directory.ts'
 
@@ -166,6 +166,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   const taskSkillMaxChars = config.taskSkillMaxChars ?? 8192
   assertPositiveInteger('taskSkillMaxChars', taskSkillMaxChars, 512)
   if ([...taskSkills].some(name => name !== ANY_TASK_SKILL && !isSkillName(name))) throw new TypeError('tool-skill: invalid task skill name')
+  validateTaskSkillRecoveryBudget(taskSkills, taskSkillMaxChars)
   const isTaskSkill = (name: string): boolean => taskSkills.has(ANY_TASK_SKILL) || taskSkills.has(name)
   const taskSkillLimit = config.taskSkillLimit ?? 1
   const initialCatalogRetries = config.initialCatalogRetries ?? 3

@@ -21,6 +21,15 @@
   --dsw-radius-lg: 16px;
   --dsw-radius-xl: 20px;
   --dsw-radius-panel: 28px;
+
+  /* Source badges keep their platform colours in both palettes. */
+  --dsw-alias-muse-data-hongguo: #c8423a;
+  --dsw-alias-muse-data-douyin: #596575;
+  --dsw-alias-muse-data-lvpaopao: #23804a;
+  --dsw-alias-muse-data-fanqie: #e07b39;
+  --dsw-alias-muse-data-qimao: #c99a2e;
+  --dsw-alias-muse-data-badge-ink-light: #fff;
+  --dsw-alias-muse-data-badge-ink-dark: #15151a;
 }
 
 /* User font lists (--dsh-font-family-text/-code, written on body by the theme

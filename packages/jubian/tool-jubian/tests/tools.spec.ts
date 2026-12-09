@@ -104,6 +104,25 @@ it('allows isolated-QA catalogue and project discovery without opening a write r
     .toEqual({ matches: [] })
 })
 
+it('forwards deployment asset limits and adds gateway facts to the video catalogue', async () => {
+  const route = { modelId: 'fixture-model', platformId: 'fixture-platform' }
+  const catalogue = vi.spyOn(Methods, 'catalogMethod').mockResolvedValue({ models: [{ modelId: route.modelId }] })
+  const asset = vi.spyOn(Methods, 'assetMethod').mockResolvedValue({ asset: null })
+  onTestFinished(() => { catalogue.mockRestore(); asset.mockRestore() })
+  const videoModels = vi.fn(async () => [{ id: route.modelId, quality: 'Fixture quality note' }])
+  const { registered } = await mount({ config: { imageAllowedRoutes: [route], assetNameMaxChars: 28 },
+    services: { museAccount: { videoModels } } })
+  const catalogueTool = registered.find(tool => tool.name === 'jubian_catalog')!
+  const assetTool = registered.find(tool => tool.name === 'jubian_asset')!
+  expect(await catalogueTool.execute({ method: 'models', task_type: 1 }, {}))
+    .toMatchObject({ models: [{ modelId: route.modelId, quality: 'Fixture quality note' }] })
+  expect(catalogue.mock.calls[0]?.[3]).toEqual([route])
+  expect(videoModels).toHaveBeenCalledOnce()
+  const signal = new AbortController().signal
+  expect(await assetTool.execute({ method: 'get', asset_id: 1 }, { signal })).toEqual({ asset: null })
+  expect(asset.mock.calls[0]?.[3]).toMatchObject({ assetNameLimit: { maxChars: 28 } })
+})
+
 it.each([true, false])('forwards the private-owner question with cancellation=%s when the user declines', async (withSignal) => {
   const signal = withSignal ? new AbortController().signal : undefined
   const ask = vi.fn(async (_request: { readonly signal?: AbortSignal }) => ({ answers: [] }))
@@ -680,6 +699,7 @@ it.each([
   { imageAllowedRoutes: [{ modelId: '', platformId: 'channel' }] },
   { imageAllowedRoutes: [{ modelId: ' model', platformId: 'channel' }] },
   { imageAllowedRoutes: [{ modelId: 'model', platformId: 'channel' }, { modelId: 'model', platformId: 'channel' }] },
+  { cardReadLimit: 0 }, { cardReadLimit: 1.5 }, { cardReadLimit: 100001 },
 ])('rejects malformed deployment selections before registering tools: %j', async (raw) => {
   await expect(mount({ config: JSON.parse(JSON.stringify(raw)) as Partial<Config> })).rejects.toThrow()
 })

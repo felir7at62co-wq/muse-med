@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Plugin teardown removes its navigation, panel and resource providers together. */
 import { Context, Service } from '@deepseek-ai/cordis'
+import { act } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { apply as resources } from '@deepseek-ai/dsh-client-resources/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -398,6 +399,14 @@ it('assembles the navigation icon and read-only main panel through the slot rend
   expect(view.container.querySelectorAll('svg')).toHaveLength(2)
   const label = runtime.slots.entries('sidebar.panellist')[0]?.options.label
   expect(typeof label === 'function' ? label() : label).toBe('Asset library')
+
+  const removeShared = await act(async () => runtime.slots.register({ name: 'character-library.shared' },
+    () => <h2>Studio project assets</h2>))
+  expect(view.getByRole('heading', { name: 'Studio project assets' })).toBeTruthy()
+  expect(view.queryByRole('heading', { name: 'Shared assets' })).toBeNull()
+
+  await act(async () => { removeShared() })
+  expect(await view.findByRole('heading', { name: 'Shared assets' })).toBeTruthy()
 })
 
 it('removes its Remote namespace if a registration fails during loading', async () => {

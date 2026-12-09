@@ -630,4 +630,18 @@ describe('first-use Remote', () => {
     await expect(controller.initializeDefault(new AbortController().signal))
       .rejects.toThrow('permission denied')
   })
+
+  it.each([false, true])('opens the fixed computer folder with an existing workspace set to %s', async (hasWorkspace) => {
+    const { controller, ctx, root } = await harness()
+    if (hasWorkspace) await controller.create({ path: stageDir(root, 'existing') })
+    const path = join(root, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)
+    const signal = new AbortController().signal
+
+    const result = await controller.useComputer(signal)
+
+    expect(result.workspace).toMatchObject({ path, title: DEFAULT_WORKSPACE_DIRECTORY })
+    expect(existsSync(path)).toBe(true)
+    expect(await controller.useComputer(signal)).toEqual(result)
+    expect(ctx.sessions.list()).toEqual([])
+  })
 })

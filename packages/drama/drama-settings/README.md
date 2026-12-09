@@ -50,7 +50,7 @@ A section saved by an older version may still carry `seriesBudgetCents`; it load
 
 ### The project bible
 
-Desktop sets `localProjectOnly: true` to allow local title, character, style, episode plan, aspect ratio, delivery and music feedback edits. Historical provider identifiers remain in the project file. The Jianying draft root and delivery settings remain editable in **Settings → Short drama**.
+Desktop sets `localProjectOnly: true` to allow local title, character, style, episode plan, aspect ratio, delivery and music feedback edits. The tool validates `changes` against the local field list before reading or writing production settings. Historical provider identifiers remain in the project file. The Jianying draft root and delivery settings remain editable in **Settings → Short drama**.
 
 With `localProjectOnly` disabled, use the following binding workflow. For an existing remote project with a verified local work directory but no `project_config.json` or `project-bible.md`, `drama_project action=bind_only` with that directory and `changes: { jubian_script_id: <verified ID> }` creates only the local binding. It never overwrites an existing configuration or creates a project bible, budget or delivery defaults. Verify the directory belongs to the remote project before calling it; do not infer ownership from the directory name. On error, reread the same directory's configuration to check whether creation succeeded and verify its ID before retrying; filesystems without hard links report failure. Existing full project setup continues through preview and update.
 

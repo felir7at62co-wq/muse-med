@@ -295,20 +295,22 @@ function printsNoText(command){
 // path keeps its own folders. Null when it cannot be worked out (a variable, `~`, a glob, `cd -`, or above an unknown base).
 function folderOf(base,path){
  if(path===''||path==='-'||/[$~*?`{]/.test(path))return null;
- if(path.startsWith('/'))return posix.normalize(path);
+ if(isAbsolutePath(path))return posix.normalize(path);
  if(base!==null)return posix.join(base,path);
  const folder=posix.normalize(path);
  return folder==='.'||folder==='..'||folder.startsWith('../')?null:folder;
 }
 
+const isAbsolutePath=path=>path.startsWith('/')||/^[A-Za-z]:\//u.test(path);
+
 // Whether a folder is the cloud workspace: the given one for an absolute folder, else any folder of the same name.
-const isWorkspace=(folder,workspace)=>folder.startsWith('/')&&workspace!==null?folder===workspace:posix.basename(folder)===posix.basename(workspace??'/workspace');
+const isWorkspace=(folder,workspace)=>isAbsolutePath(folder)&&workspace!==null?folder===workspace:posix.basename(folder)===posix.basename(workspace??'/workspace');
 
 // Whether a call's text names the 考务's folder `<workspace>/考务/`, root's receipts file in it aside: each relative `考务/` is
 // resolved against the session's working directory and the `cd`s before it in the same command, a `cd` into the folder counts,
 // and a `考务/` whose folder cannot be worked out counts.
 function readsAffairs(text,cwd,workspace){
- let base=typeof cwd==='string'&&cwd.startsWith('/')?posix.normalize(cwd):null;
+ let base=typeof cwd==='string'&&isAbsolutePath(cwd)?posix.normalize(cwd):null;
  for(const statement of text.split(STATEMENT_CUT)){
   const cd=/^\s*cd\s+(?:'([^']*)'|"([^"]*)"|(\S+))\s*$/.exec(statement);
   if(cd){

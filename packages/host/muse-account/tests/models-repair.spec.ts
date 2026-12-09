@@ -229,6 +229,16 @@ it('lets a new Agent wait for the account catalog and start on the Muse route', 
   expect(agent.model.current()).toMatchObject({ provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash' })
 })
 
+it('creates an Agent with its selected direct route when no account is signed in', async () => {
+  const fetcher = vi.fn(async () => Response.json({ providers: [] }))
+  const f = await fixture(undefined, fetcher)
+  await rm(join(f.root, 'session.json'))
+  const selection = { provider: 'deepseek-official', model: 'deepseek-flash' }
+  const agent = await f.driver.create(SessionId('before-account-sign-in'), selection, { cwd: f.root })
+  expect(agent.model.current()).toMatchObject(selection)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
 async function finishOf(f: Awaited<ReturnType<typeof fixture>>) {
   const chunks = []
   for await (const chunk of f.ctx.llm.stream({ provider: 'deepseek-official', model: 'deepseek-flash', messages: [] })) chunks.push(chunk)

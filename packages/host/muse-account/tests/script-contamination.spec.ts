@@ -30,3 +30,12 @@ it('lists every line number as ranges and quotes the first lines', () => {
   expect(refusal).toContain('第2行（heredoc 标记）「EOF」')
   expect(refusal).toContain('第6行（命令行）「python」')
 })
+
+it('lists all affected lines and keep long excerpts to sixty characters', () => {
+  const command = `echo ${'字'.repeat(70)}`
+  const findings = scanScriptContamination(['第1集', command, '', 'EOF', 'python'].join('\n'))
+  const refusal = describeScriptContamination('第1集.md', findings)
+  expect(refusal).toContain('第2、4–5行')
+  expect(refusal).toContain(`第2行（命令行）「echo ${'字'.repeat(55)}…」`)
+  expect(refusal).not.toContain(command)
+})

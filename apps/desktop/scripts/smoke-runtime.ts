@@ -286,14 +286,14 @@ export function apply(ctx) {
   let failed = false, failure
   try {
   if (typeof ctx.museAccount.feedback !== 'function') throw new Error('desktop runtime: Muse inbox feedback method is missing')
-  const ids = ['short-drama', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation']
+  const ids = ['short-drama', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation', 'short-drama-v2']
   const reviewerId = 'muse-manuscript-continuity-reviewer'
   const roster = [...ids, reviewerId]
   const presets = await ctx.agentPresets.list()
   if (presets.length !== roster.length || roster.some(id => !presets.some(preset => preset.id === id))) {
     throw new Error('desktop runtime: product preset roster differs; expected ' + roster.join(', ') + '; found ' + presets.map(preset => preset.id).join(', '))
   }
-  if (ctx.agentPresets.defaultId !== 'short-drama') throw new Error('desktop runtime: product default preset changed')
+  if (ctx.agentPresets.defaultId !== 'short-drama-v2') throw new Error('desktop runtime: product default preset changed')
   if ((await ctx.agentPresets.resolve('editing')).id !== 'short-drama') {
     throw new Error('desktop runtime: retired editing preset must resolve to short-drama')
   }
@@ -346,14 +346,17 @@ export function apply(ctx) {
       throw new Error('desktop runtime: retired built-in account MCP remains active: ' + name + ' in ' + id)
     }
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
-    const required = id === 'short-drama' ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
-      'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
-      'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
+    const shortDrama = id === 'short-drama' || id === 'short-drama-v2'
+    const characterReferences = ['drama_character_reference_project', 'drama_character_references', 'drama_character_reference_view']
+    const required = shortDrama ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
+      'jubian_media', 'jubian_watch', 'jubian_find', 'jubian_claim', 'jubian_snatch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode',
+      'skill', 'ask_user_question', 'todo_write', 'todo_update',
+      ...characterReferences, 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
       process.platform === 'win32' ? 'pwsh' : 'bash']
       : id === 'minimal' ? [shell]
         : id === 'creation' ? ['read', 'skill', shell, 'present', 'video_contact_sheet', 'video_ocr',
-          'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
-          'jubian_find', 'jubian_claim', 'jubian_snatch', 'source_snapshot', 'source_report', 'work_mapping']
+          ...characterReferences, 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
+          'source_snapshot', 'source_report', 'work_mapping']
         : id === 'bot-coordinator' ? ['read', 'write', 'edit', 'glob', 'grep', 'skill', shell, 'present',
           'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'todo_update', 'subagent',
           'tool_search', 'tool_context']
@@ -377,8 +380,10 @@ export function apply(ctx) {
       const local = [...names].filter(name => !inherited.has(name))
       if (local.length !== 1 || local[0] !== shell) throw new Error('desktop runtime: minimal must add only its persistent shell; found ' + local.join(', '))
     }
+    if (shortDrama && !ctx.agentTeams.isEnabled(handle.agent)) {
+      throw new Error('desktop runtime: new ' + id + ' Session must enable official Team tasks')
+    }
     if (id === 'short-drama') {
-      if (!ctx.agentTeams.isEnabled(handle.agent)) throw new Error('desktop runtime: new short-drama Session must enable official Team tasks')
       const assembly = modelInput
       const persona = assembly.sections.find(section => section.name === 'deployment:persona-prefix')?.text
       if (!persona?.startsWith(editingModelInput.personaPrefix)) {
@@ -451,6 +456,19 @@ export function apply(ctx) {
     if (skillRegistry === undefined) throw new Error('desktop runtime: creation skill registry is not isolated')
     phase = 'skills-list'
     const skills = await skillRegistry.list({ scope: handle.agent, cwd })
+    if (id === 'short-drama-v2') {
+      const persona = modelInput.sections.find(section => section.name === 'deployment:persona-prefix')?.text
+      if (!persona?.startsWith('你是 Muse 里的短剧创作与制作 Agent。')) {
+        throw new Error('desktop runtime: short-drama-v2 creative persona changed')
+      }
+      const name = 'muse-manuscript-delivery'
+      phase = 'skills-get:' + name
+      const delivery = (await skillRegistry.get(name, { scope: handle.agent, cwd }))?.content
+      if (!skills.some(skill => skill.name === name && skill.invocation.modelInvocable)
+        || !delivery?.includes('默认使用 Word（.docx）') || !delivery.includes('screenplay_export_docx')) {
+        throw new Error('desktop runtime: short-drama-v2 Word delivery skill is missing')
+      }
+    }
     if (id === 'creation') {
       for (const name of ['office-docx', 'office-xlsx', 'office-pptx']) {
         if (!skills.some(skill => skill.name === name && skill.invocation.modelInvocable)) {
@@ -498,10 +516,11 @@ export function apply(ctx) {
           throw new Error('desktop runtime: missing WeChat helper ' + script)
         }
       }
-      if (process.platform === 'win32') {
-        const ocrBridge = join(root, 'node_modules', '@deepseek-ai', 'dsh-tool-video-inspect', 'scripts', 'ocr_bridge.ps1')
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        const script = process.platform === 'win32' ? 'ocr_bridge.ps1' : 'ocr_bridge.py'
+        const ocrBridge = join(root, 'node_modules', '@deepseek-ai', 'dsh-tool-video-inspect', 'scripts', script)
           .replace(/([\\\\/])app\.asar([\\\\/])/u, '$1app.asar.unpacked$2')
-        if (!existsSync(ocrBridge)) throw new Error('desktop runtime: missing packaged video OCR bridge')
+        if (!existsSync(ocrBridge)) throw new Error('desktop runtime: missing packaged video OCR bridge ' + script)
       }
       if (!existsSync(join(productSkills, 'audio-transcribe', 'scripts', 'transcribe.py'))) {
         throw new Error('desktop runtime: missing shared Muse transcription script')
@@ -541,11 +560,16 @@ export function apply(ctx) {
     if (existsSync(join(bundled, 'xiaohongshu-reference')) || skills.some(skill => skill.name === 'xiaohongshu-reference')) {
       throw new Error('desktop runtime: XHS must not ship in the product directory or skill registry')
     }
-    const requiredSkills = ['tweet-drama-core', 'tweet-drama-script-convert',
-      'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-      'tweet-drama-shot-asset-match', 'jubian-snatch',
-      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-      'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    phase = 'skills-list'
+    const disabledSkills = ['jubian-project-upload', 'jubian-snatch', 'tweet-drama-background-render', 'tweet-drama-core',
+      'tweet-drama-delivery', 'tweet-drama-draft-build', 'tweet-drama-early-shot-script', 'tweet-drama-key-manager',
+      'tweet-drama-project-bible', 'tweet-drama-project-inspect', 'tweet-drama-shot-asset-match', 'tweet-drama-voice-continuity']
+    const enabledRetiredSkill = skills.find(skill => skill.source === 'bundled' && skill.invocation.modelInvocable
+      && disabledSkills.includes(skill.name))
+    if (enabledRetiredSkill) throw new Error('desktop runtime: excluded product skill is enabled: ' + enabledRetiredSkill.name)
+    const requiredSkills = ['anime-3d-assets', 'character-reference-library', 'protagonist-asset-sheet',
+      'tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
     for (const name of requiredSkills) {
       if (id === 'creation' && !creationSkillNames.has(name)) continue
       const skill = skills.find(value => value.name === name)
