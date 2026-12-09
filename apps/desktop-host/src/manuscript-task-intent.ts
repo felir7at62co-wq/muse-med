@@ -51,6 +51,8 @@ function deliverableOnlyRequest(text: string): boolean {
 
 function continuation(text: string): boolean {
   if (/^\s*(?:继续|接着|然后继续|给我文件|把.{0,12}(?:文件|Word|文档)给我|继续改|continue)[。！!\s]*$/iu.test(text)) return true
+  const episode = /^\s*(?:继续|接着|然后继续)\s*(?:第\s*[\d一二三四五六七八九十百零〇]+(?:\s*集?\s*[至到–—-]\s*第?\s*[\d一二三四五六七八九十百零〇]+)?\s*集|最后一集)[。！!\s]*$/u
+  if (episode.test(text)) return true
   if (deliverableOnlyRequest(text)) return true
   return /^\s*(?:继续|接着|然后继续|continue)\s*[，,：:；;]\s*\S/iu.test(text)
     && !/^\s*(?:继续|接着|然后继续|continue)\s*[，,：:；;]\s*(?:现在|接下来)?(?:改做|换个任务|处理新任务)/iu.test(text)
@@ -82,8 +84,10 @@ export function manuscriptDeliveryIntent(text: string): { writing: boolean; cont
     || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
   const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
     .replace(negatedEnglishFile, '')
+    .replace(/(?:不需要|不必|不要|不用|无需|勿|别|不)(?:再|另外|额外)?(?:把[^\n，,。]{1,16})?\s*整理成\s*(?:一份\s*)?(?:Word|DOCX)\b(?:\s*(?:文件|文档))?/giu, '')
   const file = /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
     || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
+    || /整理成\s*(?:一份\s*)?(?:Word|DOCX)\b/iu.test(fileRequest)
     || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
   const tutorial = instructionOnly(text)
   return { writing: manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial),

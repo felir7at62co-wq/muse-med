@@ -23,6 +23,7 @@ import * as RevisionPlugin from '../src/manuscript-revisions.ts'
 import { Config, ManuscriptRevisions } from '../src/manuscript-revisions.ts'
 import { readManuscript } from '../src/manuscript-document.ts'
 import { ManuscriptNotes } from '../src/manuscript-notes.ts'
+import * as ScreenplayDocx from '../src/screenplay-docx.ts'
 import { LocalFileSystem } from '../../../packages/fs/fs-local/src/index.ts'
 import * as FsPolicy from '../../../packages/fs/fs-observation-policy/src/index.ts'
 import * as ToolFs from '../../../packages/fs/tool-fs/src/index.ts'
@@ -90,7 +91,8 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
-async function fixture(script = [textResponse('收到。')]) {
+async function fixture(script: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('收到。')],
+  model = { provider: 'mock', model: 'mock' }) {
   const root = await mkdtemp(join(tmpdir(), 'muse-manuscript-')); roots.push(root)
   const ctx = new Context(); contexts.push(ctx)
   await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections)
@@ -100,8 +102,8 @@ async function fixture(script = [textResponse('收到。')]) {
   await ctx.plugin(WorkingDirectory, { defaultDirectory: root }).await()
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, { agents: [] }).await()
-  const adapter = new MockAdapter(script); ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = await ctx.agentLoop.create(SessionId('manuscript-test'), { provider: 'mock', model: 'mock' }, { cwd: root })
+  const adapter = new MockAdapter(script); ctx.llm.registerAdapter([model.provider], adapter)
+  const agent = await ctx.agentLoop.create(SessionId('manuscript-test'), model, { cwd: root })
   await writeFile(join(root, 'baseline.md'), baseline); await writeFile(join(root, 'returned.md'), returned)
   const config = Config({}), revisions = new ManuscriptRevisions(config)
   const compare = () => revisions.request({ action: 'compare', baseline_path: 'baseline.md', revised_path: 'returned.md' }, agent, signal)
@@ -111,6 +113,63 @@ async function fixture(script = [textResponse('收到。')]) {
 function docx(xml: string): Uint8Array {
   return zipSync({ 'word/document.xml': strToU8(xml) })
 }
+
+it('requests a real Word delivery after a model claims one with only a file tag', async () => {
+  const runtime = process.env.MUSE_TEST_PRIMARY_RUNTIME
+  const label = '草稿：当前版本未完成语义复核'
+  const original = '原剧本.docx'
+  let output = ''
+  let input = ''
+  const scripts: ConstructorParameters<typeof MockAdapter>[0] = [
+    toolCallResponse('read-word', 'manuscript_revision', { action: 'materials', documents: [{ role: 'current', path: original }] }),
+    textResponse('沙盒里只有 message.txt。\n[file-tag: 修订剧本.docx]'),
+  ]
+  if (runtime !== undefined) {
+    scripts.push(() => toolCallResponse('export-word', 'screenplay_export_docx', { inputs: [input], output }))
+  }
+  scripts.push(
+    () => toolCallResponse('declare-word', 'manuscript_revision', {
+      action: 'delivery', delivery_mode: 'draft', candidate_paths: [output], note: '本测试只核对正文交付。',
+    }),
+    () => toolCallResponse('present-word', 'present', { files: [{ path: output, description: label }] }),
+    textResponse('Word 草稿已交付。'),
+  )
+  const f = await fixture(scripts, { provider: 'muse-cloud-jubian', model: 'gemini-4-hydrogen' })
+  input = join(f.root, 'returned.md')
+  output = join(f.root, '修订剧本.docx')
+  const manuscriptWord = (contents: string) => docx(`<w:document xmlns:w="urn:test"><w:body>${contents.split('\n')
+    .map(line => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`)
+  await writeFile(join(f.root, original), manuscriptWord(baseline))
+  await f.ctx.plugin(Present, { maxFiles: 4 })
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  if (runtime !== undefined) {
+    await f.ctx.plugin(ScreenplayDocx, { source: runtime, reviewMode: 'advisory',
+      maxInputBytes: 10000, maxProjectBytes: 1000000, timeoutMs: 30000 })
+  } else {
+    await writeFile(output, manuscriptWord(returned))
+  }
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{
+    type: 'text', text: '在完全修改了上面我提出的问题之后，把新剧本整理成一份word文档放到路径里',
+  }] }))
+  await f.agent.whenIdle()
+
+  const events = f.agent.session.snapshotEvents()
+  const notices = events.filter(event => event.type === 'user/message'
+    && event.data.source.kind === 'muse-manuscript' && event.data.source.form === 'notice'
+    && event.data.source.summary === '剧本文件尚无有效交付回执')
+  const reply = events.find(event => event.type === 'assistant/message' && JSON.stringify(event.data).includes('[file-tag:'))
+  const presented = events.filter(event => event.type === 'deliverables/presented')
+  expect(notices).toHaveLength(1)
+  expect(presented).toHaveLength(1)
+  expect(reply?.seq).toBeLessThan(notices[0]!.seq)
+  expect(notices[0]!.seq).toBeLessThan(presented[0]!.seq)
+  expect(JSON.stringify(f.adapter.requests[2]?.messages)).toContain('当前没有已核实的本机文件交付回执')
+  const results = events.filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(JSON.stringify(results[0])).toContain('甲：我不相信你。')
+  expect(results.map(result => result.isError)).toEqual(runtime === undefined ? [false, false, false] : [false, false, false, false])
+  expect(presented[0]).toMatchObject({ data: { callId: 'present-word', files: [{ description: label }] } })
+  expect((await readManuscript(output, f.root, f.config, signal)).text).toContain('甲：证据就在这里，别再骗我。')
+}, 30000)
 
 it('compares a real renamed Word return and retains exact text including table paragraphs and visible hyphens', async () => {
   const f = await fixture()
