@@ -110,12 +110,21 @@ it('refuses plans outside the limits, the model\'s choices or the shot script, b
   const plan = (episodes: readonly MuseVideoEpisodePlan[], params: Partial<MuseVideoBatchParams> = {}, seconds: 'script' | number = 'script') =>
     batches.plan({ batchId: videoBatchId(undefined), project: null, params: { ...PARAMS, ...params }, seconds, episodes })
   for (const [episodes, params, text] of [
+    [[], PARAMS, /1–3 集/u],
     [[episode('1', [5]), episode('2', [5]), episode('3', [5]), episode('4', [5])], PARAMS, /1–3 集/u],
     [[episode('1', [5, 5, 5, 5, 5]), episode('2', [5, 5, 5, 5])], PARAMS, /最多 8 个镜头/u],
+    [[episode(' ', [5])], PARAMS, /集名要有/u],
+    [[episode('第一集'.repeat(10), [5])], PARAMS, /最多 20 个字/u],
     [[episode('1', [5]), episode('1', [5])], PARAMS, /出现了两次/u],
+    [[episode('1', [])], PARAMS, /没有镜头/u],
     [[episode('1', [5])], { model: 'kling-9' }, /没有视频模型 kling-9.*seedance-2\.0、seedance-2\.5/u],
     [[episode('1', [5])], { resolution: '4k' }, /没有 4k/u],
     [[episode('1', [20])], PARAMS, /每镜 4–15 秒.*20 秒/u],
+    [[episode('1', [0])], PARAMS, /时长要在/u],
+    [[{ episode: '1', shots: [{ shot: '', prompt: '雨夜', duration_sec: 5 }] }], PARAMS, /镜头名为空/u],
+    [[{ episode: '1', shots: [{ shot: '夜'.repeat(41), prompt: '雨夜', duration_sec: 5 }] }], PARAMS, /超过 40 个字/u],
+    [[{ episode: '1', shots: [{ shot: '1', prompt: ' ', duration_sec: 5 }] }], PARAMS, /没有提示词/u],
+    [[{ episode: '1', shots: [{ shot: '1', prompt: '雨夜', duration_sec: 5, refs: ['invalid reference'] }] }], PARAMS, /参考编号格式不对/u],
     [[{ episode: '1', shots: [{ shot: '1', prompt: '雨夜' }] }], PARAMS, /「1」的「1」没有时长/u],
     [[{ episode: '1', shots: [{ shot: '1', prompt: '雨夜', duration_sec: 5, first_frame: 'f-1', first_frame_file: 'a.png' }] }], PARAMS, /首帧/u],
   ] as const) {
@@ -124,6 +133,25 @@ it('refuses plans outside the limits, the model\'s choices or the shot script, b
   expect(client.videoEstimate).not.toHaveBeenCalled()
   const fixed = await plan([{ episode: '1', shots: [{ shot: '1', prompt: '雨夜' }] }], {}, 6)
   expect(fixed.view.totals.seconds).toBe(6)
+  client.videoEstimate.mockResolvedValueOnce({ fen: 100, basis: '片段报价', items: [] })
+  await expect(plan([episode('1', [5])])).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('keeps the selected character reference and first frame when using provider defaults', async () => {
+  const { client, submitted } = gateway()
+  const { batches, upload } = await setup(client)
+  const draft = await batches.plan({ batchId: videoBatchId(undefined), project: null,
+    params: { model: 'seedance-2.5', resolution: null, ratio: null }, seconds: 'script',
+    episodes: [{ episode: '序幕', shots: [{ shot: '1', prompt: '角色参考图和首帧', duration_sec: 5, refs: ['asset-1'], first_frame: 'frame-1' }] }],
+  })
+  expect(draft.needsFolder).toBe(false)
+  const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
+  expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
+  expect(submitted.map(entry => entry.body)).toEqual([{
+    prompt: '角色参考图和首帧', refs: ['asset-1'], first_frame: 'frame-1', duration_sec: 5,
+    model: 'seedance-2.5', purpose: 'shot', expected_quote_fen: 500,
+  }])
+  expect(upload).not.toHaveBeenCalled()
 })
 
 it('submits in plan order within the concurrency, follows every job to its end, saves the result and tells the conversation once', async () => {

@@ -322,6 +322,60 @@ it('never replaces a file and reports gone, failed and oversized items one by on
     { code: 'gone' }, { code: 'gone' }] })
 })
 
+it('rejects output links with missing, incomplete, or oversized content and removes partial downloads', async () => {
+  const f = await fixture(undefined, { maxDownloadBytes: 16 })
+  const host = await storage({
+    '/empty': bytes(Buffer.alloc(0)),
+    '/truncated': bytes(Buffer.from('short')),
+    '/too-large': bytes(Buffer.alloc(17)),
+  })
+  f.client.job.mockResolvedValue(job('done', ['empty', 'truncated', 'declared', 'too-large', 'missing']
+    .map(value => ({ ref: ref(value), type: 'image' as const }))))
+  f.client.media.mockResolvedValue([
+    { ref: ref('empty'), url: host.link('/empty'), expires_at: 1, kind: 'image' },
+    { ref: ref('truncated'), url: host.link('/truncated'), expires_at: 1, kind: 'image', bytes: 6 },
+    { ref: ref('declared'), url: host.link('/declared'), expires_at: 1, kind: 'image', bytes: 17 },
+    { ref: ref('too-large'), url: host.link('/too-large'), expires_at: 1, kind: 'image' },
+  ])
+  expect(await f.save({ job_id: 'job-1' })).toMatchObject({ state: 'failed', files: [
+    { ref: 'empty', code: 'download-failed' },
+    { ref: 'truncated', code: 'download-failed' },
+    { ref: 'declared', code: 'file-too-large' },
+    { ref: 'too-large', code: 'file-too-large' },
+    { ref: 'missing', code: 'unavailable' },
+  ] })
+  expect([...host.seen].sort()).toEqual(['/empty', '/too-large', '/truncated'])
+  expect(await readdir(join(f.cwd, folder))).toEqual([])
+})
+
+it('keeps existing reference files when a save path is blocked or resolves outside the workspace', async () => {
+  const f = await fixture()
+  const outside = await mkdtemp(join(tmpdir(), 'muse-generation-external-')); roots.push(outside)
+  await writeFile(join(f.cwd, 'occupied'), 'existing reference')
+  await symlink(outside, join(f.cwd, 'external-album'), 'junction')
+  f.client.job.mockResolvedValue(job('done', [{ ref: ref('out-1'), type: 'image' }]))
+  expect(await f.save({ job_id: 'job-1', dir: 'occupied' })).toMatchObject({ state: 'failed', code: 'write-failed' })
+  expect(await f.save({ job_id: 'job-1', dir: join('occupied', 'album') })).toMatchObject({ state: 'failed', code: 'write-failed' })
+  expect(await f.save({ job_id: 'job-1', dir: 'external-album' })).toMatchObject({ state: 'failed', code: 'invalid-input' })
+  expect(await readFile(join(f.cwd, 'occupied'), 'utf8')).toBe('existing reference')
+  expect(await readdir(outside)).toEqual([])
+  expect(f.client.media).not.toHaveBeenCalled()
+})
+
+it('reports a failed save for every job when a multi-job request produces no files', async () => {
+  const f = await fixture()
+  f.client.job
+    .mockResolvedValueOnce(job('running', []))
+    .mockRejectedValueOnce(new MuseGenerationError('forbidden', '没有这个资产的访问权限'))
+  const result = await f.save({ job_ids: ['running-job', 'private-job', 'running-job'] })
+  expect(result).toMatchObject({ state: 'failed', summary: '2 个任务：0 个全部存好，共 0 个文件；2 个没存全', jobs: [
+    { job_id: 'running-job', state: 'failed', code: 'not-ready' },
+    { job_id: 'private-job', state: 'failed', code: 'forbidden', reason: '没有这个资产的访问权限' },
+  ] })
+  expect(f.client.job.mock.calls.map(call => call[0])).toEqual(['running-job', 'private-job'])
+  expect(f.client.media).not.toHaveBeenCalled()
+})
+
 it('refuses to save under a read-only file policy, and to restore sound without a sandbox under workspace-write', async () => {
   const readOnly = await fixture(undefined, { mode: 'read-only' })
   expect(await readOnly.save({ job_id: 'job-1' })).toMatchObject({ state: 'failed', code: 'read-only' })
@@ -584,6 +638,49 @@ it('names the model an image call without one uses now, the family order and the
       + '它出错时不会自动换；换不换别的模型由你判断：比原来的贵就先问对方，对方同意再换；换了就在回复里说清这次用的是哪个模型、多少钱',
     'gpt-image-2.6-sunburst 最近出错（余额不足）'])
   expect(listed).not.toHaveProperty('image.logical')
+})
+
+it('returns the usable model details when no model of the default family supports the requested images', async () => {
+  const f = await fixture()
+  const alternative = {
+    id: 'external-image', status: 'available' as const, quality: '适合人物参考图',
+    price: { unit: 'image' as const, yuan_per_unit: 0.2 },
+    stats: { window_days: 7, jobs: 20, enough: true, fail_rate: 0 },
+  }
+  f.client.models.mockResolvedValue({
+    upscale: null, erase: null, video: { models: [] }, image: { models: [alternative, { id: 'other-image' }] },
+  })
+  const args = { quote: true, items: [{ prompt: '角色参考图', ratio: '1:1' }] }
+  expect(await f.call('image_generate', args)).toMatchObject({
+    code: 'upstream-unavailable', alternatives: [alternative, { id: 'other-image' }],
+  })
+  f.client.models.mockResolvedValue({ upscale: null, erase: null, video: { models: [] }, image: { models: [] } })
+  expect(await f.call('image_generate', args)).not.toHaveProperty('alternatives')
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('asks the Host approval service before generating when the Bot spending rule is absent', async () => {
+  const f = await fixture()
+  const allowMoneyAsks = vi.fn(() => () => {})
+  const request = vi.fn<() => Promise<'allowed-once' | 'denied'>>()
+    .mockResolvedValueOnce('denied')
+    .mockResolvedValueOnce('allowed-once')
+  const approval = f.ctx.plugin({ apply: (scope: Context) => {
+    scope.provide('approval', { request, allowMoneyAsks } as never)
+  } })
+  await approval.await()
+  f.client.quote.mockResolvedValue({ fen: 10, basis: '按张' })
+  f.client.submit.mockResolvedValue(receipt('job-reference', 'image-reference'))
+  const args = { request_id: 'image-reference', items: [{ prompt: '角色参考图' }] }
+  expect(await f.call('image_generate', args)).toMatchObject({ state: 'not-confirmed' })
+  expect(request).not.toHaveBeenCalled()
+  expect(await f.callAs('image_generate', args)).toMatchObject({ state: 'not-confirmed' })
+  expect(f.client.submit).not.toHaveBeenCalled()
+  expect(await f.callAs('image_generate', args)).toMatchObject({ jobs: [{ job_id: 'job-reference' }] })
+  expect(f.client.submit.mock.calls[0]?.[3]).toBe(true)
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(allowMoneyAsks).toHaveBeenCalledWith('image_generate')
 })
 
 it('records the drama title written one way and never a folder name in its place', async () => {
