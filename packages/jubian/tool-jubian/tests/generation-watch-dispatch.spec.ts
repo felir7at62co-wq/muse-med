@@ -1,8 +1,10 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
@@ -34,7 +36,7 @@ import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as WorkspaceOwned from '../../../../apps/desktop-host/src/workspace-owned-storage.ts'
-import { acquireGenerationSessionBinding, captureGenerationSessionBinding } from '../src/generation-binding.ts'
+import { acquireGenerationSessionBinding, captureGenerationSessionBinding, generationWorkspaceIdentitySchema } from '../src/generation-binding.ts'
 import { ReactLoopAgent } from '../../../core/agent-loop/src/agent.ts'
 import { inboxProjectionDefinition } from '../../../core/agent-loop/src/inbox.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
@@ -42,6 +44,7 @@ import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 // This suite isolates native dispatch; handoff process visibility has dedicated process tests.
 vi.mock('../../../../apps/desktop-host/src/workspace-handoff.ts', () => ({ assertWorkspaceMigrationHandoff: vi.fn(async () => undefined) }))
 import { bodyHash } from '../src/write.ts'
+import { projectPreviewPath, resolveVideoSubmitPaths, sameFrozenPreview } from '../src/video-submit-paths.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
@@ -50,6 +53,9 @@ async function host(options: {
   missingSelection?: boolean
   reasoningEffort?: ReasoningEffortId
   projectId?: number
+  generationWatch?: boolean
+  sessionVideoSelection?: boolean
+  nestedProject?: boolean
   sharedWatch?: string
   requireVideoIntent?: boolean
   humanRequest?: string
@@ -59,6 +65,7 @@ async function host(options: {
   sourceEpisodes?: number
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
+  const project = options.nestedProject ? join(root, 'current-project') : root
   const scriptId = options.projectId ?? 2708
   const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
   const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
@@ -109,10 +116,11 @@ async function host(options: {
     return Response.json({ code: 200, data })
   })
   resources.restoreTransport = () => { transport.mockRestore() }
-  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
+  if (options.nestedProject) await mkdir(project)
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   if (options.sourceEpisodes) {
-    await mkdir(join(root, 'source'))
-    await writeFile(join(root, 'source', 'source_script.txt'), Array.from({ length: options.sourceEpisodes }, (_, i) => `第${i + 1}集\n正文`).join('\n'))
+    await mkdir(join(project, 'source'))
+    await writeFile(join(project, 'source', 'source_script.txt'), Array.from({ length: options.sourceEpisodes }, (_, i) => `第${i + 1}集\n正文`).join('\n'))
   }
   const configured = await configurationFixture({ hmr: false, rows: [
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
@@ -124,9 +132,9 @@ async function host(options: {
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
-      ledgerRoot, generationWatchRoot: watchRoot, generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
-      sessionVideoSelection: options.missingSelection === true } },
+      ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
+      watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
+      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2, sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
@@ -146,16 +154,19 @@ async function host(options: {
   await current.sessions.flush(agent.session)
   await current.plugin(Storage)
   await current.plugin(JsonStorage, { root: join(root, 'storages') })
-  await current.plugin(WorkspaceOwned, { sourceBackend: 'json', root: join(root, 'storages', 'workspace-owned-v1') })
+  const ownedFiber = current.plugin(WorkspaceOwned, { sourceBackend: 'json', root: join(root, 'storages', 'workspace-owned-v1') })
+  await ownedFiber
   await current.plugin(StorageDomain, { backend: 'json', routes: { workspace: 'muse-workspace-owned' } })
   await current.plugin(WorkspaceRegistry)
   const workspace = await current.workspaceRegistry.create(root)
   await workspace.attachSession(agent.id)
+  if (options.nestedProject) await current.workingDirectory.set(agent, project)
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: ledgerRoot })
   const store = new GenerationWatchStore(watchRoot)
   const coordinator = { mode: { unattended: true } }
+  if (options.sessionVideoSelection) current.provide('sessionCoordinator', coordinator)
   if (options.missingSelection) {
     current.provide('sessionCoordinator', coordinator)
     const [selectionFiber] = current.registry.get(Jubian.JubianVideoSelection)?.fibers ?? []
@@ -163,7 +174,7 @@ async function host(options: {
     await selectionFiber.dispose()
     expect(current.get('jubianVideoSelection')).toBeUndefined()
   }
-  const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, options.missingSelection === true)
+  const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: project }, options.missingSelection === true || options.sessionVideoSelection === true)
   if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
   const frozen = JSON.parse(await readFile(plan.preview_path, 'utf8')) as { payload: Record<string, unknown> }
@@ -175,8 +186,8 @@ async function host(options: {
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
-    directoryFiber, board, model, coordinator }
+  return { ctx: current, root, project, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
+    directoryFiber, ownedFiber, board, model, coordinator }
 }
 
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
@@ -1082,6 +1093,335 @@ it('keeps an inferred preview path out of explicit-path submission metadata', as
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(result.meta ?? {}).not.toHaveProperty(TOOL_BODY_META_KEY)
   expect(await f.store.listAll()).toHaveLength(1)
+})
+
+it.each(['submit_video', 'generate', 'submit_video_batch'])('replays a project-relative %s by its original file and key', async (method) => {
+  const f = await host({ recorded: false, sessionVideoSelection: true })
+  const original = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const physical = { ...original, preview_path: await realpath(original.preview_path) }
+  const item = { ...original, preview_path: relative(f.root, f.plan.preview_path) }
+  const submit = (preview: typeof item) => method === 'submit_video_batch' ? { method, project_dir: f.root, video_previews: [preview] } : { method, ...preview }
+  const first = await f.invoke(submit(item))
+  expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(first.meta).toMatchObject({ [TOOL_BODY_META_KEY]: { submission: method === 'submit_video_batch'
+    ? { method, video_previews: [physical] } : { method, ...physical } } })
+  const replay = await f.invoke(submit(original))
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
+it('submits a relative preview from the current project inside a registered workspace', async () => {
+  const f = await host({ nestedProject: true, recorded: false, sessionVideoSelection: true })
+  const request = { method: 'submit_video', preview_path: relative(f.project, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey }
+  const first = await f.invoke(request)
+  expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(first.meta).toMatchObject({ [TOOL_BODY_META_KEY]: {
+    submission: { ...request, preview_path: await realpath(f.plan.preview_path) },
+  } })
+  const replay = await f.invoke(request)
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
+it('keeps a relative preview unsent when the current project and registered workspace have separate files with its name', async () => {
+  const f = await host({ nestedProject: true, recorded: false, sessionVideoSelection: true })
+  const file = relative(f.project, f.plan.preview_path)
+  const other = join(f.root, file)
+  await mkdir(dirname(other))
+  await copyFile(f.plan.preview_path, other)
+  await copyFile(join(f.project, 'project_config.json'), join(f.root, 'project_config.json'))
+  const result = await f.invoke({ method: 'submit_video', preview_path: file, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError).toBe(true)
+  expect(result.error?.message).toContain('matches more than one project directory')
+  expect(await f.store.listAll()).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method === 'PUT')).toEqual([])
+})
+
+it('keeps the historical batch refusal ahead of resolving project-relative previews', async () => {
+  const f = await host({ recorded: false, sessionVideoSelection: true })
+  vi.stubEnv('MUSE_JUBIAN_HISTORY_READ_ONLY', '1')
+  const requestsBefore = f.requests.length
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [{
+    preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey,
+  }] }, false)
+  expect(result.isError).toBe(true)
+  expect(result.error?.message).toContain('历史素材只读验证')
+  expect(f.requests).toHaveLength(requestsBefore)
+  expect(await f.store.listAll()).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it('reads a legacy generation record even when the relative preview no longer exists', async () => {
+  const f = await host({ recorded: false })
+  const key = 'legacy-rework-299'
+  await f.ledger.begin({ idempotencyKey: key, method: 'storyboard_generate', scriptId: f.board.scriptId,
+    requestSha256: bodyHash({ storyboardId: f.board.id }) })
+  await f.ledger.settle(key, { outcome: 'unknown', httpStatus: null, applicationCode: null, responseSha256: null })
+  const before = f.requests.length
+  const replay = await f.invoke({ method: 'generate', idempotency_key: key,
+    preview_path: 'video_tasks/removed.storyboard-native.prepared.json' })
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(replay.value).toMatchObject({ replayed: true, put_sent: false, canonical_method: 'legacy_generate_replay' })
+  expect(f.requests).toHaveLength(before)
+  expect(await f.store.listAll()).toEqual([])
+})
+
+it.each([true, false])('keeps the original watch spelling on replay (canonical first: %s)', async (canonicalFirst) => {
+  const f = await host({ recorded: false })
+  const key = f.plan.idempotencyKey
+  const physical = await realpath(f.plan.preview_path)
+  // Windows runners can have a real 8.3 temp prefix. Exercise the same comparison on POSIX.
+  const alternate = physical !== f.plan.preview_path ? f.plan.preview_path : dirname(physical) + sep + '.' + sep + basename(physical)
+  const [stored, requested] = canonicalFirst ? [physical, alternate] : [alternate, physical]
+  const run = (previewPath: string) => ({ id: 'a'.repeat(64), sessionId: f.agent.id, createdAt: 1, deadlineAt: 2, packs: [{ previewPath, key }] })
+  expect(await f.store.claimAndCreate(run(stored))).toBe(true)
+  expect(await f.store.claimAndCreate(run(requested))).toBe(false)
+  expect((await f.store.load(run(stored).id))?.packs).toEqual([{ previewPath: stored, key }])
+
+  const copy = join(f.root, 'other-project-preview.json')
+  await copyFile(physical, copy)
+  await expect(f.store.claimAndCreate(run(copy))).rejects.toThrow('inputs changed')
+  expect(await sameFrozenPreview(stored, requested, 'f'.repeat(64))).toBe(false)
+  const junction = join(f.root, 'linked-previews')
+  await symlink(dirname(physical), junction, 'junction')
+  const linked = join(junction, basename(physical))
+  expect(await sameFrozenPreview(linked, physical, key)).toBe(false)
+  expect(await sameFrozenPreview(physical, linked, key)).toBe(false)
+  await writeFile(physical, '{}')
+  await expect(f.store.claimAndCreate(run(requested))).rejects.toThrow('inputs changed')
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('rejects an unowned, escaped, mismatched or mixed-project relative submit before sending', async () => {
+  const f = await host({ recorded: false })
+  const item = { preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey }
+  const single = { method: 'submit_video', ...item }
+  const other = join(f.root, 'nested')
+  await mkdir(other)
+  await symlink(join(f.root, 'video_tasks'), join(other, 'video_tasks'), 'junction')
+  const count = f.requests.length
+  const denied = [
+    await f.invoke(single, false),
+    await f.invoke({ ...single, project_dir: tmpdir() }),
+    await f.invoke({ ...single, project_dir: other }),
+    await f.invoke({ ...single, preview_path: '../video_tasks/' + basename(item.preview_path) }),
+    await f.invoke({ ...single, idempotency_key: 'a'.repeat(64) }),
+    await f.invoke({ method: 'submit_video_batch', video_previews: [item, { ...item, preview_path: join(tmpdir(), item.preview_path) }] }),
+  ]
+  expect(denied.every(row => row.isError)).toBe(true)
+  expect(f.requests).toHaveLength(count)
+  expect(await f.store.listAll()).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it('requires a canonical project and regular file when there is no workspace authority', async () => {
+  const f = await host({ recorded: false })
+  const preview_path = relative(f.root, f.plan.preview_path)
+  const args = { method: 'submit_video', preview_path, idempotency_key: f.plan.idempotencyKey }
+  const unavailable = async () => undefined
+  const empty = { method: 'submit_video_batch' }
+  expect(await resolveVideoSubmitPaths(empty, unavailable)).toBe(empty)
+  expect(projectPreviewPath('.', preview_path)).toBeUndefined()
+  await expect(resolveVideoSubmitPaths(args, unavailable)).rejects.toThrow('absolute project_dir')
+  await expect(resolveVideoSubmitPaths({ ...args, project_dir: '.' }, unavailable)).rejects.toThrow('absolute project_dir')
+  const alias = join(f.root, 'alias')
+  await symlink(join(f.root, 'video_tasks'), alias, 'junction')
+  await expect(resolveVideoSubmitPaths({ ...args, project_dir: alias }, unavailable)).rejects.toThrow('original project directory')
+  const directory = join('video_tasks', 'directory.storyboard-native.prepared.json')
+  await mkdir(join(f.root, directory))
+  await expect(resolveVideoSubmitPaths({ ...args, project_dir: f.root, preview_path: directory }, unavailable)).rejects.toThrow('regular file')
+  await f.ownedFiber.dispose()
+  const result = await f.invoke({ ...args, project_dir: f.root })
+  expect(JSON.stringify(result.content)).toContain('original native Session')
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('rejects missing, invalid or unreadable candidates and a Session directory outside its workspace', async () => {
+  const f = await host({ recorded: false })
+  const args = { method: 'submit_video', preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey }
+  const child = join(f.root, 'project-child')
+  await mkdir(child)
+  const current = async () => ({ workspacePath: f.root, workingDirectory: child })
+  const outside = async () => ({ workspacePath: f.root, workingDirectory: dirname(f.root) })
+  await expect(resolveVideoSubmitPaths(args, outside)).rejects.toThrow('Session directory is outside')
+  await expect(resolveVideoSubmitPaths({ ...args, preview_path: '../' + args.preview_path }, current)).rejects.toThrow('project video_tasks')
+  await expect(resolveVideoSubmitPaths({ ...args, preview_path: 'video_tasks/missing.storyboard-native.prepared.json' }, current))
+    .rejects.toHaveProperty('code', 'ENOENT')
+  const files = createRequire(import.meta.url)('node:fs/promises') as typeof import('node:fs/promises')
+  const failing = vi.spyOn(files, 'lstat').mockRejectedValueOnce(Object.assign(new Error('Cannot read preview'), { code: 'EACCES' }))
+  syncBuiltinESMExports()
+  try { await expect(resolveVideoSubmitPaths(args, current)).rejects.toThrow('Cannot read preview') }
+  finally { failing.mockRestore(); syncBuiltinESMExports() }
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('replays the original preview and key from a native headless Session directory without a second paid send', async () => {
+  const f = await host({ generationWatch: false })
+  await f.ownedFiber.dispose()
+  vi.spyOn(f.ctx.workingDirectory, 'get').mockReturnValue(dirname(f.root))
+  const file = relative(f.root, f.plan.preview_path)
+  const item = { preview_path: './' + join(basename(f.root), file), idempotency_key: f.plan.idempotencyKey }
+  const submitted = await f.invoke({ method: 'submit_video', project_dir: basename(f.root), ...item })
+  expect(submitted.isError, JSON.stringify(submitted.content)).toBe(false)
+  const batch = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(batch.isError, JSON.stringify(batch.content)).toBe(false)
+  await f.directoryFiber.dispose()
+  const alias = await f.invoke({ method: 'generate', ...item, preview_path: file })
+  expect(alias.isError, JSON.stringify(alias.content)).toBe(false)
+  expect(await f.ledger.records()).toHaveLength(1)
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('reads a relative rework preview from its registered workspace when the current directory service is unloaded', async () => {
+  const f = await host({ generationWatch: false })
+  await f.directoryFiber.dispose()
+  expect(f.ctx.get('workingDirectory')).toBeUndefined()
+  const key = f.plan.idempotencyKey
+  const result = await f.invoke({ method: 'submit_video', preview_path: relative(f.root, f.plan.preview_path), idempotency_key: key })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ idempotency_key: key, put_sent: false })
+  expect((await f.ledger.records()).map(record => record.idempotency_key)).toEqual([key])
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('refuses headless paths with an ambiguous directory, an unrelated project or an untrusted caller', async () => {
+  const f = await host({ generationWatch: false })
+  await f.ownedFiber.dispose()
+  const session = async () => ({ sessionDirectory: f.root })
+  const file = relative(f.root, f.plan.preview_path)
+  const item = { preview_path: file, idempotency_key: f.plan.idempotencyKey }
+  const args = { method: 'submit_video', ...item }
+  for (const project_dir of ['C:project', '\\project']) {
+    await expect(resolveVideoSubmitPaths({ ...args, project_dir }, session)).rejects.toThrow('absolute project_dir')
+  }
+  for (const prefix of ['../', './other/./', 'other//', 'C:project/', '\\project/']) {
+    await expect(resolveVideoSubmitPaths({ ...args, preview_path: prefix + file }, session)).rejects.toThrow('project video_tasks')
+  }
+  await expect(resolveVideoSubmitPaths(args, async () => ({ sessionDirectory: '.' }))).rejects.toThrow('absolute Session working directory')
+  await expect(resolveVideoSubmitPaths({ method: 'submit_video_batch', video_previews: [item,
+    { ...item, preview_path: 'different/' + file }] }, session)).rejects.toThrow('project video_tasks')
+  const unbound = await f.invoke(args, false)
+  expect(unbound.error?.message).toContain('absolute project_dir')
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('headless-child'),
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id } })
+  const child = await executeToolFixture(f.ctx, { name: 'jubian_storyboard', arguments: args,
+    callId: ToolCallId('unowned-child'), signal: new AbortController().signal, agent })
+  expect(child.error?.message).toContain('absolute project_dir')
+  await f.directoryFiber.dispose()
+  const empty = await f.ctx.agentLoop.create(SessionId('headless-without-directory'), selection)
+  const missing = await executeToolFixture(f.ctx, { name: 'jubian_storyboard', arguments: args,
+    callId: ToolCallId('unlocated-session'), signal: new AbortController().signal, agent: empty })
+  expect(missing.error?.message).toContain('absolute project_dir')
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it.each(['authorityId', 'workspaceId', 'membershipEpoch', 'sessionId'])('refuses a relative preview if %s changes before watch enrollment', async (field) => {
+  const f = await host({ recorded: false })
+  const authority = f.ctx.generationWorkspaceAuthority
+  const owner = await authority.capture(f.agent.id, new AbortController().signal)
+  vi.spyOn(authority, 'capture').mockResolvedValueOnce(generationWorkspaceIdentitySchema.parse({ ...owner, [field]: randomUUID() }))
+  const result = await f.invoke({ method: 'submit_video', preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey })
+  expect(JSON.stringify(result.content)).toContain('workspace membership changed')
+  expect(await f.store.listAll()).toEqual([])
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('recovers a parent-owned frozen preview for a delegated worker handed its project-relative path', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('delegated-relative-recovery'), agentOptions: selection,
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id, delegationDepth: 1 } })
+  const original = { idempotency_key: f.plan.idempotencyKey, project_dir: f.root, preview_path: relative(f.root, f.plan.preview_path) }
+  const invoke = (key: string) => executeToolFixture(f.ctx, { callId: ToolCallId(key), name: 'jubian_storyboard',
+    arguments: { method: 'submit_video', ...original }, signal: new AbortController().signal, agent })
+  const first = await invoke('relative-first')
+  expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect((await invoke('relative-repeat')).isError).toBe(false)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it.each(['different-project', 'missing-parent', 'detached-parent', 'wrong-routing', 'manual', 'changed-membership'] as const)(
+  'keeps a relative delegated preview unsent with %s', async (drift) => {
+    const f = await host({ recorded: false })
+    f.ctx.provide('sessionCoordinator', { mode: { unattended: drift !== 'manual' } })
+    const cwd = drift === 'different-project' ? join(f.root, 'other-project') : f.root
+    if (cwd !== f.root) await mkdir(cwd)
+    const parentSession = drift === 'missing-parent' ? SessionId('unknown-relative-parent') : f.agent.id
+    const { agent } = await f.ctx.agents.create({ sessionId: SessionId('relative-child'), agentOptions: selection,
+      meta: { cwd, origin: 'subagent', parentSession, delegationDepth: 1 } })
+    if (drift === 'detached-parent') await f.workspace.detachSession(parentSession)
+    if (drift === 'wrong-routing') vi.spyOn(f.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({ agent: f.agent })
+    if (drift === 'changed-membership') {
+      const authority = f.ctx.generationWorkspaceAuthority
+      const original = await authority.capture(parentSession, new AbortController().signal)
+      vi.spyOn(authority, 'capture').mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(generationWorkspaceIdentitySchema.parse({ ...original, membershipEpoch: randomUUID() }))
+    }
+    const result = await executeToolFixture(f.ctx, { name: 'jubian_storyboard', agent, callId: ToolCallId('hold-relative-preview'),
+      arguments: { method: 'submit_video', project_dir: f.root, preview_path: relative(f.root, f.plan.preview_path),
+        idempotency_key: f.plan.idempotencyKey },
+      signal: new AbortController().signal })
+    expect(result.isError).toBe(true)
+    expect(result.error?.message).toContain(drift === 'changed-membership' ? 'workspace membership changed'
+      : 'original owned workspace')
+    expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await f.ledger.records()).toEqual([])
+    expect(await f.store.listAll()).toEqual([])
+  })
+
+it('reports the unpaid two-card rework preflight and its single-card follow-ups without a PUT', async () => {
+  // Replay of the EP02 P4/P6 receipts: two new frozen previews on cards with completed old videos.
+  // IDs, assets, previews and dialogue are local substitutes. The old tasks contain no proof of either new key.
+  const f = await host({ recorded: false })
+  const transport = vi.mocked(fetch), previous = transport.getMockImplementation()!
+  const sample = JSON.parse(await readFile(new URL('./fixtures/rework-unsent-preflight.json', import.meta.url), 'utf8')) as {
+    previousTasks: Array<{ id: number; storyboardId: number; subtaskId: number }>
+    checkpoint: { startedKeys: string[]; noSend: boolean; dispatchFinished: boolean }
+    outcomes: Array<{ status: string; detail: string }>
+  }
+  const past = sample.previousTasks.map(task => ({ ...task, scriptId: 2708, taskType: 1 }))
+  let exposeHistory = false
+  transport.mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+    if (path === '/aigc/storyboard/2') return Response.json({ code: 200, data: { ...f.board, id: 2, storyboardName: 'EP09-P2' } })
+    if (exposeHistory && path === '/admin/aigc/video/task/list') return Response.json({ code: 200, data: { total: 2, rows: past } })
+    if (exposeHistory && path === '/admin/aigc/video/task/sub/list') {
+      const body = JSON.parse(init?.body as string) as { aigcVideoTaskId: string | number }
+      const task = past.find(row => row.id === Number(body.aigcVideoTaskId))!
+      return Response.json({ code: 200, data: { total: 1, rows: [
+        { id: task.subtaskId, aigcVideoTaskId: task.id, storyboardId: task.storyboardId, status: 2 },
+      ] } })
+    }
+    const history = past.find(task => path === `/admin/aigc/video/task/${task.id}`)
+    if (exposeHistory && history) return Response.json({ code: 200, data: history })
+    return previous(input, init)
+  })
+  const other = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root }, false)
+  expect(other.isError, JSON.stringify(other.content)).toBe(false)
+  const plans = [f.plan, other.value as typeof f.plan]
+  const items = plans.map(plan => ({ preview_path: relative(f.root, plan.preview_path), idempotency_key: plan.idempotencyKey }))
+  exposeHistory = true
+  const batch = await f.invoke({ method: 'submit_video_batch', video_previews: items })
+  expect(batch.isError).toBe(true)
+  expect(batch.error?.message).toContain('"reason":"prior_or_ambiguous_task"')
+  expect(batch.error?.message).toContain('"put_sent":false')
+  for (const item of items) expect(batch.error?.message).toContain(item.idempotency_key)
+  const [run] = await f.store.listAll()
+  expect(await f.store.hasNoSend(run!.id)).toBe(true)
+  const originalPacks = run!.packs
+  expect(originalPacks.map(pack => pack.outcome)).toEqual(sample.outcomes)
+  const indexPath = join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json')
+  const index = JSON.parse(await readFile(indexPath, 'utf8')) as { runs: Record<string, unknown> }
+  expect(index.runs[run!.id]).toMatchObject(sample.checkpoint)
+  expect((await f.store.load(run!.id))?.packs).toEqual(originalPacks)
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method === 'PUT')).toEqual([])
 })
 
 it('does not construct watch metadata for primitive or unbound presentation arguments', async () => {

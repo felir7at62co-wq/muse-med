@@ -1673,7 +1673,10 @@ Promise<VideoBatchReport> {
       item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
     const existing = classifyExistingNativeMatches(related, expectationOf(item.preview, []))
     if (existing.status !== 'none') {
-      throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task`)
+      const receipt = { status: 'not_sent', put_sent: false, reason: 'prior_or_ambiguous_task',
+        results: keys.map(idempotency_key => ({ idempotency_key, task_id: null })),
+        next: '本次批量预检未提交付费生成，等待不会启动本次出片。保留各自原预览和原键，先只读核对已有或归属不明的任务。' }
+      throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task. ${JSON.stringify(receipt)}`)
     }
     const legacyRecord = await recordedLegacyKey(ledger, item.preview)
     if (legacyRecord !== null) throw new JubianError('CONTRACT_CHANGED',

@@ -25,6 +25,7 @@ import { audioDeletionInspectionReason, resolveAudioReferenceScanOptions } from 
 import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
@@ -45,6 +46,7 @@ import { readUpscaleCharges } from './upscale-orders.ts'
 import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
+import { resolveVideoSubmitPaths } from './video-submit-paths.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
 import { projectShareMethod, type ProjectShareArgs } from './project-share.ts'
@@ -83,8 +85,8 @@ import type {
 import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
-import { GenerationSessionBindings, GenerationWorkspaceBusy, containsGenerationPath } from './generation-binding.ts'
-import type { GenerationSessionBinding } from './generation-binding.ts'
+import { GenerationSessionBindings, GenerationWorkspaceBusy, captureGenerationBinding, containsGenerationPath } from './generation-binding.ts'
+import type { GenerationSessionBinding, GenerationWorkspaceIdentity } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
 import { resolveVideoSourceOptions } from './video-sources.ts'
@@ -548,6 +550,15 @@ function guarded<A = MethodArgs>(
     requireArguments(tool, args as { method?: string } & Record<string, unknown>)
     return await run(args as A) as ToolValue
   }
+}
+
+/** Resolve an existing parent only for the controller's registered live child. */
+function registeredVideoParent(ctx: Context, agent: Agent, owner: Awaited<ReturnType<Context['sessionController']['resolveAgent']>>) {
+  const { header } = agent.session
+  if (!('error' in owner) || owner.error.code !== 'session/agent-busy' || !('reason' in owner.error.details)
+    || owner.error.details.reason !== 'use subagent delivery for this child session' || header.origin !== 'subagent'
+    || ctx.get('agents')?.get(agent.id) !== agent || ctx.get('sessions')?.get(agent.id) !== agent.session) return undefined
+  return header.parentSession
 }
 
 const QA_READ_METHODS = {
@@ -1425,27 +1436,63 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
-      const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
+      const dispatchInput = async (original: MethodArgs & Record<string, unknown>): Promise<Record<string, unknown>> => {
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
+        const agent = exec.agent
+        const method = original.method === 'generate' ? await resolveGenerateMethod(ledger, original) : original.method
+        let previewOwner: GenerationWorkspaceIdentity | undefined
+        let previewDirectory: string | undefined
+        const assertPreviewMembership = (binding: GenerationSessionBinding) => {
+          if (previewOwner && (binding.authorityId !== previewOwner.authorityId || binding.workspaceId !== previewOwner.workspaceId
+            || binding.membershipEpoch !== previewOwner.membershipEpoch || binding.sessionId !== previewOwner.sessionId
+            || (previewDirectory !== undefined && binding.workingDirectory !== previewDirectory))) {
+            throw new Error('Video preview workspace membership changed before submission')
+          }
+        }
+        let input = historyReadOnly || method === 'legacy_replay' ? original : await resolveVideoSubmitPaths(original, async () => {
+          const authority = ctx.get('generationWorkspaceAuthority')
+          if (!authority) {
+            if (config.generationWatch || !agent || agent.session.header.origin === 'subagent') return undefined
+            const directory = ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd
+            return directory ? { sessionDirectory: directory } : undefined
+          }
+          if (agent) {
+            previewOwner = await authority.capture(agent.session.id, exec.signal)
+            if (previewOwner) {
+              previewDirectory = ctx.get('workingDirectory')?.get(agent.session) ?? previewOwner.workspacePath
+              return { workspacePath: previewOwner.workspacePath, workingDirectory: previewDirectory }
+            }
+          }
+          if (config.generationWatch && agent?.session.header.origin === 'subagent' && unattendedMode(ctx)) {
+            const controller = ctx.get('sessionController')
+            const parentId = controller && registeredVideoParent(ctx, agent, await controller.resolveAgent(agent.id))
+            const parent = parentId && await controller.resolveAgent(parentId)
+            const binding = parent && 'agent' in parent && await captureGenerationBinding(ctx, parent.agent, exec.signal)
+            if (binding && ctx.get('workingDirectory')?.get(agent.session) === binding.workingDirectory
+              && await containsGenerationPath(binding.workspacePath, binding.workingDirectory)) {
+              previewOwner = binding
+              return binding.workingDirectory
+            }
+          }
+          throw new Error('Relative video previews require a Session with its original owned workspace')
+        })
         if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
           const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
           if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
         }
-        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
+        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(input.method)) {
           if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
           const service = ctx.get('jubianVideoSelection')
-          if (service) await service.reconcile(exec.agent, args, warnings)
+          if (service) await service.reconcile(exec.agent, input, warnings)
           else {
-            const method = args.method === 'generate' ? await resolveGenerateMethod(ledger, args) : args.method
             if (method === 'prepare_video') {
               if (!unattendedMode(ctx)) throw new Error('Video model selection unavailable')
-              assertSavedVideoModel(await readSavedVideoModel(client, args.storyboard_id), warnings)
+              assertSavedVideoModel(await readSavedVideoModel(client, input.storyboard_id), warnings)
             }
             // Recorded submits take the native read-only path. Only a new reservation invokes assertVideoModel below.
           }
         }
-        const agent = exec.agent
         let confirmed: ConfirmedVideoPreviews | undefined
         const intent = operatorIntent()
         const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
@@ -1536,7 +1583,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return safe
         }
         if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
-        const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
         if (method !== 'submit_video' && method !== 'submit_video_batch') return await dispatch()
         const watch = generationWatch
         const sessionController = ctx.get('sessionController')
@@ -1600,17 +1646,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const owner = await sessionController.resolveAgent(agent.session.id)
         if ('error' in owner) {
           if (!unattendedMode(ctx)) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
-          const { header } = agent.session
-          if (owner.error.code !== 'session/agent-busy' || !('reason' in owner.error.details)
-            || owner.error.details.reason !== 'use subagent delivery for this child session'
-            || header.origin !== 'subagent' || !header.parentSession || ctx.get('agents')?.get(agent.id) !== agent
-            || ctx.get('sessions')?.get(agent.id) !== agent.session) {
+          const parentId = registeredVideoParent(ctx, agent, owner)
+          if (!parentId) {
             return replayPacks('当前会话归属尚未确认；已存在的任务只读查单，新的付费分包保留原键待接手。')
           }
-          const parent = await sessionController.resolveAgent(header.parentSession)
+          const parent = await sessionController.resolveAgent(parentId)
           const authority = 'agent' in parent ? await generationSessionBindings.capture(parent.agent, exec.signal) : undefined
           if (!authority) return replayPacks('未取得父会话工作区，保留原键并继续已有任务的只读对账。')
           try {
+            assertPreviewMembership(authority.binding)
             const directory = ctx.get('workingDirectory')
             if (!directory || directory.get(agent.session) !== authority.binding.workingDirectory
               || !await containsGenerationPath(authority.binding.workspacePath, authority.binding.workingDirectory)
@@ -1642,6 +1686,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         try {
           captured = await generationSessionBindings.capture(agent, exec.signal)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          assertPreviewMembership(captured.binding)
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
           waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
