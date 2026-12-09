@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import {once} from 'node:events';
 import {mkdtemp,writeFile,rm,stat,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir as systemTmpdir} from 'node:os';
@@ -156,12 +157,59 @@ test('administrator seed reads stdin and never outputs password',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-seed-'));try{const secret='seed-test-'+Date.now();const file=join(dir,'accounts.json');const result=await new Promise(resolve=>{const child=spawn(process.execPath,[fileURLToPath(new URL('./setup-admin.mjs',import.meta.url)),'ylk'],{env:{...process.env,MUSE_ACCOUNTS_FILE:file}});let output='';child.stdout.on('data',c=>output+=c);child.stderr.on('data',c=>output+=c);child.on('close',code=>resolve({code,output}));child.stdin.end(secret+'\n');});assert.equal(result.code,0,result.output);assert.ok(!result.output.includes(secret));const store=await openStore(file);assert.equal((await store.authenticate('ylk',secret)).admin,true);}finally{await rm(dir,{recursive:true,force:true});}
 });
 test('logout and session expiry close live websockets',async()=>{
- const {createAccountServer}=await import('./gateway.mjs');const dir=await mkdtemp(join(tmpdir(),'muse-expiry-'));const sockets=[];let server;const upstream=http.createServer((q,r)=>{r.setHeader('set-cookie','dsh=secret');r.end();});upstream.on('upgrade',(q,s)=>{sockets.push(s);s.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');});
- try{const target=await listen(upstream),bootstrapPath=join(dir,'bootstrap');await writeFile(bootstrapPath,target);const store=await openStore(join(dir,'accounts.json'));await store.create('person','pw');const origin='https://muse.test';server=createAccountServer({store,runtime:{ensure:async()=>({upstream:target,bootstrapPath})},publicOrigin:origin,sessionTtlMs:500});const base=await listen(server);
- const connect=async()=>{const r=await fetch(base+'/login',{method:'POST',headers:{origin},body:'username=person&password=pw',redirect:'manual'});const cookie=r.headers.get('set-cookie').split(';')[0];const socket=net.connect(server.address().port,'127.0.0.1');sockets.push(socket);await new Promise((resolve,reject)=>{socket.once('error',reject);socket.once('data',d=>{assert.match(d.toString(),/101/);resolve();});socket.write(`GET /ws HTTP/1.1\r\nHost: muse.test\r\nOrigin: ${origin}\r\nCookie: ${cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);});return {socket,cookie};};
- const first=await connect();const closed=new Promise(r=>first.socket.once('close',r));assert.equal((await fetch(base+'/logout',{method:'POST',headers:{origin,cookie:first.cookie},redirect:'manual'})).status,303);await closed;
- const second=await connect();await new Promise(r=>second.socket.once('close',r));assert.equal((await fetch(base+'/',{headers:{cookie:second.cookie},redirect:'manual'})).status,303);
- }finally{for(const s of sockets)s.destroy();for(const s of [server,upstream].filter(Boolean)){s.closeAllConnections();await new Promise(r=>s.close(r));}await rm(dir,{recursive:true,force:true});}
+ const {createAccountServer}=await import('./gateway.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'muse-expiry-'));
+ const sockets=[];
+ let server;
+ const upstream=http.createServer((q,r)=>{r.setHeader('set-cookie','dsh=secret');r.end();});
+ upstream.on('upgrade',(q,s)=>{
+  sockets.push(s);
+  s.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+ });
+ try{
+  const target=await listen(upstream),bootstrapPath=join(dir,'bootstrap');
+  await writeFile(bootstrapPath,target);
+  const store=await openStore(join(dir,'accounts.json'));
+  await store.create('person','pw');
+  const origin='https://muse.test',sessionTtlMs=500;
+  let sessionTime=Date.now();
+  server=createAccountServer({store,runtime:{ensure:async()=>({upstream:target,bootstrapPath})},publicOrigin:origin,sessionTtlMs,now:()=>sessionTime});
+  const base=await listen(server);
+  const deadline=()=>AbortSignal.timeout(10_000);
+  const request=(path,options)=>fetch(base+path,{...options,redirect:'manual',signal:deadline()});
+  const connect=async()=>{
+   const login=await request('/login',{method:'POST',headers:{origin},body:'username=person&password=pw'});
+   assert.equal(login.status,303);
+   const cookie=login.headers.get('set-cookie').split(';')[0];
+   const socket=net.connect(server.address().port,'127.0.0.1');
+   sockets.push(socket);
+   const handshake=once(socket,'data',{signal:deadline()});
+   socket.write(`GET /ws HTTP/1.1\r\nHost: muse.test\r\nOrigin: ${origin}\r\nCookie: ${cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+   const [response]=await handshake;
+   assert.match(response.toString(),/^HTTP\/1\.1 101 /);
+   return {socket,cookie};
+  };
+  const first=await connect();
+  const signedOut=once(first.socket,'close',{signal:deadline()});
+  const [logout]=await Promise.all([
+   request('/logout',{method:'POST',headers:{origin,cookie:first.cookie}}),
+   signedOut,
+  ]);
+  assert.equal(logout.status,303);
+
+  const second=await connect();
+  const expired=once(second.socket,'close',{signal:deadline()});
+  sessionTime+=sessionTtlMs;
+  await expired;
+  assert.equal((await request('/',{headers:{cookie:second.cookie}})).status,303);
+ }finally{
+  for(const socket of sockets)socket.destroy();
+  for(const listener of [server,upstream].filter(Boolean)){
+   listener.closeAllConnections();
+   await new Promise(resolve=>listener.close(resolve));
+  }
+  await rm(dir,{recursive:true,force:true});
+ }
 });
 
 test('MUSE_SELF_REGISTRATION=closed refuses /register while existing accounts still sign in with their password',async t=>{
