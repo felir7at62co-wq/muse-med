@@ -540,7 +540,7 @@ function scopedSpeechRepairs(coverage: SpeechCoverageReport) {
     if (candidates.length === 1) candidates[0]?.heard.push(finding)
   }
   const deferred = new Set<string>()
-  const length = (items: typeof findings) => items.reduce((total, finding) => total + [...finding.text].length, 0)
+  const length = (items: typeof findings) => items.reduce((total, finding) => total + Array.from(finding.text).length, 0)
   for (const { printed, heard } of cues.values()) {
     if (length(printed) === length(heard)) {
       for (const finding of [...printed, ...heard]) deferred.add(finding.id)
