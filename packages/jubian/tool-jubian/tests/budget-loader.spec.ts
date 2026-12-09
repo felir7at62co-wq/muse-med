@@ -29,9 +29,11 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
+import * as Budget from '../src/budget.ts'
 import { seriesBudgetLimit } from '../src/budget-settings.ts'
 import { pinnedImageSelection } from '../src/image.ts'
 import * as Jubian from '../src/index.ts'
+import * as UnattendedUpscaleBudget from '../src/unattended-upscale-budget.ts'
 import * as UpscaleOrders from '../src/upscale-orders.ts'
 
 it('mounts the drama default and enforces its current limit in the real tool composition', async () => {
@@ -181,6 +183,7 @@ it('registers only the authorized original sources and reconciles a manual cloud
     toolCallResponse('no-batch', 'jubian_budget', refresh),
     toolCallResponse('no-sources', 'jubian_budget', { ...update, source_task_ids: [] }),
     toolCallResponse('changed-scope', 'jubian_budget', { ...update, source_task_ids: [101, 103] }),
+    toolCallResponse('reserved-batch', 'jubian_budget', { ...update, batch_id: 'unattended-episode-hd-181721' }),
     toolCallResponse('save', 'jubian_budget', update),
     toolCallResponse('other-batch', 'jubian_budget', { ...refresh, batch_id: 'another' }),
     toolCallResponse('refresh', 'jubian_budget', refresh),
@@ -193,16 +196,76 @@ it('registers only the authorized original sources and reconciles a manual cloud
   await agent.whenIdle()
   const outputs = agent.session.snapshotEvents().filter(e => e.type === 'tool/result').map(e => e.data.message)
   expect(outputs.map(m => [m.toolCallId, m.isError])).toEqual([
-    ['no-batch', true], ['no-sources', true], ['changed-scope', true],
+    ['no-batch', true], ['no-sources', true], ['changed-scope', true], ['reserved-batch', true],
     ['save', false], ['other-batch', true], ['refresh', false],
   ])
   expect(provider.mock.calls.map(call => [call[1], call[2]])).toEqual([[2708, [101, 102]], [2708, [101, 102]]])
   const budget = await ctx.jubianBudget.read(2708)
   expect(budget).toMatchObject({ limit_cents: before.limit_cents, settled_cents: 0, reserved_cents: 0 })
   const batch = budget.upscale_batches?.[0]
-  expect(batch).toMatchObject({ source_task_ids: [101, 102], accounting_complete: true })
+  expect(batch).toMatchObject({ batch_id: 'episode-hd', source_task_ids: [101, 102], accounting_complete: true })
   expect(Number(batch?.actual_cny)).toBe(0.225)
   expect(Number(batch?.remaining_cny)).toBe(8.775)
+})
+
+it('keeps unexpected authorization errors from reaching unattended approval or provider accounting', async () => {
+  const { ctx, home } = await budgetProjectFixture()
+  const before = await ctx.jubianBudget.read(2708)
+  const approval = vi.spyOn(Budget, 'budgetApproval').mockImplementationOnce(() => {
+    throw new Error('Authorization state is unavailable')
+  })
+  const unattended = vi.spyOn(UnattendedUpscaleBudget, 'unattendedUpscaleAllowance')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider requests in budget control'))
+  onTestFinished(() => { approval.mockRestore(); unattended.mockRestore(); fetch.mockRestore() })
+  const agent = await ctx.agentLoop.create(SessionId('upscale-approval-error'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  const result = await executeModelToolFixture(ctx, {
+    callId: ToolCallId('upscale-approval-error'), name: 'jubian_budget', agent, signal: new AbortController().signal,
+    arguments: { action: 'update_upscale_batch', script_id: 2708, project_dir: home, limit_cny: '9',
+      expected_revision: before.revision, batch_id: 'episode-hd', source_task_ids: [101, 102] },
+  })
+  expect(result.isError).toBe(true)
+  if (result.isError) expect(result.error.message).toContain('Authorization state is unavailable')
+  expect(unattended).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(await ctx.jubianBudget.read(2708)).toEqual(before)
+})
+
+it('registers the verified unattended episode batch only while its separate allowance is current', async () => {
+  const { ctx, home } = await budgetProjectFixture()
+  const before = await ctx.jubianBudget.read(2708)
+  const assertCurrent = vi.fn().mockImplementationOnce(() => { throw new Error('Episode authorization changed') })
+  const unattended = vi.spyOn(UnattendedUpscaleBudget, 'unattendedUpscaleAllowance').mockResolvedValue({
+    episodeId: 181721, authorization: { kind: 'user-message', reference: 'worker/original', text: '转高清另列最多9元' }, assertCurrent,
+  })
+  const episodeCharges = vi.spyOn(UpscaleOrders, 'readEpisodeUpscaleCharges')
+    .mockResolvedValue([{ source_task_id: 101, order_id: '7001', actual_cny: '0.225' }])
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider requests in budget control'))
+  onTestFinished(() => { unattended.mockRestore(); episodeCharges.mockRestore(); fetch.mockRestore() })
+  const agent = await ctx.agentLoop.create(SessionId('upscale-episode-worker'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  const signal = new AbortController().signal
+  const request = { action: 'update_upscale_batch', script_id: 2708, project_dir: home, limit_cny: '9',
+    expected_revision: before.revision, batch_id: 'model-chosen-name', source_task_ids: [101, 102] }
+
+  const stale = await executeModelToolFixture(ctx, {
+    callId: ToolCallId('stale-episode-approval'), name: 'jubian_budget', agent, signal, arguments: request,
+  })
+  expect(stale.isError).toBe(true)
+  if (stale.isError) expect(stale.error.message).toContain('Episode authorization changed')
+  expect(await ctx.jubianBudget.read(2708)).toEqual(before)
+
+  const saved = await executeModelToolFixture(ctx, {
+    callId: ToolCallId('save-episode-approval'), name: 'jubian_budget', agent, signal, arguments: request,
+  })
+  expect(saved.isError).toBe(false)
+  expect(episodeCharges.mock.calls.map(([, scriptId, episodeId, sourceIds]) => [scriptId, episodeId, sourceIds]))
+    .toEqual([[2708, 181721, [101, 102]], [2708, 181721, [101, 102]]])
+  expect(assertCurrent).toHaveBeenCalledTimes(2)
+  expect(fetch).not.toHaveBeenCalled()
+  const budget = await ctx.jubianBudget.read(2708)
+  expect(budget.upscale_batches).toMatchObject([{
+    batch_id: 'unattended-episode-hd-181721', source_task_ids: [101, 102], limit_cny: '9', actual_cny: '0.225',
+  }])
+  expect(budget.limit_cents).toBe(before.limit_cents)
 })
 
 it.each(['mixed-currency', 'missing-currency'])
