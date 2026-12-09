@@ -158,6 +158,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         sessionVideoSelection: true,
         videoRecoverySettings: true,
         generationWatch: true,
+        requireVideoIntent: true,
         defaultVideoModel: { modelId: 'doubao-seedance-2.5', platformId: 'FZ_HUAN_CHANG', resolution: '480p' },
       } },
     ])

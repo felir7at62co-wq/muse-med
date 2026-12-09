@@ -1,0 +1,307 @@
+import { mkdtempSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
+import { assertPaidVideoIntent, captureEpisodeContext, confirmImplicitVideoTargets, paidVideoIntent,
+  preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
+
+type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
+const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
+afterAll(() => rm(directory, { recursive: true, force: true }))
+const board: VideoPaymentTarget = { projectDir: directory, scriptId: 900000123, episode: 8, storyboardId: 123, pack: 2, key: 'p2' }
+const header = Session.create(SessionId('intent-example')).header
+const blank = (cwd?: string, inherited = 0) =>
+  paidVideoIntent.init({ ...header, ...(cwd === undefined ? {} : { cwd }) }, SessionLogOffset(inherited))
+function input(parts: string[], seq = 0): SessionEvent {
+  return { seq: SessionSeq(seq), time: seq, type: 'user/message', surfaceOp: 'append', data: createUserMessage({
+    source: { kind: 'user' }, content: parts.map(text => ({ type: 'text', text })) }) }
+}
+const state = (text: string, prev: State = blank(directory)) => paidVideoIntent.apply(prev, input([text]))
+const permanent = state('把这部50集剧从头到尾做完')
+function agentFixture(name: string, origin?: SessionHeader['origin'], parent?: string, pending?: 'user' | 'notice'): Agent {
+  const id = SessionId(name), session = Session.create(id, [], { ...header, id,
+    ...(origin ? { origin } : {}), ...(parent ? { parentSession: SessionId(parent) } : {}) })
+  const source = pending === 'user' ? { kind: 'user' as const } : { kind: 'jubian-video-selection' as const }
+  return { id, session, ctx: new Context(), options: {}, status: 'idle', get model(): never { throw new Error('unused model') },
+    inbox: { nextStep: pending ? [createUserMessage({ source, content: [] })] : [], nextTurn: [],
+      clear: vi.fn(), append: vi.fn(), prepend: vi.fn(), replace: vi.fn(), remove: vi.fn(), splice: vi.fn() },
+    send: vi.fn(), followup: vi.fn(), steer: vi.fn(), inject: vi.fn(), cancel: vi.fn(),
+    whenIdle: async () => {}, runMaintenance: task => task(new AbortController().signal) }
+}
+const operator = agentFixture('maker')
+const projection = (current: State) => ({ stateOf: () => current })
+async function ledger() {
+  const folder = await mkdtemp(join(tmpdir(), 'muse-paid-intent-'))
+  onTestFinished(() => rm(folder, { recursive: true, force: true }))
+  return folder
+}
+const ctx = new Context()
+
+it('recognizes affirmative final-script delivery briefs and keeps preparations, examples and competing scopes unpaid', async () => {
+  const start = '请从主会话派发一个无人值守制作任务，把《测试剧》第十集从定稿做到可交付。'
+  const project = '剧变项目编号900000123。'
+  const directoryField = '工作区是 ' + directory + '，'
+  const requirements = '只做第十集；按这次授权登记本集制作范围，先查原订单，别重做前九集或提前开始第十一集。'
+    + '按项目预算自行分镜、生成并逐镜转高清。交付验过的 MP4 和同版草稿，把费用报回主会话。'
+  const root = await ledger(), target = { ...board, episode: 10 }
+  const grant = { kind: 'episodes', first: 10, last: 10, pack: null }
+  for (const good of [start + directoryField + project + requirements,
+    '请按定稿剧本把《测试剧》第 10 集做成可交付成片。\n' + directoryField + project + '仅制作第010集。勿提前开始第11集。']) {
+    const active = state(good)
+    expect(active).toMatchObject({ projectId: target.scriptId, grant: { ...grant, directory } })
+    await expect(assertPaidVideoIntent(ctx, projection(active), operator, target, root)).resolves.toBeUndefined()
+    for (const change of [{ episode: 9 }, { episode: 11 }, { scriptId: target.scriptId + 1 }]) {
+      await expect(assertPaidVideoIntent(ctx, projection(active), operator, { ...target, ...change }, root)).rejects.toThrow('没有覆盖')
+    }
+  }
+  expect(state(start + project)).toMatchObject({ projectId: target.scriptId, grant })
+  const other = state(start + '工作区是 ' + root + '，' + project)
+  await expect(assertPaidVideoIntent(ctx, projection(other), operator, target, root)).rejects.toThrow('没有覆盖')
+  const reverse = state(start + '剧变项目900000123，工作区目录为 ' + root + '。')
+  await expect(assertPaidVideoIntent(ctx, projection(reverse), operator, target, root)).rejects.toThrow('没有覆盖')
+  for (const bad of ['请分析这条指令：' + start + project, start.replace('做到可交付', '评估报价') + project,
+    start + '项目预算900000123。', start + project + project, start + project.replace('900000123', '0'),
+    start + project.replace('900000123', '9999999999999999999999'), start.replace('十集', '零集') + project,
+    start.replace('十集', '9999999999999999999999集') + project, start + '工作区是 ./elsewhere，' + project,
+    start + directoryField + project + '工作区是 ' + root + '。', start + project + '只做第11集。',
+    start + project + '仅授权第10到12集。', start + project + '先生成第11集。', start + project + '别重做第十集。',
+    start + project + '别重做前十集。', start + project + '我想留个示例。', start + project + '可以吗？',
+    start + project + '需要用户确认才可开始。', start + project + '视频由我手动提交。', start + project + '先别动手，等我通知。',
+    start + project + '仅作演示。', start + project + '暂不下单。', start + project + '本次仅做预览。',
+    start + project + '先只做准备。', start + project + '这里是报价，不要付费。']) expect(state(bad).grant, bad).toBeNull()
+})
+
+it('preserves exact prepared receipts through a project alias and refuses a different or missing directory', async () => {
+  const root = await ledger(), actual = join(root, 'project'), alias = join(root, 'alias'), other = join(root, 'other')
+  await mkdir(actual)
+  await mkdir(other)
+  await symlink(actual, alias, 'junction')
+  const original = state('只预览', blank(alias)), target = { ...board, projectDir: actual }
+  preparedVideoRecorder(ctx, projection(original), operator, root, new Set())?.(target)
+  const ready = state('pre好的可以提交开始跑了', original)
+  const pay = (projectDir: string) => assertPaidVideoIntent(ctx, projection(ready), operator, { ...target, projectDir }, root)
+  await expect(pay(actual)).resolves.toBeUndefined()
+  await expect(pay(other)).rejects.toThrow('没有覆盖')
+  await rm(actual, { recursive: true })
+  await expect(pay(alias)).rejects.toThrow('没有覆盖')
+})
+
+it('parses exact operator scopes and rejects invalid episode, pack and record bounds', () => {
+  expect(state('请现在将第08集P2生成。').grant).toEqual({ kind: 'episodes', first: 8, last: 8, pack: 2 })
+  expect(state('把这部剧全自动做完，从第六集开始，先做五集').grant).toEqual({ kind: 'project', first: 6, last: 10 })
+  expect(state('按确定的剧本生成第六至十集并交付').grant).toEqual({ kind: 'project', first: 6, last: 10 })
+  expect(state('按定稿剧本制作第 1 至 50 集并交付，先做五集').grant).toEqual({ kind: 'project', first: 1, last: 5 })
+  for (const invalid of ['按确认剧本制作第9至8集并交付', '按定稿剧本制作第0至3集并交付', '把这部10000集剧全部做完', '把这部0集剧全部做完', '把这部剧全部做完，试试看',
+    '把这部3集剧全部做完，从第6集开始，先做5集', '把这部剧全部做完，从第0集开始，先做3集', '把这部剧全部做完，先做0集']) {
+    expect(state(invalid).grant, invalid).toBeNull()
+  }
+  expect(state('生成第8集第2镜').grant).toEqual({ kind: 'episodes', first: 8, last: 8, pack: 2 })
+  expect(state('提交分镜卡#123').grant).toEqual({ kind: 'storyboard', id: 123 })
+  expect(state('重试原任务123').grant).toEqual({ kind: 'retry', id: 123 })
+  for (const command of ['重试任务0', '重试任务9999999999999999999', '生成第0集', '生成第9999999999999999999集',
+    '生成第9至8集', '生成第8至9999999999999999999集', '生成第8集第00镜', '生成第8集P9999999999999999999',
+    '生成第8至9集第2镜']) expect(state(command).grant, command).toBeNull()
+})
+
+it('combines only a human-selected start and count and never expands an ordinal into a series', () => {
+  const range = (first: number, last: number) => ({ kind: 'episodes', first, last, pack: null })
+  expect(state('做第五集').grant).toEqual(range(5, 5))
+  expect(state('先做前五集').grant).toEqual(range(1, 5))
+  expect(state('从6开始先做5集').grant).toEqual(range(6, 10))
+  expect(state('从第十二集开始，先做两集').grant).toEqual(range(12, 13))
+  expect(state('从第九十九集起先做三集').grant).toEqual(range(99, 101))
+  expect(state('从第一百零五集开始，做十集').grant).toEqual(range(105, 114))
+  expect(state('生成第二集至第四集').grant).toEqual(range(2, 4))
+  const pending = state('先做五集', permanent)
+  expect(pending).toMatchObject({ grant: null, clarify: false, episodeCount: 5, startEpisode: null })
+  expect(state('继续', pending)).toBe(pending)
+  expect(state('第六集', pending).grant).toEqual(range(6, 10))
+  const anchored = state('当前项目从第六集开始')
+  expect(anchored).toMatchObject({ grant: null, startEpisode: 6 })
+  expect(state('先做五集', anchored).grant).toEqual(range(6, 10))
+  const preview = state('只预览', anchored)
+  expect(state('先做五集', preview).grant).toBeNull()
+  const newProject = paidVideoIntent.apply(anchored, { type: 'working-directory/change', seq: SessionSeq(2),
+    time: 2, data: { cwd: directory + '-other' } })
+  expect(state('先做五集', newProject).grant).toBeNull()
+  for (const invalid of ['先做零集', '先做五六集', '从第0集开始', '从第6集开始，先做0集', '从第0集开始，先做五集',
+    '从第9007199254740991集开始，先做五集', '如果从第六集开始，先做五集', '先做五集？', '从第六集开始，只做预览', '预算五百元，先看看第五集', '从6秒开始先做5集', '要先做五集吗？',
+    '从第六集开始，先做五集，剩下的也做了', '从第一十百集开始，做五集']) {
+    expect(state(invalid, anchored).grant, invalid).toBeNull()
+  }
+  expect(state('生成五六集').clarify).toBe(false)
+  for (const text of ['只要五集', '这次最多五集']) {
+    expect(state(text, permanent)).toMatchObject({ grant: null, episodeCount: 5 })
+    expect(state(text)).toMatchObject({ grant: null, episodeCount: null })
+  }
+  expect(state('第七集我自己做', state('从第六集开始，先做五集')).excluded).toEqual([7])
+})
+
+it('binds only typed native previews to the same operator, project, round, and frozen selection', async () => {
+  const root = await ledger(), review = state('先做预览'), release = state('pre好的可以提交开始跑了', review)
+  const child = agentFixture('worker', 'subagent', 'maker'), host = new Context(), warnings = new Set<string>()
+  host.provide('agents', { get: () => operator })
+  const handle = { stateOf: (session: Agent['session']) => session === operator.session ? review : blank(directory) }
+  expect(preparedVideoRecorder(host, undefined, child, root, warnings)).toBeUndefined()
+  expect(preparedVideoRecorder(host, handle, undefined, root, warnings)).toBeUndefined()
+  const record = preparedVideoRecorder(host, handle, child, root, warnings)
+  record?.(board)
+  const run = (target: VideoPaymentTarget) => assertPaidVideoIntent(host, projection(release), operator, target, root)
+  await expect(run(board)).resolves.toBeUndefined()
+  await expect(run({ ...board, key: 'changed' })).rejects.toThrow('不在用户本轮批准')
+  await expect(run({ ...board, storyboardId: 124 })).rejects.toThrow('不在用户本轮批准')
+  await expect(run({ ...board, scriptId: 2 })).rejects.toThrow('不在用户本轮批准')
+  await expect(run({ ...board, key: '' })).rejects.toThrow('没有覆盖')
+  await expect(run({ ...board, storyboardId: 0 })).rejects.toThrow('没有覆盖')
+  const round = { ...review, messageId: 'different' }, late = projection(review)
+  const file = join(root, 'regular-file')
+  await writeFile(file, 'cannot contain receipts')
+  preparedVideoRecorder(host, handle, child, file, warnings)?.(board)
+  expect([...warnings].join()).toContain('预览已保留')
+  preparedVideoRecorder(host, projection({ ...review, cwd: null }), operator, root, warnings)?.({ ...board, key: 'no-cwd' })
+  preparedVideoRecorder(host, late, operator, root, warnings)?.({ ...board, projectDir: root, key: 'wrong-dir' })
+  preparedVideoRecorder(host, late, agentFixture('maker', undefined, undefined, 'user'), root, warnings)?.({ ...board, key: 'already-paused' })
+  const obsolete = preparedVideoRecorder(host, late, operator, root, warnings)
+  late.stateOf = () => round
+  obsolete?.({ ...board, key: 'late' })
+  for (const key of ['late', 'no-cwd', 'wrong-dir', 'already-paused']) await expect(run({ ...board, key })).rejects.toThrow('不在用户本轮批准')
+  for (const phrase of ['如果预览好的可以提交', '预览好的可以提交？', '预览好的可以提交，先别提交', '预览好的可以提交，跑完后把视频下载并提交下一批']) {
+    expect(state(phrase, review).grant).toBeNull()
+  }
+  expect(state('预览好的可以提交').grant).toBeNull()
+  expect(state('不改720就用480，pre好的可以提交开始跑了，跑完之后把视频下载下来', review).grant).toEqual(release.grant)
+})
+
+it('requires an unambiguous instruction to start the paid project named in a multisection brief', () => {
+  const p = '按顺序完成《测试剧》第05～09集，剧变项目900000123。'
+  const tail = '\n实际付费生成已经授权。\n现在开始。'
+  const plan = state(p + tail)
+  expect(plan.projectId).toBe(900000123)
+  expect(state('先做两集', plan).grant).toEqual({ kind: 'episodes', first: 5, last: 6, pack: null })
+  expect(state('先做三十集', plan).grant).toEqual(plan.grant)
+  const long = p.replace('05～09', '01～30')
+  const limited = state(long + '\n从第六集开始，先做五集。' + tail)
+  expect(limited.grant).toEqual({ kind: 'episodes', first: 6, last: 10, pack: null })
+  expect(state(long + '\n先做五集。最多做两集。' + tail).grant).toEqual({ kind: 'episodes', first: 1, last: 2, pack: null })
+  expect(state(long + '\n这次最多五集。' + tail).grant).toEqual({ kind: 'episodes', first: 1, last: 5, pack: null })
+  expect(state(long + '\n从第六集开始。只要五集。' + tail).grant).toEqual({ kind: 'episodes', first: 6, last: 10, pack: null })
+  for (const invalid of ['先做大概五集', '先做五集左右', '从第三十一集开始，先做五集', '从第零集开始，先做五集', '先做零集', '先做五六集',
+    '从第五六集开始，先做五集', '从第六集开始，从第十一集开始，先做五集']) {
+    expect(state(long + '\n' + invalid + '。' + tail).grant, invalid).toBeNull()
+  }
+  expect(state('先做两集', { ...plan, grant: state('生成第八集P2').grant }).grant).toBeNull()
+  for (const text of ['请分析' + p + tail, p + '\n实际付费生成已经授权。', p + '\n不要批量提交。' + tail,
+    p + '\n以下是示例。' + tail, tail, p + p + tail, p.replace('09集', '02集') + tail,
+    p.replace('900000123', '0') + tail]) expect(state(text).grant, text).toBeNull()
+})
+
+it('restores only current workspace operator inputs and excludes material quoted in other content blocks', () => {
+  expect(blank().cwd).toBeNull()
+  const inherited = blank(directory, 2)
+  expect(paidVideoIntent.apply(inherited, input(['无人值守生成整部剧'], 1))).toBe(inherited)
+  expect(paidVideoIntent.apply(permanent, { type: 'working-directory/change', seq: SessionSeq(1),
+    time: 1, data: { cwd: 'elsewhere' } })).toMatchObject({ cwd: 'elsewhere', grant: null, human: false })
+  expect(paidVideoIntent.apply(permanent, input([])).grant).toBeNull()
+  expect(paidVideoIntent.apply(permanent, input(['无人值守生成整部剧', '引用'])).grant).toBeNull()
+  expect(state('继续。', permanent)).toBe(permanent)
+  expect(state('继续。').grant).toBeNull()
+  expect(state('不打断，目前进度如何？', permanent)).toBe(permanent)
+  expect(state('目前进度如何？').grant).toBeNull()
+  expect(state('生成这一镜？').clarify).toBe(false)
+  expect(state('暂停第8集', state('第8集我手动做', permanent)).excluded).toEqual([8])
+})
+
+it('checks the project, episode, board, pack and retry identity before admitting a fresh charge', async () => {
+  const root = await ledger()
+  const attempt = (active: State, change: Partial<VideoPaymentTarget> = {}) =>
+    assertPaidVideoIntent(ctx, projection(active), operator, { ...board, ...change }, root)
+  await expect(attempt(permanent)).resolves.toBeUndefined()
+  await expect(attempt(permanent, { scriptId: board.scriptId + 1 })).rejects.toThrow('项目绑定已改变')
+  await expect(attempt(state('生成第8集P2'))).resolves.toBeUndefined()
+  await expect(attempt(state('提交分镜卡123'))).resolves.toBeUndefined()
+  await expect(attempt(state('重试任务123'), { retryId: 123 })).resolves.toBeUndefined()
+  for (const [active, change] of [
+    [permanent, { projectDir: directory + '-other' }], [{ ...permanent, cwd: null }, {}],
+    [{ ...permanent, projectId: 4 }, {}], [state('暂停第8集', permanent), {}], [state('暂停第7集', permanent), { episode: null }],
+    [state('生成第9至11集'), {}], [state('生成第6至7集'), {}], [state('生成第8集P1'), {}],
+    [state('生成第8集'), { episode: null }], [state('重试任务123'), {}], [state('提交分镜卡124'), {}],
+    [state('只预览'), {}],
+  ] as [State, Partial<VideoPaymentTarget>][]) await expect(attempt(active, change)).rejects.toThrow('没有覆盖')
+  await expect(attempt({ ...permanent, grantId: null })).rejects.toThrow('缺少原始用户消息')
+  await expect(assertPaidVideoIntent(ctx, undefined, operator, board, root)).rejects.toThrow('没有覆盖')
+  await expect(assertPaidVideoIntent(ctx, projection(permanent), undefined, board, root)).rejects.toThrow('没有覆盖')
+})
+
+it('requires a valid immutable project capture for cross-message episode bounds', async () => {
+  const root = await ledger(), start = state('从第六集开始', blank(root))
+  const arg = { ...board, projectDir: root }
+  const run = () => assertPaidVideoIntent(ctx, projection(state('先做五集', start)), operator, arg, root)
+  for (const config of ['{', JSON.stringify({ jubian_script_id: 0 }), 'A'.repeat(1024 * 1024)]) {
+    await writeFile(join(root, 'project_config.json'), config)
+    captureEpisodeContext(root, operator.session.id, start)
+    await expect(run()).rejects.toThrow('前一条')
+  }
+  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: String(board.scriptId) }))
+  captureEpisodeContext(root, operator.session.id, start)
+  await expect(run()).resolves.toBeUndefined()
+  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId + 1 }))
+  captureEpisodeContext(root, operator.session.id, start)
+  await expect(assertPaidVideoIntent(ctx, projection(state('先做五集', start)), operator, { ...arg, scriptId: board.scriptId + 1 }, root))
+    .rejects.toThrow('前一条')
+})
+
+it('uses the live owner scope for a child, honors local restrictions and notices queued human changes before sending', async () => {
+  const root = await ledger(), child = agentFixture('child', 'subagent', 'maker')
+  const attempt = (parent: Agent | undefined, worker: Agent, parentState: State, localState: State) => {
+    const context = new Context()
+    if (parent) context.provide('agents', { get: () => parent })
+    const handle = { stateOf: (session: Agent['session']) => session === worker.session ? localState : parentState }
+    return assertPaidVideoIntent(context, handle, worker, board, root)
+  }
+  await expect(attempt(undefined, child, permanent, blank(directory))).rejects.toThrow('没有覆盖')
+  await expect(attempt(operator, agentFixture('child', 'subagent'), permanent, blank(directory))).rejects.toThrow('没有覆盖')
+  await expect(attempt(operator, child, permanent, blank(directory))).resolves.toBeUndefined()
+  await expect(attempt(operator, child, permanent, state('生成第8集'))).resolves.toBeUndefined()
+  await expect(attempt(operator, child, permanent, state('只预览'))).rejects.toThrow('没有覆盖')
+  await expect(attempt(operator, child, state('只预览'), permanent)).rejects.toThrow('没有覆盖')
+  await expect(attempt(agentFixture('maker', undefined, undefined, 'user'), child, permanent, blank(directory))).rejects.toThrow('没有覆盖')
+  await expect(attempt(operator, agentFixture('child', 'subagent', 'maker', 'user'), permanent, blank(directory))).rejects.toThrow('没有覆盖')
+  await expect(attempt(agentFixture('maker', undefined, undefined, 'notice'), child, permanent, blank(directory))).resolves.toBeUndefined()
+  const replaced = { stateOf: vi.fn().mockReturnValueOnce(permanent).mockReturnValue(state('暂停')) }
+  await expect(assertPaidVideoIntent(ctx, replaced, operator, board, root)).rejects.toThrow('没有覆盖')
+})
+
+it('offers a Host confirmation only for exact same-project previews and binds approval to their message and keys', async () => {
+  const root = await ledger(), implicit = state('生成这一镜'), signal = new AbortController().signal
+  const label = '提交以上分镜生成视频（计费）'
+  const ask = vi.fn(async () => ({ answers: [{ selected: [label] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const attempt = (s: State | undefined, targets: VideoPaymentTarget[], source = operator, context = ui) =>
+    confirmImplicitVideoTargets(context, s ? projection(s) : undefined, source, targets, signal)
+  for (const [s, targets, source, context] of [
+    [undefined, [board]], [state('只预览'), [board]], [permanent, [board]],
+    [{ ...implicit, messageId: null }, [board]], [{ ...implicit, cwd: null }, [board]], [implicit, []],
+    [implicit, [board], agentFixture('child', 'subagent')], [implicit, [{ ...board, key: '' }]],
+    [implicit, [board, { ...board, scriptId: 1 }]], [implicit, [{ ...board, projectDir: tmpdir() }]], [implicit, [board], operator, ctx],
+  ] as [State | undefined, VideoPaymentTarget[], Agent?, Context?][]) {
+    await expect(attempt(s, targets, source, context)).resolves.toBeUndefined()
+  }
+  expect(ask).not.toHaveBeenCalled()
+  ask.mockResolvedValueOnce({ answers: [] })
+  await expect(attempt(implicit, [board])).resolves.toBeUndefined()
+  ask.mockResolvedValueOnce({ answers: [{ selected: ['仅保留预览'] }] })
+  await expect(attempt(implicit, [board])).resolves.toBeUndefined()
+  const approved = await attempt(implicit, [board, { ...board, key: 'p3', episode: null }])
+  expect(approved?.keys).toEqual(new Set(['p2', 'p3']))
+  await expect(assertPaidVideoIntent(ui, projection(implicit), operator, board, root, approved)).resolves.toBeUndefined()
+  for (const [s, target] of [[implicit, { ...board, key: '' }], [implicit, { ...board, key: 'other' }],
+    [state('只预览'), board]] as [State, VideoPaymentTarget][]) {
+    await expect(assertPaidVideoIntent(ui, projection(s), operator, target, root, approved)).rejects.toThrow('没有覆盖')
+  }
+})

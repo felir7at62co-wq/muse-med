@@ -15,6 +15,7 @@
  */
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import type { VideoPaymentTarget } from './video-intent.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
@@ -32,7 +33,7 @@ import { AUTOMATIC_ERASE_MODEL, defaultSubtitleBox, MEDIAKIT_UPSCALE_MODEL, reso
   SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
-import { positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
+import { namedVideoPack, positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
 import type { VideoBatchItem, VideoBatchOptions } from './native.ts'
 import { createFolderMethod, moveMethod, renameMethod } from './folders.ts'
 import { composedAssetName, resolveNaming, taskPrefix } from './naming.ts'
@@ -356,6 +357,12 @@ export interface MethodDeps {
   promptRiskReview?: PromptRiskReviewOptions
   /** Check the current conversation choice immediately before reserving new video charges. */
   assertVideoModel?: (model: Record<string, unknown>) => void
+  /** Host-owned permission for the next video generation. Existing operations remain reconcilable. */
+  assertVideoIntent?: (target: VideoPaymentTarget) => Promise<void>
+  /** Called with a frozen native preview, before returning it to the conversation. */
+  onVideoPrepared?: ((target: VideoPaymentTarget) => void) | undefined
+  /** Current working directory of the Session that requested a provider retry. */
+  retryProjectDir?: string | undefined
   /** Model chosen by the calling Session for selection readback. */
   selectionVideoModel?: SelectedVideoOption | undefined
   /** Host watch fence before a native paid video PUT. */
@@ -1535,6 +1542,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'retry': {
       requireKey(args.idempotency_key)
       const taskId = need(args.task_id)
+      let target: VideoPaymentTarget | undefined
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'video_task_retry',
         async () => {
           // The retry service can change a child result's state before it answers
@@ -1548,9 +1556,18 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             || [...SUCCESS_STATUSES, ...ACTIVE_STATUSES].includes((row.status ?? '').trim().toLowerCase()))
           const charged = task.real_cost !== null && task.real_cost !== '0' && task.real_cost !== '0.0'
           if (!terminalFailure || settledChild || charged) throw new JubianError('CONTRACT_CHANGED')
+          if (deps.assertVideoIntent && (task.task_type === 1 || task.task_type === null)) {
+            const projectDir = need(deps.retryProjectDir, '重试视频需要原项目会话')
+            const binding = await validateProjectBinding(projectDir, task.script_id)
+            target = { projectDir, scriptId: binding.script_id, ...namedVideoPack(task.task_name), retryId: taskId }
+            await deps.assertVideoIntent(target)
+          }
           return undefined
         },
-        () => client.request({ method: 'POST', path: `/admin/aigc/video/task/retry/${taskId}` }))
+        async () => {
+          if (target) await deps.assertVideoIntent?.(target)
+          return client.request({ method: 'POST', path: `/admin/aigc/video/task/retry/${taskId}` })
+        })
       return { ...result,
         next: '重试是服务端状态变更：只在父子任务都已终止失败、没有结果 URL、也没有真实费用时才会发出。'
           + '重试响应异常时不要盲目重提——先回读父任务与生成子素材：子素材已有成功 URL 就按成功处理，'
@@ -1786,14 +1803,15 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         const storyboard_id = need(args.storyboard_id, 'storyboard_id')
         const project_dir = need(args.project_dir, 'project_dir')
         return { ...await prepareVideoMethod(client, ledger, { storyboard_id, project_dir,
-          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal),
+          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared),
         canonical_method: method }
       }
       requireKey(args.idempotency_key)
       return { ...await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend, deps.warnings),
+        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent),
       canonical_method: method }
     }
     case 'select_assets': {
@@ -1806,17 +1824,18 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       // Free and read-only on the provider: the only write is the local preview.
       return await prepareVideoMethod(client, ledger, { storyboard_id: args.storyboard_id,
         project_dir: args.project_dir, content_duration_ms: args.content_duration_ms },
-      deps.promptRiskReview, deps.videoSources, deps.signal)
+      deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared)
     case 'submit_video': {
       requireKey(args.idempotency_key)
       return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend, deps.warnings)
+        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent)
     }
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },
-        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings) }
+        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),
         requireKey(args.idempotency_key), deps.signal, deps.warnings) ?? { status: 'reconcile_required', task_id: null }
