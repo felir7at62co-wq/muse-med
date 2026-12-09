@@ -1,6 +1,6 @@
 /** Model tools for explicit feedback, owner-scoped receipt queries, and local attachment downloads. */
 import { link, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -86,7 +86,7 @@ function downloadFailure(error: unknown, signal: AbortSignal) {
 async function downloadWorkspace(ctx: Context, agent: Agent, signal: AbortSignal): Promise<Workspace> {
   signal.throwIfAborted()
   const original = agent.session.header.cwd
-  if (original === undefined || !isAbsolute(original)) throw new MuseFeedbackDownloadError('workspace-required')
+  if (original === undefined) throw new MuseFeedbackDownloadError('workspace-required')
   const fs = ctx.get('fs')
   const sandboxPolicy = ctx.get('sandboxPolicy')
   if (fs === undefined || sandboxPolicy === undefined) throw new MuseFeedbackDownloadError('workspace-required')

@@ -156,13 +156,10 @@ const QUOTA_SENTENCE_MAX_CHARS = 200
 function quotaSentence(message: string): string {
   const rest = message.trim().replace(/^402:?\s*/u, '')
   if (!rest.startsWith('{')) return rest
-  let body: unknown
-  // An unreadable object names no sentence; the fixed text stands in.
-  try { body = JSON.parse(rest) } catch (_unreadable) { return '' }
-  if (typeof body !== 'object' || body === null) return ''
-  const sentence: unknown = Reflect.get(body, 'message')
-  const code: unknown = Reflect.get(body, 'code')
-  return typeof sentence === 'string' && code === 'quota_exhausted' ? sentence.trim() : ''
+  let body: { message?: unknown; code?: unknown }
+  // The leading brace limits valid JSON here to an object.
+  try { body = JSON.parse(rest) as typeof body } catch (_unreadable) { return '' }
+  return typeof body.message === 'string' && body.code === 'quota_exhausted' ? body.message.trim() : ''
 }
 
 /**

@@ -495,7 +495,14 @@ function summaryOf(project: string, card: AssetCard): object {
       ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }) }
   })
   const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
-  const left = open.some(item => item.quote_fen == null) ? null : open.reduce((sum, item) => sum + (item.quote_fen ?? 0), 0)
+  let left: number | null = 0
+  for (const item of open) {
+    if (item.quote_fen == null) {
+      left = null
+      break
+    }
+    left += item.quote_fen
+  }
   const spent = card.items.flatMap(item => item.versions).reduce((sum, version) => sum + (version.state === 'done' ? version.cost_fen ?? version.quote_fen ?? 0 : 0), 0)
   return { project, card_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), items, left_to_make: open.length,
     left_quote_fen: left, spent_fen: spent }
@@ -615,13 +622,13 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         const was = version.jubian?.state
         if (was === 'done' || (!retry && (was === 'failed' || was === 'no-project' || version.jubian?.reason === LEGACY_PUBLICATION_REVIEW))) return
         retry = false
-        await syncVersion(sync, project, item, version, version.file)
+        await syncVersion(sync, project, { ...item, category: item.category }, version, version.file)
         const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
         if (after?.picked === version.n && after.category === item.category && after.casting_key === item.casting_key) return
       }
     })
   }
-  const syncVersion = async (sync: AssetSyncService, project: string, item: AssetItem, version: AssetVersion,
+  const syncVersion = async (sync: AssetSyncService, project: string, item: AssetItem & { category: AssetSyncRegisterRequest['kind'] }, version: AssetVersion,
     file: string): Promise<void> => {
     const saved = version.jubian
     const keyCategory = saved?.key_category ?? (saved === undefined && version.jubian_history !== undefined ? item.category : undefined)
@@ -638,8 +645,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     }
     const material = recordedMaterial(saved)
     const castingKey = item.casting_key ?? (saved?.publish_key === undefined ? undefined : `${saved.publish_key}-confirm`)
-    const kind = publishKind(saved?.publish_category ?? item.category)
-    if (kind === undefined) return
+    const kind = saved?.publish_category ?? item.category
     if (needsPublicationReview(saved) || kind !== item.category || (material !== undefined && castingKey === undefined)) {
       await set({ state: 'syncing', status: 'hosting', reason: LEGACY_PUBLICATION_REVIEW })
       return
@@ -748,25 +754,27 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     })
   }
 
+  const waitForNextPoll = () => sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
+
   /** Read a done image's job until it is done, then save it; a failure or a follow that runs out marks the version failed. */
-  const followOne = async (project: string, item: AssetItem, version: AssetVersion): Promise<void> => {
+  const followOne = async (project: string, item: AssetItem, version: AssetVersion, job: string): Promise<void> => {
     const since = Date.parse(version.at)
-    const jobId = brandString<MuseGenerationJobId>(version.job_id ?? '')
+    const jobId = brandString<MuseGenerationJobId>(job)
     for (;;) {
       if (stopped()) return
       if (Date.now() - since > options.followMs) {
-        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: `过了 ${Math.round(options.followMs / 60_000)} 分钟还没出完；可以用 generation_job get 查任务 ${version.job_id ?? ''}` }))
+        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: `过了 ${Math.round(options.followMs / 60_000)} 分钟还没出完；可以用 generation_job get 查任务 ${jobId}` }))
         return
       }
       let job
       try { job = await images.job(jobId, stop.signal) } catch (_error) {
         // A read that fails is tried again at the next interval; the gateway may be busy for a moment.
         if (stopped()) return
-        await sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
+        await waitForNextPoll()
         continue
       }
       if (job.state === 'queued' || job.state === 'running') {
-        await sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
+        await waitForNextPoll()
         continue
       }
       if (job.state !== 'done') {
@@ -803,8 +811,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   const followAll = (project: string, card: AssetCard): void => {
     for (const item of card.items) {
       for (const version of item.versions) {
-        if (version.state !== 'making' || version.job_id === undefined) continue
-        void own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
+        const job = version.job_id
+        if (version.state !== 'making' || job === undefined) continue
+        void own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version, job) })
       }
       // A version in use that was never put into 剧变, as one picked before this Host could, goes now.
       const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
@@ -901,7 +910,10 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
           try {
             const prices = await images.quote(exec, { ...optional('project', args.title ?? saved.title), items: part.map(item => imageItem(project, item)) })
             const of = new Map(part.map((item, index) => [item.id, prices[index] ?? null]))
-            items = items.map(item => (of.has(item.id) ? { ...item, quote_fen: of.get(item.id) ?? null } : item))
+            items = items.map((item) => {
+              const quote = of.get(item.id)
+              return quote === undefined ? item : { ...item, quote_fen: quote }
+            })
           } catch (error) {
             exec.signal.throwIfAborted()
             const failure = generationFailure(error)
@@ -978,8 +990,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   // This tool spends money, so its spending is asked under every permission mode, as image_generate's is.
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval !== undefined) scope.effect(() => approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
+    scope.effect(() => approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
   })
 
   const requestProject = async (sessionId: unknown, project: unknown, signal: AbortSignal): Promise<string | Response> => {

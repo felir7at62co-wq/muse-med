@@ -1,12 +1,17 @@
 /** Publishing an uploaded image makes a version storyboard cards and videos can use, the way 剧变's own asset page does. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as timers from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import * as jubianApi from '@deepseek-ai/dsh-jubian-api'
 import { assetMethod } from '../src/methods.ts'
 import { publishAssetMethod, publishImageAsset, resolveAssetPublishSettings, selectImageAssetVersion,
   type AssetPublishItem, type AssetPublishOptions, type AssetPublishRequest } from '../src/asset-publish.ts'
+import { bodyHash } from '../src/write.ts'
+
+vi.mock('node:timers/promises', async original => ({ ...await original<typeof import('node:timers/promises')>() }))
 
 type Row = Record<string, unknown>
 const roots: string[] = []
@@ -159,6 +164,80 @@ it('accepts a publication when the parent supplies only one channel ID', async (
   expect(await publishImageAsset(p.client, await ledger(), version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
 })
 
+it('surfaces an unexpected failure while checking the cast version channels', async () => {
+  const p = provider(), book = await ledger()
+  const channels = vi.spyOn(jubianApi, 'resolveMaterialChannelIds').mockImplementationOnce(() => {
+    throw new Error('channel validation unavailable')
+  })
+  try {
+    await expect(publishImageAsset(p.client, book, version, options())).rejects.toThrow('channel validation unavailable')
+  } finally { channels.mockRestore() }
+})
+
+it('uses a saved confirmation without a request body when the original cast already succeeded', async () => {
+  const p = provider(), book = await ledger()
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700,
+    url: 'https://cdn.example/old.png', castingKey: 'original-confirm' }
+  await book.begin({ idempotencyKey: saved.castingKey, method: 'confirm_casting', scriptId: saved.scriptId,
+    requestSha256: bodyHash(undefined) })
+  await book.settle(saved.castingKey, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+  await expect(selectImageAssetVersion(p.client, book, saved, options()))
+    .resolves.toMatchObject({ state: 'matchable', materialId: 700 })
+  expect(p.calls.some(call => call.path.startsWith('/aigc/material/confirm/'))).toBe(false)
+})
+
+it('refuses an image that already has a version and leaves the saved version alone', async () => {
+  const p = provider(), book = await ledger()
+  const url = 'https://cdn.example/old.png'
+  await expect(publishImageAsset(p.client, book, { ...version, url }, options())).rejects.toThrow('已存在这张图的版本')
+  expect(p.versions).toHaveLength(1)
+  expect(p.calls.some(call => call.method === 'POST')).toBe(false)
+})
+
+it('refuses unrelated project rows and duplicate material IDs before confirming a saved version', async () => {
+  const p = provider(), book = await ledger()
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 700,
+    url: 'https://cdn.example/old.png', castingKey: 'saved-version' }
+  p.versions.push({ materialId: 700, assetId: 41, scriptId: 9999, materialUrl: 'https://cdn.example/unrelated.png' })
+  await expect(selectImageAssetVersion(p.client, book, saved, options())).rejects.toThrow('含有其他资产或项目的记录')
+  p.versions[1]!.scriptId = 2708
+  await expect(selectImageAssetVersion(p.client, book, saved, options())).rejects.toThrow('多个版本是同一张图')
+  expect(p.calls.some(call => call.path.startsWith('/aigc/material/confirm/'))).toBe(false)
+})
+
+it('reads a waiting saved version from the provider’s alternate material fields', async () => {
+  const p = provider(), book = await ledger()
+  const url = 'https://cdn.example/pending.png'
+  p.versions.push({ materialId: 801, assetId: 41, scriptId: 2708, materialUrl: url, hsAssetId: 'pending' })
+  const saved = { scriptId: 2708, assetType: 1 as const, assetId: 41, materialId: 801, url, castingKey: 'waiting' }
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: 'pending' })
+  p.versions[1]!.url = url
+  delete p.versions[1]!.materialUrl
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: 'pending' })
+  p.versions[1]!.hsAssetStatus = 'Failed'
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'refused', materialId: 801, hsAssetId: null })
+  p.versions.pop()
+  await expect(selectImageAssetVersion(p.client, book, saved, options({ waitMs: 0 })))
+    .resolves.toMatchObject({ state: 'hosting', materialId: 801, hsAssetId: null })
+})
+
+it('keeps the prior publication reservation and refuses an unreadable marker', async () => {
+  const p = provider(), book = await ledger()
+  const target = bodyHash({ scriptId: version.scriptId, assetId: 41, url: version.url }).slice('sha256:'.length)
+  const dir = join(book.root, 'asset-publication-targets')
+  const marker = join(dir, `${target}.v1`)
+  await mkdir(marker, { recursive: true })
+  await expect(publishImageAsset(p.client, book, version, options())).rejects.toThrow('无法读取发布记录')
+  expect(p.calls.some(call => call.method === 'POST')).toBe(false)
+  await rmdir(marker)
+  await writeFile(marker, `${bodyHash({ key: version.key })}\n`)
+  expect(await publishImageAsset(p.client, book, version, options())).toMatchObject({ state: 'matchable', materialId: 900 })
+  expect(p.calls.filter(call => call.method === 'POST')).toHaveLength(1)
+})
+
 it('makes a new asset through registration and does not confirm a version that is already cast', async () => {
   const p = provider(), book = await ledger()
   p.assets.set(601, { id: 601, scriptId: 2708, assetType: 3, delFlag: '0', url: 'https://cdn.example/clip.png' })
@@ -173,6 +252,9 @@ it('makes a new asset through registration and does not confirm a version that i
   const unverified = vi.fn(async () => ({ status: 'ambiguous', created_asset_id: null }))
   expect(await publishImageAsset(p.client, book, { ...request, key: 'publish-clip-2' }, options({ register: unverified })))
     .toMatchObject({ state: 'refused', assetId: null, reason: containing('不要换 key') })
+  const missingId = vi.fn(async () => ({ status: 'verified', created_asset_id: null }))
+  expect(await publishImageAsset(p.client, book, { ...request, key: 'publish-clip-3' }, options({ register: missingId })))
+    .toMatchObject({ state: 'refused', assetId: null, reason: containing('不要换 key') })
 })
 
 it('answers hosting while 剧变 has not listed or reviewed the version, and refused when the review fails', async () => {
@@ -182,7 +264,7 @@ it('answers hosting while 剧变 has not listed or reviewed the version, and ref
     options({ waitMs: 0, register: listedLate }))
   expect(unlisted).toEqual({ state: 'hosting', scriptId: 2708, assetId: 41, materialId: null, hsAssetId: null,
     reason: '剧变还没有列出这个版本；稍后用同一个 key 再发一次' })
-  expect(await publishImageAsset(slow.client, book, version, options({ waitMs: 600 }))).toEqual({ state: 'hosting', scriptId: 2708,
+  expect(await publishImageAsset(slow.client, book, version, options({ waitMs: 0 }))).toEqual({ state: 'hosting', scriptId: 2708,
     assetId: 41, materialId: 900, hsAssetId: null, reason: '剧变素材库还在审核这张图；稍后用同一个 key 再发一次' })
   const failed = provider({ review: 'failed' })
   expect(await publishImageAsset(failed.client, await ledger(), version, options())).toEqual({ state: 'refused', scriptId: 2708,
@@ -191,11 +273,19 @@ it('answers hosting while 剧变 has not listed or reviewed the version, and ref
 
 it('waits on the version list until the review passes', async () => {
   const p = provider({ review: 'slow' }), book = await ledger()
-  const result = publishImageAsset(p.client, book, version, options({ waitMs: 5_000 }))
-  await vi.waitFor(() => { expect(p.versions.some(row => row.id === 900)).toBe(true) })
-  const row = p.versions.find(each => each.id === 900)
-  if (row !== undefined) { row.hsAssetStatus = 'Active'; row.hsAssetId = 'hs-late' }
-  expect(await result).toMatchObject({ state: 'matchable', hsAssetId: 'hs-late' })
+  const original = timers.setTimeout
+  const pause = vi.spyOn(timers, 'setTimeout').mockImplementationOnce((ms, value, timing) => {
+    const row = p.versions.find(each => each.id === 900)
+    if (row === undefined) throw new Error('Expected a version waiting for review')
+    row.hsAssetStatus = 'Active'
+    row.hsAssetId = 'hs-late'
+    return original(ms, value, timing)
+  })
+  try {
+    const result = await publishImageAsset(p.client, book, version, options({ waitMs: 60_000, pollMs: 1 }))
+    expect(result).toMatchObject({ state: 'matchable', hsAssetId: 'hs-late' })
+    expect(pause).toHaveBeenCalledExactlyOnceWith(1, undefined, {})
+  } finally { pause.mockRestore() }
 })
 
 it('keeps waiting when 剧变 has not yet moved the asset to the cast version', async () => {
@@ -291,13 +381,23 @@ it('passes cancellation to every read, sends no hosting group the asset lacks, a
   const odd = provider({ listAsObject: true })
   expect(await publishImageAsset(odd.client, await ledger(), version, options({ waitMs: 0 }))).toMatchObject({ state: 'matchable',
     materialId: 900 })
-  const waiting = provider({ review: 'slow' }), slowSignal = new AbortController()
-  const pending = publishImageAsset(waiting.client, await ledger(), version, options({ waitMs: 5_000, signal: slowSignal.signal }))
-  await vi.waitFor(() => { expect(waiting.versions.some(row => row.id === 900)).toBe(true) })
-  slowSignal.abort()
-  await expect(pending).rejects.toThrow()
   await expect(publishAssetMethod(p.client, await ledger(), { method: 'publish_batch', script_id: 2708 },
     { ...options(), checkName: () => undefined, maxItems: 3, concurrency: 1 })).rejects.toThrow('1–3')
+})
+
+it('cancels a pending image review during the interval between reads', async () => {
+  const waiting = provider({ review: 'slow' }), stop = new AbortController(), book = await ledger()
+  const original = timers.setTimeout
+  const pause = vi.spyOn(timers, 'setTimeout').mockImplementationOnce((ms, value, timing) => {
+    stop.abort()
+    return original(ms, value, timing)
+  })
+  try {
+    await expect(publishImageAsset(waiting.client, book, version, options({ waitMs: 60_000, signal: stop.signal })))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(pause).toHaveBeenCalledExactlyOnceWith(500, undefined, { signal: stop.signal })
+    expect(waiting.calls.filter(call => call.path.startsWith('/aigc/material/confirm/'))).toEqual([])
+  } finally { pause.mockRestore() }
 })
 
 it('is reached through jubian_asset publish only where the deployment configured publication', async () => {

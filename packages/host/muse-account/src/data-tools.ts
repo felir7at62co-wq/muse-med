@@ -243,7 +243,7 @@ function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adx
     // One read-only station request bounded by `dataRequestTimeoutMs`; it may run beside other station reads.
     isConcurrencySafe: () => true,
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    presentCall: args => ({ card: 'generic', title: (args.q ?? '').trim() === '' ? 'ADX 热力榜' : (args.q ?? '').trim(), kind: 'read' }),
+    presentCall: args => ({ card: 'generic', title: args.q?.trim() || 'ADX 热力榜', kind: 'read' }),
     async execute(args) {
       try {
         const query = args.q?.trim() ?? ''
@@ -370,12 +370,11 @@ function rankFilterOf(options: MuseRankOptions, args: RankArgs, today: string): 
   const filter: MuseRankFilter = {
     platform: platform.id, list: list.id, category: category?.id ?? null, from, to, q: args.q?.trim() ?? '', page: args.page ?? 1, limit: args.limit ?? RANK_PAGE_DEFAULT,
   }
-  switch (rankFilterProblem(options, filter)) {
-    case undefined: return { filter }
-    case 'range': return { guidance: `起止最多 ${options.maxRangeDays} 天，现在是 ${rankSpanDays(filter.from ?? '', filter.to ?? '')} 天。` }
-    case 'page': return { guidance: `limit 是 1 到 ${RANK_PAGE_MAX}，page 从 1 开始，q 最多 ${RANK_QUERY_MAX} 字。` }
-    case 'list': case 'category': case 'dates': return { guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。' }
-  }
+  const problem = rankFilterProblem(options, filter)
+  if (problem === undefined) return { filter }
+  if (problem === 'range') return { guidance: `起止最多 ${options.maxRangeDays} 天，现在是 ${rankSpanDays(from, to)} 天。` }
+  if (problem === 'page') return { guidance: `limit 是 1 到 ${RANK_PAGE_MAX}，page 从 1 开始，q 最多 ${RANK_QUERY_MAX} 字。` }
+  return { guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。' }
 }
 
 /**

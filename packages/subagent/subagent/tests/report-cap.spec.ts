@@ -48,8 +48,8 @@ it('keeps text that fits and otherwise shows its start and end around a note nam
   expect((unsaved[0] as { text: string }).text).toContain('The complete report could not be saved.]')
 })
 
-it('never cuts a surrogate pair where the text is shortened', async () => {
-  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], 11, async () => undefined)
+it.each([9, 11])('keeps both ends of a Unicode report well-formed at a cap of %i', async (cap) => {
+  const bounded = await boundClosingText([{ type: 'text', text: '🎬'.repeat(100) }], cap, async () => undefined)
   const text = (bounded[0] as { text: string }).text
   expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u)
   expect(text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u)
@@ -93,7 +93,7 @@ it('delivers a long report shortened, with the whole report saved in the parent 
     expect(saved).toHaveLength(1)
     const path = join(cwd, '.muse', 'subagent-reports', saved[0]!)
     expect(await readFile(path, 'utf8')).toBe(report)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect((await stat(path)).mode & 0o777).toBe(0o600)
     expect(delivered).toContain(`The complete report is saved at ${path.replaceAll('\\', '\\\\')}`)
   } finally {
     await rm(cwd, { recursive: true, force: true })
@@ -118,7 +118,10 @@ it('delivers a report whole when it fits, and every report whole when the bound 
   }
 })
 
-it('bounds a long message a child sends to its parent the same way and keeps its other blocks', async () => {
+it.each([
+  { id: 'child', filePrefix: 'child-' },
+  { id: '历史', filePrefix: 'agent-' },
+])('saves the full message from child $id under a usable report filename', async ({ id, filePrefix }) => {
   const cwd = await mkdtemp(join(tmpdir(), 'dsh-report-cap-'))
   try {
     const ctx = new Context()
@@ -130,7 +133,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     const adapter = new MockAdapter([textResponse('Parent read the message.')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd })
-    const child = await ctx.agentLoop.create(SessionId('child'), { provider: 'mock', model: 'mock' }, { cwd })
+    const child = await ctx.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' }, { cwd })
     bindSubagentActivation(ctx, child, parent)
     const long = `MESSAGE-START ${'finding '.repeat(500)}MESSAGE-END`
     await ctx.subagents.sendMessage(child, parent.id, [{ type: 'text', text: long }], { signal: new AbortController().signal })
@@ -142,6 +145,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     expect(delivered.length).toBeLessThan(2500)
     const saved = await readdir(join(cwd, '.muse', 'subagent-reports'))
     expect(saved).toHaveLength(1)
+    expect(saved[0]?.startsWith(filePrefix)).toBe(true)
     expect(await readFile(join(cwd, '.muse', 'subagent-reports', saved[0]!), 'utf8')).toBe(long)
     await ctx.fiber.dispose()
   } finally {

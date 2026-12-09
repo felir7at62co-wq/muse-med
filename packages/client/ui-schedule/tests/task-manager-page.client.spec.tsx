@@ -505,6 +505,10 @@ describe('Task manager catalog', () => {
     fireEvent.click(method)
     expect(method.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([en['host.chatCreate'], en['host.manualCreate']])
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(method.getAttribute('aria-expanded')).toBe('false')
+    expect(h.props.onNewTask).toHaveBeenCalledOnce()
+    fireEvent.click(method)
     fireEvent.click(screen.getByRole('menuitem', { name: en['host.chatCreate'] }))
     expect(h.props.onNewTask).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -1943,7 +1947,7 @@ describe('Mock detail metrics shared with the task list', () => {
     expect(row).toMatch(/width:\s*100%;/)
     expect(row).not.toMatch(/margin:/)
     expect(row).not.toMatch(/padding:/)
-    expect(row).toMatch(/border-radius:\s*12px;/)
+    expect(row).toMatch(/border-radius:\s*var\(--dsw-radius-md\);/)
     expect(row).not.toMatch(/border(?:-(?!radius)|:)/)
     expect(stylesheet)
       .toMatch(/\.row:hover\s*\{[^}]*background:\s*var\(--dsw-alias-interactive-bg-hover\);/)
@@ -1953,6 +1957,7 @@ describe('Mock detail metrics shared with the task list', () => {
     const main = rule('rowMain')
     expect(main).toMatch(/flex:\s*1;/)
     expect(main).toMatch(/padding:\s*8px 0 8px 8px;/)
+    expect(main).toMatch(/border-radius:\s*var\(--dsw-radius-md\);/)
     expect(main).toMatch(/background:\s*transparent;/)
     expect(stylesheet).not.toMatch(/\.rowGlyph/)
     expect(rule('rowActions')).toMatch(/margin:\s*6px 6px 0 0;/)
@@ -2066,6 +2071,17 @@ describe('Task list row actions', () => {
     expect(within(rowOf('Send summary')).queryByRole('alert')).toBeNull()
   })
 
+  it('sends a null revision when pausing a task without a recorded update', async () => {
+    const { updatedAt: _revision, ...legacy } = at
+    const { props } = mount({ records: [legacy] })
+
+    await act(async () => { fireEvent.click(within(rowOf('Review release')).getByRole('button', { name: 'Pause Review release' })) })
+
+    expect(props.hostActions.edit).toHaveBeenCalledExactlyOnceWith({
+      id: legacy.id, action: 'update', patch: { active: false }, expectedUpdatedAt: null,
+    })
+  })
+
   it('deletes a task from its row on the second press, through the page\'s own deletion, without the dialog', async () => {
     const { props } = mount()
     const trash = (): HTMLElement => within(rowOf('Send summary')).getByRole('button', { name: 'Delete Send summary' })
@@ -2087,6 +2103,33 @@ describe('Task list row actions', () => {
     cleanup()
     mount({ status: 'loading' })
     expect(within(rowOf('Review release')).getByRole('button', { name: 'Delete Review release' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('keeps focus on the list when an inline deletion fails', async () => {
+    const { props } = mount()
+    vi.mocked(props.onDelete).mockResolvedValueOnce('failed')
+    const trigger = within(rowOf('Send summary')).getByRole('button', { name: 'Delete Send summary' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    await act(async () => { fireEvent.click(within(rowOf('Send summary')).getByRole('button', { name: en['row.deleteAgain'] })) })
+
+    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith(after.id)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('does not move focus back after the user leaves during inline deletion', async () => {
+    const pending = Promise.withResolvers<CatalogDeleteOutcome>()
+    const onDelete = vi.fn<TaskManagerPageProps['onDelete']>(() => pending.promise)
+    const { view } = mount({}, en, { onDelete })
+    fireEvent.click(within(rowOf('Send summary')).getByRole('button', { name: 'Delete Send summary' }))
+    fireEvent.click(within(rowOf('Send summary')).getByRole('button', { name: en['row.deleteAgain'] }))
+    view.unmount()
+    const nextPage = render(<button>Next panel</button>).getByRole('button', { name: 'Next panel' })
+    nextPage.focus()
+
+    await act(async () => { pending.resolve('deleted'); await pending.promise })
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(after.id)
+    expect(document.activeElement).toBe(nextPage)
   })
 
   it('keeps opening the detail from the row\'s name, with the row\'s buttons beside it', () => {

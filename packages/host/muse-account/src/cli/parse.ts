@@ -65,13 +65,13 @@ function globalsOf(argv: readonly string[]): { globals: MuseCliGlobals; help: bo
   let version = false
   let session: string | undefined
   const rest: string[] = []
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index] ?? ''
+  const argumentsLeft = argv.values()
+  for (const token of argumentsLeft) {
     if (token === '--json') json = true
     else if (token === '--help' || token === '-h') help = true
     else if (token === '--version' || token === '-v') version = true
     else if (token === '--session' || token.startsWith('--session=')) {
-      const value = token === '--session' ? argv[++index] : token.slice('--session='.length)
+      const value = token === '--session' ? argumentsLeft.next().value : token.slice('--session='.length)
       if (value === undefined || value === '') throw new MuseCliUsageError('--session 后面要跟登录文件的路径。')
       session = value
     } else rest.push(token)
@@ -88,8 +88,8 @@ function globalsOf(argv: readonly string[]): { globals: MuseCliGlobals; help: bo
 function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine {
   const written = new Map<string, string | true>()
   let positional: string | undefined
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index] ?? ''
+  const argumentsLeft = tokens.values()
+  for (const token of argumentsLeft) {
     if (!token.startsWith('--')) {
       if (command.positional === undefined || positional !== undefined) {
         throw new MuseCliUsageError(`muse ${command.words.join(' ')} 不认「${token}」。muse help ${command.words.join(' ')} 看它的写法。`)
@@ -109,7 +109,7 @@ function lineOf(command: MuseCliCommand, tokens: readonly string[]): MuseCliLine
       written.set(name, true)
       continue
     }
-    const value = inline ?? tokens[++index]
+    const value = inline ?? argumentsLeft.next().value
     if (value === undefined || value.startsWith('--')) throw new MuseCliUsageError(`--${name} 后面要跟一个值。`)
     written.set(name, value)
   }

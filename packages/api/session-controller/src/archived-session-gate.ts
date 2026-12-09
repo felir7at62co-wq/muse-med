@@ -40,23 +40,8 @@ export const ArchivedSessionGate: Plugin.Object<void> = {
 }
 
 /**
- * Whether the Agent's Session, or a Session above it in its subagent lineage,
- * is archived. This header-only check follows the durable fields through
- * subagent-origin Sessions only: a fork of an archived Session is an
- * independent conversation. The Subagent runtime separately checks managed
- * ancestry when an intermediate Session is unavailable here.
- * @param ctx - Host context.
- * @param agent - the Agent proposing a step.
- * @returns whether an archived Session owns the step.
- */
-export function underArchivedSession(ctx: Context, agent: Agent): boolean {
-  return archivedOwnerOf(ctx, agent) !== undefined
-}
-
-/**
- * The nearest archived Session on the header walk {@link underArchivedSession}
- * describes: the Agent's own Session or a subagent-lineage ancestor, including
- * an unloaded direct parent.
+ * The Agent's archived Session or nearest archived subagent ancestor, including an unloaded direct parent.
+ * The header walk ends at a fork. The Subagent runtime checks retained ancestry when an intermediate Session is unavailable.
  * @param ctx - Host context.
  * @param agent - the Agent proposing a step.
  * @returns the archived Session's id, or `undefined` when none owns the step.

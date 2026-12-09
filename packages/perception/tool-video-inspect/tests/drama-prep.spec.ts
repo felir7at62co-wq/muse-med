@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, stat as readStat, symlink, writeFile } fr
 import * as Net from 'node:net'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DramaReadAhead, readAheadNote } from '../src/drama-prep.ts'
@@ -213,6 +213,32 @@ it('says nothing about waiting episodes unless some wait while none runs and the
   expect(readAheadNote(0, 2, false)).toMatch(/^有 2 集在排队，但现在没有任何一集在处理.*video_ocr 当场识别。$/u)
 })
 
+it('reports the read-ahead note when another drama holds the shared worker', async () => {
+  const h = await setup(REVIEW)
+  await drama(h, ['第1集.mp4'])
+  await mkdir(join(h.root, 'waiting'))
+  await episode(h, 'waiting/第1集.mp4', 'blue')
+  const bridge = contentBridge()
+  const runMedia = bridge.run.getMockImplementation()!
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  bridge.run.mockImplementation(async (...args) => {
+    if (args[1].some(value => value.endsWith('ocr_bridge.ps1'))) {
+      started.resolve(undefined)
+      await release.promise
+    }
+    return await runMedia(...args)
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+  try {
+    await status(h)
+    await started.promise
+    const waiting = await run(h, 'waiting')
+    expect(waiting).toMatchObject({ running: 0, queued: 1, episodes: [{ status: 'queued', ahead: 0 }] })
+    expect(waiting.note).toMatch(/^有 1 集在排队.*video_ocr 当场识别。$/u)
+  } finally { release.resolve(undefined) }
+}, 30_000)
+
 it('keeps an unchanged directory\'s registration and lists a changed directory again', async () => {
   const h = await setup(REVIEW)
   await drama(h, ['第1集.mp4', '第2集.mp4'])
@@ -302,6 +328,33 @@ it('skips a listed file that another process deleted before its link check', asy
   expect((await run(h)).skipped).toContainEqual({ name: '第3集.mp4', reason: '不是普通文件' })
   expect(vanished).toBe(true)
 }, 30_000)
+
+it('refreshes skipped episodes when a listed name or its file type changes', async () => {
+  const h = await setup(REVIEW)
+  const directory = join(h.root, 'drama')
+  await mkdir(join(directory, '第1集.mp4'), { recursive: true })
+  await mkdir(join(directory, '第2集.mp4'), { recursive: true })
+  const list = h.ctx.fs.listDir.bind(h.ctx.fs)
+  const lstat = h.ctx.fs.lstat.bind(h.ctx.fs)
+  let name = '第1集.mp4'
+  let becameLink = false
+  vi.spyOn(h.ctx.fs, 'listDir').mockImplementation(async (target, signal) => (await list(target, signal))
+    .filter(entry => entry.name === name)
+    .map(entry => ({ ...entry, type: becameLink ? 'file' : entry.type })))
+  vi.spyOn(h.ctx.fs, 'lstat').mockImplementation(async (path, options, signal) => {
+    const info = await lstat(path, options, signal)
+    return becameLink && path === join(directory, name) && info ? { ...info, type: 'symlink' } : info
+  })
+  await h.load({ prepDirectory: h.prepDirectory })
+
+  const skipped = async () => (await run(h)).skipped
+  expect(await skipped()).toEqual([{ name, reason: '不是普通文件' }])
+  expect(await skipped()).toEqual([{ name, reason: '不是普通文件' }])
+  becameLink = true
+  expect(await skipped()).toEqual([{ name, reason: '是软链接，不是普通文件' }])
+  name = '第2集.mp4'
+  expect(await skipped()).toEqual([{ name, reason: '是软链接，不是普通文件' }])
+})
 
 it('skips a FIFO under a video name even when no size is reported for it', async () => {
   if (process.platform === 'win32') return
@@ -432,10 +485,9 @@ it('probes each episode within its own command deadline', async () => {
   await h.load({ prepDirectory: h.prepDirectory })
   const started = Date.now(), probe = h.ctx.subprocess.spawn.bind(h.ctx.subprocess)
   vi.spyOn(h.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-    if (!spec.argv[0]?.endsWith('ffprobe')) return probe(spec)
+    if (!/^ffprobe(?:\.exe)?$/iu.test(basename(spec.argv[0] ?? ''))) return probe(spec)
     const aborted = new Promise<never>((_resolve, reject) => {
       spec.signal?.addEventListener('abort', () => {
-        _resolve(new Error('unreachable') as never)
         reject(spec.signal?.reason instanceof Error ? spec.signal.reason : new Error('probe aborted'))
       }, { once: true })
     })
@@ -444,7 +496,7 @@ it('probes each episode within its own command deadline', async () => {
       waitForExit: async () => true, collected: { stderr: { readFrom: () => ({ text: '', nextOffset: 0, lossy: false }) } } } as never
   })
   await vi.waitFor(async () => {
-    expect((await run(h)).episodes[0]).toMatchObject({ status: 'failed' })
+    expect((await run(h)).episodes[0]).toMatchObject({ status: 'failed', reason: 'Video inspection command timed out' })
   }, { timeout: 20_000 })
   expect(Date.now() - started).toBeGreaterThanOrEqual(2000)
   expect(Date.now() - started).toBeLessThan(15_000)

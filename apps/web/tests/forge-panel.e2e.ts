@@ -1217,6 +1217,7 @@ it.skipIf(MODE === 'record')('shows the local changes of the Session by scope an
   await reviewDialog.getByRole('textbox', { name: '评审总结…', exact: true }).fill('需要补充边界检查')
   await compareOrRefreshGolden(join(EXPECTED, 'submit-review.expected.md'),
     await captureStableAria(page, '[role="dialog"][aria-label="提交评审"]', scaffold.workspaceCwd), MODE)
+  await page.clock.setFixedTime(Date.parse('2026-11-09T01:00:00Z'))
   await reviewDialog.getByRole('button', { name: '提交评审', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: '已提交评审' }).waitFor()
   await expect.poll(() => pendingThread.getByText('待提交', { exact: true }).count(), { timeout: 20_000 }).toBe(0)
@@ -1240,9 +1241,14 @@ it.skipIf(MODE === 'record')('shows the local changes of the Session by scope an
   await docsFile.getByRole('button', { name: '收起 panel.md', exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 500 })
   const scrollport = view.locator('[data-forge-changes-scroll]')
-  await scrollport.evaluate((element) => { element.scrollTop = 100; element.dispatchEvent(new Event('scroll')) })
+  // Playwright scrolls the label into view before clicking it.
   await panelFile.locator('[data-forge-file-label]').click()
-  const position = await scrollport.evaluate(element => element.scrollTop)
+  await expect.poll(() => scrollport.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0)
+  const position = await scrollport.evaluate((element) => {
+    element.scrollTop = 100
+    element.dispatchEvent(new Event('scroll'))
+    return element.scrollTop
+  })
   expect(position).toBeGreaterThan(0)
   const originalFile = await panelFile.elementHandle()
   await page.getByRole('button', { name: /^(?:New session|新.*会话)$/ }).last().click()

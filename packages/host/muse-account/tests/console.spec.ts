@@ -1,8 +1,8 @@
 /** The console's Muse interface on this computer: the ability list, a two-step change, and the token never leaving. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseConsoleClient, MuseConsoleError, museConsoleFailure, type MuseConsoleOptions } from '../src/console.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -128,8 +128,102 @@ it('refuses a reply that carries the token, and a non-JSON answer', async () => 
 
 it('refuses a reply that is not the shape the console promises', async () => {
   const { client } = await fixture(() => json({ version: 2, at: 1, me: { id: 'u1' }, abilities: [] }))
-  await expect(client.abilities()).rejects.toBeInstanceOf(Error)
-  await expect(client.abilities()).rejects.not.toBeInstanceOf(MuseConsoleError)
+  const result = client.abilities()
+  await expect(result).rejects.toBeInstanceOf(Error)
+  await expect(result).rejects.not.toBeInstanceOf(MuseConsoleError)
+  expect(await result.catch(museConsoleFailure)).toMatchObject({ code: 'invalid-response' })
+})
+
+it('uses platform fetch for JSON and CSV, and preserves a declared CSV length', async () => {
+  const csv = '时间,人\n甲\n'
+  const declared = Buffer.byteLength(csv)
+  const { fetcher, sessionFile } = await fixture(url => url.endsWith('/records/csv')
+    ? new Response(csv, { headers: { 'content-type': 'text/csv', 'content-length': String(declared) } })
+    : json(abilities))
+  vi.stubGlobal('fetch', fetcher)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = new MuseConsoleClient({ baseUrl: origin, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000 })
+  await expect(client.abilities()).resolves.toMatchObject({ me: { role: 'admin' } })
+  const file = await client.recordsCsv({})
+  expect(file.declared).toBe(declared)
+  expect(await new Response(file.body).text()).toBe(csv)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+it('reports a missing route without exposing its unrecognized error code', async () => {
+  const { client, fetcher } = await fixture(() => json({ error: 'Private error details' }, 404))
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'not-found', reason: undefined })
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: 'not-found' })
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+it('reports sign-in expiry and rate limiting without passing non-JSON refusal text through', async () => {
+  const { client, fetcher } = await fixture(() => new Response('expired session details', { status: 401 }))
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'sign-in-required', reason: undefined })
+  fetcher.mockResolvedValueOnce(json({ error: 'rate_limited' }, 429))
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'rate-limited', reason: 'rate_limited' })
+})
+
+it.each([
+  { method: 'abilities', status: 403, code: 'forbidden' },
+  { method: 'csv', status: 403, code: 'forbidden' },
+  { method: 'csv', status: 200, code: 'invalid-response' },
+] as const)('keeps $code when the $method response body fails during cleanup', async ({ method, status, code }) => {
+  const { client } = await fixture(() => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error('connection failed during response')) },
+  }), { status, headers: { 'content-type': 'application/json' } }))
+  const result = method === 'abilities' ? client.abilities() : client.recordsCsv({})
+  await expect(result).rejects.toMatchObject({ code })
+})
+
+it('reports an unreadable saved session without requesting the console', async () => {
+  const { client, fetcher, sessionFile } = await fixture(() => json(abilities))
+  await writeFile(sessionFile, '{')
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'unavailable' })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('publishes the asset card through the account console route', async () => {
+  const { client, fetcher } = await fixture(() => json({ saved: true }))
+  const card = { title: '雨夜便利店', assets: [{ id: 'poster', name: '海报' }] }
+  await expect(client.putAssetCard(card)).resolves.toBeUndefined()
+  const [input, init] = fetcher.mock.calls[0] ?? []
+  expect(urlOf(input)).toBe(`${origin}/console/api/asset-cards`)
+  expect(init?.method).toBe('POST')
+  expect(JSON.parse(bodyOf(init))).toEqual(card)
+})
+
+it('distinguishes timeouts in JSON and CSV requests from a connection failure', async () => {
+  const hang: Reply = async (_url, init) => {
+    const signal = init?.signal
+    if (!signal) throw new Error('The request is missing its signal')
+    signal.throwIfAborted()
+    return await new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new DOMException('Request timed out', 'TimeoutError')) }, { once: true })
+    })
+  }
+  const { client, fetcher } = await fixture(hang, { requestTimeoutMs: 10 })
+  await expect(client.abilities()).rejects.toMatchObject({ code: 'timeout' })
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: 'timeout' })
+  fetcher.mockRejectedValueOnce(new Error('connection closed'))
+  await expect(client.recordsCsv({})).rejects.toMatchObject({ code: 'unavailable' })
+})
+
+it('disposes a pending console request', async () => {
+  const started = Promise.withResolvers<undefined>()
+  const { client } = await fixture(async (_url, init) => {
+    const signal = init?.signal
+    if (!signal) throw new Error('The request is missing its signal')
+    return await new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('request disposed')) }, { once: true })
+      started.resolve(undefined)
+    })
+  })
+  const result = expect(client.abilities()).rejects.toMatchObject({ code: 'unavailable' })
+  await started.promise
+  client.dispose()
+  await result
 })
 
 it('maps failures for the person, keeping the client\'s own categories', async () => {

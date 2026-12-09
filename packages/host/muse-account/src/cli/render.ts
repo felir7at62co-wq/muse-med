@@ -77,14 +77,15 @@ const LINE_BREAKS = /[\n\t\r]/gu
  */
 const cellText = (text: string): string => text.replace(LINE_BREAKS, ' ').replace(CONTROL, '')
 
-/** Columns a character takes in a terminal: two for the East Asian wide ranges, one otherwise. */
+/** Includes the East Asian characters rendered in two terminal columns. */
+const WIDE = new RegExp(
+  '[\\u1100-\\u115f\\u2e80-\\u303e\\u3041-\\u4dbf\\u4e00-\\ua4cf\\uac00-\\ud7a3'
+  + '\\uf900-\\ufaff\\ufe30-\\ufe4f\\uff00-\\uff60\\uffe0-\\uffe6\\u{20000}-\\u{3fffd}]',
+  'u',
+)
+
 function columnsOf(character: string): number {
-  const code = character.codePointAt(0) ?? 0
-  const wide = (code >= 0x1100 && code <= 0x115f) || (code >= 0x2e80 && code <= 0x303e) || (code >= 0x3041 && code <= 0x33ff)
-    || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff) || (code >= 0xa000 && code <= 0xa4cf)
-    || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f)
-    || (code >= 0xff00 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x20000 && code <= 0x3fffd)
-  return wide ? 2 : 1
+  return WIDE.test(character) ? 2 : 1
 }
 
 /**
@@ -124,6 +125,25 @@ const padTo = (text: string, width: number, right: boolean): string => {
   return right ? room + text : text + room
 }
 
+interface GridColumn<Row> {
+  readonly label: string
+  readonly value: (row: Row) => string
+  readonly right?: boolean | undefined
+}
+
+function gridLines<Row>(rows: readonly Row[], columns: readonly GridColumn<Row>[], hideEmpty = false): string[] {
+  const headings: string[] = []
+  const lines: { row: Row; cells: string[] }[] = rows.map(row => ({ row, cells: [] }))
+  for (const column of columns) {
+    const cells = lines.map(line => ({ text: column.value(line.row), parts: line.cells }))
+    if (hideEmpty && cells.every(cell => cell.text === '')) continue
+    const width = Math.max(widthOf(column.label), ...cells.map(cell => widthOf(cell.text)))
+    headings.push(padTo(column.label, width, column.right === true))
+    for (const cell of cells) cell.parts.push(padTo(cell.text, width, column.right === true))
+  }
+  return [headings, ...lines.map(line => line.cells)].map(cells => cells.join('  ').trimEnd())
+}
+
 /**
  * A table as lines: a header and one line per row, columns two spaces apart, empty columns left out.
  * @param command - The command whose table it is.
@@ -132,14 +152,11 @@ const padTo = (text: string, width: number, right: boolean): string => {
  */
 function tableLines(command: MuseCliCommand, result: MuseCliFields): string[] {
   const rows = command.table.rows(result)
-  const cells = rows.map(row => command.table.columns.map(column => clip(cellText(column.value(row, result)), CELL_MAX)))
-  const shown = command.table.columns.map((_, index) => cells.some(row => (row[index] ?? '') !== ''))
-  const columns = command.table.columns.filter((_, index) => shown[index])
-  const kept = cells.map(row => row.filter((_, index) => shown[index]))
-  const widths = columns.map((column, index) => Math.max(widthOf(column.label), ...kept.map(row => widthOf(row[index] ?? ''))))
-  const line = (values: readonly string[]): string =>
-    values.map((value, index) => padTo(value, widths[index] ?? 0, columns[index]?.right === true)).join('  ').trimEnd()
-  return [line(columns.map(column => column.label)), ...kept.map(line)]
+  const columns: GridColumn<MuseCliFields>[] = command.table.columns.map(column => ({
+    label: column.label, right: column.right,
+    value: row => clip(cellText(column.value(row, result)), CELL_MAX),
+  }))
+  return gridLines(rows, columns, true)
 }
 
 /**
@@ -165,7 +182,7 @@ export function tableText(line: MuseCliLine, result: unknown, next?: string): st
   return `${lines.join('\n')}\n`
 }
 
-const ROLES: Readonly<Record<string, string>> = { owner: '主人', admin: '管理员', lead: '组长', member: '员工' }
+const ROLES = { owner: '主人', admin: '管理员', lead: '组长', member: '员工' }
 
 /**
  * `muse abilities` for a person.
@@ -173,15 +190,16 @@ const ROLES: Readonly<Record<string, string>> = { owner: '主人', admin: '管�
  * @returns The text, ending in a newline.
  */
 export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { readonly me?: MuseConsoleAbilities['me'] | undefined }): string {
-  const rows = list.abilities.map(item => [item.name, item.kind === 'change' ? '改' : '读',
-    item.available ? '能' : clip(cellText(item.reason ?? '不能'), CELL_MAX), clip(cellText(item.title), CELL_MAX)])
-  const labels = ['能力', '读/改', '能用', '说明']
-  const widths = labels.map((label, index) => Math.max(widthOf(label), ...rows.map(row => widthOf(row[index] ?? ''))))
-  const line = (values: readonly string[]): string => values.map((value, index) => padTo(value, widths[index] ?? 0, false)).join('  ').trimEnd()
+  const lines = gridLines(list.abilities, [
+    { label: '能力', value: item => item.name },
+    { label: '读/改', value: item => (item.kind === 'change' ? '改' : '读') },
+    { label: '能用', value: item => (item.available ? '能' : clip(cellText(item.reason ?? '不能'), CELL_MAX)) },
+    { label: '说明', value: item => clip(cellText(item.title), CELL_MAX) },
+  ])
   const head = list.me === undefined
     ? '这一轮不是用户本人在 Muse 里亲手发起的，只能读选题和剧本库的只读数据（不带人名），下面只列这几项。'
-    : `${cellText(list.me.name)}（${ROLES[list.me.role] ?? list.me.role}）能用的能力。第一版命令行只读；改的能力列出来，要等第二版。`
-  return `${[head, line(labels), ...rows.map(line)].join('\n')}\n`
+    : `${cellText(list.me.name)}（${ROLES[list.me.role]}）能用的能力。第一版命令行只读；改的能力列出来，要等第二版。`
+  return `${[head, ...lines].join('\n')}\n`
 }
 
 /**
@@ -191,7 +209,8 @@ export function abilitiesText(list: Pick<MuseConsoleAbilities, 'abilities'> & { 
  * @returns The text, ending in a newline.
  */
 export function whoamiText(me: { readonly id: string; readonly name: string; readonly role: string }, origin: string): string {
-  return `${cellText(me.name)}（${ROLES[me.role] ?? me.role}）· 账号 ${cellText(me.id)} · ${origin}\n`
+  const role = Object.hasOwn(ROLES, me.role) ? ROLES[me.role as keyof typeof ROLES] : me.role
+  return `${cellText(me.name)}（${role}）· 账号 ${cellText(me.id)} · ${origin}\n`
 }
 
 /**
@@ -252,11 +271,11 @@ export function helpText(topic?: readonly string[]): string {
       '例子：', ...command.examples.map(example => `  ${example}`),
     ].join('\n')}\n`
   }
-  const sections = new Map<string, string[][]>()
+  const sections = new Map<string, (readonly [string, string])[]>()
   for (const item of MUSE_CLI_COMMANDS) sections.set(item.sidebar, [...sections.get(item.sidebar) ?? [], [usageOf(item), item.summary]])
-  const rows = [...sections.values()].flat().concat(COMMON.map(row => [...row]))
-  const width = Math.max(...rows.map(([name = '']) => widthOf(name)))
-  const row = ([name = '', summary = '']: readonly string[]): string => `  ${padTo(name, width, false)}  ${summary}`
+  const rows = [...sections.values()].flat().concat(COMMON)
+  const width = Math.max(...rows.map(([name]) => widthOf(name)))
+  const row = ([name, summary]: readonly [string, string]): string => `  ${padTo(name, width, false)}  ${summary}`
   return `${[
     'muse —— 管理台的命令行。用这台电脑上登录的 Muse 账号读管理台，能看的和网页上一样。第一版只读。',
     ...[...sections].flatMap(([sidebar, items]) => ['', sidebar, ...items.map(row)]),

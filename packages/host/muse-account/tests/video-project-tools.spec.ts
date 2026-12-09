@@ -121,3 +121,95 @@ it('reads every page for the cut card and falls back on a gateway without the sh
     : { status: 200, body: legacy } })
   expect(await oldReader.episode(E)).toEqual(legacy)
 })
+
+it('uses the requested clip scope and mutation route', () => {
+  expect(videoProjectRoute({ action: 'list', kind: 'clip', episode_id: E, project_id: P })).toEqual({ method: 'GET', path: 'clips?episode=' + E })
+  expect(videoProjectRoute({ action: 'list', kind: 'clip', project_id: P })).toEqual({ method: 'GET', path: 'clips?project=' + P })
+  expect(videoProjectRoute({ action: 'create', kind: 'project', fields: { name: '海边邮局' } }))
+    .toEqual({ method: 'POST', path: 'projects', body: { name: '海边邮局' } })
+  expect(videoProjectRoute({ action: 'create', kind: 'episode', project_id: P, fields: { number: 1 } }))
+    .toEqual({ method: 'POST', path: 'episodes', body: { project_id: P, number: 1 } })
+  expect(videoProjectRoute({ action: 'update', kind: 'clip', id: C, fields: { state: 'ready' } }))
+    .toEqual({ method: 'PATCH', path: 'clips/' + C, body: { state: 'ready' } })
+})
+
+it('stops unsupported actions, invalid revisions and missing object IDs before the gateway request', () => {
+  const invalid: { args: VideoProjectArgs; guidance: RegExp }[] = [
+    { args: { action: 'list', kind: 'episode' }, guidance: /get project/u },
+    { args: { action: 'choose', kind: 'clip', id: C }, guidance: /choose .* shot/u },
+    { args: { action: 'media', kind: 'project', id: P }, guidance: /media .* clip/u },
+    { args: { action: 'get', kind: 'project' }, guidance: /需要 id/u },
+    { args: { action: 'update', kind: 'episode', id: E, rev: 1.5 }, guidance: /rev/u },
+    { args: { action: 'delete', kind: 'shot', id: S, rev: 0 }, guidance: /rev/u },
+  ]
+  for (const { args, guidance } of invalid) {
+    try {
+      videoProjectRoute(args)
+      throw new Error('Expected the route to be refused')
+    } catch (error) {
+      expect(error).toBeInstanceOf(MuseGenerationError)
+      if (!(error instanceof MuseGenerationError)) throw error
+      expect(error.code).toBe('invalid-input')
+      expect(error.reason).toMatch(guidance)
+    }
+  }
+})
+
+it('reports read and edit presentations and preserves a refusal without a JSON object', async () => {
+  const f = await fixture(async () => ({ status: 502, body: 'temporarily unavailable' }))
+  const tool = f.ctx.tools.get('video_project')
+  for (const action of ['get', 'list', 'media']) {
+    expect(tool?.presentCall?.({ action, kind: 'clip' })).toMatchObject({ kind: 'read' })
+  }
+  expect(tool?.presentCall?.({ action: 'update', kind: 'clip' })).toMatchObject({ kind: 'edit' })
+  expect(await f.call({ action: 'get', kind: 'project', id: P })).toEqual({ state: 'refused', status: 502 })
+  f.videoProject.mockResolvedValueOnce({ status: 500, body: null })
+  expect(await f.call({ action: 'get', kind: 'project', id: P })).toEqual({ state: 'refused', status: 500 })
+})
+
+it('passes a media read signal and maps overloaded or unavailable gateway responses', async () => {
+  const videoProject = vi.fn<MuseGenerationClient['videoProject']>()
+  const reader = videoProjectReader({ videoProject })
+  const signal = new AbortController().signal
+  const playable = { url: 'https://media.example/scene.mp4' }
+  videoProject.mockResolvedValueOnce({ status: 200, body: playable })
+    .mockResolvedValueOnce({ status: 503, body: { reason: '暂不可用'.repeat(100) } })
+    .mockResolvedValueOnce({ status: 502, body: null })
+    .mockResolvedValueOnce({ status: 404, body: { reason: '这集不存在' } })
+  expect(await reader.media(C, signal)).toEqual(playable)
+  expect(videoProject).toHaveBeenCalledExactlyOnceWith('GET', 'clips/' + C + '/media', undefined, signal)
+  await expect(reader.project(P)).rejects.toMatchObject({ code: 'server-not-configured', reason: '暂不可用'.repeat(40) })
+  await expect(reader.media(C)).rejects.toMatchObject({ code: 'unavailable', reason: undefined })
+  await expect(reader.episode(E)).rejects.toMatchObject({ code: 'invalid-input', reason: '这集不存在' })
+  expect(videoProject).toHaveBeenCalledTimes(4)
+})
+
+it('rejects invalid or inconsistent shot pages and cursors', async () => {
+  const good = { episode_id: E, number: 1, shots: [{ id: S }], next_cursor: 'next' }
+  const invalid = [
+    { ...good, number: 0 },
+    { ...good, episode_id: 'ep_1111111111111111' },
+    { ...good, shots: [] },
+  ]
+  for (const body of invalid) {
+    const request = vi.fn<MuseGenerationClient['videoProject']>().mockResolvedValue({ status: 200, body })
+    await expect(videoProjectReader({ videoProject: request }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
+    expect(request).toHaveBeenCalledTimes(1)
+  }
+  for (const body of [{ ...good, number: 2, next_cursor: null }, good]) {
+    const request = vi.fn<MuseGenerationClient['videoProject']>()
+      .mockResolvedValueOnce({ status: 200, body: good })
+      .mockResolvedValueOnce({ status: 200, body })
+    await expect(videoProjectReader({ videoProject: request }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
+    expect(request).toHaveBeenCalledTimes(2)
+  }
+})
+
+it('bounds the number of shots restored by the cut card', async () => {
+  let next = 0
+  const request = vi.fn<MuseGenerationClient['videoProject']>(async () => ({
+    status: 200, body: { episode_id: E, number: 1, shots: Array.from({ length: 8 }, () => ({ id: S })), next_cursor: String(++next) },
+  }))
+  await expect(videoProjectReader({ videoProject: request }).episode(E)).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(request).toHaveBeenCalledTimes(63)
+})

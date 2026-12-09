@@ -1,11 +1,11 @@
 /** Media adapters fail closed on provider output, cancellation, and confinement errors. */
-import { Readable } from 'node:stream'
+import { PassThrough, Readable, Writable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { SubprocessRuntime, type SubprocessHandle, type SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import { afterEach, expect, it, vi } from 'vitest'
 import { withActivityReports } from '../src/activity.ts'
-import { runMedia, parseVideoMetadata } from '../src/media.ts'
+import { openMediaWorker, runMedia, parseVideoMetadata } from '../src/media.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -106,6 +106,77 @@ it('requires a confinement provider and forwards its returned command', async ()
   await f.ctx.plugin(Confinement).await()
   expect(await runMedia(f.ctx, ['media', 'input'], confinedPolicy, undefined, limits)).toEqual({ bytes: Buffer.from('bytes'), diagnostic: 'decoder diagnostic' })
   expect(f.calls[0]?.argv).toEqual(['fixture-runner', 'media', 'input'])
+})
+
+async function workerFixture(mode: 'no-stream' | 'encoded' | 'overflow' | 'write-failed' | 'exit' | 'spawn-rejected' | 'buffered') {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const cleanup: string[] = []
+  const stdout = new PassThrough()
+  const done = Promise.withResolvers<Awaited<SubprocessHandle['done']>>()
+  let writes = 0
+  const stdin = new Writable({
+    write(_bytes, _encoding, callback) {
+      writes += 1
+      if (mode === 'write-failed') { callback(new Error('fixture write failed')); return }
+      callback()
+      if (mode === 'encoded') stdout.emit('data', 'unexpected text stream')
+      if (mode === 'overflow') stdout.write(Buffer.alloc(limits.maxBytes + 1, 120))
+      if (mode === 'buffered' && writes === 1) stdout.write(Buffer.from('first\nsecond\n'))
+      if (mode === 'exit' || mode === 'spawn-rejected') {
+        stdout.destroy()
+        if (mode === 'spawn-rejected') done.reject('fixture failed before media work started')
+        else done.resolve({ signal: null, exitCode: 9 })
+      }
+    },
+  })
+  stdin.once('finish', () => { done.resolve({ signal: null, exitCode: 0 }) })
+  class WorkerRuntime extends SubprocessRuntime {
+    async resolveExecutable(command: string): Promise<string> { return command }
+    terminalEnvironment(): never { throw new Error('No terminal inspection') }
+    spawnTerminal(): never { throw new Error('No terminal allocation') }
+    spawn(): SubprocessHandle {
+      return { stdout, stdin: mode === 'no-stream' ? undefined : stdin, stderr: undefined, control: undefined,
+        collected: {}, done: done.promise,
+        terminate() { cleanup.push('terminate'); stdout.destroy(); done.resolve({ signal: null, exitCode: 0 }) },
+        waitForExit: async () => { cleanup.push('wait'); return true },
+      }
+    }
+  }
+  await ctx.plugin(WorkerRuntime).await()
+  return { ctx, cleanup }
+}
+
+it('terminates a helper without its promised stdin before admitting a request', async () => {
+  const f = await workerFixture('no-stream')
+  await expect(openMediaWorker(f.ctx, ['media'], policy, undefined, limits)).rejects.toThrow('did not provide its streams')
+  expect(f.cleanup).toEqual(['terminate', 'wait'])
+})
+
+it.each([
+  ['encoded', 'non-binary bytes'],
+  ['overflow', 'byte limit'],
+  ['write-failed', 'fixture write failed'],
+  ['exit', 'exit 9) before answering:'],
+  ['spawn-rejected', 'fixture failed before media work started'],
+] as const)('reports a %s worker failure and awaits cleanup', async (mode, message) => {
+  const f = await workerFixture(mode)
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    if (mode === 'spawn-rejected') await expect(worker.request('{}', limits)).rejects.toBe(message)
+    else await expect(worker.request('{}', limits)).rejects.toThrow(message)
+  } finally { await worker.close() }
+  expect(f.cleanup).toEqual(['terminate', 'terminate', 'wait'])
+})
+
+it('retains the next complete response when the worker supplies both lines in one chunk', async () => {
+  const f = await workerFixture('buffered')
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    expect(Buffer.from(await worker.request('{}', limits)).toString('utf8')).toBe('first')
+    expect(Buffer.from(await worker.request('{}', limits)).toString('utf8')).toBe('second')
+  } finally { await worker.close() }
+  expect(f.cleanup).toEqual(['terminate', 'wait'])
 })
 
 it.each([

@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { ledgerRefusalSentence, MuseCreditClient, readableQuotaSentence } from '../src/credit.ts'
 import { museSessionIdentity, readMuseSession, writeMuseSession } from '../src/session.ts'
 
@@ -10,6 +10,8 @@ const origin = 'https://muse.test'
 const cookie = '__Host-muse=credit-session-private'
 const homes: string[] = []
 afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true }))) })
+
+const href = (input: RequestInfo | URL | undefined) => input instanceof Request ? input.url : input instanceof URL ? input.href : input
 
 async function fixture(answer: (url: URL, init: RequestInit | undefined) => Response | Promise<Response>, signedIn = true) {
   const home = await mkdtemp(join(tmpdir(), 'muse-credit-')); homes.push(home)
@@ -41,6 +43,40 @@ it('asks for a summary with its grouping, whom it covers and its range', async (
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])
   const summaryUrl = fetcher.mock.calls[0]?.[0]
   expect(summaryUrl instanceof URL ? summaryUrl.href : summaryUrl).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
+})
+
+it('reads older account totals and defaults to the signed-in person when there is no summary filter', async () => {
+  const { fetcher, sessionFile } = await fixture(url => url.pathname.endsWith('/me')
+    ? Response.json({ mode: 'record', total_fen: 500, used_fen: 100, left_fen: 400, by_kind: [], week_fen: 100 })
+    : Response.json({ by: 'kind', from: 1, to: 2, rows: [{ key: 'chat', name: '对话', fen: 100, calls: 1 }] }))
+  vi.stubGlobal('fetch', fetcher)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const client = new MuseCreditClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000 })
+  await expect(client.me()).resolves.toMatchObject({
+    lead_name: null, admin: false, group: null, dept: null, dept_name: null, days_left: null,
+  })
+  await expect(client.summary({ by: 'kind' })).resolves.toMatchObject({ rows: [{ name: '对话', fen: 100 }] })
+  expect(href(fetcher.mock.calls[1]?.[0])).toBe(`${origin}/api/muse/credit/summary?by=kind&who=me`)
+})
+
+it('reads authorized wallets and transfer receipts with or without a selected wallet', async () => {
+  const wallet = { id: 'g:wang', received_fen: 100, given_fen: 10, spent_fen: 20, held_fen: 5, left_fen: 65 }
+  const item = { requestKey: 'recovered-transfer', from: 'g:wang', to: 'p:li', fen: 10, via: 'muse', at: 1 }
+  const { client, fetcher, request } = await fixture(url => url.pathname.endsWith('/wallets')
+    ? Response.json({ mode: 'enforce', items: [{ ...wallet, name: '王五' }, { ...wallet, id: 'p:li', name: null }] })
+    : Response.json({ wallet: url.searchParams.get('wallet') ?? 'p:editor', items: [
+      { ...item, actor_name: '王五', reason: '分配额度' }, { ...item, requestKey: 'earlier-transfer' },
+    ] }))
+  await expect(client.wallets()).resolves.toMatchObject({ mode: 'enforce', items: [{ ...wallet, name: '王五' }, { id: 'p:li', name: undefined }] })
+  await expect(client.transfers('bank')).rejects.toMatchObject({ code: 'invalid' })
+  await expect(client.transfers(undefined)).resolves.toMatchObject({ wallet: 'p:editor', items: [
+    { request_key: 'recovered-transfer', actor: '王五', reason: '分配额度' },
+    { request_key: 'earlier-transfer', actor: null, reason: null },
+  ] })
+  await expect(client.transfers('g:wang', undefined, request.expectedLogin)).resolves.toMatchObject({ wallet: 'g:wang' })
+  expect(fetcher.mock.calls.map(([url]) => href(url))).toEqual([
+    `${origin}/api/muse/credit/wallets`, `${origin}/api/muse/credit/transfers`, `${origin}/api/muse/credit/transfers?wallet=g%3Awang`,
+  ])
 })
 
 it('sends one transfer as Muse and reports what it booked', async () => {
@@ -120,6 +156,30 @@ it('names a refusal the gateway gave with its own sentence', async () => {
     const { client, request } = await fixture(() => Response.json(body, { status }))
     await expect(client.transfer(request)).rejects.toMatchObject({ code, reason: body.reason })
   }
+})
+
+it.each([
+  { status: 401, body: null, code: 'sign-in-required' },
+  { status: 303, body: { code: 'sign_in_required' }, code: 'sign-in-required' },
+  { status: 429, body: 'retry later', code: 'rate-limited' },
+  { status: 500, body: { code: 17, reason: '' }, code: 'unavailable' },
+] as const)('maps an HTTP $status ledger refusal with no displayable sentence', async ({ status, body, code }) => {
+  const { client } = await fixture(() => Response.json(body, { status }))
+  await expect(client.me()).rejects.toMatchObject({ code, reason: undefined })
+})
+
+it('rejects a transport failure, unreadable reply and malformed ledger totals as read errors', async () => {
+  const { client, fetcher } = await fixture(() => { throw new Error('connection closed') })
+  await expect(client.me()).rejects.toMatchObject({ code: 'unavailable' })
+  fetcher.mockResolvedValueOnce(new Response('{'))
+  await expect(client.me()).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(new Response('service page', { status: 403 }))
+  await expect(client.me()).rejects.toMatchObject({ code: 'forbidden' })
+  fetcher.mockResolvedValueOnce(Response.json({ mode: 'unknown' }))
+  await expect(client.me()).rejects.toMatchObject({ code: 'invalid-response' })
+  client.dispose()
+  await expect(client.me()).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher).toHaveBeenCalledTimes(4)
 })
 
 it('refuses what the gateway would refuse before sending, and needs a saved login', async () => {

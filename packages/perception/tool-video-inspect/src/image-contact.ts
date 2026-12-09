@@ -5,7 +5,7 @@ import { AttachmentId, IMAGE_RESULT_SCHEMA, type ImageAttachmentRef } from '@dee
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config } from './index.ts'
-import { contactCellSize, contactPageFits, renderContactPage, type ContactLayout, type ContactRuntime, type ContactTile } from './contact.ts'
+import { contactCellSize, contactPageFits, renderContactPage, type ContactLayout, type ContactRuntime } from './contact.ts'
 import { recognizeStillImages } from './ocr.ts'
 
 /** One requested image: its grid position when readable, otherwise the reason it was skipped. */
@@ -135,11 +135,13 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
       if (![columns, rows].every(n => Number.isSafeInteger(n) && n > 0 && n <= config.maxContactFrames)
         || !Number.isSafeInteger(tileWidth) || tileWidth < 160 || tileWidth > config.frameMaxDimension) throw Error('Use positive bounded columns/rows and tile_width from 160 to frameMaxDimension')
       const thumbnailBound = tileWidth * 2
-      const items: ImageContactCell[] = [], thumbnails = new Map<number, Buffer>(), ocrInputs: { id: string; bytes: Uint8Array }[] = []
+      const items: ImageContactCell[] = [], readable: { item: ImageContactCell; bytes: Buffer }[] = []
+      const ocrInputs: { id: string; bytes: Uint8Array }[] = []
       for (const [position, requested] of paths.entries()) {
         signal.throwIfAborted()
         const index = position + 1
-        const cell: ImageContactCell = { index, label: args.labels?.[position] ?? `${index} ${requested.split(/[\\/]/u).at(-1) ?? requested}`, path: requested }
+        const basename = requested.slice(Math.max(requested.lastIndexOf('/'), requested.lastIndexOf('\\')) + 1)
+        const cell: ImageContactCell = { index, label: args.labels?.[position] ?? `${index} ${basename}`, path: requested }
         items.push(cell)
         try {
           const target = await ctx.fs.resolve(requested, { cwd: policy.workspaceRoot, signal })
@@ -154,7 +156,8 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
           if (!meta.width || !meta.height) throw Error('Not a decodable image')
           cell.width = turned ? meta.height : meta.width
           cell.height = turned ? meta.width : meta.height
-          thumbnails.set(index, await decoder().rotate().resize(thumbnailBound, thumbnailBound, { fit: 'inside', withoutEnlargement: true }).png().toBuffer())
+          const thumbnail = await decoder().rotate().resize(thumbnailBound, thumbnailBound, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()
+          readable.push({ item: cell, bytes: thumbnail })
           if (args.ocr !== false) {
             const bound = config.ocrFrameMaxDimension
             ocrInputs.push({ id: String(index), bytes: await decoder().rotate().resize(bound, bound, { fit: 'inside', withoutEnlargement: true })
@@ -166,23 +169,20 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
           cell.error = error instanceof Error ? error.message : String(error)
         }
       }
-      if (thumbnails.size === 0) throw Error(`No readable image: ${items.map(item => `${item.path}: ${item.error}`).join('; ')}`)
+      if (readable.length === 0) throw Error(`No readable image: ${items.map(item => `${item.path}: ${item.error}`).join('; ')}`)
       const ratios = items.flatMap(item => item.width && item.height ? [item.height / item.width] : []).sort((a, b) => a - b)
-      const median = ratios[Math.floor(ratios.length / 2)] ?? 1
+      // Every saved thumbnail has a pair of dimensions.
+      const median = ratios[Math.floor(ratios.length / 2)] as number
       const layout: ContactLayout = { columns, rows, tileWidth, ...contactCellSize(tileWidth, 1_000_000, Math.round(1_000_000 * median)) }
       if (!contactPageFits(layout, config.maxContactPixels, ctx.attachments.imageLimits)) throw Error('Grid dimensions exceed image limits; reduce rows, columns or tile_width')
       const labelCharacters = Math.max(1, Math.floor((tileWidth - 16) / (layout.labelHeight * .6)))
       const pages: ImageContactSheet['pages'] = [], perPage = columns * rows
-      const readable = items.filter(item => thumbnails.has(item.index))
       let totalBytes = 0
       for (let offset = 0; offset < readable.length; offset += perPage) {
         signal.throwIfAborted()
         const chunk = readable.slice(offset, offset + perPage)
-        const tiles: ContactTile[] = chunk.flatMap((item) => {
-          const bytes = thumbnails.get(item.index)
-          return bytes === undefined ? [] : [{ bytes, label: fitLabel(item.label, labelCharacters) }]
-        })
-        for (const [at, item] of chunk.entries()) { item.page = pages.length + 1; item.cell = at + 1 }
+        const tiles = chunk.map(({ item, bytes }) => ({ bytes, label: fitLabel(item.label, labelCharacters) }))
+        for (const [at, { item }] of chunk.entries()) { item.page = pages.length + 1; item.cell = at + 1 }
         const bytes = await renderContactPage(tiles, layout, config.maxSourcePixels,
           { format: 'jpeg', quality: config.reviewContactJpegQuality })
         totalBytes += bytes.length
@@ -195,7 +195,7 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
         if (recognized.status === 'unavailable') ocr = { status: 'unavailable', failure_code: recognized.failure_code }
         else {
           ocr = { status: recognized.status, language_used: recognized.language_used }
-          for (const item of readable) {
+          for (const { item } of readable) {
             const lines = recognized.lines.get(String(item.index))
             if (lines === undefined) continue
             const capped = capLines(lines, config.maxContactOcrCharacters)

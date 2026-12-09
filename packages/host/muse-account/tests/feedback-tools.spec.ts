@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises'
+import * as Fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Writable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,7 +10,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountMuseFeedbackTools } from '../src/feedback-tools.ts'
-import { MuseFeedbackError } from '../src/feedback.ts'
+import { MuseFeedbackDownloadError, MuseFeedbackError } from '../src/feedback.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
@@ -17,6 +19,8 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import type { MuseFeedbackId } from '../src/types.ts'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof Fs>() }))
 
 const contexts: Context[] = []
 const roots: string[] = []
@@ -27,11 +31,11 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function setup(withAgent = false, workspace?: string) {
+async function setup(withAgent = false, workspace?: string, workingDirectory = workspace !== undefined) {
   const ctx = new Context()
   contexts.push(ctx)
   if (workspace !== undefined) await ctx.plugin(FsLocal, { cwd: workspace })
-  if (withAgent) await mountAgentLoopTestDependencies(ctx, { workingDirectory: workspace !== undefined })
+  if (withAgent) await mountAgentLoopTestDependencies(ctx, { workingDirectory })
   else { await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime) }
   const client = {
     submit: vi.fn<Parameters<typeof mountMuseFeedbackTools>[1]['submit']>(),
@@ -119,10 +123,10 @@ const attachmentId = 'a'.repeat(32)
 const attachmentPath = 'feedback-' + attachmentId + '-0.log'
 
 async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger-full-access' = 'workspace-write',
-  mountSandbox = true) {
+  mountSandbox = true, workingDirectory = true) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-feedback-download-')))
   roots.push(cwd)
-  const { ctx, client } = await setup(true, cwd)
+  const { ctx, client, fiber } = await setup(true, cwd, workingDirectory)
   await ctx.plugin(SandboxPolicy, { mode, workspaceRoot: cwd })
   if (mode === 'workspace-write' && mountSandbox) {
     await ctx.plugin(SubprocessLocal)
@@ -134,11 +138,11 @@ async function attachmentFixture(mode: 'workspace-write' | 'read-only' | 'danger
   const run = async () => await executeToolFixture(ctx, { agent, name: 'muse_feedback_download',
     callId: ToolCallId(`feedback-attachment-${++calls}`), signal: new AbortController().signal,
     arguments: { id: attachmentId, index: 0 } })
-  return { ctx, agent, client, cwd, run }
+  return { ctx, agent, client, cwd, run, fiber }
 }
 
 it('saves relative to the Session working directory after a directory change', async () => {
-  const { ctx, agent, client, cwd, run } = await attachmentFixture()
+  const { ctx, agent, client, cwd, run } = await attachmentFixture('danger-full-access')
   const child = join(cwd, 'child')
   await mkdir(child)
   await ctx.workingDirectory.set(agent, 'child')
@@ -150,6 +154,43 @@ it('saves relative to the Session working directory after a directory change', a
   expect(await readdir(cwd)).toEqual(['child'])
   expect(await readFile(join(child, attachmentPath))).toEqual(data)
   await expect(ctx.workingDirectory.set(agent, '..')).resolves.toBe(cwd)
+})
+
+it('uses the original Session folder when no working directory service is mounted', async () => {
+  const { client, cwd, run } = await attachmentFixture('danger-full-access', true, false)
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({
+    path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+  }))
+  expect((await run()).value).toMatchObject({ state: 'downloaded', path: attachmentPath })
+  expect(await readFile(join(cwd, attachmentPath))).toEqual(data)
+})
+
+it.each(['working-directory', 'canonical-path', 'filesystem-world'] as const)(
+  'refuses an unusable %s before requesting attachment bytes', async (cause) => {
+    const { ctx, client, run } = await attachmentFixture('danger-full-access')
+    if (cause === 'working-directory') vi.spyOn(ctx.workingDirectory, 'ensure').mockRejectedValueOnce(new Error('fixture folder unavailable'))
+    else if (cause === 'canonical-path') vi.spyOn(Fs, 'realpath').mockRejectedValueOnce(new Error('fixture folder unavailable'))
+    else vi.spyOn(ctx.fs, 'processPathFromHostPath').mockReturnValueOnce(undefined)
+    expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_WORKSPACE_REQUIRED' })
+    expect(client.download).not.toHaveBeenCalled()
+  })
+
+it('cancels an active attachment download when the owner unloads', async () => {
+  const { client, cwd, run, fiber } = await attachmentFixture('danger-full-access')
+  const started = Promise.withResolvers<undefined>()
+  client.download.mockImplementationOnce(async (_id, _index, _save, signal) => {
+    started.resolve(undefined)
+    return await new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => { reject(new Error('fixture transport closed')) }, { once: true })
+    })
+  })
+  const download = run()
+  await Promise.race([started.promise, download.then(() => { throw new Error('fixture download never started') })])
+  await fiber.dispose()
+  const result = await download
+  expect(result.value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_CANCELLED' })
+  expect(await readdir(cwd)).toEqual([])
 })
 
 it('refuses to save if the Session working directory changes during transfer', async () => {
@@ -167,7 +208,59 @@ it('refuses to save if the Session working directory changes during transfer', a
   expect(await readdir(child)).toEqual([])
 })
 
-it('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
+it('discards a staged attachment when the workspace policy changes before publication', async () => {
+  const { ctx, client, cwd, run } = await attachmentFixture('danger-full-access')
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  const resolve = vi.spyOn(ctx.sandboxPolicy, 'resolve')
+  client.download.mockImplementation(async (_id, _index, save) => {
+    resolve.mockReturnValueOnce({ mode: 'danger-full-access', workspaceRoot: cwd })
+      .mockReturnValueOnce({ mode: 'danger-full-access', workspaceRoot: join(cwd, 'another-workspace-root') })
+    return { path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime }
+  })
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' })
+  expect(await readdir(cwd)).toEqual([])
+})
+
+it.each([
+  ['staging', 'EACCES', 'MUSE_FEEDBACK_WRITE_FAILED'],
+  ['publish', 'EACCES', 'MUSE_FEEDBACK_WRITE_FAILED'],
+  ['publish', 'EEXIST', 'MUSE_FEEDBACK_EXISTS'],
+] as const)('reports a %s filesystem failure with code %s', async (stage, code, expected) => {
+  const { client, cwd, run } = await attachmentFixture('danger-full-access')
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({
+    path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+  }))
+  const failure = Object.assign(new Error('private filesystem cause'), { code })
+  const filesystem = stage === 'staging' ? vi.spyOn(Fs, 'mkdtemp').mockRejectedValueOnce(failure)
+    : vi.spyOn(Fs, 'link').mockRejectedValueOnce(failure)
+  try {
+    const result = (await run()).value
+    expect(result).toMatchObject({ state: 'failed', code: expected })
+    expect(JSON.stringify(result)).not.toContain('private filesystem cause')
+    expect(await readdir(cwd)).toEqual([])
+  } finally { filesystem.mockRestore() }
+})
+
+it('reports a staging cleanup failure while retaining its confirmed attachment receipt', async () => {
+  const { ctx, client, cwd, run } = await attachmentFixture('danger-full-access')
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({
+    path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+  }))
+  const remove = vi.spyOn(Fs, 'rm').mockRejectedValueOnce(new Error('fixture cleanup failure'))
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  try {
+    expect((await run()).value).toMatchObject({ state: 'downloaded', path: attachmentPath, bytes: data.byteLength })
+    expect(await readFile(join(cwd, attachmentPath))).toEqual(data)
+    expect(warn).toHaveBeenCalledWith('Muse feedback could not remove its private attachment staging directory.')
+  } finally {
+    warn.mockRestore()
+    remove.mockRestore()
+  }
+})
+
+it.skipIf(process.platform === 'win32')('saves the exact attachment bytes under the generated name and keeps them out of the tool result', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   const confine = vi.spyOn(ctx.sandbox, 'confine'), spawn = vi.spyOn(ctx.subprocess, 'spawn')
   const originalPolicy = ctx.sandboxPolicy.resolve()
@@ -194,7 +287,7 @@ it('saves the exact attachment bytes under the generated name and keeps them out
   expect(await readdir(cwd)).toEqual([attachmentPath])
 })
 
-it('reports a generated path to check if the managed helper loses its publication report', async () => {
+it.skipIf(process.platform === 'win32')('reports a generated path to check if the managed helper loses its publication report', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   const data = Buffer.from('private attachment line\n'), mime = 'application/octet-stream'
   client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
@@ -216,6 +309,135 @@ it('reports a generated path to check if the managed helper loses its publicatio
   expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' })
 })
 
+it.runIf(process.platform === 'win32')('leaves the workspace untouched when the Windows ACL backend cannot fully confine the publisher', async () => {
+  const { ctx, cwd, client, run } = await attachmentFixture()
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  const data = Buffer.from('attachment\n'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+  expect(spawn).not.toHaveBeenCalled()
+  expect(await readdir(cwd)).toEqual([])
+})
+
+it.each(['partial enforcement', 'sandbox unavailable'] as const)(
+  'refuses attachment publication before starting a process with %s', async (cause) => {
+    const { ctx, cwd, client, run } = await attachmentFixture()
+    const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+    client.download.mockImplementation(async (_id, _index, save) => ({
+      path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+    }))
+    const confinement = vi.spyOn(ctx.sandbox, 'confine')
+    if (cause === 'partial enforcement') {
+      confinement.mockImplementationOnce(async argv => ({
+        argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+      }))
+    } else {
+      confinement.mockRejectedValueOnce(new Error('fixture confinement unavailable'))
+    }
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+
+    expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+    expect(confinement).toHaveBeenCalledTimes(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await readdir(cwd)).toEqual([])
+  },
+)
+
+it.each([
+  { output: 'published\ncleaned\n', exitCode: 0, expected: { state: 'downloaded', path: attachmentPath }, cleanup: false, localPolicy: true },
+  { output: 'exists\ncleaned\n', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' }, cleanup: false },
+  { output: 'unsafe-path\ncleaned\n', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' }, cleanup: false },
+  { output: '', exitCode: 0, expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED', path: attachmentPath }, cleanup: true },
+  { output: '', exitCode: 1, expected: { state: 'failed', code: 'MUSE_FEEDBACK_WRITE_FAILED' }, cleanup: true },
+  { output: 'published\n', exitCode: 0, lossy: true, cleanup: true,
+    expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED', path: attachmentPath } },
+  { output: '', exitCode: 0, exitWaitFailed: true, cleanup: true,
+    expected: { state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED', path: attachmentPath } },
+  { output: 'published\n', exitCode: 0, cleanupFails: true, cleanup: true,
+    expected: { state: 'downloaded', path: attachmentPath } },
+])('interprets the managed publisher result $expected with exit code $exitCode', async ({
+  output, exitCode, expected, cleanup, lossy, exitWaitFailed, cleanupFails, localPolicy,
+}) => {
+  const { ctx, client, cwd, run } = await attachmentFixture()
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+  const confine = vi.spyOn(ctx.sandbox, 'confine').mockImplementation(async argv => ({ argv: [...argv], enforcement: 'full',
+    denialSignatures: [], runnerFailureRules: [] }))
+  if (localPolicy) vi.spyOn(ctx.sandboxPolicy, 'resolve').mockReturnValue({ mode: 'workspace-write', workspaceRoot: cwd })
+  const chunks: Buffer[] = []
+  const waitForExit = vi.fn(async () => true), terminate = vi.fn()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  if (exitWaitFailed) waitForExit.mockRejectedValueOnce(new Error('fixture cannot confirm child exit'))
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation((spec) => {
+    const publishing = spec.stdio.stdin === 'pipe'
+    const text = publishing ? output : 'cleaned\n'
+    return {
+      stdin: publishing ? new Writable({ write(chunk: Buffer, _encoding, done) { chunks.push(chunk); done() } }) : undefined,
+      stdout: undefined, stderr: undefined, control: undefined,
+      collected: { stdout: { readFrom: () => ({ text, nextOffset: Buffer.byteLength(text), lossy: publishing && lossy === true }) } },
+      done: Promise.resolve({ exitCode: publishing ? exitCode : cleanupFails ? 1 : 0, signal: null }),
+      terminate, waitForExit,
+    }
+  })
+  expect((await run()).value).toMatchObject(expected)
+  expect(Buffer.concat(chunks)).toEqual(data)
+  expect(spawn).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+  expect(terminate).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+  expect(waitForExit).toHaveBeenCalledTimes(cleanup ? 2 : 1)
+  if (localPolicy) expect(confine.mock.calls[0]?.[1]).toEqual({ mode: 'workspace-write', workspaceRoot: cwd })
+  if (cleanupFails) expect(warn).toHaveBeenCalledWith('Muse feedback could not remove its private attachment staging directory.')
+})
+
+it('reports a lost download acknowledgement without inventing a destination path', async () => {
+  const { client, run } = await attachmentFixture('danger-full-access')
+  client.download.mockRejectedValueOnce(new MuseFeedbackDownloadError('unconfirmed'))
+  const result = (await run()).value
+  expect(result).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNCONFIRMED' })
+  expect(result).not.toHaveProperty('path')
+})
+
+it('reports an unexpected transport failure with fixed download guidance', async () => {
+  const { client, run } = await attachmentFixture('danger-full-access')
+  client.download.mockRejectedValueOnce(new Error('fixture transport context'))
+  const result = (await run()).value
+  expect(result).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNAVAILABLE' })
+  expect(JSON.stringify(result)).not.toContain('fixture transport context')
+})
+
+it('rechecks the writable policy when attachment bytes arrive', async () => {
+  const { ctx, client, cwd, run } = await attachmentFixture()
+  vi.spyOn(ctx.sandboxPolicy, 'resolve').mockReturnValueOnce({ mode: 'danger-full-access', workspaceRoot: cwd })
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementation(async (_id, _index, save) => ({ path: await save({ data, mime, extension: 'log' }),
+    bytes: data.byteLength, mime }))
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_UNSAFE_PATH' })
+  expect(await readdir(cwd)).toEqual([])
+})
+
+it('refuses publication if the confinement service disappears after the workspace check', async () => {
+  const { ctx, client, cwd, run, fiber } = await attachmentFixture()
+  const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+  const reflector = fiber.ctx.reflect
+  const get = reflector.get.bind(reflector)
+  const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+  client.download.mockImplementationOnce(async (_id, _index, save) => {
+    let sandboxReads = 0
+    const lookup = vi.spyOn(reflector, 'get').mockImplementation((name, strict): unknown => {
+      if (name === 'sandbox' && ++sandboxReads > 1) return undefined
+      return get(name, strict)
+    })
+    try {
+      return { path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime }
+    } finally { lookup.mockRestore() }
+  })
+  expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+  expect(spawn).not.toHaveBeenCalled()
+  expect(await readdir(cwd)).toEqual([])
+})
+
 it.skipIf(process.platform === 'win32')('leaves an existing workspace symlink untouched', async () => {
   const { cwd, client, run } = await attachmentFixture()
   const data = Buffer.from('private attachment line\n'), mime = 'application/octet-stream'
@@ -227,6 +449,28 @@ it.skipIf(process.platform === 'win32')('leaves an existing workspace symlink un
   expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_EXISTS' })
   expect(await readdir(outside)).toEqual([])
   expect(await readdir(cwd)).toEqual([attachmentPath])
+})
+
+it('requires workspace services even if the Session carries an absolute path', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-feedback-no-filesystem-'))
+  roots.push(cwd)
+  const { ctx, client } = await setup(true)
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const agent = await driver.create(SessionId('feedback-no-filesystem'), {}, { cwd })
+  const result = await executeToolFixture(ctx, { agent, name: 'muse_feedback_download', callId: ToolCallId('no-filesystem'),
+    signal: new AbortController().signal, arguments: { id: attachmentId, index: 0 } })
+  expect(result.value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_WORKSPACE_REQUIRED' })
+  expect(client.download).not.toHaveBeenCalled()
+})
+
+it('requires a Session folder before downloading an attachment', async () => {
+  const { ctx, client } = await setup(true)
+  const driver = await mountAgentLoopTestHarness(ctx)
+  const agent = await driver.create(SessionId('feedback-no-workspace'))
+  const result = await executeToolFixture(ctx, { agent, name: 'muse_feedback_download', callId: ToolCallId('missing-workspace'),
+    signal: new AbortController().signal, arguments: { id: attachmentId, index: 0 } })
+  expect(result.value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_WORKSPACE_REQUIRED' })
+  expect(client.download).not.toHaveBeenCalled()
 })
 
 it('refuses a read-only workspace before requesting the attachment', async () => {

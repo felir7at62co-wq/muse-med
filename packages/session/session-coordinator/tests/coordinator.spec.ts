@@ -12,9 +12,11 @@ import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subage
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianVideoSelection } from '@deepseek-ai/dsh-tool-jubian'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { MuseAccountDetails, MuseAccountFullDetails, MuseAccountGroupId, MuseAccountId, MuseAccountRelayDetails, MuseAccountStatus, MuseFeishuDepartmentId } from '@deepseek-ai/dsh-muse-account/types'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
+import { greetRouter, routerProfile } from '../src/opening.ts'
 import type { AssignmentStatus, CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { manuscriptTaskRequest } from '../../../../apps/desktop-host/src/manuscript-task-intent.ts'
 import { setup, textResponse } from './fixture.ts'
@@ -59,6 +61,103 @@ describe('routing-only Main Session', () => {
     expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'muse-router-opening')).toHaveLength(1)
     await expect(test.service.requireMain(agent)).rejects.toThrow(/owner request/i)
   })
+
+  it.each(['signed-out', 'unavailable', 'gateway-refusal', 'verified'] as const)('retains the Main Session while the account profile is %s', async (profile) => {
+    const test = await fixture(undefined, { greetOnOpen: true })
+    const id = brandString<MuseAccountId>('opening-route-account')
+    const details = vi.fn<() => Promise<MuseAccountDetails>>(async () => ({
+      protocol: 'account-data-v1', account: { id, username: '林月' },
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' },
+    }))
+    if (profile === 'unavailable') details.mockRejectedValue(new Error('Profile service unavailable'))
+    if (profile === 'gateway-refusal') details.mockRejectedValue('Profile service unavailable')
+    const loginIdentity = vi.fn(async () => 'opening-ticket')
+    const status = async (): Promise<MuseAccountStatus> => profile === 'signed-out' ? { state: 'signed-out' }
+      : { state: 'signed-in', username: '林月', verified: true }
+    test.ctx.provide('museAccount', { status, details, loginIdentity })
+
+    const first = await test.service.openMain()
+    const agent = test.ctx.agents.get(first)
+    if (!agent) throw new Error('Missing Main Session')
+    await agent.whenIdle()
+    expect(await test.service.openMain()).toBe(first)
+    const openings = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-router-opening')
+    expect(openings).toHaveLength(1)
+    expect(JSON.stringify(openings[0]).includes('林月')).toBe(profile === 'verified')
+    expect(details).toHaveBeenCalledTimes(profile === 'signed-out' ? 0 : 2)
+    if (profile === 'signed-out') expect(loginIdentity).not.toHaveBeenCalled()
+  })
+
+  it.each([2, 3])('stops opening when the login changes during identity read %d', async (changedAt) => {
+    const test = await fixture(undefined, { greetOnOpen: true })
+    const details = async (): Promise<MuseAccountDetails> => ({
+      protocol: 'account-data-v1',
+      account: { id: brandString<MuseAccountId>('opening-race-account'), username: '林月' },
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' },
+    })
+    const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: '林月', verified: true })
+    let reads = 0
+    test.ctx.provide('museAccount', { status, details, loginIdentity: async () => ++reads < changedAt ? 'original' : 'changed' })
+
+    await expect(test.service.openMain()).rejects.toThrow('Muse account changed while opening its conversation')
+    expect(reads).toBe(changedAt)
+    const openings = test.ctx.agents.list().flatMap(agent => agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-router-opening'))
+    expect(openings).toEqual([])
+  })
+
+  it('uses verified names and departments from either account protocol', () => {
+    const id = brandString<MuseAccountId>('opening-account')
+    const displayGroup = { id: brandString<MuseAccountGroupId>('opening-group'), name: '制作组', description: '' }
+    const department = { id: brandString<MuseFeishuDepartmentId>('opening-department'), name: '制作部', path: '制作部', pathIds: [] }
+    const firstIdentity = { name: '林月', tenantKey: null, boundAt: '2026-12-04', lastLoginAt: null }
+    const account: MuseAccountFullDetails['account'] = {
+      id, username: 'muse-lin', createdAt: '2026-12-04', lastLoginAt: null, lastActivityAt: null,
+      feishuIdentities: [firstIdentity, { ...firstIdentity, organization: {
+        status: 'available', syncedAt: '2026-12-04', departments: [department, department],
+      } }],
+    }
+    const usage: MuseAccountFullDetails['usage'] = {
+      since: '2026-12-04', updatedAt: '2026-12-04', tracking: 'gateway-and-desktop',
+      summary: {
+        requests: 0, reportedRequests: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedInputTokens: 0, reasoningTokens: 0,
+      },
+      byModel: [], byDay: [], recent: [], pagination: { offset: 0, limit: 50, total: 0, hasMore: false },
+    }
+    expect(routerProfile({ account, groups: [displayGroup], usage })).toEqual({
+      id, name: '林月', groups: ['制作组'], departments: ['制作部'],
+    })
+    const relay: MuseAccountRelayDetails = { protocol: 'account-data-v1', account: { id, username: account.username },
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' } }
+    expect(routerProfile(relay)).toEqual({ id, name: 'muse-lin', groups: null, departments: [] })
+    const organization = { status: 'available' as const, updatedAt: null, departments: [department] }
+    const relayProfile: MuseAccountRelayDetails = { ...relay, organization,
+      profile: { version: 1, account: { ...account, feishuIdentities: [] }, groups: [], organization },
+      availability: { profile: 'available', groups: 'available', feishuOrganization: 'available' },
+    }
+    expect(routerProfile(relayProfile)).toEqual({ id, name: 'muse-lin', groups: [], departments: ['制作部'] })
+  })
+
+  it('queues a verified opening once on a blank Session and leaves existing human turns alone', async () => {
+    const test = await fixture()
+    const fresh = await test.makeAgent('fresh-account', 'main-session')
+    const profile = { id: 'fixture-account', name: '林月', groups: ['制作组'], departments: ['制作部'] }
+    expect(greetRouter(test.main, profile)).toBe(false)
+    const restored = await test.makeAgent('restored-account', 'main-session')
+    restored.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: '继续之前的对话。' }] }), { surfaceOp: 'append' })
+    expect(greetRouter(restored, profile)).toBe(false)
+    expect(greetRouter(fresh, profile)).toBe(true)
+    expect(greetRouter(fresh, profile)).toBe(false)
+    await fresh.whenIdle()
+    expect(greetRouter(fresh, profile)).toBe(false)
+    const opening = fresh.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.source.kind === 'muse-router-opening')
+    expect(opening).toBeDefined()
+    expect(JSON.stringify(opening)).toContain('林月')
+    expect(JSON.stringify(opening)).not.toContain('fixture-account')
+  })
+
   it('opens the same dedicated Main Session in the existing default Workspace', async () => {
     const test = await fixture()
     const controller = new AbortController()

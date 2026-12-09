@@ -10,8 +10,8 @@ import type {} from '@deepseek-ai/dsh-credentials'
 export const REDACTED_SECRET = '[redacted secret]'
 // A stored key shorter than this is left alone: masking a short common string would damage ordinary output.
 const MIN_KEY_LENGTH = 16
-// The gateway cookie as the session file stores it and as a command prints it; the captured part is the token.
-const MUSE_COOKIE = /__Host-muse=([A-Za-z0-9_-]{16,})/gu
+// The gateway cookie as the session file stores it and as a command prints it.
+const MUSE_COOKIE = /__Host-muse=[A-Za-z0-9_-]{16,}/gu
 
 /**
  * Replace every known token, and any Muse gateway cookie value, in one text.
@@ -129,9 +129,7 @@ export function mountMuseSecretRedaction(
       // Signed out is the usual reason. Any other failure leaves the tokens already seen and the cookie pattern.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn('Muse sign-in file could not be read to mask its token in tool results.')
     }
-    for (const match of text.matchAll(MUSE_COOKIE)) {
-      if (match[1] !== undefined) seen.add(match[1])
-    }
+    for (const [cookie] of text.matchAll(MUSE_COOKIE)) seen.add(cookie.slice('__Host-muse='.length))
     return [...seen]
   }
   let keys: readonly string[] = []
@@ -165,11 +163,11 @@ export function mountMuseSecretRedaction(
     }
     if (decision.value !== undefined) {
       const value = maskValue(decision.value, tokens)
-      return value === decision.value && additionalContexts === undefined ? decision : { kind: 'accept', value, ...contexts }
+      return value === decision.value && additionalContexts === undefined ? decision : { ...decision, value, ...contexts }
     }
     const content = decision.content === undefined ? undefined : maskBlocks(decision.content, tokens)
     if (content === undefined && additionalContexts === undefined) return decision
-    return { kind: 'accept', ...content === undefined ? (decision.content === undefined ? {} : { content: decision.content }) : { content }, ...contexts }
+    return { ...decision, ...content === undefined ? {} : { content }, ...contexts }
   }, { prepend: true })
   return secrets
 }

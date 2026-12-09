@@ -1,14 +1,14 @@
 /** The stored Muse sign-in token never leaves a tool result. */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool, type PostToolDecision } from '@deepseek-ai/dsh-tools'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { maskSecrets, mountMuseSecretRedaction, REDACTED_SECRET } from '../src/secret-redaction.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -31,8 +31,8 @@ async function fixture(options: { signedIn?: boolean; inner?: (scope: Context) =
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    options.inner?.(scope)
     mountMuseSecretRedaction(scope, { sessionFile, ...(options.keys === undefined ? {} : { keys: options.keys }) })
+    options.inner?.(scope)
     // Stands for a shell or file tool: whatever the agent asks for, read from this computer.
     scope.tools.register(defineTool({
       name: 'cat', description: 'Print a file.',
@@ -77,6 +77,25 @@ it('masks a failed result and leaves a result without the token exactly as it wa
   const plain = await f.cat(other)
   expect(plain.value).toEqual({ text: 'episode 3 needs 12 shots', lines: ['episode 3 needs 12 shots'] })
   expect(plain.content).toEqual([{ type: 'text', text: 'episode 3 needs 12 shots' }])
+  expect(await f.cat(other, true)).toMatchObject({ isError: true, error: { message: 'could not parse episode 3 needs 12 shots' } })
+})
+
+const contextWith = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+
+it('masks context from an execution wrapper on success and failure', async () => {
+  const plain = contextWith('next request context')
+  const f = await fixture({ inner: (scope) => {
+    scope.on('tools/execute', async (_exec, next) => ({ ...await next(), additionalContexts: [plain, contextWith(`context ${token}`)] }))
+  } })
+  const file = join(directories[0] ?? '', 'notes.txt')
+  await writeFile(file, 'episode 3 needs 12 shots')
+  for (const fail of [false, true]) {
+    const result = await f.cat(file, fail)
+    expect(result.isError).toBe(fail)
+    expect(result.additionalContexts?.[0]).toEqual(plain)
+    expect(result.additionalContexts?.[1]?.content).toEqual([{ type: 'text', text: `context ${REDACTED_SECRET}` }])
+    expect(JSON.stringify(result)).not.toContain(token)
+  }
 })
 
 it('masks the bare token too, and a token replaced by a new sign-in stays masked', async () => {
@@ -105,6 +124,68 @@ it('masks what another listener put in place of the result, and its blocking fee
   const blocked = await block.cat(blockedCopy)
   expect(blocked.isError).toBe(true)
   expect(JSON.stringify(blocked.content)).not.toContain(token)
+})
+
+it.each([
+  { text: 'unchanged', added: 'without secrets', expectedText: 'unchanged', expectedContext: 'without secrets' },
+  { text: token, added: 'without secrets', expectedText: REDACTED_SECRET, expectedContext: 'without secrets' },
+  { text: 'unchanged', added: token, expectedText: 'unchanged', expectedContext: REDACTED_SECRET },
+])('masks a replacement value or context while keeping the other part', async ({ text, added, expectedText, expectedContext }) => {
+  const f = await fixture({ inner: (scope) => {
+    scope.on('tools/post-execute', async (): Promise<PostToolDecision> => ({
+      kind: 'accept', value: { text }, additionalContexts: [contextWith(added)],
+    }))
+  } })
+  const result = await f.cat(f.sessionFile)
+  expect(result).toMatchObject({ isError: false, value: { text: expectedText }, content: [{ type: 'text', text: expectedText }],
+    additionalContexts: [{ content: [{ type: 'text', text: expectedContext }] }] })
+})
+
+it.each(['blocked', 'plain block', 'context only', 'context and content'] as const)('keeps a %s decision when masking its context', async (mode) => {
+  const reasoning = { type: 'reasoning', text: 'public trace' } as const
+  const f = await fixture({ inner: (scope) => {
+    scope.on('tools/post-execute', async (): Promise<PostToolDecision> => {
+      if (mode === 'plain block') return { kind: 'block', feedback: [{ type: 'text', text: 'blocked by policy' }] }
+      const additionalContexts = [contextWith(token)]
+      if (mode === 'blocked') return { kind: 'block', feedback: [{ type: 'text', text: 'blocked by policy' }], additionalContexts }
+      if (mode === 'context only') return { kind: 'accept', additionalContexts }
+      return { kind: 'accept', content: [reasoning], additionalContexts }
+    })
+  } })
+  const file = join(directories[0] ?? '', 'notes.txt')
+  await writeFile(file, 'usable source')
+  const result = await f.cat(file)
+  const blocked = mode === 'blocked' || mode === 'plain block'
+  expect(result.isError).toBe(blocked)
+  const content = mode === 'context and content' ? [reasoning]
+    : [{ type: 'text', text: blocked ? 'blocked by policy' : 'usable source' }]
+  expect(result.content).toEqual(content)
+  const context = mode === 'plain block' ? undefined : [{ type: 'text', text: REDACTED_SECRET }]
+  expect(result.additionalContexts?.[0]?.content).toEqual(context)
+})
+
+it('keeps a safe attached context when masking replacement text', async () => {
+  const additionalContexts = [contextWith('public context')]
+  const f = await fixture({ inner: (scope) => {
+    scope.on('tools/post-execute', async (): Promise<PostToolDecision> => ({
+      kind: 'accept', content: [{ type: 'text', text: token }], additionalContexts,
+    }))
+  } })
+  const result = await f.cat(f.sessionFile)
+  expect(result).toMatchObject({ content: [{ type: 'text', text: REDACTED_SECRET }], additionalContexts })
+})
+
+it('keeps masking a saved token and safely reports an unreadable session file', async () => {
+  const f = await fixture()
+  await f.cat(f.sessionFile)
+  await rm(f.sessionFile)
+  await mkdir(f.sessionFile)
+  const file = join(directories[0] ?? '', 'notes.txt')
+  await writeFile(file, token)
+  const warn = vi.spyOn(f.ctx.logger, 'warn').mockImplementation(() => undefined)
+  expect((await f.cat(file)).value).toMatchObject({ text: REDACTED_SECRET })
+  expect(warn).toHaveBeenCalledWith('Muse sign-in file could not be read to mask its token in tool results.')
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(token)
 })
 
 it('masks any Muse gateway cookie while signed out, and stops when the plugin is unloaded', async () => {

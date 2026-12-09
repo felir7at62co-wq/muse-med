@@ -160,4 +160,9 @@ describe('JubianClient unreadable-response diagnostics', () => {
       .request({ method: 'POST', path: '/paid' }).catch((error: unknown) => error)
     expect((other as JubianError).code).toBe('CONTRACT_CHANGED')
   })
+
+  it('leaves a nontext provider message unclassified', async () => {
+    const subject = client(async () => jsonResponse({ code: 500, message: { detail: 'insufficient balance' } }))
+    await expect(subject.request({ method: 'POST', path: '/paid' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  })
 })

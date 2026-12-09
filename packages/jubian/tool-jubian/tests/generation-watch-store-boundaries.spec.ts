@@ -47,6 +47,16 @@ it('refuses a changed historical run and orphaned legacy ownership', async () =>
   await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
 })
 
+it('includes the legacy owner’s keys when its checkpoint cannot be read', async () => {
+  const f = await fixture(), file = `${f.run.id}.json`
+  await writeFile(join(f.root, 'ownership.v1.json'), JSON.stringify({ version: 1, keys: f.index.keys }))
+  await writeFile(join(f.root, file), '{broken')
+
+  await expect(f.store.claimOwnership(f.run)).rejects.toMatchObject({
+    name: 'GenerationWatchOwnershipConflict', detail: { keys: [f.pack.key], file },
+  })
+})
+
 it.each([false, true])('migrates readable historical checkpoints with a matching legacy index (%s)', async (legacy) => {
   const f = await fixture()
   await writeFile(join(f.root, `${f.run.id}.json`), JSON.stringify(f.run))
@@ -110,6 +120,30 @@ it.each(['not-no-send', 'cycle', 'missing', 'session', 'count', 'preview'] as co
     await f.saveIndex()
     await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
   })
+
+it.each(['dispatch-active', 'unknown key', 'missing run', 'adoption cycle'] as const)(
+  'refuses an invalid durable adoption: %s', async (kind) => {
+    const f = await fixture(), nextId = 'c'.repeat(64)
+    f.entry.noSend = kind !== 'dispatch-active'
+    f.index.runs[f.run.id] = Object.assign(f.entry, {
+      adopted: { [kind === 'unknown key' ? 'd'.repeat(64) : f.pack.key]: nextId },
+    })
+    if (kind === 'adoption cycle') {
+      f.index.runs[nextId] = Object.assign({ ...f.entry }, { adopted: { [f.pack.key]: f.run.id } })
+    }
+    await f.saveIndex()
+
+    await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  })
+
+it('summarizes long key lists while keeping the exact failed identities for reconciliation', () => {
+  const keys = ['a', 'b', 'c', 'd', 'e'].map(prefix => prefix.repeat(64))
+  const error = new GenerationWatchOwnershipConflict({ keys })
+
+  expect(error.detail.keys).toEqual(keys)
+  expect(error.message).toContain(`${keys.slice(0, 3).join(', ')} and 2 more`)
+  expect(error.message).not.toContain(keys[3])
+})
 
 it('fences invalid and repeated dispatches and preserves original inputs on replay', async () => {
   const f = await fixture()

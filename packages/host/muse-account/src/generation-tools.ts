@@ -301,10 +301,6 @@ export function generationRef(value: string): MuseGenerationRef {
   return brandString<MuseGenerationRef>(value)
 }
 
-function refs(values: readonly string[] | undefined): MuseGenerationRef[] {
-  return (values ?? []).map(generationRef)
-}
-
 /**
  * The episode tag recorded with a job.
  * @param value - The episode number the agent named.
@@ -579,8 +575,14 @@ function unpricedNote(priced: ReadonlyArray<{ fen: number | null; cap_fen?: numb
 }
 
 /** The sum of some amounts in fen, or null when any is unknown. */
-const sum = (values: ReadonlyArray<number | null>): number | null =>
-  values.includes(null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+function sum(values: ReadonlyArray<number | null>): number | null {
+  let total = 0
+  for (const value of values) {
+    if (value === null) return null
+    total += value
+  }
+  return total
+}
 
 /** Whether a job may still change: queued or running at the gateway. */
 const openJob = (job: Pick<MuseGenerationJob, 'state'>): boolean => job.state === 'queued' || job.state === 'running'
@@ -650,9 +652,9 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
   const noted = noteSharing(outcomes.map((_item, index) => finished?.get(index)?.notes ?? []))
   const jobs = outcomes.map(({ guidance, ...item }, index) => {
     if (item.code !== undefined && guidance !== undefined && !failures.has(item.code)) failures.set(item.code, guidance)
-    const settled = finished?.get(index), notes = noted.own[index] ?? []
+    const settled = finished?.get(index), notes = noted.own.get(index)
     return settled === undefined ? item
-      : { ...item, result: { ...settled.result, ...settled.save, ...(notes.length === 0 ? {} : { notes }) } }
+      : { ...item, result: { ...settled.result, ...settled.save, ...(notes === undefined ? {} : { notes }) } }
   })
   const state = accepted.length === outcomes.length ? 'submitted' : accepted.length > 0 ? 'partial'
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
@@ -867,18 +869,26 @@ function jobTally(rows: ReadonlyArray<{ readonly state?: string; readonly code?:
  * Notes that two or more rows share, given once with their 1-based row numbers, and each row's own remaining notes.
  * @param notes - Each row's notes, in row order.
  */
-function noteSharing(notes: ReadonlyArray<readonly string[]>): { shared: Array<{ note: string; rows: number[] }>; own: string[][] } {
+function noteSharing(notes: ReadonlyArray<readonly string[]>): {
+  shared: Array<{ note: string; rows: number[] }>
+  own: Map<number, string[]>
+} {
   const where = new Map<string, number[]>()
   notes.forEach((list, index) => { for (const note of new Set(list)) where.set(note, [...(where.get(note) ?? []), index + 1]) })
   const shared = [...where].filter(([, at]) => at.length > 1).map(([note, rows]) => ({ note, rows }))
   const common = new Set(shared.map(entry => entry.note))
-  return { shared, own: notes.map(list => list.filter(note => !common.has(note))) }
+  const own = new Map<number, string[]>()
+  notes.forEach((list, index) => {
+    const unique = list.filter(note => !common.has(note))
+    if (unique.length > 0) own.set(index, unique)
+  })
+  return { shared, own }
 }
 
 /** Rows with their own notes attached, and the shared notes once. */
 function withNotes(rows: readonly object[], notes: ReadonlyArray<readonly string[]>) {
   const { shared, own } = noteSharing(notes)
-  const items = rows.map((row, index) => { const mine = own[index] ?? []; return mine.length === 0 ? row : { ...row, notes: mine } })
+  const items = rows.map((row, index) => { const mine = own.get(index); return mine === undefined ? row : { ...row, notes: mine } })
   return { items, ...(shared.length === 0 ? {} : { shared_notes: shared }) }
 }
 
@@ -984,16 +994,19 @@ export function mountMuseGenerationTools(ctx: Context,
     let listed: Promise<MuseGenerationModelFamily | undefined> | undefined
     // A failed model read leaves the quote refusal as the gateway gave it.
     const family = async () => await (listed ??= client.models(exec.signal).then(all => all.image, () => undefined))
-    const quotes: MuseGenerationQuote[] = await pool(bodies, options.concurrency, async (body) => {
-      try { return await client.quote(operation, body, exec.signal) }
+    const rows = await pool(bodies, options.concurrency, async (body, index) => {
+      let quote: MuseGenerationQuote
+      try { quote = await client.quote(operation, body, exec.signal) }
       catch (error) { throw operation === 'image' ? await withImageChannels(error, body.model, family) : error }
+      const priced = { index: index + 1, fen: quote.fen, ...(quote.yuan == null ? {} : { yuan: quote.yuan }),
+        ...(quote.cap_fen === undefined ? {} : { cap_fen: quote.cap_fen }),
+        ...(quote.source_seconds === undefined ? {} : { source_seconds: quote.source_seconds }),
+        basis: quote.basis, ...(quote.model === undefined ? {} : { model: quote.model }) }
+      return { body, quote, priced }
     })
-    const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
-    const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
-      ...(item.cap_fen === undefined ? {} : { cap_fen: item.cap_fen }),
-      ...(item.source_seconds === undefined ? {} : { source_seconds: item.source_seconds }),
-      basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
-    return { quotes, total, most: mostOf(quotes), priced }
+    const quotes = rows.map(row => row.quote)
+    const total = sum(quotes.map(item => item.fen))
+    return { rows, quotes, total, most: mostOf(quotes), priced: rows.map(row => row.priced) }
   }
 
   /**
@@ -1005,20 +1018,19 @@ export function mountMuseGenerationTools(ctx: Context,
     if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
     const base = requestKey(requestId)
     const bodies = await bodiesOf(exec, planned)
-    const { quotes, total, most, priced } = await priceAll(exec, operation, bodies)
+    const { rows, quotes, total, most, priced } = await priceAll(exec, operation, bodies)
     const decision = await spend(exec, cardText(label, quotes, total, most), total ?? most)
     if ('refused' in decision) return { refused: decision.refused }
     exec.signal.throwIfAborted()
     // Read live: a stop can come during any await below.
     const stopped = (): boolean => exec.signal.aborted
-    const outcomes = await pool(bodies, options.concurrency, async (body, index) => {
+    const outcomes = await pool(rows, options.concurrency, async ({ body, priced: { index: _index, ...quoted } }, index) => {
       const key = brandString<MuseGenerationRequestId>(planned.length === 1 ? base : `${base}-${index + 1}`)
       // After a stop nothing more is sent; an item whose request was under way may have been accepted.
       if (stopped()) return { index: index + 1, request_id: key, ...generationFailure(new MuseGenerationError('unavailable', '停止后没有提交')) }
       try {
         const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal,
           { sessionId: exec.agent?.id, bot: callBotOf(ctx, exec.agent?.id) })
-        const { index: _index, ...quoted } = priced[index] ?? { index }
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
         return { index: index + 1, request_id: key, ...generationFailure(stopped() ? new MuseGenerationError('uncertain') : error) }
@@ -1247,7 +1259,7 @@ export function mountMuseGenerationTools(ctx: Context,
   function imagePlanned(item: MuseImageItem, model: string | undefined, project: string | undefined): Planned<'image'> {
     if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
     return { body: { prompt: item.prompt + (item.allow_text === true ? NO_BRAND : NO_BRAND_NO_TEXT),
-      ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
+      ...(item.refs === undefined ? {} : { refs: item.refs.map(generationRef) }),
       ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
       ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
       ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
@@ -1533,8 +1545,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   // This plugin owns the paid tools, so it names them as the ones whose spending is asked under every permission mode.
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
     for (const name of MUSE_GENERATION_PAID_TOOLS) {
       scope.effect(() => approval.allowMoneyAsks(name), `muse-account: ${name} asks spending under every policy`)
     }

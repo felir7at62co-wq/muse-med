@@ -3,6 +3,10 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
+import { PREP_SCAN_FORMAT_VERSION } from '../src/prep-key.ts'
+import { storedScanFrames } from '../src/prep-scan.ts'
+import type { PrepScanEntry } from '../src/prep-store.ts'
+import { VideoPrep } from '../src/prep.ts'
 import { scanPreparingNotice } from '../src/review.ts'
 import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
 
@@ -14,6 +18,13 @@ vi.mock('node:os', async (importOriginal) => {
 afterEach(cleanupPrepFixtures)
 
 const REVIEW = { requireCompleteReview: true, prepPoolSize: 1 } as const
+
+it('does not reuse a stored scan for another duration or a smaller frame limit', () => {
+  const entry: PrepScanEntry = { format: PREP_SCAN_FORMAT_VERSION, key: 'source', processing: 'scan', duration_seconds: 3,
+    frames: [{ id: 'F1', time: 1, reasons: ['scene_cut'] }] }
+  expect(storedScanFrames(entry, 4, 1)).toBeUndefined()
+  expect(storedScanFrames(entry, 3, 0)).toBeUndefined()
+})
 
 /** Whether one media command is a pass of the whole-video scan. */
 const isScan = (argv: readonly string[]): boolean => argv.some(value => value.includes('metadata=print')
@@ -87,6 +98,21 @@ it('scans in the call when the background scan failed', async () => {
   expect(counter.scans(), 'the refused background pass, then the call\'s own two passes').toBe(3)
 }, 120_000)
 
+it.each(['failed', 'settled'] as const)('scans live when preprocessing is already %s without frames', async (status) => {
+  const h = await setup(REVIEW)
+  const file = await clip(h, 'red-blue')
+  await h.load({ prepDirectory: h.prepDirectory })
+  vi.spyOn(VideoPrep.prototype, 'scanResult').mockResolvedValueOnce(status === 'failed' ? 'failed' : undefined)
+  const request = vi.spyOn(VideoPrep.prototype, 'request').mockImplementation(() => {})
+  const wait = vi.spyOn(VideoPrep.prototype, 'await').mockResolvedValue({ kind: 'settled' })
+  try {
+    const counter = scanCounter()
+    expect(await scan(h, file)).toMatchObject({ complete: false })
+    expect(counter.scans()).toBe(2)
+    expect(wait).toHaveBeenCalledTimes(status === 'settled' ? 1 : 0)
+  } finally { request.mockRestore(); wait.mockRestore() }
+}, 90_000)
+
 it('prepares the scan of every episode drama_prep reads ahead, so scanning a later episode decodes nothing', async () => {
   const h = await setup(REVIEW)
   await mkdir(join(h.root, 'drama'))
@@ -127,7 +153,7 @@ it('a rescan maps every earlier frame number to the new frame at the same source
   expect(after.frame_map).toMatchObject({ from_review_id: before.review_id, source_changed: false, changed: [],
     unchanged: before.total, unmatched: [] })
   const archive = after.frame_map?.file ?? ''
-  expect(archive).toContain(`frame-maps/${after.review_id}.json`)
+  expect(archive).toContain(join('frame-maps', `${after.review_id}.json`))
   const archivePath = isAbsolute(archive) ? archive : join(h.root, archive)
   const archived = JSON.parse(await readFile(archivePath, 'utf8')) as { to_review_id: string; pairs: Pair[] }
   expect(archived.to_review_id).toBe(after.review_id)

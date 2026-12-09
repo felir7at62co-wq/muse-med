@@ -326,10 +326,9 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
   if (evidence.ocr.text_status !== expectedStatus) fail(`OCR文字结论和实际文字行不符。text_status 须为 ${expectedStatus}。`)
 }
 
-async function evidence(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
+async function evidence(project: string, value: ObjectValue, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {}): Promise<Evidence> {
   const { localRepair } = processing
-  if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
   if (value.media_sha256 !== expectedSha256) fail('复验没有绑定本次实际源片。media_sha256 与本次所选视频的摘要不符。')
   const media = await projectFile(project, value.media_path, staged)
   if (fileKey(media) !== fileKey(await projectFile(project, expectedMedia, staged))) fail('复验没有绑定本次实际源片。media_path 不是本次所选视频。')

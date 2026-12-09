@@ -153,7 +153,7 @@ function list(response: JubianResponse, allowUnpaged: boolean): { rows: Row[]; t
  * @param options - Explicit bounds for pagination, task hydration and output.
  * @param signal - Foreground cancellation, propagated without converting it into a finding.
  * @param recordEvidence - Optional native metadata sink for original results from a complete read.
- * @returns Bounded source evidence and coverage; successful media still needs speaker/content inspection.
+ * @returns Bounded source evidence with one row per task and subtask pair. Successful media still needs speaker and content inspection.
  */
 export async function readVideoSources(client: JubianClient, args: { script_id: number; storyboard_id: number },
   options: VideoSourceOptions, signal?: AbortSignal,

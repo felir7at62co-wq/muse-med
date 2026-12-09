@@ -45,14 +45,15 @@ it('writes a batch file on Windows that expands no variable from a path', () => 
 })
 
 it('writes the launcher executable once and leaves an unchanged one alone', async () => {
-  const launcher = museCommandLauncher({ productHome: join(root, 'home'), executable: '/e', runtimeDir: '/r', version: '1.3.0', platform: 'darwin' })
+  const installation = { productHome: join(root, 'home'), executable: '/e', runtimeDir: '/r', platform: process.platform }
+  const launcher = museCommandLauncher({ ...installation, version: '1.3.0' })
   expect(await writeMuseCommand(launcher)).toBe(true)
   expect(await readFile(launcher.file, 'utf8')).toBe(launcher.content)
   if (process.platform !== 'win32') expect((await stat(launcher.file)).mode & 0o777).toBe(0o755)
   expect(await writeMuseCommand(launcher)).toBe(false)
-  const updated = museCommandLauncher({ productHome: join(root, 'home'), executable: '/e', runtimeDir: '/r', version: '1.3.1', platform: 'darwin' })
+  const updated = museCommandLauncher({ ...installation, version: '1.3.1' })
   expect(await writeMuseCommand(updated)).toBe(true)
-  expect(await readFile(launcher.file, 'utf8')).toContain("MUSE_VERSION='1.3.1'")
+  expect(await readFile(launcher.file, 'utf8')).toBe(updated.content)
 })
 
 it('puts the launcher folder first on PATH once, under the name the environment uses', () => {

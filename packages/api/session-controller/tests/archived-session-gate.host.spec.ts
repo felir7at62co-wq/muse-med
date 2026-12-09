@@ -97,11 +97,18 @@ describe('Archived-session gate', () => {
     expect(await proposed(ctx, fork)).toEqual({ kind: 'enter', messages: [] })
     archived.length = 0
     expect(await proposed(ctx, grandchild)).toEqual({ kind: 'enter', messages: [] })
+    expect(await proposed(ctx, orphan)).toEqual({ kind: 'enter', messages: [] })
     expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
       'session-controller: archived Session gate turned away step 1 of "woken-child": its subagent ancestor "archived-root" is archived',
       'session-controller: archived Session gate turned away step 1 of "woken-grandchild": its subagent ancestor "archived-root" is archived',
       'session-controller: archived Session gate turned away step 1 of "orphan-child": its subagent ancestor "gone-parent" is archived',
     ])
+  })
+
+  it('admits a subagent without a recorded parent', async () => {
+    const { ctx } = await harness()
+    const session = ctx.sessions.create(SessionId('subagent-without-parent'), { meta: { origin: 'subagent' } })
+    expect(await proposed(ctx, await liveAgent(ctx, session))).toEqual({ kind: 'enter', messages: [] })
   })
 
   it('terminates on a damaged lineage that loops', async () => {

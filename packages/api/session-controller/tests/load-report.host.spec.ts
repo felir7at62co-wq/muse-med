@@ -2,8 +2,14 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { isJsonValue } from '@deepseek-ai/dsh-util-values'
+import * as perfHooks from 'node:perf_hooks'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountLoadReport } from '../src/load-report.ts'
+
+vi.mock(import('node:perf_hooks'), async (importOriginal) => {
+  const original = await importOriginal()
+  return { ...original, monitorEventLoopDelay: vi.fn(original.monitorEventLoopDelay) }
+})
 
 const contexts: Context[] = []
 
@@ -58,5 +64,19 @@ describe('the load report', () => {
     await ctx.fiber.dispose()
     vi.advanceTimersByTime(5_000)
     expect(lines).toHaveLength(1)
+  })
+
+  it('reports zero when the timing monitor cannot give a numeric sample', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx, lines } = reportingContext()
+    const histogram = perfHooks.monitorEventLoopDelay()
+    vi.spyOn(histogram, 'percentile').mockReturnValue(Number.NaN)
+    vi.mocked(perfHooks.monitorEventLoopDelay).mockReturnValueOnce(histogram)
+
+    mountLoadReport(ctx, 1_000, () => ({ evictions: 0, listCalls: 0 }))
+    vi.advanceTimersByTime(1_000)
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('event loop delay p99 0.0 ms')
   })
 })

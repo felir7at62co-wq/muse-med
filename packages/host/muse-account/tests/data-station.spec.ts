@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { MuseDataError, MuseDataStationClient, museDataFailure } from '../src/data-station.ts'
+import { MuseDataError, MuseDataStationClient, museDataFailure, NOVEL_MAX_BYTES } from '../src/data-station.ts'
 import type { MuseDataStationOptions } from '../src/data-station.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -305,6 +305,64 @@ it('tells a rank route the station has not opened from a list it holds no collec
   await expect(client.rankOptions()).rejects.toEqual(new MuseDataError('novel-not-offered'))
   await expect(client.rankBoard({ platform: 'hongguo', board: '综合收藏榜' })).rejects.toEqual(new MuseDataError('not-found'))
   await expect(client.douyinGain({ from: '2026-12-01', to: '2026-12-02' })).rejects.toEqual(new MuseDataError('not-found'))
+})
+
+it('reads collected clips and saves a trimmed audience note under the member session', async () => {
+  const note = { text: '观众关注结尾。', writtenBy: '编辑', writtenAt: '2026-12-08', stale: false }
+  const clips = { workId: work.id, collectedAt: null, nextDueAt: null, note: null, clips: [], comments: [], audience: note }
+  const { client, fetcher } = await fixture(url => Response.json(url.includes('/douyin-audience') ? note : clips))
+  const base = prefix + '/works/' + encodeURIComponent(work.id)
+  expect(await client.douyinClips(work.id, 60, 200)).toEqual(clips)
+  expect(sent(fetcher)).toMatchObject({ method: 'GET', url: base + '/douyin-clips?readings=60&comments=200' })
+  expect(sent(fetcher).headers.get('x-muse-account-token')).toBe(token)
+  expect(await client.saveAudience(work.id, ' 观众关注结尾。 ')).toEqual(note)
+  expect(sent(fetcher, 1)).toMatchObject({ method: 'POST', url: base + '/douyin-audience', body: JSON.stringify({ text: note.text }) })
+})
+
+it('rejects invalid clip ranges and notes before contacting the station', async () => {
+  const { client, fetcher } = await fixture(() => Response.json({}))
+  for (const [id, readings, comments] of [
+    ['missing', 1, 1], [work.id, 1.5, 1], [work.id, 0, 1], [work.id, 61, 1], [work.id, 1, 201],
+  ] as const) {
+    await expect(client.douyinClips(id, readings, comments)).rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  for (const [id, text] of [['missing', '示例'], [work.id, '  '], [work.id, 'x'.repeat(1001)]] as const) {
+    await expect(client.saveAudience(id, text)).rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('sends search terms only on collection reads that specify a query', async () => {
+  const { client, fetcher } = await fixture(() => Response.json({ items: [], total: 0, page: 1, limit: 20 }))
+  await client.catalog({ platform: 'hongguo', q: ' ', page: 1, limit: 20 })
+  expect(new URL(sent(fetcher).url).searchParams.has('q')).toBe(false)
+  await client.douyinCollection({ q: ' 海边邮局 ', page: 1, limit: 20 })
+  expect(new URL(sent(fetcher, 1).url).searchParams.get('q')).toBe('海边邮局')
+})
+
+it('reads ordered chapter titles and refuses invalid novel routes before fetching', async () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const chapters = [{ index: 1, title: '第一章', characters: 40 }, { index: 2, title: '第二章' }]
+  const { client, fetcher } = await fixture(() => Response.json({ chapters }))
+  await expect(client.novelChapters('invalid-version')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.shelveNovel('invalid-version')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.fetchNovel('hongguo:1')).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(await client.novelChapters(id)).toEqual(['第一章', '第二章'])
+  expect(sent(fetcher)).toMatchObject({ method: 'GET', url: prefix + '/originals/' + id + '/chapters' })
+})
+
+it('rejects oversized, mistyped and missing novel downloads', async () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const artifact = { id, byteLength: 5, sha256: '0'.repeat(64) }
+  const { client, fetcher } = await fixture(() => Response.json({ why: 'instead of verified text' }))
+  await expect(client.novelText({ ...artifact, byteLength: NOVEL_MAX_BYTES + 1 })).rejects.toMatchObject({ code: 'invalid-response' })
+  expect(fetcher).not.toHaveBeenCalled()
+  await expect(client.novelText(artifact)).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(new Response('Unavailable', { status: 404 }))
+  await expect(client.novelText(artifact)).rejects.toMatchObject({ code: 'not-found' })
+  fetcher.mockResolvedValueOnce(new Response('x'.repeat(4097), { status: 404 }))
+  await expect(client.novelText(artifact)).rejects.toMatchObject({ code: 'not-found' })
 })
 
 it('reads the ADX heat board with the member token, dropping the station\'s extra fields, and tells a route it does not open yet', async () => {

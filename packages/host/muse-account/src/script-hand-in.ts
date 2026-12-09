@@ -81,11 +81,12 @@ const SOURCES = {
   douyin_video: '抖音视频转剧本', hongguo_video: '红果视频转剧本', lvpaopao_video: '绿泡泡视频转剧本',
   qimao_novel: '七猫小说转剧本', fanqie_novel: '番茄小说转剧本', original: '原创',
 } as const satisfies Record<MuseScriptHandInSource, string>
+const HAND_IN_SOURCES = Object.keys(SOURCES) as MuseScriptHandInSource[]
 /** Sources made from a data-station work, and that work's platform. */
 const WORK_PLATFORMS: Partial<Record<MuseScriptHandInSource, string>> = {
   douyin_video: 'douyin', hongguo_video: 'hongguo', lvpaopao_video: 'lvpaopao', qimao_novel: 'qimao', fanqie_novel: 'fanqie',
 }
-const TAG_KINDS = { audience: '受众', genre: '题材', custom: '标签' } as const
+const TAG_KINDS = ['audience', 'genre', 'custom'] as const
 /** The audiences the library uses most, offered as examples; any other audience is written as it is. */
 const AUDIENCES = ['熟龄女性·家庭婚姻', '熟龄女性·长辈归来', '熟龄男性·年代致富', '全年龄·甜宠豪门', '女频·古装宅斗'] as const
 /** Most characters of a method name. */
@@ -151,12 +152,15 @@ function remindersOf(reviews: readonly ScriptFileReview[] | null, orderOf: Reado
   whole: boolean): ReviewReport {
   if (reviews === null) return { reminders: [NO_LOOKUP], isolated: [], without: [] }
   const out: string[] = []
-  const numberOf = (review: ScriptFileReview): number => orderOf.get(review.path) ?? 0
-  const missing = reviews.filter(review => !review.reviewed)
-  const isolated = reviews.filter(review => review.reviewed).map(numberOf).sort((x, y) => x - y)
-  const without = missing.map(numberOf).sort((x, y) => x - y)
+  const matched = reviews.flatMap((review) => {
+    const order = orderOf.get(review.path)
+    return order === undefined ? [] : [{ order, review }]
+  })
+  const missing = matched.filter(({ review }) => !review.reviewed)
+  const isolated = matched.filter(({ review }) => review.reviewed).map(({ order }) => order).sort((x, y) => x - y)
+  const without = missing.map(({ order }) => order).sort((x, y) => x - y)
   if (missing.length > 0) {
-    const named = missing.slice(0, 12).map(review => `第 ${numberOf(review)} 集（${GAPS[review.gap ?? 'missing']}）`)
+    const named = missing.slice(0, 12).map(({ order, review }) => `第 ${order} 集（${GAPS[review.gap ?? 'missing']}）`)
     out.push(`隔离评审（continuity）核过：${isolated.length === 0 ? '没有' : spans(isolated)}；没有有效复核：${named.join('、')}${missing.length > 12 ? ` 等 ${missing.length} 集` : ''}`)
   }
   if (final) {
@@ -164,7 +168,7 @@ function remindersOf(reviews: readonly ScriptFileReview[] | null, orderOf: Reado
     const orders = [...orderOf.values()].sort((x, y) => x - y)
     const hole = orders.findIndex((order, index) => order !== index + 1)
     if (hole !== -1) out.push(`定稿：集号不连续，缺第 ${hole + 1} 集`)
-    const partial = reviews.filter(review => review.reviewed && review.whole !== true).map(numberOf)
+    const partial = matched.filter(({ review }) => review.reviewed && review.whole !== true).map(({ order }) => order)
     if (partial.length > 0) out.push(`定稿：${spans(partial)}只做了局部复核（跨集接缝、重复情节或一段行），要对整个文件复核`)
   }
   return { reminders: out, isolated, without }
@@ -213,7 +217,7 @@ const FAILURES = {
 /** Characters as the console counts them: Unicode code points. */
 const lengthOf = (text: string): number => Array.from(text).length
 
-interface EpisodeArg { readonly order: number; readonly file: string; readonly title?: string }
+interface EpisodeArg { readonly order: number; readonly file: string; readonly title?: string | undefined }
 /** One episode as read, and its file below the folder it was read from, for the exam check's log. */
 interface ReadEpisode { readonly episode: { order: number; title?: string; content: string }; readonly place: string }
 
@@ -232,21 +236,21 @@ class HandInRefusal extends Error {}
  * @param args - The call's arguments.
  * @returns The episodes to read; none when the call names none.
  */
-function episodesOf(args: Record<string, unknown>): EpisodeArg[] {
-  const written = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
+function episodesOf(args: {
+  episodes?: EpisodeArg[] | undefined
+  episode_files?: { dir: string; pattern: string; from: number; to: number } | undefined
+}): EpisodeArg[] {
+  const written = args.episodes ?? []
   if (args.episode_files === undefined) return written
   if (written.length > 0) throw new HandInRefusal('episodes 和 episode_files 写一个就够，不要两个都写。')
-  const named: unknown = args.episode_files
-  const field = (name: string): unknown => typeof named === 'object' && named !== null ? Reflect.get(named, name) : undefined
-  const dir = field('dir'), pattern = field('pattern'), from = field('from'), to = field('to')
-  if (typeof dir !== 'string' || dir.trim() === '' || typeof pattern !== 'string') {
+  const { dir, pattern, from, to } = args.episode_files
+  if (dir.trim() === '') {
     throw new HandInRefusal('episode_files 要写 dir（目录）、pattern（文件名，里面写 {n} 代表集号）、from 和 to（集号范围）。')
   }
   if (!/\{n{1,3}\}/u.test(pattern) || /[/\\]/u.test(pattern)) {
     throw new HandInRefusal('episode_files.pattern 是文件名（不带目录），里面要有 {n} 代表集号，如 "第{n}集.md"；{nn}、{nnn} 补零成两位、三位。')
   }
-  if (typeof from !== 'number' || typeof to !== 'number' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to)
-    || from < 1 || to < from || to - from + 1 > HAND_IN_MAX_EPISODES) {
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from || to - from + 1 > HAND_IN_MAX_EPISODES) {
     throw new HandInRefusal(`episode_files 的 from、to 要是整数，从 1 起、from 不大于 to，最多 ${HAND_IN_MAX_EPISODES} 集。`)
   }
   return Array.from({ length: to - from + 1 }, (_unused, at) => {
@@ -306,10 +310,9 @@ async function readEpisodes(cwd: string, roots: readonly string[], episodes: rea
 }
 
 /** One kind's values as written, or a refusal naming the rule. */
-function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | undefined {
+function tagValues(values: readonly string[] | undefined): string[] | undefined {
   if (values === undefined) return undefined
-  if (!Array.isArray(values) || values.some(value => typeof value !== 'string')) throw new HandInRefusal(`${TAG_KINDS[kind]}要写成一组字。`)
-  const clean = [...new Set((values as string[]).map(value => value.trim()).filter(value => value !== ''))]
+  const clean = [...new Set(values.map(value => value.trim()).filter(value => value !== ''))]
   if (clean.length > 12) throw new HandInRefusal(REFUSALS.too_many_tags)
   if (clean.some(value => lengthOf(value) > 20 || /[,，、;；\n]/u.test(value))) throw new HandInRefusal(REFUSALS.invalid_tags)
   return clean
@@ -322,7 +325,7 @@ function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | un
  */
 function originOf(args: {
   scriptId?: number | undefined
-  source?: string | undefined
+  source?: MuseScriptHandInSource | undefined
   method?: string | undefined
   work?: { workId?: string | undefined; title?: string | undefined } | undefined
   parent?: { scriptId: number; version: number } | undefined
@@ -335,8 +338,7 @@ function originOf(args: {
     return { method, parent: { scriptId: args.parent.scriptId, version: args.parent.version } }
   }
   if (args.source === undefined) throw new HandInRefusal(REFUSALS.source_required)
-  if (!Object.hasOwn(SOURCES, args.source)) throw new HandInRefusal(`source 只能是 ${Object.keys(SOURCES).join('、')}。`)
-  const source = args.source as MuseScriptHandInSource
+  const source = args.source
   const platform = WORK_PLATFORMS[source]
   if (platform === undefined) return { source }
   const workId = args.work?.workId?.trim() ?? ''
@@ -417,7 +419,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
     parameters: {
       check: { type: 'boolean', description: 'true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。' },
       title: { type: 'string', description: '剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。' },
-      source: { type: 'string', enum: Object.keys(SOURCES),
+      source: { type: 'string', enum: HAND_IN_SOURCES,
         description: '新剧本第一版、没有做法时写：douyin_video、hongguo_video、lvpaopao_video 视频转剧本，qimao_novel、fanqie_novel 小说转剧本，original 原创。' },
       work: { type: 'object', additionalProperties: false, description: '转写和小说转剧本的原剧或原著：{workId, title?}，workId 是数据站编号，如 hongguo:123、fanqie:7276384138653862966。', properties: {
         workId: { type: 'string', required: true }, title: { type: 'string' },
@@ -458,7 +460,8 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
     presentCall: args => ({ card: 'generic', title: args.check === true ? '问交稿的复核情况' : args.title ?? '交稿', kind: 'execute' }),
     async execute(args, exec: ToolRunContext): Promise<JsonValue> {
       const evidence = ctx.get('museScriptReview') as ScriptReviewEvidence | undefined
-      const cwd = exec.agent?.session.header.cwd
+      const agent = exec.agent
+      const cwd = agent?.session.header.cwd
       const final = args.final === true
       const whole = args.scope !== 'episodes'
       // What the files' reviews say, as reminders: a lookup failing to exist or a file without review is told, not refused.
@@ -469,15 +472,12 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       }
       if (args.check === true) {
         if (cwd === undefined) return { state: 'checked', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + CHECKED }
-        let named: EpisodeArg[]
-        try { named = episodesOf(args) } catch (error) {
-          if (!(error instanceof HandInRefusal)) throw error
-          return { state: 'checked', problem: error.message, guidance: error.message + CHECKED }
-        }
-        if (named.length === 0) {
-          return { state: 'checked', reminders: [], guidance: '写了 episodes（或 episode_files）才能查每集的复核；规矩：交稿前每一集都要用 continuity 复核过，定稿要整部、集号连续、每集整文件核完。' + CHECKED }
-        }
         try {
+          const named = episodesOf(args)
+          if (named.length === 0) {
+            return { state: 'checked', reminders: [],
+              guidance: '写了 episodes（或 episode_files）才能查每集的复核；规矩：交稿前每一集都要用 continuity 复核过，定稿要整部、集号连续、每集整文件核完。' + CHECKED }
+          }
           const report = await remind((await readEpisodes(cwd, options.roots, named)).files)
           return {
             state: 'checked', reminders: report.reminders, ...report.isolated.length + report.without.length === 0 ? {} : { review: { isolated: report.isolated, without: report.without } },
@@ -488,7 +488,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
           return { state: 'checked', problem: error.message, guidance: error.message + CHECKED }
         }
       }
-      if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
+      if (agent === undefined || cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
       let files: { order: number; path: string }[] = []
       let body: MuseScriptHandIn
       let read: ReadEpisode[]
@@ -498,8 +498,9 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         if (title === '' || lengthOf(title) > 200) throw new HandInRefusal('剧名要 1–200 字。')
         const episodes = episodesOf(args)
         if (episodes.length === 0 || episodes.length > HAND_IN_MAX_EPISODES) throw new HandInRefusal(`一次交 1–${HAND_IN_MAX_EPISODES} 集。`)
-        const tags = args.tags === undefined ? undefined : Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
-          const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
+        const providedTags = args.tags
+        const tags = providedTags === undefined ? undefined : Object.fromEntries(TAG_KINDS.flatMap((tagKind) => {
+          const values = tagValues(providedTags[tagKind])
           return values === undefined ? [] : [[tagKind, values]]
         }))
         const reading = await readEpisodes(cwd, options.roots, episodes)
@@ -522,7 +523,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
       // The same new script again in this turn answers the first receipt; another one is told it makes one more.
-      const sessionId = exec.agent?.session.id ?? ''
+      const sessionId = agent.session.id
       const turn = turns.get(sessionId) ?? ''
       const memory = sent.get(sessionId)
       const earlier = memory !== undefined && memory.turn === turn ? memory.scripts : []

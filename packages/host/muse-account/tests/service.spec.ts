@@ -31,11 +31,14 @@ it('reports an unsupported usage period without classifying it as a storage fail
   await context.plugin(MuseAccountService, { controller: {
     status, logout: status, login: async () => { throw new Error('Unused fixture login') },
     details: async () => { throw new MuseGatewayError('unsupported-period') },
-    usage: async () => { throw new Error('Unused fixture usage') },
+    usage: async () => { throw new MuseGatewayError('unsupported-period') },
   } })
   const service = context.get('museAccount') as MuseAccountService
   await expect(service.details({ period: 'all' })).rejects.toMatchObject({
     code: 'muse-account/unsupported-period', message: 'MUSE account usage period is unavailable', details: {},
+  })
+  await expect(service.usage({ period: 'all' })).rejects.toMatchObject({
+    code: 'muse-account/unsupported-period', details: {},
   })
 })
 
@@ -47,12 +50,14 @@ it('sums what the account spent on every device from the ledger, and reads failu
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/not-configured' })
 
-  const unused = async (): Promise<never> => { throw new Error('Unused fixture ledger call') }
   const summary = vi.fn(async (query: { readonly from?: number; readonly to?: number }) => ({ by: 'kind' as const, from: query.from ?? 0, to: query.to ?? 0,
     rows: [{ key: 'chat', calls: 9, fen: 2345 }, { key: 'image', calls: 1, fen: 60 }, { key: null, calls: 1, fen: 5 }] }))
   const me = vi.fn(async () => { throw new MuseCreditError('rate-limited') })
+  const wallets = vi.fn(async () => ({ mode: 'record' as const, items: [] }))
+  const transfers = vi.fn(async () => ({ wallet: 'source', items: [] }))
+  const transfer = vi.fn(async () => ({ repeated: false, legs: [{ from: 'source', to: 'destination', fen: 15 }] }))
   const context = new Context(); contexts.push(context)
-  await context.plugin(MuseAccountService, { controller, credit: { me, summary, wallets: unused, transfers: unused, transfer: unused } })
+  await context.plugin(MuseAccountService, { controller, credit: { me, summary, wallets, transfers, transfer } })
   const service = context.get('museAccount') as MuseAccountService
   expect(await service.creditSpent({ from: 1000, to: 5000 })).toEqual({ fen: 2410, chatFen: 2345, from: 1000, to: 5000 })
   expect(summary).toHaveBeenCalledWith({ by: 'kind', who: 'me', from: 1000, to: 5000 })
@@ -61,6 +66,18 @@ it('sums what the account spent on every device from the ledger, and reads failu
   await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/sign-in-required', message: 'Muse money ledger: sign-in-required' })
   summary.mockRejectedValueOnce(new Error('socket closed'))
   await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/unavailable', details: {} })
+
+  const signal = new AbortController().signal
+  const query = { by: 'kind' as const, who: 'me', from: 10, to: 25 }
+  const request = { requestId: 'transfer-1', from: 'source', to: 'destination', fen: 15, expectedLogin: 'original-login' }
+  expect(await service.creditSummary(query, signal)).toMatchObject({ by: 'kind', from: 10, to: 25 })
+  expect(await service.creditWallets(signal)).toEqual({ mode: 'record', items: [] })
+  expect(await service.creditTransfers('source', signal, 'original-login')).toEqual({ wallet: 'source', items: [] })
+  expect(await service.creditTransfer(request, signal)).toEqual({ repeated: false, legs: [{ from: 'source', to: 'destination', fen: 15 }] })
+  expect(summary).toHaveBeenLastCalledWith(query, signal)
+  expect(wallets).toHaveBeenCalledWith(signal)
+  expect(transfers).toHaveBeenCalledWith('source', signal, 'original-login')
+  expect(transfer).toHaveBeenCalledWith(request, signal)
 })
 
 it('serves the 数据 tab through the data-station client, with fixed failure codes', async () => {
@@ -528,7 +545,9 @@ it('keeps the saved session and skips refreshes when explicit identity verificat
   }
 })
 
-it.each(['username-taken', 'rate-limited', 'registration-disabled', 'gateway-unavailable', 'gateway-rejected', 'input'] as const)(
+it.each([
+  'username-taken', 'rate-limited', 'registration-disabled', 'account-not-allowed', 'gateway-unavailable', 'gateway-rejected', 'input',
+] as const)(
   'bounds login failure text for %s', async (failure) => {
     const context = new Context(); contexts.push(context)
     await context.plugin(MuseAccountService, { controller: { details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') },
@@ -613,6 +632,10 @@ it('reads generations through the clients it was given, and says what failed as 
   await expect(service.generationJob('g1')).rejects.toMatchObject({ code: 'muse-gen/forbidden', details: { reason: '你没有权限看这条生成记录' } })
   expect(await service.generationMedia(['o1'], 'thumb')).toEqual([])
   expect(media).toHaveBeenCalledWith(['o1'], undefined, 'thumb')
+  await expect(service.generationJob('invalid job id')).rejects.toMatchObject({ code: 'muse-gen/invalid-input', details: {} })
+  const guest = context.extend({ invocation: { peer: { principal: { kind: 'guest' } } } }).museAccount
+  await expect(guest.generationJob('g1')).rejects.toMatchObject({ code: 'muse-gen/forbidden', details: {} })
+  expect(job).toHaveBeenCalledOnce()
   records.mockImplementationOnce(async () => page)
   expect(await service.generationJobs({})).toBe(page)
   const without = new Context()
@@ -739,17 +762,20 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
     details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
-  const states = vi.fn(async () => [{ id: 'drama-shell', state: 'expired' as const, checked_at: 1 }, { id: 'jubian', state: 'ready' as const }])
+  const states = vi.fn(async () => [{ id: 'drama-shell', state: 'expired' as const, checked_at: 1, reason: '登录已到期' },
+    { id: 'jubian', state: 'ready' as const }])
   const connectors = { states, pageUrl: (id?: string) => `https://muse.test/console/connectors?c=${id}` }
   const context = new Context(); contexts.push(context)
   await context.plugin(MuseAccountService, { controller, connectors })
   const service = context.get('museAccount') as MuseAccountService
   expect(await service.connectorStates()).toEqual({ connectors: [
     { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
-    { id: 'drama-shell', state: 'expired', page: 'https://muse.test/console/connectors?c=drama-shell' },
+    { id: 'drama-shell', state: 'expired', page: 'https://muse.test/console/connectors?c=drama-shell', reason: '登录已到期' },
   ] })
   states.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
   await expect(service.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/sign-in-required', details: {} })
+  states.mockRejectedValueOnce(new Error('Gateway unavailable'))
+  await expect(service.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable', details: {} })
   const without = new Context(); contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
