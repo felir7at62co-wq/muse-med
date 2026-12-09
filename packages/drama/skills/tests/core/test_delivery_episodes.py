@@ -104,6 +104,53 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
+    def test_partial_copy_leaves_existing_delivered_film_intact(self):
+        self.assemble(14)
+        old = self.films()['14.mp4']
+        copy = self.delivery.shutil.copy2
+
+        def partial_copy(source, destination):
+            if Path(source) != self.masters[14]:
+                return copy(source, destination)
+            Path(destination).write_bytes(b'partial copy')
+            raise OSError('simulated interrupted write')
+
+        with patch.object(self.delivery.shutil, 'copy2', side_effect=partial_copy):
+            self.assertIn('simulated interrupted write', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
+        self.assertEqual(list((self.project / 'delivery').glob('.muse-publish-*')), [])
+
+    def test_old_writer_cannot_overwrite_an_episode_after_approval_changes(self):
+        self.assemble(14)
+        old = self.films()['14.mp4']
+        replacement = self.write('export/14-fix.mp4', b'new reviewed version')
+        copy = self.delivery.shutil.copy2
+        approval = self.config / 'confirmed-films.json'
+        new_entry = {'source': 'export/14-fix.mp4', 'sha256': hashlib.sha256(replacement.read_bytes()).hexdigest()}
+
+        def change_after_copy(source, destination):
+            result = copy(source, destination)
+            if Path(source) == self.masters[14]:
+                approval.write_text(json.dumps({'films': {'14': new_entry}}), encoding='utf-8')
+            return result
+
+        with patch.object(self.delivery.shutil, 'copy2', side_effect=change_after_copy):
+            self.assertIn('确认映射已更新', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
+        report = self.assemble(14)
+        self.assertEqual(report['film']['sha256'], new_entry['sha256'])
+        self.assertEqual(self.films(), {'14.mp4': replacement.read_bytes()})
+
+    def test_rejects_new_bytes_at_a_previously_approved_path(self):
+        accepted_hash = self.assemble(14)['film']['sha256']
+        old = self.films()['14.mp4']
+        approval = self.config / 'confirmed-films.json'
+        approval.write_text(json.dumps({'films': {'14': {'source': 'export/14.mp4', 'sha256': accepted_hash}}}),
+                            encoding='utf-8')
+        self.masters[14].write_bytes(b'unreviewed render at the same path')
+        self.assertIn('确认的 SHA-256 不符', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
+
     def test_confirmed_mapping_does_not_promote_a_version_with_pending_review(self):
         digest = self.review_entry(14)["sha256"]
         path = f"_probe/delivery-config/episode-reviews/14/{digest}.json"
