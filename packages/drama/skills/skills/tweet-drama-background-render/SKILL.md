@@ -76,6 +76,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 真人写实剧先用已有源片核对每个入画主角首个能看清脸的画面。并排看当前项目正式角色图，在完整审看工具的每帧 `observe.character_checks` 记录角色标识、参考资产 ID、可见依据，以及 `match`、`mismatch` 或 `needs_review`。缺正式参考或始终看不清时保留 `needs_review`。复看后更新原帧同一角色的结论。出现 `SOURCE_QA_CHARACTER_IDENTITY` 时先核对该分包的正式素材版本、原始任务回执及实际源片，按已有授权局部修复并复验。其他分包继续各自复验。
 
+局部返工同样从原项目的时间线和改正后的 SRT 进入 `drama_render`。只有原生流程无法完成时才用随包的 `scripts/render_episode.py`。交付要求朱雀仿宋时，ASS 使用完整内部家族名 `Zhuque Fangsong (technical preview)`。备用渲染回执的 `subtitle_burn` 含实际编码选择的字族、每句在最终 MP4 中的抽帧比对和视频 SHA-256。核对正在交付的文件与该哈希一致，并把验过的字幕同步进同版草稿。临时补字脚本只有 OCR、截图或 ASS 设置时保留候选，带修复结果回到原生渲染和归档入口。
+
 ## 媒介与交付策略
 
 项目用 `project_config.json` 的 `project_bible.visual_medium` 明确选择 `animation_3d` 或 `photorealistic`，原有自由文本 `style` 保留。`prepare` 将所选媒介与 `width`、`height`、`fps` 写入时间线的 `delivery`。`animation_3d` 的草稿与成片只交付正文，不添加 AI 水印、2 秒末帧、片尾音或特效，不读取或生成片尾素材；正常字幕、正文声音与 BGM 保留。`photorealistic` 的两份交付都保留右下 AI 标识与 2 秒片尾。此策略不移除源文件中已有的标记。
