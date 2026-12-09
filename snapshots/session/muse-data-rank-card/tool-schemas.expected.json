@@ -49,6 +49,28 @@
       }
     },
     {
+      "name": "data_station_adx_board",
+      "description": "读 ADX 短剧热力榜，使用当前登录的 Muse 账号：团队每天从 ADX 采集的短剧热力日榜，每部有名次 rank、剧名 title、标签 tags、热力值 heat 和累计热力值 totalHeat。热力值是 ADX 给的原文数字（如 2w），不是播放量也不是金额，只在这张榜里比高低，不要和别的平台的数字相加或换算。结果带榜单日期 date、采集时间 collectedAt、距今几天 daysOld 和整张榜的部数 covered。最近一次采集失败或读到的部数明显偏少时，仍给最后一版完整的榜，lastCollection 写那次采集的结果，guidance 提醒这不是最新的。其他平台的榜用 data_station_rank，ADX 榜不在它里面。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "在剧名和标签里找，最多 200 字；不填则从第 1 名往下看。"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "每页几部，1 到 50，默认 20。"
+          },
+          "page": {
+            "type": "integer",
+            "description": "页码，从 1 开始，默认 1。"
+          }
+        }
+      },
+      "deferLoading": true
+    },
+    {
       "name": "data_station_douyin_clips",
       "description": "读一部剧在抖音上的切片和热评，来自数据站按剧名定期收集的记录，使用当前登录的 Muse 账号。切片：链接、标题、作者昵称、发布时间、怎么认出是这部剧的（topic 带本剧话题、series 合集同名、title 文案含完整剧名），以及最新点赞、评论、分享、收藏数和最近几次读数，看涨势。热评：点赞最多的几条切片下的热门评论，文字、点赞数和时间；不含评论人。audience 是之前写下的「观众在说」摘要，stale 为 true 表示之后又收到了新评论。需要时读热评自己写三到五句，用 audience_summary 存回，供选题和改编复用。要某条切片的视频做转写时，用 douyin_download 下载它的 clipId，视频存到 TOS，不留在本机。只有候选和储备里的剧才收集；新进的剧当天收，热剧两天一次，其他每周一次。先用 data_station_search 拿到作品 id。",
       "parameters": {

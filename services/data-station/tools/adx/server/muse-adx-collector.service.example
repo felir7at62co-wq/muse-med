@@ -1,0 +1,17 @@
+[Unit]
+Description=Muse ADX daily heat collection
+After=network-online.target docker.service muse-data-web.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+WorkingDirectory=/opt/muse-adx
+EnvironmentFile=/etc/muse-adx/collector.env
+ExecStart=/usr/bin/python3 /opt/muse-adx/tools/adx/server/runner.py --station-url ${MUSE_ADX_STATION_URL} --service-token-file ${MUSE_ADX_TOKEN_FILE} --vpn-dns ${MUSE_ADX_VPN_DNS} --image ${MUSE_ADX_IMAGE} --seccomp ${MUSE_ADX_SECCOMP} --output-dir /var/lib/muse-adx
+TimeoutStartSec=10min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/muse-adx

@@ -121,6 +121,73 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
  return {dir,config,state,org,records,get,post,created,secret,ledger,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('ADX board is readable by members with search and pagination',async()=>{
+ const entries=Array.from({length:30},(_,i)=>({rank:i+1,sourceId:String(i+1),title:i===28?'目标剧':'作品'+(i+1),
+  sourceMetrics:{consumeNum:'2w',totalConsumeNum:'3w'},tags:i===28?['家庭']:[]}));
+ const board={configured:true,lastAttempt:null,latest:{boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:30,pagesRead:1},entries}};
+ const app=await serve({data:{adxBoard:async()=>board,health:async()=>({ok:true})}});
+ try{
+  assert.equal((await app.get(null,'/console/data?view=adx')).status,401);
+  const first=await (await app.get('d','/console/data?view=adx')).text();
+  assert.match(first,/ADX 短剧热力榜/);assert.match(first,/作品1/);assert.doesNotMatch(first,/目标剧/);
+  const second=await (await app.get('d','/console/data?view=adx&page=2')).text();assert.match(second,/目标剧/);
+  const found=await (await app.get('d','/console/data?view=adx&q=家庭')).text();assert.match(found,/目标剧/);assert.doesNotMatch(found,/作品1/);
+ }finally{await app.close();}
+});
+
+test('ADX credential form lives on 连接器, is admin-only and never reflects submitted values',async()=>{
+ const calls=[];let configured=false;
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,
+  lvpaopao:async()=>null,adxCredentials:async()=>({manageable:true,saved:configured,updatedAt:null}),adxBoard:async()=>({configured:true,latest:null,lastAttempt:null}),
+  saveAdxCredentials:async(viewer,value)=>{calls.push({viewer,value});configured=true;return {manageable:true,saved:true,updatedAt:'2026-12-07T00:00:00Z'};}};
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ const secret='synthetic-vpn-password',cookie='synthetic-cookie-json';
+ try{
+  const owner=await app.get('own','/console/connectors');assert.equal(owner.status,200);
+  const form=await owner.text();assert.match(form,/ADX 短剧热力榜/);assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
+  for(const name of ['vpnConfig','vpnCa','vpnCert','vpnKey'])assert.match(form,new RegExp('<textarea name="'+name+'"[^>]*required'));
+  // The data board's settings page no longer carries a second copy of the form, and the old route is gone.
+  const settings=await (await app.get('own','/console/data?view=settings')).text();assert.doesNotMatch(settings,/name="cookieJson"/);assert.doesNotMatch(settings,/ADX 连接/);
+  assert.equal((await app.get('d','/console/connectors').then(response=>response.text())).includes('name="cookieJson"'),false);
+  assert.notEqual((await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,303);
+  assert.equal((await app.post('d','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
+  assert.equal(calls.length,0);
+  const saved=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret});
+  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=adx&n=adx-saved#adx/);
+  assert.doesNotMatch(saved.headers.get('location'),/synthetic/);assert.equal(calls.length,1);
+  assert.equal(calls[0].value.vpnPassword,secret);assert.equal(calls[0].value.cookieJson,cookie);
+  const profile={vpnConfig:'synthetic-config',vpnCa:'synthetic-ca',vpnCert:'synthetic-cert',vpnKey:'synthetic-private-key'};
+  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile})).status,303);
+  assert.deepEqual(calls[1].value,{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
+  const keyLeak=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.match(keyLeak,/adx/);assert.doesNotMatch(keyLeak,/synthetic/);
+  const bigForm=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
+  assert.notEqual(bigForm.status,303);assert.equal(calls.length,2);
+  const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.doesNotMatch(audit,/synthetic/);
+  const update=await (await app.get('own','/console/connectors')).text();
+  assert.doesNotMatch(update,/synthetic/);assert.match(update,/只更新 Cookie 时可留空 VPN/);assert.match(update,/配置、CA、客户端证书、私钥四项一起填/);
+  assert.doesNotMatch(update,/name="vpnPassword"[^>]*required/);assert.doesNotMatch(update,/<textarea name="vpnKey"[^>]*required/);
+  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:cookie})).status,303);
+  assert.deepEqual(calls[2].value,{cookieJson:cookie,vpnUsername:'',vpnPassword:'',vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
+ }finally{await app.close();}
+});
+
+test('the ADX card on 连接器 says what the last collections did, and a refused save says why',async()=>{
+ const board={configured:true,latest:{boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:99,pagesRead:2},entries:[]},
+  lastAttempt:{status:'failed',reason:'login-expired',finishedAt:'2026-12-07T03:00:00Z',detail:null}};
+ const data={health:async()=>({ok:true}),adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
+  saveAdxCredentials:async()=>{throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:422});}};
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ try{
+  const owner=await (await app.get('own','/console/connectors')).text();
+  assert.match(owner,/已过期/);assert.match(owner,/ADX 登录已过期/);assert.match(owner,/共 99 部/);assert.match(owner,/重新导出 Cookie/);
+  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/ADX 短剧热力榜/);
+  const refused=await app.post('own','/console/connectors/adx',{cookieJson:'x'});
+  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=adx&e=422#adx/);
+  const shown=await (await app.get('own','/console/connectors?c=adx&e=422')).text();
+  assert.match(shown,/VPN 配置或证书没有通过检查/);assert.match(shown,/<details class="adxform" open>/);
+ }finally{await app.close();}
+});
+
 // Groups as the sidebar draws them: each one's id and [label, href] entries, in order.
 const sidebarGroups=html=>{
  const body=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));

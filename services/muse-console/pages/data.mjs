@@ -7,6 +7,7 @@
  */
 import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
+import {ADX_REASONS} from './adx-connector.mjs';
 
 /** Extra classes for these pages. */
 export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
@@ -75,7 +76,23 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 const md=date=>date?Number(date.slice(5,7))+'-'+date.slice(8,10):'';
 
 /** The views of the data board; 设置 only for administrators. */
-const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['reserve','储备'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['reserve','储备'],['adx','ADX 热力'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+
+/** ADX daily board, preserving its source, date and the two heat values as displayed by ADX. */
+export function adxBoardBody({base,admin,board,rows,paging,q}){
+ const latest=board.latest,reason=ADX_REASONS;
+ const attempt=board.lastAttempt,shrunk=attempt?.status==='suspect'?`<p class="notice">最近一次采集疑似不全：只读到 ${number(attempt.detail?.total)} 条，上次完整榜单 ${number(attempt.detail?.previousTotal)} 条，没有替换，仍显示上次完整榜单</p>`:'';
+ const state=shrunk||(attempt?.status==='failed'?`<p class="notice">最近一次采集失败：${escape(reason[attempt.reason]??'采集未完成')}，${latest?'显示上次完整数据':'尚无完整数据'}</p>`:'');
+ const pending=!board.configured?'<p class="notice">采集端尚未配置；已有数据会保留显示</p>':'';
+ const link=page=>base+'/data'+query({view:'adx',q,page:page>1?page:null});
+ const list=rows.map(item=>`<div class="row adxrow"><span>${number(item.rank)}</span><span><strong>${escape(item.title)}</strong>${item.tags?.length?`<span class="note">${escape(item.tags.join(' · '))}</span>`:''}</span><span>${escape(item.sourceMetrics.consumeNum??'—')}</span><span>${escape(item.sourceMetrics.totalConsumeNum??'—')}</span></div>`).join('');
+ const cards=rows.map(item=>`<article class="adxcard"><div><span class="note">${number(item.rank)}</span><strong>${escape(item.title)}</strong></div>${item.tags?.length?`<p class="note">${escape(item.tags.join(' · '))}</p>`:''}<dl><div><dt>热力值</dt><dd>${escape(item.sourceMetrics.consumeNum??'—')}</dd></div><div><dt>累计热力值</dt><dd>${escape(item.sourceMetrics.totalConsumeNum??'—')}</dd></div></dl></article>`).join('');
+ return `<style>${DATA_CSS}.adxsearch input{min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}.adxrow{grid-template-columns:64px minmax(240px,1fr) 120px 140px;min-width:610px}.adxrow>span:nth-child(2){display:flex;flex-direction:column;gap:4px;white-space:normal;overflow-wrap:anywhere}.adxmobile{display:none}@media(max-width:600px){.adxdesktop{display:none}.adxmobile{display:block}.adxcard{padding:14px 16px;border-bottom:.5px solid var(--line)}.adxcard>div{display:flex;gap:12px;align-items:baseline}.adxcard strong{overflow-wrap:anywhere}.adxcard p{margin:4px 0 0 22px}.adxcard dl{display:flex;gap:28px;margin:12px 0 0 22px}.adxcard dt{color:var(--ink2);font-size:12px}.adxcard dd{margin:3px 0 0;font-variant-numeric:tabular-nums}}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'adx',admin)}</div>
+<div class="card"><div class="bar2"><div><b>ADX 短剧热力榜</b><div class="note">日榜 · 热力值来自 ADX，不代表播放量或金额</div></div><span class="sp"></span><a class="btn" href="https://adxray-app.dataeye.com/rank/playlet-popularity" target="_blank" rel="noopener noreferrer">查看来源</a></div>
+${pending}${state}${latest?`<div class="bar2"><span class="note">榜单 ${escape(latest.boardDate)} · 更新于 ${escape(time(Date.parse(latest.observedAt)))} · 共 ${number(latest.coverage.total)} 部，读取 ${number(latest.coverage.pagesRead)} 页</span></div>
+<form class="qf2 adxsearch" method="get" action="${escape(base+'/data')}"><input type="hidden" name="view" value="adx"><input name="q" value="${escape(q)}" maxlength="200" placeholder="搜索剧名或标签" aria-label="搜索 ADX 作品或标签"><button class="btn" type="submit">搜索</button></form>
+<div class="adxdesktop tw" id="list"><div class="row adxrow th"><span>排名</span><span>剧名 / 标签</span><span>热力值</span><span>累计热力值</span></div>${list||'<div class="row">没有找到作品</div>'}</div><div class="adxmobile">${cards||'<div class="row">没有找到作品</div>'}</div>${pager({page:paging.number,pages:paging.pages,href:link,anchor:''})}`:'<div class="row">还没有 ADX 榜单，连接采集端后显示实际读取的数据。</div>'}</div>`;
+}
 
 // A rank line over the last collected days (up to 7, oldest first); a day without a rank breaks the line.
 const spark=ranks=>{
@@ -342,7 +359,7 @@ const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:[
 /**
  * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
  * 绿泡泡 collector on the Mac.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, the Douyin account list and the 绿泡泡 collector status (`{error}` when one could not be read; 绿泡泡 null when the station has none), whether a login was just requested, and a notice (`bad` for a failure).
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin account status, 绿泡泡 status, login request and notice.
  * @returns {string} Page body.
  */
 export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,loginRequested=false}){
@@ -384,6 +401,7 @@ export function settingsNotice(params){
 // Beijing month-day and minute of an ISO time, for pauses and checks.
 const at=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';};
 const noRow=text=>`<div class="row" style="grid-template-columns:1fr"><span class="note">${escape(text)}</span></div>`;
+
 const postButton=(action,hidden,fields,label,kind='ghost')=>`<form method="post" action="${escape(action)}">${hidden}${Object.entries(fields).map(([name,value])=>`<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')}<button class="btn ${kind} sm" type="submit">${escape(label)}</button></form>`;
 /**
  * The Douyin accounts the station searches with: each one's state, last login check and actions, and the form that

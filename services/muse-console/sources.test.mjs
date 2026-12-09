@@ -8,7 +8,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {feedbackBody,skillsBody} from './pages/sources.mjs';
-import {dataBoardBody} from './pages/data.mjs';
+import {adxBoardBody,dataBoardBody} from './pages/data.mjs';
 import {rankChoice} from './rank-choice.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
 
@@ -68,6 +68,47 @@ test('transport failures become 502 errors without leaking text',async()=>{
 });
 
 const V=session=>({session,account:'a1',name:'甲',role:'member'});
+
+test('ADX board uses the viewer session and renders source values safely',async()=>{
+ const snapshot={boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:1,pagesRead:1},entries:[
+  {rank:1,sourceId:'9007199254740995',title:'家庭<script>',sourceMetrics:{consumeNum:'60.6w',totalConsumeNum:'130.4w'},tags:['亲情']} ]};
+ let body={configured:true,latest:snapshot,lastAttempt:null};
+ const {fetch,calls}=fake(()=>json(body));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ const received=await source.adxBoard(V('viewer'));
+ assert.equal(calls[0].url.pathname,'/api/adx/board');assert.equal(calls[0].init.headers.cookie,'c=viewer');
+ const html=adxBoardBody({base:'/console',admin:false,board:received,rows:snapshot.entries,paging:{number:1,pages:1},q:''});
+ assert.match(html,/家庭&lt;script&gt;/);assert.doesNotMatch(html,/<script>/);assert.match(html,/60\.6w/);assert.match(html,/累计热力值/);
+ const empty=adxBoardBody({base:'/console',admin:false,board:{configured:true,latest:null,lastAttempt:{status:'failed',reason:'vpn-down'}},rows:[],paging:{number:1,pages:1},q:''});
+ assert.match(empty,/尚无完整数据/);assert.doesNotMatch(empty,/显示上次完整数据/);
+ const shrunk=adxBoardBody({base:'/console',admin:false,board:{configured:true,latest:snapshot,lastAttempt:{status:'suspect',reason:'shrunk',finishedAt:'2026-12-07T01:00:00Z',detail:{total:4,previousTotal:99}}},rows:snapshot.entries,paging:{number:1,pages:1},q:''});
+ assert.match(shrunk,/疑似不全/);assert.match(shrunk,/只读到 4 条，上次完整榜单 99 条/);assert.match(shrunk,/没有替换/);assert.doesNotMatch(shrunk,/采集失败/);
+ body={configured:true,latest:{...snapshot,entries:[{...snapshot.entries[0],sourceMetrics:{consumeNum:{bad:1}}}]},lastAttempt:null};
+ await assert.rejects(source.adxBoard(V('viewer')),{code:'bad_response'});
+});
+
+test('ADX credential management forwards only the administrator request and returns no credential to the page',async()=>{
+ const {fetch,calls}=fake(({init})=>json({manageable:true,saved:init.method==='POST',updatedAt:null}));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ assert.equal((await source.adxCredentials(V('viewer'))).saved,false);
+ const value={cookieJson:'synthetic-cookie',vpnUsername:'synthetic-user',vpnPassword:'synthetic-password'};
+ const saved=await source.saveAdxCredentials(V('viewer'),value,{origin:'https://muse.test'});
+ assert.equal(saved.saved,true);assert.doesNotMatch(JSON.stringify(saved),/synthetic/);
+ assert.equal(calls[1].url.pathname,'/api/admin/adx/credentials');assert.equal(calls[1].init.headers.origin,'https://muse.test');
+ assert.deepEqual(JSON.parse(calls[1].init.body),{...value,vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
+ const cookieOnly={cookieJson:'synthetic-replacement',vpnUsername:'',vpnPassword:''};
+ await source.saveAdxCredentials(V('viewer'),cookieOnly,{origin:'https://muse.test'});
+ assert.deepEqual(JSON.parse(calls.at(-1).init.body),{...cookieOnly,vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
+ const vpnOnly={cookieJson:'',vpnUsername:'new-user',vpnPassword:'new-password'};
+ await source.saveAdxCredentials(V('viewer'),vpnOnly,{origin:'https://muse.test'});
+ assert.deepEqual(JSON.parse(calls.at(-1).init.body),{...vpnOnly,vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
+ const profile={vpnConfig:'synthetic-config',vpnCa:'synthetic-ca',vpnCert:'synthetic-cert',vpnKey:'synthetic-key'};
+ await source.saveAdxCredentials(V('viewer'),{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile},{origin:'https://muse.test'});
+ assert.deepEqual(JSON.parse(calls.at(-1).init.body),{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
+ for(const broken of [{...profile,vpnKey:''},{...profile,vpnConfig:'x'.repeat(32_769)},{...profile,vpnCa:'x'.repeat(16_385)},{...profile,vpnCert:7}])await assert.rejects(source.saveAdxCredentials(V('viewer'),{cookieJson:'cookie',vpnUsername:'',vpnPassword:'',...broken},{origin:'https://muse.test'}),{code:'invalid'});
+ await assert.rejects(source.saveAdxCredentials(V('viewer'),{cookieJson:'',vpnUsername:'one',vpnPassword:''},{origin:'https://muse.test'}),{code:'invalid'});
+ await assert.rejects(source.saveAdxCredentials(V('viewer'),{cookieJson:'',vpnUsername:'',vpnPassword:''},{origin:'https://muse.test'}),{code:'invalid'});
+});
 function station(extra={}){
  return fake(({url,init})=>{
   if(init.headers.cookie==='c=bad')return json({error:'x'},403);

@@ -1,0 +1,13 @@
+[Unit]
+Description=Example schedule for the Muse ADX daily heat collection
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+# A different minute every day, so ADX does not see a visit at the same second each morning.
+RandomizedDelaySec=1800
+AccuracySec=1min
+Persistent=true
+Unit=muse-adx-collector.service
+
+[Install]
+WantedBy=timers.target
