@@ -182,6 +182,38 @@ it('answers arguments that do not fit the station\'s choices with what does, wit
   }
 })
 
+it('refuses a category when the station offers conflicting entries for a list ID', async () => {
+  const f = await fixture()
+  f.station.rankOptions.mockResolvedValueOnce({ ...options, platforms: options.platforms.map(platform => platform.id !== 'hongguo'
+    ? platform
+    : { ...platform, lists: [
+      { id: '综合收藏榜', label: '真人收藏', category: 'real', kind: 'board' },
+      ...platform.lists,
+    ] }) })
+
+  expect((await f.rank({ category: 'AI剧', list: '综合收藏' })).value).toMatchObject({
+    code: 'invalid-input', guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。',
+  })
+  expect(f.station.rankBoard).not.toHaveBeenCalled()
+})
+
+it('refuses a list from a second platform entry when the same platform ID does not offer it', async () => {
+  const f = await fixture()
+  f.station.rankOptions.mockResolvedValueOnce({ ...options, defaults: { platform: 'hongguo', list: 'all' },
+    platforms: [...options.platforms, { id: 'hongguo', label: '红果专版', categories: true, defaultList: 'exclusive',
+      lists: [{ id: 'exclusive', label: '专版榜单', category: null, kind: 'board' }] }] })
+
+  expect((await f.rank({ platform: '红果专版', list: '专版榜单' })).value).toMatchObject({
+    code: 'invalid-input', guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。',
+  })
+  expect(f.station.rankBoard).not.toHaveBeenCalled()
+})
+
+it('counts an incomplete date range as zero days', () => {
+  expect(rankSpanDays(null, '2026-11-30')).toBe(0)
+  expect(rankSpanDays('2026-11-30', null)).toBe(0)
+})
+
 it('reads a day without a year as the latest such day, and tells the model what each station failure means', async () => {
   const f = await fixture()
   f.station.rankBoard.mockResolvedValueOnce(board({ period: 'day', start: '2025-12-31', end: '2025-12-31', daysInPeriod: 1,

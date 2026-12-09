@@ -372,7 +372,7 @@ function rankFilterOf(options: MuseRankOptions, args: RankArgs, today: string): 
   }
   switch (rankFilterProblem(options, filter)) {
     case undefined: return { filter }
-    case 'range': return { guidance: `起止最多 ${options.maxRangeDays} 天，现在是 ${rankSpanDays(filter.from ?? '', filter.to ?? '')} 天。` }
+    case 'range': return { guidance: `起止最多 ${options.maxRangeDays} 天，现在是 ${rankSpanDays(filter.from, filter.to)} 天。` }
     case 'page': return { guidance: `limit 是 1 到 ${RANK_PAGE_MAX}，page 从 1 开始，q 最多 ${RANK_QUERY_MAX} 字。` }
     case 'list': case 'category': case 'dates': return { guidance: '平台、榜单、大类或日期对不上数据站的选项，换一个再试。' }
   }
@@ -449,14 +449,10 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
       page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
     },
     output: {
-      schema: { type: 'json' },
+      schema: { type: 'object', additionalProperties: true },
       // The card is for the person's screen; the model reads the result without it.
-      render: (_args, value) => {
-        if (typeof value !== 'object' || value === null || Array.isArray(value)) return [{ type: 'text', text: JSON.stringify(value) }]
-        const { card: _card, ...result } = value
-        return [{ type: 'text', text: JSON.stringify(result) }]
-      },
-      presentationMeta: (_args, value) => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value['card'] : undefined),
+      render: (_args, { card: _card, ...result }) => [{ type: 'text', text: JSON.stringify(result) }],
+      presentationMeta: (_args, value) => value['card'],
     },
     presentCall: args => ({ card: 'generic', title: [args.platform ?? '红果', args.list ?? '全部收录', args.category].filter(Boolean).join(' · '), kind: 'read' }),
     presentResult: (_args, result) => {
