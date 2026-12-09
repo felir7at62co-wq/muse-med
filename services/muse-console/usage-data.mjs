@@ -13,7 +13,8 @@ import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} 
 import {spentQuery,spentByRow,whoFor} from './spent.mjs';
 import {pageOf} from './html.mjs';
 
-const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
+const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000,DAY_READS=8;
+const beijingDate=at=>new Date(at+28_800_000).toISOString().slice(0,10);
 const q=encodeURIComponent;
 const isEstimate=charge=>charge.state==='estimated'||['ratio','estimate','quote'].includes(charge.basis);
 
@@ -37,6 +38,24 @@ async function chargesIn(read,account,from,to){
   if(items.length>=CHARGE_CAP||answer.next===before&&(answer.next_key??null)===key)return {items,partial:true};
   before=answer.next;key=answer.next_key??null;
  }
+}
+
+/**
+ * Each day's money and units by service. `/summary` groups by one thing at a time, so every day with calls is one read,
+ * `DAY_READS` of them at once.
+ * @param {(path:string)=>Promise<{rows?:object[]}|null>} read Ledger read; null when it could not be read.
+ * @param {{who:string,from:number,to:number}} input Whose, and the range. @param {Array<{key:string,calls:number,fen:number}>} days Ledger days.
+ * @returns {Promise<Array<{dayStart:number,kinds:Record<string,{fen:number,units:number}>}>>} Every day of the range; one without calls has no kinds.
+ */
+async function daysByKind(read,{who,from,to},days){
+ const active=new Set(days.filter(row=>row.calls>0||row.fen).map(row=>row.key));
+ const series=daySeries({from,to},days).map(item=>({dayStart:item.dayStart,kinds:{}}));
+ const wanted=series.filter(item=>active.has(beijingDate(item.dayStart)));
+ for(let at=0;at<wanted.length;at+=DAY_READS)await Promise.all(wanted.slice(at,at+DAY_READS).map(async item=>{
+  const answer=await read('/api/muse/credit/summary?by=kind&who='+q(who)+'&from='+Math.max(from,item.dayStart)+'&to='+Math.min(to,item.dayStart+DAY));
+  for(const row of answer?.rows??[])item.kinds[row.key]={fen:row.fen,units:row.units??0};
+ }));
+ return series;
 }
 
 /**
@@ -89,7 +108,7 @@ const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id=
  * Everything one 用量 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},span:{from:number,to:number},
  *  chatTokens:(accounts:string[]|null)=>{total:number,models:Map<string,number>},focusAccount?:string|null}} input Gateway read, the query (`who` an account or `wallet` a department or group wallet id), the range and the chat token reader (the console's own request records).
- * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany, loose, page}`; `error` is a Chinese sentence when the ledger could not be read, `spent` is the window's settled money from `spent.mjs`, `loose` is `loose=1` in the query (list the people the tree puts under no department or group row) and `page` the page of people asked for (`page`, from 1).
+ * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, daily, tokens, partial, hasCompany, loose, page}`; `daily` is `daysByKind` for a person and null otherwise, `error` is a Chinese sentence when the ledger could not be read, `spent` is the window's settled money from `spent.mjs`, `loose` is `loose=1` in the query (list the people the tree puts under no department or group row) and `page` the page of people asked for (`page`, from 1).
  */
 export async function usageLedger({read,params,names,span,chatTokens,focusAccount=null}){
  const deptName=deptNameOf(names);
@@ -130,10 +149,11 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:allRows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
+ const daily=person?await daysByKind(quiet,{who,from,to},days?.rows??[]):null;
  return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,retired:showRetired,retiredCount,loose:params.get('loose')==='1',page:pageOf(params),
   services:allServices(figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial})).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
-  days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};
+  days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),daily,tokens};
 }
 
 /** The days of a range as Beijing dates with their money, empty days included (at most 62). @param {{from:number,to:number}} span Range. @param {Array<{key:string,fen:number}>} days Ledger days. @returns {Array<{dayStart:number,fen:number}>} Series. */

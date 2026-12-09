@@ -18,7 +18,7 @@ async function serve(t,credit,lines=[]){
   redirect:(res,location)=>{res.writeHead(303,{location});res.end();}});
  const server=createServer(async (req,res)=>{
   const session=req.headers['x-fixture-session'],viewer=owners[session],url=new URL(req.url,origin);
-  const ctx={viewer:{session},me:viewer,scope:{role:viewer.role},names,now,config:{publicOrigin:origin}};
+  const ctx={viewer:{session},me:viewer,scope:viewer.role==='owner'?{role:'owner',all:true,sees:null}:{role:viewer.role,all:false,sees:new Set(['u2','u3'])},names,now,config:{publicOrigin:origin}};
   try{
    if(req.method==='GET')await routes.page(res,ctx,{params:url.searchParams});
    else if(url.pathname==='/console/quota/grant')await routes.grantPost(req,res,ctx);
@@ -199,6 +199,9 @@ test('the list shows 50 people a page and every link and form returns to the pag
  const opened=await (await app.get(root+'?who='+target)).text();
  assert.match(opened,/人员详情/);
  assert.ok(listed(opened).includes(target),'a linked person opens on the page that holds them');
+ const usage='href="/console/usage/person?id='+target+'"';
+ assert.ok(rowOf(second,target).includes(usage),'a name opens the 用量 page of that person');
+ assert.ok(opened.match(/<dialog[^]*?<\/dialog>/)[0].includes(usage),'and so does the detail');
  const back=opened.match(/data-back="([^"]+)"/)[1].replaceAll('&amp;','&');
  assert.equal(new URL(back,origin).searchParams.get('page'),'2','closing returns to that page');
  const grant=await (await app.get(root+'?grant='+target)).text();

@@ -1,6 +1,6 @@
 /** The quota browser routes. Gateway authorization and the ledger own every transfer. */
 import {randomBytes} from 'node:crypto';
-import {manages} from './access.mjs';
+import {canSee,manages} from './access.mjs';
 import {creditData,fenOfYuan,personCreditData,walletId} from './credit-data.mjs';
 import {formToken,readForm} from './forms.mjs';
 import {yuan} from './html.mjs';
@@ -97,7 +97,7 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect,audit}){
   }
   const recipient=completed?.account?data.rows?.find(row=>row.account===completed.account):null;
   const done=completed?`${completed.op==='take'?'已收回':'已加额度'} ${yuan(completed.fen/100)}${recipient?' · '+recipient.label:''}`:null;
-  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data:{...data,...spending},query,range,notice,done,detail,grant,newId,isDisabled:ctx.names.isDisabled}),data.error&&code===200?502:code);
+  render(res,ctx,quotaBody({base,csrf:csrf(ctx),data:{...data,...spending},query,range,notice,done,detail,grant,newId,isDisabled:ctx.names.isDisabled,canOpen:id=>canSee(ctx.scope,id)}),data.error&&code===200?502:code);
  }
 
  async function grantPost(req,res,ctx){

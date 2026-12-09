@@ -2,7 +2,7 @@
  * Usage pages (overview and one person), read from the gateway's money ledger, and the old monthly quota page bodies
  * (no longer routed). Bodies only; the shell comes from `layout` in html.mjs. Amounts are fen; chat also shows tokens.
  */
-import {escape,number,yuan,time,day,percent,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
+import {escape,number,yuan,time,day,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
 import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
@@ -26,6 +26,7 @@ a.line,a.who{text-decoration:none;color:inherit}
 .qform{display:flex;gap:6px;align-items:center;justify-content:flex-end}.qform input{width:92px;height:30px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;text-align:right}
 .qform .btn{height:30px;padding:0 10px}.state{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.state.warn{color:var(--amber)}.state.bad{color:var(--danger)}.state.ok{color:var(--ink2)}
 .qf{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px}.qf select,.qf input{height:32px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+:root{--k-other:#8c8c8c}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px}.tiles .stat{padding:12px;justify-content:flex-start}.tiles .sl{display:flex;align-items:center;gap:6px}.tiles .sv{font-size:18px;line-height:26px;white-space:normal}.tiles .idle{opacity:.45}.tiles .stat:first-child:nth-last-child(2n+1){grid-column:auto}
 .log{display:grid;grid-template-columns:110px minmax(0,1fr) minmax(120px,auto);gap:14px;padding:10px 16px;border-top:.5px solid var(--line);font-size:13px}
 .s6{grid-template-columns:1.3fr 1fr 1fr 1fr 1fr 1fr}.stat .sub{font-size:12px;line-height:18px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:normal}.sv.warn{color:var(--amber)}
 .ban1{display:flex;align-items:center;gap:10px;padding:12px 16px;color:var(--danger)}.ban1 .dot{flex:none;justify-self:auto}
@@ -60,19 +61,12 @@ function stackedChart(series,{kinds,key=kind=>kind.id,format}){
   const parts=kinds.filter(kind=>value(item,kind)>0).map(kind=>`<i style="background:${kind.color};flex:${value(item,kind)} 1 0"></i>`).join('');
   return `<span class="col" data-key="${item.dayStart}" title="${escape(label)}" role="img" aria-label="${escape(label)}"><span class="stk" style="height:${(total/top*100).toFixed(1)}%">${parts}</span></span>`;
  }).join('');
- const xs=series.map((item,index)=>`<span>${index%7===0||index===n-1?escape(day(item.dayStart)):''}</span>`).join('');
+ const xs=series.map((item,index)=>`<span>${index===n-1||index%7===0&&n-1-index>2?escape(day(item.dayStart)):''}</span>`).join('');
  return `<div class="plot"><div class="yax" aria-hidden="true"><span style="bottom:0%">${escape(format(0).replace(/\.00$/,''))}</span><span style="bottom:50%">${escape(format(top/2).replace(/\.00$/,''))}</span><span style="bottom:100%">${escape(format(top).replace(/\.00$/,''))}</span></div>
 <div class="area"><span class="grid base" style="bottom:0%"></span><span class="grid" style="bottom:50%"></span><span class="grid" style="bottom:100%"></span><div class="bars">${bars}</div></div></div>
 <div class="xax" aria-hidden="true">${xs}</div>`;
 }
 const MEDIA=KINDS.slice(1),CHAT=KINDS[0];
-// The two day charts: paid generation in money, chat in tokens; each only when its kinds are shown.
-function dayCharts(series,showKinds,{title}){
- const media=MEDIA.filter(kind=>showKinds.includes(kind.id)),chat=showKinds.includes('language');
- return (media.length?`<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>${title}生成花费</b><span class="sp"></span>${legend(media.map(kind=>kind.id))}</div>${stackedChart(series,{kinds:media,format:fen})}</div>`:'')
-  +(chat?`<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>${title}聊天 tokens</b><span class="sp"></span>${legend(['language'])}</div>${stackedChart(series,{kinds:[CHAT],key:()=>'tokens',format:value=>value?tokenText(value):'0'})}</div>`:'');
-}
-const cacheShare=tokens=>tokens.input?' · 缓存 '+percent(tokens.cacheRead,tokens.input):'';
 
 const legend=showKinds=>KINDS.filter(kind=>showKinds.includes(kind.id)).map(kind=>`<span class="leg"><span class="sw" style="background:${kind.color}"></span>${kind.label}</span>`).join('');
 const splitBar=(split,lead)=>`<span class="kbar">${MEDIA.map(kind=>split[kind.id]>0?`<i style="background:${kind.color};width:${lead?(100*split[kind.id]/lead).toFixed(1):0}%"></i>`:'').join('')}</span>`;
@@ -117,6 +111,31 @@ const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
 const breakdowns=(data,span)=>`<div class="cgrid">${serviceTable(data)}${ledgerTable('模型',data.models,{kind:'model',tokens:data.tokens})}${ledgerTable('机器人',data.bots)}</div>${dayChart(daySeries(span,data.days))}`;
 const noData='<p class="note" style="padding:10px 16px">没有记录</p>';
+// ---- One person ----
+const colorOf=kind=>KIND_COLOR[kind]??'var(--k-other)';
+// The services the day chart tells apart, in this order; the rest share one grey series.
+const DAY_SERIES=[{id:'chat',label:'语言模型',color:colorOf('chat')},{id:'image',label:'生图',color:colorOf('image')},{id:'video',label:'视频',color:colorOf('video')},{id:'other',label:'其他',color:colorOf('other')}];
+const chartCard=(title,series,kinds,format,keys=[])=>`<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>${title}</b><span class="sp"></span>${keys.map(kind=>`<span class="leg"><span class="sw" style="background:${kind.color}"></span>${kind.label}</span>`).join('')}</div>${stackedChart(series,{kinds,format})}</div>`;
+// Money per day stacked by service, then chat tokens per day; a chart with nothing in it is left out.
+function personCharts(daily){
+ const money=daily.map(item=>{
+  const sums={dayStart:item.dayStart};
+  for(const [kind,{fen:value}] of Object.entries(item.kinds)){const id=KIND_COLOR[kind]?kind:'other';sums[id]=(sums[id]??0)+value;}
+  return sums;
+ });
+ const spent=DAY_SERIES.filter(kind=>money.some(item=>item[kind.id]>0));
+ const tokens=daily.map(item=>({dayStart:item.dayStart,tokens:item.kinds.chat?.units??0}));
+ return (spent.length?chartCard('每天花费',money,spent,ledgerFen,spent):'')
+  +(tokens.some(item=>item.tokens>0)?chartCard('每天聊天 tokens',tokens,[{id:'tokens',label:'tokens',color:colorOf('chat')}],value=>value?tokenText(value):'0'):'');
+}
+// One tile per service: its money in the range and how much of it was used.
+const serviceTiles=data=>`<div class="tiles">${data.services.map(item=>`<div class="stat${item.idle?' idle':''}"><span class="sl"><span class="sw" style="background:${colorOf(item.key)}"></span>${escape(item.label)}</span><span class="sv">${item.idle?'—':moneyText(item)}</span><span class="sub">${item.idle?'—':escape(usedText(item,{tokens:data.tokens}))}</span></div>`).join('')}</div>`;
+// A list drawn as bars against its largest amount.
+function barList(title,list,{color,used}){
+ if(!list.length)return '';
+ const shown=list.slice(0,30),lead=Math.max(...shown.map(item=>item.fen),0);
+ return `<div class="card"><div class="bh"><b>${title}</b></div><div class="rows">${shown.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${escape(item.key??'—')}</b><span>${escape(used(item))}</span></span><span class="sb"><i style="background:${color(item)};width:${lead>0?(100*item.fen/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${moneyText(item)}</b></span></div>`).join('')}</div></div>`;
+}
 /** People rows the usage tree lists on one page. */
 const PEOPLE_PAGE=50;
 const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间');
@@ -172,20 +191,22 @@ ${lines.length?`<div class="card" id="usage-tree"><div class="tw"><div class="ro
 }
 
 /**
- * One person's usage (我的用量 for the person themself) from the money ledger.
- * @param {{base:string,person:{id:string,name:string,department?:string},range:string,ranges:object[],span:{from:number,to:number},data:object,projects?:object[],recordsHref:string,backHref:string|null,projectHref?:(name:string)=>string}} input Person, range and the ledger figures.
+ * One person's usage (我的用量 for the person themself) from the money ledger: the wallet figures, a tile per service,
+ * money and chat tokens per day, the models and Bots as bars, and the dramas the generation money went to.
+ * @param {{base:string,person:{id:string,name:string,department?:string},range:string,ranges:object[],span:{from:number,to:number},data:object,projects?:object[],recordsHref:string,backHref:string|null,quotaHref?:string|null,projectHref?:(name:string)=>string}} input Person, range and the ledger figures; `quotaHref` opens the person on 额度管理 (null for a viewer who does not manage 额度).
  * @returns {string} Page body.
  */
-export function personBody({base,person,range,ranges,span,data,projects=[],recordsHref,backHref,projectHref=name=>base+'/project?p='+encodeURIComponent(name)}){
+export function personBody({base,person,range,ranges,data,projects=[],recordsHref,backHref,quotaHref=null,projectHref=name=>base+'/project?p='+encodeURIComponent(name)}){
  const link=changes=>base+'/usage/person?'+new URLSearchParams({id:person.id,range,...data.retired?{state:'disabled'}:{},...changes});
  const top=projects[0]?.totalFen||1;
  const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
+ const figures=()=>data.services.length||data.models.length?`${serviceTiles(data)}${personCharts(data.daily??[])}
+<div class="two-col">${barList('用了哪些模型',data.models,{color:item=>colorOf(item.units[0]?.kind),used:item=>usedText(item,{kind:'model',tokens:data.tokens})})}${barList('机器人',data.bots,{color:()=>'var(--k-other)',used:item=>usedText(item)})}</div>`:`<div class="card">${noData}</div>`;
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
-<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?'<span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
+<div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?'<span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${quotaHref?`<a class="btn" href="${escape(quotaHref)}">额度</a>`:''}<a class="btn" href="${escape(recordsHref)}">生成记录</a>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range):''}
-${focus?`<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}<div><a class="btn" href="${escape(recordsHref)}">生成记录</a></div></div>`:''}
+${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range)+figures():''}
 ${projectLines.length?`<div class="card"><div class="bh"><b>花在哪些剧上</b><span class="sp"></span>${legend(['image','video'])}</div><div class="rows">${projectLines.join('')}</div></div>`:''}`;
 }
 

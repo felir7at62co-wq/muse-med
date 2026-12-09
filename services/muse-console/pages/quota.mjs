@@ -18,7 +18,7 @@ export const QUOTA_CSS=`
 .quota-table th{height:38px;background:var(--head);color:var(--ink2);font-size:12px;font-weight:500;white-space:nowrap}.quota-table td{height:58px;min-width:0}
 .quota-table :is(th,td):first-child{padding-left:16px}.quota-table :is(th,td):last-child{padding-right:16px;text-align:right}
 .quota-table .num{text-align:right}.quota-table .two>*{white-space:normal;overflow-wrap:anywhere}.quota-table .two .quota-org{color:var(--ink);font-size:13px}
-.quota-money{font-variant-numeric:tabular-nums;white-space:nowrap}.quota-money.bad{color:var(--danger)}.quota-money.warn{color:var(--amber)}.quota-table .mobile-label{display:none}
+.quota-who{color:inherit;text-decoration:none}.quota-who:hover b{text-decoration:underline;text-underline-offset:2px}.quota-money{font-variant-numeric:tabular-nums;white-space:nowrap}.quota-money.bad{color:var(--danger)}.quota-money.warn{color:var(--amber)}.quota-table .mobile-label{display:none}
 .quota-card .bh{padding-bottom:10px}.quota-empty{text-align:center;padding:22px 16px 24px}.quota-empty .btn{margin-top:7px}
 .quota-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:.5px solid var(--line);padding:8px 16px}
 .quota-footer summary{cursor:pointer}.quota-footer p{padding-block:4px}.quota-success{background:color-mix(in srgb,var(--green) 13%,transparent)}
@@ -58,6 +58,8 @@ const field=(name,value)=>`<input type="hidden" name="${name}" value="${escape(v
 const account=row=>`<span class="who"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span><span class="two"><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}<span>${escape(row.username)}</span></span></span>`;
 const place=row=>`${row.department} · ${row.team}`;
 const rowAnchor=accountId=>'quota-person-'+accountId;
+// A person's own 用量 page, the one 用户管理 opens too.
+const usageHref=(base,accountId)=>base+'/usage/person?id='+encodeURIComponent(accountId);
 const link=(href,label,style='')=>`<a class="btn${style?' '+style:''}" href="${escape(href)}">${label}</a>`;
 const kv=(label,value,cls='')=>`<div><dt>${label}</dt><dd${cls?` class="${cls}"`:''}>${escape(value)}</dd></div>`;
 const note=text=>text?`<p class="notice" role="alert">${escape(text)}</p>`:'';
@@ -94,10 +96,10 @@ ${field('csrf',csrf)}${field('at',query)}${confirming?field('ticket',ticket):fie
 /**
  * Default quota view, including search, one page of the list and one opened person or reviewed grant. An opened person
  * without `page` in the query shows the page holding them, and every link and return form keeps the page shown.
- * @param {object} options Shared shell data, filtered ledger data, disabled-account lookup and optional dialog state.
+ * @param {object} options Shared shell data, filtered ledger data, disabled-account lookup, optional dialog state and `canOpen`, whether the viewer may open an account's 用量 page.
  * @returns {string} Page body.
  */
-export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId,isDisabled=()=>false}){
+export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId,isDisabled=()=>false,canOpen=()=>false}){
  const overview=filterQuotaPeople(data.rows??[],query,{focus:detail?.row.account??grant?.person.account??null});
  if(overview.page.number>1&&!query.has('page')){query=new URLSearchParams(query);query.set('page',String(overview.page.number));}
  const href=(changes={})=>{
@@ -113,7 +115,7 @@ export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,n
  const spent=accountId=>data.spent?data.spent.get(accountId)??0:null;
  const metric=(key,label,value,extra='')=>`<a class="stat" href="${escape(href({status:key,page:null}))}"${status===key?' aria-current="true"':''}><span class="sl">${label}</span><span class="sv${key==='attention'?' warn':''}">${number(value)} <small class="sl">人</small></span>${extra?`<span class="sl">${extra}</span>`:''}</a>`;
  const amount=(label,value,tone='')=>`<td role="cell" class="num"><span class="mobile-label">${label}</span><span class="quota-money${tone?' '+tone:''}">${money(value)}</span></td>`;
- const rows=overview.shown.map(row=>`<tr role="row" id="${escape(rowAnchor(row.account))}" data-account="${escape(row.account)}"><td role="cell" class="person-cell">${account(row)}</td>
+ const rows=overview.shown.map(row=>`<tr role="row" id="${escape(rowAnchor(row.account))}" data-account="${escape(row.account)}"><td role="cell" class="person-cell">${canOpen(row.account)?`<a class="quota-who" href="${escape(usageHref(base,row.account))}" title="看用量">${account(row)}</a>`:account(row)}</td>
 <td role="cell" class="place-cell"><span class="two"><span class="quota-org">${escape(row.department)}</span><span>${escape(row.team)}</span></span></td>
 ${amount('可用余额',row.wallet?.left,row.state==='low'?'warn':['overdrawn','empty'].includes(row.state)?'bad':'')}${amount('已花',spent(row.account))}${amount('冻结中',row.wallet?.held)}
 <td role="cell" class="status-cell">${row.reclaimOnly?pill('off','仅可收回'):pill(...walletWords(row.state,data.mode))}</td><td role="cell" class="action-cell"><div class="quota-row-actions">${link(href({who:row.account}),row.reclaimOnly?'收回':'详情','ghost sm')}${row.source?link(href({grant:row.account}),'加额度','sm'):''}</div></td></tr>`).join('');
@@ -139,7 +141,7 @@ ${pager({page:overview.page.number,pages:overview.page.pages,href:page=>href({pa
 <footer class="quota-footer note"><details><summary>查看金额口径</summary><p>额度就是收到的钱。已花为所选期间的已结算金额。可用余额和冻结中为当前钱包金额。余额偏低为大于 ¥0 且不超过 ¥100。</p></details></footer></section>`;
  const details=detail?dialog('人员详情',`<div class="quota-dialog-content"><div class="quota-inset">${account(detail.row)}<p class="note">${escape(place(detail.row))}</p></div>
 <dl class="quota-kv quota-inset">${kv('可用余额',money(detail.row.wallet?.left))}${kv('已花',money(spent(detail.row.account)))}${kv('冻结中',money(detail.row.wallet?.held))}${kv('收到',money(detail.row.wallet?.received))}${kv('发出',money(detail.row.wallet?.given))}${kv('近 7 天已花',money(detail.weekFen))}</dl>
-${detail.row.source?`<div>${link(href({grant:detail.row.account}),'加额度','dark sm')}</div>`:''}
+<div class="quota-row-actions" style="justify-content:flex-start">${detail.row.source?link(href({grant:detail.row.account}),'加额度','dark sm'):''}${canOpen(detail.row.account)?link(usageHref(base,detail.row.account),'看用量','sm'):''}</div>
 ${creditPanel({base,csrf,focus:detail,row:detail.row,newId:newId(),values:detail.values,at:new URLSearchParams({...Object.fromEntries(query),who:detail.row.account}),isDisabled})}</div>`,href({})+'#'+rowAnchor(detail.row.account),'quota-detail'):'';
  return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${retiredLink}${ranges}${link(href({view:'pools'}),'资金池')}</div>
 ${note(notice)}${note(data.spendError)}${note(data.recoveryError)}${done?`<p class="notice quota-success" role="status">${escape(done)}</p>`:''}${data.error?note(data.error):list}

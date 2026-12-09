@@ -18,9 +18,26 @@ test('a person sees money by service from the ledger: units next to ¥, 估 on c
  const {data,span}=await run('c','','u3');
  const html=personBody({base:'/console',person:{id:'u3',name:'丙'},range:'month',ranges,span,data,recordsHref:'/r',backHref:null});
  assert.match(html,/收到<\/span><span class="sv">¥1,500.00/);assert.match(html,/剩<\/span><span class="sv big">¥100.00/);
- assert.match(html,/语言模型[^]*?5,000 tokens/);assert.match(html,/生图[^]*?2 张[^]*?¥0.8000 <small class="est">估<\/small>/,'a list price not yet checked against the bill is 估');
- assert.match(html,/视频[^]*?15 秒[^]*?¥3.00 <small class="est">估<\/small>/,'a quote is marked 估');
- assert.match(html,/搜索[^]*?未定价/);assert.doesNotMatch(html,/没分|未分配|本月生成额度/);
+ const tile=name=>html.match(new RegExp(name+'</span><span class="sv">(.*?)</span><span class="sub">(.*?)</span>'))?.slice(1)??[];
+ assert.equal(tile('语言模型')[1],'5,000 tokens');
+ assert.deepEqual(tile('生图'),['¥0.8000 <small class="est">估</small>','2 张'],'a list price not yet checked against the bill is 估');
+ assert.deepEqual(tile('视频'),['¥3.00 <small class="est">估</small>','15 秒'],'a quote is marked 估');
+ assert.equal(tile('搜索')[0],'未定价');assert.doesNotMatch(html,/没分|未分配|本月生成额度/);
+});
+
+test('a person page draws each day by service: money stacked and chat tokens, one more ledger read per day with calls',async()=>{
+ const ledger=createFakeLedger(),asked=[];
+ const read=async path=>{asked.push(path);const answer=await ledger.credit('c',path);if(path.includes('by=kind'))answer.body.rows=answer.body.rows.map(row=>row.key==='chat'?{...row,units:6000}:row);return answer;};
+ const now=Date.now(),span={from:now-6*86_400_000,to:now+1};
+ const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens,focusAccount:'u3'});
+ assert.equal(data.daily.length,7);
+ assert.deepEqual(data.daily.filter(item=>Object.keys(item.kinds).length).map(item=>item.kinds.chat),[{fen:12.5,units:6000}]);
+ assert.equal(asked.filter(path=>path.includes('by=kind')).length,2,'the whole range, then the one day with calls');
+ const html=personBody({base:'/console',person:{id:'u3',name:'丙'},range:'month',ranges,data,recordsHref:'/r',backHref:null,quotaHref:'/console/quota?who=u3'});
+ assert.match(html,/<b>每天花费<\/b>[^]*?语言模型[^]*?生图[^]*?视频[^]*?其他/);
+ assert.match(html,/<b>每天聊天 tokens<\/b>/);
+ assert.match(html,/<b>用了哪些模型<\/b>[^]*?deepseek-v4/);
+ assert.match(html,/href="\/console\/quota\?who=u3">额度</);
 });
 
 test('an unknown ledger kind still shows under its raw kind, counted in calls',async()=>{
