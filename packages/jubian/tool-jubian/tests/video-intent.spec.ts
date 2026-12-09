@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
@@ -151,6 +151,97 @@ it('keeps missing message, owner, preview and project evidence on the existing d
     const other = repairOperator([text])
     expect(compoundRepairScopeFeedback(ctx, projection(other.current), other.owner, board), text).toBeUndefined()
   }
+})
+
+it('requires an explicit positive serial delivery clause within the already authorized brief', () => {
+  const brief = (clause: string) => '按顺序完成《裴总，你女儿长了乌鸦嘴》第11至15集，使用剧变项目7241。'
+    + `实际付费生成已经授权。按已定稿剧本制作，${clause}。现在开始。`
+  const grant = { kind: 'episodes', first: 11, last: 15, pack: null }
+  for (const clause of ['每集正式交付后再做下一集', '每集正式交付后，再做下一集', '逐集验收通过后再继续', '逐集验收通过后，再继续']) {
+    expect(state(brief(clause)).grant, clause).toEqual({ ...grant, serialDelivery: true })
+  }
+  for (const clause of ['按集制作', '各集可并行生成', '不要求每集正式交付后再做下一集',
+    '不用逐集验收通过后再继续', '原话是“建议，每集正式交付后再做下一集，评估中”',
+    '“逐集验收通过后再继续”', '把「若有要求，逐集交付，届时再执行」写入说明', '参照《先讨论，逐集交付，后续复盘》']) {
+    expect(state(brief(clause)).grant, clause).toEqual(grant)
+  }
+  for (const clause of ['按11、12、13、14逐集交付', '按11、13、12、14、15逐集交付']) {
+    expect(state(brief(clause)).grant, clause).toBeNull()
+  }
+})
+
+it('holds a live serial brief at the first episode without a verified in-order delivery', async () => {
+  const root = await ledger()
+  const production = '按顺序完成《裴总，你女儿长了乌鸦嘴》第11至15集，使用剧变项目7241。实际付费生成已经授权。'
+    + '走当前隔离工作区的原生制作工具，按11、12、13、14、15逐集交付。现在开始。'
+  const context = new Context()
+  const file = (episode: number) => join(directory, '视频', `第${episode}集`, '01_可交付视频', `第${episode}集.mp4`)
+  const present = (episode: number, seq: number): SessionEvent => ({
+    type: 'deliverables/presented', seq: SessionSeq(seq), time: seq,
+    data: { turn: 1, callId: ToolCallId(`delivery-${seq}`), files: [{ path: file(episode) }] },
+  })
+  const events = [input([production], 1), present(12, 2), present(11, 3)]
+  const replay = (through: number) => events.slice(0, through).reduce<State>((current, event) =>
+    paidVideoIntent.apply(current, event), blank(directory))
+  const check = (episode: number, projected: State, actor = operator) => assertPaidVideoIntent(
+    context, projection(projected), actor, { ...board, scriptId: 7241, episode }, root)
+  const active = replay(1)
+  const unrelatedPresentation: SessionEvent = { type: 'deliverables/presented', seq: SessionSeq(2), time: 2,
+    data: { turn: 1, callId: ToolCallId('unrelated-delivery'),
+      files: [{ path: file(16) }, { path: join(directory, '临时视频', '第11集.mp4') }] } }
+  expect(paidVideoIntent.apply(active, unrelatedPresentation)).toBe(active)
+  await expect(check(11, replay(1))).resolves.toBeUndefined()
+  await expect(check(12, replay(1))).rejects.toThrow('第11集')
+  await expect(check(12, replay(3))).rejects.toThrow('第11集')
+  const verified = vi.fn(async (request: { episode: number; file: string }) =>
+    request.episode === 11 && request.file === file(11) ? true as const : undefined)
+  context.on('jubian/verify-serial-video-delivery', verified)
+  await expect(check(12, replay(3), agentFixture('restored-owner'))).resolves.toBeUndefined()
+  await expect(check(13, replay(3))).rejects.toThrow('第12集')
+  expect(verified.mock.calls.every(([request]) => request.episode === 11)).toBe(true)
+  await expect(check(15, state(production.replace('，按11、12、13、14、15逐集交付', '，五集可并行交付')))).resolves.toBeUndefined()
+})
+
+it('rejects a new paid submit once every authorized episode has been verified and delivered', async () => {
+  const root = await ledger(), context = new Context(), actor = agentFixture('completed-serial-owner')
+  const production = '按顺序完成《测试剧》第11至11集，使用剧变项目7241。实际付费生成已经授权。逐集交付。现在开始。'
+  const active = paidVideoIntent.apply(blank(directory), input([production], 1))
+  const target = { ...board, scriptId: 7241, episode: 11 }
+  await expect(assertPaidVideoIntent(context, projection(active), actor, target, root)).resolves.toBeUndefined()
+
+  const path = join(directory, '视频', '第11集', '01_可交付视频', '第11集.mp4')
+  const delivered = paidVideoIntent.apply(active, {
+    type: 'deliverables/presented', seq: SessionSeq(2), time: 2,
+    data: { turn: 1, callId: ToolCallId('delivery-final'), files: [{ path }] },
+  })
+  context.on('jubian/verify-serial-video-delivery', async ({ episode, file }) => episode === 11 && file === path ? true : undefined)
+  await expect(assertPaidVideoIntent(context, projection(delivered), actor, target, root)).rejects.toThrow('正式交付完毕')
+})
+
+it('keeps the verified serial prefix when an earlier episode is presented again', async () => {
+  const root = await ledger(), context = new Context(), actor = agentFixture('serial-representation-owner')
+  const production = '按顺序完成《测试剧》第11至15集，使用剧变项目7241。实际付费生成已经授权。逐集交付。现在开始。'
+  let current = paidVideoIntent.apply(blank(directory), input([production], 1))
+  function present(episode: number, seq: number) {
+    const path = join(directory, '视频', `第${episode}集`, '01_可交付视频', `第${episode}集.mp4`)
+    current = paidVideoIntent.apply(current, {
+      type: 'deliverables/presented', seq: SessionSeq(seq), time: seq,
+      data: { turn: 1, callId: ToolCallId(`delivery-${seq}`), files: [{ path }] },
+    })
+  }
+  const check = (episode: number) => assertPaidVideoIntent(
+    context, projection(current), actor, { ...board, scriptId: 7241, episode }, root)
+  let earlierStillValid = true
+  context.on('jubian/verify-serial-video-delivery', async ({ episode }) => episode !== 11 || earlierStillValid ? true : undefined)
+  present(11, 2)
+  await expect(check(12)).resolves.toBeUndefined()
+  present(12, 3)
+  await expect(check(13)).resolves.toBeUndefined()
+  present(11, 4)
+  await expect(check(13)).resolves.toBeUndefined()
+  earlierStillValid = false
+  present(11, 5)
+  await expect(check(13)).rejects.toThrow('第11集')
 })
 
 it('recognizes affirmative final-script delivery briefs and keeps preparations, examples and competing scopes unpaid', async () => {
@@ -410,6 +501,8 @@ it('uses the live owner scope for a child, honors local restrictions and notices
   await expect(attempt(undefined, child, permanent, blank(directory))).rejects.toThrow('没有覆盖')
   await expect(attempt(operator, agentFixture('child', 'subagent'), permanent, blank(directory))).rejects.toThrow('没有覆盖')
   await expect(attempt(operator, child, permanent, blank(directory))).resolves.toBeUndefined()
+  const serial = state('按顺序完成《测试剧》第8至9集，使用剧变项目900000123。实际付费生成已经授权。逐集交付。现在开始。')
+  await expect(attempt(operator, child, serial, blank(directory))).rejects.toThrow('由收到授权的原会话提交')
   await expect(attempt(operator, child, permanent, state('生成第8集'))).resolves.toBeUndefined()
   await expect(attempt(operator, child, permanent, state('只预览'))).rejects.toThrow('没有覆盖')
   await expect(attempt(operator, child, state('只预览'), permanent)).rejects.toThrow('没有覆盖')
