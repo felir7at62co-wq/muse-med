@@ -356,3 +356,23 @@ it('tells a rank route the station has not opened from a list it holds no collec
   await expect(client.rankBoard({ platform: 'hongguo', board: '综合收藏榜' })).rejects.toEqual(new MuseDataError('not-found'))
   await expect(client.douyinGain({ from: '2026-12-01', to: '2026-12-02' })).rejects.toEqual(new MuseDataError('not-found'))
 })
+
+it('reads the ADX heat board with the member token, dropping the station\'s extra fields, and tells a route it does not open yet', async () => {
+  const entry = { rank: 1, sourceId: '1001', title: '好一个乖乖女', sourceMetrics: { consumeNum: '2w', totalConsumeNum: '30w' }, materialCount: 7, tags: ['都市'] }
+  const board = { configured: true, latest: { schema: 1, source: 'ADX', board: '短剧热力榜', boardDate: '2026-12-03', observedAt: '2026-12-04T01:00:00.000Z',
+    coverage: { total: 1, pagesRead: 1, partial: false }, entries: [entry] },
+  lastAttempt: { status: 'suspect', reason: 'shrunk', finishedAt: '2026-12-04T03:00:00.000Z', detail: { total: 40, previousTotal: 99, confirmedBy: '2026-12-02' } } }
+  const replies: Record<string, Response> = {}
+  const { client, fetcher } = await fixture(url => replies[url] ?? Response.json(board))
+  const read = await client.adxBoard()
+  expect(sent(fetcher).url).toBe(`${prefix}/adx/board`)
+  expect(sent(fetcher).headers.get('x-muse-account-token')).toBe(token)
+  expect(read.latest?.entries).toEqual([{ rank: 1, sourceId: '1001', title: '好一个乖乖女', tags: ['都市'], sourceMetrics: { consumeNum: '2w', totalConsumeNum: '30w' } }])
+  expect(read.lastAttempt).toEqual({ status: 'suspect', reason: 'shrunk', finishedAt: '2026-12-04T03:00:00.000Z', detail: { total: 40, previousTotal: 99 } })
+  replies[`${prefix}/adx/board`] = Response.json({ configured: false, latest: null, lastAttempt: null })
+  expect(await client.adxBoard()).toEqual({ configured: false, latest: null, lastAttempt: null })
+  replies[`${prefix}/adx/board`] = Response.json({ error: '接口不存在' }, { status: 404 })
+  await expect(client.adxBoard()).rejects.toEqual(new MuseDataError('novel-not-offered'))
+  replies[`${prefix}/adx/board`] = Response.json({ ...board, latest: { ...board.latest, entries: [{ ...entry, rank: -1 }] } })
+  await expect(client.adxBoard()).rejects.toThrow()
+})
