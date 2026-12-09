@@ -147,23 +147,20 @@ async function review(args: EpisodeSubtitlesArgs, settings: EpisodeSubtitlesSett
   const unknown: string[] = []
   let outcome: BuildOutcome | undefined
   if (args.decisions !== undefined && args.decisions.length > 0) {
-    const owners = new Map<string, number>()
-    for (const [episode, paths] of files) for (const item of await readReview(paths.review) ?? []) owners.set(item.id, episode)
-    const changes = new Map<number, Map<string, DecisionAction>>()
+    const owners = new Map<string, { episode: number; file: string }>()
+    for (const [episode, paths] of files) {
+      for (const item of await readReview(paths.review) ?? []) owners.set(item.id, { episode, file: paths.decisions })
+    }
+    const changes = new Map<number, { file: string; decisions: Map<string, DecisionAction> }>()
     for (const decision of args.decisions) {
-      const episode = owners.get(decision.id)
-      if (episode === undefined) { unknown.push(decision.id); continue }
-      const paths = files.get(episode)
-      if (paths === undefined) { unknown.push(decision.id); continue }
-      const map = changes.get(episode) ?? await readDecisions(paths.decisions)
-      map.set(decision.id, decision.action)
-      changes.set(episode, map)
+      const owner = owners.get(decision.id)
+      if (owner === undefined) { unknown.push(decision.id); continue }
+      const change = changes.get(owner.episode) ?? { file: owner.file, decisions: await readDecisions(owner.file) }
+      change.decisions.set(decision.id, decision.action)
+      changes.set(owner.episode, change)
       applied++
     }
-    for (const [episode, map] of changes) {
-      const paths = files.get(episode)
-      if (paths !== undefined) await writeDecisions(paths.decisions, map)
-    }
+    for (const { file, decisions } of changes.values()) await writeDecisions(file, decisions)
     if (changes.size > 0) {
       outcome = await buildEpisodes(deps, { episodes: [...changes.keys()], waitMs: 0, allowAsr: false }, signal)
     }

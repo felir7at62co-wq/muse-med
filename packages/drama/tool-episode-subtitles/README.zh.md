@@ -55,7 +55,7 @@ Desktop 在 Office 组合中挂载本插件，传入随附运行时目录以及�
 
 纠正和切条每次调用只运行一次随附的 `subtitle_rules/run.py`。每个镜头的结果缓存在 `subtitles/NN.state.json`，键由它的转写、台词、人名、规则摘要和它自己的选择构成。时钟每次调用都重新排布：超出裁剪后镜头的字幕会被截短或删除并列为 `cut_by_trim`，快于渲染器阅读上限的字幕列为 `too_fast`。只有所有镜头都到达终态时，SRT 与第 2 版回执才发布到 `editing/NN.srt`；仍在转写或被阻止的集保留原有文件。回执还记下本集台词、人名和选择的摘要，所以改了剧本后即使素材没变，草稿也会拒绝这份 SRT。该路径上已有、却没有 `episode_subtitles` 回执覆盖的 SRT（手做或手改过的）会连同其回执移到 `NN.srt.manual-<时间>`，再发布新的，结果在 `manual_srt_kept` 里写出它。
 
-`review` 分页列出 `subtitles/NN.review.json` 中的待核项。带 `decisions` 时写入 `subtitles/NN.decisions.json`，并在不新转写的情况下重排受影响的集。选择按待核项 ID 保存，因此其他镜头修改后仍然有效，自身镜头变化后自动失效。
+`review` 分页列出 `subtitles/NN.review.json` 中的待核项。带 `decisions` 时写入 `subtitles/NN.decisions.json`，并在不新转写的情况下重排受影响的集。同一待核项在一次请求中重复出现时，采用最后一次选择。选择按待核项 ID 保存，因此其他镜头修改后仍然有效，自身镜头变化后自动失效。
 
 草稿构建方通过 `@deepseek-ai/dsh-tool-episode-subtitles/selection` 的 `localEpisodeSelection` 读取一集当前的已审核选片、实测时钟和字幕输入摘要，它执行相同的检查并重写同一份清单。
 
@@ -73,7 +73,7 @@ Desktop 在 Office 组合中挂载本插件，传入随附运行时目录以及�
 | [`src/tool.ts`](src/tool.ts) | 参数检查、按根目录的构建锁、待核分页、选择和精简结果 |
 | [`src/shots.ts`](src/shots.ts) | 本地分包、已审核选片、镜头清单、时长、台词与人名 |
 | [`src/hash-cache.ts`](src/hash-cache.ts) | `<root>/.muse-hash-cache.json` 中按文件状态缓存的摘要和按摘要缓存的探测结果 |
-| [`src/asr-pack.ts`](src/asr-pack.ts) | 纯函数的拼包规划、标点附着和按中点拆分 |
+| [`src/asr-pack.ts`](src/asr-pack.ts) | 纯函数的拼包规划、保留词时间的标点附着和按中点拆分 |
 | [`src/asr.ts`](src/asr.ts) | 拼包清单、WAV 组装和执行器调用 |
 | [`src/rules.ts`](src/rules.ts) | 规则摘要和受管 Python 进程 |
 | [`src/clock.ts`](src/clock.ts) | 取片窗口与变速到整集时钟的映射 |

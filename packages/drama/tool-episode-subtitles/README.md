@@ -55,7 +55,7 @@ Shots without a cached transcript (`transcript/shots/<audio_sha256>.json`) are p
 
 Correction and layout run once per call through the vendored `subtitle_rules/run.py`. Each shot's result is cached in `subtitles/NN.state.json` under a key of its transcript, lines, names, rules digest and its own decisions. The clock is laid out again on every call: a cue past a trimmed shot is clipped or dropped with a `cut_by_trim` item, and a cue faster than the renderer's reading limit becomes `too_fast`. The SRT and its version 2 receipt are published at `editing/NN.srt` only when every shot is terminal; an episode with recognition pending or blocked keeps its previous files. The receipt also records digests of the episode's script lines, names and decisions, so drafts refuse the SRT after a script edit even when no media changed. An SRT already at that path that no `episode_subtitles` receipt covers, because it was made or edited by hand, is moved to `NN.srt.manual-<stamp>` with its receipt before the new one is published, and the result names it under `manual_srt_kept`.
 
-`review` pages the items in `subtitles/NN.review.json`. With `decisions` it writes `subtitles/NN.decisions.json` and rebuilds the affected episodes without new recognition. Decisions are keyed by item ID, so they survive edits to other shots and stop applying when their own shot changes.
+`review` pages the items in `subtitles/NN.review.json`. With `decisions` it writes `subtitles/NN.decisions.json` and rebuilds the affected episodes without new recognition. If the same review item appears more than once in a request, its last decision is used. Decisions are keyed by item ID, so they survive edits to other shots and stop applying when their own shot changes.
 
 Draft builders read an episode's current approved selection, measured clock and subtitle input digests with `localEpisodeSelection` from `@deepseek-ai/dsh-tool-episode-subtitles/selection`, which applies the same checks and rewrites the same manifest.
 
@@ -73,7 +73,7 @@ Draft builders read an episode's current approved selection, measured clock and 
 | [`src/tool.ts`](src/tool.ts) | Argument checks, the per-root build lock, review paging, decisions and compact results |
 | [`src/shots.ts`](src/shots.ts) | Local package plan, approved selections, shot manifest, durations, lines and names |
 | [`src/hash-cache.ts`](src/hash-cache.ts) | Stat-keyed digests and digest-keyed probe memo in `<root>/.muse-hash-cache.json` |
-| [`src/asr-pack.ts`](src/asr-pack.ts) | Pure pack planning, punctuation attachment and midpoint splitting |
+| [`src/asr-pack.ts`](src/asr-pack.ts) | Pure pack planning, punctuation attachment that preserves word timing, and midpoint splitting |
 | [`src/asr.ts`](src/asr.ts) | Pack manifests, WAV assembly and the runner calls |
 | [`src/rules.ts`](src/rules.ts) | The rules digest and the managed Python process |
 | [`src/clock.ts`](src/clock.ts) | Window and speed mapping onto the episode clock |
