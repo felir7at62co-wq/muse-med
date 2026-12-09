@@ -10,9 +10,13 @@ import { bodyHash } from './write.ts'
 
 type VideoIntent = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 
+/** Prefix used to recognize allowances tied to a verified unattended episode. */
 export const unattendedUpscaleBatchPrefix = 'unattended-episode-hd-'
 
-/** Read one unambiguous, separate HD ceiling in yuan from the original request. */
+/** Read one unambiguous, separate HD ceiling in yuan from the original request.
+ * @param text - The original operator message.
+ * @returns The approved amount in cents, or undefined if the message lacks a single valid ceiling.
+ */
 export function separateUpscaleCents(text: string): number | undefined {
   const clauses = text.normalize('NFKC').split(/[。!?;,\n]/u).map(clause => clause.trim())
   const [limit, ...otherLimits] = clauses.filter(clause => /(?:高清|1080p)[^。!?;,]*(?:\d\s*(?:元|CNY|USD|美元|EUR|欧元)|[¥$]\s*\d)/iu.test(clause))
@@ -46,7 +50,19 @@ function unattendedUpscaleConsent(ctx: Context, agent: Agent, state: VideoIntent
   return { episode: grant.first, authorization: { kind: 'user-message', reference: agent.session.id + '/' + source.id, text } }
 }
 
-/** Resolve a single original, live worker's complete paid watch into a fixed episode allowance. */
+/** Bind the complete accepted source orders to an allowance for the worker's current episode.
+ * @param ctx - Context providing the unattended production coordinator.
+ * @param agent - The session worker requesting the allowance.
+ * @param readIntent - Synchronous reader of the worker's current projected input.
+ * @param watchStore - Recorded generation runs for the original orders.
+ * @param ledger - Ledger containing the accepted original submissions.
+ * @param projectDir - Verified local project directory.
+ * @param scriptId - Verified provider project ID.
+ * @param cents - Requested separate HD ceiling in cents.
+ * @param sourceTaskIds - Complete original source tasks for the episode.
+ * @param signal - Cancellation for allowance verification.
+ * @returns The episode ID and authorization with a live recheck, or undefined without matching consent.
+ */
 export async function unattendedUpscaleAllowance(ctx: Context, agent: Agent, readIntent: () => VideoIntent | undefined,
   watchStore: GenerationWatchStore, ledger: JubianLedger, projectDir: string, scriptId: number, cents: number,
   sourceTaskIds: readonly number[], signal: AbortSignal):

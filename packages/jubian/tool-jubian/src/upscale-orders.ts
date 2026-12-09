@@ -105,7 +105,14 @@ export async function readUpscaleCharges(client: JubianClient, scriptId: number,
   return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, selected)).map(row => row.charge)
 }
 
-/** Reconcile all HD orders in the verified episode before granting a separate allowance. */
+/** Reconcile all HD orders in the verified episode before granting a separate allowance.
+ * @param client - Authenticated project client.
+ * @param scriptId - Verified provider project ID.
+ * @param episodeId - Verified provider episode ID.
+ * @param sourceTaskIds - Original source tasks to check for conversion charges.
+ * @param signal - Cancellation of free status reads.
+ * @returns Verified charge observations for the requested episode and source tasks.
+ */
 export async function readEpisodeUpscaleCharges(client: JubianClient, scriptId: number, episodeId: number,
   sourceTaskIds: readonly number[], signal?: AbortSignal): Promise<UpscaleCharge[]> {
   return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, undefined, episodeId)).map(row => row.charge)
