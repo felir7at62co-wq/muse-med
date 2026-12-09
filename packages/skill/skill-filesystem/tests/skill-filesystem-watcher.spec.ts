@@ -785,9 +785,19 @@ describe('skill-filesystem recursive watch strategy', () => {
     const { ctx, dispose } = await mountRecursive(home)
     onTestFinished(dispose)
     await ctx.skills.list()
-    const native = watcherHarness.nativeWatches[0]!
+    const canonical = await realpath(root)
+    const native = await vi.waitFor(() => {
+      const watcher = watcherHarness.nativeWatches.find(control => control.path === canonical)
+      if (watcher === undefined) throw new Error('Expected a recursive watcher for the root')
+      return watcher
+    })
     const observed = await stat(root)
-    const rootWatch = watcherHarness.watchFiles.find(control => control.path === native.path)!
+    const rootWatch = await vi.waitFor(async () => {
+      for (const watcher of watcherHarness.watchFiles) {
+        if (await realpath(watcher.path).catch(() => undefined) === canonical) return watcher
+      }
+      throw new Error('Expected a directory stat watcher for the root')
+    })
     const changed = vi.fn()
     ctx.on('skills/change', changed)
 

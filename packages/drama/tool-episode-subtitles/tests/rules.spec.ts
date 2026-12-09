@@ -42,8 +42,8 @@ it('reuses the bundled digest and sends the measured shot and layout to one Pyth
   streams.stdout = output(JSON.stringify({ rules_sha256: digest, shots: [result] }))
   await expect(rules.run([shot])).resolves.toEqual([result])
   expect(spawn).toHaveBeenCalledOnce()
-  expect(spawn.mock.calls[0]?.[0]).toMatchObject({ argv: ['rules-python', '-B', '-I', join(directory, 'run.py')],
-    cwd: directory, env: { PYTHONUTF8: '1' }, graceMs: 200, stdio: {
+  expect(spawn.mock.calls[0]?.[0]).toMatchObject({ argv: ['rules-python', '-B', '-I', '-X', 'utf8', join(directory, 'run.py')],
+    cwd: directory, graceMs: 200, stdio: {
       stdin: { data: JSON.stringify({ max_chars: 18, space_width: 0.5, shots: [shot] }) },
       stdout: { maxBytes: 1_024 }, stderr: { maxBytes: 65_536 },
     } })

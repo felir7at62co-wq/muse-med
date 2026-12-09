@@ -88,8 +88,10 @@ it.runIf(hasMedia && rulesPython !== undefined)('builds corrected subtitles end 
     expect(await sections()).toContain('tool:episode_subtitles')
     const call = async (id: string) => await executeModelToolFixture(ctx, { name: 'episode_subtitles', callId: ToolCallId(id),
       signal: new AbortController().signal, arguments: { source: 'local', project: project.root, episodes: [1] } })
-    const text = (result: Awaited<ReturnType<typeof call>>) =>
-      JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>
+    const text = (result: Awaited<ReturnType<typeof call>>): Record<string, unknown> => {
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      return JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>
+    }
     expect(text(await call('first'))).toMatchObject({ status: 'waiting', asr: { pending_packs: 1 } })
     expect(gateway.submits).toEqual([[await project.audioSha(0), await project.audioSha(1)]])
     gateway.complete()
