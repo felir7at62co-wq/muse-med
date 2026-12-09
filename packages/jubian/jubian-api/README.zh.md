@@ -132,7 +132,7 @@ const body = buildSubtitleEraseRequest('quzimuToB', {
 
 ### 下载媒体
 
-`downloadMedia()` 是本包中唯一会打开套接字的函数。它从固定的媒体来源白名单取回一个有界的载荷，并连同摘要一起返回字节：
+`downloadMedia()` 从固定白名单获取受大小限制的媒体，并返回字节和摘要。默认白名单包含剧变东南亚媒体来源 `https://jubian-drama.tos-ap-southeast-1.volces.com`。不支持的来源会在发出请求前被拒绝，传输达到时限会报告网络超时。
 
 ```ts
 import { downloadMedia, type VideoSubtask } from '@deepseek-ai/dsh-jubian-api'
