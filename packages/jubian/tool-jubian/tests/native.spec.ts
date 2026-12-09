@@ -11,6 +11,7 @@ import { storyboardMethod } from '../src/methods.ts'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { bodyHash } from '../src/write.ts'
 import { assertNewNativeDispatchAllowed, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
   resolveVideoBatchOptions, selectAssetsMethod,
@@ -1889,19 +1890,23 @@ describe('submit_video', () => {
     expect(await ledger.records()).toHaveLength(1)
   })
 
-  it('does not expose an unexpected local exception in the submission result', async () => {
+  it.each([
+    { failure: new Error('private local token detail'), expected: { code: 'UNEXPECTED_ERROR', message: 'Video submission failed' } },
+    { failure: new HarnessError('Recheck the approved production plan', 'PRODUCTION_PLAN_STALE'),
+      expected: { code: 'PRODUCTION_PLAN_STALE', message: 'Recheck the approved production plan' } },
+  ])('classifies a submission failure as $expected.code', async ({ failure, expected }) => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     const { previewPath, idempotencyKey } = await prepared(provider)
     const client = clientFor(provider)
     const original = client.request.bind(client)
     const spy = vi.spyOn(client, 'request').mockImplementation(async (request) => {
-      if (request.method === 'PUT') throw new Error('private local token detail')
+      if (request.method === 'PUT') throw failure
       return original(request)
     })
     try {
       const result = await submitVideoMethod(client, ledger, { preview_path: previewPath, idempotency_key: idempotencyKey })
       expect(result).toMatchObject({ outcome: 'unknown', put_ambiguous: true,
-        put_error: { code: 'UNEXPECTED_ERROR', message: 'Video submission failed' } })
+        put_error: expected })
       expect(JSON.stringify(result)).not.toContain('private local token detail')
     } finally { spy.mockRestore() }
   })
