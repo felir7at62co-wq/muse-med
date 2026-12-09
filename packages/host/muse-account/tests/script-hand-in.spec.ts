@@ -407,6 +407,21 @@ it('reports a vanished file and keeps unexpected read failures out of a submitte
   expect(client.handIn).not.toHaveBeenCalled()
 })
 
+it('reports only requested episodes and treats an omitted review as missing', async () => {
+  const cwd = await workspace()
+  const reviews = vi.fn(async (_exec: unknown, paths: readonly string[]): Promise<ScriptFileReview[]> => [
+    { path: paths[0]!, reviewed: true, whole: true },
+    { path: join(cwd, '精修', '其他项目.md'), reviewed: false },
+  ])
+  const { ctx, client } = await setup({ reviews })
+
+  const result = (await run(ctx, { check: true, episodes: refine.episodes }, cwd)).value
+  expect(result).toMatchObject({ state: 'checked', review: { isolated: [1], without: [2] } })
+  expect(text(result)).toContain('第 2 集')
+  expect(text(result)).not.toContain('第 0 集')
+  expect(client.handIn).not.toHaveBeenCalled()
+})
+
 it('keeps every unreviewed episode in the receipt and summarizes the reminder', async () => {
   const cwd = await workspace()
   const episodes = Array.from({ length: 13 }, (_, index) => ({ order: index + 1, file: `第${index + 1}集.md` }))
