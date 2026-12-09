@@ -344,8 +344,14 @@ const round = (value: number): number => Math.round(value * 1000) / 1000
 const now = (): string => new Date().toISOString()
 const yuan = (amount: number): string => (amount / 100).toFixed(2)
 const shotsOf = (record: MuseVideoBatchRecord) => record.episodes.flatMap(episode => episode.shots.map(shot => ({ episode, shot })))
-const sumOrNull = (values: ReadonlyArray<number | null>): number | null =>
-  values.some(value => value === null) ? null : values.reduce<number>((total, value) => total + (value ?? 0), 0)
+function sumOrNull(values: ReadonlyArray<number | null>): number | null {
+  let total = 0
+  for (const value of values) {
+    if (value === null) return null
+    total += value
+  }
+  return total
+}
 /** What a shot has cost so far: its job's reported cost and earlier failed attempts. */
 const spentOf = (shot: ShotRecord): number => (shot.cost?.fen ?? 0) + shot.earlier_fen
 /** Spending the spending line counts: what the shots cost so far, with a done shot the gateway did not price counted at its estimate. */
@@ -785,9 +791,17 @@ export class MuseVideoBatches {
    * Read one batch.
    * @param batchId - The batch.
    * @param episode - An episode label whose shots are listed one by one.
-   * @returns The read model: identifiers and references only.
+   * @returns The read model, with shot rows for the selected episode.
    * @throws {MuseGenerationError} `not-found` for an unknown batch, `invalid-input` for an unknown episode.
    */
+  view(batchId: MuseVideoBatchId, episode: string): MuseVideoBatchView & { readonly shots: readonly MuseVideoBatchShot[] }
+  /**
+   * Read a batch with details for an optional episode.
+   * @param batchId - The batch.
+   * @param episode - The episode whose shots to include.
+   * @returns The batch and its episodes, plus shot rows for the selected episode.
+   */
+  view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView
   view(batchId: MuseVideoBatchId, episode?: string): MuseVideoBatchView {
     return batchView(this.find(batchId), this.options.capFallbackPercent, episode)
   }
@@ -924,8 +938,11 @@ export class MuseVideoBatches {
       if (found < 0) throw new MuseGenerationError('invalid-input', `这一批没有「${label}」这一集。`)
       return found
     }
-    const from = index(edits.from_episode, 0), to = index(edits.to_episode, record.episodes.length - 1)
-    if (from > to) throw new MuseGenerationError('invalid-input', `「${edits.from_episode ?? ''}」在「${edits.to_episode ?? ''}」后面。`)
+    const { from_episode: first, to_episode: last } = edits
+    const from = index(first, 0), to = index(last, record.episodes.length - 1)
+    if (first !== undefined && last !== undefined && from > to) {
+      throw new MuseGenerationError('invalid-input', `「${first}」在「${last}」后面。`)
+    }
     record.episodes = record.episodes.slice(from, to + 1)
     await this.checkParams(record, signal)
     await this.price(record, () => true, signal)
@@ -1370,9 +1387,12 @@ export class MuseVideoBatches {
     if (spent + flying <= line.stop_at_fen) return
     // The done shots' actual prices against their own estimates, carried to the whole batch.
     const estimate = sumOrNull(all.map(shot => shot.estimate_fen))
-    const priced = all.filter(shot => shot.state === 'done' && shot.cost?.state === 'exact' && shot.cost.fen !== null && shot.estimate_fen !== null)
-    const actual = priced.reduce((total, shot) => total + (shot.cost?.fen ?? 0), 0)
-    const planned = priced.reduce((total, shot) => total + (shot.estimate_fen ?? 0), 0)
+    let actual = 0, planned = 0
+    for (const shot of all) {
+      if (shot.state !== 'done' || shot.cost?.state !== 'exact' || shot.cost.fen === null || shot.estimate_fen === null) continue
+      actual += shot.cost.fen
+      planned += shot.estimate_fen
+    }
     const projected = planned === 0 || estimate === null ? '' : `按已出镜头的实际价推算，整批约 ¥${yuan(Math.round(estimate * actual / planned))}。`
     const left = all.filter(shot => shot.state === 'queued').length
     const held = flying === 0 ? '' : `，加上在出镜头冻结中的 ¥${yuan(flying)}`
@@ -1400,8 +1420,13 @@ export class MuseVideoBatches {
     const all = shotsOf(record)
     record.state = all.every(({ shot }) => shot.state === 'done') ? 'done' : 'stopped'
     if (record.state === 'stopped' && record.stop === undefined) {
-      const uncertain = all.find(({ shot }) => shot.state === 'uncertain')
-      record.stop = { reason: 'uncertain', ...(uncertain === undefined ? {} : { episode: uncertain.episode.episode, shot: uncertain.shot.shot }) }
+      record.stop = { reason: 'uncertain' }
+      for (const { episode, shot } of all) {
+        if (shot.state !== 'uncertain') continue
+        record.stop.episode = episode.episode
+        record.stop.shot = shot.shot
+        break
+      }
     }
     record.finished_at = new Date().toISOString()
     this.live.delete(record.batch_id)

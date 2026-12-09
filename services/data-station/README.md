@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 The data station (数据站) is Muse's work-data site at `/data/` on the Muse website. It collects the public rankings of Hongguo, Fanqie and Qimao into its own PGlite database, searches Douyin and saves Douyin videos to TOS, takes the 绿泡泡 rankings that a Mac collector pushes, keeps the scripts and original novels that members obtained, and runs the 储备看板, which selects hit dramas every day and tracks their transcription jobs. The client is React built by Vite; the server is Hono on Node, bundled by esbuild into one file.
 
+The ADX pilot adds a separate, source-preserving daily heat board and administrator-only credential storage. Its server collector and production integration require separate validation; see [ADX heat board](docs/adx.md).
+
 Muse uses the station in three ways:
 
 - Desktop Muse reads rankings and the 储备看板 through the member routes with the signed-in account ([`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)).
@@ -18,7 +20,7 @@ A backup copies the database files while a control socket holds the database sti
 
 ## Source
 
-This tree is commit `e53565b` of the muse-data-web repository (branch `codex/station-events`, November 20, 2026), which is what the cloud runs. A build of this tree reproduces the live files byte for byte: `dist-server/main.js` (SHA-256 `42b4b326…30ed`), and, built with the base `/data/`, `index.html`, `assets/index-DoFW9Osb.js`, `assets/index-SWNgSPoH.css` and `muse-mark.svg`. The live `package.json`, `pnpm-lock.yaml`, `scripts/setup-novel-runtime.mjs`, `third_party/fanqie-original/` and Qimao license files equal this tree's.
+This tree was imported from commit `e53565b` of the muse-data-web repository (branch `codex/station-events`, November 20, 2026), which is what the cloud runs. A build of that imported version reproduces the recorded live files byte for byte: `dist-server/main.js` (SHA-256 `42b4b326…30ed`), and, built with the base `/data/`, `index.html`, `assets/index-DoFW9Osb.js`, `assets/index-SWNgSPoH.css` and `muse-mark.svg`. The live `package.json`, `pnpm-lock.yaml`, `scripts/setup-novel-runtime.mjs`, `third_party/fanqie-original/` and Qimao license files equal this tree's.
 
 The last full release, made by `scripts/prepare-cloud-release.mjs` on November 17, is commit `1252dbd`, which the server's `RELEASE.json` still names. Later updates replaced single built files in `/srv/muse-data-web/app`; each build below reproduces the file that the next update backed up:
 
@@ -40,7 +42,7 @@ Left out are the repository history, `.env.example`, whose values are the defaul
 - The 绿泡泡 collector's default host label, its example config, `docs/lvpaopao.md` and its tests say `collector-mac` instead of a Mac's host name. A new collector install whose config has no `host` reports `collector-mac`.
 - `.gitignore` also ignores `.env.*` and keeps `third_party/fanqie-original/vendor/signer/lib/` in despite the repository's `lib/` rule.
 
-Changes in this tree that the cloud does not run yet, none of which changes a built file: `scripts/prepare-cloud-release.mjs` packages from a project directory inside a larger repository. It requires a tracked `package.json` and no uncommitted changes in that directory, and `RELEASE.json` names the Muse commit; the packager of `e53565b` refuses every directory that is not the repository root. `AGENTS.md` and `deploy/README.md` describe the station as a service in this repository.
+Other changes in this tree that the cloud did not run at import: `scripts/prepare-cloud-release.mjs` packages from a project directory inside a larger repository. It requires a tracked `package.json` and no uncommitted changes in that directory, and `RELEASE.json` names the Muse commit; the packager of `e53565b` refuses every directory that is not the repository root. `AGENTS.md` and `deploy/README.md` describe the station as a service in this repository.
 
 ## Layout
 

@@ -4,6 +4,8 @@
 
 数据站是 Muse 网站 `/data/` 下的作品数据站。它把红果、番茄、七猫的公开榜单采集进自己的 PGlite 数据库，搜索抖音并把抖音视频存到 TOS，接收 Mac 采集端推送的绿泡泡榜单，保存成员已取得的剧本和原小说，并运行储备看板：每天选出爆款剧并跟踪它们的转写任务。客户端是 Vite 构建的 React；服务端是 Node 上的 Hono，由 esbuild 打成单个文件。
 
+ADX 试点增加独立保留来源的短剧热力日榜和仅管理员可用的凭证存储。服务器采集端和生产接入仍需单独验证，见 [ADX 热力榜](docs/adx.md)。
+
 Muse 通过三种方式使用数据站：
 
 - 桌面 Muse 以已登录账号通过成员接口读取榜单和储备看板（[`muse-account/src/data-station.ts`](../../packages/host/muse-account/src/data-station.ts)）。
@@ -18,7 +20,7 @@ Muse 通过三种方式使用数据站：
 
 ## 来源
 
-本目录是 muse-data-web 仓库的提交 `e53565b`（分支 `codex/station-events`，2026 年 11 月 20 日），即云端运行的版本。从本目录构建可逐字节复现线上文件：`dist-server/main.js`（SHA-256 `42b4b326…30ed`），以及以 `/data/` 为 base 构建的 `index.html`、`assets/index-DoFW9Osb.js`、`assets/index-SWNgSPoH.css` 和 `muse-mark.svg`。线上的 `package.json`、`pnpm-lock.yaml`、`scripts/setup-novel-runtime.mjs`、`third_party/fanqie-original/` 和七猫许可文件与本目录相同。
+本目录从 muse-data-web 仓库的提交 `e53565b` 导入（分支 `codex/station-events`，2026 年 11 月 20 日），即云端运行的版本。从导入时的版本构建可逐字节复现当时记录的线上文件：`dist-server/main.js`（SHA-256 `42b4b326…30ed`），以及以 `/data/` 为 base 构建的 `index.html`、`assets/index-DoFW9Osb.js`、`assets/index-SWNgSPoH.css` 和 `muse-mark.svg`。线上的 `package.json`、`pnpm-lock.yaml`、`scripts/setup-novel-runtime.mjs`、`third_party/fanqie-original/` 和七猫许可文件与本目录相同。
 
 最后一次完整发布由 `scripts/prepare-cloud-release.mjs` 在 11 月 17 日制作，来自提交 `1252dbd`，服务器上的 `RELEASE.json` 仍写着它。此后的更新只替换 `/srv/muse-data-web/app` 中的单个构建文件；下表每个构建都复现了下一次更新所备份的文件：
 
@@ -40,7 +42,7 @@ Muse 通过三种方式使用数据站：
 - 绿泡泡采集端的默认主机标签、示例配置、`docs/lvpaopao.md` 及其测试用 `collector-mac` 代替一台 Mac 的主机名。新安装的采集端若配置中没有 `host`，上报 `collector-mac`。
 - `.gitignore` 另外忽略 `.env.*`，并保留 `third_party/fanqie-original/vendor/signer/lib/`，不受仓库 `lib/` 规则影响。
 
-本目录中云端尚未运行的改动，均不改变构建产物：`scripts/prepare-cloud-release.mjs` 可以在更大仓库中的项目目录打包，要求该目录的 `package.json` 已被跟踪且没有未提交改动，`RELEASE.json` 记录 Muse 仓库的提交；`e53565b` 的打包器拒绝所有不是仓库根目录的目录。`AGENTS.md` 和 `deploy/README.md` 把数据站描述为本仓库中的服务。
+导入时云端尚未运行的其他改动：`scripts/prepare-cloud-release.mjs` 可以在更大仓库中的项目目录打包，要求该目录的 `package.json` 已被跟踪且没有未提交改动，`RELEASE.json` 记录 Muse 仓库的提交；`e53565b` 的打包器拒绝所有不是仓库根目录的目录。`AGENTS.md` 和 `deploy/README.md` 把数据站描述为本仓库中的服务。
 
 ## 目录
 

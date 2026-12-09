@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: asset-current-target-ddce-muse-desktop-${{ github.ref }}
+  group: asset-current-target-0f67-muse-desktop-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 926f213c010502a0eacecb0bd38f264273b6b386
+          ref: b60f6a06d120f267d67588b885d606dab8defe85
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
@@ -166,7 +166,7 @@ jobs:
           MUSE_RELEASE_TARGET: ${{ matrix.target }}
         run: >-
           node --input-type=module -e "process.env.GITHUB_SHA = process.argv[1]; await import('./apps/desktop/scripts/record-muse-unsigned-build.mjs')"
-          926f213c010502a0eacecb0bd38f264273b6b386
+          b60f6a06d120f267d67588b885d606dab8defe85
       - name: Accept the real candidate update download before publication
         if: github.event_name == 'workflow_dispatch'
         env:

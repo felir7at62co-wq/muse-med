@@ -1,5 +1,5 @@
 /** Gateway connectors: the client's requests and refusals, drama spend over a period with its cache, and the three deferred tools. */
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir, symlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
-import { MuseNexusSpend } from '../src/nexus.ts'
+import { MuseNexusSpend, type NexusAnswer } from '../src/nexus.ts'
 import { mountMuseConnectorTools } from '../src/connector-tools.ts'
 import { writeMuseSession } from '../src/session.ts'
 
@@ -371,7 +371,7 @@ it('searches online titles and pages rows by the requested spend channel', async
   expect(last).toMatchObject({ dramas: [{ drama: '春山一号' }], next: null })
 })
 
-async function tools(options: { cwd?: string; bot?: { id: string; name: string } } = {}) {
+async function tools(options: { cwd?: string; bot?: { id: string; name: string }; scriptDirectory?: string; systemClock?: true } = {}) {
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const query = vi.fn<MuseNexusSpend['query']>()
@@ -382,7 +382,8 @@ async function tools(options: { cwd?: string; bot?: { id: string; name: string }
     // A stand-in for DS Bot's Bot team, which names the Bot of the calling session.
     if (options.bot !== undefined) scope.provide('museCallLabels', { bot: () => options.bot } as never)
     mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
-      { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
+      { scriptDirectory: options.scriptDirectory ?? '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000,
+        ...options.systemClock ? {} : { now: () => NOW } })
   } })
   await fiber.await()
   const agent = options.cwd === undefined ? undefined
@@ -511,4 +512,154 @@ it('says a drama under exam is held, without downloading, whether search marked 
   expect(await f.call('drama_script_download', { id: '9003', name: '新剧' })).toEqual({ state: 'exam', id: '9003', name: '新剧', guidance: EXAM, files: [] })
   expect(f.shellFileUrl).toHaveBeenCalledTimes(1)
   expect(await readdir(join(cwd, '剧本库', '剧壳', '新剧'))).toEqual([])
+})
+
+it('normalizes dates and spend filters and reports unavailable periods without including them in the totals', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  const f = await tools({ systemClock: true })
+  const today = '2026-11-27', date = '2026-11-06'
+  const answer: NexusAnswer = {
+    period: { from: date, to: today, today, days: 22, includesToday: true },
+    coverage: { days: [], notRead: [date], stopped: null },
+    totals: { yuan: 0, shown: 0, dramas: 0 }, groups: [], channels: [], types: [], days: [], dramas: [], next: null,
+  }
+  f.query.mockResolvedValue(answer)
+  for (const [range, from, to] of [
+    ['yesterday', '2026-11-26', '2026-11-26'], ['30d', '2026-10-29', today], ['month', '2026-11-01', today],
+  ]) {
+    const result = await f.call('drama_spend_query', { range })
+    expect(f.query).toHaveBeenLastCalledWith({ from, to, group: 'all', limit: 20, offset: 0 })
+    expect(result).toMatchObject({ state: 'ok', freshness: { newestFetch: null, oldestFetch: null, notRead: [date] } })
+    expect(result.notes).toEqual(expect.arrayContaining([expect.stringContaining('天数到上限')]))
+  }
+  const channels = { sphd: 4, sphmp: 0, sphgx: 0, adq: 0, jl: 0 }
+  f.query.mockResolvedValueOnce({ ...answer, coverage: { days: [{ day: date, intraday: false, fetchedAt: NOW, check: 'mismatch' }],
+    notRead: [today], stopped: 'rate-limited' },
+  days: [{ day: date, yuan: 4, dramas: 1, channels }],
+  dramas: [{ drama: '春山', online: '春山剧场', type: null, yuan: 4, total: 4, channels: { sphd: 4 } }],
+  daily: { drama: '春山', days: [{ day: date, yuan: 4, channels }] },
+  })
+  const filtered = await f.call('drama_spend_query', {
+    from: date, to: '2026-11-28', group: 'wechat', type: ' 自制剧 ', daily: ' 春山 ', sort: 'sphd', offset: 2,
+  })
+  expect(f.query).toHaveBeenLastCalledWith({ from: date, to: today, group: 'wechat', type: '自制剧', daily: '春山',
+    sort: 'sphd', offset: 2, limit: 20 })
+  expect(filtered).toMatchObject({ state: 'ok', dramas: [{ drama: '春山', online: '春山剧场', channels: { 视频号端: 4 } }],
+    daily: { drama: '春山', days: [{ day: date, yuan: 4 }] } })
+  expect(filtered.notes).toEqual(expect.arrayContaining([expect.stringContaining('一分钟内'), expect.stringContaining('对不上')]))
+  f.query.mockResolvedValueOnce({ ...answer, coverage: { ...answer.coverage, stopped: '来源暂停更新' } })
+  const partial = await f.call('drama_spend_query', { from: date, to: date })
+  expect(f.query).toHaveBeenLastCalledWith({ from: date, to: date, group: 'all', limit: 20, offset: 0 })
+  expect(partial.notes).toEqual(expect.arrayContaining([expect.stringContaining('来源暂停更新')]))
+  clock.mockRestore()
+})
+
+it('retains safe connector guidance and shows which arguments describe a call', async () => {
+  const f = await tools()
+  f.query.mockRejectedValueOnce(new Error('internal fixture details'))
+    .mockRejectedValueOnce(new MuseConnectorError('upstream-failed', '稍后再读'))
+  expect(await f.call('drama_spend_query', {})).toMatchObject({ state: 'error', code: 'unavailable' })
+  expect(await f.call('drama_spend_query', {})).toMatchObject({ state: 'error', code: 'upstream-failed', reason: '稍后再读' })
+  for (const args of [
+    { from: '2026-11-21', to: '27/11' }, { drama: '剧'.repeat(101) }, { type: '类'.repeat(101) },
+    { daily: '剧'.repeat(201) }, { offset: -1 },
+  ]) expect(await f.call('drama_spend_query', args)).toMatchObject({ code: 'invalid-input' })
+  expect(f.query).toHaveBeenCalledTimes(2)
+  for (const [name, args, title] of [
+    ['drama_spend_query', { daily: '每日' }, '每日'], ['drama_spend_query', { drama: '剧名' }, '剧名'],
+    ['drama_spend_query', {}, '7d'], ['drama_spend_query', { range: 'month' }, 'month'],
+    ['drama_spend_query', { from: '2026-11-01' }, '2026-11-01…'],
+    ['drama_spend_query', { from: '2026-11-01', to: '2026-11-02' }, '2026-11-01…2026-11-02'],
+    ['drama_script_search', { keyword: '山' }, '山'], ['drama_script_download', { name: '山' }, '山'],
+    ['drama_script_download', { id: '4' }, '4'], ['drama_script_download', {}, '剧本'],
+  ] as const) {
+    const tool = f.ctx.tools.get(name)
+    expect(tool?.presentCall?.(args)).toMatchObject({ card: 'generic', title })
+    expect(tool?.output.render(args, { state: 'ok' })).toEqual([{ type: 'text', text: '{"state":"ok"}' }])
+  }
+})
+
+it('handles search pagination and names the requested drama after older search results are evicted', async () => {
+  const cwd = await realpath(await temp('muse-scripts-paged-'))
+  const f = await tools({ cwd })
+  for (const args of [{ keyword: ' ' }, { keyword: '剧'.repeat(101) }, { keyword: '剧', page: 0 }, { keyword: '剧', page: 10_001 }]) {
+    expect(await f.call('drama_script_search', args)).toMatchObject({ code: 'invalid-input' })
+  }
+  f.shellSearch.mockResolvedValueOnce({ items: [], page: 2, has_more: false })
+  expect(await f.call('drama_script_search', { keyword: ' 春山 ', page: 2 })).toMatchObject({ state: 'ok', page: 2, dramas: [] })
+  expect(f.shellSearch).toHaveBeenLastCalledWith('春山', 2, { bot: undefined })
+  for (let page = 1; page <= 11; page++) {
+    const items = Array.from({ length: page === 11 ? 1 : 200 }, (_, i) => {
+      const id = (page - 1) * 200 + i + 1
+      return { id, name: '候选' + String(id), summary: '', exam: '' }
+    })
+    f.shellSearch.mockResolvedValueOnce({ items, page, has_more: page < 11 })
+    expect(await f.call('drama_script_search', { keyword: '候选', page })).toMatchObject({ state: 'ok', page })
+  }
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '剧本.txt' }] })
+  f.shellFileUrl.mockRejectedValue(new MuseConnectorError('forbidden'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ folder: join('剧本库', '剧壳', '剧壳-1'), files: [] })
+  expect(await f.call('drama_script_download', { id: '2001' })).toMatchObject({ folder: join('剧本库', '剧壳', '候选2001'), files: [] })
+  f.shellSearch.mockResolvedValueOnce({ items: [{ id: 4, name: '相近', summary: '', exam: '', market: '女频', status: '已上线' }], page: 1, has_more: false })
+  expect(await f.call('drama_script_download', { name: '准确' })).toMatchObject({ state: 'choose',
+    dramas: [{ id: '4', name: '相近', market: '女频', status: '已上线' }] })
+})
+
+it('refuses script downloads without a workspace or when their directory resolves outside it', async () => {
+  const noWorkspace = await tools()
+  expect(await noWorkspace.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'no-workspace' })
+  const cwd = await realpath(await temp('muse-scripts-root-'))
+  const outside = await realpath(await temp('muse-scripts-outside-'))
+  const f = await tools({ cwd })
+  for (const args of [{ id: '../4' }, {}, { name: '剧'.repeat(101) }]) {
+    expect(await f.call('drama_script_download', args)).toMatchObject({ code: 'invalid-input' })
+  }
+  f.shellScripts.mockResolvedValueOnce({ items: [] })
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ state: 'ok', files: [] })
+  f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('exam'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ state: 'exam', id: '1' })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '文件.txt' }] })
+  await symlink(outside, join(cwd, '剧本库'), 'junction')
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'invalid-input' })
+  const escaping = await tools({ cwd, scriptDirectory: '../outside' })
+  escaping.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '文件.txt' }] })
+  expect(await escaping.call('drama_script_download', { id: '1' })).toMatchObject({ code: 'invalid-input' })
+  expect(f.shellFileUrl).not.toHaveBeenCalled()
+  expect(escaping.shellFileUrl).not.toHaveBeenCalled()
+})
+
+it('keeps complete scripts and discards rejected, oversized, empty or interrupted downloads', async () => {
+  const cwd = await realpath(await temp('muse-scripts-transfer-'))
+  const f = await tools({ cwd })
+  f.shellFileUrl.mockResolvedValue({ url: 'https://fixture.invalid/signed', expires_at: NOW + 60_000 })
+  const fetcher = vi.spyOn(globalThis, 'fetch')
+  const attempts = [
+    { response: () => Promise.resolve(new Response('bad request', { status: 403 })), note: '下载失败' },
+    { response: () => Promise.resolve(new Response(null, { status: 204 })), note: '下载失败' },
+    { response: () => Promise.reject(new Error('fixture network failure')), note: '下载失败' },
+    { response: () => Promise.resolve(new Response('x', { headers: { 'content-length': '1001' } })), note: '文件太大' },
+    { response: () => Promise.resolve(new Response('x'.repeat(1001))), note: '文件太大' },
+    { response: () => Promise.resolve(new Response('')), note: '下载失败' },
+    { response: () => Promise.resolve(new Response(new ReadableStream({
+      pull(controller) { controller.error(new Error('fixture stream failure')) },
+    }))), note: '下载失败' },
+  ]
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '...', bytes: null }] })
+  for (const { response, note } of attempts) {
+    fetcher.mockImplementationOnce(response)
+    const failed = await f.call('drama_script_download', { id: '1' })
+    expect(failed).toMatchObject({ state: 'ok', folder: join('剧本库', '剧壳', '剧壳-1'), files: [] })
+    expect(failed.notes).toEqual(expect.arrayContaining([expect.stringContaining(note)]))
+    expect(await readdir(join(cwd, '剧本库', '剧壳', '剧壳-1'))).toEqual([])
+  }
+  fetcher.mockResolvedValueOnce(new Response('script'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({
+    state: 'ok', files: [{ path: join('剧本库', '剧壳', '剧壳-1', '未命名'), bytes: 6 }],
+  })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '...', bytes: 6 }, { id: 2, name: '后续.txt' }] })
+  f.shellFileUrl.mockRejectedValueOnce(new MuseConnectorError('rate-limited'))
+  expect(await f.call('drama_script_download', { id: '1' })).toMatchObject({
+    state: 'error', code: 'rate-limited', id: '1', files: [{ path: join('剧本库', '剧壳', '剧壳-1', '未命名'), skipped: true }],
+  })
+  expect(await readFile(join(cwd, '剧本库', '剧壳', '剧壳-1', '未命名'), 'utf8')).toBe('script')
 })
