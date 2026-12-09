@@ -712,6 +712,7 @@ describe('skill-filesystem recursive watch strategy', () => {
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'watched-skill')
     const { ctx, dispose } = await mountRecursive(home)
+    onTestFinished(dispose)
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['watched-skill'])
     expect(watcherHarness.watchers).toHaveLength(0)
     expect(watcherHarness.nativeWatches).toHaveLength(1)
@@ -720,6 +721,7 @@ describe('skill-filesystem recursive watch strategy', () => {
     expect(native.options).toMatchObject({ recursive: true, persistent: true })
     let invalidations = 0
     ctx.on('skills/change', () => { invalidations += 1 })
+    const waitForChanges = (count: number) => vi.waitFor(() => { expect(invalidations).toBe(count) }, { timeout: 5_000 })
 
     await writeFile(join(root, 'notes.txt'), 'x')
     await writeFile(join(root, 'watched-skill/references.md'), 'x')
@@ -730,24 +732,19 @@ describe('skill-filesystem recursive watch strategy', () => {
 
     native.listener('change', join('watched-skill', 'SKILL.md'))
     native.listener('change', join('watched-skill', 'SKILL.md'))
-    await quiet()
-    expect(invalidations).toBe(1)
+    await waitForChanges(1)
 
     await writeSkill(root, 'added-skill')
     native.listener('rename', 'added-skill')
-    await quiet()
-    expect(invalidations).toBe(2)
+    await waitForChanges(2)
     await rm(join(root, 'added-skill'), { recursive: true })
     native.listener('rename', 'added-skill')
-    await quiet()
-    expect(invalidations).toBe(3)
+    await waitForChanges(3)
     await rm(join(root, 'watched-skill/SKILL.md'))
     native.listener('rename', join('watched-skill', 'SKILL.md'))
-    await quiet()
-    expect(invalidations).toBe(4)
+    await waitForChanges(4)
     native.listener('rename', null)
-    await quiet()
-    expect(invalidations).toBe(5)
+    await waitForChanges(5)
 
     native.emitter.emit('error', new Error('native watch failed'))
     await vi.waitFor(() => { expect(watcherHarness.nativeWatches).toHaveLength(2) })
@@ -779,7 +776,9 @@ describe('skill-filesystem recursive watch strategy', () => {
   })
 
   it('keeps the existing watcher when a root stat still identifies the same directory', async () => {
-    const home = await tempDir('skill-watch-same-root')
+    const target = await tempDir('skill-watch-same-root')
+    const home = join(await tempDir('skill-watch-root-alias'), 'home')
+    await symlink(target, home, process.platform === 'win32' ? 'junction' : 'dir')
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'retained-skill')
     const { ctx, dispose } = await mountRecursive(home)
@@ -787,7 +786,8 @@ describe('skill-filesystem recursive watch strategy', () => {
     await ctx.skills.list()
     const native = watcherHarness.nativeWatches[0]!
     const observed = await stat(root)
-    const rootWatch = watcherHarness.watchFiles.find(control => control.path === native.path)!
+    expect(native.path).toBe(await realpath(root))
+    const rootWatch = watcherHarness.watchFiles.find(control => control.path === root)!
     const changed = vi.fn()
     ctx.on('skills/change', changed)
 
