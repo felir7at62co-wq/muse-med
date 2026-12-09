@@ -65,6 +65,17 @@ export function sdkPlaybackTarget(platform = process.platform, arch = process.ar
     return Object.freeze({ directory, binary: platform === 'win32' ? 'hongguo-sdk-playback.exe' : 'hongguo-sdk-playback' });
 }
 
+/**
+ * Package-relative helper path of every supported platform, the files resolveSdkPlayback looks for inside the package.
+ * @returns {ReadonlyArray<{ directory: string, path: string }>} One entry per platform directory, such as `linux-x64`.
+ */
+export function sdkPlaybackPackagePaths() {
+    return Object.freeze(PLATFORM_DIRECTORIES.map(directory => {
+        const { binary } = sdkPlaybackTarget(...directory.split('-'));
+        return Object.freeze({ directory, path: `native/sdk-playback/${directory}/${binary}` });
+    }));
+}
+
 function bundledHelper(target, packageRoot) {
     const path = packageRoot
         ? join(packageRoot, 'native', 'sdk-playback', target.directory, target.binary)

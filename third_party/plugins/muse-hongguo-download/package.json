@@ -40,6 +40,7 @@
     "scripts/bundle-upstream.mjs",
     "LICENSE-Muse-original",
     "patches/",
+    "native/sdk-playback/",
     "profiles/",
     "CLI.md",
     "CLI.zh.md"

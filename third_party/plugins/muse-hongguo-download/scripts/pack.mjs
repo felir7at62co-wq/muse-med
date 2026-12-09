@@ -1,9 +1,13 @@
-/** Produce a host-version-matched tarball; credentials and local source configuration are never packed. */
+/**
+ * Produce a host-version-matched tarball; credentials and local source configuration are never packed. After packing it
+ * lists the platforms whose SDK playback helper the tarball carries and warns when it carries none.
+ */
 import './verify-upstream.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { packedSdkPlayback, sdkPlaybackPackReport } from './sdk-playback-payload.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--out' || !isAbsolute(args[1]))) throw new Error('Usage: node scripts/pack.mjs [--out <absolute directory>]');
@@ -20,4 +24,8 @@ const options = { cwd: root, stdio: 'inherit', env: { ...process.env, npm_config
 const result = npm ? spawnSync(process.execPath, [npm, 'pack', '--pack-destination', output], options)
   : spawnSync('npm', ['pack', '--pack-destination', output], { ...options, shell: false });
 if (result.error) throw result.error;
+if (result.status === 0) {
+  const report = sdkPlaybackPackReport(packedSdkPlayback(join(output, `${manifest.name}-${manifest.version}.tgz`)));
+  (report.warning ? console.warn : console.log)(report.message);
+}
 process.exitCode = result.status ?? 1;

@@ -9,8 +9,36 @@ import { Context } from '@deepseek-ai/cordis';
 import {
   SDK_HOOK, installSdkPlayback, limitSdkModelHeight, resolveSdkPlayback, resolveSdkPlaybackExecutable,
   sdkPlaybackBudget, sdkPlaybackCacheDir, sdkPlaybackDeadline, sdkPlaybackDiagnostics, sdkPlaybackRowSize,
-  sdkPlaybackTarget, sdkPlaybackTimeout, uninstallSdkPlayback,
+  sdkPlaybackPackagePaths, sdkPlaybackTarget, sdkPlaybackTimeout, uninstallSdkPlayback,
 } from '../src/sdk-playback.js';
+
+test('the package files list ships the SDK playback payload that resolveSdkPlayback looks for in the package (feedback 5ad3a795)', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const paths = sdkPlaybackPackagePaths();
+  assert.deepEqual(paths.map(({ directory }) => directory), ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64']);
+  assert.equal(paths.find(({ directory }) => directory === 'win32-x64').path, 'native/sdk-playback/win32-x64/hongguo-sdk-playback.exe');
+  for (const { path } of paths) {
+    assert.ok(manifest.files.some(entry => entry.endsWith('/') ? path.startsWith(entry) : entry === path),
+      `npm pack would leave ${path} out of the tarball, and the plugin would report SDK_UNAVAILABLE after install`);
+  }
+});
+
+test('the package path of each platform helper is the file resolveSdkPlaybackExecutable picks from the package', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hongguo-sdk-package-path-'));
+  try {
+    for (const { directory: platformDirectory, path } of sdkPlaybackPackagePaths()) {
+      const [platform, arch] = platformDirectory.split('-');
+      const helper = join(directory, 'package', ...path.split('/'));
+      await mkdir(join(helper, '..'), { recursive: true });
+      await writeFile(helper, '');
+      const resolution = resolveSdkPlaybackExecutable({ ...emptySeams(directory), platform, arch });
+      assert.equal(resolution?.level, 'bundled');
+      assert.equal(resolution.path, helper);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 const absent = join(tmpdir(), 'hongguo-sdk-absent-helper');
 function emptySeams(directory) {
