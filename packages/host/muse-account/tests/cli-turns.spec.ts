@@ -331,3 +331,12 @@ it('keeps the socket private to this user, and unloading removes it and the vari
   await call(async (collected) => { env = collected; return '' })
   expect(env).not.toHaveProperty('DSH_MUSE_TURN')
 })
+
+it('reports an expired credential after the originating turn ends', async () => {
+  const { call, client } = await setup('owner')
+  let collected: Record<string, string> = {}
+  await call(async (env) => { collected = env; return '' })
+  const ended = await muse(['tasks'], collected)
+  expect(ended).toMatchObject({ code: 4, json: { ok: false, code: 'turn-ended' } })
+  expect(client.ability).not.toHaveBeenCalled()
+})

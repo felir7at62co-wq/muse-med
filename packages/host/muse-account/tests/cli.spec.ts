@@ -13,7 +13,8 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { runMuseCli } from '../src/cli/run.ts'
 import { timeText, yuanText } from '../src/cli/commands.ts'
 import { TURN_REPLY_MAX_BYTES } from '../src/cli/turn-wire.ts'
-import { MuseTurnClient } from '../src/cli/turn.ts'
+import { MuseTurnClient, MuseTurnRefusal } from '../src/cli/turn.ts'
+import { MuseConsoleError } from '../src/console.ts'
 import { commandLine, whoamiText, widthOf } from '../src/cli/render.ts'
 import { parseMuseCli } from '../src/cli/parse.ts'
 
@@ -550,4 +551,37 @@ it('keeps the outer read permissions when a turn has no signed-in identity or mo
   expect(result.json).toMatchObject({ ok: true, result: { outside: true } })
   expect(result.json).not.toHaveProperty('moneyUnit')
   expect((await muse(['whoami'], { env })).json).toHaveProperty('code', 'not-your-turn')
+})
+
+it('explains an unreadable or missing session origin without exposing its saved contents', async () => {
+  const { fetcher, seen } = consoleOf()
+  const unreadable = await muse(['whoami'], { env: { MUSE_SESSION_FILE: home }, fetcher })
+  expect(unreadable).toMatchObject({ code: 4, json: { code: 'sign-in-required' } })
+  expect(unreadable.json?.guidance).toContain('读不了登录文件')
+  for (const data of [null, { cookie: TOKEN }, { baseUrl: 'https://muse.example/console', cookie: TOKEN }]) {
+    await writeFile(sessionFile, JSON.stringify(data))
+    const bad = await muse(['whoami'], { fetcher })
+    expect(bad).toMatchObject({ code: 4, json: { code: 'sign-in-required' } })
+    expect(bad.json?.guidance).toContain('没有可用的主站地址')
+    expect(bad.out).not.toContain(TOKEN)
+  }
+  expect(seen).toHaveLength(0)
+})
+
+it.each([
+  { error: new MuseConsoleError('invalid-response'), code: 'invalid-response', exit: 1, guidance: '管理台' },
+  { error: new MuseTurnRefusal('future-code', '请在新版本里重试'), code: 'future-code', exit: 3, guidance: '请在新版本里重试' },
+  { error: new TypeError(TOKEN), code: 'unavailable', exit: 3, guidance: 'TypeError' },
+  { error: TOKEN, code: 'unavailable', exit: 3, guidance: 'unknown' },
+])('keeps the CLI diagnostic bounded when the environment fails with $code', async ({ error, code, exit, guidance }) => {
+  let out = ''
+  const actual = await runMuseCli({
+    argv: ['whoami'], env: {}, home, now: () => { throw error },
+    stdout: { write: (text) => { out += text } }, stderr: { write: () => {} },
+  })
+  expect(actual).toBe(exit)
+  const result = JSON.parse(out) as Record<string, unknown>
+  expect(result).toMatchObject({ ok: false, code })
+  expect(result.guidance).toContain(guidance)
+  expect(out).not.toContain(TOKEN)
 })

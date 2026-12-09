@@ -179,12 +179,11 @@ function turnStop(refusal: MuseTurnRefusal): Stop {
 }
 
 /**
- * Any failure of a read as this command's failure.
+ * A failure from the console or turn transport as this command's failure.
  * @param error - What was thrown.
  * @returns The stop.
  */
 const readStop = (error: unknown): Stop => {
-  if (error instanceof Stop) return error
   if (error instanceof MuseTurnRefusal) return turnStop(error)
   return consoleStop(error)
 }
@@ -267,11 +266,11 @@ async function perform(request: Exclude<MuseCliRequest, { kind: 'help' | 'versio
     case 'read': {
       const item = entryOf(list, request.ability)
       const declared = new Set(Object.keys(item?.args ?? {}))
-      for (const arg of Object.keys(request.args)) {
+      for (const [arg, flag] of Object.entries(request.filledBy)) {
         const waiting = request.line.command.pending?.[arg]
         if (waiting !== undefined && !declared.has(arg)) {
           throw new Stop({ code: 'not-yet', exit: MUSE_CLI_EXIT.refused,
-            guidance: `${request.filledBy[arg] ?? arg} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
+            guidance: `${flag} 现在还用不了：要等${waiting}。什么都没读；去掉它再试。` })
         }
       }
       const me = list.me
