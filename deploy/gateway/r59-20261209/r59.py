@@ -4,7 +4,7 @@ live r57 release (r59-build.sh). r59 is r57 plus r58's code (the knowledge base'
 no token file and no LoadCredential line until r58's server items come with their own card) plus r59's billing fix (owner's card
 12-08 「跟 r59 一起修」): a chat model 剧变 lists only with a ratio (the Gemini models) is charged at the price learned from 剧变's
 own amounts for that model (basis `learned`; without one the ratio price is capped at 5 元 per million tokens), a chat hold counts
-the conversation's cache hits and stops at 2 元, the personal-log reader reads forward and goes on where it stopped, gives up a read
+the conversation's cache hits and stops at 2 元 and at what the person has left (never below 0), the personal-log reader reads forward and goes on where it stopped, gives up a read
 after five minutes and logs a stall, and a catch-up looks up the charges that still miss 剧变's amount, only those written after
 the ledger's `supplier_catchup_from` mark, which r59's first start writes (owner 12-08: no change to earlier charges). The ledger,
 the generation store and the video project file are r57's; the drop-in repeats r57's settings; every earlier drop-in stays. No
@@ -65,7 +65,7 @@ ASR limits only when asked), and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '79e1a1a1413e8a181fe6553fe1cbf2859c36466f'
+COMMIT = 'f165d3f77a348c001e8c32b789eb08865004d305'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
 LIVE = f'{R}/20261208-r57'; NEW = f'{R}/20261209-r59'
@@ -757,9 +757,9 @@ R59_OLD_OWN_JS = ("const dir=process.argv[1];const {providerFailureCategory}=awa
 
 
 # What r59's own modules answer in the built release (r59-code): learned chat prices and the two caps, the cache-aware hold, the
-# forward reader's defaults and lookups, the catch-up's defaults and the ledger's catch-up mark.
+# forward reader's defaults and lookups, the catch-up's defaults, the ledger's catch-up mark and the hold limited to the money left.
 R59_OWN_EXPECTED = {'chatRates': True, 'ratioCap': 5, 'holdCap': 2, 'learned': 'learned', 'overlap': 120000, 'lookupPages': 10,
-                    'catchUpMs': 172800000, 'catchUpEveryMs': 1800000, 'lookups': 'function', 'health': 'function', 'catchUpFrom': True}
+                    'catchUpMs': 172800000, 'catchUpEveryMs': 1800000, 'lookups': 'function', 'health': 'function', 'catchUpFrom': True, 'holdWithin': True}
 R59_OWN_JS = ("const dir=process.argv[1];const fs=await import('node:fs');const read=name=>fs.readFileSync(dir+'/'+name,'utf8');"
               "const {DEFAULT_CREDIT_PRICES,createCredit}=await import(dir+'/credit.mjs');"
               "const {resolveSupplierChargeOptions,createSupplierSelfLog}=await import(dir+'/supplier-charges.mjs');"
@@ -772,7 +772,7 @@ R59_OWN_JS = ("const dir=process.argv[1];const fs=await import('node:fs');const 
               "console.log(JSON.stringify({chatRates:rates.yuan('m',{input:1000,cached:0,output:10})!==null,ratioCap:DEFAULT_CREDIT_PRICES.chatRatioCapPerMillion,"
               "holdCap:DEFAULT_CREDIT_PRICES.chatHoldCapYuan,learned:read('credit.mjs').includes(\"'learned'\")?'learned':null,overlap:o.selfOverlapMs,"
               "lookupPages:o.selfLookupPages,catchUpMs:o.catchUpMs,catchUpEveryMs:o.catchUpEveryMs,lookups:typeof credit.supplierLookups,health:typeof reader.health,"
-              "catchUpFrom:read('credit-store.mjs').includes(\"'supplier_catchup_from'\")}));")
+              "catchUpFrom:read('credit-store.mjs').includes(\"'supplier_catchup_from'\"),holdWithin:read('credit.mjs').includes('within:true')&&read('credit-store.mjs').includes('within=false')}));")
 
 
 def r59_own():

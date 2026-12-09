@@ -6,7 +6,7 @@
 # --name-status 9a6d5830e9 COMMIT -- services/muse-accounts, as changed/added/removed lines relative to gateway/). Writes only $NEW
 # (through $NEW.partial) and files under $OPS; never touches the unit, its drop-ins, /etc, /var/lib or another release.
 set -euo pipefail
-COMMIT=79e1a1a1413e8a181fe6553fe1cbf2859c36466f; C10=${COMMIT:0:10}
+COMMIT=f165d3f77a348c001e8c32b789eb08865004d305; C10=${COMMIT:0:10}
 R=/opt/muse/platform/releases; LIVE=$R/20261208-r57; NEW=$R/20261209-r59; PARTIAL=$NEW.partial
 SUB=gateway/services/muse-accounts
 OPS=/opt/muse/platform/operations/gateway-r59-20261209; IN=$OPS/incoming
