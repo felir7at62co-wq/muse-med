@@ -118,7 +118,10 @@ it('delivers a report whole when it fits, and every report whole when the bound 
   }
 })
 
-it('bounds a long message a child sends to its parent the same way and keeps its other blocks', async () => {
+it.each([
+  { id: 'child', filePrefix: 'child-' },
+  { id: '历史', filePrefix: 'agent-' },
+])('saves the full message from child $id under a usable report filename', async ({ id, filePrefix }) => {
   const cwd = await mkdtemp(join(tmpdir(), 'dsh-report-cap-'))
   try {
     const ctx = new Context()
@@ -130,7 +133,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     const adapter = new MockAdapter([textResponse('Parent read the message.')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd })
-    const child = await ctx.agentLoop.create(SessionId('child'), { provider: 'mock', model: 'mock' }, { cwd })
+    const child = await ctx.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' }, { cwd })
     bindSubagentActivation(ctx, child, parent)
     const long = `MESSAGE-START ${'finding '.repeat(500)}MESSAGE-END`
     await ctx.subagents.sendMessage(child, parent.id, [{ type: 'text', text: long }], { signal: new AbortController().signal })
@@ -142,6 +145,7 @@ it('bounds a long message a child sends to its parent the same way and keeps its
     expect(delivered.length).toBeLessThan(2500)
     const saved = await readdir(join(cwd, '.muse', 'subagent-reports'))
     expect(saved).toHaveLength(1)
+    expect(saved[0]?.startsWith(filePrefix)).toBe(true)
     expect(await readFile(join(cwd, '.muse', 'subagent-reports', saved[0]!), 'utf8')).toBe(long)
     await ctx.fiber.dispose()
   } finally {
