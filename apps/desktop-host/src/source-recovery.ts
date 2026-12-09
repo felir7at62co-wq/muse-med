@@ -44,7 +44,9 @@ const windowSchema = z.object({ path: z.string(), offset: z.number().int().posit
   continuation: z.object({ offset: z.number().int().positive(), column: z.number().int().positive() }).optional(),
   versionBefore: z.string().optional(), versionAfter: z.string().optional(), versionUnavailable: z.boolean().optional() })
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
-const sourceInstruction = '这是 Muse Med 的本机剧本任务。@路径和上传附件请用本轮提供的本机工具打开。'
+const windowsWordPath = /(?:^|[\s"'“‘（(])[a-z]:[\\/][^\r\n"'“”‘’<>|]*?\.docx\b/iu
+const sourceInstruction = '这是 Muse Med 的本机剧本任务。请用本轮提供的本机工具打开用户给出的路径和上传附件。'
+  + ' Word 原稿可用 manuscript_revision 的 materials 读取。'
   + ' 判断是否缺文件，以工具返回的路径和错误为准。文件未读过或历史只保留部分内容时，先重新读取对应原件。'
   + ' 分页 read 按返回的 offset 和 column 续读，不按请求的 limit 推算下一页。'
   + ' Word 交付以实际导出和 present 回执为准。'
@@ -53,7 +55,8 @@ function sourceIntent(content: UserMessage['content']) {
   const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   const intent = manuscriptDeliveryIntent(text)
   return { continuation: intent.continuation,
-    local: intent.writing && (intent.file || content.some(block => block.type === 'file') || /(?:^|\s)@\S/u.test(text)) }
+    local: intent.writing && (intent.file || content.some(block => block.type === 'file')
+      || /(?:^|\s)@\S/u.test(text) || windowsWordPath.test(text)) }
 }
 
 type ReadEvent = Extract<SessionEvent, { type: 'tool/result' }>

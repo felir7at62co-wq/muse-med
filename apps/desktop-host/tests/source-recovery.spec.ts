@@ -271,7 +271,10 @@ describe('source recovery', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('recognizes a native source mention or a human upload without a Word delivery instruction', async () => {
+  it.each([
+    '帮我改写这个剧本 @"my source.docx"',
+    String.raw`根据 "C:\QA\剧本原稿.docx" 和 "D:\QA\对照表.docx" 改写这个剧本`,
+  ])('recognizes a local source or upload without a Word delivery instruction: %s', async (request) => {
     const ctx = new Context(), provider = 'muse-cloud-jubian', model = 'gemini-4-hydrogen'
     try {
       await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(SystemPrompt)
@@ -288,10 +291,10 @@ describe('source recovery', () => {
       const notice = '判断是否缺文件，以工具返回的路径和错误为准。'
       await followup('帮我改写这个剧本')
       expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain(notice)
-      const request = '帮我改写这个剧本 @"my source.docx"'
       await followup(request)
       const referenceRequest = adapter.requests[1]?.messages ?? []
       expect(JSON.stringify(referenceRequest)).toContain(notice)
+      expect(JSON.stringify(referenceRequest)).toContain('Word 原稿可用 manuscript_revision 的 materials 读取。')
       expect(referenceRequest.flatMap(message => message.content)).toContainEqual({ type: 'text', text: request })
       expect(referenceRequest.flatMap(message => message.content).some(block => block.type === 'file')).toBe(false)
       await followup('继续第3集')
