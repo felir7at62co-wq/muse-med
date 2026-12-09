@@ -68,7 +68,7 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
-import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
+import {DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -239,7 +239,7 @@ export function contextOf(viewer,deps){
  const LIBRARY_BACK=/^\/scripts(?:\/\d{1,9})?(?:\?[\w%=&.-]{0,600})?$/;
  const withParam=(address,name,value)=>{const at=address.indexOf('?'),search=new URLSearchParams(at<0?'':address.slice(at+1));search.delete('did');search.delete('e');search.set(name,value);return (at<0?address:address.slice(0,at))+'?'+search;};
  const ACTED=/^(select|release|upload|hold-task)\.(\d{1,9})$/,FAILED=/^([a-z_]{1,40})\.(\d{1,9})$/;
- const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字符（含标点）。',
+ const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',drama_required:'来源选了原剧，要写原剧名，最多 200 字。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字符（含标点）。',
   no_episodes:'没认出分集：每集要以「第1集」这样的一行开头。',drama_exists:'库里已经有这部剧了。',archived:'这部剧已经归档，先请组长、管理员或主人恢复。',group_required:'选一个组。',
   no_group:'你不在任何组里，不能直接选中。',script_not_found:'要加稿的那部剧找不到了。',claim_row_not_moved:'任务表这一行刚被别人改过，这次没有传成。请再点一次。'};
  function uploadRefusal(ctx,error,entry){
@@ -449,16 +449,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // The library list, with what an action on one row just did or why it did not (`did`, `e`), and the upload panel.
  function libraryPage(res,ctx,params,{upload=null,code=200}={}){
-  // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
+  // `status` has no control on the page; older addresses and links still use it. 「我的」 is what the viewer made or saved a
+  // version of; 待查 was once written `review`.
   const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
   const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-  // 没人做, 我们组的 and 商务购本 (owner 12-03): the dramas nobody holds, those held for one of the viewer's groups, and the
-  // scripts bought in.
-  const tab=['free','ours','purchase'].includes(params.get('who'))?params.get('who'):'all',filters=libraryFilters(params,segments),place=groupsOf(ctx);
+  // `who=free` is 没人做; `who=purchase` was the 商务购本 tab and now means that 来源.
+  const free=params.get('who')==='free',filters=libraryFilters(params,segments),place=groupsOf(ctx);
+  const from=filters.from??(params.get('who')==='purchase'?'purchase':undefined);
   const acted=ACTED.exec(params.get('did')??''),failed=FAILED.exec(params.get('e')??'');
   const did=acted?{kind:acted[1],id:Number(acted[2])}:null,error=failed?{code:failed[1],id:Number(failed[2])}:null;
   const query={status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,
-   free:tab==='free',groups:tab==='ours'?place.mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:q||undefined,sort,...filters};
+   free,q:q||undefined,sort,...filters,from,shelf:'library'};
+  delete filters.from;
   const cursor=params.get('cursor')??'';
   const asked=!params.has('page')&&/^\d{1,9}$/.test(cursor)?Math.floor(Number(cursor)/SCRIPT_PAGE)+1:pageOf(params);
   // The script just uploaded comes first on the first page, whatever the sort, so the person sees it arrive.
@@ -471,10 +473,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const admin=manages(ctx.scope),mine=groupOfReader(place)(ctx.me.id),entry=params.get('upload')==='tasks'&&rightsOf(ctx,place).create?'tasks':'library';
   const mayUpload=entry==='tasks'||admin||!!mine;
   const panel=mayUpload?{entry,rid:randomBytes(12).toString('hex'),groups:entry==='tasks'&&admin?[...place.groups]:[],...upload??{}}:null;
-  // 风格 counts under the other choices (全部, each 大类, 未分), so each button's number is what pressing it shows.
   refreshCategoryNames(ctx);
-  const categoryCounts=Object.fromEntries([['all',undefined],...CATEGORIES.map(id=>[id,id]),['unset','unset']].map(([key,value])=>[key,listScripts(state,{...query,category:value,limit:1}).total]));
-  const body=()=>scriptsBody({base,scriptSrc:libraryScript,categories:categoryNames,categoryCounts,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,tab,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
+  const body=()=>scriptsBody({base,scriptSrc:libraryScript,categories:categoryNames,rows:listing.rows,stats:scriptStats(state,{shelf:'library'}),status:filter,sort,q,page:shown,from:from??'',free,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
    csrf:formToken(secret,ctx.viewer.session),back,did,error,upload:panel,exams:admin?base+'/exams':null,title:'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})});
   if(params.has('part')){answerParts(res,ctx,new URL(base+'/scripts?'+params,'http://console.invalid'),body);return;}
   page(res,ctx,{active:'scripts',title:'剧本库',body:body(),code});
@@ -1219,10 +1219,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
  }
 
- // 来源 · 做法 of a script and a reader for its relatives, the 做法 names in use and the common 受众, for the script page.
+ // 来源 of a script, a reader for its relatives and the common 受众, for the script page.
  function lineageFacts(id){
-  const lineageOf=lineageReader(state),options=libraryOptions(state,{audiences:segments.segments.map(item=>item.name)});
-  return {facts:lineageOf(id),lineageOf,methods:options.methods,audiences:segments.segments.map(item=>item.name)};
+  const lineageOf=lineageReader(state);
+  return {facts:lineageOf(id),lineageOf,audiences:segments.segments.map(item=>item.name)};
+ }
+
+ // What the 来源 form changes, as lineage kinds: 原创 and 商务购本 are values of the 来源 kind, 原剧 is the drama's name.
+ function fromChange(id,from,name){
+  if(from==='original'||from==='purchase')return [['source',from]];
+  if(from==='drama'&&!name&&lineageReader(state)(id)?.from.kind!=='drama')throw status('drama_required',400);
+  return name?[['drama',name]]:[];
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -1393,10 +1400,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/scripts/upload'){
    const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:MAX_UPLOAD_FORM_BYTES});
    const wantsJson=String(req.headers.accept??'').includes('application/json'),entry=form.get('entry')==='tasks'?'tasks':'library';
-   const values={title:form.get('title')??'',text:(form.get('text')??'').slice(0,UPLOAD_TEXT_MAX+1),source:form.get('source')??'',select:form.get('select')==='1',group:form.get('group')||null};
+   const values={title:form.get('title')??'',text:(form.get('text')??'').slice(0,UPLOAD_TEXT_MAX+1),source:form.get('source')??'',drama:(form.get('drama')??'').slice(0,201),select:form.get('select')==='1',group:form.get('group')||null};
    const rid=form.get('rid')??'',into=/^\d{1,9}$/.test(form.get('into')??'')?Number(form.get('into')):null;
    let made;
-   try{made=uploadScriptFor(ctx,{entry,title:values.title,text:values.text,source:values.source,rid,into,select:values.select,group:values.group});}
+   try{made=uploadScriptFor(ctx,{entry,title:values.title,text:values.text,source:values.source,drama:values.drama,rid,into,select:values.select,group:values.group});}
    catch(error){
     if(![400,403,404,409].includes(error?.status))throw error;
     const text=uploadRefusal(ctx,error,entry),same=error.message==='drama_exists'?getScript(state,error.script):null;
@@ -1415,17 +1422,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
      // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
-     // The 受众与标签 form sends the tag kinds, the 来源 · 做法 form the lineage kinds; a 上一版 may be typed 「12@3」,
-     // 「12 3」 or 「#12 v3」. Each kind whose box was sent is set, and only a changed one is logged.
+     // The 受众与题材 form sends the tag kinds, the 来源 form `from`, `drama_name` and the lineage kinds; a 上一版 may be
+     // typed 「12@3」, 「12 3」 or 「#12 v3」. Each kind whose box was sent is set, and only a changed one is logged.
      const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),lineage=LINEAGE_KINDS.filter(kind=>form.has('lineage_'+kind));
      // 风格 is one choice; it is set only when it differs from what the script holds, so saving the tags never locks it for the system.
      const styleKind=form.has('choice_category')&&(form.get('choice_category')||null)!==(choicesOf(state,id).category??null)?[['category',form.get('choice_category')||null]]:[];
-     if(!kinds.length&&!lineage.length&&!form.has('choice_category'))throw status('invalid_kind',400);
+     const picked=form.has('from')||form.has('drama_name')?fromChange(id,form.get('from'),String(form.get('drama_name')??'').trim()):[];
+     if(!kinds.length&&!lineage.length&&!form.has('from')&&!form.has('drama_name')&&!form.has('choice_category'))throw status('invalid_kind',400);
      const typed=kind=>{const value=String(form.get('lineage_'+kind)).trim();if(!value)return null;if(kind!=='parent')return value;const match=/^#?(\d{1,9})\D+?(\d{1,6})$/.exec(value);return match?`${match[1]}@${match[2]}`:value;};
-     setScriptKinds(ctx,{id,set:Object.fromEntries([...kinds.map(kind=>[kind,String(form.get('values_'+kind)).split(/[,，、;；\n]/)]),...lineage.map(kind=>[kind,typed(kind)]),...styleKind])});
+     setScriptKinds(ctx,{id,set:Object.fromEntries([...kinds.map(kind=>[kind,String(form.get('values_'+kind)).split(/[,，、;；\n]/)]),...lineage.map(kind=>[kind,typed(kind)]),...picked,...styleKind])});
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',invalid_category:'风格只能是漫剧、AI 剧、真人剧。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',invalid_category:'风格只能是漫剧、AI 剧、真人剧。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_drama:'原剧名最多 200 字，没有保存。',drama_required:'来源选了原剧，要写原剧名，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧编号要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -1800,8 +1808,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     examsPage(res,ctx,{done:params.get('done'),doneId:Number.isSafeInteger(id)?id:null,held,late:params.get('late')==='1'});return;
    }
    if(path==='/scripts'){
-    // 「我的剧本」 is gone (owner 12-03; the shared library is the only inventory): its old address opens 我们组的.
-    if(params.get('claimed')==='me'){const next=new URLSearchParams(params);next.delete('claimed');next.set('who','ours');redirect(res,base+'/scripts?'+next);return;}
+    // 「我的剧本」 and 我们组的 are gone (owner 12-03, 12-09: a drama a group takes is in 任务表): the old address opens the library.
+    if(params.get('claimed')==='me'){const next=new URLSearchParams(params);next.delete('claimed');redirect(res,base+'/scripts'+(String(next)?'?'+next:''));return;}
     libraryPage(res,ctx,params);return;
    }
    // 溯源: the whole family of a script as a graph.

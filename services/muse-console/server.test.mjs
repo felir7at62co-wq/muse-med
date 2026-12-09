@@ -26,7 +26,7 @@ import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
-import {handIn,addVersion,claimOfScript,getScript,getEpisodes} from './scripts.mjs';
+import {handIn,addVersion,claimOfScript,getScript,getEpisodes,lineageReader} from './scripts.mjs';
 import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
@@ -1095,7 +1095,7 @@ test('script library pages preserve search, open older cursor links and keep the
  const app=await serve();
  try{
   const episodes=Array.from({length:401},(_,index)=>({order:index+1,title:'',content:`内容 ${index+1}`}));
-  for(let index=1;index<=51;index++)addVersion(app.state,{scriptKey:`page:${index}`,meta:{title:`分页样例 ${index}`,kind:'transcribe'},episodes:index===1?episodes:episodes.slice(0,1),submittedBy:'剧壳导入',submittedAt:index,source:'shell'});
+  for(let index=1;index<=51;index++)addVersion(app.state,{scriptKey:`page:${index}`,meta:{title:`分页样例 ${index}`,kind:'adapt'},episodes:index===1?episodes:episodes.slice(0,1),submittedBy:'剧壳导入',submittedAt:index,source:'shell'});
   const one=async path=>(await app.get('c',path)).text();
   const query='/console/scripts?q='+encodeURIComponent('分页样例');
   const first=await one(query);
@@ -1183,7 +1183,7 @@ test('whoever made a script, their lead and administrators edit an episode on th
   assert.equal((await app.post('c',here+'/episodes/2',{version:'2',content:'撤回后改的第 2 集'})).status,303,'withdrawn, it is worked on again');
   // 「我的」 lists what the viewer made or saved a version of.
   const list=await page('c','/console/scripts?status=mine');
-  assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
+  assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.doesNotMatch(list,/aria-label="状态"/,'the status row is gone; the address still filters');
   assert.ok(!(await page('d','/console/scripts?status=mine')).includes('人间烟火小厨娘'));
  }finally{await app.close();}
 });
@@ -1899,22 +1899,20 @@ test('剧本库: a member selects a script for their group, the library says whi
  const json=(who,path,fields)=>app.get(who,path,{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
  const live=()=>app.state.prepare('SELECT id,title,group_lead,script_id FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead,row.script_id]);
  try{
-  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'original'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
-  assert.doesNotMatch(list,/我的剧本|claimed=me/,'the sidebar has no 我的剧本: the shared library is the only inventory');
+  assert.doesNotMatch(list,/我的剧本|claimed=me|我们组的/,'neither 我的剧本 nor 我们组的: a drama a group takes is in 任务表');
   assert.match(list,/<p class="swipehint" aria-hidden="true">[^]*?左右滑动看其余列<\/p><div class="card" id="list">/,'the phone says the list scrolls sideways');
-  // 我的剧本 is gone (owner 12-03): its old address opens 我们组的 in the shared library.
+  // The old 我的剧本 address opens the library.
   const moved=await app.get('c','/console/scripts?claimed=me&sort=chars');
-  assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars&who=ours');
-  const ours=await (await app.get('c','/console/scripts?who=ours')).text();
-  assert.match(ours,/<h1>剧本库<\/h1>/);assert.match(ours,/aria-current="page">我们组的<\/a>/);assert.match(ours,/没有剧本/);
+  assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars');
   // A free row says 没人做 and offers 我来做 to anyone in a group, in place; someone in no group reads 没人做 alone.
   assert.match(list,/<div class="row scr hov" id="s1" data-key="s1">[^]*?<span class="st"><span class="av mini none" aria-hidden="true"><\/span><span class="free">没人做<\/span><\/span><span class="act"><form method="post" action="\/console\/scripts\/1\/claim" data-act="select">[^]*?name="return" value="\/console\/scripts">[^]*?>我来做<\/button>/);
   const outside=await (await app.get('d','/console/scripts')).text();
   assert.doesNotMatch(outside,/data-act="select"/,'丁 is in no group');assert.match(outside,/<span class="free">没人做<\/span><\/span><span class="act"><\/span>/);
-  // 没人做 is a 谁在做 tab of its own.
+  // 没人做 is a box among the filters.
   const nobody=await (await app.get('c','/console/scripts?who=free')).text();
-  assert.match(nobody,/aria-current="page">没人做<\/a>/);assert.match(nobody,/id="s1"/);
+  assert.match(nobody,/<input type="checkbox" name="who" value="free" checked>没人做/);assert.match(nobody,/id="s1"/);
   // The page script by its version, so a new build is never read from a stale cache.
   const src=/<script src="(\/console\/assets\/library\.js\?v=[0-9a-f]{10})" defer><\/script>/.exec(list)?.[1];
   assert.ok(src);
@@ -1933,10 +1931,6 @@ test('剧本库: a member selects a script for their group, the library says whi
   assert.match(held,/做这份<\/b><span class="av mini"[^>]*>&lt;<\/span><span class="hb">组长乙组已选<\/span><span class="hw">· &lt;丙&gt;（你） · /);
   assert.match(held,/<div class="nextline"><span class="k">下一步<\/span><b>查稿定稿<\/b><a class="btn go scr-act" href="\/console\/tasks\?view=table#t1">去任务 #1/,'the script page says the next step with the way to the task');
   assert.doesNotMatch(await (await app.get('c','/console/scripts?who=free')).text(),/id="s1"/,'a held drama leaves 没人做');
-  const listOf=async who=>(await app.get(who,'/console/scripts?who=ours')).text();
-  assert.match(await listOf('c'),/<a href="\/console\/scripts\/1">/,'it is in 我们组的');
-  assert.match(await listOf('lead'),/<a href="\/console\/scripts\/1">/,'for the whole group');
-  assert.doesNotMatch(await listOf('d'),/<a href="\/console\/scripts\/1">/,'and not for another group');
   const seen=await (await app.get('d','/console/scripts')).text();
   assert.match(seen,/组长乙组已选[^]*?<span class="tk"><span class="tg c-blue">已进任务<\/span><\/span>/,'someone who does not see the row reads 已进任务 without its number');
   assert.doesNotMatch(seen,/class="nx"/,'and another group gets no next step in the list');
@@ -2031,7 +2025,7 @@ test('上传剧本: from 剧本库 a script enters the library unselected and li
  try{
   const list=await (await app.get('c','/console/scripts')).text();
   assert.match(list,/<a class="btn sm dark" href="#upload" data-open="upload">上传剧本<\/a>/);
-  assert.match(list,/<section class="card upl" id="upload" aria-label="上传剧本"><form method="post" action="\/console\/scripts\/upload" data-act="upload">[^]*?name="rid" value="[0-9a-f]{24}"[^]*?name="entry" value="library"[^]*?value="purchase" checked>商务购本[^]*?入库后我来做/);
+  assert.match(list,/<section class="card upl" id="upload" aria-label="上传剧本"><form method="post" action="\/console\/scripts\/upload" data-act="upload">[^]*?name="rid" value="[0-9a-f]{24}"[^]*?name="entry" value="library"[^]*?value="original" checked>原创[^]*?value="purchase">商务购本[^]*?value="drama">原剧[^]*?<input type="text" name="drama"[^]*?入库后我来做/);
   assert.doesNotMatch(await (await app.get('d','/console/scripts')).text(),/id="upload"/,'someone in no group uploads nothing');
   // From 剧本库: into the library, nobody holds it, no row; the list shows it first and lit.
   const rid='a'.repeat(24);
@@ -2046,18 +2040,36 @@ test('上传剧本: from 剧本库 a script enters the library unselected and li
   addVersion(app.state,{scriptKey:'folder:新的',meta:{title:'更新的剧'},episodes:[{order:1,title:'',content:'x'}],submittedAt:Date.now()+1000,source:'folder'});
   const lit=await (await app.get('c',`/console/scripts?did=upload.${id}`)).text();
   assert.match(lit,new RegExp(`<div class="lvc"[^>]*><div class="row scr hov" id="s${id}" data-key="s${id}" data-did="upload">`),'first on the page, whatever the sort');
-  assert.match(lit,/<span class="tg c-rose">商务购本<\/span>/,'its 来源大类');
+  assert.match(lit,/<span class="tg c-rose">商务购本<\/span>/,'its 来源');
   // The same draft again is the same script.
   assert.equal((await app.post('c','/console/scripts/upload',{entry:'library',title:'买来的剧',text,source:'purchase',rid})).headers.get('location'),`/console/scripts?did=upload.${id}#s${id}`);
   assert.equal(app.state.prepare("SELECT count(*) n FROM scripts WHERE script_key LIKE 'web:%'").get().n,1);
-  // 商务购本 lists the scripts bought in.
-  const bought=await (await app.get('c','/console/scripts?who=purchase')).text();
-  assert.match(bought,/aria-current="page">商务购本<\/a>/);assert.match(bought,/买来的剧/);assert.doesNotMatch(bought,/更新的剧/);
+  // 商务购本 on the 来源 slider lists the scripts bought in; the old tab's address means the same.
+  for(const path of ['/console/scripts?from=purchase','/console/scripts?who=purchase']){
+   const bought=await (await app.get('c',path)).text();
+   assert.match(bought,/aria-current="page">商务购本<\/a>/);assert.match(bought,/买来的剧/);assert.doesNotMatch(bought,/更新的剧/);
+  }
+  // 原剧 needs the drama's name, which becomes the script's 来源.
+  const nameless=await app.post('c','/console/scripts/upload',{entry:'library',title:'照着做的剧',text,source:'drama',drama:' ',rid:'9'.repeat(24)});
+  assert.equal(nameless.status,400);assert.match(await nameless.text(),/来源选了原剧，要写原剧名/);
+  const after=await app.post('c','/console/scripts/upload',{entry:'library',title:'照着做的剧',text,source:'drama',drama:'盛夏芬德拉',rid:'9'.repeat(24)});
+  assert.equal(after.status,303);
+  const named=await (await app.get('c','/console/scripts?from=drama')).text();
+  assert.match(named,/照着做的剧/);assert.match(named,/《盛夏芬德拉》/);assert.doesNotMatch(named,/买来的剧/);
+  // The script page changes 来源 between the three, each way, for whoever may change the script.
+  const made=Number(/did=upload\.(\d+)/.exec(after.headers.get('location'))[1]),fromNow=()=>lineageReader(app.state)(made).from;
+  assert.equal((await app.post('adm',`/console/scripts/${made}/tags`,{from:'original',drama_name:''})).status,303);
+  assert.equal(fromNow().kind,'original');
+  assert.equal((await app.post('adm',`/console/scripts/${made}/tags`,{from:'drama',drama_name:'另一部原剧'})).status,303);
+  assert.deepEqual([fromNow().kind,fromNow().title],['drama','另一部原剧']);
+  assert.equal((await app.post('adm',`/console/scripts/${made}/tags`,{from:'purchase',drama_name:'另一部原剧'})).status,303);
+  assert.equal(fromNow().kind,'purchase');
+  assert.match(await (await app.get('adm',`/console/scripts/${made}`)).text(),/<input type="radio" name="from" value="purchase" checked>商务购本/);
   // A refused upload keeps what was typed: the page with the panel open, or JSON for the page script.
   const none=await app.post('c','/console/scripts/upload',{entry:'library',title:'没分集的剧',text:'只有一段话',source:'original',rid:'b'.repeat(24)});
   assert.equal(none.status,400);
   const again=await none.text();
-  assert.match(again,/<section class="card upl open" id="upload"[^]*?value="没分集的剧"[^]*?>只有一段话<\/textarea>[^]*?value="original" checked>自写[^]*?<p class="err" role="alert" tabindex="-1">没认出分集：每集要以「第1集」这样的一行开头。<\/p>/);
+  assert.match(again,/<section class="card upl open" id="upload"[^]*?value="没分集的剧"[^]*?>只有一段话<\/textarea>[^]*?value="original" checked>原创[^]*?<p class="err" role="alert" tabindex="-1">没认出分集：每集要以「第1集」这样的一行开头。<\/p>/);
   assert.match(again,new RegExp(`name="rid" value="${'b'.repeat(24)}"`),'the same draft id, so 重试 is the same upload');
   const dup=await json('c',{entry:'library',title:'《买来的剧》',text,source:'purchase',rid:'c'.repeat(24)});
   assert.equal(dup.status,409);
@@ -2294,7 +2306,7 @@ test('tags on the web: whoever may change the script sets all three kinds in one
 test('a 定稿 script with versions after the final one says so on the list and the script page, and marks which version was final',async()=>{
  const app=await serve();
  try{
-  const add=(title,at,text)=>addVersion(app.state,{scriptKey:'folder:'+title,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
+  const add=(title,at,text)=>addVersion(app.state,{scriptKey:'folder:'+title,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'adapt'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});
   const changed=add('改过的剧',1000,'一').id;add('改过的剧',2000,'二');add('改过的剧',3000,'三');
   const still=add('没动的剧',1000,'一').id;
   app.state.prepare('UPDATE scripts SET final_version=1 WHERE id IN (?,?)').run(changed,still);
@@ -2313,13 +2325,14 @@ test('a 定稿 script with versions after the final one says so on the list and 
 test('the library list searches and filters in one form, and a script page leads back to the list',async()=>{
  const app=await serve();
  try{
-  const id=addVersion(app.state,{scriptKey:'folder:回列表',meta:{title:'回列表的剧',platform:'hongguo',workId:'hongguo:back',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const id=addVersion(app.state,{scriptKey:'folder:回列表',meta:{title:'回列表的剧',platform:'hongguo',workId:'hongguo:back',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
   backfillOrigins(app.state,1);
   const list=await (await app.get('c','/console/scripts?q=%E5%9B%9E&status=checking&sort=chars&who=free&category=unset&pending=1')).text();
   assert.match(list,/<form class="flt" id="scripts-filter" method="get" action="\/console\/scripts">/);
   assert.match(list,/<input type="search" name="q" form="scripts-filter" value="回" aria-label="搜索"/,'the search box submits with the filters');
   assert.doesNotMatch(list,/<input type="hidden" name="q"/,'the typed word is not stored a second time');
-  for(const [name,value] of [['status','checking'],['sort','chars'],['who','free'],['category','unset']])assert.match(list,new RegExp(`<input type="hidden" name="${name}" value="${value}">`),name+' stays when the filters are submitted');
+  for(const [name,value] of [['status','checking'],['sort','chars'],['category','unset']])assert.match(list,new RegExp(`<input type="hidden" name="${name}" value="${value}">`),name+' stays when the filters are submitted');
+  assert.match(list,/<input type="checkbox" name="who" value="free" checked>没人做/);
   assert.doesNotMatch(list,/<form class="sf"/,'no second form that would drop the filters');
   const page=await (await app.get('c','/console/scripts/'+id)).text();
   assert.match(page,/<a class="backlink" data-list href="\/console\/scripts"><svg[^>]*>[^]*?<\/svg>剧本库<\/a>/);
@@ -2330,7 +2343,7 @@ test('the library list searches and filters in one form, and a script page leads
 test('a 定稿 that only the folder import made says so on the list and the script page; one a person finalized does not',async()=>{
  const app=await serve();
  try{
-  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+title,status:'final',kind:'adapt'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
   const imported=script('folder:入库的','入库的剧'),checked=script('folder:复核的','复核的剧');
   app.state.prepare("UPDATE scripts SET final_by='u3',final_at=5 WHERE id=?").run(checked);
   backfillOrigins(app.state,1);
@@ -2342,11 +2355,11 @@ test('a 定稿 that only the folder import made says so on the list and the scri
  }finally{await app.close();}
 });
 
-test('风格 on the web: the library shows 全部 / 漫剧 / AI 剧 / 真人剧 / 未分 with their numbers and filters by them, the script page sets it, and the candidate list takes it as a filter',async()=>{
+test('风格 on the web: a library row says it without a row of buttons, an address still filters by it, the script page sets it, and the candidate list takes it as a filter',async()=>{
  const data={rankOptions:async()=>({...RANK_OPTIONS,categories:[{id:'manju',label:'漫剧',hint:'3D 漫剧'},{id:'ai',label:'AI剧',hint:'AI 真人短剧'},{id:'real',label:'真人剧',hint:null}]})};
  const app=await serve({data});
  try{
-  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+key.length+title.length,status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
+  const script=(key,title)=>addVersion(app.state,{scriptKey:key,meta:{title,platform:'hongguo',workId:'hongguo:'+key.length+title.length,status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'}).id;
   const a=script('folder:甲','甲剧'),b=script('folder:乙乙','乙剧'),c=script('folder:丙丙丙','丙剧'),d=script('folder:丁丁丁丁','丁剧');
   backfillOrigins(app.state,1);
   setTags(app.state,{id:a,kind:'category',values:'漫剧',actor:'u3',now:2});
@@ -2354,24 +2367,22 @@ test('风格 on the web: the library shows 全部 / 漫剧 / AI 剧 / 真人剧 
   setTags(app.state,{id:c,kind:'category',values:'real',actor:'u3',now:4});
   const bar=html=>[...html.matchAll(/<div class="seg" role="group" aria-label="风格">([^]*?)<\/div>/g)].map(match=>[...match[1].matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]*)<\/a>/g)].map(link=>[link[3],link[2]?'on':'']));
   const first=await (await app.get('c','/console/scripts')).text();
-  assert.deepEqual(bar(first)[0],[['全部 4','on'],['漫剧 1',''],['AI 剧 1',''],['真人剧 1',''],['未分 1','']],'each button says how many it holds; until the station has been asked the names are its defaults');
+  assert.deepEqual(bar(first),[],'no row of 风格 buttons');
   assert.match(first,/<span class="tg c-gray">风格未分<\/span>/);
   assert.match(first,/<span class="tg c-blue">AI 剧<\/span><span class="sys" title="[^"]*">默认<\/span>/,'one that took the default says so');
   assert.match(first,/<span class="tg c-teal">漫剧<\/span>/);
   await new Promise(resolve=>setTimeout(resolve,80));
   const second=await (await app.get('c','/console/scripts?category=ai')).text();
-  assert.deepEqual(bar(second)[0],[['全部 4',''],['漫剧 1',''],['AI剧 1','on'],['真人剧 1',''],['未分 1','']],'the names are the station\'s once it has been asked');
   assert.match(second,/乙剧/);assert.doesNotMatch(second,/甲剧|丙剧|丁剧/,'only that 风格 is listed');
-  assert.match(second,/href="\/console\/data\?category=ai">这类的榜<\/a> · <a href="\/console\/tasks\?view=candidates&amp;category=ai">这类的候选<\/a>/);
+  assert.match(second,/<span class="tg c-blue">AI剧<\/span>/,'the names are the station\'s once it has been asked');
+  assert.match(second,/<input type="hidden" name="category" value="ai">/,'the filters keep it');
   const unset=await (await app.get('c','/console/scripts?category=unset')).text();
-  assert.match(unset,/丁剧/);assert.doesNotMatch(unset,/甲剧|乙剧|丙剧/);assert.doesNotMatch(unset,/这类的榜/,'未分 has no board to go to');
-  assert.doesNotMatch(await (await app.get('c','/console/scripts?category=bogus')).text(),/aria-current="page">全部 4<\/a>[^]*aria-current="page"/,'an unknown value filters nothing');
-  assert.match(await (await app.get('c','/console/scripts?who=free&category=real')).text(),/who=free&amp;category=ai/,'the buttons keep the other choices');
+  assert.match(unset,/丁剧/);assert.doesNotMatch(unset,/甲剧|乙剧|丙剧/);
   // The script page: whoever may change the script sets it in the tags form; saving the tags alone neither changes nor locks it.
   assert.equal((await app.post('c','/console/scripts/'+d+'/claim',{})).status,303);
   const here='/console/scripts/'+d,tags=extra=>app.post('c',here+'/tags',{values_audience:'',values_genre:'甜宠',values_custom:'',...extra});
   const page=await (await app.get('c',here)).text();
-  assert.match(page,/<h3>受众与标签<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div>/);
+  assert.match(page,/<h3>受众与题材<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div>/);
   assert.match(page,/<select name="choice_category" aria-label="风格"><option value="">未分<\/option><option value="manju">漫剧<\/option><option value="ai">AI剧<\/option><option value="real">真人剧<\/option><\/select>/);
   assert.equal((await tags({choice_category:''})).status,303);
   assert.equal(app.state.prepare("SELECT COUNT(*) n FROM script_tag_locks WHERE script_id=? AND kind='category'").get(d).n,0,'saving the tags with 未分 unchanged does not lock it for the system');
@@ -2492,14 +2503,14 @@ test('the workbench of a drama with no video project promises nothing on the ove
 test('the library and the script page call letters and digits 字数 (不含标点) and every character 字符数 (含标点), and never both 字',async()=>{
  const app=await serve();
  try{
-  const id=addVersion(app.state,{scriptKey:'folder:字数',meta:{title:'数字数的剧',platform:'hongguo',workId:'hongguo:wc',status:'checking',kind:'transcribe',durationSeconds:120},
+  const id=addVersion(app.state,{scriptKey:'folder:字数',meta:{title:'数字数的剧',platform:'hongguo',workId:'hongguo:wc',status:'checking',kind:'adapt',durationSeconds:120},
    episodes:[{order:1,title:'第1集',content:'今天，我们走。'},{order:2,title:'第2集',content:'AI 剧！16:9。'}],submittedAt:1,source:'folder'}).id;
   backfillOrigins(app.state,1);
   const list=await (await app.get('c','/console/scripts')).text();
   assert.match(list,/>字数（不含标点）<\/span>/);assert.match(list,/>字符\/分钟（含标点）<\/span>/);
-  assert.match(list,/<span class="sl">字数（不含标点）<span class="est">/,'the library total');
+  assert.match(list,/<span class="sl">字数（不含标点）<\/span>/,'the library total');
   assert.match(list,/<span class="num">11<\/span>/,'the row shows the 字数 (5 + 6), not the 17 characters');
-  assert.doesNotMatch(list,/>字符数<\/span>|>字数<\/span>|<span class="sl">字数</,'no bare 字数 without saying what it leaves out');
+  assert.doesNotMatch(list,/>字符数<\/span>|>字数<\/span>/,'no bare 字数 without saying what it leaves out');
   const page=await (await app.get('c','/console/scripts/'+id)).text();
   assert.match(page,/<b>11<\/b> 字数（不含标点）<\/span>/);assert.match(page,/<b>17<\/b> 字符数（含标点）<\/span>/);
   assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">5 字数<\/span>/);assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">6 字数<\/span>/);
@@ -2510,7 +2521,7 @@ test('the library and the script page call letters and digits 字数 (不含标�
 test('a downloaded script gives each episode one heading, and the download says it is Markdown',async()=>{
  const app=await serve();
  try{
-  const id=addVersion(app.state,{scriptKey:'folder:下载',meta:{title:'下载的剧',platform:'hongguo',workId:'hongguo:dl',status:'checking',kind:'transcribe'},
+  const id=addVersion(app.state,{scriptKey:'folder:下载',meta:{title:'下载的剧',platform:'hongguo',workId:'hongguo:dl',status:'checking',kind:'adapt'},
    episodes:[{order:1,title:'第1集',content:'甲'},{order:2,title:'第2集 钩子',content:'乙'},{order:3,title:'',content:'丙'},{order:4,title:'第 04 集',content:'丁'},{order:5,title:'第7集',content:'戊'},{order:6,title:'雨夜',content:'己'}],submittedAt:1,source:'folder'}).id;
   const file=await app.get('c','/console/scripts/'+id+'/download');
   assert.equal(file.status,200);
@@ -2612,7 +2623,7 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
  }finally{await app.close();}
 });
 
-test('a group with nothing to show is not drawn, and 我的剧本 is gone from the sidebar while its old address opens 我们组的',async()=>{
+test('a group with nothing to show is not drawn, and 我的剧本 is gone from the sidebar while its old address opens the library',async()=>{
  const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'剧本库',body:'',nav:{groups:[
   {id:'work',items:[{id:'scripts',href:'/console/scripts',label:'剧本库'}]},
   {id:'spare',items:[]}],pinned:[]}});
@@ -2622,10 +2633,10 @@ test('a group with nothing to show is not drawn, and 我的剧本 is gone from t
  try{
   const library=await (await app.get('c','/console/scripts')).text();
   assert.doesNotMatch(library,/我的剧本/,'the sidebar has no 我的剧本 (owner 12-03)');
-  // The shared library is the only inventory (owner 12-03): its own tab is 我们组的, and the old address leads there, query kept.
-  assert.match(library,/<a href="\/console\/scripts\?[^"]*who=ours"[^>]*>我们组的<\/a>/,'the library says 我们组的');
+  // The shared library is the only inventory (owner 12-03), and 我们组的 is gone with it (owner 12-09).
+  assert.doesNotMatch(library,/我们组的/);
   const mine=await app.get('c','/console/scripts?claimed=me');
-  assert.equal(mine.status,303);assert.equal(mine.headers.get('location'),'/console/scripts?who=ours');
+  assert.equal(mine.status,303);assert.equal(mine.headers.get('location'),'/console/scripts');
  }finally{await app.close();}
 });
 
@@ -3105,7 +3116,7 @@ test('the script library header says what each figure covers and shows 样本不
  try{
   addVersion(app.state,{scriptKey:'one',meta:{title:'只有一部',status:'final'},episodes:[{order:1,title:'',content:'字'}],submittedAt:1});
   const thin=await (await app.get('c','/console/scripts')).text();
-  assert.match(thin,/定稿<span class="est">全部剧本内<\/span>/);
+  assert.match(thin,/<span class="sl">定稿<\/span>/);
   assert.match(thin,/样本不足/);
   assert.doesNotMatch(thin,/部偏薄/);
   for(let index=0;index<3;index++)addVersion(app.state,{scriptKey:'k'+index,meta:{title:'剧 '+index,status:'final',durationSeconds:600},episodes:[{order:1,title:'',content:'字'.repeat(500)}],submittedAt:2+index});

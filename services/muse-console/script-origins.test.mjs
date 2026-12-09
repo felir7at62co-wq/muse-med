@@ -101,7 +101,8 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.deepEqual(ids({spend:'gt100w'}),[]);
  assert.deepEqual(ids({platform:'hongguo'}),[base.id,swap.id].sort(),'a script without its own platform has its drama\'s');
  assert.deepEqual(ids({q:'芬德拉'}),[base.id,swap.id].sort());
- assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{source:undefined,method:undefined,pending:undefined,kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined,category:undefined});
+ assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{source:undefined,method:undefined,pending:undefined,kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined,category:undefined,from:undefined});
+ assert.deepEqual(['purchase','bogus','toString'].map(value=>libraryFilters(new URLSearchParams({from:value})).from),['purchase',undefined,undefined]);
  assert.deepEqual(libraryFilters(new URLSearchParams('source=hongguo_video&method=换梗&pending=1')),{...libraryFilters(new URLSearchParams()),source:'hongguo_video',method:'换梗',pending:true});
  assert.equal(libraryFilters(new URLSearchParams('source=bogus')).source,undefined);
  setTags(db,{id:base.id,kind:'genre',values:['都市'],actor:'u3',now:4});setTags(db,{id:swap.id,kind:'audience',values:['都市'],actor:'u4',now:4});
@@ -156,26 +157,29 @@ test('上线平台 and 授权 hold one code each, share the tag log with undo, n
  assert.deepEqual([row.release,row.license],['hongguo',null]);
 });
 
-test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 授权, and the script page counts each episode\'s 字数 (letters and digits, no punctuation)',()=>{
- const lineage={source:{value:'hongguo_video',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
- const made={source:null,method:{value:'换梗',by:'u3',inferred:false},parent:{id:1,title:'甲',version:2,inferred:true},root:{id:1,title:'甲'},origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
- const tags={audience:[{value:'熟龄女性·家庭婚姻',by:'system'}],genre:[{value:'都市',by:'u3'}],custom:[]};
+test('the library shows 来源 and 受众与题材, never 做法, 上线平台 or 授权, and the script page counts each episode\'s 字数 (letters and digits, no punctuation)',()=>{
+ const none={title:null,named:false,workId:null,platform:null,mark:null};
+ const drama={kind:'drama',title:'盛夏芬德拉',named:true,workId:'hongguo:7',platform:'hongguo',mark:null};
+ const lineage={source:{value:'hongguo_video',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null,from:drama};
+ const made={source:null,method:{value:'换梗',by:'u3',inferred:false},parent:{id:1,title:'甲',version:2,inferred:true},root:{id:1,title:'甲'},origin:{source:'original',drama:null},pending:null,from:{kind:'original',...none}};
+ const unknown={...lineage,source:null,origin:{source:null,drama:null},pending:'source',from:{kind:null,...none}};
+ const tags={audience:[{value:'熟龄女性·家庭婚姻',by:'system'}],genre:[{value:'都市',by:'u3'}],custom:[{value:'加急',by:'u3'}]};
  const row=(id,l)=>({id,title:'甲',kind:'transcribe',status:'final',state:'final',episodes:1,episodes_total:1,chars:10,cpm:null,release:'hongguo',license:'none',claim:null,lineage:l,tags});
- const list=scriptsBody({base:'/console',rows:[row(1,lineage),row(2,made),row(3,{...lineage,source:null,origin:{source:null,drama:null},pending:'source'})],stats:{final:1,episodes:1,chars:10,medianCpm:null,lowDensity:0},filters:{source:'hongguo_video',pending:true},options:{groups:[],tags:[],methods:['换梗','改编','精修','续写'],audiences:['熟龄女性·家庭婚姻']}});
- assert.match(list,/<span>剧名<\/span><span>来源 · 做法<\/span><span>受众与标签<\/span><span>集数<\/span>/);
- assert.doesNotMatch(list,/上线平台|授权|只上红果|未授权/,'上线平台 and 授权 are archived');
- assert.match(list,/<span class="tg c-red">红果视频转剧本<\/span><\/span><a href="\/console\/data\?platform=hongguo&amp;q=%E7%9B%9B%E5%A4%8F%E8%8A%AC%E5%BE%B7%E6%8B%89&amp;open=hongguo%3A7">/);
- assert.match(list,/<span class="tg c-orange">换梗<\/span><a href="\/console\/scripts\/1\?version=2">← 甲 v2<\/a><span class="tg c-gray">推测<\/span><\/span><span>源自 红果视频转剧本 · 盛夏芬德拉<\/span>/);
+ const list=scriptsBody({base:'/console',rows:[row(1,lineage),row(2,made),row(3,unknown)],stats:{final:1,episodes:1,chars:10,medianCpm:null,lowDensity:0},from:'drama',options:{groups:[],tags:['都市','加急'],audiences:['熟龄女性·家庭婚姻']}});
+ assert.match(list,/<span>剧名<\/span><span>来源<\/span><span>受众与题材<\/span><span>集数<\/span>/);
+ assert.match(list,/<div class="seg" role="group" aria-label="来源"><a href="\/console\/scripts\?sort=heat">全部<\/a><a [^>]*from=original">原创<\/a><a [^>]*from=purchase">商务购本<\/a><a [^>]*from=drama" aria-current="page">原剧<\/a><\/div>/,'来源 is the slider at the top');
+ assert.ok(list.indexOf('aria-label="来源"')<list.indexOf('class="stats"'),'above the figures');
+ assert.doesNotMatch(list,/上线平台|授权|只上红果|未授权|做法|原剧消耗|换梗|aria-label="状态"|aria-label="谁在做"|aria-label="风格"/);
+ assert.match(list,/<span class="og"><span class="l1"><a href="\/console\/data\?platform=hongguo&amp;q=%E7%9B%9B%E5%A4%8F%E8%8A%AC%E5%BE%B7%E6%8B%89&amp;open=hongguo%3A7"><svg[^]*?<\/svg>《盛夏芬德拉》<\/a><\/span><\/span>/);
+ assert.match(list,/<span class="og"><span class="l1"><span class="tg c-green">原创<\/span><\/span><\/span>/);
  assert.match(list,/<span class="miss">来源待补<\/span>/);
- assert.match(list,/<span class="aud"><span class="tg c-gray">风格未分<\/span><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><\/span>/,'受众 first');
- assert.match(list,/<select name="source" aria-label="来源"><option value="">来源<\/option><option value="douyin_video">抖音视频转剧本<\/option><option value="hongguo_video" selected>/);
- assert.match(list,/<option value="jubian">剧变导入<\/option>/);
- assert.match(list,/<option value="续写">续写<\/option>/,'a 做法 Muse named itself is offered');
- assert.match(list,/<input type="checkbox" name="pending" value="1" checked>只看待补/);
+ assert.match(list,/<span class="aud"><span class="tg c-gray">风格未分<\/span><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><span class="tg c-gray">加急<\/span><\/span>/,'受众 first, then 题材');
+ assert.match(list,/<select name="tag" aria-label="题材"><option value="">题材<\/option><option value="都市">/);
+ assert.doesNotMatch(list,/name="(?:source|method|spend|pending)"[ >]/);
  const episodes=[{order:1,title:'第1集',content:'白清枚：今天这局，我不让。'},{order:2,title:'第2集',content:'▲灯灭了。'}];
  const page=scriptBody({base:'/console',script:{id:1,title:'甲',kind:'transcribe',status:'checking',current_version:1,episodes:2,chars:20,cpm:null,claim:null},versions:[],version:1,episodes,
   tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:true,csrf:'t'});
- assert.doesNotMatch(page,/上线平台|choice_release/);
+ assert.doesNotMatch(page,/上线平台|choice_release|lineage_method|原剧消耗/);
  assert.match(page,/<span class="ec" title="字数（不含标点），生产标准按它算">10 字数<\/span>/,'punctuation is not counted');
  assert.match(page,/<span title="字数（不含标点），生产标准按它算">每集 <b>7<\/b> 字数 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
@@ -195,7 +199,7 @@ test('a version that went in with reminders says so on the script page, with who
  assert.doesNotMatch(page([row(1,{})]),/带提醒交的/);
 });
 
-test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only people who may change it see the forms',()=>{
+test('the script page shows 溯源, 来源 and 受众与题材; only people who may change it see the forms',()=>{
  const db=fresh();originsSchema(db);
  const base=handIn(db,{body:{title:'盛夏',kind:'transcribe',drama:{title:'<盛夏芬德拉>',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
  handInLineage(db,{id:base.id,lineage:base.lineage,actor:'u3',now:1});
@@ -211,24 +215,22 @@ test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only p
  const html=page(true);
  assert.match(html,/<h3>溯源<a href="\/console\/scripts\/2\/lineage">看整张图 →<\/a><\/h3>/);
  assert.match(html,/<a class="nd ext first" href="\/console\/data\?platform=hongguo[^"]*"><span class="dt"><i><\/i><\/span><span class="bx"><b>《&lt;盛夏芬德拉&gt;》 原剧<\/b>/);
- assert.match(html,/<a class="nd" href="\/console\/scripts\/1\?version=1">[^]*?<b>盛夏 v1<\/b><span><span class="tg c-red">红果视频转剧本<\/span>/);
- assert.match(html,/<div class="nd here"><span class="dt"><i><\/i><\/span><span class="bx"><b>新名字（这份）<\/b><span><span class="tg c-orange">换梗<\/span>/);
- assert.match(html,/<div class="kids"><a class="nd" href="\/console\/scripts\/3">[^]*?<b>新名字（精修）<\/b><span><span class="tg c-teal">精修<\/span>/);
- assert.match(html,/<span>源自<\/span><span><span class="tg c-red">红果视频转剧本<\/span> <a href="[^"]*">《&lt;盛夏芬德拉&gt;》<\/a><\/span>/);
- assert.match(html,/<span>做法<\/span><span><span class="tg c-orange">换梗<\/span> <span class="sys">丙<\/span><\/span>/);
+ assert.match(html,/<a class="nd" href="\/console\/scripts\/1\?version=1">[^]*?<b>盛夏 v1<\/b><span><span class="tg c-gray">《&lt;盛夏芬德拉&gt;》<\/span>/);
+ assert.match(html,/<div class="nd here"><span class="dt"><i><\/i><\/span><span class="bx"><b>新名字（这份）<\/b><span><span class="tg c-gray">《&lt;盛夏芬德拉&gt;》<\/span>/,'a made script has the 来源 of its first version');
+ assert.match(html,/<h3>来源<\/h3><div class="kv3"><span>来源<\/span><span><a href="\/console\/data\?platform=hongguo[^"]*"><svg[^]*?<\/svg>《&lt;盛夏芬德拉&gt;》<\/a>/);
+ assert.doesNotMatch(html.slice(html.indexOf('id="origin"'),html.indexOf('id="tags"')),/做法|原剧消耗|name="lineage_method"/,'做法 and the drama\'s spend are gone from the 来源 card');
  assert.match(html,/<span>上一版<\/span><span><a href="\/console\/scripts\/1\?version=1">盛夏 v1<\/a><\/span>/);
  assert.match(html,/<span>谁做的<\/span><span>丙 · 换梗1<\/span>/);
  assert.match(html,/<input type="text" name="lineage_parent" value="1@1"/);
- assert.match(html,/<h3>受众与标签<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div><div class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">丙<\/span><\/div>/);
+ assert.match(html,/<h3>受众与题材<\/h3><div class="aud"><span class="note">风格<\/span><span class="tg c-gray">风格未分<\/span><\/div><div class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">丙<\/span><\/div>/);
  assert.match(html,/常用受众：熟龄女性·家庭婚姻、女频·古装宅斗；也可以直接写别的/);
  assert.match(html,/action="\/console\/scripts\/2\/tags\/undo"/);
  assert.match(html,/甜宠/);
  const readOnly=page(false);
- assert.doesNotMatch(readOnly,/\/tags"|\/tags\/undo|\/tags\/restore|lineage_/);
+ assert.doesNotMatch(readOnly,/\/tags"|\/tags\/undo|\/tags\/restore|lineage_|drama_name/);
  assert.match(readOnly,/记录/);
- const list=scriptsBody({base:'/console',rows:[],stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},filters:{method:'换梗'},options:{groups:['一组'],tags:['甜宠'],methods:['换梗'],audiences:[]}});
- assert.match(list,/<option value="换梗" selected>换梗<\/option>/);
- assert.match(list,/<select name="tag"[^]*?甜宠/);
+ const list=scriptsBody({base:'/console',rows:[],stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},filters:{tag:'甜宠'},options:{groups:['一组'],tags:['甜宠'],audiences:[]}});
+ assert.match(list,/<option value="甜宠" selected>甜宠<\/option>/);
  assert.match(list,/>清除<\/a>/);
  // The whole family as a graph: the station work, the first version, then each round.
  const family=familyOf(db,refine.id);

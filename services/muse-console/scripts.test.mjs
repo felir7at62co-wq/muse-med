@@ -5,8 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
+import {reserveScripts,restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
+import {planReserve} from './reserve-plan.mjs';
 import {syncFolders} from './cycle.mjs';
 import {originsSchema,choicesOf,markOf,setTags} from './script-origins.mjs';
 
@@ -345,7 +346,7 @@ test('an imported official script comes first and gathers the transcriptions of 
   const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind!=='shell'&&row.title==='盛夏芬德拉');
   assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[official.id]);
   const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],related:one.related});
-  assert.match(page,/正版/);assert.match(page,/累计消耗 <b>¥612,346<\/b> · 截至 2026-11-27/);assert.match(page,/未分集/);assert.match(page,/转写版/);
+  assert.match(page,/正版/);assert.doesNotMatch(page,/累计消耗|¥612,346/,'the drama\'s spend is no longer shown');assert.match(page,/未分集/);assert.match(page,/转写版/);
   assert.ok(page.includes('/console/scripts/'+transcription.id));assert.match(page,/剧目 <b>《盛夏 芬德拉》<\/b>/,'剧目 written differently from the title is shown');assert.doesNotMatch(page,/上线剧名 <b>/,'上线剧名 equal to the title is not repeated');
   rmSync(join(shellRoot,'任意名字'),{recursive:true});mkdirSync(join(shellRoot,'改了名'));writeFileSync(join(shellRoot,'改了名','说明.json'),JSON.stringify({...SHELL,spendYuan:700000}));writeFileSync(join(shellRoot,'改了名','第001集.md'),'新的正版');
   syncFolders({state:db,library:createFolderLibrary({root:shellRoot,shell:true}),addVersion,shell:true});
@@ -665,4 +666,41 @@ test('an uploaded script is cut at 「第N集」 lines, Arabic or Chinese numera
 test('来源大类: a made script is our own writing, a first version by its 来源',()=>{
  const of=(source,method=null)=>sourceClassOf({source:source?{value:source}:null,method:method?{value:method}:null});
  assert.deepEqual([of('original'),of('shell'),of('purchase'),of('other'),of('douyin_video'),of('jubian'),of(null),of(null,'换梗')],['own','shell','purchase','other','other','other','other','own']);
+});
+
+test('储备栏: a transcription or 剧壳 import stays off the library until someone edits it; nothing is moved or deleted',()=>{
+ const {dir,db}=store();
+ try{
+  originsSchema(db);
+  const add=(key,title,kind,source,at,content='正文')=>addVersion(db,{scriptKey:key,meta:{title,kind,platform:'hongguo',workId:'hongguo:'+title},episodes:[{order:1,title:'',content}],submittedAt:at,source}).id;
+  const raw=add('folder:没改过','没改过','transcribe','folder',1);
+  add('folder:没改过','没改过','transcribe','folder',2,'转写又跑了一遍');
+  const edited=add('folder:改过','改过','transcribe','folder',3);
+  add('folder:改过','改过','transcribe','web',4,'网页改过');
+  const handedIn=add('muse:刚转写','刚转写','transcribe','muse',5);
+  const shell=add('shell:1','剧壳的','shell','shell',6);
+  const swap=add('muse:换梗','换梗的','swap','muse',7);
+  const shown=shelf=>listScripts(db,{shelf}).rows.map(row=>row.id).sort((a,b)=>a-b);
+  assert.deepEqual(shown('library'),[edited,swap]);
+  assert.deepEqual(shown('reserve'),[raw,handedIn,shell],'a newer transcription run, or the first hand-in, is not an edit');
+  assert.deepEqual(listScripts(db,{}).rows.map(row=>[row.id,row.reserve]).sort(([a],[b])=>a-b),[[raw,true],[edited,false],[handedIn,true],[shell,true],[swap,false]],'a list without a shelf has both and says which');
+  assert.equal(scriptStats(db,{shelf:'library'}).episodes,2);assert.equal(scriptStats(db).episodes,5);
+  assert.deepEqual(reserveScripts(db).map(row=>[row.id,row.workId,row.dramaTitle]),[[shell,'hongguo:剧壳的','剧壳的'],[handedIn,'hongguo:刚转写','刚转写'],[raw,'hongguo:没改过','没改过']]);
+  assert.deepEqual(planReserve(db),{total:5,library:2,reserve:3,transcribe:2,shell:1,claimed:0,final:3});
+  // The first web edit brings it into the library.
+  add('shell:1','剧壳的','shell','web',8,'人改了一版');
+  assert.deepEqual(shown('library'),[edited,shell,swap]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an edited transcription shows in the library although the drama\'s unedited 剧壳 script stays in 储备栏',()=>{
+ const {dir,db}=store();
+ try{
+  originsSchema(db);
+  const add=(key,kind,source,at,content)=>addVersion(db,{scriptKey:key,meta:{title:'同一部',kind,dramaKey:dramaKey('同一部')},episodes:[{order:1,title:'',content}],submittedAt:at,source}).id;
+  add('shell:2','shell','shell',1,'正版');
+  const transcription=add('folder:同一部','transcribe','folder',2,'转写');
+  add('folder:同一部','transcribe','web',3,'改过的转写');
+  assert.deepEqual(listScripts(db,{shelf:'library'}).rows.map(row=>row.id),[transcription]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

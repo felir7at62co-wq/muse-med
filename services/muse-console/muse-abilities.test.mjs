@@ -875,7 +875,7 @@ test('scripts.list takes a page size and a brief form that keeps what picks a sc
   const page=await abilities.get('scripts.list').run(claimer,{limit:2,brief:true});
   assert.equal(page.rows.length,2);
   assert.ok(page.total>=4&&page.next==='2');
-  for(const row of page.rows)assert.deepEqual(Object.keys(row).sort(),['episodes','hold','id','kind','state','status','title']);
+  for(const row of page.rows)assert.deepEqual(Object.keys(row).sort(),['episodes','hold','id','kind','reserve','state','status','title']);
   const mine=(await abilities.get('scripts.list').run(claimer,{brief:true,q:'有人做'})).rows;
   assert.equal(mine.length,1);
   assert.match(mine[0].hold.who,/ · Muse$/);

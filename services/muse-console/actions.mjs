@@ -10,7 +10,7 @@
  */
 import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
-import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript} from './scripts.mjs';
+import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript,lineageReader} from './scripts.mjs';
 import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry,fillCategory,SYSTEM} from './script-origins.mjs';
 import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
@@ -222,11 +222,11 @@ export function assignDrama(ctx,{id,to}){
  * uploader's group straight away. From 任务表 (`entry` 'tasks', 上传剧本并建任务) those who add task rows add it and hold
  * it for a group with its row: a lead for their own group, the owner and administrators for the group they name.
  * @param {object} ctx Request context.
- * @param {{entry:'library'|'tasks',title:string,text:string,source:string,rid:string,into?:number|null,select?:boolean,group?:string|null}} input
+ * @param {{entry:'library'|'tasks',title:string,text:string,source:string,drama?:string,rid:string,into?:number|null,select?:boolean,group?:string|null}} input
  * @returns {{id:number,created:boolean,episodes:number,before:number,claim:object|null,task:number|null}} The script, whether this try stored it, its episodes, the characters before its first episode, and its hold and row.
  * @throws {Error} 403 `forbidden`; 400 `group_required` and the upload's refusals (`uploadScript`); 409 those of selecting.
  */
-export function uploadScriptFor(ctx,{entry,title,text,source,rid,into=null,select=false,group:named=null}){
+export function uploadScriptFor(ctx,{entry,title,text,source,drama,rid,into=null,select=false,group:named=null}){
  const {place,groupOf}=placeOf(ctx),admin=manages(ctx.scope),mine=groupOf(ctx.me.id);
  let group=null;
  if(entry==='tasks'){
@@ -238,13 +238,13 @@ export function uploadScriptFor(ctx,{entry,title,text,source,rid,into=null,selec
   if(select)group=ownGroup(ctx);
  }
  return transaction(ctx.state,()=>{
-  const stored=uploadScript(ctx.state,{title,text,source,rid,into,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),
+  const stored=uploadScript(ctx.state,{title,text,source,drama,rid,into,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),
    mayAddToAny:admin,heldByOthers:claim=>claim.group===null?claim.account!==ctx.me.id:!place.members.get(claim.group)?.has(ctx.me.id),now:ctx.now});
   if(stored.created){
-   setTags(ctx.state,{id:stored.id,kind:'source',values:[source],actor:ctx.me.id,now:ctx.now});
+   setTags(ctx.state,{id:stored.id,kind:'source',values:[stored.source],actor:ctx.me.id,now:ctx.now});
    // 风格 (owner 12-07): a script uploaded new takes the default; the person can change it on the script page.
    if(ctx.config?.defaultCategory&&stored.version===1)fillCategory(ctx.state,{id:stored.id,value:ctx.config.defaultCategory,actor:SYSTEM,action:'default',now:ctx.now});
-   recordScript(ctx,stored.id,{after:{uploaded:{source,entry}}});
+   recordScript(ctx,stored.id,{after:{uploaded:{source:stored.source,entry}}});
   }
   const found=getScript(ctx.state,stored.id);
   const held=group?holdFor(ctx,{found,account:ctx.me.id,group,via:entry==='tasks'?'upload':'library'}):null;
@@ -323,7 +323,8 @@ export function setScriptTags(ctx,{id,kind,values,infer=false}){
 /**
  * Set several kinds of a script's tags and lineage as one change, as the page's forms and `scripts.lineage` send them.
  * Who may change the script is checked once, before any write: a new 上一版 moves the script into another drama, whose
- * claim would otherwise decide the kinds written after it.
+ * claim would otherwise decide the kinds written after it. A drama's name sent without a 来源 also replaces a recorded
+ * 原创 or 商务购本, which would otherwise keep the name from showing.
  * @param {object} ctx Request context.
  * @param {{id:number,set:Record<string,unknown>,infer?:boolean}} input Script, the values by kind, and whether they are Muse's inference.
  * @returns {Record<string,{entry:number|null,values:string[],kept?:true}>} What `setTags` answered for each kind.
@@ -331,7 +332,9 @@ export function setScriptTags(ctx,{id,kind,values,infer=false}){
 export function setScriptKinds(ctx,{id,set,infer=false}){
  const found=scriptOf(ctx,id);
  if(!canEditScript(ctx,found))throw refuse('forbidden',403);
- return transaction(ctx.state,()=>Object.fromEntries(Object.entries(set).map(([kind,values])=>{
+ const named=typeof set.drama==='string'&&set.drama.trim()!==''&&!Object.hasOwn(set,'source');
+ const replaces=named&&['original','purchase'].includes(lineageReader(ctx.state)(found.script.id)?.from.kind);
+ return transaction(ctx.state,()=>Object.fromEntries(Object.entries(replaces?{...set,source:'other'}:set).map(([kind,values])=>{
   const made=setTags(ctx.state,{id:found.script.id,kind,values,actor:ctx.me.id,now:ctx.now,infer});
   if(made.entry)recordScript(ctx,found.script.id,{after:{tags:kind,entry:made.entry}});
   return [kind,made];

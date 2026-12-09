@@ -506,7 +506,8 @@ test('the owner and administrators keep the list on the 对照考试 page, the g
   assert.match(library,/<span class="acts"><a class="btn sm outlined" href="\/console\/exams"><svg[^]*?<\/svg>对照考试<\/a>/,'apart from the sort buttons, outlined, with an icon');
   const rowOf=id=>library.slice(library.indexOf(`id="s${id}"`)).split('id="s')[1];
   for(const id of [ids.hit,ids.sibling])assert.match(rowOf(id),/考试中/);
-  assert.doesNotMatch(rowOf(ids.template),/考试中/,'the given base is not held');
+  assert.ok(!library.includes(`id="s${ids.template}"`),'a 剧壳 script nobody edited is in 储备栏, not in this list');
+  assert.doesNotMatch(rowOf(ids.swap),/考试中/,'a script outside the family is not held');
   const member=(await html('tok-c','/scripts')).text;
   assert.doesNotMatch(member,/考试中|对照考试/);
   // 标交卷 opens a 学习 entry; a 考题 is opened by root alone, and the page says so.

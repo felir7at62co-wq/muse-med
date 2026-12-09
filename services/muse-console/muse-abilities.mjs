@@ -379,17 +379,19 @@ export function abilitiesFor(reach){
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
-  summary:'找一本先用 `q`（书名或作者里的字），翻页用 `cursor`；只要清单传 `brief:true`，只回编号、书名、做法、集数、状态和谁在做，要详情再用 scripts.read。'
+  summary:'找一本先用 `q`（书名或作者里的字），翻页用 `cursor`；只要清单传 `brief:true`，只回编号、书名、做法、集数、状态、在哪边和谁在做，要详情再用 scripts.read。'
+   +'`reserve` 为 true 的是转写或剧壳导入出来、还没人编辑过的稿：网页上它在储备栏，不在剧本库；在它上面存一版修改（scripts.save 或交新版本）它就进剧本库。'
    +'剧本库的清单：书名、作者、集数（剧本本身写到第几集）、字数（不含标点，`words`，生产标准的口径）、字符数（含标点，`chars`）、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
    +'有没有人做（`hold`：null 是没人做，可以用 scripts.claim 认下，就是页面上的「我来做」；有人做时是 `group` 组、`groupName` 组名、`account` 谁选的、`name`、`bot` 替他选的 Bot（本人在网页点的是 null）、'
    +'`who` 页面上的「人名 · Bot名」、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工、'
    +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
    +'`progress` 出片进度（`done` 出了视频的集数、`total` 总集数，不知道是 null；还没出视频是 null；剧本自己的集数不算进度）；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
-   +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
-   +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
+   +'来源（`lineage.from`：`kind` 是 original 原创、purchase 商务购本或 drama 原剧（`title` 是原剧名，`workId` 是数据站作品编号），null 是还没写）；'
+   +'`lineage` 里另有再做的版本的 `method` 做法和 `parent` 上一版；带整体统计。'
    +'风格（`category`：manju 漫剧、ai AI 剧、real 真人剧，null 是未分，是我们按什么风格去做，和数据榜的大类同一套；`category_by` 是谁定的，system 是按默认风格记的，`category_inferred` 为 1 是 Muse 推断的）。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
-  args:{q:'书名或作者里的字',cursor:'上一页的 next',limit:'一页几本，1–50，默认 50；回包 `total` 是一共几本',brief:'true 只回编号、书名、做法、集数、状态和谁在做',
+  args:{q:'书名或作者里的字',cursor:'上一页的 next',limit:'一页几本，1–50，默认 50；回包 `total` 是一共几本',brief:'true 只回编号、书名、做法、集数、状态、在哪边和谁在做',
+   shelf:'library 只看剧本库里的；reserve 只看还在储备栏的；不填两边都有',from:'来源：original、purchase、drama',
    status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
    who:'free 只看没人做的剧；ours 只看我们组选的剧；purchase 只看商务购本',sort:'finished、heat、chars',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
@@ -659,19 +661,21 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
  },
  commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
 
-// 来源 · 做法 · 上一版 · 原剧 and 受众 · 题材 · 标签 in one change with no card (owner 11-30: Muse fills and corrects them, they
+// 来源 · 原剧 · 做法 · 上一版 and 受众 · 题材 in one change with no card (owner 11-30: Muse fills and corrects them, they
 // cost nothing, and every change is logged and can be taken back). The page's own rule and checks apply.
-const LINEAGE_ARGS=['source','work','method','parent','audience','genre','custom','category'];
+const LINEAGE_ARGS=['source','drama','work','method','parent','audience','genre','custom','category'];
 const LINEAGE_ARG_LABELS={...LINEAGE_LABELS,...TAG_KIND_LABELS,category:CHOICE_LABELS.category};
-add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法、风格、受众、标签',asker:'owner',card:false,
- summary:'补或改一本剧本的来源、原剧、做法、上一版、风格、受众、题材和自定义标签。不花钱，不弹卡；谁能改这本剧本谁就能改，定稿了也能改；每一项改动都进记录，能撤回。'
-  +'第一版写 `source`（douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell 剧壳导入、jubian 剧变导入、original 原创）'
-  +'和 `work`（数据站作品编号，比如 hongguo:7301928）；再做的版本写 `method`（换梗、改编、精修，或新的做法名，最多 20 字）和 `parent`（{scriptId, version}）。'
+add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、受众、题材、风格',asker:'owner',card:false,
+ summary:'补或改一本剧本的来源、受众、题材、风格和上一版。不花钱，不弹卡；谁能改这本剧本谁就能改，定稿了也能改；每一项改动都进记录，能撤回。'
+  +'剧本库按来源、受众、题材找本子，这几项你读完本子自己分析着打上，看到空的就补。'
+  +'来源写给人看的是三种之一：原创写 `source:"original"`，商务购本写 `source:"purchase"`（别人买来的本子，你没依据就别写）；照着某部剧做的写 `drama`（原剧名），知道数据站作品编号再带 `work`（比如 hongguo:7301928）。'
+  +'`source` 还能记怎么来的：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell 剧壳导入、jubian 剧变导入。'
+  +'再做的版本可以写 `parent`（{scriptId, version}：上一版）和 `method`（换梗、改编、精修，最多 20 字）。'
   +'`category` 是风格，也就是我们按什么风格去做这本，不是原片在红果属于哪一类：一个值，漫剧、AI剧、真人剧（也可写 manju、ai、real，和数据榜、data_station_rank 的大类同一套），null 是清空成未分。现在新剧本不写就记默认风格（AI 剧）；做的不是 AI 剧时要写，看不出来的白天问用户。'
-  +'`audience`、`genre`、`custom` 各是一组文字，写了就整组换掉（每类最多 12 个、每个最多 20 字、不带逗号）：受众直接写受众，比如 熟龄女性·家庭婚姻；题材可以新建。'
+  +'`audience`、`genre` 各是一组文字，写了就整组换掉（每类最多 12 个、每个最多 20 字、不带逗号）：受众直接写受众，比如 熟龄女性·家庭婚姻；题材比如 都市、重生，可以新建。`custom` 是旧的自定义标签，页面上和题材放在一起，新的写进 `genre`。'
   +'看不准、是推断出来的，带 `infer: true`：记成「Muse 推断」，人改过的那一项不动（结果里 `kept`）。某项传 null 是清空。'
   +'`undo` 填记录编号撤回一条（之后又改过就回 conflict），`restore` 填记录编号恢复到那条改完的样子。现在的值和记录用 scripts.read 看（`madeFrom`、`tags`、`tagLog`）。',
- args:{id:'剧本编号',source:'来源，见上',work:'原剧的数据站作品编号',method:'做法名',parent:'{scriptId, version}：上一版',
+ args:{id:'剧本编号',source:'original 原创、purchase 商务购本，其余见上',drama:'原剧名',work:'原剧的数据站作品编号',method:'做法名',parent:'{scriptId, version}：上一版',
   category:'风格：漫剧、AI剧、真人剧（或 manju、ai、real），一个值；null 清空',audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号',restore:'要恢复到的记录编号；undo、restore 和其余几项三选一'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);

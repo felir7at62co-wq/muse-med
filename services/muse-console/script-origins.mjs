@@ -35,12 +35,13 @@ export const SEGMENT_KIND='segment';
 /** Chinese name of the segment kind in old log entries. */
 export const SEGMENT_LABEL='受众分组';
 /**
- * 来源 (a key of SOURCES), 做法 (a name), 上一版 (`<script id>@<version>`, kept in the script row) and the station work of a
- * first version (its work id, kept in the origin row).
+ * 来源 (a key of SOURCES), 做法 (a name), 上一版 (`<script id>@<version>`, kept in the script row), the station work of a
+ * first version (its work id, kept in the origin row) and the name of the drama a script was made from (`drama`, kept
+ * there too).
  */
-export const LINEAGE_KINDS=Object.freeze(['source','method','parent','work']);
+export const LINEAGE_KINDS=Object.freeze(['source','method','parent','work','drama']);
 /** Chinese name of each lineage kind. */
-export const LINEAGE_LABELS=Object.freeze({source:'来源',method:'做法',parent:'上一版',work:'原剧'});
+export const LINEAGE_LABELS=Object.freeze({source:'来源',method:'做法',parent:'上一版',work:'原剧',drama:'原剧名'});
 const WRITE_KINDS=[...TAG_KINDS,...CHOICE_KINDS,...LINEAGE_KINDS];
 const ALL_KINDS=[...WRITE_KINDS,SEGMENT_KIND];
 /**
@@ -216,10 +217,11 @@ export function tagsOf(db,id){
  return out;
 }
 
-// 上一版 lives in the script row and the work in the origin row; every other kind in script_tags.
+// 上一版 lives in the script row, the work and the drama's name in the origin row; every other kind in script_tags.
 const valuesOf=(db,id,kind)=>{
  if(kind==='parent'){const row=db.prepare('SELECT parent_id,parent_version FROM scripts WHERE id=?').get(id);return row?.parent_id?[`${row.parent_id}@${row.parent_version??''}`]:[];}
  if(kind==='work'){const row=db.prepare('SELECT drama_work_id FROM script_origin WHERE script_id=?').get(id);return row?.drama_work_id?[row.drama_work_id]:[];}
+ if(kind==='drama'){const row=db.prepare('SELECT drama_title FROM script_origin WHERE script_id=?').get(id);return row?.drama_title?[row.drama_title]:[];}
  return db.prepare('SELECT value FROM script_tags WHERE script_id=? AND kind=? ORDER BY at,rowid').all(id,kind).map(row=>row.value);
 };
 const same=(a,b)=>a.length===b.length&&a.every(value=>b.includes(value));
@@ -239,6 +241,10 @@ function writeKind(db,{id,kind,values,actor,action,ofEntry=null,lock=false,now})
   const work=values[0]??null;
   setOrigin(db,id,{drama_platform:work?.includes(':')?work.split(':')[0]:undefined},now);
   db.prepare("UPDATE script_origin SET drama_work_id=?,heat_fetched_at=NULL,state=CASE WHEN ? IS NOT NULL OR drama_title IS NOT NULL THEN 'known' ELSE state END WHERE script_id=?").run(work,work,id);
+ }else if(kind==='drama'){
+  const title=values[0]??null;
+  setOrigin(db,id,{},now);
+  db.prepare("UPDATE script_origin SET drama_title=?,state=CASE WHEN ? IS NOT NULL OR drama_work_id IS NOT NULL THEN 'known' ELSE state END WHERE script_id=?").run(title,title,id);
  }else{
   const drop=db.prepare('DELETE FROM script_tags WHERE script_id=? AND kind=? AND value=?'),add=db.prepare('INSERT INTO script_tags(script_id,kind,value,by,at,inferred) VALUES(?,?,?,?,?,?)');
   for(const value of before)if(!values.includes(value))drop.run(id,kind,value);
@@ -261,6 +267,7 @@ function cleanFor(kind,values){
   if(kind==='source'){if(!Object.hasOwn(SOURCES,value)||value==='video')throw fail('invalid_source');return [value];}
   if(kind==='method'){const name=methodName(value);if(!name)throw fail('invalid_method');return [name];}
   if(kind==='work'){if(typeof value!=='string'||!/^[A-Za-z0-9:_.-]{1,100}$/.test(value))throw fail('invalid_work');return [value];}
+  if(kind==='drama'){const title=typeof value==='string'?value.normalize('NFC').trim():'';if(!title||title.length>200||/[\x00-\x1f\x7f]/.test(title))throw fail('invalid_drama');return [title];}
   // 上一版: {scriptId,version}, or `<id>@<version>` as the page's form and the log write it.
   const match=typeof value==='string'?/^(\d{1,9})@(\d{1,6})$/.exec(value.trim()):null;
   const parent=match?{scriptId:Number(match[1]),version:Number(match[2])}:value;
