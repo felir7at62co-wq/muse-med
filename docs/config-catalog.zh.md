@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:87`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:90`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3310,6 +3310,12 @@ export interface Config {
   readonly jubianConsoleTokenRef?: string
   /** Shortest time between two requests that the gateway read the same 剧变 project again. */
   readonly jubianConsoleRefreshMs: number
+  /**
+   * Register `muse_connector_token`, which stores a connector token the person sent in a conversation. `own-session`
+   * stores only the signed-in person's own typing in this Muse, with this computer's Muse login, and the 剧变 account
+   * token in `jubianConsoleTokenRef` when that is set. Unset registers no tool. Requires `connectors`.
+   */
+  readonly connectorTokenSave?: 'own-session'
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
   readonly connectorMaxReplyBytes: number
   /** How long a cached settled day of drama spend is used before the gateway is asked again. */
@@ -7369,6 +7375,7 @@ export interface Config {
 | `@deepseek-ai/dsh-llm-deepseek` | — | [`packages/llm/llm-deepseek/src/index.ts`](../packages/llm/llm-deepseek/src/index.ts) |
 | `@deepseek-ai/dsh-llm-mock-server` | — | [`packages/test-support/llm-mock-server/src/index.ts`](../packages/test-support/llm-mock-server/src/index.ts) |
 | `@deepseek-ai/dsh-loader-smoke` | — | [`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts) |
+| `@deepseek-ai/dsh-muse-connector-token-mask` | — | [`packages/host/muse-connector-token-mask/src/index.ts`](../packages/host/muse-connector-token-mask/src/index.ts) |
 | `@deepseek-ai/dsh-muse-video-ui` | — | [`packages/bundle/muse-video-ui/src/index.ts`](../packages/bundle/muse-video-ui/src/index.ts) |
 | `@deepseek-ai/dsh-native-command` | — | [`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts) |
 | `@deepseek-ai/dsh-official-bundles` | — | [`packages/util/official-bundles/src/index.ts`](../packages/util/official-bundles/src/index.ts) |

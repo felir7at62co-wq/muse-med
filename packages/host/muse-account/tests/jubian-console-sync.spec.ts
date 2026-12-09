@@ -200,14 +200,14 @@ it('remembers a 剧变 call its saved login failed and, when the gateway holds t
   const f = await setup()
   await f.ctx.credentials.set(REF, 'tok-1')
   await f.sync.latest()
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  expect(f.client.saveToken).toHaveBeenCalledTimes(1)
   f.client.states.mockResolvedValue(HELD)
   f.clock.wall = 1000
-  f.client.jubianSaveToken.mockResolvedValueOnce({ id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' })
+  f.client.saveToken.mockResolvedValueOnce({ id: 'jubian', state: 'expired', reason: '对方说 token 无效或已过期' })
   await f.call('jubian_asset', { login: true })
   expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'expired', reason: '对方说 token 无效或已过期', lastUseFailed: { at: 1000 } })
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(2)
-  expect(f.client.jubianSaveToken).toHaveBeenLastCalledWith('tok-1')
+  expect(f.client.saveToken).toHaveBeenCalledTimes(2)
+  expect(f.client.saveToken).toHaveBeenLastCalledWith('jubian', 'tok-1')
   // Later refusals of the same run only move the time; another kind of failure and a tool that is no 剧变 tool change nothing.
   f.clock.wall = 2000
   await f.call('jubian_storyboard', { script_id: 8, login: true })
@@ -218,14 +218,14 @@ it('remembers a 剧变 call its saved login failed and, when the gateway holds t
   f.clock.wall = 2500
   await f.call('jubian_asset', { script_id: 7, plain: true })
   expect((await f.sync.latest())).toMatchObject({ lastUseFailed: { at: 2500 } })
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(2)
+  expect(f.client.saveToken).toHaveBeenCalledTimes(2)
   // A call that works clears it, and a refusal after that has the token tested again.
   await f.call('jubian_asset', { script_id: 7 })
   expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'expired', reason: '对方说 token 无效或已过期' })
   f.clock.wall = 3000
   await f.call('jubian_asset', { login: true })
   await f.sync.latest()
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(3)
+  expect(f.client.saveToken).toHaveBeenCalledTimes(3)
   // A new token starts again.
   await f.ctx.credentials.set(REF, 'tok-2')
   expect(await f.sync.latest()).toEqual({ state: 'saved', connector: 'ready' })
@@ -234,10 +234,10 @@ it('remembers a 剧变 call its saved login failed and, when the gateway holds t
 it('never sends a token to the gateway because a call failed, when the gateway does not hold one', async () => {
   const f = await setup()
   // Saved only on this computer: the person's token never went to the gateway.
-  f.client.jubianSaveToken.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
+  f.client.saveToken.mockRejectedValueOnce(new MuseConnectorError('sign-in-required'))
   await f.ctx.credentials.set(REF, 'tok-1')
   await f.sync.latest()
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  expect(f.client.saveToken).toHaveBeenCalledTimes(1)
   for (const held of [[], [{ id: 'jubian', state: 'none' }], [{ id: 'nexus', state: 'ready' }]] as MuseConnectorState[][]) {
     f.client.states.mockResolvedValueOnce(held)
     f.clock.wall += 1
@@ -251,7 +251,7 @@ it('never sends a token to the gateway because a call failed, when the gateway d
   f.clock.wall = 77
   await f.call('jubian_asset', { login: true })
   expect(await f.sync.latest()).toMatchObject({ lastUseFailed: { at: 77 } })
-  expect(f.client.jubianSaveToken).toHaveBeenCalledTimes(1)
+  expect(f.client.saveToken).toHaveBeenCalledTimes(1)
   expect(f.warn).toHaveBeenCalledExactlyOnceWith('Muse could not check the console\'s 剧变 connector after a refused call: unavailable')
 })
 
@@ -260,5 +260,5 @@ it('keeps the time of a refusal when no token is saved at all', async () => {
   f.clock.wall = 5
   await f.call('jubian_asset', { login: true })
   expect(await f.sync.latest()).toEqual({ state: 'idle', lastUseFailed: { at: 5 } })
-  expect(f.client.jubianSaveToken).not.toHaveBeenCalled()
+  expect(f.client.saveToken).not.toHaveBeenCalled()
 })

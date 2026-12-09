@@ -9,7 +9,7 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 1535c6c6da0078bb
+  en: 0c40e8ca27551d40
   zh: 75653c9ff3720c94
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
@@ -50,6 +50,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/drama-spend-query:
   en: 908f2b64c63011cc
   zh: 55150ff6c6f5fca5
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-connector-token:
+  en: e0bc713bcfabfc22
+  zh: f90bf0f7305fca24
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-download:
   en: ba4e3ab3f12a1838
   zh: fd3820c0545f194d
@@ -57,7 +60,7 @@
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: 6425efe6feb3036e
+  en: 8407a11a9c1ac8bf
   zh: 0e2824558b152d99
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
@@ -126,7 +129,7 @@
   en: efdcf8538d0b69ac
   zh: efdcf8538d0b69ac
 /tool-schema-catalog/deepseek-ai-dsh-tool-audio-transcribe/audio-transcribe:
-  en: d7f7365cd7dd6c4e
+  en: 4d264d3b9a1e4953
   zh: d7f7365cd7dd6c4e
 /tool-schema-catalog/deepseek-ai-dsh-tool-episode-subtitles:
   en: d4b8c18dc4a271b2
@@ -177,8 +180,8 @@
   en: 408ff0a5189bd7ec
   zh: 408ff0a5189bd7ec
 /tool-schema-catalog/deepseek-ai-dsh-tool-bash/bash:
-  en: bd3559b76dead1ea
-  zh: 7ec2604f73b23a31
+  en: ecfa654bba68b43c
+  zh: 6779586de80187bc
 /tool-schema-catalog/deepseek-ai-dsh-tool-office:
   en: 8b0373f31520efe7
   zh: 8b0373f31520efe7
@@ -201,8 +204,8 @@
   en: b222fc05f3f8ee4a
   zh: b222fc05f3f8ee4a
 /tool-schema-catalog/deepseek-ai-dsh-tool-pwsh/pwsh:
-  en: 00489572a7e8cb3e
-  zh: c0ecb3909392ee89
+  en: e72fd1cb0b9d059a
+  zh: 7a953e042e4bef14
 /tool-schema-catalog/deepseek-ai-dsh-tool-cordis:
   en: 76c7c62f9029b6f5
   zh: 76c7c62f9029b6f5

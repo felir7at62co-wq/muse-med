@@ -15,7 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_adx_board`, `data_station_douyin_clips`, `data_station_douyin_curve`, `data_station_novel`, `data_station_rank`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board and data_station_novel`, `connector tokens saved on the web console for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload`, `owner confirmation card for drama_shell_upload` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member`, `original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows`, `剧壳 dramas and files created by drama_shell_upload`, `.剧壳上传.json upload record in the uploaded folder` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. |
+| `@deepseek-ai/dsh-muse-account` | `data_station_adx_board`, `data_station_douyin_clips`, `data_station_douyin_curve`, `data_station_novel`, `data_station_rank`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_connector_token`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board and data_station_novel`, `connector tokens saved on the web console or with muse_connector_token for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload`, `owner confirmation card for drama_shell_upload`, `DS Bot record that the signed-in person typed the message for muse_connector_token`, `ctx.sessionProjections for the muse_connector_token fill-in card` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member`, `original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows`, `剧壳 dramas and files created by drama_shell_upload`, `.剧壳上传.json upload record in the uploaded folder`, `connector tokens saved in the person's Muse account by muse_connector_token`, `剧变 account token in this computer's credential store`, `muse-account/connector-token-masked`, `muse-account/connector-card`, `user/message notice after a fill-in card save` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; these tools never receive a token, and no result contains one. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. With connectorTokenSave, muse_connector_token is deferred too: it stores a token that the signed-in person typed in their own Muse conversation in the named connector (the 剧变 account token goes to this computer's credential store, which copies it to the gateway), answers the gateway's test result with the token's last four characters, records muse-account/connector-token-masked so that later requests carry a placeholder instead of the token, and refuses another tool call whose arguments carry it. Its card action shows the person a fill-in card in the conversation instead: the token typed there reaches the account Host without passing through the model, the save records muse-account/connector-card, and the next model step starts with a notice naming the saved connectors. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -498,6 +498,50 @@ Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse
 
 Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/muse-account/src/connector-tools.ts)
 
+### `muse_connector_token`
+
+存连接器 token，或者给用户出一张填写卡。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。action=save：只在用户已经把 token 贴在对话里时用，把它存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user；贴出来的原文已经发给了模型提供方，日志里也留着，存完提醒一句：这个 token 在对话里出现过，必要时去换一个；只提醒这一次，不用以后再提。网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。要用户给 token 时优先出卡，并告诉用户别把 token 贴在对话里。用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。只为这台电脑登录的人自己在 Muse 里的对话存 token 或出卡。不要在回复里复述 token。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "save 存用户发来的 token；card 给用户出填写卡。",
+      "enum": [
+        "save",
+        "card"
+      ]
+    },
+    "connector": {
+      "type": "string",
+      "description": "哪个连接器。",
+      "enum": [
+        "nexus",
+        "drama-shell",
+        "jubian",
+        "jubian-billing"
+      ]
+    },
+    "token": {
+      "type": "string",
+      "description": "save 时必填：用户发来的 token，原样照抄。card 不填。"
+    },
+    "user": {
+      "type": "integer",
+      "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 的 save 要填。"
+    }
+  },
+  "required": [
+    "action",
+    "connector"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/connector-token-tool.ts`](../packages/host/muse-account/src/connector-token-tool.ts)
+
 ### `muse_feedback_download`
 
 Download one attachment from the Muse feedback inbox into the current workspace when the user asks for it. Uses the signed-in account's inbox access and returns a local path and file metadata.
@@ -590,7 +634,7 @@ Submit a product problem or suggestion to the Muse feedback inbox when the user 
 
 Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; no token reaches the tools or their results. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes.
+Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; these tools never receive a token, and no result contains one. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. With connectorTokenSave, muse_connector_token is deferred too: it stores a token that the signed-in person typed in their own Muse conversation in the named connector (the 剧变 account token goes to this computer's credential store, which copies it to the gateway), answers the gateway's test result with the token's last four characters, records muse-account/connector-token-masked so that later requests carry a placeholder instead of the token, and refuses another tool call whose arguments carry it. Its card action shows the person a fill-in card in the conversation instead: the token typed there reaches the account Host without passing through the model, the save records muse-account/connector-card, and the next model step starts with a notice naming the saved connectors.
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 
@@ -2126,7 +2170,7 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
 
 ### `audio_transcribe`
 
-使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。
+使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。档位和价钱：services 列出这个网关的档位（flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0）和每小时标价，带 inputs 还会按本地时长估各档位的价钱，不上传、不计费；start 用 service 指定档位，不指定就按用途走。结果里的 cost 是这张收据按标价算的花费，要告诉用户。用户问价、想比较档位，或明确要某个档位时才用 services 和 service，平时不用先查。
 
 ```json
 {
@@ -2134,17 +2178,18 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
   "properties": {
     "method": {
       "type": "string",
-      "description": "start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
+      "description": "services=只读，列出档位和标价，带 inputs 时按本地时长估价，不上传、不计费；start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
       "enum": [
         "start",
         "inspect",
         "status",
-        "refresh"
+        "refresh",
+        "services"
       ]
     },
     "project": {
       "type": "string",
-      "description": "项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。"
+      "description": "除 services 外必填：项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。services 带 inputs 时，相对路径以它为基准。"
     },
     "input": {
       "type": "string",
@@ -2152,7 +2197,7 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
     },
     "inputs": {
       "type": "array",
-      "description": "start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。",
+      "description": "services 的估价输入：本地音频或视频路径；start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。",
       "items": {
         "type": "string"
       }
@@ -2180,6 +2225,15 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
         "auto"
       ]
     },
+    "service": {
+      "type": "string",
+      "description": "start 档位：flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0；不填就按用途走。网关没开这个档位会拒绝，不会偷偷换。同一个源文件换档位会重新转写、重新计费；inspect/status 沿用收据的档位。",
+      "enum": [
+        "flash",
+        "standard-v1",
+        "standard-v2"
+      ]
+    },
     "purpose": {
       "type": "string",
       "description": "start 用途：字幕校时用 subtitles（默认，极速）；音视频转小说或剧本用 screenplay（标准）。inspect/status 沿用收据用途，不可更改同一任务用途。",
@@ -2190,8 +2244,7 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
     }
   },
   "required": [
-    "method",
-    "project"
+    "method"
   ]
 }
 ```
@@ -2793,7 +2846,7 @@ exit_plan_mode stays in the model-facing schema while planning is inactive so tr
 
 ### `bash`
 
-Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.
+Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs in a fresh shell; pass `workdir` instead of using `cd`. Managed `$DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. A short `description` of what the command does is shown to the user; without one the start of the command is shown. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. An unset variable expands to an empty string, so guard variables in such paths with `${VAR:?}`. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.
 
 ```json
 {
@@ -2801,7 +2854,7 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
   "properties": {
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
+      "description": "Optional. Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
     },
     "command": {
       "type": "string",
@@ -2821,7 +2874,6 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
     }
   },
   "required": [
-    "description",
     "command"
   ]
 }
@@ -2998,7 +3050,7 @@ Deliveries belong to the calling Session; Web ui-deliverables supplies source-fi
 
 ### `pwsh`
 
-Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.
+Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. A short `description` of what the command does is shown to the user; without one the start of the command is shown. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.
 
 ```json
 {
@@ -3006,7 +3058,7 @@ Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Eac
   "properties": {
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
+      "description": "Optional. Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
     },
     "command": {
       "type": "string",
@@ -3026,7 +3078,6 @@ Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Eac
     }
   },
   "required": [
-    "description",
     "command"
   ]
 }

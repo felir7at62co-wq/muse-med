@@ -502,6 +502,50 @@ Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse
 
 来源：[`packages/host/muse-account/src/connector-tools.ts`](../packages/host/muse-account/src/connector-tools.ts)
 
+### `muse_connector_token`
+
+存连接器 token，或者给用户出一张填写卡。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。action=save：只在用户已经把 token 贴在对话里时用，把它存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user；贴出来的原文已经发给了模型提供方，日志里也留着，存完提醒一句：这个 token 在对话里出现过，必要时去换一个；只提醒这一次，不用以后再提。网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。要用户给 token 时优先出卡，并告诉用户别把 token 贴在对话里。用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。只为这台电脑登录的人自己在 Muse 里的对话存 token 或出卡。不要在回复里复述 token。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "save 存用户发来的 token；card 给用户出填写卡。",
+      "enum": [
+        "save",
+        "card"
+      ]
+    },
+    "connector": {
+      "type": "string",
+      "description": "哪个连接器。",
+      "enum": [
+        "nexus",
+        "drama-shell",
+        "jubian",
+        "jubian-billing"
+      ]
+    },
+    "token": {
+      "type": "string",
+      "description": "save 时必填：用户发来的 token，原样照抄。card 不填。"
+    },
+    "user": {
+      "type": "integer",
+      "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 的 save 要填。"
+    }
+  },
+  "required": [
+    "action",
+    "connector"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/connector-token-tool.ts`](../packages/host/muse-account/src/connector-token-tool.ts)
+
 ### `muse_feedback_download`
 
 按用户请求，将 Muse 意见箱的一份附件下载到当前工作区。工具沿用登录账号的意见箱权限，并返回本地路径和文件信息。
@@ -2138,17 +2182,18 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
   "properties": {
     "method": {
       "type": "string",
-      "description": "start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
+      "description": "services=只读，列出档位和标价，带 inputs 时按本地时长估价，不上传、不计费；start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。",
       "enum": [
         "start",
         "inspect",
         "status",
-        "refresh"
+        "refresh",
+        "services"
       ]
     },
     "project": {
       "type": "string",
-      "description": "项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。"
+      "description": "除 services 外必填：项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。services 带 inputs 时，相对路径以它为基准。"
     },
     "input": {
       "type": "string",
@@ -2156,7 +2201,7 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
     },
     "inputs": {
       "type": "array",
-      "description": "start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。",
+      "description": "services 的估价输入：本地音频或视频路径；start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。",
       "items": {
         "type": "string"
       }
@@ -2184,6 +2229,15 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
         "auto"
       ]
     },
+    "service": {
+      "type": "string",
+      "description": "start 档位：flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0；不填就按用途走。网关没开这个档位会拒绝，不会偷偷换。同一个源文件换档位会重新转写、重新计费；inspect/status 沿用收据的档位。",
+      "enum": [
+        "flash",
+        "standard-v1",
+        "standard-v2"
+      ]
+    },
     "purpose": {
       "type": "string",
       "description": "start 用途：字幕校时用 subtitles（默认，极速）；音视频转小说或剧本用 screenplay（标准）。inspect/status 沿用收据用途，不可更改同一任务用途。",
@@ -2194,8 +2248,7 @@ Source-unit identities, revisions, candidate digests, timestamps and rendered li
     }
   },
   "required": [
-    "method",
-    "project"
+    "method"
   ]
 }
 ```
@@ -2795,7 +2848,7 @@ PTC 执行器只向模型公开 run_code，并在运行时语言生成的 SDK �
 
 ### `bash`
 
-执行 bash 命令（`bash -c`）并返回 stdout/stderr。每次调用都在新 shell 中运行；请传入 `workdir`，不要使用 `cd`。托管的 `$DSH_*` 变量公开当前 harness 环境信息。较长的输出会截断，只保留尾部；如可用，完整输出会保存到文件并报告其路径。请在参数中先提供 `description`，再提供 `command`。在任何删除或移动之前，请确认解析后的绝对目标路径正是预期路径；绝不要对未经检查的计算路径执行此类操作。未设置的变量会展开为空字符串，因此请用 `${VAR:?}` 保护此类路径中的变量。命令可能在文件沙箱中运行；被阻止的文件操作报告为 `[sandbox: file access denied under <mode> mode]`，这是策略拒绝：请勿换一种方式重试。
+执行 bash 命令（`bash -c`）并返回 stdout/stderr。每次调用都在新 shell 中运行；请传入 `workdir`，不要使用 `cd`。托管的 `$DSH_*` 变量公开当前 harness 环境信息。较长的输出会截断，只保留尾部；如可用，完整输出会保存到文件并报告其路径。会向用户显示一段简短的 `description`，说明命令做什么；未提供时显示命令的开头。在任何删除或移动之前，请确认解析后的绝对目标路径正是预期路径；绝不要对未经检查的计算路径执行此类操作。未设置的变量会展开为空字符串，因此请用 `${VAR:?}` 保护此类路径中的变量。命令可能在文件沙箱中运行；被阻止的文件操作报告为 `[sandbox: file access denied under <mode> mode]`，这是策略拒绝：请勿换一种方式重试。
 
 ```json
 {
@@ -2803,7 +2856,7 @@ PTC 执行器只向模型公开 run_code，并在运行时语言生成的 SDK �
   "properties": {
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
+      "description": "Optional. Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
     },
     "command": {
       "type": "string",
@@ -2823,7 +2876,6 @@ PTC 执行器只向模型公开 run_code，并在运行时语言生成的 SDK �
     }
   },
   "required": [
-    "description",
     "command"
   ]
 }
@@ -3000,7 +3052,7 @@ Agent 成功加载 Office 技能后，从下一步起向其声明这些工具；
 
 ### `pwsh`
 
-执行 PowerShell 命令（`pwsh -Command`）并返回 stdout/stderr。每次调用都在新的 pwsh 进程中运行；请传入 `workdir`，不要使用 `cd`。路径采用 Windows 原生形式（`C:\...`）；使用 `$env:NAME` 读取环境变量。托管的 `$env:DSH_*` 变量公开当前 harness 环境信息。较长的输出会截断，只保留尾部；如可用，完整输出会保存到文件并报告其路径。在 Windows 上，被强制终止的命令会以 `[exit code: 1]` 结算且不带信号标记，请将其视为中断，而不是命令失败。请在参数中先提供 `description`，再提供 `command`。在任何删除或移动之前，请确认解析后的绝对目标路径正是预期路径；绝不要对未经检查的计算路径执行此类操作。不要给 `$HOME` 等自动变量赋值；变量名不区分大小写，因此 `$home` 就是同一个只读变量。命令可能在文件沙箱中运行；被阻止的文件操作报告为 `[sandbox: file access denied under <mode> mode]`，这是策略拒绝：请勿换一种方式重试。
+执行 PowerShell 命令（`pwsh -Command`）并返回 stdout/stderr。每次调用都在新的 pwsh 进程中运行；请传入 `workdir`，不要使用 `cd`。路径采用 Windows 原生形式（`C:\...`）；使用 `$env:NAME` 读取环境变量。托管的 `$env:DSH_*` 变量公开当前 harness 环境信息。较长的输出会截断，只保留尾部；如可用，完整输出会保存到文件并报告其路径。在 Windows 上，被强制终止的命令会以 `[exit code: 1]` 结算且不带信号标记，请将其视为中断，而不是命令失败。会向用户显示一段简短的 `description`，说明命令做什么；未提供时显示命令的开头。在任何删除或移动之前，请确认解析后的绝对目标路径正是预期路径；绝不要对未经检查的计算路径执行此类操作。不要给 `$HOME` 等自动变量赋值；变量名不区分大小写，因此 `$home` 就是同一个只读变量。命令可能在文件沙箱中运行；被阻止的文件操作报告为 `[sandbox: file access denied under <mode> mode]`，这是策略拒绝：请勿换一种方式重试。
 
 ```json
 {
@@ -3008,7 +3060,7 @@ Agent 成功加载 Office 技能后，从下一步起向其声明这些工具；
   "properties": {
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
+      "description": "Optional. Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
     },
     "command": {
       "type": "string",
@@ -3028,7 +3080,6 @@ Agent 成功加载 Office 技能后，从下一步起向其声明这些工具；
     }
   },
   "required": [
-    "description",
     "command"
   ]
 }

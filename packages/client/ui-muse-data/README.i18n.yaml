@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
 /:
-  en: 24c69acdb5e8da47
-  zh: a55b210f2ea15d72
+  en: 8d23364381f9bec3
+  zh: 2cf6cb29ad156dc4
 /deepseek-ai-dsh-client-ui-muse-data:
   en: 9aa0ed4855cd4fa4
   zh: a620824ee442db79
@@ -15,8 +15,8 @@
   en: d4e9596852e22009
   zh: b400ee6889b06318
 /deepseek-ai-dsh-client-ui-muse-data/use-this-package:
-  en: 6d613d17a964e7d0
-  zh: 764bb6833a0aab7d
+  en: a19435a4b4a1764a
+  zh: ab56a484b27c9f03
 /deepseek-ai-dsh-client-ui-muse-data/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -42,6 +42,18 @@
   en: d79b5953efdd2d10
   zh: a5df02715f33cbd2
 /deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/kv-cache-effect:
+  en: 385fc3d2e4d1cd92
+  zh: 0baf2d79c6cab71b
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card:
+  en: 53dc6b69bf8fec9e
+  zh: e90633c8963a1998
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/what-the-model-sees:
+  en: 07f22793f0f5f1f9
+  zh: a589a14f9283c239
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/token-effect:
+  en: 84fcafd278046639
+  zh: f082375b36ec0a51
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/kv-cache-effect:
   en: 385fc3d2e4d1cd92
   zh: 0baf2d79c6cab71b
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:

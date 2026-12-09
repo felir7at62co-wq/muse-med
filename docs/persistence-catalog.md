@@ -818,7 +818,7 @@ Source: [`packages/core/agent/src/types.ts:141`](../packages/core/agent/src/type
 
 Types: [ToolCallId](subsystems/core.md)
 
-Source: [`packages/host/muse-account/src/types.ts:670`](../packages/host/muse-account/src/types.ts)
+Source: [`packages/host/muse-account/src/types.ts:704`](../packages/host/muse-account/src/types.ts)
 
 <a id="muse-accountconnector-token-masked--log-only"></a>
 
@@ -6985,7 +6985,7 @@ Sources: [`packages/host/muse-connector-token-mask/src/index.ts:32`](../packages
 
 SHA-256: `74c6eceb2856990df79a86a0c9cc1c66afe08dbbe4587531df9351f96475050b`
 
-Sources: [`packages/host/muse-account/src/types.ts:670`](../packages/host/muse-account/src/types.ts)
+Sources: [`packages/host/muse-account/src/types.ts:704`](../packages/host/muse-account/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

@@ -168,8 +168,8 @@
   en: 221c189bf20c9a38
   zh: 221c189bf20c9a38
 /session-persistence-event-catalog/events/muse-account/muse-account-connector-card-log-only:
-  en: 902cfa7993f0db1f
-  zh: 66b7f3096821af40
+  en: d8e07a2a3845a770
+  zh: 0d6a7cf7a6028abe
 /session-persistence-event-catalog/events/muse-account/muse-account-connector-token-masked-log-only:
   en: 26dc1c10048acbcb
   zh: ea11dcc803236ec0
@@ -1704,8 +1704,8 @@
   en: 01dd167408f99b85
   zh: b8978a8de396898f
 /session-persistence-event-catalog/resolved-persistence-types/callid-connector-reason-status:
-  en: 70c2c17080cd580b
-  zh: 1a029e1344bca4bf
+  en: 8f081023d7c4211b
+  zh: 5c9613b4159719f3
 /session-persistence-event-catalog/resolved-persistence-types/callid-files-turn:
   en: 5f4d3f66ed86a14d
   zh: 7c729360fa1279e6

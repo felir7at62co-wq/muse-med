@@ -77,15 +77,15 @@ interface ToolArgsMap {
       multi_select?: boolean;
     } & Record<string, JsonValue>)[];
   } & Record<string, JsonValue>;
-  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。 */
+  /** 使用当前 Muse 账号转写本地音频或视频。start 提交异步任务并返回收据；多集用 inputs 一次提交，工具逐集上传，上传繁忙或请求过频时按服务端提示等待，并沿用同一收据重试。inspect 只查询原任务、不补传音轨，完成后发布文字、字词时间戳及说话人标签覆盖摘要；角色对齐读取 output_json，TXT/SRT 不含标签。refresh 一次只读刷新多张收据，逐张返回云端状态与产物路径。status 允许按服务端恢复指示补传同 ID 音轨，可能计费。长音频自动分段并合并时间轴；inspect 可用 wait_seconds 在工具内等待查询。收据只是本地快照，不主动查询就不会更新，文件时间也不能说明任务死活；结果里的 remote_status_unknown 表示这份状态来自本地文件、本次没有查询云端。判断任务是死单还是已完成，先 refresh 或 inspect；不要删除收据，删了就丢了原任务 ID，再 start 会重新计费。说转写准不准、错几处，只能拿用户给的台词原文逐字比，并写明拿什么比的；剧本不是台词原文，没有原文时只说听到了什么、说明没法逐字核对。需要先登录 Muse。档位和价钱：services 列出这个网关的档位（flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0）和每小时标价，带 inputs 还会按本地时长估各档位的价钱，不上传、不计费；start 用 service 指定档位，不指定就按用途走。结果里的 cost 是这张收据按标价算的花费，要告诉用户。用户问价、想比较档位，或明确要某个档位时才用 services 和 service，平时不用先查。 */
   audio_transcribe: {
-    /** start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
-    method: "start" | "inspect" | "status" | "refresh";
-    /** 项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。 */
-    project: string;
+    /** services=只读，列出档位和标价，带 inputs 时按本地时长估价，不上传、不计费；start=提取音轨并提交；inspect=只回读原任务，绝不上传音轨，完成后发布本地结果；refresh=一次只读刷新多张收据，逐张返回云端状态；status=回读原收据，必要时按服务端恢复指示补传同 ID 音轨，可能计费。inspect_receipt 停止反复轮询，保留收据核对；限流按 retry_after_seconds 恢复。 */
+    method: "start" | "inspect" | "status" | "refresh" | "services";
+    /** 除 services 外必填：项目根目录，保存 transcript/jobs 收据及 transcript/raw 版本结果。services 带 inputs 时，相对路径以它为基准。 */
+    project?: string;
     /** start 单个输入（与 inputs 二选一）：获授权的本地音频或视频文件路径；相对路径以 project 为基准。 */
     input?: string;
-    /** start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。 */
+    /** services 的估价输入：本地音频或视频路径；start 多集输入（与 input 二选一，1–10 个）：获授权的本地音频或视频路径，相对路径以 project 为基准。按顺序逐集提交，每集一张收据；已有同用途且源文件字节未变的收据沿用原收据，不重新计费；请求语种变化时停止并提示核对原收据；源文件字节变化按新输入提交；已完成或已失败的集需要重转时单独用 input。某集被拒或出错时停止，其余列入 not_started。 */
     inputs?: string[];
     /** 只读查询总等待（0–30 秒）；默认 0，仅查一轮。超时后沿原收据查询；status 经确认补传的时间另计。 */
     wait_seconds?: number;
@@ -95,6 +95,8 @@ interface ToolArgsMap {
     receipts?: string[];
     /** start 识别语种；默认 zh。 */
     language?: "zh" | "auto";
+    /** start 档位：flash 极速版、standard-v1 标准 1.0、standard-v2 标准 2.0；不填就按用途走。网关没开这个档位会拒绝，不会偷偷换。同一个源文件换档位会重新转写、重新计费；inspect/status 沿用收据的档位。 */
+    service?: "flash" | "standard-v1" | "standard-v2";
     /** start 用途：字幕校时用 subtitles（默认，极速）；音视频转小说或剧本用 screenplay（标准）。inspect/status 沿用收据用途，不可更改同一任务用途。 */
     purpose?: "subtitles" | "screenplay";
   } & Record<string, JsonValue>;
@@ -1851,6 +1853,15 @@ interface ToolOutputMap {
     }[];
   };
   audio_transcribe: {
+    /** 这张收据按网关标价算的花费，分段的各段相加。state：quoted=任务还在跑，按已核实的音频时长预估；charged=已完成并已计费；not_charged=失败、没收费；partly_charged=有的段计了费、有的段没有。没有这个字段表示网关没报价（旧网关，或还没开计费）。 */
+    cost?: {
+      fen: number;
+      /** 同一个金额，单位元，两位小数。 */
+      yuan: string;
+      state: "quoted" | "charged" | "not_charged" | "partly_charged";
+      /** 每音频小时的标价，单位元；各段用了不同档位时没有。 */
+      yuan_per_hour?: number;
+    };
     status: string;
     receipt: string;
     job_id: string;
@@ -1926,6 +1937,15 @@ interface ToolOutputMap {
     /** 与 inputs 同序的逐集结果；字段同单集结果，input 为原输入。 */
     items: ({
       input: string;
+      /** 这张收据按网关标价算的花费，分段的各段相加。state：quoted=任务还在跑，按已核实的音频时长预估；charged=已完成并已计费；not_charged=失败、没收费；partly_charged=有的段计了费、有的段没有。没有这个字段表示网关没报价（旧网关，或还没开计费）。 */
+      cost?: {
+        fen: number;
+        /** 同一个金额，单位元，两位小数。 */
+        yuan: string;
+        state: "quoted" | "charged" | "not_charged" | "partly_charged";
+        /** 每音频小时的标价，单位元；各段用了不同档位时没有。 */
+        yuan_per_hour?: number;
+      };
       status?: string;
       receipt?: string;
       job_id?: string;
@@ -2008,7 +2028,7 @@ interface ToolOutputMap {
   } | {
     refreshed: number;
     /** 与 receipts 同序；每条是本次实时查询得到的状态，或该条自己的查询错误。 */
-    items: {
+    items: ({
       receipt: string;
       job_id?: string;
       status?: string;
@@ -2017,7 +2037,43 @@ interface ToolOutputMap {
       output_srt?: string;
       error_code?: string;
       error?: string;
-    }[];
+      /** 这张收据按网关标价算的花费，分段的各段相加。state：quoted=任务还在跑，按已核实的音频时长预估；charged=已完成并已计费；not_charged=失败、没收费；partly_charged=有的段计了费、有的段没有。没有这个字段表示网关没报价（旧网关，或还没开计费）。 */
+      cost?: {
+        fen: number;
+        /** 同一个金额，单位元，两位小数。 */
+        yuan: string;
+        state: "quoted" | "charged" | "not_charged" | "partly_charged";
+        /** 每音频小时的标价，单位元；各段用了不同档位时没有。 */
+        yuan_per_hour?: number;
+      };
+    })[];
+  } | {
+    /** 这个网关能跑的转写档位；没有 yuan_per_hour 的档位没有标价（还没开计费）。 */
+    services: ({
+      service_version: "flash" | "standard-v1" | "standard-v2";
+      /** 档位的中文名。 */
+      name: string;
+      /** 每音频小时的标价，单位元。 */
+      yuan_per_hour?: number;
+    })[];
+    /** 没指定用途时用的档位。 */
+    default: "flash" | "standard-v1" | "standard-v2";
+    /** 不指定 service 时，各用途走的档位。 */
+    routes: {
+      subtitles: "flash" | "standard-v1" | "standard-v2";
+      screenplay: "flash" | "standard-v1" | "standard-v2";
+    };
+    /** 带 inputs 时，与 inputs 同序：每个文件的本地时长和各档位的估价。估价按本地量到的时长，网关按核实后的音频时长计费，超过分段长度的音频每段分别进位到分。 */
+    items?: ({
+      input: string;
+      audio_seconds: number;
+      segment_count: number;
+      by_service: ({
+        service_version: "flash" | "standard-v1" | "standard-v2";
+        fen: number;
+        yuan: string;
+      })[];
+    })[];
   };
   bgm_match: Record<string, JsonValue>;
   create_goal: {
