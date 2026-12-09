@@ -551,8 +551,9 @@ describe('unattended Main Session', () => {
     expect(stale).toEqual([false, false])
   })
 
-  it.each(['owned run', 'different run', 'no live lease', 'newer revision', 'manual task', 'delivery rejected', 'lease revoked'] as const)(
-    'reattaches only a verified watch report for that revision: %s', async (scenario) => {
+  it.each(['owned run', 'different run', 'no live lease', 'no service', 'newer revision', 'manual task', 'later human',
+    'delivery rejected', 'lease revoked', 'different brief'] as const)(
+    'scopes delivery tools and late reports to the verified original watch: %s', async (scenario) => {
       const steps = new Map<number, number>()
       const run = 'a'.repeat(64)
       const noticeId = '0876c48a-9d49-4010-9149-1d812346e839'
@@ -560,12 +561,18 @@ describe('unattended Main Session', () => {
       let providerCalls = 0
       let completionChecks = 0
       let holdsWatch = true
+      const copyScope: boolean[] = []
+      const verifiedWatch = ['owned run', 'delivery rejected', 'lease revoked'].includes(scenario)
       const script: Script = Array.from({ length: 36 }, () => (options) => {
         const input = options.messages.findLast(message => message.role === 'user'
           && (message.source?.kind === 'jubian-generation-watch'
             || (message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')))
         if (input?.source?.kind === 'jubian-generation-watch') {
           if (options.messages.some(message => message.role === 'tool' && message.toolCallId === 'late-delivery')) return textResponse('已回报')
+          if (!options.messages.some(message => message.role === 'tool' && message.toolCallId === 'scope-before-copy')) {
+            return toolCallResponse('scope-before-copy', 'scope_for_copy', {})
+          }
+          if (scenario === 'different brief') return textResponse('当前简报与原任务不符。')
           return toolCallResponse('late-delivery', 'coordinator_report', {
             task_id: taskId, revision: 1, outcome: 'completed', summary: '同一次制作完成，保留原模型和原任务。',
           })
@@ -576,7 +583,10 @@ describe('unattended Main Session', () => {
         const step = (steps.get(source.revision) ?? 0) + 1
         steps.set(source.revision, step)
         if (source.revision === 1 && step === 1) return toolCallResponse('original-send', 'jubian_storyboard', { method: 'submit_video' })
-        if (step !== (source.revision === 1 ? 2 : 1)) return textResponse('等待原后台回执')
+        const replaysReceipt = source.revision === 1 && scenario === 'owned run'
+        if (replaysReceipt && step === 2) return toolCallResponse('replayed-receipt', 'jubian_storyboard', { method: 'submit_video' })
+        const reportStep = source.revision === 1 ? 2 + Number(replaysReceipt) : 1
+        if (step !== reportStep) return textResponse('等待原后台回执')
         return toolCallResponse(`wait-${source.revision}`, 'coordinator_report', {
           task_id: taskId, revision: source.revision, outcome: 'blocked', summary: '远端生成仍在运行，尚未交付。',
         })
@@ -589,7 +599,25 @@ describe('unattended Main Session', () => {
           preserveBodyMeta: true, presentationMeta: args => ({ generationWatchId: run, submission: { method: args.method } }) },
         async execute() { providerCalls++; return 'one verified isolated provider task' },
       }))
-      test.ctx.provide('jubianNativeWatchRunForNotice', (_agent, id) => {
+      test.ctx.tools.register(defineTool({
+        name: 'scope_for_copy', description: 'Confirm the actual worker role before a copy', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, output) => [{ type: 'text', text: output }] },
+        async execute(_args, { agent }) {
+          if (agent === undefined) throw Error('Expected the live worker to query its own scope')
+          if (scenario === 'different brief') {
+            const projection = test.service['unattendedWatch']
+            const current = projection.stateOf(agent.session)
+            if (current.brief === null) throw Error('Expected the original worker assignment brief')
+            const staleBrief = vi.spyOn(projection, 'stateOf').mockReturnValueOnce({
+              ...current, brief: { ...current.brief, revision: current.brief.revision + 1 },
+            })
+            try { copyScope.push(test.service.isUnattendedProduction(agent)) }
+            finally { staleBrief.mockRestore() }
+          } else copyScope.push(test.service.isUnattendedProduction(agent))
+          return 'Recorded the scope before touching delivery files.'
+        },
+      }))
+      if (scenario !== 'no service') test.ctx.provide('jubianNativeWatchRunForNotice', (_agent, id) => {
         if (id !== noticeId || !holdsWatch || scenario === 'no live lease') return undefined
         return scenario === 'different run' ? 'b'.repeat(64) : run
       })
@@ -613,6 +641,11 @@ describe('unattended Main Session', () => {
       }
       const worker = test.ctx.agents.get(sid)
       if (worker === undefined) throw Error('Worker fixture missing')
+      expect(test.service.isUnattendedProduction(worker)).toBe(false)
+      if (scenario === 'later human') {
+        worker.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '现在我接手手动剪辑和分享副本。' }] }))
+        await worker.whenIdle()
+      }
       worker.followup({ ...createUserMessage({
         source: { kind: 'jubian-generation-watch', form: 'notice', summary: '原任务已完成' },
         content: [{ type: 'text', text: '已持有原后台回执。' }],
@@ -620,9 +653,18 @@ describe('unattended Main Session', () => {
       await worker.whenIdle()
       const history = (await test.ctx.sessionQuery.readSession(sid)).events
       const late = history.find(e => e.type === 'tool/result' && e.data.message.toolCallId === 'late-delivery')
+      if (scenario === 'different brief') {
+        expect(late).toBeUndefined()
+        expect(copyScope).toEqual([false])
+        expect(completionChecks).toBe(0)
+        expect(test.service.list(test.main.id).find(row => row.id === first.id)?.attempts.map(row => row.status)).toEqual(['blocked'])
+        return
+      }
       if (late?.type !== 'tool/result') throw Error('Expected the late report result')
-      expect(providerCalls).toBe(1)
-      expect(completionChecks).toBe(['owned run', 'delivery rejected', 'lease revoked'].includes(scenario) ? 1 : 0)
+      expect(providerCalls).toBe(scenario === 'owned run' ? 2 : 1)
+      expect(copyScope).toEqual([verifiedWatch])
+      expect(test.service.isUnattendedProduction(worker)).toBe(false)
+      expect(completionChecks).toBe(verifiedWatch ? 1 : 0)
       if (scenario === 'owned run') {
         expect(late.data.message.isError).toBe(false)
         const done = await waitTask(test, row => row.id === first.id && latest(row).status === 'completed')
@@ -631,8 +673,9 @@ describe('unattended Main Session', () => {
         expect(await receipts(test, first.id)).toContain('同一次制作完成')
       } else {
         expect(late.data.message.isError).toBe(true)
-        expect(JSON.stringify(late.data.message.content)).toContain(scenario === 'delivery rejected'
-          ? 'Strict delivery is incomplete' : 'No current assignment belongs to this worker')
+        const reason = scenario === 'delivery rejected' ? 'Strict delivery is incomplete' : scenario === 'later human'
+          ? 'Worker input changed' : 'No current assignment belongs to this worker'
+        expect(JSON.stringify(late.data.message.content)).toContain(reason)
         const recorded = test.service.list(test.main.id).find(row => row.id === first.id)
         expect(recorded?.attempts.map(row => row.status)).toEqual(scenario === 'newer revision' ? ['blocked', 'blocked'] : ['blocked'])
       }

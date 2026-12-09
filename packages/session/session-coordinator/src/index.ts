@@ -30,7 +30,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { requestsUnattendedProduction } from './unattended-production.ts'
-import { completedWatchRunMatches } from './watch-completion-report.ts'
+import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -229,6 +229,7 @@ export class SessionCoordinator extends TypertRemoteService {
   private generation = 0
   private readonly treeWaits = new Map<Agent, Promise<void>>()
   private reconciliationInput!: ProjectionHandle<ReconciliationInput>
+  private unattendedWatch!: ProjectionHandle<ReturnType<typeof unattendedWatchProjection.init>>
   /** Activity digests of executing workers, keyed by task; present only while `sessionActivity` is mounted. */
   private readonly activityWatches = new Map<CoordinationTaskId, { readonly worker: SessionId; readonly release: () => void }>()
   /** Time of each Session's latest event, used only by unattended stall recovery. */
@@ -271,6 +272,7 @@ export class SessionCoordinator extends TypertRemoteService {
           ? { ...state, brief: { id: event.data.id, taskId: source.taskId, revision: source.revision } } : state
       },
     })
+    this.unattendedWatch = await this.ctx.sessionProjections.register(unattendedWatchProjection)
     this.ctx.effect(() => this.ctx.tools.guard(exec => this.reconciliationGuard(exec) ?? this.unattendedGuard(exec)))
     this.ctx.effect(() => this.ctx.sessionController.registerBlankReuseFilter(
       (id, preset) => id !== this.entry.get('main') || preset === this.config.mainPreset,
@@ -1218,13 +1220,13 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /**
-   * Recognize the exact current worker assignment for an explicitly unattended production request.
+   * Recognize the current explicitly unattended assignment or its actively leased original watcher.
    * @param agent - The live Host tool execution owner, including a child of the assigned worker.
-   * @returns Whether the current assignment has consumed its own original request and brief.
+   * @returns Whether this task still owns the original request and the current work.
    */
   isUnattendedProduction(agent: Agent): boolean {
     const root = this.executionRoot(agent)
-    return this.ctx.agents.get(root.id) === root && this.hasUnattendedProductionAssignment(root)
+    return this.ctx.agents.get(root.id) === root && this.hasUnattendedProductionAssignment(root, true)
   }
 
   private executionRoot(agent: Agent): Agent {
@@ -1238,12 +1240,28 @@ export class SessionCoordinator extends TypertRemoteService {
     return root
   }
 
-  private hasUnattendedProductionAssignment(root: Agent): boolean {
+  private hasUnattendedProductionAssignment(root: Agent, includeWatch = false): boolean {
     const state = this.reconciliationInput.stateOf(root.session)
     return [...this.table.entries()].some(([, task]) => {
       const attempt = latest(task)
-      return attempt.sessionId === root.id && reservesWorker(attempt)
-        && attempt.unattendedProduction === true && state.humanId === attempt.messageId && state.brief?.id === attempt.briefId
+      if (attempt.sessionId !== root.id || attempt.unattendedProduction !== true
+        || state.humanId !== attempt.messageId || state.brief?.id !== attempt.briefId) return false
+      return reservesWorker(attempt) || (includeWatch && this.matchesUnattendedWatch(root, task, attempt))
+    })
+  }
+
+  private matchesUnattendedWatch(worker: Agent, task: CoordinationTask, attempt: Assignment): boolean {
+    if (attempt.status !== 'blocked' || attempt.report?.outcome !== 'blocked' || this.workerReserved(worker.id, task.id)) return false
+    const lookup = this.ctx.get('jubianNativeWatchRunForNotice')
+    if (lookup === undefined) return false
+    const { openTurnStartSeq } = this.ctx.agents.turnBoundaryOf(worker.session)
+    const blockedSeq = attempt.report.throughSeq
+    if (openTurnStartSeq === null || openTurnStartSeq <= blockedSeq) return false
+    const { brief, notices, submissions } = this.unattendedWatch.stateOf(worker.session)
+    if (brief?.id !== attempt.briefId || brief.taskId !== task.id || brief.revision !== attempt.revision) return false
+    return notices.some((id) => {
+      const runId = lookup(worker, id)
+      return submissions.some(submission => submission.runId === runId && submission.seq <= blockedSeq)
     })
   }
 
