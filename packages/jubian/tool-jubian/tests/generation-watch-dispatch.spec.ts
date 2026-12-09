@@ -134,7 +134,8 @@ async function host(options: {
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2, sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
+      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
+      sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
