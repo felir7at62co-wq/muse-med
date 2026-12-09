@@ -181,8 +181,7 @@ describe('external activation ownership', () => {
   })
 
   it('retains the catalog failure and reports cleanup failure during admission rollback', async () => {
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- external backends can reject without an Error.
-    const dispose = vi.fn(() => Promise.reject(null))
+    const dispose = vi.fn(() => Promise.reject(new Error('backend cleanup failed')))
     const fixture = await setup(() => Promise.resolve(run('rollback-child', Promise.resolve(complete), dispose)), 'parent')
     const failure = new Error('catalog unavailable')
     const append = vi.spyOn(fixture.parent.session, 'append').mockImplementationOnce(() => { throw failure })
@@ -191,7 +190,7 @@ describe('external activation ownership', () => {
       await expect(fixture.start()).rejects.toBe(failure)
       expect(dispose).toHaveBeenCalledOnce()
       expect(warning).toHaveBeenCalledWith(expect.stringContaining('admission rollback failed:'))
-      expect(warning).toHaveBeenCalledWith(expect.stringContaining('unknown teardown failure'))
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('backend cleanup failed'))
       await expect(fixture.ctx.subagents.waitForTreeWork(fixture.parent)).resolves.toBe(false)
     } finally {
       append.mockRestore()

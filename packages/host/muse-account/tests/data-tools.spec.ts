@@ -244,7 +244,9 @@ it('reads the ADX heat board with ADX\'s own heat text, how old it is and how th
   f.adxBoard.mockResolvedValueOnce(adxData())
   expect(await f.adx({ q: '不存在' })).toMatchObject({ total: 0, works: [], guidance: '没有剧名或标签对得上 q 的作品，去掉 q 再试。' })
   expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({ q: ' 乖乖女 ' })).toEqual({ card: 'generic', title: '乖乖女', kind: 'read' })
+  expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({ q: '  ' })).toEqual({ card: 'generic', title: 'ADX 热力榜', kind: 'read' })
   expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({})).toEqual({ card: 'generic', title: 'ADX 热力榜', kind: 'read' })
+  expect(f.ctx.tools.get('data_station_adx_board')?.isConcurrencySafe?.({})).toBe(true)
 })
 
 it('keeps giving the last complete ADX board when the latest collection failed or came back far shorter, and says so', async () => {
@@ -258,6 +260,23 @@ it('keeps giving the last complete ADX board when the latest collection failed o
     guidance: '最近一次采集读到的部数少了一半以上，没有采用，下面是 2026-12-03 的榜单，不是最新的。' })
   f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: 'something-new', finishedAt: '2026-12-04T03:00:00.000Z' } }))
   expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'failed', reason: '这次采集没有完成' } })
+})
+
+it('keeps the saved ADX board when older records omit collection details', async () => {
+  const f = await fixture()
+  const finishedAt = '2026-12-04T03:00:00.000Z'
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'suspect', reason: 'shrunk', finishedAt } }))
+  expect(await f.adx({})).toMatchObject({ lastCollection: { state: 'suspect', read: null, previousBoard: null } })
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: null, finishedAt } }))
+  expect(await f.adx({})).toMatchObject({ lastCollection: { state: 'failed', reason: '这次采集没有完成' } })
+
+  const saved = adxData()
+  if (!saved.latest) throw new Error('Fixture board missing')
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: null, latest: { ...saved.latest, boardDate: '2026-02-30' } }))
+  const result = await f.adx({})
+  expect(result).toMatchObject({ state: 'ok', date: '2026-02-30', total: 3 })
+  expect(result).not.toHaveProperty('daysOld')
+  expect(result).not.toHaveProperty('lastCollection')
 })
 
 it('explains an ADX board that does not exist yet and refuses arguments the station would not accept', async () => {
