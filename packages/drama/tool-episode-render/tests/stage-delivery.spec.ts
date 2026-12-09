@@ -13,8 +13,9 @@ import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
 import * as speechComparison from '../src/speech-coverage.ts'
-import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
+import { MissingStageSourceRecord, requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
 import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
+import type { ScanSource } from '../src/source-subtitles-preflight.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
 import { runDramaVideo } from '../src/video.ts'
@@ -932,6 +933,64 @@ describe('stageEpisodeDelivery', () => {
       .rejects.toThrow()
     await expectNoDelivery(f)
   })
+
+  it.each(['missing receipt', 'missing source observations'] as const)(
+    'preflights a reused candidate without encoding after %s prevents staging', async (obstruction) => {
+      const f = await fixture(undefined, { explicitVisual: false, requireSpeechCoverage: true, text: '等我回来再说' })
+      await writePlaceholder(join(f.project, 'project_config.json'), '{"jubian_script_id":7359}')
+      await changeJson(f.paths.sources, (row) => {
+        const shots = row.shots as Record<string, unknown>[]
+        shots[0]!.package = 4
+      })
+      if (obstruction === 'missing receipt') {
+        await unlink(sourceRecordPathFor(f.paths.output))
+      } else {
+        const sourceSha = await fileSha256(f.paths.sources)
+        await changeRender(f, (row) => {
+          const files = row.input_files as { path: string; sha256: string }[]
+          files.find(file => file.path === f.paths.sources)!.sha256 = sourceSha
+        })
+      }
+      const scan = vi.fn<ScanSource>().mockResolvedValue({ complete: true, ranges: [{
+        path: 'local-ocr-receipt.json',
+        scan: {
+          path: f.shot, source_version: 'selected', schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2',
+          duration_seconds: 5, interval: { start_seconds: 0, end_seconds: 5 }, scan_status: 'complete',
+          coverage: { failed_frame_count: 0, planned_frame_count: 10, processed_frame_count: 10, frame_interval_seconds: 0.5 },
+          frames: [{ timestamp_seconds: 1.5, image_height: 180, lines: [{ text: '等我回来再说', bounding_box: { y: 125, height: 10 } }] }],
+        },
+      }] })
+      const scanner = Object.assign(scan, { signal: new AbortController().signal })
+      const result = stageDeliveryForSession(f.input, f.draft, scanner)
+      const reason = obstruction === 'missing receipt' ? '缺少完整的单集续跑来源回执' : '缺少本集选源审核'
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' })
+      await expect(result).rejects.toThrow(/P4 源片 1\.500 秒/u)
+      const failure: unknown = await result.catch((error: unknown) => error)
+      if (!(failure instanceof Error) || !(failure.cause instanceof Error)) throw new Error('Staging must preserve the original refusal')
+      expect(failure.message).toContain(reason)
+      expect(failure.cause.message).toContain(reason)
+      expect(scan).toHaveBeenCalledExactlyOnceWith(f.project, f.shot, await fileSha256(f.shot))
+      await expectNoDelivery(f)
+      expect(await fileSha256(f.paths.output)).toBe(f.sha256)
+    })
+
+  it.each(['ordinary session', 'other refusal', 'other project', 'missing selection', 'invalid selection', 'clean', 'incomplete', 'scan error'] as const)(
+    'preserves the exact stage refusal when the follow-up is %s', async (mode) => {
+      const f = await fixture(undefined, { explicitVisual: false, text: '等我回来再说' })
+      if (mode !== 'other project') await writePlaceholder(join(f.project, 'project_config.json'), '{"jubian_script_id":7359}')
+      await unlink(sourceRecordPathFor(f.paths.output))
+      if (mode === 'missing selection') await unlink(f.paths.sources)
+      if (mode === 'invalid selection') await writeFile(f.paths.sources, '{')
+      const scan = vi.fn<ScanSource>().mockResolvedValue({ complete: mode === 'clean', ranges: [] })
+      if (mode === 'scan error') scan.mockRejectedValueOnce(new Error('new local error'))
+      const scanner = Object.assign(scan, { signal: new AbortController().signal })
+      const result = stageDeliveryForSession(f.input, mode === 'other refusal' ? '' : f.draft,
+        mode === 'ordinary session' ? undefined : scanner)
+      if (mode === 'other refusal') await expect(result).rejects.toThrow(/实际保存的剪映草稿目录/u)
+      else await expect(result).rejects.toBeInstanceOf(MissingStageSourceRecord)
+      expect(scan).toHaveBeenCalledTimes(['clean', 'incomplete', 'scan error'].includes(mode) ? 1 : 0)
+      await expectNoDelivery(f)
+    })
 
   it('carries a native production tool warning into the episode report across concurrent workers and a restart', async () => {
     const f = await fixture()

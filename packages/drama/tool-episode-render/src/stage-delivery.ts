@@ -600,6 +600,9 @@ async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: Deliv
   return { sha256: coverage.evidence_sha256, pending: pending.map(describe) }
 }
 
+/** An old work output has no complete receipt binding it to its current inputs. */
+export class MissingStageSourceRecord extends Error {}
+
 /**
  * Stage a technically verified candidate without changing the working render or the draft.
  * Input and publication paths must not traverse symbolic links or junctions.
@@ -634,7 +637,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
   const recovered = sourceSha === null && await recoverSourceRecord(input)
   if (recovered) sourceSha = await localDigest(sourcePath, true)
   if (sourceSha === null) {
-    throw new Error('工作成片缺少完整的单集续跑来源回执。保留现有候选，用 drama_render method=render、resume=true 生成带回执的工作成片，再与同版草稿一起归档。')
+    throw new MissingStageSourceRecord('工作成片缺少完整的单集续跑来源回执。保留现有候选，用 drama_render method=render、resume=true 生成带回执的工作成片，再与同版草稿一起归档。')
   }
   const record = await readSourceRecord(sourcePath)
   const render = record?.delivery_inputs
@@ -642,7 +645,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
   if (record === undefined || render == null || !list(inputFiles) || !digest(record.output.sha256)
     || !list(record.inputs) || !record.inputs.every(digest)
     || !list(render.videos) || render.videos.length === 0) {
-    throw new Error('工作成片缺少完整的单集续跑来源回执。请以 resume=true 重新渲染后归档。')
+    throw new MissingStageSourceRecord('工作成片缺少完整的单集续跑来源回执。请以 resume=true 重新渲染后归档。')
   }
   for (const path of [output, timelinePath, subtitleSrt]) {
     if (!(await localEntry(path))?.isFile()) throw new Error(`归档需要可读取的工作文件：${path}`)

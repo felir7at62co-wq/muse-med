@@ -723,7 +723,7 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
  * @param sourceQaExpectedSha - Host-verified source review digest for that stage.
  * @param contentReviewVerifier - Optional Host-only observation and listening-answer validation for delivery.
  * @param verifyOfflineWords - Validate local word timing against the originating Session's native result.
- * @param sourceSubtitleScan - Host-only local OCR access for an explicitly unattended production task.
+ * @param sourceSubtitleScan - Host-only local OCR access for unattended candidates and blocked staging.
  * @returns The canonical result; `ok` is false when a delivery check failed.
  * @throws {Error} When an argument is missing, an input is unusable, or a media command fails.
  */
@@ -867,7 +867,7 @@ export async function runDramaRender(
       ...(verifyOfflineWords === undefined ? {} : { verifyOfflineWords }),
       ...(call.transcriptsPath === undefined ? {} : { transcriptsPath: call.transcriptsPath }),
       ...(call.decisionsPath === undefined ? {} : { decisionsPath: call.decisionsPath }),
-    }, call.draft)
+    }, call.draft, sourceSubtitleScan)
     : await verifyEpisode(verification)
 }
 
@@ -1350,7 +1350,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
-      const sourceSubtitleScan = args.method === 'render' && isTaskUnattended(ctx, exec.agent)
+      const sourceSubtitleScan = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
         ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
