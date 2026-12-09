@@ -59,7 +59,8 @@ import { registerContentListeningTool } from './content-listening-tool.ts'
 import { createOfflinePronunciationVerifier, type OfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
 import { createLocalDialogueSourceVerifier, type LocalDialogueSourceVerifier } from './local-dialogue-patch-origin.ts'
 import { installOfflineWordEvidence, type OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
-import { openIssuedReceiptLedger } from './issued-receipts.ts'
+import { openIssuedReceiptLedger, type IssuedReceiptLedger } from './issued-receipts.ts'
+import { createSourceSubtitleScanner, isTaskUnattended } from './source-subtitles-preflight.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -722,6 +723,7 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
  * @param sourceQaExpectedSha - Host-verified source review digest for that stage.
  * @param contentReviewVerifier - Optional Host-only observation and listening-answer validation for delivery.
  * @param verifyOfflineWords - Validate local word timing against the originating Session's native result.
+ * @param sourceSubtitleScan - Host-only local OCR access for an explicitly unattended production task.
  * @returns The canonical result; `ok` is false when a delivery check failed.
  * @throws {Error} When an argument is missing, an input is unusable, or a media command fails.
  */
@@ -734,6 +736,7 @@ export async function runDramaRender(
   sourceQaExpectedSha?: string,
   contentReviewVerifier?: ContentReviewVerifier,
   verifyOfflineWords?: OfflineWordReceiptVerifier,
+  sourceSubtitleScan?: RenderInput['sourceSubtitleScan'],
 ): Promise<DramaRenderReport> {
   const call = resolveCall(args)
   const toolkit = createMediaToolkit({ ffmpeg: settings.ffmpeg, ffprobe: settings.ffprobe, channel: settings.channel })
@@ -830,6 +833,7 @@ export async function runDramaRender(
       ...(sourceQaStage === undefined ? {} : { sourceQaStage }),
       ...(sourceQaExpectedSha === undefined ? {} : { sourceQaExpectedSha }),
       ...(stagedSubtitleAudio === undefined ? {} : { stagedSubtitleAudio }),
+      ...(sourceSubtitleScan === undefined ? {} : { sourceSubtitleScan }),
     })
   }
   if (call.method === 'subtitle_overlay') {
@@ -1177,6 +1181,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     readonly verifyDialogue?: LocalDialogueSourceVerifier
     readonly verifyLocalClip?: Awaited<ReturnType<typeof createLocalClipRepairVerifier>>
     readonly offlineWords: Awaited<ReturnType<typeof installOfflineWordEvidence>>
+    readonly ledger?: IssuedReceiptLedger
     readonly signal: AbortSignal
     readonly contentReview: Awaited<ReturnType<typeof createContentReviewVerifier>> } | undefined
   type ProofScope = NonNullable<typeof sourceQaScope>
@@ -1231,6 +1236,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     scope.effect(() => {
       const owner = new AbortController()
       const binding = { verify, contentReview, offlineWords, signal: owner.signal,
+        ...(ledger === undefined ? {} : { ledger }),
         ...(dialogue === undefined ? {} : { verifyDialogue: dialogue.verify }),
         ...(verifyLocalClip === undefined ? {} : { verifyLocalClip }) }
       sourceQaScope = binding
@@ -1344,6 +1350,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
       const unattended = unattendedReviewMode(ctx)
+      const sourceSubtitleScan = args.method === 'render' && isTaskUnattended(ctx, exec.agent)
+        ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
@@ -1398,7 +1406,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         }),
       undefined, undefined, undefined,
       binding => withProof('CONTENT_REVIEW_HOST: 缺少实际观察记录服务', (scope, signal) => scope.contentReview(session, signal)(binding)),
-      receipt => withProof('当前会话无法复验本地转写记录', async (scope, signal) => { await scope.offlineWords(session, signal)(receipt) }))
+      receipt => withProof('当前会话无法复验本地转写记录', async (scope, signal) => { await scope.offlineWords(session, signal)(receipt) }),
+      sourceSubtitleScan)
       return coverage === undefined ? report : { ...report, speech_coverage: toolSpeechCoverage(coverage) }
     },
   }))

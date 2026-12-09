@@ -573,7 +573,7 @@ Source: [`packages/core/session/src/types.ts:321`](../packages/core/session/src/
 }
 ```
 
-Source: [`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+Source: [`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 ### `feedback/*`
 
@@ -6859,7 +6859,7 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 
 SHA-256: `1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e`
 
-Sources: [`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+Sources: [`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 | Property | Presence | Type |
 |---|---|---|
