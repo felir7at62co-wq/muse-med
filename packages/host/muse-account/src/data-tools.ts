@@ -243,7 +243,7 @@ function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adx
     // One read-only station request bounded by `dataRequestTimeoutMs`; it may run beside other station reads.
     isConcurrencySafe: () => true,
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    presentCall: args => ({ card: 'generic', title: (args.q ?? '').trim() === '' ? 'ADX 热力榜' : (args.q ?? '').trim(), kind: 'read' }),
+    presentCall: args => ({ card: 'generic', title: args.q?.trim() || 'ADX 热力榜', kind: 'read' }),
     async execute(args) {
       try {
         const query = args.q?.trim() ?? ''
