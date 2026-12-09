@@ -239,7 +239,8 @@ function reviewCard(card: MarkerReviewCard, index: Map<string, ReviewMaterial[]>
   let imageMarkers = 0
   for (const marker of promptMarkers(prompt)) {
     const saved = savedByKey.get(marker.key)
-    const slot: 'image' | 'audio' = audioNames.has(marker.key) || saved?.audio === true ? 'audio' : 'image'
+    const audioName = audioNames.get(marker.key)
+    const slot = audioName === undefined ? 'image' : 'audio'
     if (slot === 'image') imageMarkers += 1
     // A saved row proves which project identity the key names; a new key can
     // still be checked when the provider lists it under the key itself.
@@ -247,9 +248,8 @@ function reviewCard(card: MarkerReviewCard, index: Map<string, ReviewMaterial[]>
       .flatMap(identity => index.get(identity) ?? [])
     const own = candidates.filter(material => material.scriptId === null || material.scriptId === scriptId)
     const foreign = candidates.filter(material => material.scriptId !== null && material.scriptId !== scriptId)
-    const name = slot === 'audio' ? audioNames.get(marker.key) ?? marker.name : marker.name
     const entry = (reason: UnreadableReferenceReason): void => {
-      entries.push({ key: markerLabel(marker.key), name: markerLabel(name), slot, reason })
+      entries.push({ key: markerLabel(marker.key), name: markerLabel(audioName ?? marker.name), slot, reason })
     }
     if (own.length > 0) {
       if (own.some(material => material.audio !== (slot === 'audio'))) entry('type_mismatch')
