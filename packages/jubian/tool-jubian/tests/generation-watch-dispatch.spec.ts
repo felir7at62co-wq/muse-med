@@ -272,6 +272,38 @@ it('reads live scope on old exact previews, still honours a later pause and neve
   expect(ask).not.toHaveBeenCalled()
 })
 
+it('explains a compound single-shot repair against its frozen preview without granting payment or requesting confirmation', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, humanRequest: '只做预览' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 110, project_dir: f.root })
+  const preview = prepared.value as typeof f.plan
+  const request = { preview_path: preview.preview_path, idempotency_key: preview.idempotencyKey }
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text:
+    '生成第10集第1镜。用已冻结的修音预览，仅提交分镜卡110这一笔约¥13的返工，核对第10集总额在¥100内。'
+    + '受理后根据原单等回片，复验「指定对白」原声、去旧字幕、同版成片和剪映草稿。其他镜头和第11–15集只读，复用原单。' }] }))
+  await f.agent.whenIdle()
+  const before = f.requests.length, files = await readdir(f.ledger.root, { recursive: true })
+  const check = await f.invoke({ method: 'check_video_scope', ...request })
+  expect(check.value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered', scope_feedback: {
+    kind: 'compound_repair_needs_review', grants_approval: false,
+    requested: { episode: 10, pack: 1, storyboard_id: 110, approximate_cost_cny: '13', episode_total_limit_cny: '100' },
+    supplied_preview: { idempotency_key: request.idempotency_key, matches_requested_target: true },
+    required_evidence: ['original_preview_and_compound_scope_approval', 'episode_total_cost_basis'],
+    confirmation: { kind: 'native_exact_preview_question', status: 'not_requested' },
+  } }] })
+  const submitted = await f.invoke({ method: 'submit_video', ...request })
+  expect(submitted.isError).toBe(true)
+  expect(JSON.stringify(submitted.content)).toContain('第10集第1镜')
+  expect(JSON.stringify(submitted.content)).toContain('110')
+  expect(JSON.stringify(submitted.content)).toContain('100')
+  expect(f.requests.length).toBe(before)
+  expect(await readdir(f.ledger.root, { recursive: true })).toEqual(files)
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(await f.store.listAll()).toHaveLength(0)
+  expect(ask).not.toHaveBeenCalled()
+})
+
 it('keeps a free preview when its scope cannot be inspected and reports unreadable authorization evidence conservatively', async () => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
   const read = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockRejectedValueOnce(new Error('unreadable preview'))
