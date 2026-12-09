@@ -130,7 +130,9 @@ async function workerFixture(mode: 'no-stream' | 'encoded' | 'overflow' | 'write
       }
     },
   })
-  stdin.once('finish', () => done.resolve({ signal: null, exitCode: 0 }))
+  stdin.once('finish', () => {
+    done.resolve({ signal: null, exitCode: 0 })
+  })
   class WorkerRuntime extends SubprocessRuntime {
     async resolveExecutable(command: string): Promise<string> { return command }
     terminalEnvironment(): never { throw new Error('No terminal inspection') }
