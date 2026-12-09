@@ -26,3 +26,13 @@ it('falls back to headings on lines of their own, and gives up when their count 
   expect(novelToc(book([['楔子', '没有章节标题。']]), 1, null)).toBeNull()
   expect(novelToc('', 0, [])).toBeNull()
 })
+
+it('keeps an empty chapter at its title and includes the last line without a trailing newline', () => {
+  expect(novelToc('开端\n\n\n尾声\n\n完。', 2, ['开端', '尾声'])).toEqual({
+    basis: 'station-titles',
+    chapters: [
+      { chapter: 1, title: '开端', characters: 0, startLine: 1, endLine: 1 },
+      { chapter: 2, title: '尾声', characters: 2, startLine: 4, endLine: 6 },
+    ],
+  })
+})

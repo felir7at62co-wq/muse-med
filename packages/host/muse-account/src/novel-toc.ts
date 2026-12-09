@@ -30,28 +30,32 @@ export function novelToc(text: string, chapterCount: number, titles: readonly st
   const lines = text.split('\n')
   // A chapter's title line stands between a blank line before it (or the file start) and a blank line after it.
   const framed = (index: number) => (index === 0 || lines[index - 1]?.trim() === '') && lines[index + 1]?.trim() === ''
-  const starts: number[] = []
+  const starts: { index: number; title: string }[] = []
   if (titles !== null) {
     if (titles.length !== chapterCount) return null
     let from = 0
     for (const title of titles) {
+      const heading = title.trim()
       let found = -1
       for (let index = from; index < lines.length; index += 1) {
-        if (lines[index]?.trim() === title.trim() && framed(index)) { found = index; break }
+        if (lines[index]?.trim() === heading && framed(index)) { found = index; break }
       }
       if (found < 0) return null
-      starts.push(found)
+      starts.push({ index: found, title: heading })
       from = found + 1
     }
   } else {
-    lines.forEach((line, index) => { if (HEADING.test(line.trim()) && framed(index)) starts.push(index) })
+    lines.forEach((line, index) => {
+      const title = line.trim()
+      if (HEADING.test(title) && framed(index)) starts.push({ index, title })
+    })
   }
   if (starts.length !== chapterCount || chapterCount === 0) return null
-  const chapters = starts.map((start, position) => {
-    let end = (starts[position + 1] ?? lines.length) - 1
-    while (end > start && (lines[end]?.trim() ?? '') === '') end -= 1
-    return { chapter: position + 1, title: lines[start]?.trim() ?? '', characters: charactersOf(lines.slice(start + 1, end + 1)),
-      startLine: start + 1, endLine: end + 1 }
+  const chapters = starts.map(({ index: start, title }, position) => {
+    const body = lines.slice(start + 1, starts[position + 1]?.index)
+    const lastLine = body.findLastIndex(line => line.trim() !== '')
+    return { chapter: position + 1, title, characters: charactersOf(body.slice(0, lastLine + 1)),
+      startLine: start + 1, endLine: start + lastLine + 2 }
   })
   return { basis: titles === null ? 'headings' : 'station-titles', chapters }
 }

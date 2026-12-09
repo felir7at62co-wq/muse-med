@@ -26,7 +26,7 @@
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
  * where nobody can answer, so a chat-app turn or a schedule cannot change anything by that route.
  */
-import { lstat, open, realpath, rm } from 'node:fs/promises'
+import { open, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -34,7 +34,7 @@ import { defineTool, type ToolExecution, type ToolRunContext } from '@deepseek-a
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { callBotOf, type MuseCallLabels } from './call-labels.ts'
-import { CONSOLE_FAILURES, MuseConsoleError } from './console.ts'
+import { CONSOLE_FAILURES, MuseConsoleError, museConsoleFailure } from './console.ts'
 import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
 
 export { CONSOLE_FAILURES }
@@ -183,14 +183,18 @@ export type ConsoleReadOutcome =
  * @param name - `abilities`, or an ability name.
  * @param args - The ability's arguments as the console takes them.
  * @param labels - The Bot the read is for.
+ * @param shellCatalog - Allow the CLI's catalog request, whose reply is filtered by the shell Host.
  * @returns How the read ended.
  */
 export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown', name: string,
-  args: Record<string, unknown>, labels: MuseCallLabels): Promise<ConsoleReadOutcome> {
+  args: Record<string, unknown>, labels: MuseCallLabels, shellCatalog = false): Promise<ConsoleReadOutcome> {
   const outside = who === 'elsewhere' || who === 'unknown'
-  if (outside && !OUTSIDE_READS.has(name)) return { kind: 'not-your-turn' }
+  const outsideView = outside ? OUTSIDE_VIEWS.get(name) : undefined
+  const listForShell = shellCatalog && name === 'abilities'
+  if (outside && outsideView === undefined && !listForShell) return { kind: 'not-your-turn' }
   let list: MuseConsoleAbilities
-  try { list = await client.abilities() } catch (error) { return failedOf(error) }
+  try { list = await client.abilities() }
+  catch (error) { return failedOf(listForShell ? museConsoleFailure(error) : error) }
   if (name === 'abilities') return { kind: 'list', list }
   const item = list.abilities.find(entry => entry.name === name)
   if (item === undefined) return { kind: 'missing' }
@@ -199,9 +203,9 @@ export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 
   if (name === 'records.save') return { kind: 'export' }
   try {
     const answer = await client.ability(name, args, labels)
-    if (!outside) return { kind: 'done', answer }
+    if (outsideView === undefined) return { kind: 'done', answer }
     // An outside read in a turn this account did not ask: the rows without who took, asked for, wrote or worked on them.
-    const shown = outsideAnswer(name, answer)
+    const shown = outsideAnswer(outsideView, answer)
     return shown === undefined ? { kind: 'unreadable' } : { kind: 'done', answer: shown }
   } catch (error) { return failedOf(error) }
 }
@@ -230,13 +234,11 @@ export interface TurnAbilities {
 /**
  * The ability list for the `muse` command inside a turn. A turn this account did not ask gets only the outside reads'
  * entries, which tell it nothing `readInTurn` would not answer, and never the signed-in person.
- * @param client - Console calls with the saved Muse sign-in.
+ * @param list - The ability catalog from the console.
  * @param who - Who the turn belongs to.
  * @returns The list as that turn sees it.
- * @throws MuseConsoleError when the console cannot answer.
  */
-export async function abilitiesInTurn(client: MuseConsoleClient, who: ConsoleAsker | 'unknown'): Promise<TurnAbilities> {
-  const list = await client.abilities()
+export function abilitiesInTurn(list: MuseConsoleAbilities, who: ConsoleAsker | 'unknown'): TurnAbilities {
   const unit = list.moneyUnit === undefined ? {} : { moneyUnit: list.moneyUnit }
   if (who !== 'elsewhere' && who !== 'unknown') return { outside: false, at: list.at, ...unit, me: list.me, abilities: list.abilities }
   return { outside: true, at: list.at, ...unit, abilities: list.abilities.filter(item => OUTSIDE_READS.has(item.name)) }
@@ -286,9 +288,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     const reader = file.body.getReader()
     let written: string | undefined
     try {
-      const name = await freeName(root)
+      const { name, handle } = await reserveRecordsFile(root)
       written = name
-      const handle = await open(join(root, name), 'wx')
       let bytes = 0, newlines = 0
       try {
         for (;;) {
@@ -310,7 +311,12 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       return { state: 'done', do: 'records.save', file: name, rows: newlines - 1, bytes,
         guidance: `生成记录已存进当前工作区：${name}，${newlines - 1} 行，${bytes} 字节。表格内容没有经过模型的上下文；要读它用读文件的工具。` }
     } catch (error) {
-      if (written !== undefined) await rm(join(root, written), { force: true }).catch(() => {})
+      if (written !== undefined) {
+        try { await rm(join(root, written), { force: true }) }
+        catch (_cleanupError) {
+          return { state: 'failed', code: 'write-failed', guidance: `导出失败，未能删除未完成的文件：${written}。` }
+        }
+      }
       if (error instanceof MuseConsoleError) return failure(error)
       return { state: 'failed', code: 'write-failed', guidance: '导出写到工作区时失败了，半截文件已经删掉，工作区里没有留下它。' }
     } finally {
@@ -373,6 +379,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         case 'export': return await saveRecords(exec, argsOf(args.args))
         case 'unreadable': return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
         case 'done': return json({ state: 'done', do: doName, result: outcome.answer })
+        /* v8 ignore next -- Closed-union exhaustiveness guard. */
         default: return assertNever(outcome)
       }
     },
@@ -470,21 +477,24 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
   }))
 
   ctx.inject(['approval'], (scope) => {
-    const approval = scope.get('approval')
-    if (approval === undefined) return
+    const approval = scope.get('approval') as { allowMoneyAsks(tool: string): () => void }
     scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
 }
 
 /**
- * A free file name in the workspace: `muse-records.csv`, then `muse-records-2.csv` and so on. Nothing is replaced.
+ * Open the first available export file exclusively, starting at `muse-records.csv`.
  * @param root - The workspace root, already resolved.
- * @returns A name no file at the root holds.
+ * @returns The newly created file's name and open handle.
  */
-async function freeName(root: string): Promise<string> {
+async function reserveRecordsFile(root: string) {
   for (let index = 1; index <= RECORDS_MAX_NAMES; index += 1) {
     const name = index === 1 ? 'muse-records.csv' : `muse-records-${index}.csv`
-    try { await lstat(join(root, name)) } catch (_error) { return name }
+    try {
+      return { name, handle: await open(join(root, name), 'wx') }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error
+    }
   }
   throw new MuseConsoleError('unavailable')
 }
@@ -513,16 +523,15 @@ const arrayOf = (value: unknown): readonly unknown[] | undefined => Array.isArra
 
 /**
  * An outside read's answer as a turn this account did not ask sees it.
- * @param name - The outside read.
+ * @param view - Fields the outside turn may see.
  * @param answer - The console's answer, its envelope included.
  * @returns The answer with its result reduced by the read's outside view, or undefined when the read has none or its
  *   result is not in a form the view knows.
  */
-function outsideAnswer(name: string, answer: unknown): JsonRecord | undefined {
-  const view = OUTSIDE_VIEWS.get(name)
+function outsideAnswer(view: OutsideView, answer: unknown): JsonRecord | undefined {
   const envelope = recordOf(answer)
   const result = recordOf(envelope?.result)
-  if (view === undefined || envelope === undefined || result === undefined) return undefined
+  if (envelope === undefined || result === undefined) return undefined
   const shown = view(result)
   return shown === undefined ? undefined : { ...envelope, result: shown }
 }

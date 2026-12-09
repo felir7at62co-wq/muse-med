@@ -25,7 +25,7 @@ import {
 } from '@deepseek-ai/dsh-skill'
 
 import { needsCatalogSelection, selectCatalogSkills, type CatalogSourceLimits } from './catalog-selection.ts'
-import { ANY_TASK_SKILL, installTaskSkillRecovery, taskSkillVersion, toolSkillDemand } from './task-skill.ts'
+import { ANY_TASK_SKILL, assertTaskSkillRecoveryBudget, installTaskSkillRecovery, taskSkillVersion, toolSkillDemand } from './task-skill.ts'
 import { pageSkillCatalog, SkillCatalogError } from './catalog-directory.ts'
 export type { SkillCatalogCursor, SkillCatalogRequest, SkillCatalogDirectoryEntry, SkillCatalogPage } from './catalog-directory.ts'
 
@@ -153,6 +153,9 @@ export const Config: z<Config> = z.object({
  * durable session catalog. The catalog is emitted only when the calling agent
  * resolves this plugin's exact tool registration; a restriction or scoped
  * same-name shadow therefore removes both the schema and its call guidance.
+ * @param ctx - Context owning the registrations.
+ * @param config - Catalog, invocation, and task-skill settings.
+ * @returns A promise that settles after task-skill recovery registers when configured.
  */
 export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   const catalogDescriptionMaxLength = config.catalogDescriptionMaxLength ?? DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH
@@ -166,6 +169,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   const taskSkillMaxChars = config.taskSkillMaxChars ?? 8192
   assertPositiveInteger('taskSkillMaxChars', taskSkillMaxChars, 512)
   if ([...taskSkills].some(name => name !== ANY_TASK_SKILL && !isSkillName(name))) throw new TypeError('tool-skill: invalid task skill name')
+  assertTaskSkillRecoveryBudget(taskSkills, taskSkillMaxChars)
   const isTaskSkill = (name: string): boolean => taskSkills.has(ANY_TASK_SKILL) || taskSkills.has(name)
   const taskSkillLimit = config.taskSkillLimit ?? 1
   const initialCatalogRetries = config.initialCatalogRetries ?? 3

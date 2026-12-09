@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -270,7 +270,7 @@ describe('file history store', () => {
     expect(await history.capture(join(root, 'big'), 4)).toBeUndefined()
     const all = (await readdir(join(history.root, 'files'), { recursive: true })).filter(name => name.endsWith('.bak'))
     expect(all).toHaveLength(2)
-    expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
+    expect(all.some(name => name.endsWith(basename(newest!)))).toBe(true)
     expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
   })
 
@@ -292,7 +292,7 @@ describe('file history store', () => {
     const all = (await readdir(join(root, 'history'), { recursive: true })).filter(name => name.endsWith('.bak'))
     expect(all).toHaveLength(2)
     expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
-    expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
+    expect(all.some(name => name.endsWith(basename(newest!)))).toBe(true)
   })
 
   it('finds the journaled writer of a content and trims the journal', async () => {

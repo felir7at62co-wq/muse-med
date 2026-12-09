@@ -630,4 +630,24 @@ describe('first-use Remote', () => {
     await expect(controller.initializeDefault(new AbortController().signal))
       .rejects.toThrow('permission denied')
   })
+
+  it('opens the default computer workspace after first use and reuses its project directory', async () => {
+    const { controller, ctx, root } = await harness()
+    await controller.create({ path: stageDir(root, 'existing-workspace') })
+    const signal = new AbortController().signal
+    const expectedPath = join(root, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)
+    expect(existsSync(expectedPath)).toBe(false)
+    const opened = await controller.useComputer(signal)
+    expect(opened.workspace).toMatchObject({ path: expectedPath, title: DEFAULT_WORKSPACE_DIRECTORY })
+    expect(existsSync(expectedPath)).toBe(true)
+    expect(await controller.useComputer(signal)).toEqual(opened)
+    expect(ctx.sessions.list()).toEqual([])
+  })
+
+  it('opens the initialized workspace on a computer with no prior workspaces', async () => {
+    const { controller, root } = await harness()
+    const opened = await controller.useComputer(new AbortController().signal)
+    expect(opened.workspace.path).toBe(join(root, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY))
+    await expect(controller.useComputer(AbortSignal.abort())).resolves.toEqual(opened)
+  })
 })

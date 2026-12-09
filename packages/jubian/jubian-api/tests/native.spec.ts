@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   assertImageReferenceConsistency, buildNativeVideoPreview, childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates,
   isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
-  normalizedPrompt, readBackIdentity, resolveVideoModel, validateVideoDuration, stableJson, stableSha256,
+  MARKER_LABEL_MAX_CHARS, markerLabel, normalizedPrompt, readBackIdentity, resolveVideoModel, validateVideoDuration,
+  stableJson, stableSha256,
   subjectIdentitySignature, submissionSemantics, taskIdOf, taskSemanticFields, taskStatusOf,
   terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, wireText,
   responseRecords, storyboardMaterials,
@@ -106,6 +107,19 @@ describe('video replacement channel identity', () => {
     expect(() => buildNativeVideoPreview({
       storyboard: storyboard(oldChannel), assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
     })).toThrow(/素材「.+」保存的通道 ID 和当前资产不一致（extAssetId、extGroupId）；先用 jubian_storyboard select_assets 重新绑定/u)
+  })
+
+  it.each([
+    { name: 'lead costume', expected: 'lead costume' },
+    { name: undefined, expected: 'lead' },
+  ])('names the stale channel using the saved material name or key', ({ name, expected }) => {
+    const [lead, guest] = materials(oldChannel)
+    const saved = [{ ...lead, fileName: undefined, materialName: name }, guest]
+    const snapshot = { ...storyboard(oldChannel), storyboardMaterialList: saved,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, materialList: saved }) }
+    expect(() => buildNativeVideoPreview({
+      storyboard: snapshot, assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
+    })).toThrow(`素材「${expected}」保存的通道 ID`)
   })
 
   it('keeps legacy generation valid when neither channel identifier is present', () => {
@@ -494,6 +508,19 @@ describe('model and identity readers', () => {
       genTypes: [{ ...row.genTypes[0]!, modelId: MODEL_CONFIG.modelId }],
       videoStandards: [{ ...row.videoStandards[0]!, modelId: MODEL_CONFIG.modelId }] }], MODEL_CONFIG))
       .toMatchObject({ modelGenerationTypeId: 7, videoStandardId: 91 })
+  })
+
+  it('reports a matching video specification that only supports batch generation', () => {
+    const row = { ...CATALOGUE[0], videoStandards: CATALOGUE[0]!.videoStandards.map(standard => ({ ...standard, genNum: 2 })) }
+    expect(() => resolveVideoModel([row], MODEL_CONFIG)).toThrow('The selected specification does not support genNum=1')
+  })
+
+  it('bounds prompt marker display labels and removes URL-like or blank values', () => {
+    expect(markerLabel(' \t ')).toBe('<blank>')
+    expect(markerLabel('https://cdn.example.invalid/reference')).toBe('<url-like>')
+    const label = '角'.repeat(MARKER_LABEL_MAX_CHARS)
+    expect(markerLabel(label + '色')).toBe(label + '…')
+    expect(markerLabel(label)).toBe(label)
   })
 
   it('requires duration evidence for the exact model and integer numeric bounds', () => {

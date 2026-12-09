@@ -44,6 +44,9 @@ it('rechecks complete package and original evidence through supplied staged file
   await expect(verifySelectedSourceReviews({ ...paths, project: join(project, 'another-project') }, [row],
     true, true, verifiedSourceQaFixture, access)).rejects.toThrow('stage belongs to another project')
   const direct = await verifySelectedSourceReviews(paths, [row], true, true, verifiedSourceQaFixture)
+  const unavailable = vi.fn<typeof verifiedSourceQaFixture>().mockRejectedValueOnce('inspection service offline')
+  await expect(verifySelectedSourceReviews(paths, [row], true, true, unavailable))
+    .rejects.toThrow(`所选视频 ${video}：inspection service offline`)
   for (const original of [frame, receipt]) {
     expect(direct[0]?.sourceQa?.files).toContainEqual({ path: original, sha256: await fileSha256(original) })
     const saved = await readFile(original)

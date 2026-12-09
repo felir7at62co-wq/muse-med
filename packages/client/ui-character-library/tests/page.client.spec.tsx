@@ -21,7 +21,7 @@ const entry: CharacterLibraryEntry = {
 }
 
 function props({ configured = true, failed = false, imageFailed = false, imageLoading = false,
-  catalogLoading = false, metadata = true, retainedCatalog = false, emptyNextPage = false }: {
+  catalogLoading = false, metadata = true, retainedCatalog = false, emptyNextPage = false, entries }: {
   configured?: boolean
   failed?: boolean
   imageFailed?: boolean
@@ -30,6 +30,7 @@ function props({ configured = true, failed = false, imageFailed = false, imageLo
   metadata?: boolean
   retainedCatalog?: boolean
   emptyNextPage?: boolean
+  entries?: readonly CharacterLibraryEntry[]
 } = {}) {
   const addresses: string[] = []
   const useResource = ((address: string) => {
@@ -40,7 +41,7 @@ function props({ configured = true, failed = false, imageFailed = false, imageLo
     if (host === 'character-library-catalog') return {
       status: catalogLoading ? 'loading' : failed ? 'failed' : 'live',
       value: catalogLoading || (failed && !retainedCatalog) ? undefined : {
-        entries: nextPageEmpty ? [] : [metadata ? entry : { ...entry, artStyle: '', appearance: [], tags: [] }],
+        entries: nextPageEmpty ? [] : entries ?? [metadata ? entry : { ...entry, artStyle: '', appearance: [], tags: [] }],
         nextCursor: nextPageEmpty ? null : 'next-page', scanned: 1,
       },
       failure: undefined,
@@ -88,6 +89,22 @@ it('reports missing access and failed reads without offering mutation controls',
   expect(screen.getByRole('alert').textContent).toContain(en.failed)
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(failure.addresses.some(address => address.includes('revision=1'))).toBe(true)
+})
+
+it('refreshes both image subscriptions when an open reference changes and dismisses a deleted selection', () => {
+  const initial = props({ entries: [{ ...entry, imageRevision: 'one' }] })
+  const view = render(<LibraryPage {...initial.value} />)
+  fireEvent.click(screen.getByRole('button', { name: 'View character reference: ancient-a' }))
+  const changed = props({ entries: [{ ...entry, imageRevision: 'two' }] })
+  view.rerender(<LibraryPage {...changed.value} />)
+  expect(screen.getByRole('dialog', { name: 'ancient-a' })).toBeTruthy()
+  const images = changed.addresses.filter(address => new URL(address).hostname === 'character-library-image')
+  expect(images.length).toBeGreaterThanOrEqual(2)
+  expect(images.every(address => new URL(address).searchParams.get('imageRevision') === 'two')).toBe(true)
+  view.rerender(<LibraryPage {...props({ entries: [] }).value} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  view.rerender(<LibraryPage {...initial.value} />)
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('reports thumbnail failure and lets the person retry from the image preview', () => {

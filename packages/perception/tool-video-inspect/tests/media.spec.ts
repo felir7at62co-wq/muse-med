@@ -1,11 +1,11 @@
 /** Media adapters fail closed on provider output, cancellation, and confinement errors. */
-import { Readable } from 'node:stream'
+import { PassThrough, Readable, Writable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { SubprocessRuntime, type SubprocessHandle, type SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import { afterEach, expect, it, vi } from 'vitest'
 import { withActivityReports } from '../src/activity.ts'
-import { runMedia, parseVideoMetadata } from '../src/media.ts'
+import { openMediaWorker, runMedia, parseVideoMetadata } from '../src/media.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -15,7 +15,8 @@ afterEach(async () => {
 const policy = { mode: 'danger-full-access', workspaceRoot: process.cwd() } as const
 const limits = { timeoutMs: 10_000, maxBytes: 100, graceMs: 100 }
 
-async function fixture(kind: 'success' | 'stdout-missing' | 'encoded' | 'overflow' | 'failed' | 'spawn-error' | 'pending' | 'no-diagnostic') {
+async function fixture(kind: 'success' | 'stdout-missing' | 'encoded' | 'overflow' | 'failed' | 'spawn-error' | 'pending' | 'no-diagnostic',
+  worker?: Pick<SubprocessHandle, 'stdin' | 'stdout'> & Partial<Pick<SubprocessHandle, 'done'>>) {
   const ctx = new Context()
   contexts.push(ctx)
   const calls: SubprocessSpawnSpec[] = [], cleanup: string[] = []
@@ -38,12 +39,102 @@ async function fixture(kind: 'success' | 'stdout-missing' | 'encoded' | 'overflo
         done: kind === 'spawn-error' ? Promise.reject(new Error('media executable unavailable'))
           : Promise.resolve({ exitCode: kind === 'failed' ? 7 : 0, signal: null }),
         terminate() { cleanup.push('terminate') }, waitForExit: async () => { cleanup.push('wait'); return true },
+        ...worker,
       }
     }
   }
   await ctx.plugin(MediaRuntime).await()
   return { ctx, calls, cleanup, spawned }
 }
+
+it('terminates an inspection worker when the provider omits a required stream', async () => {
+  const f = await fixture('success')
+  await expect(openMediaWorker(f.ctx, ['media'], policy, undefined, limits)).rejects.toThrow('did not provide its streams')
+  expect(f.cleanup).toEqual(['terminate', 'wait'])
+})
+
+it('keeps a partial next response when stdout coalesces the media worker replies', async () => {
+  const stdout = new PassThrough()
+  const requests: string[] = []
+  const stdin = new Writable({ write(chunk: Uint8Array, _encoding, complete) {
+    requests.push(Buffer.from(chunk).toString('utf8'))
+    stdout.write(requests.length === 1 ? Buffer.from('first\nsec') : Buffer.from('ond\n'))
+    complete()
+  } })
+  const f = await fixture('success', { stdout, stdin })
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    expect(Buffer.from(await worker.request('{"index":1}', limits)).toString('utf8')).toBe('first')
+    expect(Buffer.from(await worker.request('{"index":2}', limits)).toString('utf8')).toBe('second')
+    expect(requests).toEqual(['{"index":1}\n', '{"index":2}\n'])
+  } finally {
+    await worker.close()
+    stdout.destroy()
+    stdin.destroy()
+  }
+})
+
+it.each(['decoded data', 'unterminated output', 'write failure'] as const)('ends an inspection worker on %s', async (failure) => {
+  const stdout = new PassThrough()
+  const stdin = new Writable({ write(_chunk, _encoding, complete) {
+    if (failure === 'write failure') { complete(new Error('Worker input is closed')); return }
+    complete()
+    if (failure === 'decoded data') stdout.emit('data', 'not a buffer')
+    else stdout.write(Buffer.alloc(limits.maxBytes + 1, 120))
+  } })
+  const f = await fixture('success', { stdout, stdin })
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    const message = { 'decoded data': 'non-binary bytes', 'unterminated output': 'byte limit', 'write failure': 'input is closed' }[failure]
+    await expect(worker.request('{}', limits)).rejects.toThrow(message)
+  } finally {
+    await worker.close()
+    stdout.destroy()
+    stdin.destroy()
+  }
+  expect(f.cleanup).toEqual(['terminate', 'terminate', 'wait'])
+})
+
+it('reports cancellation while a provider is still accepting a request', async () => {
+  const stdout = new PassThrough(), writing = Promise.withResolvers<undefined>()
+  const stdin = new Writable({ write() { writing.resolve(undefined) } })
+  const f = await fixture('success', { stdout, stdin })
+  const caller = new AbortController()
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, caller.signal, limits)
+  try {
+    const pending = expect(worker.request('{}', limits)).rejects.toThrow('Canceled during write')
+    await writing.promise
+    caller.abort(new Error('Canceled during write'))
+    await pending
+  } finally {
+    await worker.close()
+    stdout.destroy()
+    stdin.destroy()
+  }
+  expect(f.cleanup).toEqual(['terminate', 'terminate', 'wait'])
+})
+
+it.each([false, true])('retains the provider exit outcome and accepts missing diagnostics (failed exit read: %s)', async (fails) => {
+  const stdout = new PassThrough()
+  const settled = Promise.withResolvers<Awaited<SubprocessHandle['done']>>()
+  const stdin = new Writable({ write(_chunk, _encoding, complete) {
+    complete()
+    if (fails) settled.reject('Exit facts unavailable')
+    else settled.resolve({ exitCode: 3, signal: null })
+    stdout.destroy()
+  } })
+  const f = await fixture('no-diagnostic', { stdout, stdin, done: settled.promise })
+  const worker = await openMediaWorker(f.ctx, ['media'], policy, undefined, limits)
+  try {
+    const result = worker.request('{}', limits)
+    if (fails) await expect(result).rejects.toBe('Exit facts unavailable')
+    else await expect(result).rejects.toThrow('worker exited (exit 3) before answering')
+  } finally {
+    await worker.close()
+    stdin.destroy()
+  }
+  expect(f.cleanup).toEqual(['terminate', 'terminate', 'wait'])
+})
 
 it.each(['stdout-missing', 'encoded', 'overflow', 'failed', 'spawn-error'] as const)(
   'rejects %s media output and awaits owned process cleanup', async (kind) => {

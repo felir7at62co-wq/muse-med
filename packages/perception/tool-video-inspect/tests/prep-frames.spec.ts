@@ -1,18 +1,22 @@
 /** Prepared review frame images answer `next` without decoding, and are deleted once a review holds every one of them. */
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Config } from '../src/index.ts'
 import * as Media from '../src/media.ts'
+import { VideoPrep } from '../src/prep.ts'
 import { PrepFrameStore, type PrepFrameInput } from '../src/prep-frame-store.ts'
-import { PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
+import { framesProcessingVersion, PREP_FORMAT_VERSION, PrepKey } from '../src/prep-key.ts'
 import { PrepStore } from '../src/prep-store.ts'
-import { cleanupPrepFixtures, clip, encodeClip, setup, type PrepFixture } from './prep-fixture.ts'
+import { cleanupPrepFixtures, clip, encodeClip, policy, setup, type PrepFixture } from './prep-fixture.ts'
 
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
   return { ...actual, platform: vi.fn(actual.platform) }
 })
+vi.mock('node:fs/promises', { spy: true })
 
 const roots: string[] = []
 afterEach(async () => {
@@ -122,6 +126,94 @@ async function frameStore(maxBytes: number, ttlMs = 3_600_000) {
 const input = (id: string, size: number): PrepFrameInput => ({ frame: { id, time: 0 }, bytes: new Uint8Array(size).fill(7),
   decodedTime: 0 })
 
+it('clears a failed frame sweep on the next scheduled pass and stops sweeping on disposal', async () => {
+  const h = await setup()
+  const prep = new VideoPrep(h.ctx, Config({ prepFrameTtlHours: 1, prepFrameMaxBytes: 10_000 }), h.prepDirectory, 'ocr', 'scan')
+  const sweep = vi.spyOn(PrepFrameStore.prototype, 'sweep')
+    .mockRejectedValueOnce(new Error('Fixture sweep interrupted')).mockResolvedValue(0)
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    await prep.prepare()
+    expect(warn).toHaveBeenCalledWith('video preprocessing could not sweep frame images: Fixture sweep interrupted')
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(sweep).toHaveBeenCalledTimes(2)
+    await prep.dispose()
+    await vi.advanceTimersByTimeAsync(150_000)
+    expect(sweep).toHaveBeenCalledTimes(2)
+  } finally {
+    await prep.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('decodes on demand when prepared images do not fit the frame budget', async () => {
+  const h = await setup(REVIEW)
+  await mkdir(join(h.root, 'drama'))
+  const file = await clip(h, 'red-blue', 'drama/source.mp4')
+  const budgetReached = Promise.withResolvers<undefined>()
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation((message) => {
+    if (String(message).includes('they do not fit prepFrameMaxBytes')) budgetReached.resolve(undefined)
+  })
+  const counter = decodeCounter()
+  try {
+    await h.load({ prepDirectory: h.prepDirectory, prepFrameMaxBytes: 1 })
+    const prepared = await h.call('drama_prep', { directory: 'drama' })
+    expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+    await budgetReached.promise
+    expect(await sets(h.prepDirectory)).toBe(0)
+    const before = counter.decodes()
+    const preview = await inspect(h, { method: 'scan', file_path: file })
+    expect(preview.frames.some(frame => frame.image !== undefined)).toBe(true)
+    expect(counter.decodes()).toBeGreaterThan(before)
+  } finally {
+    warn.mockRestore()
+  }
+}, 60_000)
+
+it('answers only cached images with matching scan positions and usable bytes', async () => {
+  const h = await setup()
+  const config = Config({ prepFrameMaxBytes: 10_000, frameFormat: 'png' })
+  const prep = new VideoPrep(h.ctx, config, h.prepDirectory, 'ocr', 'scan')
+  const version = framesProcessingVersion({ scanProcessing: 'scan', frameMaxDimension: config.frameMaxDimension,
+    frameFormat: config.frameFormat, frameJpegQuality: config.frameJpegQuality })
+  const store = new PrepFrameStore(h.prepDirectory, version, 'png', () => {}, { maxBytes: 10_000, ttlMs: 60_000, lockWaitMs: 5000 })
+  const key = PrepKey('a'.repeat(64))
+  const frame = { id: 'F00001', time: 0, reasons: ['opening' as const], exposed: false }
+  const warn = vi.spyOn(h.ctx.logger, 'warn').mockImplementation(() => {})
+  try {
+    await store.write(key, [input(frame.id, 24)])
+    const matching = await prep.frameImages(key, [frame, { ...frame, id: 'F00002' }])
+    expect([...matching.keys()]).toEqual([frame.id])
+    expect(await prep.frameImages(key, [{ ...frame, time: 1 }])).toEqual(new Map())
+    await writeFile(join(h.prepDirectory, key, 'frames', frame.id + '.png'), Buffer.alloc(24))
+    expect(await prep.frameImages(key, [frame])).toEqual(new Map())
+    expect(warn).toHaveBeenCalledWith(`video preprocessing frame ${key}/${frame.id} did not match its record and was not used`)
+  } finally {
+    await prep.dispose()
+  }
+})
+
+it('uses the complete decoder identity without a line break and supports OCR without a scan store', async () => {
+  const h = await setup()
+  const prep = new VideoPrep(h.ctx, Config({}), h.prepDirectory, 'ocr')
+  const file = join(h.root, 'source.mp4')
+  await writeFile(file, 'fixture media bytes')
+  const target = await h.ctx.fs.resolve(file)
+  const info = await h.ctx.fs.stat(target)
+  if (info === undefined) throw new Error('Missing fixture media')
+  vi.spyOn(h.ctx.subprocess, 'resolveExecutable').mockResolvedValue('fixture-ffmpeg')
+  vi.spyOn(Media, 'runMedia').mockResolvedValue({ bytes: Buffer.from('ffmpeg version fixture'), diagnostic: '' })
+  try {
+    const key = await prep.key({ target, info, policy: policy(h.root),
+      metadata: { duration_seconds: 1, width: 32, height: 32, video_codec: 'h264', has_audio: false } }, new AbortController().signal)
+    expect(key).toMatch(/^[0-9a-f]{64}$/u)
+    expect(await prep.cachedScan(key, 1)).toBeUndefined()
+  } finally {
+    await prep.dispose()
+  }
+})
+
 it('gives the least recently read set way to a new one within the budget, and refuses a set larger than the budget', async () => {
   // Each set is one 1,000-byte image plus an index of a few hundred bytes, so two sets fit and a third does not.
   const { directory, warn, store } = await frameStore(3000)
@@ -177,4 +269,102 @@ it('does not count frame images toward the text budget', async () => {
   const text = new PrepStore(directory, 'v1', () => undefined, { maxBytes: 10_000, lockWaitMs: 5000 })
   expect(await text.write({ format: PREP_FORMAT_VERSION, key, processing: 'v1', size: 1, duration_seconds: 1,
     language_requested: 'auto', samples: {}, recognitions: {} })).toEqual({ stored: true })
+})
+
+it('ignores an invalid frame index, a mismatched key and old processing settings', async () => {
+  const { directory, store, warn } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  const frame = { ...input('F00001', 10), frame: { id: 'F00001', time: 1, decode: { start_seconds: 0.5, frame_index: 3 } } }
+  await store.write(key, [frame])
+  const path = join(directory, key, 'frames', 'index.json')
+  const recorded = await store.index(key)
+  expect(recorded?.frames[0]?.decode).toEqual({ start_seconds: 0.5, frame_index: 3 })
+  for (const badIndex of ['{', JSON.stringify({ ...recorded, key: 'wrong-key' }),
+    JSON.stringify({ ...recorded, processing: 'frames-v0' })]) {
+    await writeFile(path, badIndex)
+    await expect(store.index(key)).resolves.toBeUndefined()
+  }
+  expect(warn).toHaveBeenCalledTimes(3)
+  await rm(path)
+  await mkdir(path)
+  await expect(store.index(key)).rejects.toMatchObject({ code: 'EISDIR' })
+})
+
+it('keeps a read index when its touch finds a deleted file and propagates other touch failures', async () => {
+  const { store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const touch = vi.mocked(fs.utimes)
+  touch.mockRejectedValueOnce(Object.assign(new Error('Deleted during read'), { code: 'ENOENT' }))
+  await expect(store.index(key)).resolves.toMatchObject({ key, frames: [{ id: 'F00001' }] })
+  const failure = Object.assign(new Error('Cannot touch the index'), { code: 'EACCES' })
+  touch.mockRejectedValueOnce(failure)
+  await expect(store.index(key)).rejects.toBe(failure)
+})
+
+it('distinguishes changed and removed frame copies from an inaccessible frame path', async () => {
+  const { directory, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const record = (await store.index(key))?.frames[0]
+  if (record === undefined) throw new Error('Expected the stored frame')
+  const path = join(directory, key, 'frames', record.file)
+  await writeFile(path, 'short')
+  await expect(store.image(key, record)).resolves.toBeUndefined()
+  await rm(path)
+  await expect(store.image(key, record)).resolves.toBeUndefined()
+  await mkdir(path)
+  await expect(store.image(key, record)).rejects.toMatchObject({ code: 'EISDIR' })
+})
+
+it('includes the index in the frame budget and removes the rejected staging directory', async () => {
+  const { directory, store } = await frameStore(10)
+  const key = PrepKey('a'.repeat(64))
+  await expect(store.write(key, [input('F00001', 10)])).resolves.toBe(false)
+  expect(await readdir(join(directory, key))).toEqual([])
+})
+
+it('sweeps orphan frames using the directory time and tolerates concurrent cache cleanup', async () => {
+  const { directory, store } = await frameStore(10_000, 60_000)
+  const [orphan, removed, surviving] = [PrepKey('a'.repeat(64)), PrepKey('b'.repeat(64)), PrepKey('c'.repeat(64))]
+  await writeFile(join(directory, 'unrelated-file'), '')
+  for (const key of [orphan, removed, surviving]) await store.write(key, [input('F00001', 10)])
+  const orphanPath = join(directory, orphan, 'frames')
+  await rm(join(orphanPath, 'index.json'))
+  const old = new Date(Date.now() - 120_000)
+  await utimes(orphanPath, old, old)
+
+  const missingIndex = join(directory, removed, 'frames', 'index.json')
+  const missingDir = join(directory, removed, 'frames')
+  const missingFrame = join(directory, surviving, 'frames', 'F00001.png')
+  const gone = Object.assign(new Error('Removed during scan'), { code: 'ENOENT' })
+  const actual = await vi.importActual<typeof fs>('node:fs/promises')
+  vi.mocked(fs.stat).mockImplementation(async (path, options) => {
+    if (path === missingIndex || path === missingDir || path === missingFrame) throw gone
+    return await actual.stat(path, options)
+  })
+  await expect(store.sweep()).resolves.toBe(1)
+  expect(await readdir(join(directory, orphan))).toEqual([])
+  expect(await readdir(join(directory, surviving))).toEqual(['frames'])
+})
+
+it.each(['index.json', 'F00001.png'])('surfaces storage permission errors while checking %s', async (name) => {
+  const { directory, store } = await frameStore(10_000)
+  const key = PrepKey('a'.repeat(64))
+  await store.write(key, [input('F00001', 10)])
+  const inaccessible = join(directory, key, 'frames', name)
+  const failure = Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+  const actual = await vi.importActual<typeof fs>('node:fs/promises')
+  vi.mocked(fs.stat).mockImplementation(async (path, options) => {
+    if (path === inaccessible) throw failure
+    return await actual.stat(path, options)
+  })
+  await expect(store.sweep()).rejects.toBe(failure)
+})
+
+it('surfaces a permission error when enumerating the cache directory', async () => {
+  const { store } = await frameStore(10_000)
+  const failure = Object.assign(new Error('Cannot enumerate frame cache'), { code: 'EACCES' })
+  vi.mocked(fs.readdir).mockRejectedValueOnce(failure)
+  await expect(store.sweep()).rejects.toBe(failure)
 })

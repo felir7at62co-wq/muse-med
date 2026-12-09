@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -18,6 +18,7 @@ usePinnedBrowserLanguages('zh-CN')
 afterEach(cleanup)
 
 const HOLES = ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow'] as const
+const ENVIRONMENT_FLOW = 'workspace.environment.directoryFlow'
 
 const HOME = '/home/u'
 const homeListing: DirectoryListing = {
@@ -38,7 +39,7 @@ async function bench() {
   const slots = ctx.get('slots') as SlotRegistry
   const declare = () => slots.register({
     name: 'root',
-    children: Object.fromEntries(HOLES.map(name => [name, { kind: 'single', scope: 'root' }])),
+    children: Object.fromEntries([...HOLES, ENVIRONMENT_FLOW].map(name => [name, { kind: 'single', scope: 'root' }])),
   } as never, () => null)
   return { ctx, slots, listDirectory, createDirectory, declare }
 }
@@ -54,6 +55,19 @@ function owner(overrides: Partial<DirectoryFlowOwnerProps> = {}): DirectoryFlowO
 describe('directory-picker-browse client half', () => {
   it('declares the services it drives', () => {
     expect(inject).toEqual(['slots', 'uiWorkspace', 'locale'])
+  })
+
+  it('provides the environment picker when its outlet mounts and removes the picker on unload', async () => {
+    const b = await bench()
+    onTestFinished(() => b.ctx.fiber.dispose())
+    const plugin = b.ctx.plugin({ inject: [...inject], apply })
+    await plugin.await()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(0)
+
+    b.declare()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(1)
+    await plugin.dispose()
+    expect(b.slots.entries(ENVIRONMENT_FLOW)).toHaveLength(0)
   })
 
   it('fills both directory-flow holes for declarations before or after apply, and leaves with its fiber', async () => {
@@ -186,6 +200,22 @@ describe('directory-picker-browse client half', () => {
     await expect(injected.createDirectory(HOME, 'fresh')).resolves.toBe(`${HOME}/fresh`)
     expect(b.listDirectory).toHaveBeenCalledOnce()
     expect(b.createDirectory).toHaveBeenCalledWith(HOME, 'fresh')
+  })
+
+  it('fills the environment directory chooser while its owner is mounted', async () => {
+    const b = await bench()
+    const hole = 'workspace.environment.directoryFlow'
+    const dispose = b.slots.register({ name: 'root', children: { [hole]: { kind: 'single', scope: 'root' } } } as never, () => null)
+    try {
+      const fiber = b.ctx.plugin({ inject: [...inject], apply })
+      await fiber.await()
+      expect(b.slots.entries(hole)).toMatchObject([{ component: BrowseDirectoryFlow }])
+      await fiber.dispose()
+      expect(b.slots.entries(hole)).toEqual([])
+    } finally {
+      dispose()
+      await b.ctx.fiber.dispose()
+    }
   })
 
   it('adapts the owner conversation onto the dialog: confirm picks, dismissal cancels', async () => {

@@ -32,6 +32,7 @@ function isTransientWindowsRenameError(error: unknown): boolean {
  * @param temp - The staged file, owned by the caller until the rename succeeds.
  * @param filename - The destination on the same filesystem.
  * @param beforeAttempt - Optional path validation to repeat immediately before each attempt.
+ * @internal
  */
 export async function renameAtomicTemp(temp: string, filename: string, beforeAttempt?: () => Promise<void>): Promise<void> {
   let delay = WINDOWS_RENAME_RETRY_INITIAL_MS

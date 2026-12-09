@@ -7,7 +7,7 @@ import type { MuseAccountIdentity } from '../src/gateway.ts'
 import { readMuseSession } from '../src/session.ts'
 import type { MuseBrowserLoginId } from '../src/types.ts'
 
-async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, pin?: string | null) {
+async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, pin?: string | null, computersUrl?: string) {
   const home = await mkdtemp(join(tmpdir(), 'muse-browser-host-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const sessionFile = join(home, 'session.json'), baseUrl = 'https://muse.test'
@@ -41,6 +41,7 @@ async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, p
   if (typeof pin === 'string') await writeFile(pinFile, pin)
   const login = new MuseBrowserLogin({
     baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher, ...(pin === undefined ? {} : { accountPinFile: pinFile }),
+    ...(computersUrl === undefined ? {} : { computersUrl }),
   })
   onTestFinished(() => login.dispose())
   return { login, id, secret, attempt, sessionFile, baseUrl, fetcher, approve: () => { approved = true } }
@@ -74,11 +75,12 @@ it('accepts the exact Feishu entry URL and keeps the device pending until browse
 })
 
 it('returns freshly verified administrator navigation without persisting that permission', async () => {
-  const f = await fixture({ username: 'owner', admin: true, adminUrl: '/admin' })
+  const computersUrl = 'https://muse.test/computers'
+  const f = await fixture({ username: 'owner', admin: true, adminUrl: '/admin', environment: 'Test', workspaceLabel: 'Production' }, undefined, computersUrl)
   await f.login.start()
   f.approve()
   expect(await f.login.check(f.id)).toEqual({ state: 'signed-in', status: {
-    state: 'signed-in', username: 'owner', verified: true, admin: true, adminUrl: f.baseUrl + '/admin',
+    state: 'signed-in', username: 'owner', verified: true, admin: true, adminUrl: f.baseUrl + '/admin', environment: 'Test', workspaceLabel: 'Production', computersUrl,
   } })
   expect(await readFile(f.sessionFile, 'utf8')).not.toMatch(/"(?:admin|adminUrl|verified)"/u)
   expect(await readMuseSession(f.sessionFile, f.baseUrl)).not.toHaveProperty('admin')
@@ -212,6 +214,34 @@ it('revokes an issued credential after a local save failure even when revocation
 
 const PIN = 'a1b2c3d4e5f60718'
 
+it('returns the configured computers page after approval', async () => {
+  const f = await fixture({ username: 'writer', environment: 'office', workspaceLabel: 'Production' })
+  const computersUrl = f.baseUrl + '/computers'
+  const login = new MuseBrowserLogin({
+    baseUrl: f.baseUrl, sessionFile: f.sessionFile, requestTimeoutMs: 1000, fetcher: f.fetcher, computersUrl,
+  })
+  onTestFinished(() => login.dispose())
+  await login.start()
+  f.approve()
+  await expect(login.check(f.id)).resolves.toMatchObject({ state: 'signed-in', status: { computersUrl } })
+  await expect(readMuseSession(f.sessionFile, f.baseUrl)).resolves.toMatchObject({
+    environment: 'office', workspaceLabel: 'Production',
+  })
+})
+
+it('preserves the account refusal when revoking the device session fails', async () => {
+  const f = await fixture({ username: 'writer', accountId: 'ffffffffffffffff' }, PIN)
+  await f.login.start()
+  f.approve()
+  const original = f.fetcher.getMockImplementation()!
+  f.fetcher.mockImplementation(async (input, init) => {
+    if (new URL(input instanceof Request ? input.url : input).pathname === '/logout') throw new Error('revocation unavailable')
+    return await original(input, init)
+  })
+  await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'account-not-allowed' })
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toBeNull()
+})
+
 it('saves a Feishu session for the pinned account without exposing the account id', async () => {
   const f = await fixture({ username: 'writer', accountId: PIN }, PIN + '\n')
   await f.login.start()
@@ -234,4 +264,18 @@ it.each([
   await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'account-not-allowed' })
   expect(await readMuseSession(f.sessionFile, f.baseUrl)).toBeNull()
   expect(f.fetcher.mock.calls.some(([input]) => new URL(input instanceof Request ? input.url : input).pathname === '/logout')).toBe(true)
+})
+
+it('leaves a mismatched Feishu account signed out even if the gateway cannot revoke the credential', async () => {
+  const f = await fixture({ username: 'other', accountId: 'f'.repeat(16) }, PIN)
+  const requested = f.fetcher.getMockImplementation()!
+  f.fetcher.mockImplementation(async (input, init) => {
+    if (new URL(input instanceof Request ? input.url : input).pathname === '/logout') throw new Error('revocation unavailable')
+    return await requested(input, init)
+  })
+  await f.login.start()
+  f.approve()
+  await expect(f.login.check(f.id)).rejects.toMatchObject({ code: 'account-not-allowed' })
+  expect(await f.login.check(f.id)).toEqual({ state: 'expired' })
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toBeNull()
 })

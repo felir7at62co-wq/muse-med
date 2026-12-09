@@ -140,6 +140,15 @@ describe('list_agents', () => {
     expect(text(result)).toBe('lead [inactive] — root agent')
   })
 
+  it('renders a saved roster from before capacity was recorded', async () => {
+    const { ctx } = await setup([])
+    const roster = ctx.tools.get('list_agents')?.output.render({}, [
+      { name: 'lead', status: 'inactive', description: 'root agent' },
+    ])
+
+    expect(roster).toEqual([{ type: 'text', text: 'lead [inactive] — root agent' }])
+  })
+
   it('registers list_agents once, globally, without parameters', async () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.schemas().filter(schema => schema.name === 'list_agents')

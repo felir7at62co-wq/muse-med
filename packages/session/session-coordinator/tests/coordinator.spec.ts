@@ -12,9 +12,13 @@ import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subage
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianVideoSelection } from '@deepseek-ai/dsh-tool-jubian'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
+import type { MuseAccountFullDetails, MuseAccountGroupId, MuseAccountId, MuseAccountRelayDetails,
+  MuseAccountStatus, MuseFeishuDepartmentId } from '@deepseek-ai/dsh-muse-account/types'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
+import { greetRouter, routerProfile } from '../src/opening.ts'
 import type { AssignmentStatus, CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { manuscriptTaskRequest } from '../../../../apps/desktop-host/src/manuscript-task-intent.ts'
 import { setup, textResponse } from './fixture.ts'
@@ -35,6 +39,25 @@ async function fixture(script: Parameters<typeof setup>[1] = Array.from({ length
 }
 
 const request: DispatchRequest = { key: 'goal-1', title: '修改第二集', instructions: 'Read current.docx and save a distinct candidate.docx; preserve episode 3.', reason: '已有稿件适合交给执行会话' }
+
+async function accountMainFixture() {
+  const test = await fixture(undefined, { greetOnOpen: true })
+  const unseen = async (): Promise<never> => { throw new Error('Unexpected account operation') }
+  const status = vi.fn<() => Promise<MuseAccountStatus>>().mockResolvedValue({ state: 'signed-in', username: 'editorial', verified: true })
+  const identity = vi.fn(async () => 'local-login')
+  const profile: MuseAccountRelayDetails = { protocol: 'account-data-v1',
+    account: { id: brandString<MuseAccountId>('editorial-account'), username: 'editorial' },
+    availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' } }
+  const details = vi.fn(async () => profile)
+  await test.ctx.plugin(MuseAccountService, { controller: { status, details, login: unseen, logout: unseen, usage: unseen },
+    loginIdentity: identity })
+  const open = async () => {
+    const id = await test.service.openMain()
+    await test.ctx.agents.get(id)?.whenIdle()
+    return id
+  }
+  return { ...test, status, identity, profile, details, open }
+}
 
 async function waitStatus(test: Awaited<ReturnType<typeof fixture>>, status: AssignmentStatus): Promise<CoordinationTask> {
   const abort = new AbortController()
@@ -59,6 +82,106 @@ describe('routing-only Main Session', () => {
     expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'muse-router-opening')).toHaveLength(1)
     await expect(test.service.requireMain(agent)).rejects.toThrow(/owner request/i)
   })
+
+  it('greets a signed-in account once and includes only the selected profile fields', async () => {
+    const test = await fixture()
+    const agent = await test.makeAgent('signed-in-main', 'main-session')
+    const profile = { id: 'account-1', name: 'Editorial User', groups: ['Production'], departments: ['Story'] }
+    expect(greetRouter(agent, profile)).toBe(true)
+    expect(greetRouter(agent, profile)).toBe(false)
+    await agent.whenIdle()
+    expect(greetRouter(agent, profile)).toBe(false)
+    const greetings = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message'
+      && event.data.source.kind === 'muse-router-opening' ? event.data.content : [])
+    expect(greetings).toHaveLength(1)
+    const greeting = greetings[0]
+    if (greeting?.type !== 'text') throw new Error('Expected a text greeting')
+    expect(JSON.parse(greeting.text)).toMatchObject({ signedInUser: {
+      name: 'Editorial User', groups: ['Production'], departments: ['Story'],
+    } })
+    expect(greeting.text).not.toContain(profile.id)
+  })
+
+  it('retains the human opening after a queued message is canceled', async () => {
+    const test = await fixture()
+    expect(greetRouter(test.main, null)).toBe(false)
+    const agent = await test.makeAgent('human-opened-main', 'main-session')
+    const prompt = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Hello' }] })
+    agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [prompt] })
+    expect(greetRouter(agent, null)).toBe(false)
+    agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' })
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(greetRouter(agent, null)).toBe(false)
+    expect(agent.session.snapshotEvents().map(event => event.type)).toEqual(['agent/inbox/spliced', 'agent/inbox/spliced'])
+  })
+
+  it('keeps a human prompt already written to the conversation history', async () => {
+    const test = await fixture()
+    const agent = await test.makeAgent('historic-main', 'main-session')
+    agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Existing conversation' }] }), { surfaceOp: 'append' })
+    expect(greetRouter(agent, null)).toBe(false)
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+  })
+
+  it('normalizes the verified account and department fields across profile protocols', () => {
+    const stamp = '2026-06-01T00:00:00.000Z'
+    const department = { id: brandString<MuseFeishuDepartmentId>('feishu-department'), name: 'Story', path: 'Story', pathIds: [] }
+    const identity = { name: 'Feishu Display Name', tenantKey: null, boundAt: stamp, lastLoginAt: null }
+    const organization = { status: 'available', syncedAt: stamp, departments: [department] } as const
+    const account: MuseAccountFullDetails['account'] = { id: brandString<MuseAccountId>('account-1'), username: 'editorial',
+      createdAt: stamp, lastLoginAt: null, lastActivityAt: null,
+      feishuIdentities: [{ ...identity, organization }, { ...identity, organization }, identity] }
+    const groups = [{ id: brandString<MuseAccountGroupId>('group-1'), name: 'Production', description: 'Verified group' }]
+    const details: MuseAccountFullDetails = { account, groups, usage: { since: stamp, updatedAt: stamp, tracking: 'gateway-and-desktop',
+      summary: { requests: 0, reportedRequests: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedInputTokens: 0,
+        reasoningTokens: 0 }, byModel: [], byDay: [], pagination: { offset: 0, limit: 1, total: 0, hasMore: false }, recent: [] } }
+    const verified = { id: account.id, name: identity.name, groups: ['Production'], departments: ['Story'] }
+    expect(routerProfile(details)).toEqual(verified)
+
+    const relay: MuseAccountRelayDetails = { protocol: 'account-data-v1', account,
+      availability: { profile: 'unavailable', groups: 'unavailable', feishuOrganization: 'unavailable' } }
+    expect(routerProfile(relay)).toEqual({ id: account.id, name: account.username, groups: null, departments: [] })
+    const relayOrganization = { status: 'available', updatedAt: stamp, departments: [department] } as const
+    expect(routerProfile({ ...relay, organization: relayOrganization,
+      profile: { version: 1 as const, account, groups, organization: relayOrganization } })).toEqual(verified)
+  })
+
+  it('reopens the verified account conversation across local login changes and keeps it separate from the guest', async () => {
+    const h = await accountMainFixture()
+    h.status.mockResolvedValueOnce({ state: 'signed-out' })
+    const guest = await h.open()
+    expect(h.identity).not.toHaveBeenCalled()
+    const signedIn = await h.open()
+    expect(signedIn).not.toBe(guest)
+    expect(await h.open()).toBe(signedIn)
+    h.identity.mockResolvedValue('renewed-login')
+    expect(await h.open()).toBe(signedIn)
+    h.details.mockResolvedValue({ ...h.profile, account: { ...h.profile.account, id: brandString<MuseAccountId>('second-account') } })
+    expect(await h.open()).not.toBe(signedIn)
+  })
+
+  it('uses the verified login when profile lookup fails', async () => {
+    const h = await accountMainFixture()
+    const details = vi.spyOn(h.ctx.museAccount, 'details').mockRejectedValueOnce(new Error('Profile unavailable'))
+      .mockRejectedValueOnce('Legacy profile rejection')
+    const first = await h.open()
+    expect(await h.open()).toBe(first)
+    expect(details).toHaveBeenCalledTimes(2)
+    h.identity.mockResolvedValue('another-login')
+    details.mockRejectedValueOnce(new Error('Profile unavailable'))
+    expect(await h.open()).not.toBe(first)
+  })
+
+  it('rejects account changes both after a profile read and after resolving the agent', async () => {
+    const h = await accountMainFixture()
+    h.identity.mockResolvedValueOnce('first-login').mockResolvedValueOnce('swapped-login')
+    await expect(h.service.openMain()).rejects.toThrow('Muse account changed while opening its conversation')
+    h.identity.mockResolvedValueOnce('first-login').mockResolvedValueOnce('first-login').mockResolvedValueOnce('swapped-login')
+    await expect(h.service.openMain()).rejects.toThrow('Muse account changed while opening its conversation')
+    await expect(h.open()).resolves.toBeTypeOf('string')
+  })
+
   it('opens the same dedicated Main Session in the existing default Workspace', async () => {
     const test = await fixture()
     const controller = new AbortController()

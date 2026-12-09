@@ -673,7 +673,7 @@ it('refuses an invalid ledger without rewriting it', async () => {
   const error: unknown = await f.revisions.refresh(f.root, f.agent.id, signal).catch((reason: unknown) => reason)
   expect(error).toBeInstanceOf(HarnessError)
   expect((error as HarnessError).code).toBe('MANUSCRIPT_LEDGER_INVALID')
-  expect((error as Error).message).toContain(ledgerPath)
+  expect((error as Error).message).toContain(await realpath(ledgerPath))
   expect(await readFile(ledgerPath, 'utf8')).toBe(invalid)
 })
 
@@ -689,7 +689,7 @@ it('names the ledger file when a release cannot shrink it under the limit', asyn
     .catch((reason: unknown) => reason)
   expect(error).toBeInstanceOf(Error)
   expect((error as Error).message).toContain('MANUSCRIPT_LEDGER_SIZE')
-  expect((error as Error).message).toContain(ledgerPath)
+  expect((error as Error).message).toContain(await realpath(ledgerPath))
   expect(z.object({ baselines: z.array(z.unknown()) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8'))).baselines)
     .toEqual(baselines)
 })

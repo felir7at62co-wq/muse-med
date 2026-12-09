@@ -404,6 +404,29 @@ describe('renderEpisode', () => {
     expect(result.bgm_plan.path).toBe('')
   })
 
+  it.each(['no_bgm', 'with_music'] as const)('binds the explicit %s music decision to the output', async (mode) => {
+    const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
+    const mixProfile = join(prepared.project, 'mix.json'), plan = join(prepared.project, 'music-plan.json')
+    const receipt = join(prepared.project, 'music-generation.json')
+    const useBed = mode === 'with_music'
+    const segments = useBed ? [{ track: 'song', source: prepared.bgm, start_seconds: 0,
+      end_seconds: 114.733332, reason: 'quiet scene' }] : []
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({
+      project_bible: { delivery: { audio: { require_music_decision: true } } },
+    }))
+    await writePlaceholder(plan, JSON.stringify({ episodes: [{ episode: '02', body_duration_seconds: 114.733332, segments }] }))
+    await writePlaceholder(receipt, JSON.stringify({ output: prepared.bgm }))
+    if (!useBed) await writePlaceholder(mixProfile, JSON.stringify({ schema_version: 1, mode, analysis_window_ms: 100 }))
+
+    const result = await render(prepared, channel, false, plan, {
+      resume: true, ...(useBed ? { bgmGeneration: receipt } : { mixProfile }),
+    })
+
+    expect((await readSourceRecord(sourceRecordPathFor(result.output)))?.delivery_inputs?.music).toEqual(useBed
+      ? { mode: 'music', gain: settings.bgmVolume, plan_path: plan, bed_path: prepared.bgm, generation_path: receipt }
+      : { mode: 'none', gain: 0, plan_path: plan })
+  })
+
   it.each(['no_bgm', 'legacy'] as const)('reuses a normalized overlay and current %s audio profile without re-encoding', async (mode) => {
     const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
     const mixProfile = join(prepared.project, 'mix.json'), subtitlePlan = join(prepared.project, 'overlay.json')

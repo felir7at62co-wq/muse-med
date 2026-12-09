@@ -9,6 +9,7 @@ import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { CardReads } from '../src/card-reads.ts'
 import { storyboardMethod } from '../src/methods.ts'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
@@ -269,6 +270,20 @@ describe('selection-only save', () => {
     await expect(selectAssetsMethod(clientFor(provider), ledger,
       { storyboard_id: 916953, idempotency_key: 'broken-selection-readback', selections })).rejects.toThrow('POST_PUT_VERIFY_MISMATCH')
   })
+
+  it('keeps an unbound audio marker visible after saving and replaying image selections', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} @[音频1](voice)` }), storyboardMaterialList: [] } }
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, idempotency_key: 'images-with-pending-voice', selections }
+    const pending = [{ key: 'voice', name: '音频1' }]
+
+    const applied = await selectAssetsMethod(client, ledger, args)
+    expect(applied).toMatchObject({ status: 'applied', pending_audio_markers: pending })
+    expect(applied).toHaveProperty('next', expect.stringContaining('"音频1"(voice) 尚未绑定音频素材'))
+    expect(await selectAssetsMethod(client, ledger, args)).toMatchObject({ status: 'already_applied', pending_audio_markers: pending })
+    expect(putCalls(provider)).toHaveLength(1)
+  })
 })
 
 it('binds the single same-name https asset in place of an http one and says so', async () => {
@@ -299,6 +314,22 @@ it('accepts trimmed decimal identities and a BOM-prefixed project binding', asyn
   expect(await validateProjectBinding(directory, ' 2708 ')).toEqual({ project_root: directory, script_id: 2708 })
   await writeFile(join(directory, 'project_config.json'), '{broken')
   await expect(validateProjectBinding(directory, 2708)).rejects.toMatchObject({ code: 'PROJECT_BINDING_INVALID' })
+})
+
+it.each([
+  ['null', '必须是 JSON 对象'], ['[]', '必须是 JSON 对象'], ['{}', '缺少 jubian_script_id'],
+  ['{"jubian_script_id":-1}', 'jubian_script_id 必须是正整数'],
+])('explains why a malformed local project binding is refused (%s)', async (contents, message) => {
+  const directory = await project()
+  await writeFile(join(directory, 'project_config.json'), contents)
+
+  await expect(validateProjectBinding(directory, 2708)).rejects.toThrow(message)
+})
+
+it('reports when project metadata is a directory and cannot be read', async () => {
+  await mkdir(join(root, 'project_config.json'))
+
+  await expect(validateProjectBinding(root, 2708)).rejects.toThrow('无法读取 project_config.json')
 })
 
 it.each([
@@ -1067,15 +1098,20 @@ describe('submit_video', () => {
   it.each(['single', 'batch'] as const)('awaits the watch fence before the %s paid transport', async (mode) => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     const { previewPath, idempotencyKey } = await prepared(provider)
+    const blocked = new HarnessError('Production watch fence unavailable', 'PRODUCTION_WATCH_FENCE_UNAVAILABLE')
     const beforeSend = vi.fn(async (key: string) => {
       expect(key).toBe(idempotencyKey)
       expect(putCalls(provider)).toHaveLength(0)
-      throw new Error('WATCH_FENCE_UNAVAILABLE')
+      throw blocked
     })
     const args = { preview_path: previewPath, idempotency_key: idempotencyKey }
     if (mode === 'single') await expect(submitVideoMethod(clientFor(provider), ledger, args, undefined, false, undefined, beforeSend))
-      .rejects.toThrow('WATCH_FENCE_UNAVAILABLE')
-    else await submitVideoBatchMethod(clientFor(provider), ledger, { items: [args] }, resolveVideoBatchOptions(), undefined, beforeSend)
+      .rejects.toBe(blocked)
+    else {
+      const batch = await submitVideoBatchMethod(clientFor(provider), ledger, { items: [args] },
+        resolveVideoBatchOptions(), undefined, beforeSend)
+      expect(batch.results[0]).toMatchObject({ put_sent: false, put_error: { code: blocked.code, message: blocked.message } })
+    }
     expect(beforeSend).toHaveBeenCalledOnce()
     expect(putCalls(provider)).toHaveLength(0)
     expect((await ledger.find(idempotencyKey))?.outcome).toBe('unknown')

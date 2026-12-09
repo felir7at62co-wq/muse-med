@@ -139,7 +139,8 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
       for (const [position, requested] of paths.entries()) {
         signal.throwIfAborted()
         const index = position + 1
-        const cell: ImageContactCell = { index, label: args.labels?.[position] ?? `${index} ${requested.split(/[\\/]/u).at(-1) ?? requested}`, path: requested }
+        const filename = requested.split(/[\\/]/u).at(-1) as string
+        const cell: ImageContactCell = { index, label: args.labels?.[position] ?? `${index} ${filename}`, path: requested }
         items.push(cell)
         try {
           const target = await ctx.fs.resolve(requested, { cwd: policy.workspaceRoot, signal })
@@ -168,21 +169,21 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
       }
       if (thumbnails.size === 0) throw Error(`No readable image: ${items.map(item => `${item.path}: ${item.error}`).join('; ')}`)
       const ratios = items.flatMap(item => item.width && item.height ? [item.height / item.width] : []).sort((a, b) => a - b)
-      const median = ratios[Math.floor(ratios.length / 2)] ?? 1
+      const median = ratios[Math.floor(ratios.length / 2)] as number
       const layout: ContactLayout = { columns, rows, tileWidth, ...contactCellSize(tileWidth, 1_000_000, Math.round(1_000_000 * median)) }
       if (!contactPageFits(layout, config.maxContactPixels, ctx.attachments.imageLimits)) throw Error('Grid dimensions exceed image limits; reduce rows, columns or tile_width')
       const labelCharacters = Math.max(1, Math.floor((tileWidth - 16) / (layout.labelHeight * .6)))
       const pages: ImageContactSheet['pages'] = [], perPage = columns * rows
-      const readable = items.filter(item => thumbnails.has(item.index))
+      const readable = items.flatMap((item) => {
+        const bytes = thumbnails.get(item.index)
+        return bytes === undefined ? [] : [{ item, bytes }]
+      })
       let totalBytes = 0
       for (let offset = 0; offset < readable.length; offset += perPage) {
         signal.throwIfAborted()
         const chunk = readable.slice(offset, offset + perPage)
-        const tiles: ContactTile[] = chunk.flatMap((item) => {
-          const bytes = thumbnails.get(item.index)
-          return bytes === undefined ? [] : [{ bytes, label: fitLabel(item.label, labelCharacters) }]
-        })
-        for (const [at, item] of chunk.entries()) { item.page = pages.length + 1; item.cell = at + 1 }
+        const tiles: ContactTile[] = chunk.map(({ item, bytes }) => ({ bytes, label: fitLabel(item.label, labelCharacters) }))
+        for (const [at, { item }] of chunk.entries()) { item.page = pages.length + 1; item.cell = at + 1 }
         const bytes = await renderContactPage(tiles, layout, config.maxSourcePixels,
           { format: 'jpeg', quality: config.reviewContactJpegQuality })
         totalBytes += bytes.length
@@ -195,7 +196,7 @@ export function applyImageContactSheet(ctx: Context, config: Config, runtime: Co
         if (recognized.status === 'unavailable') ocr = { status: 'unavailable', failure_code: recognized.failure_code }
         else {
           ocr = { status: recognized.status, language_used: recognized.language_used }
-          for (const item of readable) {
+          for (const { item } of readable) {
             const lines = recognized.lines.get(String(item.index))
             if (lines === undefined) continue
             const capped = capLines(lines, config.maxContactOcrCharacters)

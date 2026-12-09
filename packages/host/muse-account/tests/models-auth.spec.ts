@@ -1,16 +1,30 @@
 import { Context } from '@deepseek-ai/cordis'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import LlmRuntime, { ProviderRequestId } from '@deepseek-ai/dsh-llm'
 import { AttachmentId, AttachmentStore } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, SaveImageAttachment, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import type { PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseModels } from '../src/models.ts'
+import { writeMuseSession } from '../src/session.ts'
 
-const captured = vi.hoisted(() => ({ options: undefined as PiAiAdapterOptions | undefined }))
+const captured = vi.hoisted(() => ({ options: undefined as PiAiAdapterOptions | undefined, failureCode: undefined as string | undefined }))
 vi.mock('@deepseek-ai/dsh-llm-pi-ai', async (original) => {
   const actual = await original<typeof import('@deepseek-ai/dsh-llm-pi-ai')>()
   return { ...actual, PiAiAdapter: class extends actual.PiAiAdapter {
     constructor(options: PiAiAdapterOptions) { super(options); captured.options = options }
+
+    override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
+      const prepared = await super.prepareCall(provider, model, signal)
+      const code = captured.failureCode
+      if (code === undefined) return prepared
+      return { ...prepared, async *stream(): AsyncGenerator<StreamChunk> {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code, message: 'Private supplier diagnostic' } } }
+      } }
+    }
   } }
 })
 afterEach(() => { vi.unstubAllEnvs() })
@@ -60,6 +74,36 @@ it('logs only safe structured facts for provider failures', async () => {
     options.onProviderFailure({ provider: 'muse-cloud-zhipu-official', model: 'glm-5.3-flashx', code: 'NETWORK' })
     expect(warn).toHaveBeenCalledTimes(2)
   } finally { await owner.dispose(); await context.fiber.dispose() }
+})
+
+it('logs unavailable diagnostic fields and returns fixed text for an unclassified model failure', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'muse-model-diagnostic-'))
+  const sessionFile = join(directory, 'session.json')
+  const baseUrl = 'https://muse.example'
+  const context = new Context()
+  await context.plugin(LlmRuntime)
+  const warn = vi.spyOn(context.logger, 'warn').mockImplementation(() => {})
+  const owner = new MuseModels(context, { baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher: async () => Response.json({
+    providers: [{ id: 'studio', name: 'Studio', models: [{ id: 'writer', name: 'Writer',
+      contextWindow: 128000, maxTokens: 8192, input: ['text'], reasoningEfforts: false }] }],
+  }) })
+  try {
+    await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=fixture-login' })
+    await owner.refresh()
+    captured.failureCode = 'unclassified'
+    const chunks = []
+    for await (const chunk of context.llm.stream({ provider: 'muse-cloud-studio', model: 'writer', messages: [] })) chunks.push(chunk)
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'UNKNOWN' } } })
+    expect(JSON.stringify(chunks)).not.toContain('Private supplier diagnostic')
+    expect(warn).toHaveBeenCalledWith('Muse model failure reported as UNKNOWN: provider="muse-cloud-studio" model="writer"'
+      + ' source=finish errorClass=null code=null message=null')
+  } finally {
+    captured.failureCode = undefined
+    warn.mockRestore()
+    await owner.dispose()
+    await context.fiber.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 it('resolves attachments mounted after the account adapter and exposes no execution path mapping', async () => {

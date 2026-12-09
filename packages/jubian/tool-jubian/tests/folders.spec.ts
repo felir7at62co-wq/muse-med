@@ -17,7 +17,8 @@ function stubClient(handler: (request: { method: string; path: string; body?: Re
       const request = { method: String(init?.method), path: (url as URL).toString(),
         ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) as Record<string, unknown> } : {}) }
       calls.push(request)
-      return new Response(JSON.stringify({ code: 200, data: handler(request) }), { status: 200 })
+      const data = handler(request)
+      return data instanceof Response ? data : Response.json({ code: 200, data })
     } })
   return { calls, client }
 }
@@ -126,6 +127,19 @@ describe('moveMethod', () => {
     expect(calls).toHaveLength(2)
   })
 
+  it.each([[403, 'PERMISSION_DENIED'], [429, 'RATE_LIMITED']] as const)(
+    'reports a provider refusal to move an asset with status %i', async (status, code) => {
+      const { calls, client } = stubClient(({ method }) => method === 'GET' ? TREE : Response.json({ code: status }, { status }))
+      const failure = await moveMethod(client, ledger, { material_ids: [900, 901], target_folder_id: 11,
+        asset_scope_type: 2, root_category_type: 1, idempotency_key: 'move-refused' }).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ code })
+      const { detail } = failure as { detail: string | undefined }
+      if (status === 403) expect(detail).toContain('移动 material_id=900,901')
+      else expect(detail).toBe('HTTP 429')
+      expect(calls.map(call => call.method)).toEqual(['GET', 'PUT'])
+    },
+  )
+
   it('reports a target the library does not hold instead of sending the move', async () => {
     const { calls, client } = folderProvider()
     const result = await moveMethod(client, ledger, { material_ids: [900], target_folder_id: 999,
@@ -222,6 +236,13 @@ describe('renameMethod', () => {
     expect(detail).toContain('另一个账号创建')
     expect(detail).toContain('不换 key 重试')
     expect(calls).toHaveLength(1)
+  })
+
+  it('preserves a rate limit on rename without attributing the asset to another account', async () => {
+    const { client, calls } = stubClient(() => Response.json({ code: 429 }, { status: 429 }))
+    await expect(renameMethod(client, ledger, { material_id: 900, asset_name: '陆沉舟', idempotency_key: 'rename-limited' }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED' })
+    expect(calls.map(call => call.method)).toEqual(['PUT'])
   })
 
   it('composes the conventional name when the caller names an episode and a category', async () => {

@@ -221,6 +221,8 @@ it('names the refused image or the size limit from the adapter ending, and nothi
     .toBe('剧变内容审核拒收；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型')
   expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (limit 16777216 bytes)'))
     .toBe('请求超过 16 MB 上限，模型网关拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
+  expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (limit 16384 bytes)'))
+    .toBe('请求超过 16 KB 上限，模型网关拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
   expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (request 8074035 bytes)'))
     .toBe('请求 7.7 MB，超过了供应商的请求大小上限；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
   expect(await message('REQUEST_TOO_LARGE', '413 Request Entity Too Large'))
@@ -261,4 +263,14 @@ it('keeps the account gateway\'s money-ledger sentence for its 402 and fixed tex
   const policy = resolveRetryPolicy(undefined, 'fixture')
   if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
   expect(policy.retryableCodes).not.toContain(MUSE_QUOTA_EXHAUSTED)
+})
+
+it('uses kilobytes for a sub-megabyte request limit', async () => {
+  async function* source(): AsyncGenerator<StreamChunk> {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'REQUEST_TOO_LARGE',
+      message: 'Request too large (limit 51200 bytes)', status: 413 } } }
+  }
+  const [finish] = await collect(safeMuseModelStream(source, ignore))
+  expect(finish).toHaveProperty('reason.failure.status', 413)
+  expect(finish).toHaveProperty('reason.failure.message', expect.stringContaining('50 KB'))
 })

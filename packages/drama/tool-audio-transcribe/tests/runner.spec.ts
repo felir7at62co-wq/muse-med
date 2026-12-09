@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import * as files from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, normalize } from 'node:path'
 import * as timers from 'node:timers/promises'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MuseAsrError, type MuseAsrJob } from '@deepseek-ai/dsh-muse-account'
 import { finishAudioTranscription, pendingTranscriptionSources, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount, type AudioMediaOperations } from '../src/runner.ts'
 
@@ -48,6 +49,30 @@ it('saves an account-bound receipt before submit and publishes versioned timed o
   expect(fixture.counts().queries).toBe(1)
   expect(await readdir(join(fixture.project, 'transcript', 'raw'))).toEqual(['clip-v1.json', 'clip-v1.srt', 'clip-v1.txt'])
   expect(await pendingTranscriptionSources(fixture.project)).toEqual([])
+})
+
+it('keeps pending split inputs and skips terminal receipts with retained staging files', async () => {
+  const f = await splitFixture()
+  expect(await pendingTranscriptionSources(f.project)).toEqual([f.input])
+  const fs = await import('node:fs/promises')
+  const failure = Object.assign(new Error('Staging interrupted'), { code: 'EIO' })
+  const lstat = vi.spyOn(fs, 'lstat').mockRejectedValueOnce(failure)
+  try {
+    await expect(pendingTranscriptionSources(f.project)).rejects.toBe(failure)
+  } finally { lstat.mockRestore() }
+  await writeFile(f.first.receipt, JSON.stringify({ ...f.receipt, status: 'failed' }))
+  expect(await pendingTranscriptionSources(f.project)).toEqual([f.input])
+  await writeFile(f.first.receipt, JSON.stringify({ ...f.receipt, status: 'failed', error_code: 'provider_rejected' }))
+  expect(await pendingTranscriptionSources(f.project)).toEqual([])
+  await writeFile(f.first.receipt, JSON.stringify({ ...f.receipt, status: 'silent' }))
+  expect(await pendingTranscriptionSources(f.project)).toEqual([])
+})
+
+it('signals an unreadable jobs directory rather than accepting it as empty', async () => {
+  const f = await setup()
+  await mkdir(join(f.project, 'transcript'))
+  await writeFile(join(f.project, 'transcript', 'jobs'), 'a file cannot store the jobs directory')
+  await expect(pendingTranscriptionSources(f.project)).rejects.toThrow()
 })
 
 it.each(['probing', 'staging'] as const)('stops overlapping starts at %s before creating a second job', async (phase) => {
@@ -1372,6 +1397,17 @@ it('cancels native waiting without a later query or publication', async () => {
   } finally { wait.mockRestore(); clock.mockRestore() }
 })
 
+it('surfaces an unexpected polling delay failure and leaves the receipt resumable', async () => {
+  const f = await setup()
+  const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+  const elapsed = vi.spyOn(timers, 'setTimeout').mockRejectedValueOnce(new Error('Polling timer failed'))
+  try {
+    await expect(finishAudioTranscription(f.project, first.receipt, f.account, undefined, false,
+      { waitMs: 30_000, pollIntervalMs: 100, probe: shortMedia.probe })).rejects.toThrow('Polling timer failed')
+    expect(f.counts()).toEqual({ submits: 1, queries: 1 })
+  } finally { elapsed.mockRestore() }
+})
+
 const batchNote = '各集收据是上次查询的快照，不会自行刷新。按各集 resume_status 继续调用 audio_transcribe，inspect 可带 wait_seconds；把同一 inputs 原样再次 start 会沿用已有收据，不会重复计费。不要用 Bash 循环读取收据，也不要删除收据。'
 
 /** Episodes in one project with a gateway that records every upload attempt and knows only accepted IDs. */
@@ -1563,16 +1599,16 @@ it('refuses a completed batch receipt with a changed language', async () => {
   expect(JSON.parse(await readFile(completed.output_json!, 'utf8'))).toEqual([{ start: 0, end: 1, text: 'speech' }])
 })
 
-it('returns the latest complete same-purpose version of a source from a batch', async () => {
+it('returns the latest complete same-purpose version even when file order differs from version order', async () => {
   const f = await episodes(1)
-  for (const text of ['first', 'second']) {
+  for (let version = 1; version <= 10; version++) {
     const run = await startAudioTranscription(f.project, f.inputs[0]!, 'zh', f.account, config, f.media)
-    f.accepted.set(run.job_id, { id: run.job_id, status: 'complete', segments: [{ start: 0, end: 1, text }] })
+    f.accepted.set(run.job_id, { id: run.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: String(version) }] })
     await finishAudioTranscription(f.project, run.receipt, f.account, undefined, false)
   }
   const before = { encodes: f.calls.encodes.length, submits: f.calls.submits.length }
   const result = await startAudioTranscriptionBatch(f.project, f.inputs, 'zh', f.account, config, f.media)
-  expect(result.items).toEqual([expect.objectContaining({ input: f.inputs[0], status: 'complete', receipt: join(f.jobs, 'ep1-v2.json').replaceAll('\\', '/') })])
+  expect(result.items).toEqual([expect.objectContaining({ input: f.inputs[0], status: 'complete', receipt: join(f.jobs, 'ep1-v10.json').replaceAll('\\', '/') })])
   expect({ encodes: f.calls.encodes.length, submits: f.calls.submits.length }).toEqual(before)
 })
 
@@ -1784,15 +1820,16 @@ it.each([false, true])('still fails inspect of a never-accepted %s-part task who
 it('starts a new version when a regenerated source keeps its path but changes its bytes', async () => {
   const f = await setup()
   const first = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  f.setJob({ id: first && 'job_id' in first ? first.job_id : '', status: 'complete', segments: [{ start: 0, end: 1, text: '旧镜头' }] })
-  await finishAudioTranscription(f.project, (first as { receipt: string }).receipt, f.account)
+  if (first === undefined || !('receipt' in first)) throw new Error('Expected the first transcription receipt')
+  f.setJob({ id: first.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: '旧镜头' }] })
+  await finishAudioTranscription(f.project, first.receipt, f.account)
   const reused = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(reused).toMatchObject({ status: 'complete', receipt: join(f.project, 'transcript', 'jobs', 'clip-v1.json') })
+  expect(reused).toMatchObject({ status: 'complete', receipt: first.receipt })
   expect(f.counts().submits).toBe(1)
 
   await writeFile(f.input, 'regenerated video fixture')
   const fresh = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(fresh).toMatchObject({ status: 'processing', receipt: join(f.project, 'transcript', 'jobs', 'clip-v2.json') })
+  expect(fresh).toMatchObject({ status: 'processing', receipt: join(f.project, 'transcript', 'jobs', 'clip-v2.json').replaceAll('\\', '/') })
   expect(f.counts().submits).toBe(2)
   expect(JSON.parse(await readFile(join(f.project, 'transcript', 'jobs', 'clip-v2.json'), 'utf8')))
     .toMatchObject({ version: 2, source: f.input })
@@ -1804,9 +1841,28 @@ it('does not return a pending receipt for bytes that no longer exist at its path
   expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt).toBe(first.receipt)
   await writeFile(f.input, 'regenerated video fixture')
   const second = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
-  expect(second.receipt).toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
+  expect(normalize(second.receipt)).toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
   expect(second.job_id).not.toBe(first.job_id)
   expect(f.counts().submits).toBe(2)
+})
+
+it('reuses the newest completed receipt when the directory lists it before the older receipt', async () => {
+  const f = await episodes(1), input = f.inputs[0]!
+  const first = await startAudioTranscription(f.project, input, 'zh', f.account, config, f.media)
+  f.accepted.set(first.job_id, { id: first.job_id, status: 'silent' })
+  await finishAudioTranscription(f.project, first.receipt, f.account)
+  const second = await startAudioTranscription(f.project, input, 'zh', f.account, config, f.media)
+  f.accepted.set(second.job_id, { id: second.job_id, status: 'silent' })
+  await finishAudioTranscription(f.project, second.receipt, f.account)
+  const original = files.readdir
+  const nameOf = (entry: string | { name: string | Buffer }): string => typeof entry === 'string' ? entry : entry.name.toString()
+  const list = vi.spyOn(files, 'readdir').mockImplementationOnce(async (...args) =>
+    (await original(...args)).sort((left, right) => nameOf(right).localeCompare(nameOf(left))))
+  onTestFinished(() => { list.mockRestore() })
+
+  const batch = await startAudioTranscriptionBatch(f.project, [input], 'zh', f.account, config, f.media)
+  expect(batch.items[0]).toMatchObject({ status: 'silent', receipt: second.receipt, job_id: second.job_id })
+  expect(f.calls.submits).toHaveLength(2)
 })
 
 it('neither reuses nor silently pays again over a finished legacy receipt that cannot prove which bytes it transcribed', async () => {
@@ -1818,10 +1874,11 @@ it('neither reuses nor silently pays again over a finished legacy receipt that c
   delete receipt.sourceSha256
   await writeFile(first.receipt, JSON.stringify(receipt))
   const next = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(next).toMatchObject({ input: f.input, error: expect.stringContaining(first.receipt) as string })
+  expect(next).toHaveProperty('input', f.input)
+  expect(next).toHaveProperty('error', expect.stringContaining(normalize(first.receipt)))
   expect(f.counts().submits).toBe(1)
-  expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt)
-    .toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
+  const started = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+  expect(normalize(started.receipt)).toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
   expect(f.counts().submits).toBe(2)
 })
 
@@ -1855,12 +1912,63 @@ it('reports the account outstanding count from live responses without storing it
   expect('account_inflight' in reused).toBe(false)
 })
 
-it('records the whole submitted duration and the number of parts on a split receipt', async () => {
+it('records submitted duration, part count and release on a split receipt', async () => {
   const fixture = await setup()
   const media = { probe: async () => 25, encode: async (_source: string, target: string) => { await writeFile(target, 'audio') } }
-  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, { ...config, chunkSeconds: 10 }, media)
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, { ...config, chunkSeconds: 10 },
+    media, undefined, undefined, undefined, () => 'r-c1d2e3f4')
   expect(first).toMatchObject({ audio_seconds: 25, segment_count: 3 })
-  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ audio_seconds: 25, segment_count: 3 })
+  expect(JSON.parse(await readFile(first.receipt, 'utf8'))).toMatchObject({ audio_seconds: 25, segment_count: 3, release: 'r-c1d2e3f4' })
+})
+
+it.each([
+  ['audio_seconds', -1, 'audio duration'], ['audio_seconds', 0, 'audio duration'],
+  ['segment_count', 1.5, 'part count'], ['segment_count', 0, 'part count'],
+] as const)(
+  'rejects saved %s value %f before reading the provider', async (field, value, message) => {
+    const f = await setup()
+    const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+    const saved = JSON.parse(await readFile(first.receipt, 'utf8')) as Record<string, unknown>
+    await writeFile(first.receipt, JSON.stringify({ ...saved, [field]: value }))
+    await expect(finishAudioTranscription(f.project, first.receipt, f.account)).rejects.toThrow(message)
+    expect(f.counts()).toEqual({ submits: 1, queries: 0 })
+  },
+)
+
+it('reports typed and unstructured refresh failures against the original receipt', async () => {
+  const f = await setup()
+  const started = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+  const query = vi.fn<AudioAccount['audioStatus']>()
+    .mockRejectedValueOnce(new MuseAsrError('query-timeout'))
+    .mockRejectedValueOnce(new MuseAsrError('job-not-found'))
+    .mockRejectedValueOnce('gateway unavailable')
+
+  const result = await refreshAudioTranscriptions(f.project, [started.receipt, started.receipt, started.receipt],
+    { ...f.account, audioStatus: query }, config)
+
+  expect(result.items).toMatchObject([
+    { receipt: started.receipt, error_code: 'query-timeout' },
+    { receipt: started.receipt, error_code: 'job-not-found' },
+    { receipt: started.receipt, error: 'gateway unavailable' },
+  ])
+  expect(f.counts().submits).toBe(1)
+})
+
+it('reports when the media probe cannot verify long results against the original split audio', async () => {
+  const f = await splitFixture()
+  const submitAudio = vi.fn<AudioAccount['submitAudio']>()
+  const account: AudioAccount = {
+    ...f.account,
+    submitAudio,
+    audioStatus: async id => ({ id, status: 'complete', segments: [{ start: 0, end: 20.2, text: 'legacy speech' }] }),
+  }
+  const receipt = await readFile(f.first.receipt, 'utf8')
+  const result = await refreshAudioTranscriptions(f.project, [f.first.receipt], account,
+    { ...config, ffprobePath: join(f.project, 'missing-ffprobe') })
+
+  expect(result.items[0]).toHaveProperty('error', 'Bundled FFmpeg or FFprobe is unavailable')
+  expect(submitAudio).not.toHaveBeenCalled()
+  expect(await readFile(f.first.receipt, 'utf8')).toBe(receipt)
 })
 
 it('refreshes many receipts in one call without submitting and reports each receipt on its own', async () => {
@@ -1886,6 +1994,44 @@ it('refreshes many receipts in one call without submitting and reports each rece
   expect(states.size).toBe(2)
   const receipt = JSON.parse(await readFile(second.receipt, 'utf8')) as { status?: string }
   expect(receipt).toMatchObject({ status: 'processing' })
+})
+
+it('reports a rejected transcription with its error code and requires a receipt to refresh', async () => {
+  const f = await setup()
+  await expect(refreshAudioTranscriptions(f.project, [], f.account, config)).rejects.toThrow('requires at least one receipt')
+  expect(f.counts()).toEqual({ submits: 0, queries: 0 })
+  const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+  f.setJob({ id: first.job_id, status: 'failed', error_code: 'provider_rejected' })
+  expect(await refreshAudioTranscriptions(f.project, [first.receipt], f.account, config)).toEqual({
+    items: [{ receipt: first.receipt, job_id: first.job_id, status: 'failed', error_code: 'provider_rejected' }],
+  })
+  expect(f.counts().submits).toBe(1)
+})
+
+it.each([new MuseAsrError('job-not-found'), 'offline'] as const)(
+  'reports a login read failure on the receipt without retrying (%s)', async (failure) => {
+    const f = await setup()
+    const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+    const account: AudioAccount = { ...f.account, status: async () => { throw failure } }
+    const refreshed = await refreshAudioTranscriptions(f.project, [first.receipt], account, config)
+    expect(refreshed.items).toEqual([{ receipt: first.receipt, ...(failure instanceof MuseAsrError ? { error_code: failure.code } : {}),
+      error: failure instanceof Error ? failure.message : failure }])
+    expect(f.counts()).toEqual({ submits: 1, queries: 0 })
+  },
+)
+
+it('reports a failed native duration read on refresh without publishing unverified speech', async () => {
+  const f = await splitFixture()
+  const firstPart = f.receipt.parts[0]!
+  const account: AudioAccount = { ...f.account, audioStatus: async id => ({
+    id, status: 'complete', segments: [{ start: 0, end: id === firstPart.id ? 20.5 : 1, text: 'still needs duration verification' }],
+  }) }
+  const before = await readFile(f.first.receipt, 'utf8')
+  const answer = await refreshAudioTranscriptions(f.project, [f.first.receipt], account,
+    { ...config, ffprobePath: join(f.project, 'absent-duration-probe') })
+  expect(answer.items[0]?.error).toBe('Bundled FFmpeg or FFprobe is unavailable')
+  expect(await readFile(f.first.receipt, 'utf8')).toBe(before)
+  await expect(stat(join(f.project, 'transcript', 'raw'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 const releaseIn = async (file: string): Promise<unknown> => (JSON.parse(await readFile(file, 'utf8')) as { release?: unknown }).release
@@ -1950,4 +2096,16 @@ it('polls to completion unchanged while the release signal stays quiet', async (
   expect(result).toMatchObject({ job_id: first.job_id, status: 'complete' })
   expect(result).not.toHaveProperty('polling_note')
   expect(fixture.counts()).toEqual({ submits: 1, queries: 2 })
+})
+
+it('propagates an unexpected polling delay error instead of treating it as a user release', async () => {
+  const f = await setup()
+  const first = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
+  const failure = new Error('Polling delay failed')
+  const wait = vi.spyOn(timers, 'setTimeout').mockRejectedValueOnce(failure)
+  onTestFinished(() => { wait.mockRestore() })
+
+  await expect(finishAudioTranscription(f.project, first.receipt, f.account, undefined, false,
+    { waitMs: 30_000, pollIntervalMs: 100, probe: shortMedia.probe, release: new AbortController().signal })).rejects.toBe(failure)
+  expect(f.counts()).toEqual({ submits: 1, queries: 1 })
 })

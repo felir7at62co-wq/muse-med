@@ -359,7 +359,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     let written = 0, already = 0, skipped = 0, failed = 0
     const episodes: object[] = []
     for (const label of labels) {
-      const shots = batches.view(batchId, label).shots ?? []
+      const shots = batches.view(batchId, label).shots
       const folder = [top, episodeFolder(label)], problems: Array<{ shot: string; code: string }> = []
       let where: string | undefined
       for (const shot of shots) {

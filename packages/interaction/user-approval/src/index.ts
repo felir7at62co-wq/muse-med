@@ -173,9 +173,9 @@ export class ApprovalService extends Service {
 
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
   /** Tool names whose money requests are asked under every policy, with how many registrations name each. */
-  private readonly moneyTools = new Map<string, number>()
+  private readonly moneyTools = new Map<string, { references: number }>()
   /** Tool names whose plain requests are asked under every policy, with how many registrations name each. */
-  private readonly askTools = new Map<string, number>()
+  private readonly askTools = new Map<string, { references: number }>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
@@ -278,15 +278,16 @@ export class ApprovalService extends Service {
    * @param toolName - the tool being named.
    * @returns the idempotent disposer of this registration.
    */
-  private registerTool(tools: Map<string, number>, toolName: string): () => void {
-    tools.set(toolName, (tools.get(toolName) ?? 0) + 1)
+  private registerTool(tools: Map<string, { references: number }>, toolName: string): () => void {
+    const registration = tools.get(toolName) ?? { references: 0 }
+    registration.references += 1
+    tools.set(toolName, registration)
     let live = true
     return () => {
       if (!live) return
       live = false
-      const left = (tools.get(toolName) ?? 1) - 1
-      if (left > 0) tools.set(toolName, left)
-      else tools.delete(toolName)
+      registration.references -= 1
+      if (registration.references === 0) tools.delete(toolName)
     }
   }
 

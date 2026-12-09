@@ -5,7 +5,7 @@ import type { CatalogAssetId, CharacterMetadataRecord, CharacterObjectReader, Ch
 import { CHARACTER_LIBRARY_PREFIXES, CHARACTER_LIBRARY_SOURCE_ID, DEFAULT_PREVIEW_BYTES, MAX_BROWSE_LIMIT, MAX_MATCH_CANDIDATES, MAX_LIST_PAGES_PER_PREFIX, MAX_LIST_PAGE_SIZE, MAX_METADATA_BYTES, MAX_PREVIEW_BYTES, collectionFor, prefixFor } from './constants.ts'
 import { CharacterLibraryError, type CharacterLibraryFailureStage } from './errors.ts'
 import type { CharacterLibraryObjectStore } from './store.ts'
-import type { CharacterLibraryBrowseRequest, CharacterLibraryBrowseResult, CharacterLibraryDetailRequest, CharacterLibraryEntry, CharacterLibraryPrefix, CharacterLibraryPreview, CharacterLibraryPreviewRequest, CharacterRecommendationCandidate, CharacterMatchResult, CharacterRecommendationRequest, CharacterRecommendationResult, CharacterLibraryStatus } from './types.ts'
+import type { CharacterLibraryBrowseRequest, CharacterLibraryBrowseResult, CharacterLibraryDetailRequest, CharacterLibraryEntry, CharacterLibraryObjectListItem, CharacterLibraryPrefix, CharacterLibraryPreview, CharacterLibraryPreviewRequest, CharacterRecommendationCandidate, CharacterMatchResult, CharacterRecommendationRequest, CharacterRecommendationResult, CharacterLibraryStatus } from './types.ts'
 import { assertSafeKey, boundedList, boundedText, detectDecodableImage, digest, failRequest, metadataCandidate } from './validation.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -30,8 +30,12 @@ interface RecordAtPrefix {
   readonly metadataSha256: string
 }
 
+interface ListedRecord extends RecordAtPrefix {
+  readonly imageRevision: string
+}
+
 interface ScoredRecord {
-  readonly item: RecordAtPrefix
+  readonly item: ListedRecord
   readonly candidate: CharacterRecommendationCandidate
 }
 
@@ -129,7 +133,7 @@ function validatePage(
   value: unknown,
   prefix: CharacterLibraryPrefix,
   limit: number,
-): { readonly keys: readonly string[]; readonly nextCursor: string | null } {
+): { readonly objects: readonly CharacterLibraryObjectListItem[]; readonly nextCursor: string | null } {
   if (!object(value) || !Array.isArray(value.objects) || value.objects.length > limit) {
     throw new CharacterLibraryError('LIST_FAILED', 'browse')
   }
@@ -139,7 +143,7 @@ function validatePage(
     || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(nextCursor))) {
     throw new CharacterLibraryError('LIST_FAILED', 'browse')
   }
-  const keys: string[] = []
+  const objects: CharacterLibraryObjectListItem[] = []
   for (const candidate of value.objects) {
     if (!object(candidate) || typeof candidate.key !== 'string'
       || typeof candidate.bytes !== 'number' || !Number.isSafeInteger(candidate.bytes)
@@ -148,14 +152,9 @@ function validatePage(
       throw new CharacterLibraryError('LIST_FAILED', 'browse')
     }
     assertSafeKey(candidate.key, prefix)
-    if (metadataCandidate(candidate.key, prefix)) {
-      if (candidate.bytes > MAX_METADATA_BYTES) {
-        throw new CharacterLibraryError('CATALOG_REJECTED', 'browse')
-      }
-      keys.push(candidate.key)
-    }
+    objects.push({ key: candidate.key, bytes: candidate.bytes, etag: candidate.etag })
   }
-  return { keys, nextCursor }
+  return { objects, nextCursor }
 }
 
 function validateGet(value: unknown, key: string, maxBytes: number, stage: CharacterLibraryFailureStage) {
@@ -171,14 +170,15 @@ function validateGet(value: unknown, key: string, maxBytes: number, stage: Chara
   return { key, data, bytes, etag, contentType }
 }
 
-function validateMetadataHead(
+function validateHead(
   value: unknown,
   key: string,
-  stage: 'detail' | 'preview',
+  limit: number,
+  stage: 'browse' | 'detail' | 'preview',
 ): void {
   if (!object(value) || value.key !== key
     || typeof value.bytes !== 'number' || !Number.isSafeInteger(value.bytes)
-    || value.bytes < 0 || value.bytes > MAX_METADATA_BYTES
+    || value.bytes < 0 || value.bytes > limit
     || (value.etag !== null && typeof value.etag !== 'string')
     || (value.contentType !== null && typeof value.contentType !== 'string')) {
     throw new CharacterLibraryError('CATALOG_REJECTED', stage)
@@ -340,7 +340,7 @@ export class CharacterLibrary extends Service {
     const offset = offsetFromCursor(request.cursor, fingerprint)
     const records = await this.scan(prefixSelection(request.collection), signal)
     const filtered = records
-      .map(toEntry)
+      .map(item => ({ ...toEntry(item), imageRevision: item.imageRevision }))
       .filter(entry => request.metadataStatus === undefined || entry.metadataStatus === request.metadataStatus)
       .filter(entry => query === undefined || recordCorpus(entry).includes(normalized(query)))
     const entries = filtered.slice(offset, offset + limit)
@@ -588,8 +588,9 @@ export class CharacterLibrary extends Service {
   private async scan(
     prefixes: readonly CharacterLibraryPrefix[],
     signal?: AbortSignal,
-  ): Promise<readonly RecordAtPrefix[]> {
+  ): Promise<readonly ListedRecord[]> {
     const keys: { readonly prefix: CharacterLibraryPrefix; readonly key: string }[] = []
+    const listedObjects = new Map<string, CharacterLibraryObjectListItem>()
     for (const prefix of prefixes) {
       let cursor: string | undefined
       const cursors = new Set<string>()
@@ -606,7 +607,14 @@ export class CharacterLibrary extends Service {
           throw new CharacterLibraryError('LIST_FAILED', 'browse')
         }
         const page = validatePage(raw, prefix, MAX_LIST_PAGE_SIZE)
-        keys.push(...page.keys.map(key => ({ prefix, key })))
+        for (const listed of page.objects) {
+          if (metadataCandidate(listed.key, prefix)) {
+            if (listed.bytes > MAX_METADATA_BYTES) throw new CharacterLibraryError('CATALOG_REJECTED', 'browse')
+            keys.push({ prefix, key: listed.key })
+          } else {
+            listedObjects.set(listed.key, listed)
+          }
+        }
         if (page.nextCursor === null) {
           cursor = undefined
           break
@@ -622,7 +630,7 @@ export class CharacterLibrary extends Service {
     keys.sort((left, right) => left.key.localeCompare(right.key))
     const seenKeys = new Set<string>()
     const seenIds = new Set<string>()
-    const records: RecordAtPrefix[] = []
+    const records: ListedRecord[] = []
     for (const { prefix, key } of keys) {
       if (seenKeys.has(key)) continue
       seenKeys.add(key)
@@ -635,7 +643,11 @@ export class CharacterLibrary extends Service {
       }
       if (seenIds.has(id)) throw new CharacterLibraryError('CATALOG_REJECTED', 'browse')
       seenIds.add(id)
-      records.push({ prefix, record, metadataSha256 })
+      const image = listedObjects.get(record.derived.image_key)
+        ?? await this.readHead(record.derived.image_key, Number.MAX_SAFE_INTEGER, 'browse', signal)
+      if (image === null) continue
+      const imageRevision = digest(Buffer.from(JSON.stringify([metadataSha256, image.etag, image.bytes])))
+      records.push({ prefix, record, metadataSha256, imageRevision })
     }
     return records
   }
@@ -673,6 +685,17 @@ export class CharacterLibrary extends Service {
     }
   }
 
+  private async readHead(key: string, limit: number, stage: 'browse' | 'detail' | 'preview', signal?: AbortSignal) {
+    let head
+    try {
+      head = await this.store.head(key, signal)
+    } catch {
+      throw new CharacterLibraryError('LIST_FAILED', stage)
+    }
+    if (head !== null) validateHead(head, key, limit, stage)
+    return head
+  }
+
   private async find(
     target: string,
     stage: 'detail' | 'preview',
@@ -684,14 +707,8 @@ export class CharacterLibrary extends Service {
       signal?.throwIfAborted()
       const key = `${prefix}${originalAssetId}/metadata.json`
       assertSafeKey(key, prefix)
-      let head
-      try {
-        head = await this.store.head(key, signal)
-      } catch {
-        throw new CharacterLibraryError('LIST_FAILED', stage)
-      }
+      const head = await this.readHead(key, MAX_METADATA_BYTES, stage, signal)
       if (head === null) continue
-      validateMetadataHead(head, key, stage)
       const { record, metadataSha256 } = await this.readRecord(key, signal, stage)
       if (String(record.identity.catalog_asset_id) !== target) {
         throw new CharacterLibraryError('CATALOG_REJECTED', stage)

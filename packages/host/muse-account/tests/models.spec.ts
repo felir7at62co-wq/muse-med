@@ -360,17 +360,20 @@ it('publishes the supplied Gemini and DeepSeek metadata through the browser cata
   expect(browser.failures.filter(group => group.id.startsWith('muse-cloud-'))).toEqual([])
 })
 
-it.each(['deepseek-flash', 'deepseek-v4.1-flash-261017'])(
-  'keeps %s system updates in history without enabling that mode for other account routes', async (modelId) => {
+it.each([
+  { provider: 'deepseek-official', modelId: 'deepseek-flash' },
+  { provider: 'deepseek-official', modelId: 'deepseek-v4.1-flash-261017' },
+  { provider: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' },
+])(
+  'keeps $provider/$modelId system updates in history', async ({ provider, modelId }) => {
     await login()
     const model = { ...suppliedCatalog.providers[1]!.models[0]!, id: modelId }
-    const providers = [...suppliedCatalog.providers,
-      { id: 'studio', name: 'Studio', models: [model] }]
-      .map(provider => provider.id === 'deepseek-official' ? { ...provider, models: [model] } : provider)
+    const providers = [...suppliedCatalog.providers.filter(row => row.id !== provider),
+      { id: provider, name: provider, models: [model] }, { id: 'studio', name: 'Studio', models: [model] }]
     models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
       fetcher: async () => Response.json({ providers }) })
     await models.refresh()
-    await expect(ctx.llm.resolveModelInfo('muse-cloud-deepseek-official', modelId))
+    await expect(ctx.llm.resolveModelInfo(`muse-cloud-${provider}`, modelId))
       .resolves.toMatchObject({ systemPromptUpdate: 'in-history' })
     const other = await ctx.llm.resolveModelInfo('muse-cloud-aa', 'gemini-3.8-flash')
     expect(other.systemPromptUpdate).toBeUndefined()
@@ -936,6 +939,36 @@ it('preserves a configured Muse default that is still advertised', async () => {
   await models.refresh()
   expect(replace).not.toHaveBeenCalled()
   expect(fixture.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'muse-cloud-studio', model: 'writer' })
+})
+
+it('lets refresh settle when replacing the default starts disposing the account owner', async () => {
+  const fixture = await directProviderFixture(false)
+  await fixture.ctx.settings.replace('agent-default-model', { provider: 'muse-cloud-studio', model: 'old-writer' })
+  await login()
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json(catalog) })
+  const started = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const finished = Promise.withResolvers<undefined>()
+  const replace = fixture.ctx.settings.replace.bind(fixture.ctx.settings)
+  let disposal: Promise<void> | undefined
+  vi.spyOn(fixture.ctx.settings, 'replace').mockImplementationOnce(async (...args) => {
+    disposal = models.dispose()
+    started.resolve(undefined)
+    await release.promise
+    try { await replace(...args) }
+    finally { finished.resolve(undefined) }
+  })
+  const refreshing = models.refresh()
+  try {
+    await Promise.race([started.promise, refreshing])
+    expect(disposal).toBeDefined()
+    await expect(refreshing).resolves.toBeUndefined()
+    await disposal
+    expect(fixture.ctx.llm.listProviders().some(provider => provider.id === 'muse-cloud-studio')).toBe(false)
+  } finally {
+    release.resolve(undefined)
+    if (disposal !== undefined) await finished.promise
+  }
 })
 
 it('keeps a saved default on a hidden route and still serves its model', async () => {
@@ -1532,4 +1565,114 @@ it('keeps the adapter default retry policy when none is configured', async () =>
   await models.refresh()
   expect(ctx.llm.providerRetryPolicy('muse-cloud-studio'))
     .toMatchObject({ mode: 'normal', maxRetries: 5, initialDelayMs: 500, maxDelayMs: 10000 })
+})
+
+it('tries a compatible account route once per turn, preferring the same model and family', async () => {
+  const fixture = await oldSessionFixture(true)
+  await login()
+  const effort = ReasoningEffortId('high')
+  const model = { id: 'deepseek-flash', name: 'DeepSeek Flash', contextWindow: 128000, maxTokens: 8192,
+    input: ['text', 'image'], reasoningEfforts: { low: 'low', high: 'high' } }
+  const providers = [
+    { id: 'primary', name: 'Primary', models: [model] },
+    { id: 'general', name: 'General', models: [{ ...model, id: 'qwen-flash' }] },
+    { id: 'family', name: 'Family', models: [{ ...model, id: 'deepseek-v4' }] },
+    { id: 'backup', name: 'Backup', models: [model] },
+    { id: 'smaller-context', name: 'Small context', models: [{ ...model, contextWindow: 12000 }] },
+    { id: 'small-output', name: 'Small output', models: [{ ...model, maxTokens: 2048 }] },
+    { id: 'unsupported-effort', name: 'Low effort', models: [{ ...model, reasoningEfforts: { low: 'low' } }] },
+    { id: 'hidden', name: 'Hidden', models: [model] },
+    { id: 'unavailable', name: 'Unavailable', models: [{ ...model, unavailable: { reason: 'model_disabled' } }] },
+  ]
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json({ providers }), hiddenProviderIds: ['hidden'] })
+  await models.refresh()
+  const primary = { provider: 'muse-cloud-primary', model: model.id, reasoningEffort: effort }
+  const agent = await fixture.driver.create(SessionId('account-failover'), primary, { cwd: root })
+  const signal = new AbortController().signal
+  const select = (selection: typeof primary) => {
+    agent.model.select(selection)
+    agent.session.append('request/header', { reason: 'change', header: { config: { ...selection, maxTokens: 4096 } } })
+  }
+  const action = (provider: string, turn = 1, code = 'SERVER', requestSignal = signal) =>
+    agentEvents(fixture.ctx, agent).waterfall('agent/request-error', {
+      provider, turn, step: 1, failure: { code, message: 'Fixture provider did not answer' }, retryPolicy: undefined, signal: requestSignal,
+    }, () => Promise.resolve(undefined))
+  select(primary)
+  await expect(action(primary.provider, 1, 'INVALID_REQUEST')).resolves.toBeUndefined()
+  await expect(action(primary.provider, 1, 'SERVER', AbortSignal.abort())).resolves.toBeUndefined()
+
+  const backup = { ...primary, provider: 'muse-cloud-backup' }
+  const family = { ...primary, provider: 'muse-cloud-family', model: 'deepseek-v4' }
+  const general = { ...primary, provider: 'muse-cloud-general', model: 'qwen-flash' }
+  await expect(action(primary.provider)).resolves.toEqual({ kind: 'switch', selection: backup })
+  select(backup)
+  await expect(action(backup.provider)).resolves.toEqual({ kind: 'switch', selection: family })
+  select(family)
+  await expect(action(family.provider)).resolves.toEqual({ kind: 'switch', selection: general })
+  select(general)
+  await expect(action(general.provider)).rejects.toMatchObject({ code: 'MUSE_PROVIDERS_EXHAUSTED' })
+
+  select(primary)
+  await expect(action(primary.provider, 2)).resolves.toEqual({ kind: 'switch', selection: backup })
+  await login('bob')
+  await expect(action(primary.provider, 3)).resolves.toBeUndefined()
+})
+
+it('keeps the route retry policy and ignores failures for a request header that is no longer selected', async () => {
+  const fixture = await oldSessionFixture(true)
+  await login()
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json(suppliedCatalog) })
+  await models.refresh()
+  const selection = { provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash' }
+  const agent = await fixture.driver.create(SessionId('account-retry'), selection, { cwd: root })
+  const events = agentEvents(fixture.ctx, agent)
+  const failure = { provider: selection.provider, turn: 1, step: 1, failure: { code: 'RATE_LIMIT', message: 'Fixture rate limit' },
+    retryPolicy: undefined, signal: new AbortController().signal }
+  const retry = { kind: 'retry' as const }
+  await expect(events.waterfall('agent/request-error', failure, () => Promise.resolve(retry))).resolves.toBe(retry)
+  await expect(events.waterfall('agent/request-error', failure, () => Promise.resolve(undefined))).resolves.toBeUndefined()
+  await expect(events.waterfall('agent/request-error', { ...failure, provider: 'deepseek-official' },
+    () => Promise.resolve(undefined))).resolves.toBeUndefined()
+  agent.session.append('request/header', { reason: 'initial', header: { config: selection } })
+  await expect(events.waterfall('agent/request-error', failure, () => Promise.resolve(undefined))).resolves.toBeUndefined()
+})
+
+it.each([false, true])('explains a direct request without a usable credential before the catalog loads when signed in is %s', async (signedIn) => {
+  const fixture = await directProviderFixture(false)
+  if (signedIn) await login()
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000 })
+  const answer = await assemble(fixture.ctx, { provider: 'deepseek-official', model: 'deepseek-flash', messages: [] })
+  if (answer.finish.kind !== 'error') throw new Error('Expected the direct model request to be refused')
+  expect(answer.finish.failure.code).toBe('MISSING_CREDENTIAL')
+  expect(answer.finish.failure.message).toContain(signedIn ? 'model list is not available yet' : 'Sign in to Muse first')
+})
+
+it('repairs an Agent on its first start while the account catalog refresh is still resolving', async () => {
+  const fixture = await oldSessionFixture(false)
+  await login()
+  const fetching = Promise.withResolvers<undefined>()
+  const response = Promise.withResolvers<Response>()
+  models = new MuseModels(fixture.ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 10_000, fetcher: async () => {
+    fetching.resolve(undefined)
+    return await response.promise
+  } })
+  const refresh = models.refresh()
+  await fetching.promise
+  const started = Promise.withResolvers<undefined>()
+  const off = fixture.ctx.on('agent/created', ({ agent }) => {
+    if (agent.id === 'catalog-startup') started.resolve(undefined)
+  }, { prepend: true })
+  const creation = fixture.driver.create(SessionId('catalog-startup'), { provider: 'deepseek-official', model: 'deepseek-flash' }, { cwd: root })
+  try {
+    await started.promise
+    response.resolve(Response.json(suppliedCatalog))
+    await refresh
+    expect((await creation).model.current()).toEqual({ provider: 'muse-cloud-deepseek-official', model: 'deepseek-flash' })
+  } finally {
+    response.resolve(Response.json(suppliedCatalog))
+    off()
+    await Promise.allSettled([creation, refresh])
+  }
 })

@@ -10,6 +10,7 @@ import SystemPrompt from '../../../core/system-prompt/src/index.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import { DramaSettingsSchema, apply } from '../src/index.ts'
 import { readProjectBible, previewProjectBible, updateProjectBible, createProjectBinding } from '../src/project-bible.ts'
+import { standaloneScriptTool } from '../src/standalone-script.ts'
 
 async function bench(config: { standaloneStudioAddress?: string; localProjectOnly?: boolean } = {}) {
   return configurationFixture({ rows: [
@@ -48,6 +49,84 @@ it('reads only the selected standalone episode after verifying that generation i
     expect(JSON.parse(block.text)).toEqual({ project_id: 7, episode_number: 2, title: 'Test episode',
       script: 'A character enters the room.' })
     expect(request.mock.calls.map(([url]) => url.href)).toEqual([origin + '/health', origin + '/health', origin + '/api/v1/dramas/7'])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('registers standalone script reading only for an explicit loopback port', () => {
+  expect(standaloneScriptTool('')).toBeUndefined()
+  for (const address of ['http://localhost:5684', 'http://127.0.0.1:80', 'http://127.0.0.1:65536']) {
+    expect(() => standaloneScriptTool(address)).toThrow('explicit nondefault port')
+  }
+})
+
+it('validates project identity and paginates saved text without splitting a surrogate pair', async () => {
+  const { ctx } = await bench({ standaloneStudioAddress: 'http://127.0.0.1:5684', localProjectOnly: true })
+  const script = 'a'.repeat(11_999) + '🎬结束'
+  const episode = { drama_id: 7, episode_number: 2, script_content: script }
+  const request = vi.fn(async (url: URL) => url.pathname === '/health'
+    ? Response.json({ status: 'ok', generationBackend: 'unconfigured', backgroundGeneration: false })
+    : Response.json({ data: { id: 7, episodes: [null, { ...episode, episode_number: 1 }, episode] } }))
+  vi.stubGlobal('fetch', request)
+  try {
+    const read = (args: Record<string, JsonValue>) => executeModelToolFixture(ctx, { name: 'muse_standalone_episode_script',
+      callId: ToolCallId('studio-page'), arguments: { project_id: 7, episode_number: 2, ...args }, signal: new AbortController().signal })
+    const invalid: Record<string, JsonValue>[] = [{ project_id: 0 }, { episode_number: 0 }, { offset: -1 }]
+    for (const args of invalid) {
+      const result = await read(args)
+      expect(result.isError).toBe(true)
+    }
+    expect(JSON.stringify((await read({ project_id: 0 })).content)).toContain('Choose a positive project ID')
+    expect(request).not.toHaveBeenCalled()
+    const first = await read({})
+    expect(first.isError).toBe(false)
+    expect(first.value).toMatchObject({ title: '', script: 'a'.repeat(11_999), next_offset: 11_999 })
+    const second = await read({ offset: 11_999 })
+    expect(second.isError).toBe(false)
+    expect(second.value).toEqual({ project_id: 7, episode_number: 2, title: '', script: '🎬结束' })
+    const beyond = await read({ offset: script.length })
+    expect(beyond.isError).toBe(true)
+    expect(JSON.stringify(beyond.content)).toContain('offset is outside')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('reports unavailable studio responses and rejects unusable saved scripts', async () => {
+  const { ctx } = await bench({ standaloneStudioAddress: 'http://127.0.0.1:5684', localProjectOnly: true })
+  const validHealth = { status: 'ok', generationBackend: 'unconfigured', backgroundGeneration: false }
+  const project = (episodes: readonly unknown[]) => ({ data: { id: 7, episodes } })
+  const matching = { drama_id: 7, episode_number: 2, title: 'Episode 2', script_content: 'Text' }
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
+  try {
+    const read = () => executeModelToolFixture(ctx, { name: 'muse_standalone_episode_script',
+      callId: ToolCallId('studio-error'), arguments: { project_id: 7, episode_number: 2 }, signal: new AbortController().signal })
+    const expectError = async (message: string) => {
+      const result = await read()
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain(message)
+    }
+    for (const response of [new Response('service unavailable', { status: 503 }), new Response(null, { status: 204 })]) {
+      request.mockResolvedValueOnce(response)
+      await expectError('Standalone studio read failed')
+    }
+    request.mockResolvedValueOnce(new Response('x'.repeat(2 * 1024 * 1024 + 1)))
+    await expectError('response exceeded the read limit')
+    for (const health of [[], { ...validHealth, status: 'working' }, { ...validHealth, backgroundGeneration: true }]) {
+      request.mockResolvedValueOnce(Response.json(health))
+      await expectError('generation disabled')
+    }
+    for (const answer of [null, { data: [] }, { data: { id: 8, episodes: [] } }, { data: { id: 7 } }]) {
+      request.mockResolvedValueOnce(Response.json(validHealth)).mockResolvedValueOnce(Response.json(answer))
+      await expectError('did not return the selected project')
+    }
+    for (const episodes of [[], [{ ...matching, drama_id: 8 }], [{ ...matching, script_content: 2 }],
+      [{ ...matching, script_content: '  ' }]]) {
+      request.mockResolvedValueOnce(Response.json(validHealth)).mockResolvedValueOnce(Response.json(project(episodes)))
+      await expectError('no saved script')
+    }
   } finally {
     vi.unstubAllGlobals()
   }

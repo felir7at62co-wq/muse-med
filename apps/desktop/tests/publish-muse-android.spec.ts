@@ -2,11 +2,11 @@
  * The Android publish archives the APK on TOS, copies it to the gateway's download folder and writes the
  * manifest the download page and the app read, only for a release-signed APK of that version.
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { ANDROID_DOWNLOAD_ROOT, ANDROID_FEED_KEY, androidPublishPlan, apkGatewayOf, apkIdentityOf, certificateDigests, gatewayInstallCommand } from '../scripts/publish-muse-android.mjs'
@@ -15,7 +15,10 @@ const sha256 = 'c'.repeat(64)
 const productionGateway = 'https://muse.aigc-pipeline.cn'
 const releaseTime = '2026-12-02T06:00:00Z'
 const publisher = fileURLToPath(new URL('../scripts/publish-muse-android.mjs', import.meta.url))
-const preload = fileURLToPath(new URL('./fixtures/android-publish.mjs', import.meta.url))
+const preload = new URL('./fixtures/android-publish.mjs', import.meta.url).href
+const fixtureBash = process.platform === 'win32'
+  ? resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '..', '..', '..', 'bin', 'bash.exe')
+  : '/bin/bash'
 
 function publisherFixture(home: string) {
   const sdk = join(home, 'sdk'), objects = join(home, 'objects'), server = join(home, 'server'), apk = join(home, 'candidate.apk')
@@ -39,6 +42,7 @@ function publisherFixture(home: string) {
       const env = {
         ...(serverAddress === 'env' ? { MUSE_SERVER_HOST: '203.0.113.7' } : { MUSE_SERVER_ENV: serverEnv }),
         ANDROID_HOME: sdk, JAVA_HOME: home,
+        SystemRoot: process.env.SystemRoot, MUSE_ANDROID_FIXTURE_BASH: fixtureBash,
         MUSE_TOS_BUCKET: 'muse', MUSE_TOS_REGION: 'cn-beijing', MUSE_TOS_S3_ENDPOINT: 'https://tos-s3-cn-beijing.volces.com',
         MUSE_TOS_PUBLIC_BASE_URL: 'https://muse.tos-cn-beijing.volces.com', MUSE_TOS_PREFIX: 'releases',
         VOLCENGINE_ACCESS_KEY_ID: 'fixture', VOLCENGINE_SECRET_ACCESS_KEY: 'fixture',
@@ -56,6 +60,7 @@ function publisherFixture(home: string) {
       const file = join(home, 'saved-download.json')
       writeFileSync(file, saved)
       const env = {
+        SystemRoot: process.env.SystemRoot, MUSE_ANDROID_FIXTURE_BASH: fixtureBash,
         MUSE_SERVER_HOST: '203.0.113.7',
         MUSE_TOS_BUCKET: 'muse', MUSE_TOS_REGION: 'cn-beijing', MUSE_TOS_S3_ENDPOINT: 'https://tos-s3-cn-beijing.volces.com',
         MUSE_TOS_PUBLIC_BASE_URL: 'https://muse.tos-cn-beijing.volces.com', MUSE_TOS_PREFIX: 'releases',

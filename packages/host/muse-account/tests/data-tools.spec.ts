@@ -180,6 +180,8 @@ it('reads a drama\'s Douyin clips with their gains and hot comments, saves an au
   f.douyinClips.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
   expect(await f.clips({ id: 'hongguo:1' })).toEqual({ state: 'error', code: 'novel-not-offered', guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' })
   expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1', audience_summary: 'x' })).toEqual({ card: 'generic', title: 'hongguo:1', kind: 'execute' })
+  expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1' }))
+    .toEqual({ card: 'generic', title: 'hongguo:1', kind: 'read' })
 })
 
 it('retains the saved audience receipt when the following clip read times out', async () => {
@@ -205,6 +207,20 @@ it('reports growth only when a clip has readings at distinct times', async () =>
   expect(JSON.stringify(result)).not.toContain('likesGained')
 })
 
+it('keeps clips visible when the station has found them without engagement readings', async () => {
+  const f = await fixture()
+  const found = { workId: 'hongguo:1', collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: null, note: null, audience: null, comments: [] }
+  f.douyinClips.mockResolvedValueOnce({ ...found,
+    clips: [{ platform: 'douyin', clipId: '22', url: 'https://www.douyin.com/video/22', title: '新切片', authorName: '作者',
+      publishedAt: null, durationMs: null, coverUrl: null, matchedBy: 'topic', firstSeenAt: found.collectedAt, latest: null, history: [] }] })
+  expect(await f.clips({ id: 'hongguo:1', audience_summary: '  ' })).toMatchObject({ clips: [{ clipId: '22', likes: null, readAt: null }] })
+  expect(f.saveAudience).not.toHaveBeenCalled()
+  f.douyinClips.mockResolvedValueOnce({ ...found, clips: [] })
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ guidance: '上次收集没有认出这部剧的切片。' })
+  f.douyinClips.mockRejectedValueOnce(new MuseDataError('sign-in-required'))
+  expect(await f.clips({ id: 'hongguo:1' })).toMatchObject({ code: 'sign-in-required' })
+})
+
 const adxEntry = (rank: number, title: string, tags: string[] | null, heat: string | null, total: string | null) => ({
   rank, sourceId: String(1000 + rank), title, tags, sourceMetrics: { consumeNum: heat, totalConsumeNum: total } })
 const adxData = (patch: Partial<Awaited<ReturnType<MuseDataStationClient['adxBoard']>>> = {}) => ({
@@ -227,8 +243,10 @@ it('reads the ADX heat board with ADX\'s own heat text, how old it is and how th
   expect(await f.adx({ limit: 2, page: 2 })).toMatchObject({ total: 3, page: 2, pages: 2, works: [{ rank: 3 }] })
   f.adxBoard.mockResolvedValueOnce(adxData())
   expect(await f.adx({ q: '不存在' })).toMatchObject({ total: 0, works: [], guidance: '没有剧名或标签对得上 q 的作品，去掉 q 再试。' })
-  expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({ q: ' 乖乖女 ' })).toEqual({ card: 'generic', title: '乖乖女', kind: 'read' })
-  expect(f.ctx.tools.get('data_station_adx_board')?.presentCall?.({})).toEqual({ card: 'generic', title: 'ADX 热力榜', kind: 'read' })
+  const tool = f.ctx.tools.get('data_station_adx_board')
+  expect(tool?.isConcurrencySafe?.({ q: '乖乖女' })).toBe(true)
+  expect(tool?.presentCall?.({ q: ' 乖乖女 ' })).toEqual({ card: 'generic', title: '乖乖女', kind: 'read' })
+  expect(tool?.presentCall?.({})).toEqual({ card: 'generic', title: 'ADX 热力榜', kind: 'read' })
 })
 
 it('keeps giving the last complete ADX board when the latest collection failed or came back far shorter, and says so', async () => {
@@ -242,6 +260,21 @@ it('keeps giving the last complete ADX board when the latest collection failed o
     guidance: '最近一次采集读到的部数少了一半以上，没有采用，下面是 2026-12-03 的榜单，不是最新的。' })
   f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: 'something-new', finishedAt: '2026-12-04T03:00:00.000Z' } }))
   expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'failed', reason: '这次采集没有完成' } })
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'failed', reason: null, finishedAt: '2026-12-04T04:00:00.000Z' } }))
+  expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'failed', reason: '这次采集没有完成' } })
+  f.adxBoard.mockResolvedValueOnce(adxData({ lastAttempt: { status: 'suspect', reason: 'shrunk', finishedAt: '2026-12-04T04:30:00.000Z' } }))
+  expect(await f.adx({ limit: 1 })).toMatchObject({ lastCollection: { state: 'suspect', read: null, previousBoard: null } })
+})
+
+it('shows saved ADX entries when the earlier collection metadata is missing', async () => {
+  const f = await fixture()
+  const { latest } = adxData()
+  if (latest === null) throw new Error('Expected a saved ADX board')
+  f.adxBoard.mockResolvedValueOnce(adxData({ latest: { ...latest, boardDate: '2026-12-32' }, lastAttempt: null }))
+  const saved = await f.adx({ limit: 1 })
+  expect(saved).toMatchObject({ state: 'ok', date: '2026-12-32', works: [{ rank: 1, heat: '2w' }] })
+  expect(saved).not.toHaveProperty('daysOld')
+  expect(saved).not.toHaveProperty('lastCollection')
 })
 
 it('explains an ADX board that does not exist yet and refuses arguments the station would not accept', async () => {

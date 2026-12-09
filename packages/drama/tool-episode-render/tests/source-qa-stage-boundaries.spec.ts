@@ -83,10 +83,10 @@ it.each(['replace before open', 'grow during read', 'change after read'] as cons
     } else if (fault === 'change after read') {
       const stat = handle.stat.bind(handle)
       let inspected = false
-      Object.defineProperty(handle, 'stat', { value: async () => {
+      Object.defineProperty(handle, 'stat', { value: async (options: { bigint: true }) => {
         if (inspected) await Fs.appendFile(f.file.stagedPath, '!')
         inspected = true
-        return await stat()
+        return await stat(options)
       } })
     }
     return handle

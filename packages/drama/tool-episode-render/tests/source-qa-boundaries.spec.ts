@@ -26,6 +26,12 @@ async function fixture(clean = false) {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
 
+it('rejects a source review without evidence for the selected video', async () => {
+  const f = await fixture()
+  Reflect.set(f.qa, 'selected', null)
+  await expect(verifySourceQa(f.input)).rejects.toThrow('缺少当前源片的source_qa记录。需要 version=1 的 selected 声明。')
+})
+
 it.each(['missing original', 'empty OCR set', 'another staged project', 'selected artifact changed during original verification'] as const)
 ('rejects incomplete cross-source evidence: %s', async (fault) => {
   const f = await fixture(true)
