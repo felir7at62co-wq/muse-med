@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
+import { CARD_RESULT_OUTPUT } from './card-output.ts'
 import { MuseDataError, museDataFailure, type MuseDataAudienceNote, type MuseDataFailure, type MuseDataStationClient } from './data-station.ts'
 import {
   beijingToday, RANK_PAGE_MAX, RANK_QUERY_MAX, rankDayNumber, rankFilterProblem, rankHeading, rankSpanDays, rankTable,
@@ -448,16 +449,7 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
       limit: { type: 'integer', description: `每页几部，1 到 ${RANK_PAGE_MAX}，默认 ${RANK_PAGE_DEFAULT}。` },
       page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
     },
-    output: {
-      schema: { type: 'json' },
-      // The card is for the person's screen; the model reads the result without it.
-      render: (_args, value) => {
-        if (typeof value !== 'object' || value === null || Array.isArray(value)) return [{ type: 'text', text: JSON.stringify(value) }]
-        const { card: _card, ...result } = value
-        return [{ type: 'text', text: JSON.stringify(result) }]
-      },
-      presentationMeta: (_args, value) => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value['card'] : undefined),
-    },
+    output: CARD_RESULT_OUTPUT,
     presentCall: args => ({ card: 'generic', title: [args.platform ?? '红果', args.list ?? '全部收录', args.category].filter(Boolean).join(' · '), kind: 'read' }),
     presentResult: (_args, result) => {
       const view = rankViewOf(result.meta)

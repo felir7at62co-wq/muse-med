@@ -26,6 +26,7 @@ import {
   CONNECTOR_CARD_KIND, connectorCardSentence, connectorTokenHowTo, connectorTokenRefusal, MAX_BILLING_USER, MAX_CONNECTOR_TOKEN_LENGTH,
   mountMuseConnectorCards, type ConnectorTokenStore, type ConnectorTokenStored, type MuseConnectorCards,
 } from './connector-card.ts'
+import { CARD_RESULT_OUTPUT } from './card-output.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure } from './connectors.ts'
 import { turnOf } from './console-tools.ts'
 import type { MuseJubianConsoleSync } from './jubian-console-sync.ts'
@@ -231,16 +232,7 @@ export async function mountMuseConnectorTokenTool(ctx: Context, options: MuseCon
       token: { type: 'string', description: 'save 时必填：用户发来的 token，原样照抄。card 不填。' },
       user: { type: 'integer', description: `剧变用户 ID，1 到 ${MAX_BILLING_USER}；只有 jubian-billing 的 save 要填。` },
     },
-    output: {
-      schema: { type: 'json' },
-      // The card is for the person's screen; the model reads the result without it.
-      render: (_args, value) => {
-        if (typeof value !== 'object' || value === null || Array.isArray(value)) return [{ type: 'text', text: JSON.stringify(value) }]
-        const { card: _card, ...result } = value
-        return [{ type: 'text', text: JSON.stringify(result) }]
-      },
-      presentationMeta: (_args, value) => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value['card'] : undefined),
-    },
+    output: CARD_RESULT_OUTPUT,
     presentCall: args => ({ card: 'generic', title: CONNECTOR_NAMES[args.connector], kind: 'execute' }),
     async execute(args, exec) {
       const connector = args.connector
