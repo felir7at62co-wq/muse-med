@@ -169,7 +169,7 @@ The result appends without rewriting earlier messages. The fixed schema changes 
 
 #### What the model sees
 
-A summary (image, page, column and row counts, OCR status, failed files), then for each page its cell list (index, label, path, size, cell, recognized text) followed by the actual grid image. OCR text is machine recognition and is labelled as such; the model compares required text against the image and opens a doubtful path with `read_image`.
+A summary (image, page, column and row counts, OCR status, failed files), then for each page its cell list (index, label, path, size, cell, recognized text) followed by the actual grid image. Cells follow the order of readable files and dimensions reflect the displayed orientation. OCR text is machine recognition and is labelled as such; the model compares required text against the image and opens a doubtful path with `read_image`.
 
 #### Token effect
 
