@@ -14,6 +14,18 @@ import { createHash } from 'node:crypto'
 import type { BudgetDecision, JubianLedger, JubianLedgerBegin, JubianLedgerMethod, JubianLedgerRecord } from '@deepseek-ai/dsh-jubian'
 import { JubianError, SPENDING_METHODS, centsOf, checkBudget, type JubianClient } from '@deepseek-ai/dsh-jubian'
 
+/** A pre-dispatch refusal that can reconcile this batch's accepted but unsettled reservations. */
+export class RefreshableUpscaleBudgetRefusal extends JubianError {
+  readonly scriptId: number
+  readonly batch: NonNullable<BudgetDecision['upscaleBalance']>
+
+  constructor(scriptId: number, batch: NonNullable<BudgetDecision['upscaleBalance']>, reason: string) {
+    super('BUDGET_EXCEEDED', reason)
+    this.scriptId = scriptId
+    this.batch = batch
+  }
+}
+
 /** Caller-calculated reservation, independent of the project spending limit. */
 export interface CostEstimate {
   /** CNY amount calculated from current pricing and the request's content. */
@@ -367,7 +379,12 @@ export async function writeUnderLedger(
       ...(quoted === undefined ? {} : { quote: quoted }),
       ...(quoted?.verifiedFreeSubtitleErase === true ? { verifiedFreeSubtitleErase: true } : {}),
       ...(options?.authorizationPath === undefined ? {} : { authorizationPath: options.authorizationPath }) })
-    if (budget.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', budget.reason)
+    if (budget.status === 'refused') {
+      if (method === 'video_upscale' && scriptId !== undefined && budget.upscaleBalance !== undefined) {
+        throw new RefreshableUpscaleBudgetRefusal(scriptId, budget.upscaleBalance, budget.reason)
+      }
+      throw new JubianError('BUDGET_EXCEEDED', budget.reason)
+    }
     const intent: JubianLedgerBegin = { idempotencyKey: key, method, requestSha256: bodyHash(payload),
       ...options?.videoRecovery,
       ...(method === 'video_upscale' && options?.upscaleSourceTaskId !== undefined ? { upscaleSourceTaskId: options.upscaleSourceTaskId } : {}),

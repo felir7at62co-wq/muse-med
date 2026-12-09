@@ -41,7 +41,7 @@ import { ASSET_CATEGORY_TYPES } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
-import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, RefreshableUpscaleBudgetRefusal, requireKey, writeUnderLedger } from './write.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
 import { defaultProjectInventoryLimits } from './project-inventory.ts'
@@ -56,7 +56,7 @@ import type { AudioReferenceScanOptions } from './audio-asset-delete.ts'
 import { registerAudioAsset } from './audio-asset-register.ts'
 import { registerImageAsset, resolveAssetRegistrationScanOptions, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { readUpscaleQuote } from './upscale-price.ts'
-import { existingUpscaleOrders } from './upscale-orders.ts'
+import { existingUpscaleOrders, readUpscaleCharges } from './upscale-orders.ts'
 import { readSubtitleEraseQuote } from './subtitle-price.ts'
 import type { VoiceCoordinator } from './voice-coordination.ts'
 import type { SelectedVideoOption } from './native.ts'
@@ -1448,7 +1448,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'upscale': {
       const key = requireKey(args.idempotency_key)
       const taskId = positiveInteger(args.task_id)
-      return await withMediaPostprocessLock(ledger, key, async () => {
+      const submit = async () => {
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'current')
         const resolution = args.resolution ?? '1080p'
@@ -1537,6 +1537,26 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           next: '转高清是异步任务，会持续数分钟到十几分钟。不要在这里等待——先做别的，'
           + '之后再用 subtasks 回读该任务的 hd_count / last_task_type / resolution 判断是否转好。'
           + '目标档位不承诺精确像素；交付报告区分目标与文件实际宽高，不因尺寸非精确 1080×1920 就将成功任务记为失败。' }
+      }
+      return await withMediaPostprocessLock(ledger, key, async () => {
+        try {
+          return await submit()
+        } catch (error) {
+          if (args.upscale_provider !== 'jubian' || !(error instanceof RefreshableUpscaleBudgetRefusal)) throw error
+          // The rejected reservation check released the ledger writer lock. Keep the original media locks through recheck.
+          const batchId = error.batch.batch_id
+          try {
+            const charges = await readUpscaleCharges(client, error.scriptId, error.batch.source_task_ids, deps.signal)
+            deps.signal?.throwIfAborted()
+            const refreshed = await reconcileUpscaleBatchCharges(ledger, { script_id: error.scriptId, batch_id: batchId, charges })
+            const batch = refreshed.upscale_batches?.find(row => row.batch_id === batchId)
+            if (!batch?.accounting_complete || Number(batch.remaining_cny) <= Number(error.batch.remaining_cny)) throw error
+          } catch {
+            deps.signal?.throwIfAborted()
+            throw error
+          }
+          return await submit()
+        }
       }, deps.signal, taskId)
     }
     case 'retry': {
