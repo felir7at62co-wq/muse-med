@@ -347,14 +347,16 @@ export function apply(ctx) {
     }
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
     const shortDrama = id === 'short-drama' || id === 'short-drama-v2'
+    const characterReferences = ['drama_character_reference_project', 'drama_character_references', 'drama_character_reference_view']
     const required = shortDrama ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
-      'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
-      'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
+      'jubian_media', 'jubian_watch', 'jubian_find', 'jubian_claim', 'jubian_snatch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode',
+      'skill', 'ask_user_question', 'todo_write', 'todo_update',
+      ...characterReferences, 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
       process.platform === 'win32' ? 'pwsh' : 'bash']
       : id === 'minimal' ? [shell]
         : id === 'creation' ? ['read', 'skill', shell, 'present', 'video_contact_sheet', 'video_ocr',
-          'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
-          'jubian_find', 'jubian_claim', 'jubian_snatch', 'source_snapshot', 'source_report', 'work_mapping']
+          ...characterReferences, 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
+          'source_snapshot', 'source_report', 'work_mapping']
         : id === 'bot-coordinator' ? ['read', 'write', 'edit', 'glob', 'grep', 'skill', shell, 'present',
           'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'todo_update', 'subagent',
           'tool_search', 'tool_context']
@@ -557,11 +559,16 @@ export function apply(ctx) {
     if (existsSync(join(bundled, 'xiaohongshu-reference')) || skills.some(skill => skill.name === 'xiaohongshu-reference')) {
       throw new Error('desktop runtime: XHS must not ship in the product directory or skill registry')
     }
-    const requiredSkills = ['tweet-drama-core', 'tweet-drama-script-convert',
-      'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-      'tweet-drama-shot-asset-match', 'jubian-snatch',
-      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-      'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    phase = 'skills-list'
+    const disabledSkills = ['jubian-project-upload', 'jubian-snatch', 'tweet-drama-background-render', 'tweet-drama-core',
+      'tweet-drama-delivery', 'tweet-drama-draft-build', 'tweet-drama-early-shot-script', 'tweet-drama-key-manager',
+      'tweet-drama-project-bible', 'tweet-drama-project-inspect', 'tweet-drama-shot-asset-match', 'tweet-drama-voice-continuity']
+    const enabledRetiredSkill = skills.find(skill => skill.source === 'bundled' && skill.invocation.modelInvocable
+      && disabledSkills.includes(skill.name))
+    if (enabledRetiredSkill) throw new Error('desktop runtime: excluded product skill is enabled: ' + enabledRetiredSkill.name)
+    const requiredSkills = ['anime-3d-assets', 'character-reference-library', 'protagonist-asset-sheet',
+      'tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
     for (const name of requiredSkills) {
       if (id === 'creation' && !creationSkillNames.has(name)) continue
       const skill = skills.find(value => value.name === name)
