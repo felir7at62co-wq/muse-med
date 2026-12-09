@@ -409,14 +409,14 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    return store.restamp({rule:DEPT_RULE,departments:new Map(accounts.list().map(item=>[item.id,deptOf(item.id)?'d:'+deptOf(item.id):null]))});
   },
   /**
-   * Hold money for a chat request before it reaches a model. Null means go on.
+   * Hold money for a chat request before it reaches a model, at most what the person has left. Null means go on.
    * @param {object} input `{account, requestId, model, bytes, maxTokens, labels}`.
    * @returns {object|null} Refusal (`{status, code, reason, quota_kind, left_fen, lead_name?}`) or null.
    */
   chatBegin({account:id,requestId,model,bytes,maxTokens,labels={}}){
    const current=mode();if(current==='off')return null;
    ensureOpened(id);
-   const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens,usageKey(id,labels.session_key,model)),need:'positive',enforce:current==='enforce',
+   const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens,usageKey(id,labels.session_key,model)),need:'positive',enforce:current==='enforce',within:true,
     labels:{...labels,...placeLabels(id),model_requested:model}});
    return result.ok?null:refusal(id,result);
   },
@@ -424,7 +424,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   chatAttempt({requestId,model,bytes,maxTokens}){
    if(mode()==='off')return;
    const charge=store.charge(chatKey(requestId));if(!charge||charge.state!=='held')return;
-   store.rehold(chatKey(requestId),chatEstimate(model,bytes,maxTokens,usageKey(charge.account,charge.session_key,model)),{model_answered:model});
+   store.rehold(chatKey(requestId),chatEstimate(model,bytes,maxTokens,usageKey(charge.account,charge.session_key,model)),{model_answered:model},{within:true});
   },
   /**
    * Settle a finished chat request from its metadata record: measured usage at the answering model's 剧变 price; no usage

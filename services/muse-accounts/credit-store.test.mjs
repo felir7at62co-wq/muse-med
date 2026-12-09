@@ -102,6 +102,22 @@ test('a hold follows the model that answers, and labels are kept',()=>{
  assert.equal(charge.model_answered,'gemini-4-argon');assert.equal(charge.bot_name,'转写');
 });
 
+test('a hold or rehold with `within` takes at most the money left, its own hold counted, and never below 0',()=>{
+ const s=store();grant(s,'ann',1);
+ assert.deepEqual(s.hold({key:'chat:w1',account:'ann',kind:'chat',micros:3*Y,within:true}),{ok:true,available:0,received:Y});
+ assert.equal(s.charge('chat:w1').held,Y,'a hold of 3 元 on 1 元 holds 1 元');
+ assert.equal(s.hold({key:'chat:w2',account:'ann',kind:'chat',micros:500,within:true,enforce:true}).refusal,'used_up','nothing is left for a second call');
+ assert.equal(s.rehold('chat:w1',5*Y,{},{within:true}),true);assert.equal(s.wallet('p:ann').held,Y,'the rehold counts the call\'s own hold as available');
+ assert.equal(s.rehold('chat:w1',400_000,{},{within:true}),true);assert.equal(s.wallet('p:ann').held,400_000);assert.equal(s.wallet('p:ann').available,600_000);
+ s.settle({key:'chat:x1',account:'ann',kind:'chat',micros:2*Y});
+ assert.ok(s.wallet('p:ann').available<0);
+ assert.equal(s.hold({key:'chat:w3',account:'ann',kind:'chat',micros:500,within:true}).available,s.wallet('p:ann').available,'a wallet already below 0 holds 0 and goes no lower');
+ assert.equal(s.charge('chat:w3').held,0);
+ assert.equal(s.rehold('chat:w3',500,{},{within:true}),true);assert.equal(s.charge('chat:w3').held,0);
+ const before=s.wallet('p:ann').available;
+ assert.equal(s.hold({key:'chat:w4',account:'ann',kind:'chat',micros:500}).available,before-500,'without `within` a hold is its whole amount');
+});
+
 test('a call never held is recorded on settle when the account is given',()=>{
  const s=store();
  assert.equal(s.settle({key:'search:1',micros:5000}),null);

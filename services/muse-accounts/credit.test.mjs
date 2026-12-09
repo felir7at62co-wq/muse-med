@@ -221,6 +221,30 @@ test('a hold counts the cache hits of the conversation\'s last call and stops at
  assert.equal(store.charge('chat:h4').micros,10040000,'the call is charged in full when it settles');
 });
 
+test('a chat hold never takes the balance below 0: a small call of a person with little money passes, a large one holds what is left and settles at its cost',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',0.5);
+ const money=()=>store.wallet('p:ann');
+ assert.equal(credit.chatBegin({account:'ann',requestId:'s1',model:'m',bytes:300,maxTokens:100}),null,'a call that costs a fraction of a cent passes');
+ assert.equal(store.charge('chat:s1').held,500);assert.equal(money().available,499500);
+ credit.chatFinish({requestId:'s1',bytes:300,record:{requested_model:'m',answered_model:'m',forwarded_model:'m',usage:{prompt_tokens:100,completion_tokens:20}}});
+ assert.equal(money().available,499820,'settled at the 100 tokens in and 20 out');
+ assert.equal(credit.chatBegin({account:'ann',requestId:'s2',model:'m',bytes:3000000,maxTokens:100000}),null,'a call whose estimate is above the balance still starts');
+ assert.equal(store.charge('chat:s2').held,499820,'it holds what is left, not its estimate of ¥1.4');
+ assert.equal(money().available,0,'the balance reaches 0 and stays there');
+ assert.equal(credit.chatBegin({account:'ann',requestId:'s3',model:'m',bytes:300,maxTokens:100}).quota_kind,'used_up','nothing is left to hold while the large call runs');
+ credit.chatFinish({requestId:'s2',bytes:3000000,record:{requested_model:'m',answered_model:'m',forwarded_model:'m',usage:{prompt_tokens:2000,completion_tokens:100}}});
+ assert.equal(store.charge('chat:s2').micros,2400);assert.equal(money().available,497420,'the hold is released down to the cost');
+ const after=setup({mode:'record'});give(after.credit,'p:bob',0.5);after.store.settle({key:'chat:x1',account:'bob',kind:'chat',micros:900000});
+ assert.ok(after.store.wallet('p:bob').available<0);
+ assert.equal(after.credit.chatBegin({account:'bob',requestId:'s4',model:'m',bytes:300,maxTokens:100}),null);
+ assert.equal(after.store.charge('chat:s4').held,0,'a balance already below 0 holds nothing and is not made worse');
+ const fall=setup();give(fall.credit,'p:ann',0.5);
+ fall.credit.chatBegin({account:'ann',requestId:'f1',model:'m',bytes:300,maxTokens:100});
+ fall.credit.chatAttempt({requestId:'f1',model:'ratio',bytes:30000000,maxTokens:100000});
+ assert.equal(fall.store.charge('chat:f1').held,500000,'another model of the chain answers: the hold grows to the money left, its own hold included');
+ assert.equal(fall.store.wallet('p:ann').available,0);
+});
+
 test('a chat charge settles again at 剧变\'s own amount when its call-log entry arrives, before or after the answer',()=>{
  const booked=[];
  const {store,credit}=setup({supplierUnmatchedMs:600000,onSupplierSettled:charge=>booked.push(charge)});give(credit,'p:ann',500);

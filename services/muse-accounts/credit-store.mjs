@@ -211,10 +211,12 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    * Hold money for one paid call before it starts. Refuses only when `enforce` is set: `unallocated` when the person
    * never received money, `used_up` when nothing is left (any call), `not_enough` when `need` is `full` and the hold is
    * more than what is left. A key already held or settled answers `{ok:true, repeated:true}` and moves nothing.
-   * @param {object} input `{key, account, kind, micros, need:'positive'|'full', enforce, units?, labels?}`.
+   * With `within`, the hold is at most what is available (never below 0), so that an estimate larger than the person's money does not
+   * take the displayed balance below 0; the call settles at its own cost whatever it held.
+   * @param {object} input `{key, account, kind, micros, need:'positive'|'full', enforce, within?, units?, labels?}`.
    * @returns {{ok:boolean,repeated?:boolean,refusal?:'unallocated'|'used_up'|'not_enough',available:number,received:number}} Outcome and the person's money after it.
    */
-  hold({key,account,kind,micros:amount,need='positive',enforce=false,units={},labels={}}){
+  hold({key,account,kind,micros:amount,need='positive',enforce=false,within=false,units={},labels={}}){
    checkKey(key);checkAccount(account);micros(amount,'amount');if(!CHARGE_KINDS.includes(kind))throw new CreditError('invalid_kind');
    return atomic(()=>{
     const id='p:'+account;ensure(id);
@@ -224,26 +226,30 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
      const refusal=current.received===0?'unallocated':current.available<=0?'used_up':need==='full'&&amount>current.available?'not_enough':undefined;
      if(refusal)return {ok:false,refusal,available:current.available,received:current.received};
     }
+    const held=within?Math.min(amount,Math.max(0,current.available)):amount;
     const time=now(),values=cleanLabels({basis:'hold',...labels});
     db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,updated_at) VALUES(?,?,?,'held',?,NULL,?,${LABELS.map(()=>'?').join(',')},?,?)`)
-     .run(key,account,kind,amount,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
-    move(id,'held',amount);
-    return {ok:true,available:current.available-amount,received:current.received};
+     .run(key,account,kind,held,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
+    move(id,'held',held);
+    return {ok:true,available:current.available-held,received:current.received};
    });
   },
   /** Change the amount held for a call that is still running (another model of the chain answers it). A settled or unknown key is left alone.
    * @param {string} key Charge key.
    * @param {number} amount New hold in micro-yuan.
    * @param {object} [labels] Labels to update (for example `model_answered`).
+   * @param {{within?:boolean}} [options] With `within`, the new hold is at most what the person's money leaves for this call (its own
+   *   hold counts as available), never below 0, as in `hold`.
    * @returns {boolean} True when the hold changed.
    */
-  rehold(key,amount,labels={}){
+  rehold(key,amount,labels={},{within=false}={}){
    checkKey(key);micros(amount,'amount');
    return atomic(()=>{
     const row=getCharge.get(key);if(!row||row.state!=='held')return false;
     const values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
-    db.prepare(`UPDATE charges SET held=?,${set.map(name=>name+'=?,').join('')}updated_at=? WHERE key=?`).run(amount,...set.map(name=>values[name]),now(),key);
-    move('p:'+row.account,'held',amount-Number(row.held));return true;
+    const held=within?Math.min(amount,Math.max(0,view(getWallet.get('p:'+row.account)).available+Number(row.held))):amount;
+    db.prepare(`UPDATE charges SET held=?,${set.map(name=>name+'=?,').join('')}updated_at=? WHERE key=?`).run(held,...set.map(name=>values[name]),now(),key);
+    move('p:'+row.account,'held',held-Number(row.held));return true;
    });
   },
   /**
