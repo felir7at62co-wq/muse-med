@@ -6382,9 +6382,9 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'jubian/verify-serial-video-delivery',
     mode: 'serial',
     signature: '\'jubian/verify-serial-video-delivery\'(evidence: SerialDeliveryEvidence): Promise<true | undefined>',
-    summary: 'Verify the current formal MP4, draft and review behind an actual presentation.',
-    description: 'Verify the current formal MP4, draft and review behind an actual presentation.',
-    parameters: [{ name: 'evidence', description: 'Host-observed presentation in the session and project that own the serial run.' }],
+    summary: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    description: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    parameters: [{ name: 'evidence', description: 'Native evidence in the session and project that own the serial run.' }],
   },
   {
     name: 'llm-pi-ai/request-headers',
@@ -10416,7 +10416,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SerialDeliveryEvidence',
-    declaration: 'export interface SerialDeliveryEvidence {\n    readonly session: Agent[\'session\'];\n    readonly projectDir: string;\n    readonly scriptId: number;\n    readonly episode: number;\n    readonly file: string;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface SerialDeliveryEvidence {\n    readonly session: Agent[\'session\'];\n    readonly projectDir: string;\n    readonly scriptId: number;\n    readonly episode: number;\n    readonly file: string;\n    readonly archive?: z.infer<typeof archiveProof>;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'SerializedElement',

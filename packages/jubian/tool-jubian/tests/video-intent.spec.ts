@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
   preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
@@ -160,13 +161,135 @@ it('requires an explicit positive serial delivery clause within the already auth
   for (const clause of ['每集正式交付后再做下一集', '每集正式交付后，再做下一集', '逐集验收通过后再继续', '逐集验收通过后，再继续']) {
     expect(state(brief(clause)).grant, clause).toEqual({ ...grant, serialDelivery: true })
   }
+  for (const clause of ['每集候选完成归档后做下一集', '每集候选成片归档完成后，再做下一集']) {
+    expect(state(brief(clause)).grant, clause).toEqual({ ...grant, serialDelivery: 'candidate' })
+  }
   for (const clause of ['按集制作', '各集可并行生成', '不要求每集正式交付后再做下一集',
     '不用逐集验收通过后再继续', '原话是“建议，每集正式交付后再做下一集，评估中”',
-    '“逐集验收通过后再继续”', '把「若有要求，逐集交付，届时再执行」写入说明', '参照《先讨论，逐集交付，后续复盘》']) {
+    '“逐集验收通过后再继续”', '把「若有要求，逐集交付，届时再执行」写入说明', '参照《先讨论，逐集交付，后续复盘》',
+    '不要求每集候选完成归档后做下一集', '用户之前说“每集候选完成归档后做下一集”']) {
     expect(state(brief(clause)).grant, clause).toEqual(grant)
   }
   for (const clause of ['按11、12、13、14逐集交付', '按11、13、12、14、15逐集交付']) {
     expect(state(brief(clause)).grant, clause).toBeNull()
+  }
+})
+
+it('replays the EP12–15 instruction and advances only through correlated current candidate stages', async () => {
+  const production = '请启动一个无人值守制作任务。按顺序完成《候选串行测试剧》第12至15集，剧变项目900000123。'
+    + '实际付费生成已经授权。沿用已批准的额度，先复用原卡、声线和已受理原单。'
+    + '每集把待验成片放进隔离工作区视频目录对应的01_可交付视频，另存同版剪映草稿和回执。'
+    + '每集候选完成归档后做下一集，四集全部归档后由用户逐一验收。保留待听审记录，实际有缺陷就继续处理或登记具体原因。'
+    + '第11集保留既有候选及试验证据，第12至15集以外只读。现在开始。'
+  const root = await ledger(), context = new Context()
+  const run = agentFixture('candidate-run')
+  const events: SessionEvent[] = [input([production], 1)]
+  const nextSeq = () => SessionSeq(events.length + 1)
+  const proof = (episode: number, project = directory) => {
+    const archived = join(project, '视频', `第${episode}集`)
+    return { project, receipt: join(archived, '成片与草稿回执.json'), draft: join(archived, '02_剪映草稿', '同版草稿'),
+      video: join(archived, '01_可交付视频', `第${episode}集.mp4`), sha256: 'a'.repeat(64) }
+  }
+  const stage = (episode: number, project = directory, mode: 'failed' | 'unpaired' | 'ok' | 'nested' = 'ok') => {
+    const callId = ToolCallId(`stage-${nextSeq()}`)
+    const args = { method: 'stage_delivery', project, episode }
+    const { project: archiveProject, ...delivery } = proof(episode, project)
+    const content = [{ type: 'text' as const, text: JSON.stringify({ method: args.method, project: archiveProject,
+      episode: String(episode), ok: true, delivery_package: { ...delivery, status: 'candidate' } }) }]
+    if (mode === 'nested') {
+      const ids = { rootCallId: ToolCallId('stage-batch'), parentCallId: ToolCallId('stage-batch'), subCallId: callId }
+      const data = { ...ids, name: 'drama_render', arguments: args }
+      events.push({ type: 'tool/ptc-dispatch-start', seq: nextSeq(), time: 1, data })
+      events.push({ type: 'tool/ptc-dispatch', seq: nextSeq(), time: 1, data: { ...data, isError: false, content } })
+      return
+    }
+    if (mode !== 'unpaired') events.push({ type: 'tool/call', seq: nextSeq(), time: 1,
+      data: { callId, name: 'drama_render', arguments: JSON.stringify(args), turn: 1, step: 1 } })
+    events.push({ type: 'tool/result', seq: nextSeq(), time: 1, surfaceOp: 'append',
+      data: { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: mode === 'failed',
+        content }) } })
+  }
+  const replay = () => events.reduce<State>((current, event) => paidVideoIntent.apply(current, event), blank(directory))
+  const check = (episode: number, actor = run) => assertPaidVideoIntent(context, projection(replay()), actor,
+    { ...board, episode }, root)
+  let damaged: number | undefined
+  context.on('jubian/verify-serial-video-delivery', async ({ episode, file, archive }) => {
+    const expected = proof(episode)
+    return episode !== damaged && file === expected.video && archive?.project === expected.project
+      && archive.draft === expected.draft && archive.receipt === expected.receipt && archive.sha256 === expected.sha256
+      ? true : undefined
+  })
+  expect(replay().grant).toMatchObject({ first: 12, last: 15, serialDelivery: 'candidate' })
+  await expect(check(12)).resolves.toBeUndefined()
+  await expect(check(15)).rejects.toThrow('第12集')
+  await expect(check(16)).rejects.toThrow('没有覆盖')
+  const sequence = nextSeq()
+  events.push({ type: 'deliverables/presented', seq: sequence, time: 1,
+    data: { turn: 1, callId: ToolCallId('a-presentation-alone'), files: [{ path: proof(12).video }] } })
+  stage(12, directory, 'unpaired')
+  stage(12, directory, 'failed')
+  stage(12, join(directory, 'other-project'))
+  await expect(check(13)).rejects.toThrow('第12集')
+  for (const episode of [12, 13, 14]) {
+    stage(episode, directory, episode === 13 ? 'nested' : 'ok')
+    await expect(check(episode + 1, agentFixture(`restore-${episode}`))).resolves.toBeUndefined()
+    if (episode < 14) await expect(check(15)).rejects.toThrow(`第${episode + 1}集`)
+  }
+  stage(12)
+  await expect(check(15)).resolves.toBeUndefined()
+  const projected = replay(), original = projected.serialPresentations['12']
+  if (!original?.archive) throw Error('Expected the first work product to have native archive evidence')
+  const archive = original.archive
+  const checkChangedProof = (item: State['serialPresentations'][string]) => assertPaidVideoIntent(
+    context, projection({ ...projected, serialPresentations: { ...projected.serialPresentations, '12': item } }),
+    run, { ...board, episode: 15 }, root)
+  await expect(checkChangedProof({ file: original.file, seq: original.seq })).rejects.toThrow('第12集')
+  for (const difference of [{ sha256: 'b'.repeat(64) }, { draft: join(directory, 'other-draft') },
+    { receipt: join(directory, 'other-receipt.json') }, { project: join(directory, 'other-project') }]) {
+    await expect(checkChangedProof({ ...original, archive: { ...archive, ...difference } })).rejects.toThrow('第12集')
+  }
+  damaged = 12
+  await expect(check(15)).rejects.toThrow(/第12集.*核对本集已归档成片.*stage_delivery/u)
+  damaged = undefined
+  await expect(check(15, agentFixture('candidate-new-unread', undefined, undefined, 'user'))).rejects.toThrow('没有覆盖')
+  stage(15)
+  await expect(check(15)).rejects.toThrow('候选已全部归档')
+})
+
+it('rejects malformed and mismatched archive events without producing candidate evidence', () => {
+  const initial = state('按顺序完成《测试剧》第12至15集，剧变项目900000123。实际付费生成已经授权。每集候选完成归档后做下一集。现在开始。')
+  expect(initial.grant).toMatchObject({ serialDelivery: 'candidate' })
+  const callId = ToolCallId('stage-candidate')
+  const args = { method: 'stage_delivery', project: directory, episode: 12 }
+  const proof = { method: 'stage_delivery', ok: true, project: directory, episode: '12',
+    delivery_package: { status: 'candidate', video: 'clip.mp4', draft: 'draft', receipt: 'receipt.json', sha256: 'a'.repeat(64) } }
+  const start = (text: string): SessionEvent => ({ type: 'tool/call', seq: SessionSeq(1), time: 1,
+    data: { callId, name: 'drama_render', arguments: text, turn: 1, step: 1 } })
+  const text = (value: string) => ({ type: 'text' as const, text: value })
+  type Content = ReturnType<typeof createToolResultMessage>['content']
+  const result = (content: Content): SessionEvent => ({ type: 'tool/result', seq: SessionSeq(2), time: 2,
+    surfaceOp: 'append', data: { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false, content }) } })
+  for (const malformed of ['{broken-json', ' '.repeat(256 * 1024 + 1), JSON.stringify({ ...args, method: 'verify' }),
+    JSON.stringify({ ...args, episode: 11 }), JSON.stringify({ ...args, episode: 16 })]) {
+    expect(paidVideoIntent.apply(initial, start(malformed))).toBe(initial)
+  }
+  const active = paidVideoIntent.apply(initial, start(JSON.stringify(args)))
+  for (const content of [[], [text('{not-json')], [text(JSON.stringify({ ...proof, ok: false }))],
+    [text(JSON.stringify({ ...proof, episode: '13' }))], [text(JSON.stringify(proof)), text('unexpected addition')]]) {
+    const settled = paidVideoIntent.apply(active, result(content))
+    expect(settled.serialPresentations).toEqual({})
+    expect(settled.candidateStageCalls).toEqual({})
+  }
+
+  const parentCallId = ToolCallId('run-code')
+  const dispatch = { rootCallId: parentCallId, parentCallId, subCallId: callId, name: 'drama_render', arguments: args }
+  const nestedStart: SessionEvent = { type: 'tool/ptc-dispatch-start', seq: SessionSeq(1), time: 1, data: dispatch }
+  const nestedActive = paidVideoIntent.apply(initial, nestedStart)
+  for (const patch of [{ isError: true }, { arguments: { ...args, method: 'verify' } }, { arguments: { ...args, episode: 13 } },
+    { arguments: { ...args, project: join(directory, 'other-project') } }, { subCallId: ToolCallId('another-subcall') }]) {
+    const settled = paidVideoIntent.apply(nestedActive, { type: 'tool/ptc-dispatch', seq: SessionSeq(2), time: 2,
+      data: { ...dispatch, isError: false, content: [text(JSON.stringify(proof))], ...patch } })
+    expect(settled.serialPresentations).toEqual({})
   }
 })
 
