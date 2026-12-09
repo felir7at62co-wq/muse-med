@@ -31,7 +31,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, type ToolExecution, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { callBotOf, type MuseCallLabels } from './call-labels.ts'
 import { CONSOLE_FAILURES, MuseConsoleError, museConsoleFailure } from './console.ts'
@@ -157,22 +157,40 @@ export function sayToPerson(verb: '读' | '改', doName: string, args: Readonly<
   return `请对 Muse 说：「${verb}一下管理台的${target}${shown.length > 0 ? `，${shown.join('，')}` : ''}」`
 }
 
-/** How one console read ended for the turn that asked, before it is worded for whoever reads it. */
-export type ConsoleReadOutcome =
+type ConsoleReadFields = {
   /** A turn this account did not ask named something other than an outside read; the list was not read. */
-  | { readonly kind: 'not-your-turn' }
-  | { readonly kind: 'list'; readonly list: MuseConsoleAbilities }
-  | { readonly kind: 'missing' }
-  | { readonly kind: 'unavailable'; readonly reason: string | undefined }
-  | { readonly kind: 'change' }
-  /** `records.save`, which streams a file into the workspace instead of answering. */
-  | { readonly kind: 'export' }
-  /** The console's answer, reduced by the read's outside view in a turn this account did not ask. */
-  | { readonly kind: 'done'; readonly answer: unknown }
-  /** An outside read in a turn this account did not ask whose answer its outside view does not know. */
-  | { readonly kind: 'unreadable' }
-  /** The console call failed; `reason` is the console's own sentence where it gave one. */
-  | { readonly kind: 'failed'; readonly code: MuseConsoleFailure; readonly reason?: string }
+  'not-your-turn': object
+  list: { readonly list: MuseConsoleAbilities }
+  missing: object
+  unavailable: { readonly reason: string | undefined }
+  change: object
+  /** `records.save`, which streams a file into the workspace. */
+  export: object
+  /** The console answer, reduced to the outside view when the account did not ask. */
+  done: { readonly answer: unknown }
+  unreadable: object
+  /** The console may supply its own explanation for a failure. */
+  failed: { readonly code: MuseConsoleFailure; readonly reason?: string }
+}
+type ConsoleReadKind = keyof ConsoleReadFields
+
+/** Outcome and payload of a console read. */
+export type ConsoleReadOutcome<Kind extends ConsoleReadKind = ConsoleReadKind> = {
+  [Name in Kind]: { readonly kind: Name } & ConsoleReadFields[Name]
+}[Kind]
+
+/**
+ * Dispatch one console read result to the caller's formatter. Both callers provide a formatter for each result kind.
+ * @param outcome - The completed read.
+ * @param formats - The formatters available to the caller.
+ * @returns The result in the caller's format.
+ */
+export function formatConsoleRead<Result, Kind extends ConsoleReadKind = ConsoleReadKind>(
+  outcome: ConsoleReadOutcome<Kind>,
+  formats: { [Name in Kind]: (entry: ConsoleReadOutcome<Name>) => Result },
+): Result {
+  return formats[outcome.kind](outcome)
+}
 
 /**
  * One console read under the turn rule, shared by `muse_console_read` and the `muse` command's Host connection. A turn
@@ -362,21 +380,19 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // neither the list nor the signed-in person's name and role, nor which abilities this account holds from which
       // names it is refused: every name outside the outside reads gets the same answer, and the list is not fetched.
       const outcome = await readInTurn(client, whoAsked(exec), doName, argsOf(args.args), { bot: callBotOf(ctx, exec.agent?.id) })
-      switch (outcome.kind) {
-        case 'not-your-turn':
-          return notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题和剧本库的只读数据照样能读，不带人名：${[...OUTSIDE_READS].join('、')}。`,
-            sayToPerson('读', doName, argsOf(args.args)))
-        case 'failed': return { state: 'failed', code: outcome.code, guidance: CONSOLE_FAILURES[outcome.code] }
-        case 'list': return json({ state: 'done', ...outcome.list, guidance: guidanceOf(outcome.list) })
-        case 'missing': return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
-        case 'unavailable': return { state: 'unavailable', reason: outcome.reason ?? '这一项现在不能用。' }
-        case 'change': return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
-        // The export is a file, not an answer: it streams into the workspace and only its facts come back.
-        case 'export': return await saveRecords(exec, argsOf(args.args))
-        case 'unreadable': return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
-        case 'done': return json({ state: 'done', do: doName, result: outcome.answer })
-        default: return assertNever(outcome)
-      }
+      return formatConsoleRead<JsonValue | Promise<JsonValue>>(outcome, {
+        'not-your-turn': () => notThePersonsTurn('读管理台的数据', '管理台的数据没有给出。', `选题和剧本库的只读数据照样能读，不带人名：${[...OUTSIDE_READS].join('、')}。`,
+          sayToPerson('读', doName, argsOf(args.args))),
+        failed: ({ code }) => ({ state: 'failed', code, guidance: CONSOLE_FAILURES[code] }),
+        list: ({ list }) => json({ state: 'done', ...list, guidance: guidanceOf(list) }),
+        missing: () => ({ state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }),
+        unavailable: ({ reason }) => ({ state: 'unavailable', reason: reason ?? '这一项现在不能用。' }),
+        change: () => ({ state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }),
+        // The export streams into the workspace and only its facts come back.
+        export: () => saveRecords(exec, argsOf(args.args)),
+        unreadable: () => ({ state: 'refused', guidance: OUTSIDE_UNREADABLE }),
+        done: ({ answer }) => json({ state: 'done', do: doName, result: answer }),
+      })
     },
   }))
 
