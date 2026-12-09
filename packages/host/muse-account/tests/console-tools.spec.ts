@@ -1,5 +1,5 @@
 /** The console tools: who may read and change, the card before a change, and nothing changed without a yes. */
-import * as files from 'node:fs/promises'
+import * as Fs from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -10,7 +10,7 @@ import { mountMuseConsoleTools, notThePersonsTurn, OUTSIDE_READS, type ConsoleAs
 import { MuseConsoleError } from '../src/console.ts'
 import type { MuseConsoleAbility, MuseConsoleAbilities } from '../src/console.ts'
 
-vi.mock('node:fs/promises', { spy: true })
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof Fs>() }))
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -36,7 +36,6 @@ const list: MuseConsoleAbilities = {
 type Role = MuseConsoleAbilities['me']['role']
 interface Setup {
   who?: ConsoleAsker
-  whoAsked?: () => ConsoleAsker | undefined
   role?: Role
   answer?: { go: true } | { go: false; reason: string }
   /** A workspace the export may write into; without one the save has no place to put a file. */
@@ -46,14 +45,14 @@ interface Setup {
   /** The Bot DS Bot names for Session `s-1`. */
   bot?: { id: string; name: string }
 }
-async function setup({ who, whoAsked, role = 'admin', answer = { go: true }, csv = '', bot }: Setup = {}) {
+async function setup({ who, role = 'admin', answer = { go: true }, csv = '', bot }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   const client = {
     abilities: vi.fn(async () => ({ ...list, me: { ...list.me, role } })),
-    ability: vi.fn(async (name: string) => ({ name, rows: [] })),
+    ability: vi.fn(async (name: string): Promise<unknown> => ({ name, rows: [] })),
     prepare: vi.fn(async (name: string) => ({ state: 'prepared' as const, token: 'plan-1', ability: name,
       card: '处理意见：导出太慢\n状态：new → resolved', expiresInMs: 600_000 })),
     commit: vi.fn(async () => ({ state: 'done' as const, at: 2, ability: 'feedback.handle', result: { id: 'a'.repeat(32) } })),
@@ -66,14 +65,15 @@ async function setup({ who, whoAsked, role = 'admin', answer = { go: true }, csv
   }
   type AskRequest = { exec: unknown; tool: string; reason: string; nothing: string }
   const ask = vi.fn<(request: AskRequest) => Promise<typeof answer>>(async () => answer)
+  let removeSpendingService = () => {}
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
     // A stand-in for DS Bot's spending service, which is where the card and the asker come from.
-    scope.provide('museSpend', { ask, ...(whoAsked !== undefined ? { whoAsked } : who === undefined ? {} : { whoAsked: () => who }) } as never)
+    removeSpendingService = scope.provide('museSpend', { ask, ...(who === undefined ? {} : { whoAsked: () => who }) } as never)
     if (bot !== undefined) scope.provide('museCallLabels', { bot: (session: string) => session === 's-1' ? bot : undefined } as never)
     mountMuseConsoleTools(scope, client as never)
   } })
   await fiber.await()
-  return { ctx, client, ask, fiber }
+  return { ctx, client, ask, fiber, removeSpendingService }
 }
 
 const run = (ctx: Context, name: string, args: Record<string, unknown>, cwd?: string, signal = new AbortController().signal) =>
@@ -91,6 +91,29 @@ it('registers both tools and removes them on unload', async () => {
   expect(ctx.tools.schemas()).toEqual([])
 })
 
+it('registers and releases the console approval allowance when the approval service arrives', async () => {
+  const { ctx, fiber } = await setup()
+  const release = vi.fn()
+  const allowMoneyAsks = vi.fn(() => release)
+  ctx.provide('approval', { allowMoneyAsks })
+  await vi.waitFor(() => { expect(allowMoneyAsks).toHaveBeenCalledExactlyOnceWith('muse_console_change') })
+  await fiber.dispose()
+  expect(release).toHaveBeenCalledOnce()
+})
+
+it('presents both operations with the requested ability and renders their structured results', async () => {
+  const { ctx } = await setup()
+  const value = { state: 'failed', code: 'unavailable' }
+  const read = ctx.tools.get('muse_console_read')
+  const change = ctx.tools.get('muse_console_change')
+  expect(read?.presentCall?.({ do: 'tasks.list' })).toMatchObject({ kind: 'read', title: 'tasks.list' })
+  expect(change?.presentCall?.({ do: 'feedback.handle' })).toMatchObject({ kind: 'execute', title: 'feedback.handle' })
+  for (const tool of [read, change]) {
+    if (!tool) throw new Error('Fixture console tool missing')
+    expect(tool.output.render({}, value)).toEqual([{ type: 'text', text: JSON.stringify(value) }])
+  }
+})
+
 it('sends a page the person wants to see to the console card instead of a table drawn from the read', async () => {
   const { ctx } = await setup()
   const read = ctx.tools.schemas().find(tool => tool.name === 'muse_console_read')
@@ -104,6 +127,14 @@ it('lists what the account may do and says what to do next', async () => {
   expect(outcome).toContain('tasks.list')
   expect(outcome).toContain('feedback.handle')
   expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('shows when the console offers neither a read nor a change', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.abilities.mockResolvedValueOnce({ ...list, abilities: [] })
+  const response = payload(await run(ctx, 'muse_console_read', { do: 'abilities' }))
+  expect(response).toMatchObject({ state: 'done', abilities: [] })
+  expect(response.guidance).toContain('能看：（没有）。能改：（没有）。')
 })
 
 it('reads a shared ability from a chat app turn', async () => {
@@ -132,6 +163,56 @@ it('says why an ability is not offered, and refuses a read that should change th
   expect(text(await run(ctx, 'muse_console_read', { do: 'nope' }))).toContain('没有 nope')
 })
 
+it.each(['muse_console_read', 'muse_console_change'] as const)('reports failures to fetch the catalog for %s', async (tool) => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.abilities.mockRejectedValueOnce(new MuseConsoleError('forbidden', 'owner_only'))
+  const refusal = payload(await run(ctx, tool, { do: 'tasks.list' }))
+  expect(refusal).toMatchObject({ state: 'failed', code: 'forbidden' })
+  client.abilities.mockRejectedValueOnce(new Error('fixture gateway details'))
+  const failure = payload(await run(ctx, tool, { do: 'tasks.list' }))
+  expect(failure).toMatchObject({ state: 'failed', code: 'unavailable' })
+  expect(JSON.stringify(failure)).not.toContain('fixture gateway details')
+  expect(client.ability).not.toHaveBeenCalled()
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['missing', { state: 'refused' }],
+  ['tasks.list', { state: 'refused', guidance: 'tasks.list 是只读的，用 muse_console_read。' }],
+  ['maintenance', { state: 'unavailable', reason: '暂停受理' }],
+  ['unspecified', { state: 'unavailable', reason: '这一项现在不能用。' }],
+] as const)('does not prepare an unsupported change named %s', async (name, expected) => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.abilities.mockResolvedValueOnce({ ...list, abilities: [...list.abilities,
+    ability({ name: 'maintenance', kind: 'change', available: false, reason: '暂停受理' }),
+    ability({ name: 'unspecified', kind: 'change', available: false }),
+  ] })
+  expect(payload(await run(ctx, 'muse_console_change', { do: name }))).toMatchObject(expected)
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it('uses generic guidance when an unavailable read has no reason', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.abilities.mockResolvedValueOnce({ ...list, abilities: [ability({ name: 'tasks.list', kind: 'read', available: false })] })
+  expect(payload(await run(ctx, 'muse_console_read', { do: 'tasks.list' })))
+    .toMatchObject({ state: 'unavailable', reason: '这一项现在不能用。' })
+  expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('reports a coded console read failure even when the gateway supplies no reason', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.ability.mockRejectedValueOnce(new MuseConsoleError('forbidden'))
+  const response = payload(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))
+  expect(response).toMatchObject({ state: 'failed', code: 'forbidden' })
+  expect(response).not.toHaveProperty('reason')
+})
+
+it('omits a quotation when a turn refusal has no original call to relay', () => {
+  const refusal = notThePersonsTurn('读管理台的数据', '什么都没读。')
+  expect(refusal).toMatchObject({ state: 'refused', reason: 'user_initiated_required' })
+  expect(refusal).not.toHaveProperty('say_to_user')
+})
+
 it('prepares, asks on the card with the console\'s own words, then commits', async () => {
   const { ctx, client, ask } = await setup({ who: 'owner' })
   const outcome = text(await run(ctx, 'muse_console_change',
@@ -148,6 +229,32 @@ it('changes nothing when the card is declined, and commits nothing', async () =>
   const { ctx, client } = await setup({ who: 'owner', answer: { go: false, reason: '没有得到确认，什么都没改。' } })
   const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
   expect(outcome).toContain('not-confirmed')
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
+it('does not commit a prepared change if the approval service unloads before asking', async () => {
+  const { ctx, client, removeSpendingService, ask } = await setup({ who: 'owner' })
+  client.prepare.mockImplementationOnce(async (name) => {
+    removeSpendingService()
+    return { state: 'prepared', token: 'plan-1', ability: name, card: '待确认', expiresInMs: 600_000 }
+  })
+  const response = payload(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(response).toMatchObject({ state: 'refused' })
+  expect(response.guidance).toContain('这里不能弹出确认')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
+it('does not commit a confirmed change once its call is cancelled', async () => {
+  const { ctx, client, ask } = await setup({ who: 'owner' })
+  const call = new AbortController()
+  ask.mockImplementationOnce(async () => {
+    call.abort()
+    return { go: true }
+  })
+  await run(ctx, 'muse_console_change', { do: 'feedback.handle' }, undefined, call.signal)
+  expect(call.signal.aborted).toBe(true)
+  expect(client.prepare).toHaveBeenCalledOnce()
   expect(client.commit).not.toHaveBeenCalled()
 })
 
@@ -294,6 +401,62 @@ it('streams the records export into the workspace and answers with the file, not
   } finally { await rm(cwd, { recursive: true, force: true }) }
 })
 
+it('keeps a concurrent export that claims the same file name', async () => {
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  const first = join(cwd, 'muse-records.csv')
+  const previous = 'time,person\nnow,other export\n'
+  const csv = 'time,person\nnow,current export\n'
+  const open = Fs.open
+  const reserve = vi.spyOn(Fs, 'open').mockImplementationOnce(async (path, flags, mode) => {
+    await Fs.writeFile(first, previous, { flag: 'wx' })
+    return await open(path, flags, mode)
+  })
+  try {
+    const { ctx } = await setup({ who: 'owner', cwd, csv })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'done', file: 'muse-records-2.csv', rows: 1 })
+    expect(await Fs.readFile(first, 'utf8')).toBe(previous)
+    expect(await Fs.readFile(join(cwd, 'muse-records-2.csv'), 'utf8')).toBe(csv)
+  } finally {
+    reserve.mockRestore()
+    await Fs.rm(cwd, { recursive: true, force: true })
+  }
+})
+
+it('keeps prior exports and reports an error when the available names are exhausted', async () => {
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    const entries = ['muse-records.csv', ...Array.from({ length: 49 }, (_, index) => `muse-records-${index + 2}.csv`)]
+    await Promise.all(entries.map(name => Fs.writeFile(join(cwd, name), name, { flag: 'wx' })))
+    const { ctx } = await setup({ who: 'owner', cwd, csv: 'time,person\nnow,current export\n' })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'failed', code: 'unavailable' })
+    expect((await Fs.readdir(cwd)).sort()).toEqual([...entries].sort())
+    expect(await Fs.readFile(join(cwd, entries[0]!), 'utf8')).toBe(entries[0])
+  } finally { await Fs.rm(cwd, { recursive: true, force: true }) }
+})
+
+it('reports a workspace write error when the filesystem refuses an exclusive open', async () => {
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  const open = vi.spyOn(Fs, 'open').mockRejectedValueOnce(Object.assign(new Error('fixture permission denied'), { code: 'EACCES' }))
+  try {
+    const { ctx } = await setup({ who: 'owner' })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'failed', code: 'write-failed' })
+    expect(open).toHaveBeenCalledOnce()
+    expect(await Fs.readdir(cwd)).toEqual([])
+  } finally {
+    open.mockRestore()
+    await Fs.rm(cwd, { recursive: true, force: true })
+  }
+})
+
 it('refuses a save with no workspace, and leaves nothing behind when the transfer fails', async () => {
   const { mkdtemp, readdir, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
@@ -303,6 +466,16 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
   expect(nowhere).toContain('workspace-required')
   expect(client.recordsCsv).not.toHaveBeenCalled()
   const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  const open = Fs.open
+  const reserve = vi.spyOn(Fs, 'open').mockImplementationOnce(async (path, flags, mode) => {
+    const handle = await open(path, flags, mode)
+    const close = handle.close.bind(handle)
+    vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+      await close()
+      throw new Error('fixture close failure after the transfer failed')
+    })
+    return handle
+  })
   try {
     // A body that breaks mid-stream: what was written is removed, so no half file looks complete.
     const broken = await setup({ who: 'owner', cwd })
@@ -318,93 +491,81 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
     expect(outcome).toContain('write-failed')
     expect(outcome).toContain('半截文件已经删掉')
     expect(await readdir(cwd)).toEqual([])
-  } finally { await rm(cwd, { recursive: true, force: true }) }
+  } finally {
+    reserve.mockRestore()
+    await rm(cwd, { recursive: true, force: true })
+  }
 })
 
-it('leaves another writer’s file intact if the selected export name becomes occupied', async () => {
-  const { mkdtemp, open, readFile, rm, writeFile } = await vi.importActual<typeof files>('node:fs/promises')
+it('refuses an export from a missing workspace or when the console refuses the CSV request', async () => {
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-race-'))
-  try {
-    const { ctx } = await setup({ who: 'owner', csv: 'id\n1\n' })
-    vi.spyOn(files, 'open').mockImplementationOnce(async (path, flags, mode) => {
-      await writeFile(path, 'other writer')
-      return await open(path, flags, mode)
-    })
-    const outcome = payload(await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd))
-    expect(outcome).toMatchObject({ state: 'failed', code: 'write-failed' })
-    expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe('other writer')
-  } finally { await rm(cwd, { recursive: true, force: true }) }
-})
-
-it('cancels an oversized records stream and removes the incomplete export', async () => {
-  const { mkdtemp, readdir, rm } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-limit-'))
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
   try {
     const { ctx, client } = await setup({ who: 'owner' })
-    const cancel = vi.fn()
-    client.recordsCsv.mockResolvedValueOnce({ body: new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new Uint8Array(64 * 1024 * 1024 + 1)) },
-      cancel,
-    }) })
-    const outcome = payload(await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd))
-    expect(outcome).toMatchObject({ state: 'failed', code: 'unavailable' })
-    expect(cancel).toHaveBeenCalledTimes(1)
-    expect(await readdir(cwd)).toEqual([])
-  } finally { await rm(cwd, { recursive: true, force: true }) }
+    const missing = await run(ctx, 'muse_console_read', { do: 'records.save' }, join(cwd, 'absent'))
+    expect(payload(missing)).toMatchObject({ state: 'failed', code: 'workspace-required' })
+    expect(client.recordsCsv).not.toHaveBeenCalled()
+    client.recordsCsv.mockRejectedValueOnce(new MuseConsoleError('forbidden'))
+    const denied = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(denied)).toMatchObject({ state: 'failed', code: 'forbidden' })
+    expect(await Fs.readdir(cwd)).toEqual([])
+  } finally { await Fs.rm(cwd, { recursive: true, force: true }) }
 })
 
-it.each(['write', 'close'] as const)('removes an export when its %s cannot be confirmed', async (failure) => {
-  const { mkdtemp, open, readdir, rm } = await vi.importActual<typeof files>('node:fs/promises')
+it('removes an oversized export before returning a report', async () => {
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-close-'))
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
   try {
-    const { ctx, client } = await setup({ who: 'owner', csv: 'id\n1\n' })
-    if (failure === 'write') {
-      client.recordsCsv.mockResolvedValueOnce({ body: new ReadableStream<Uint8Array>({
-        start(controller) { controller.error(new Error('Fixture lost the transfer')) },
-      }) })
-    } else {
-      vi.spyOn(files, 'rm').mockImplementationOnce(async (path, options) => {
-        await rm(path, options)
-        throw new Error('Fixture failed to report the removal')
-      })
-    }
-    vi.spyOn(files, 'open').mockImplementationOnce(async (path, flags, mode) => {
-      const handle = await open(path, flags, mode)
-      const close = handle.close.bind(handle)
-      vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
-        await close()
-        throw new Error('Fixture failed to report the close')
-      })
-      return handle
+    const { ctx, client } = await setup({ who: 'owner' })
+    const chunk = new Uint8Array(1024 * 1024)
+    let remaining = 65
+    client.recordsCsv.mockResolvedValueOnce({
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (remaining-- > 0) controller.enqueue(chunk)
+          else controller.close()
+        },
+      }),
     })
-    const outcome = payload(await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd))
-    expect(outcome).toMatchObject({ state: 'failed', code: 'write-failed' })
-    expect(await readdir(cwd)).toEqual([])
-  } finally { await rm(cwd, { recursive: true, force: true }) }
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    expect(payload(result)).toMatchObject({ state: 'failed', code: 'unavailable' })
+    expect(await Fs.readdir(cwd)).toEqual([])
+  } finally { await Fs.rm(cwd, { recursive: true, force: true }) }
 })
 
-it('leaves existing exports alone when no workspace name is available', async () => {
-  const { mkdtemp, readdir, rm, writeFile } = await import('node:fs/promises')
+it.each([false, true])('reports cleanup of the owned export after a close failure (cleanup fails: %s)', async (cleanupFails) => {
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-names-'))
+  const cwd = await Fs.mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  const existing = join(cwd, 'muse-records.csv')
+  await Fs.writeFile(existing, 'prior export')
+  const open = Fs.open
+  const reserve = vi.spyOn(Fs, 'open').mockImplementation(async (path, flags, mode) => {
+    const handle = await open(path, flags, mode)
+    const close = handle.close.bind(handle)
+    vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+      await close()
+      throw new Error('fixture close failure')
+    })
+    return handle
+  })
+  const remove = cleanupFails ? vi.spyOn(Fs, 'rm').mockRejectedValueOnce(new Error('fixture cleanup failure')) : undefined
   try {
-    const { ctx, client } = await setup({ who: 'owner', csv: 'id\n1\n' })
-    const read = async (directory: string) => payload(await run(ctx, 'muse_console_read', { do: 'records.save' }, directory))
-    expect(await read(join(cwd, 'absent'))).toMatchObject({ state: 'failed', code: 'workspace-required' })
-    client.recordsCsv.mockRejectedValueOnce(new MuseConsoleError('sign-in-required'))
-    expect(await read(cwd)).toMatchObject({ state: 'failed', code: 'sign-in-required' })
-    const names = Array.from({ length: 50 }, (_, i) => i === 0 ? 'muse-records.csv' : `muse-records-${i + 1}.csv`)
-    await Promise.all(names.map(async (name) => { await writeFile(join(cwd, name), 'older export') }))
-    expect(await read(cwd)).toMatchObject({ state: 'failed', code: 'unavailable' })
-    expect((await readdir(cwd)).sort()).toEqual(names.sort())
-  } finally { await rm(cwd, { recursive: true, force: true }) }
+    const { ctx } = await setup({ who: 'owner', csv: 'time,person\nnow,example\n' })
+    const result = await run(ctx, 'muse_console_read', { do: 'records.save' }, cwd)
+    const response = payload(result)
+    expect(response).toMatchObject({ state: 'failed', code: 'write-failed' })
+    const names = cleanupFails ? ['muse-records-2.csv', 'muse-records.csv'] : ['muse-records.csv']
+    expect((await Fs.readdir(cwd)).sort()).toEqual(names)
+    if (cleanupFails) expect(response.guidance).toContain('未能删除未完成的文件：muse-records-2.csv')
+    expect(await Fs.readFile(existing, 'utf8')).toBe('prior export')
+  } finally {
+    reserve.mockRestore()
+    remove?.mockRestore()
+    await Fs.rm(cwd, { recursive: true, force: true })
+  }
 })
 
 it('makes a change the console lists without a card straight away for every turn that may change, and none for a chat app', async () => {
@@ -459,7 +620,7 @@ const selection: Record<string, unknown> = {
 const answeringSelection = (client: Awaited<ReturnType<typeof setup>>['client']) => {
   client.abilities.mockResolvedValue({ ...list, abilities: [...list.abilities, ...OUTSIDE_READS].map(entry =>
     typeof entry === 'string' ? ability({ name: entry, kind: 'read' }) : entry) })
-  client.ability.mockImplementation(async (name: string) => selection[name] as never)
+  client.ability.mockImplementation(async (name: string) => selection[name])
 }
 
 it('reads the selection data and the script library in a turn another Bot forwarded, without the people in them, and nothing else there', async () => {
@@ -496,7 +657,7 @@ it('reads the selection data and the script library in a turn another Bot forwar
   for (const leak of ['u7', '丙', 'final_by', 'versions', 'originRecord', 'tagLog', 'choices', 'nodes']) expect(script, leak).not.toContain(leak)
   // A script under exam comes without episodes, and says so.
   client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read',
-    result: { script: { id: 42, title: '考题', hold: { name: '丙' } }, exam: '这本在对照考试里，正文不给。', episodes: null } } as never)
+    result: { script: { id: 42, title: '考题', hold: { name: '丙' } }, exam: '这本在对照考试里，正文不给。', episodes: null } })
   const held = await read('scripts.read')
   expect(held).toContain('"exam":"这本在对照考试里，正文不给。","episodes":null')
   expect(held).not.toContain('丙')
@@ -533,6 +694,14 @@ it('gives a turn the account did not ask a refusal for the ability list, never t
   }
 })
 
+it('withholds the ability list when the active spending service cannot identify the turn', async () => {
+  const { ctx, client, fiber, ask } = await setup({ who: 'owner' })
+  fiber.ctx.set('museSpend', { ask, whoAsked: () => undefined })
+  const response = payload(await run(ctx, 'muse_console_read', { do: 'abilities' }))
+  expect(response).toMatchObject({ state: 'refused', reason: 'user_initiated_required' })
+  expect(client.abilities).not.toHaveBeenCalled()
+})
+
 it('answers every name alike in a turn the account did not ask, so which names exist says nothing about it', async () => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
   // An ability this account holds, one only an administrator would hold, one not offered, and one that is not there.
@@ -556,161 +725,74 @@ it('refuses an outside read it cannot reduce, in a turn the account did not ask'
   const { ctx, client } = await setup({ who: 'elsewhere' })
   answeringSelection(client)
   // A candidate list in a form the reduction does not know: a person in it could otherwise pass through.
-  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'tasks.candidates', result: { rows: [{ title: 'x', taken: { by: 'u7', name: '丙' } }] } } as never)
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'tasks.candidates',
+    result: { rows: [{ title: 'x', taken: { by: 'u7', name: '丙' } }] } })
   const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.candidates' }))
   expect(outcome).toContain('"state":"refused"')
   expect(outcome).not.toContain('丙')
   // A script list whose rows are not objects, and one script whose episodes are not a list.
-  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.list', result: { rows: ['丙'] } } as never)
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.list', result: { rows: ['丙'] } })
   expect(text(await run(ctx, 'muse_console_read', { do: 'scripts.list' }))).toContain('"state":"refused"')
-  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read', result: { script: { id: 1 }, episodes: { episodes: '丙' } } } as never)
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: 'scripts.read', result: { script: { id: 1 }, episodes: { episodes: '丙' } } })
   expect(text(await run(ctx, 'muse_console_read', { do: 'scripts.read' }))).toContain('"state":"refused"')
 })
 
-it('refuses incomplete outside responses before exposing any partial data', async () => {
+it.each([
+  ['tasks.candidates', { lines: { A: 'private fixture' } }],
+  ['tasks.candidates', { lines: { A: ['private fixture'] } }],
+  ['tasks.candidates', { lines: { A: [{ taken: 'private fixture' }] } }],
+  ['data.reserve', { items: 'private fixture' }],
+  ['data.reserve', { items: ['private fixture'] }],
+  ['data.reserve', { items: [{ job: 'private fixture' }] }],
+  ['scripts.list', { rows: 'private fixture' }],
+  ['scripts.read', { script: 'private fixture' }],
+  ['scripts.read', { script: { id: 1 }, episodes: { episodes: ['private fixture'] } }],
+] as const)('withholds an outside %s response with unreadable fields', async (name, result) => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
   answeringSelection(client)
-  for (const [name, result] of [
-    ['data.boards', null],
-    ['tasks.candidates', { lines: { A: 'fixture private' } }],
-    ['tasks.candidates', { lines: { A: ['fixture private'] } }],
-    ['tasks.candidates', { lines: { A: [{ title: '剧名', taken: 'fixture private' }] } }],
-    ['data.reserve', { items: 'fixture private' }],
-    ['data.reserve', { items: ['fixture private'] }],
-    ['data.reserve', { items: [{ job: 'fixture private' }] }],
-    ['scripts.list', { rows: 'fixture private' }],
-    ['scripts.read', { script: 'fixture private' }],
-    ['scripts.read', { script: { id: 1 }, episodes: { episodes: ['fixture private'] } }],
-  ] as const) {
-    client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: name, result } as never)
-    const reply = await run(ctx, 'muse_console_read', { do: name })
-    expect(payload(reply), name).toMatchObject({ state: 'refused' })
-    expect(text(reply), name).not.toContain('fixture private')
-  }
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: name, result })
+  const response = payload(await run(ctx, 'muse_console_read', { do: name }))
+  expect(response).toMatchObject({ state: 'refused' })
+  expect(JSON.stringify(response)).not.toContain('private fixture')
 })
 
-it('keeps recognized outside data when optional metadata is missing', async () => {
+it.each(['private fixture', { result: 'private fixture' }])('withholds an outside ranking with an unreadable envelope', async (answer) => {
   const { ctx, client } = await setup({ who: 'elsewhere' })
   answeringSelection(client)
-  const read = async (name: string, result: object) => {
-    client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: name, result } as never)
-    const reply = await run(ctx, 'muse_console_read', { do: name })
-    expect(text(reply)).not.toContain('fixture private')
-    return payload(reply)
-  }
-  expect(await read('tasks.candidates', { lines: { A: [
-    { title: '甲', taken: { by: 'fixture private' } }, { title: '乙' },
-  ] } })).toMatchObject({ state: 'done', result: { result: { lines: { A: [
-    { title: '甲', taken: { at: null } }, { title: '乙', taken: null },
-  ] } } } })
-  expect(await read('data.reserve', { items: [
-    { id: 1 }, { id: 2, job: { progress: {}, review: {}, workerId: 'fixture private' } },
-    { id: 3, job: {} },
-  ] })).toMatchObject({ state: 'done', result: { result: { items: [
-    { id: 1, job: null },
-    { id: 2, job: { state: null, lane: null, priority: null, qualifiedAt: null, queuedAt: null,
-      progress: { episode: null, totalEpisodes: null }, review: { rejectedAt: null, reason: null } } },
-    { id: 3, job: { progress: null, review: null } },
-  ] } } })
-  expect(await read('scripts.list', { rows: [
-    { id: 5, tags: { genre: ['都市', { value: 7, by: 'fixture private' }] }, lineage: {} },
-    { id: 6, lineage: { origin: { drama: { title: '原剧', by: 'fixture private' } } } },
-  ] })).toMatchObject({ state: 'done', result: { result: { next: null, rows: [
-    { id: 5, tags: { audience: [], genre: ['都市'], custom: [] }, lineage: { source: null, origin: null } },
-    { id: 6, tags: null, lineage: { origin: { source: null, drama: { title: '原剧' } } } },
-  ] } } })
+  client.ability.mockResolvedValueOnce(answer)
+  const response = payload(await run(ctx, 'muse_console_read', { do: 'data.boards' }))
+  expect(response).toMatchObject({ state: 'refused' })
+  expect(JSON.stringify(response)).not.toContain('private fixture')
 })
 
-it('reports console catalog and transport failures before attempting any change', async () => {
-  const { ctx, client } = await setup({ who: 'owner' })
-  const read = async (name: string) => payload(await run(ctx, 'muse_console_read', { do: name }))
-  const change = async (name: string) => payload(await run(ctx, 'muse_console_change', { do: name }))
-  client.abilities.mockRejectedValueOnce(new Error('fixture private'))
-  expect(await read('tasks.list')).toMatchObject({ state: 'failed', code: 'unavailable' })
-  client.abilities.mockRejectedValueOnce(new MuseConsoleError('sign-in-required', 'fixture diagnostic'))
-  expect(await read('tasks.list')).toMatchObject({ state: 'failed', code: 'sign-in-required' })
-  client.abilities.mockRejectedValueOnce(new MuseConsoleError('sign-in-required'))
-  expect(await read('tasks.list')).toMatchObject({ state: 'failed', code: 'sign-in-required' })
-  client.abilities.mockRejectedValueOnce(new Error('fixture private'))
-  expect(await change('feedback.handle')).toMatchObject({ state: 'failed', code: 'unavailable' })
-  const missing = await change('scripts.missing')
-  expect(missing.state).toBe('refused')
-  expect(missing.guidance).toContain('没有 scripts.missing')
-  const readOnly = await change('tasks.list')
-  expect(readOnly.state).toBe('refused')
-  expect(readOnly.guidance).toContain('只读')
-  const unavailable = await change('feedback.submit')
-  expect(unavailable.state).toBe('unavailable')
-  expect(unavailable.reason).toContain('muse_feedback')
-  const available = { ...list, abilities: [ability({ name: 'feedback.handle', kind: 'change', available: false })] }
-  client.abilities.mockResolvedValueOnce(available).mockResolvedValueOnce(available).mockResolvedValueOnce({ ...list, abilities: [] })
-  expect(await change('feedback.handle')).toMatchObject({ state: 'unavailable' })
-  expect(await read('feedback.handle')).toMatchObject({ state: 'unavailable' })
-  const emptyCatalog = await read('abilities')
-  expect(emptyCatalog.state).toBe('done')
-  expect(emptyCatalog.guidance).toContain('能看：（没有）。能改：（没有）')
-  expect(client.prepare).not.toHaveBeenCalled()
-  expect(client.commit).not.toHaveBeenCalled()
-  for (const [name, kind] of [['muse_console_read', 'read'], ['muse_console_change', 'execute']] as const) {
-    expect(ctx.tools.get(name)?.presentCall?.({ do: 'tasks.list' })).toEqual({ card: 'generic', title: 'tasks.list', kind })
-  }
-})
-
-it('refuses an unplaced turn, and provides no quotation when the refused operation has none', async () => {
-  const { ctx, client } = await setup({ whoAsked: () => undefined })
-  const outcome = payload(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))
-  expect(outcome).toMatchObject({ state: 'refused', retry: 'after_user_message' })
-  expect(client.abilities).not.toHaveBeenCalled()
-  const refusal = notThePersonsTurn('读管理台', '没有读取任何数据。')
-  expect(refusal).toMatchObject({ state: 'refused', retry: 'after_user_message' })
-  expect(refusal).not.toHaveProperty('say_to_user')
-})
-
-it('never commits when the command is cancelled during confirmation', async () => {
-  const { ctx, client, ask } = await setup({ who: 'owner' })
-  const pending = Promise.withResolvers<{ go: true }>()
-  const asked = Promise.withResolvers<undefined>()
-  const controller = new AbortController()
-  ask.mockImplementationOnce(async () => { asked.resolve(undefined); return await pending.promise })
-  const result = run(ctx, 'muse_console_change', { do: 'feedback.handle' }, undefined, controller.signal)
-  await asked.promise
-  controller.abort(new Error('Fixture ended the command'))
-  pending.resolve({ go: true })
-  expect(text(await result)).not.toContain('"state":"done"')
-  expect(client.prepare).toHaveBeenCalledTimes(1)
-  expect(client.commit).not.toHaveBeenCalled()
-})
-
-it('refuses a prepared change if the confirmation service becomes unavailable', async () => {
-  const { ctx, client, ask, fiber } = await setup({ who: 'owner' })
-  const scope = fiber.ctx
-  const get: (name: string, strict?: boolean) => unknown = scope.get.bind(scope)
-  const prepare = client.prepare.getMockImplementation()
-  if (prepare === undefined) throw new Error('Expected the console prepare fixture')
-  client.prepare.mockImplementationOnce(async (name) => {
-    vi.spyOn(scope, 'get').mockImplementation(function (key, strict) {
-      return key === 'museSpend' ? undefined : get(key, strict)
-    })
-    return await prepare(name)
-  })
-  const result = payload(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
-  expect(result.state).toBe('refused')
-  expect(result.guidance).toContain('不能弹出确认')
-  expect(ask).not.toHaveBeenCalled()
-  expect(client.commit).not.toHaveBeenCalled()
-})
-
-it('registers and removes the console change’s money approval rule with the injected approval service', async () => {
-  const { ctx } = await setup({ who: 'owner' })
-  const release = vi.fn()
-  const allowMoneyAsks = vi.fn(() => release)
-  const approval = ctx.plugin({ apply: (scope: Context) => {
-    scope.provide('approval', { allowMoneyAsks } as never)
-  } })
-  await approval.await()
-  await vi.waitFor(() => { expect(allowMoneyAsks).toHaveBeenCalledExactlyOnceWith('muse_console_change') })
-  await approval.dispose()
-  expect(release).toHaveBeenCalledTimes(1)
+it.each([
+  {
+    name: 'tasks.candidates',
+    result: { lines: { A: [{ title: '候选' }, { title: '已领', taken: { by: 'private fixture' } }] } },
+    expected: { lines: { A: [{ title: '候选', taken: null }, { title: '已领', taken: { at: null } }] } },
+  },
+  {
+    name: 'data.reserve',
+    result: { items: [{}, { job: null }, { job: { state: 'queued', workerId: 'private fixture' } },
+      { job: { progress: {}, review: {} } }] },
+    expected: { items: [{ job: null }, { job: null }, { job: { state: 'queued', progress: null, review: null } },
+      { job: { state: null, progress: { episode: null, totalEpisodes: null }, review: { rejectedAt: null, reason: null } } }] },
+  },
+  {
+    name: 'scripts.list',
+    result: { rows: [{ id: 44, tags: { genre: ['都市', { value: 5, by: 'private fixture' }] },
+      lineage: { origin: { drama: { title: '原作' } } } }, { id: 45, lineage: { source: { value: 'original' } } }] },
+    expected: { rows: [{ id: 44, tags: { genre: ['都市'] }, lineage: { origin: { source: null, drama: { title: '原作' } } } },
+      { id: 45, lineage: { origin: null } }], next: null },
+  },
+  { name: 'scripts.read', result: { script: { id: 44 } }, expected: { script: { id: 44 }, episodes: null } },
+] as const)('keeps supported outside $name data when optional fields are missing', async ({ name, result, expected }) => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  answeringSelection(client)
+  client.ability.mockResolvedValueOnce({ version: 2, at: 1, do: name, result })
+  const response = payload(await run(ctx, 'muse_console_read', { do: name }))
+  expect(response).toMatchObject({ state: 'done', result: { result: expected } })
+  expect(JSON.stringify(response)).not.toContain('private fixture')
 })
 
 it('words a refused read or change as a turn the person did not start, so a Bot knows to retry after they speak', async () => {

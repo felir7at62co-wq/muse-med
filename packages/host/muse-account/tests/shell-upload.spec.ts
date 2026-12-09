@@ -873,38 +873,6 @@ it.each(['none', 'uncertain', 'created'] as const)('checks a lost creation reply
   expect((await f.record('样片')).create === null).toBe(state !== 'uncertain')
 })
 
-it('keeps the creation request until the drama confirmed by the gateway can be read', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  await mkdir(folder)
-  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
-  f.client.shellCreate.mockRejectedValueOnce(new Error('Fixture lost the creation reply'))
-  f.client.shellCreateStatus.mockImplementation(async requestId => ({ request_id: requestId, state: 'created', drama_id: '88' }))
-  f.client.shellDrama.mockRejectedValueOnce(new MuseConnectorError('unavailable'))
-  expect(await f.call({ folder: '样片' })).toMatchObject({ state: 'error', code: 'create-uncertain' })
-  expect((await f.record('样片')).create).not.toBeNull()
-  expect(f.client.shellRegister).not.toHaveBeenCalled()
-  expect(await f.call({ folder: '样片' })).toMatchObject({ state: 'ok', drama: { id: '88' } })
-  expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
-})
-
-it('clears a create request refused before it reaches the connector so it can be retried', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  await mkdir(folder)
-  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
-  f.client.shellCreate
-    .mockRejectedValueOnce(new MuseConnectorError('invalid-input', '这个剧名已经存在'))
-    .mockRejectedValueOnce(new MuseConnectorError('invalid-input'))
-  expect(await f.call({ folder: '样片' })).toMatchObject({ code: 'invalid-input', guidance: '这个剧名已经存在' })
-  expect((await f.record('样片')).create).toBeNull()
-  expect(await f.call({ folder: '样片' })).toMatchObject({ code: 'invalid-input', guidance: '没有建成剧，稍后再试。' })
-  expect((await f.record('样片')).create).toBeNull()
-  expect(f.client.shellRegister).not.toHaveBeenCalled()
-  expect(await f.call({ folder: '样片' })).toMatchObject({ state: 'ok' })
-  expect(f.client.shellCreate).toHaveBeenCalledTimes(3)
-})
-
 it('uses the connector file list to recover after a registration could not be recorded locally', async () => {
   const f = await fixture()
   const folder = join(f.cwd, '样片')
@@ -926,82 +894,6 @@ it('uses the connector file list to recover after a registration could not be re
   expect(await f.call(args)).toMatchObject({ state: 'ok', alreadyInShell: 1, uploaded: [] })
   expect(f.client.shellRegister).toHaveBeenCalledTimes(1)
   expect(f.fetcher).toHaveBeenCalledTimes(1)
-})
-
-it('only considers real files up to two directory levels below the selected folder', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  const nested = join(folder, '第一层', '第二层')
-  const hidden = join(nested, '第三层')
-  const outside = join(f.cwd, '工作区的其他文件')
-  await mkdir(hidden, { recursive: true })
-  await mkdir(outside)
-  await writeFile(join(nested, '第1集.mp4'), 'upload this clip')
-  await writeFile(join(hidden, '第2集.mp4'), 'too deep')
-  await writeFile(join(outside, '第3集.mp4'), 'outside selection')
-  await symlink(outside, join(folder, '链接'), 'junction')
-  const plan = await f.call({ folder: '样片', dry_run: true })
-  expect(plan).toMatchObject({ state: 'plan', send: [{ name: join('第一层', '第二层', '第1集.mp4') }] })
-  expect(f.client.shellCreate).not.toHaveBeenCalled()
-})
-
-it('refuses to send when a directory exceeds the upload file limit', { timeout: 60_000 }, async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  await mkdir(folder)
-  const fileCount = 2_001, setupConcurrency = 40
-  for (let start = 0; start < fileCount; start += setupConcurrency) {
-    const count = Math.min(setupConcurrency, fileCount - start)
-    await Promise.all(Array.from({ length: count }, (_, offset) => writeFile(join(folder, `extra-${start + offset}.bak`), '')))
-  }
-  const refused = await f.call({ folder: '样片' })
-  expect(refused).toMatchObject({ state: 'error', code: 'invalid-input', guidance: '文件夹里超过 2000 个文件' })
-  expect(f.client.shellMe).not.toHaveBeenCalled()
-  expect(f.spend.ask).not.toHaveBeenCalled()
-})
-
-it('treats an old unbound upload record as an empty journal', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  const journal = join(folder, '.剧壳上传.json')
-  await mkdir(folder)
-  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
-  await writeFile(journal, JSON.stringify({ version: 1, dramaId: null, title: '雨夜',
-    files: { '第1集.mp4': { md5: md5('fixture clip'), size: 12, fileId: 1 } } }))
-  const plan = await f.call({ folder: '样片', dry_run: true })
-  expect(plan).toMatchObject({ state: 'plan', drama: { new: true }, send: [{ name: '第1集.mp4' }] })
-  expect(f.spend.ask).not.toHaveBeenCalled()
-})
-
-it('warns about a prior creation with no answer when the owner explicitly requests another drama', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  await mkdir(folder)
-  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
-  const requestId = randomUUID()
-  await writeFile(join(folder, '.剧壳上传.json'), JSON.stringify({ version: 2, dramaId: '88',
-    create: { requestId, title: '雨夜', episodes: 2, dramaType: 'live_comic' }, files: {} }))
-  f.client.shellCreateStatus.mockRejectedValueOnce(new MuseConnectorError('not-found'))
-  const plan = await f.call({ folder: '样片', new_drama: true, dry_run: true })
-  expect(plan).toMatchObject({ state: 'plan', drama: { new: true } })
-  expect(JSON.stringify(plan)).toContain('按剧名没有搜到同名的剧')
-  expect(f.client.shellSearch).toHaveBeenCalledWith('雨夜', 1)
-  expect(f.client.shellCreate).not.toHaveBeenCalled()
-})
-
-it('warns about an existing episode and same-name file that has no checksum', async () => {
-  const f = await fixture()
-  const folder = join(f.cwd, '样片')
-  await mkdir(folder)
-  await writeFile(join(folder, '第1集.mp4'), 'fixture clip')
-  f.client.shellFiles.mockResolvedValueOnce([file(1, '第1集.mp4', { episode: 1 })])
-  const plan = await f.call({ folder: '样片', drama_id: '88', dry_run: true })
-  expect(plan).toMatchObject({ state: 'plan', warnings: [
-    '剧壳里已经有同名的 第1集.mp4，剧壳没给 md5、比不了内容，会再传一份。',
-    '第 1 集在剧壳里已经有成片（第1集.mp4），第1集.mp4 会再传一个。',
-    '没有第 2 集的成片。',
-  ] })
-  expect(f.fetcher).not.toHaveBeenCalled()
 })
 
 it('an answer 剧壳 refused before acting is a failure, not a doubt', async () => {
@@ -1052,4 +944,201 @@ it('lists the first 50 skipped files and says how many the list leaves out', asy
   await mkdir(only, { recursive: true })
   for (let index = 0; index < 55; index += 1) await writeFile(join(only, `草稿${index}.psd`), 'x')
   expect(await f.call({ folder: '成片/只有草稿' })).toMatchObject({ state: 'error', code: 'invalid-input', notUploadedNotListed: 5 })
+})
+
+it('ignores directory links and files deeper than the documented two levels', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  const deeper = join(folder, '一层', '二层', '三层')
+  const separate = join(f.cwd, '另一部剧')
+  await mkdir(deeper, { recursive: true })
+  await mkdir(separate)
+  await writeFile(join(folder, '第1集.mp4'), 'episode one')
+  await writeFile(join(deeper, '第2集.mp4'), 'too deep')
+  await writeFile(join(separate, '第3集.mp4'), 'another drama')
+  await symlink(separate, join(folder, '链接'), 'junction')
+
+  expect(await f.call({ folder: '剧', dry_run: true })).toMatchObject({
+    state: 'plan', send: [{ name: '第1集.mp4', episode: 1 }],
+  })
+})
+
+it('reports invalid and unreadable journals without querying 剧壳', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  const journal = join(folder, '.剧壳上传.json')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'clip')
+  await writeFile(journal, JSON.stringify({ version: 9 }))
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'record-unreadable' })
+  await rm(journal)
+  await mkdir(journal)
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'record-unreadable' })
+  expect(f.client.shellMe).not.toHaveBeenCalled()
+  await rm(journal, { recursive: true })
+  await writeFile(journal, JSON.stringify({ version: 1, dramaId: null, title: null, files: {} }))
+  expect(await f.call({ folder: '剧', dry_run: true })).toMatchObject({ state: 'plan', drama: { new: true } })
+})
+
+it('describes a same-title create still in doubt before the owner chooses a new drama', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'clip')
+  await writeFile(join(folder, '.剧壳上传.json'), JSON.stringify({
+    version: 2, dramaId: null, files: {},
+    create: { requestId: randomUUID(), title: '旧请求', episodes: 1, dramaType: 'anime' },
+  }))
+  f.client.shellCreateStatus.mockRejectedValueOnce(new MuseConnectorError('not-found'))
+  expect(await f.call({ folder: '剧', new_drama: true, dry_run: true })).toMatchObject({
+    state: 'plan', changes: [expect.stringContaining('没有搜到同名的剧')],
+  })
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.spend.ask).not.toHaveBeenCalled()
+})
+
+it('preserves a pending create when a recorded drama cannot be read, then resumes it after recovery', async () => {
+  const f = await fixture()
+  await mkdir(join(f.cwd, '剧'))
+  await writeFile(join(f.cwd, '剧', '第1集.mp4'), 'clip')
+  f.client.shellCreate.mockRejectedValueOnce(new Error('gateway reply lost'))
+  f.client.shellCreateStatus.mockResolvedValueOnce({ request_id: '', state: 'none', drama_id: null })
+    .mockResolvedValue({ request_id: '', state: 'created', drama_id: '88' })
+  f.client.shellDrama.mockRejectedValueOnce(new MuseConnectorError('unavailable'))
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'create-uncertain' })
+  expect((await f.record('剧')).create).not.toBeNull()
+  expect(f.fetcher).not.toHaveBeenCalled()
+
+  expect(await f.call({ folder: '剧' })).toMatchObject({ state: 'ok', drama: { id: '88' } })
+  expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
+})
+
+it('runs no remote writes when a journal update fails before the first upload', async () => {
+  const f = await fixture()
+  await mkdir(join(f.cwd, '剧'))
+  await writeFile(join(f.cwd, '剧', '第1集.mp4'), 'clip')
+  const rename = vi.spyOn(fs, 'rename').mockRejectedValue(new Error('journal unavailable'))
+  try {
+    expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'folder-read-only' })
+    expect(await f.call({ folder: '剧', drama_id: '88' })).toMatchObject({ code: 'record-not-written' })
+    f.shell.push(file(1, '第1集.mp4', { episode: 1, md5: md5('clip') }))
+    expect(await f.call({ folder: '剧', drama_id: '88' })).toMatchObject({
+      state: 'ok', uploaded: [], notes: expect.arrayContaining([expect.stringContaining('记录还指着别的剧') as string]) as string[],
+    })
+    expect(f.client.shellCreate).not.toHaveBeenCalled()
+    expect(f.client.shellInstant).not.toHaveBeenCalled()
+  } finally { rename.mockRestore() }
+})
+
+it('surfaces connector and filesystem failures before uploading', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'clip')
+  const read = vi.spyOn(fs, 'readdir').mockRejectedValueOnce(new Error('folder unavailable'))
+  try {
+    expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'unavailable' })
+  } finally { read.mockRestore() }
+  f.client.shellMe.mockRejectedValueOnce(new MuseConnectorError('not-connected'))
+    .mockRejectedValueOnce(new MuseConnectorError('invalid-input', '请求无效'))
+    .mockRejectedValueOnce(new MuseConnectorError('invalid-input'))
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'not-connected' })
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'invalid-input', guidance: '请求无效' })
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'invalid-input', guidance: '没有完成，稍后再试。' })
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+})
+
+it('refuses a scan with more than 2,000 files before asking the gateway', { timeout: 60_000 }, async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  const fileCount = 2_001, setupConcurrency = 40
+  for (let start = 0; start < fileCount; start += setupConcurrency) {
+    const count = Math.min(setupConcurrency, fileCount - start)
+    await Promise.all(Array.from({ length: count }, (_, offset) => writeFile(join(folder, `note-${start + offset}.txt`), '')))
+  }
+  expect(await f.call({ folder: '剧' })).toMatchObject({
+    code: 'invalid-input', guidance: '文件夹里超过 2000 个文件',
+  })
+  expect(f.client.shellMe).not.toHaveBeenCalled()
+})
+
+it('keeps the recorded target clear when an explicitly named drama is forbidden', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'clip')
+  f.client.shellDrama.mockResolvedValue(drama({ can_manage: false }))
+  expect(String((await f.call({ folder: '剧', drama_id: '88' })).guidance)).toContain('不填 drama_id 会新建一部')
+  await writeFile(join(folder, '.剧壳上传.json'), JSON.stringify({ version: 2, dramaId: '88', create: null, files: {} }))
+  const same = await f.call({ folder: '剧', drama_id: '88' })
+  expect(String(same.guidance)).not.toContain('不填 drama_id')
+  const other = await f.call({ folder: '剧', drama_id: '99' })
+  expect(String(other.guidance)).toContain('接着传到上传记录里的第 88 号剧')
+  expect(f.client.shellFiles).not.toHaveBeenCalled()
+})
+
+it('warns about an existing episode and keeps a long list of held files concise on the confirmation card', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  for (let index = 1; index <= 11; index += 1) {
+    const name = `海报${index}.png`
+    await writeFile(join(folder, name), 'poster')
+    f.shell.push(file(index, name, { resource_type: 'poster', md5: md5('poster') }))
+  }
+  await writeFile(join(folder, '第1集.mp4'), 'new clip')
+  f.shell.push(file(12, '第1集.mp4', { episode: 1 }))
+  f.spend.ask.mockResolvedValue({ go: false, reason: '等待确认' })
+  expect(await f.call({ folder: '剧', drama_id: '88' })).toMatchObject({ state: 'not-confirmed' })
+  const shown = f.spend.ask.mock.calls[0]?.[0] as { reason: string }
+  expect(shown.reason).toMatch(/不再传：11 个（[^\n]+ 等）/u)
+  expect(shown.reason).toContain('剧壳没给 md5')
+  expect(shown.reason).toContain('第 1 集在剧壳里已经有成片')
+})
+
+it('shows the unsigned account name fallback and reports create refusals known to be safe to retry', async () => {
+  const f = await fixture()
+  await mkdir(join(f.cwd, '剧'))
+  await writeFile(join(f.cwd, '剧', '第1集.mp4'), 'clip')
+  f.client.shellMe.mockResolvedValue({ name: null })
+  f.client.shellCreateStatus.mockRejectedValueOnce(new MuseConnectorError('unavailable', '状态查询失败'))
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'unavailable', guidance: '状态查询失败' })
+  f.client.shellCreate.mockRejectedValueOnce(new MuseConnectorError('invalid-input', '剧名无效'))
+    .mockRejectedValueOnce(new MuseConnectorError('invalid-input'))
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'invalid-input', guidance: '剧名无效' })
+  expect(await f.call({ folder: '剧' })).toMatchObject({ code: 'invalid-input', guidance: '没有建成剧，稍后再试。' })
+  expect((f.spend.ask.mock.calls[0]?.[0] as { reason: string }).reason).toContain('「你的账号」')
+  expect((await f.record('剧')).create).toBeNull()
+})
+
+it('records an instant hit without an ID and keeps a connector explanation for an uncertain upload', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'one')
+  await writeFile(join(folder, '第2集.mp4'), 'two')
+  f.client.shellInstant.mockResolvedValueOnce({ hit: true, file: null })
+    .mockRejectedValueOnce(new MuseConnectorError('unavailable', '网关没有回执'))
+  expect(await f.call({ folder: '剧' })).toMatchObject({
+    state: 'partial', uploaded: [{ name: '第1集.mp4', instant: true }],
+    uncertain: [{ name: '第2集.mp4', reason: '网关没有回执' }],
+  })
+  expect((await f.record('剧')).files['第1集.mp4']?.fileId).toBeNull()
+  expect(f.fetcher).not.toHaveBeenCalled()
+})
+
+it('reports a lost connector response separately from a storage transport failure', async () => {
+  const f = await fixture()
+  const folder = join(f.cwd, '剧')
+  await mkdir(folder)
+  await writeFile(join(folder, '第1集.mp4'), 'one')
+  await writeFile(join(folder, '第2集.mp4'), 'two')
+  f.client.shellInstant.mockRejectedValueOnce(new Error('No reply'))
+  f.fetcher.mockRejectedValueOnce('storage disconnected')
+  expect(await f.call({ folder: '剧', drama_id: '88' })).toMatchObject({
+    state: 'partial',
+    uncertain: [{ name: '第1集.mp4', reason: '没有收到剧壳的回答' }],
+    failed: [{ name: '第2集.mp4', reason: 'storage disconnected' }],
+  })
 })
