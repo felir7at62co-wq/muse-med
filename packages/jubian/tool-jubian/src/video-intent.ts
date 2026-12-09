@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-user-questions'
 import { dirname, isAbsolute, join, relative, win32 } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
+import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { episodeNumber } from '@deepseek-ai/dsh-jubian-api'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
@@ -23,7 +24,8 @@ const grant = z.discriminatedUnion('kind', [
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.boolean(), startEpisode: z.number().nullable(),
-  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable() })
+  episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
+  latestOwnUpscaleInput: z.object({ id: z.string(), text: z.string() }).nullable() })
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
@@ -238,28 +240,38 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
   return { projectId, grant: { kind: 'episodes', first: episode, last: episode, pack: null, directory } }
 }
 
+function ownUpscaleInput(scope: Grant | null, message: UserMessage): State['latestOwnUpscaleInput'] {
+  if (scope?.kind !== 'episodes' || scope.first !== scope.last || scope.pack !== null || 'principal' in message.source) return null
+  const [part] = message.content
+  return message.content.length === 1 && part?.type === 'text' ? { id: message.id, text: part.text } : null
+}
+
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 5,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 6,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
-    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null }),
+    excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
+    latestOwnUpscaleInput: null }),
   apply(state, event) {
     if (event.seq < state.inherited) return state
     if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
-      startEpisode: null, episodeCount: null, scopeSourceId: null }
+      startEpisode: null, episodeCount: null, scopeSourceId: null, latestOwnUpscaleInput: null }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return state
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
     if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)
-      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) return state
+      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) {
+      // These messages leave the ordinary production grant intact, but are not a new HD allowance.
+      return state.latestOwnUpscaleInput === null ? state : { ...state, latestOwnUpscaleInput: null }
+    }
     const exclusion = /^(?:第(\d+)集(?:我|我们)(?:自己|手动)(?:做|制作)|(?:跳过|暂停)第(\d+)集)[。.!！]?$/u.exec(text)
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
-      human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
+      human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null, latestOwnUpscaleInput: null }
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
-      grantId: event.data.id, clarify: false }
+      grantId: event.data.id, clarify: false, latestOwnUpscaleInput: ownUpscaleInput(count.grant, event.data) }
     const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
@@ -267,7 +279,9 @@ export const paidVideoIntent = {
     const ready = state.messageId && clauses.some(s => readyClause.test(s)) && clauses.every(s =>
       readyClause.test(s) || /^不改\d+[pP]?就用\d+[pP]?$/u.test(s) || (outputClause.test(s) && !/提交|下单|付款|付费|[?？]/u.test(s)))
       ? { kind: 'prepared' as const, round: state.messageId } : undefined
-    return { ...state, human: true, grant: ready ?? brief?.grant ?? command(text), projectId: brief?.projectId ?? null, excluded: [],
+    const currentGrant = ready ?? brief?.grant ?? command(text)
+    return { ...state, human: true, grant: currentGrant, projectId: brief?.projectId ?? null, excluded: [],
+      latestOwnUpscaleInput: ownUpscaleInput(currentGrant, event.data),
       startEpisode: null, episodeCount: null, scopeSourceId: null,
       messageId: event.data.id, grantId: event.data.id, clarify: /^(?:请|现在|帮我|麻烦你|直接|把|将|开始|生成|提交|制作|重试)/u.test(text)
         && /生成|做成成片|提交视频|重试/u.test(text) && !/[?？]|不|只看|只绑|预览|手动|自己|假设|比如|如果|举例|“|"|[\d零〇一二两三四五六七八九十百千]+集/u.test(text) }

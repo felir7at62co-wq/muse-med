@@ -15,9 +15,10 @@ export const unattendedUpscaleBatchPrefix = 'unattended-episode-hd-'
 /** Read one unambiguous, separate HD ceiling in yuan from the original request. */
 export function separateUpscaleCents(text: string): number | undefined {
   const clauses = text.normalize('NFKC').split(/[。!?;,\n]/u).map(clause => clause.trim())
-  const limits = clauses.filter(clause => /(?:高清|1080p)[^。!?;,]*(?:\d\s*(?:元|CNY|USD|美元|EUR|欧元)|[¥$]\s*\d)/iu.test(clause))
-  if (limits.length !== 1) return undefined
-  const amount = /^(?:同源\s*)?(?:转高清|云高清|高清转码)\s*(?:另列|单列|单独计费)\s*(?:最多|不超过|上限(?:为)?)\s*¥?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|CNY)$/iu.exec(limits[0] ?? '')?.[1]
+  const [limit, ...otherLimits] = clauses.filter(clause => /(?:高清|1080p)[^。!?;,]*(?:\d\s*(?:元|CNY|USD|美元|EUR|欧元)|[¥$]\s*\d)/iu.test(clause))
+  if (limit === undefined || otherLimits.length !== 0) return undefined
+  const amount = /^(?:同源\s*)?(?:转高清|云高清|高清转码)\s*(?:另列|单列|单独计费)\s*(?:最多|不超过|上限(?:为)?)\s*¥?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|CNY)$/iu
+    .exec(limit)?.[1]
   return amount === undefined ? undefined : budgetCents(amount)
 }
 
@@ -33,15 +34,13 @@ function unattendedUpscaleConsent(ctx: Context, agent: Agent, state: VideoIntent
   const coordinator = service as { isUnattendedProduction?(worker: Agent): boolean }
   if (coordinator.isUnattendedProduction?.(agent) !== true
     || [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(message => message.source.kind === 'user')) return undefined
-  const event = agent.session.ownEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
-  const source = event?.type === 'user/message' ? event.data : undefined
-  if (source?.source.kind !== 'user' || 'principal' in source.source
-    || state?.messageId !== source.id || state.grantId !== source.id || state.projectId !== scriptId || !state.cwd
+  const source = state?.latestOwnUpscaleInput
+  if (!state || !source || state.messageId !== source.id || state.grantId !== source.id || state.projectId !== scriptId || !state.cwd
     || !sameVideoProjectDirectory(state.cwd, projectDir)) return undefined
   const grant = state.grant
   if (grant?.kind !== 'episodes' || grant.first !== grant.last || grant.pack !== null
     || grant.directory !== undefined && !sameVideoProjectDirectory(grant.directory, projectDir)) return undefined
-  const text = source.content.length === 1 && source.content[0]?.type === 'text' ? source.content[0].text : ''
+  const { text } = source
   const hasExactSources = /(?:来源任务|原任务|source[_ ](?:task[_ ]?)?ids?)\s*[:：=]?\s*(?:\[|\d)/iu.test(text)
   if (separateUpscaleCents(text) !== cents || hasExactSources) return undefined
   return { episode: grant.first, authorization: { kind: 'user-message', reference: agent.session.id + '/' + source.id, text } }
