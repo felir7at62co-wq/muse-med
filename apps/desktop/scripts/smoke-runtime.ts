@@ -516,10 +516,11 @@ export function apply(ctx) {
           throw new Error('desktop runtime: missing WeChat helper ' + script)
         }
       }
-      if (process.platform === 'win32') {
-        const ocrBridge = join(root, 'node_modules', '@deepseek-ai', 'dsh-tool-video-inspect', 'scripts', 'ocr_bridge.ps1')
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        const script = process.platform === 'win32' ? 'ocr_bridge.ps1' : 'ocr_bridge.py'
+        const ocrBridge = join(root, 'node_modules', '@deepseek-ai', 'dsh-tool-video-inspect', 'scripts', script)
           .replace(/([\\\\/])app\.asar([\\\\/])/u, '$1app.asar.unpacked$2')
-        if (!existsSync(ocrBridge)) throw new Error('desktop runtime: missing packaged video OCR bridge')
+        if (!existsSync(ocrBridge)) throw new Error('desktop runtime: missing packaged video OCR bridge ' + script)
       }
       if (!existsSync(join(productSkills, 'audio-transcribe', 'scripts', 'transcribe.py'))) {
         throw new Error('desktop runtime: missing shared Muse transcription script')
