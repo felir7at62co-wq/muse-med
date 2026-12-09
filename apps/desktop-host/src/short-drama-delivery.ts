@@ -234,7 +234,8 @@ export async function validateShortDramaDelivery(
       }
       const before = await digest(selected, signal)
       const draftChanges = await validateShortDramaDelivery(
-        [staged], signal, registered, contentVerifier, fontsDir, unattended, currentDraftRequired, requireReviewComplete, archive, deferListening,
+        [staged], signal, registered, contentVerifier, fontsDir, unattended,
+        currentDraftRequired, requireReviewComplete, archive, deferListening,
       )
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
