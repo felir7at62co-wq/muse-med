@@ -255,6 +255,27 @@ it.runIf(process.platform === 'win32')('refuses to publish when the native Windo
   expect(await readdir(cwd)).toEqual([])
 })
 
+it.each(['partial enforcement', 'sandbox unavailable'] as const)(
+  'refuses to write an attachment before starting a process with %s', async (cause) => {
+    const { ctx, cwd, client, run } = await attachmentFixture()
+    const data = Buffer.from('attachment\n'), mime = 'application/octet-stream'
+    client.download.mockImplementation(async (_id, _index, save) => ({
+      path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+    }))
+    const confinement = vi.spyOn(ctx.sandbox, 'confine')
+    if (cause === 'partial enforcement') {
+      confinement.mockImplementationOnce(async argv => ({ argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [] }))
+    } else {
+      confinement.mockRejectedValueOnce(new Error('Fixture confinement unavailable'))
+    }
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+    expect(confinement).toHaveBeenCalledTimes(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await readdir(cwd)).toEqual([])
+  },
+)
+
 it('refuses a read-only workspace before requesting the attachment', async () => {
   const { cwd, client, run } = await attachmentFixture('read-only')
   expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_READ_ONLY' })
