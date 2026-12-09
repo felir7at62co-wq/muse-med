@@ -894,6 +894,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
     const projection = await registerGenerationWatchDelivery(scope)
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
+    scope.provide('jubianNativeWatchRunForNotice', deliver.activeRun)
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
         store: watchStore,

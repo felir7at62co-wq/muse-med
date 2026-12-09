@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -527,6 +527,93 @@ describe('unattended Main Session', () => {
     expect(JSON.stringify(manualBrief)).not.toContain('register-scope')
     expect(questions).toBe(1)
   })
+
+  it.each(['owned run', 'different run', 'no live lease', 'newer revision', 'manual task', 'delivery rejected', 'lease revoked'] as const)(
+    'reattaches only a verified watch report for that revision: %s', async (scenario) => {
+      const steps = new Map<number, number>()
+      const run = 'a'.repeat(64)
+      const noticeId = '0876c48a-9d49-4010-9149-1d812346e839'
+      let taskId: string
+      let providerCalls = 0
+      let completionChecks = 0
+      let holdsWatch = true
+      const script: Script = Array.from({ length: 36 }, () => (options) => {
+        const input = options.messages.findLast(message => message.role === 'user'
+          && (message.source?.kind === 'jubian-generation-watch'
+            || (message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')))
+        if (input?.source?.kind === 'jubian-generation-watch') {
+          if (options.messages.some(message => message.role === 'tool' && message.toolCallId === 'late-delivery')) return textResponse('已回报')
+          return toolCallResponse('late-delivery', 'coordinator_report', {
+            task_id: taskId, revision: 1, outcome: 'completed', summary: '同一次制作完成，保留原模型和原任务。',
+          })
+        }
+        const source = input?.source
+        if (source?.kind !== 'muse-coordination') return textResponse('已记录')
+        taskId = source.taskId
+        const step = (steps.get(source.revision) ?? 0) + 1
+        steps.set(source.revision, step)
+        if (source.revision === 1 && step === 1) return toolCallResponse('original-send', 'jubian_storyboard', { method: 'submit_video' })
+        if (step !== (source.revision === 1 ? 2 : 1)) return textResponse('等待原后台回执')
+        return toolCallResponse(`wait-${source.revision}`, 'coordinator_report', {
+          task_id: taskId, revision: source.revision, outcome: 'blocked', summary: '远端生成仍在运行，尚未交付。',
+        })
+      })
+      const test = await fixture({ unattended: false }, script)
+      test.ctx.tools.register(defineTool({
+        name: 'jubian_storyboard', description: 'Register one isolated provider receipt',
+        parameters: { method: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, output) => [{ type: 'text', text: output }],
+          preserveBodyMeta: true, presentationMeta: args => ({ generationWatchId: run, submission: { method: args.method } }) },
+        async execute() { providerCalls++; return 'one verified isolated provider task' },
+      }))
+      test.ctx.provide('jubianNativeWatchRunForNotice', (_agent, id) => {
+        if (id !== noticeId || !holdsWatch || scenario === 'no live lease') return undefined
+        return scenario === 'different run' ? 'b'.repeat(64) : run
+      })
+      test.ctx.on('deliverables/validate-completion', async () => {
+        completionChecks++
+        if (scenario === 'delivery rejected') throw new Error('Strict delivery is incomplete')
+        if (scenario === 'lease revoked') holdsWatch = false
+      })
+      async function human(text: string) {
+        test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+        await test.main.whenIdle()
+      }
+      await human(scenario === 'manual task' ? '第10集手动制作，遇到问题问我。' : '请派发一个无人值守制作任务，只做第10集。')
+      const first = await test.service.dispatch(test.main, request)
+      const blocked = await waitTask(test, row => row.id === first.id && latest(row).status === 'blocked')
+      const sid = latest(blocked).sessionId
+      if (scenario === 'newer revision') {
+        await human('请派发无人值守制作任务，只处理新的修订。')
+        await test.service.dispatch(test.main, { ...request, key: 'revised', sessionId: sid, taskId: first.id, expectedRevision: 1 })
+        await waitTask(test, row => row.id === first.id && latest(row).revision === 2 && latest(row).status === 'blocked')
+      }
+      const worker = test.ctx.agents.get(sid)
+      if (worker === undefined) throw Error('Worker fixture missing')
+      worker.followup({ ...createUserMessage({
+        source: { kind: 'jubian-generation-watch', form: 'notice', summary: '原任务已完成' },
+        content: [{ type: 'text', text: '已持有原后台回执。' }],
+      }), id: MessageId(noticeId) })
+      await worker.whenIdle()
+      const history = (await test.ctx.sessionQuery.readSession(sid)).events
+      const late = history.find(e => e.type === 'tool/result' && e.data.message.toolCallId === 'late-delivery')
+      if (late?.type !== 'tool/result') throw Error('Expected the late report result')
+      expect(providerCalls).toBe(1)
+      expect(completionChecks).toBe(['owned run', 'delivery rejected', 'lease revoked'].includes(scenario) ? 1 : 0)
+      if (scenario === 'owned run') {
+        expect(late.data.message.isError).toBe(false)
+        const done = await waitTask(test, row => row.id === first.id && latest(row).status === 'completed')
+        expect(done.attempts).toHaveLength(1)
+        expect(latest(done).sessionId).toBe(sid)
+        expect(await receipts(test, first.id)).toContain('同一次制作完成')
+      } else {
+        expect(late.data.message.isError).toBe(true)
+        expect(JSON.stringify(late.data.message.content)).toContain(scenario === 'delivery rejected'
+          ? 'Strict delivery is incomplete' : 'No current assignment belongs to this worker')
+        const recorded = test.service.list(test.main.id).find(row => row.id === first.id)
+        expect(recorded?.attempts.map(row => row.status)).toEqual(scenario === 'newer revision' ? ['blocked', 'blocked'] : ['blocked'])
+      }
+    })
 
   it('denies questions to Main and to an assigned worker, but not to another Session', async () => {
     let asked = 0
