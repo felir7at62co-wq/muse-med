@@ -2,6 +2,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import * as Atomic from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError } from '../src/generation.ts'
@@ -10,6 +11,8 @@ import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
 import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
+
+vi.mock('@deepseek-ai/dsh-atomic-write', async importOriginal => ({ ...await importOriginal<typeof Atomic>() }))
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
 afterEach(async () => {
@@ -892,4 +895,55 @@ it('stops on a shot refused for a failed portrait nobody confirmed, then names i
   await batches.start(again, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
   expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
+})
+
+it('points to the uncertain shot after earlier shots completed and a read-back still cannot confirm it', async () => {
+  const { client, submitted } = gateway()
+  const submit = client.submit.getMockImplementation()
+  if (!submit) throw new Error('Fixture gateway submission implementation missing')
+  client.submit.mockImplementation(async (...args) => {
+    if (args[2].prompt === '第1集第2镜') throw new MuseGenerationError('uncertain')
+    return await submit(...args)
+  })
+  const { batches } = await setup(client)
+  const initial = await started(batches, [episode('1', [5, 5])])
+  expect(await settled(batches, initial.batch_id)).toMatchObject({ totals: { done: 1, uncertain: 1 } })
+
+  const draft = await batches.replan(initial.batch_id, {})
+  await batches.start(draft, { sessionId: 'session-1', cwd: '/work' })
+  expect(await settled(batches, initial.batch_id)).toMatchObject({
+    state: 'stopped', stop: { reason: 'uncertain', episode: '1', shot: '2' }, totals: { done: 1, uncertain: 1 },
+  })
+  expect(keys(submitted, initial.batch_id)).toEqual(['-1'])
+})
+
+it('drops an awaiting batch while its edited quote is queued behind a write', async () => {
+  const { client } = gateway()
+  const { batches, folder } = await setup(client)
+  const id = videoBatchId(undefined)
+  const draft = await batches.plan({ batchId: id, project: '雨夜', params: PARAMS, seconds: 5, episodes: [episode('1', [5])] })
+  const entered = Promise.withResolvers<undefined>(), release = Promise.withResolvers<undefined>()
+  const original = Atomic.writeFileAtomic
+  const write = vi.spyOn(Atomic, 'writeFileAtomic').mockImplementationOnce(async (...args) => {
+    entered.resolve(undefined)
+    await release.promise
+    await original(...args)
+  })
+  const first = batches.quote(draft), pending: Promise<unknown>[] = [first]
+  try {
+    await Promise.race([entered.promise, first.then(() => { throw new Error('The initial quote did not enter its write') })])
+    const edited = await batches.edit(id, { resolution: '480p' })
+    const saving = batches.quote(edited), dropping = batches.stop(id)
+    pending.push(saving, dropping)
+    release.resolve(undefined)
+    await expect(dropping).resolves.toBe('dropped')
+    await saving
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(await readdir(folder)).not.toContain(`${id}.json`)
+    expect(client.submit).not.toHaveBeenCalled()
+  } finally {
+    release.resolve(undefined)
+    await Promise.allSettled(pending)
+    write.mockRestore()
+  }
 })
