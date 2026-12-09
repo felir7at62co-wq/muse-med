@@ -902,7 +902,8 @@ it('points to the uncertain shot after earlier shots completed and a read-back s
   const submit = client.submit.getMockImplementation()
   if (!submit) throw new Error('Fixture gateway submission implementation missing')
   client.submit.mockImplementation(async (...args) => {
-    if (args[2].prompt === '第1集第2镜') throw new MuseGenerationError('uncertain')
+    const body = args[2]
+    if ('prompt' in body && body.prompt === '第1集第2镜') throw new MuseGenerationError('uncertain')
     return await submit(...args)
   })
   const { batches } = await setup(client)
