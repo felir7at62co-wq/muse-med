@@ -479,6 +479,30 @@ it('refuses to publish when sandbox service disappears after the workspace reche
   expect(await readdir(cwd)).toEqual([])
 })
 
+it.each(['partial enforcement', 'sandbox unavailable'] as const)(
+  'refuses attachment publication before starting a process with %s', async (cause) => {
+    const { ctx, cwd, client, run } = await attachmentFixture()
+    const data = Buffer.from('fixture attachment'), mime = 'application/octet-stream'
+    client.download.mockImplementation(async (_id, _index, save) => ({
+      path: await save({ data, mime, extension: 'log' }), bytes: data.byteLength, mime,
+    }))
+    const confinement = vi.spyOn(ctx.sandbox, 'confine')
+    if (cause === 'partial enforcement') {
+      confinement.mockImplementationOnce(async argv => ({
+        argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+      }))
+    } else {
+      confinement.mockRejectedValueOnce(new Error('fixture confinement unavailable'))
+    }
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+
+    expect((await run()).value).toMatchObject({ state: 'failed', code: 'MUSE_FEEDBACK_SANDBOX_UNAVAILABLE' })
+    expect(confinement).toHaveBeenCalledTimes(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(await readdir(cwd)).toEqual([])
+  },
+)
+
 it('keeps a published file discoverable when waiting for the helper fails', async () => {
   const { ctx, cwd, client, run } = await attachmentFixture()
   useFullProviderFixture(ctx)
