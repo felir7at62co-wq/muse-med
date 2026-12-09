@@ -596,7 +596,8 @@ it('preserves measured landscape typography without enforcing the portrait face'
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
 })
 
-async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true, mode?: { unattended: boolean }) {
+async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true,
+  mode?: { unattended: boolean; unattendedAgent?: boolean }) {
   const ctx = new Context(); cleanups.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(f.root).href + '/'
   await ctx.plugin(Loader); await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(AgentRegistry)
@@ -604,7 +605,7 @@ async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServic
   ctx.loader.builtins.include = Include
   await ctx.plugin(LocalFileSystem, { cwd: f.root }); await ctx.plugin(SessionProjections)
   await ctx.plugin(WorkingDirectory, { defaultDirectory: f.root })
-  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode } as never)
+  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode, isUnattendedProduction: () => mode.unattendedAgent === true } as never)
   if (evidenceServices) await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: f.root })
   const readReviews = evidenceServices ? await installReviewState(ctx) : undefined
   if (evidenceServices) await installSourceQaState(ctx)
@@ -774,6 +775,37 @@ it('verifies a formally staged serial delivery only with the matching project, e
   await writeFile(f.subtitle, 'changed subtitle')
   await expect(verify()).resolves.toBeUndefined()
   await expect(verify({ archive })).resolves.toBeUndefined()
+})
+
+it('rechecks missing listening and strict speech evidence in every scoped delivery exit', async () => {
+  const f = await fixture(), mode = { unattended: false, unattendedAgent: true }, h = await formalHost(f, true, mode)
+  f.review.entry.audio = 'unverified'
+  Object.assign(f.review.entry.content_review.audio, { status: 'unverified', session_id: undefined, question_call_id: undefined, ranges: [] })
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, deferListening: true })
+  expect(contentReview.pending).toEqual([LISTENING_PENDING])
+  const base = await readFixture<Record<string, unknown>>(f.receipt)
+  const staged = { ...base, content_review: contentReview, speech_evidence_sha256: sha('fixture strict speech comparison') }
+  await f.json(f.receipt, staged)
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    const result = await h.execute(name, f.video)
+    expect(result.isError, JSON.stringify(result.error)).toBe(false)
+  }
+  for (const receipt of [{ ...staged, speech_evidence_sha256: undefined }, { ...staged, speech_pending: ['已发现音画错位'] }]) {
+    await f.json(f.receipt, receipt)
+    expect(JSON.stringify(await h.execute('present', f.video))).toContain('顺延试听前须完成当前成片的严格声文检查')
+  }
+  await f.json(f.receipt, { ...staged, content_review: { ...contentReview, pending: undefined } })
+  expect(JSON.stringify(await h.execute('send_file', f.video))).toContain('内容审查或实际观察文件与归档时不同')
+  await f.json(f.receipt, staged)
+  mode.unattendedAgent = false
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    const result = await h.execute(name, f.video)
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain('CONTENT_REVIEW_PENDING')
+  }
 })
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {

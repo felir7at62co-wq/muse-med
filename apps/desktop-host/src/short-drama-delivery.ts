@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-session-coordinator'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
-  unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
+  isTaskUnattended, LISTENING_PENDING, unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
@@ -23,7 +23,7 @@ const absolute = z.string().refine(isAbsolute)
 const candidate = z.object({ version: z.literal(1), status: z.literal('candidate'), episode: z.string().regex(/^\d{2,}$/u),
   video: absolute, draft: absolute, sha256: hash, working_output: absolute,
   render_source_sha256: hash, draft_source_sha256: hash,
-  speech_pending: z.unknown().optional(),
+  speech_evidence_sha256: z.unknown().optional(), speech_pending: z.unknown().optional(),
   draft_font: z.object({ snapshot_path: absolute, snapshot_sha256: hash }).optional(),
   content_review: z.object({ path: absolute, sha256: hash,
     files: z.array(z.object({ path: absolute, sha256: hash })).min(1),
@@ -207,13 +207,15 @@ function stagedUploadSource(file: string, project: string): string | undefined {
  * @param unattended - Host runs without a person: the receipt's pending review items are re-derived and must match.
  * @param currentDraftRequired - The operator explicitly requires the current native draft to match the staged video.
  * @param requireReviewComplete - Serial production only advances after all pending reviews are resolved.
+ * @param archive - Evidence that identifies the exact artifacts staged in this Session.
+ * @param deferListening - Actual caller belongs to a verified unattended production task.
  * @returns Modified draft statuses without revoking unchanged, verified MP4s; undefined when none changed.
  */
 export async function validateShortDramaDelivery(
   files: readonly string[], signal: AbortSignal,
   registered: ReadonlyMap<string, string> = new Map(), contentVerifier?: ContentReviewVerifier,
   fontsDir = process.env.MUSE_FONTS_DIR, unattended = false, currentDraftRequired = false, requireReviewComplete = false,
-  archive?: SerialDeliveryEvidence['archive'],
+  archive?: SerialDeliveryEvidence['archive'], deferListening = false,
 ): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
   const modifiedDrafts: { episode: string; draft: string; status: 'modified_unverified' }[] = []
   for (const file of files) {
@@ -232,7 +234,7 @@ export async function validateShortDramaDelivery(
       }
       const before = await digest(selected, signal)
       const draftChanges = await validateShortDramaDelivery(
-        [staged], signal, registered, contentVerifier, fontsDir, unattended, currentDraftRequired, requireReviewComplete, archive,
+        [staged], signal, registered, contentVerifier, fontsDir, unattended, currentDraftRequired, requireReviewComplete, archive, deferListening,
       )
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
@@ -274,6 +276,7 @@ export async function validateShortDramaDelivery(
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.slice(1).map(clip => clip.start_us / 1_000_000),
       path: receipt.content_review.path, ...(unattended ? { unattended: true } : {}),
+      ...(deferListening && !unattended ? { deferListening: true } : {}),
       ...(contentVerifier === undefined ? {} : { verifier: contentVerifier }) })
     if (content.sha256 !== receipt.content_review.sha256
       || JSON.stringify(content.files) !== JSON.stringify(receipt.content_review.files)
@@ -283,6 +286,13 @@ export async function validateShortDramaDelivery(
     if (requireReviewComplete && (content.pending?.length || receipt.speech_pending !== undefined
       && !(Array.isArray(receipt.speech_pending) && receipt.speech_pending.length === 0))) {
       throw Error('short_drama_delivery_content: 本集尚有待完成的内容或对白复核。')
+    }
+    if (!unattended && deferListening && content.pending?.includes(LISTENING_PENDING)) {
+      const pending = receipt.speech_pending
+      const speechComplete = pending === undefined || (Array.isArray(pending) && pending.length === 0)
+      if (!hash.safeParse(receipt.speech_evidence_sha256).success || !speechComplete) {
+        throw Error('short_drama_delivery_content: 顺延试听前须完成当前成片的严格声文检查。')
+      }
     }
     const inputs = new Set(source.input_files.flatMap(input => input.sha256 === null ? [] : [input.sha256]))
     if ([render.timeline_sha256, render.subtitle_sha256, render.master_audio_sha256, ...render.videos.map(row => row.sha256)]
@@ -450,7 +460,9 @@ export function installShortDramaDelivery(ctx: Context): void {
   }
   ctx.effect(() => () => { registered.clear() })
   ctx.on('deliverables/validate', async (files, signal) => {
-    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+    const owner = ctx.get('agents')?.currentInitiator()
+    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined,
+      unattendedReviewMode(ctx), false, false, undefined, isTaskUnattended(ctx, owner))
   })
   ctx.on('jubian/verify-serial-video-delivery', async ({ session, projectDir, scriptId, episode, file, signal, archive }) => {
     try {
@@ -481,9 +493,13 @@ export function installShortDramaDelivery(ctx: Context): void {
       + '或用 blocked 上报待处理项：' + missing.join('、'))
     if (assignment !== undefined) {
       const requirement = shortDramaDraftRequirement(await assignment.originalMessages())
-      if (requirement !== undefined) await validateAssignedDrafts(events, briefSeq, cwd, requirement, assignment.signal,
-        (file, project) => validateShortDramaDelivery([file], assignment.signal, new Map([[pathKey(file), project]]),
-          verifier(assignment.signal, assignment.session), undefined, unattendedReviewMode(ctx), true))
+      if (requirement !== undefined) {
+        const owner = ctx.get('agents')?.get(assignment.session.id)
+        const deferListening = owner?.session === assignment.session && isTaskUnattended(ctx, owner)
+        await validateAssignedDrafts(events, briefSeq, cwd, requirement, assignment.signal,
+          (file, project) => validateShortDramaDelivery([file], assignment.signal, new Map([[pathKey(file), project]]),
+            verifier(assignment.signal, assignment.session), undefined, unattendedReviewMode(ctx), true, false, undefined, deferListening))
+      }
     }
   })
   ctx.on('tools/execute', async (exec, next) => {
@@ -492,7 +508,7 @@ export function installShortDramaDelivery(ctx: Context): void {
       if (args.success) {
         const path = resolve(exec.agent?.session.header.cwd ?? process.cwd(), args.data.path)
         await validateShortDramaDelivery([path], exec.signal, registered, verifier(exec.signal, exec.agent?.session),
-          undefined, unattendedReviewMode(ctx))
+          undefined, unattendedReviewMode(ctx), false, false, undefined, isTaskUnattended(ctx, exec.agent))
       }
     }
     const result = await next()
