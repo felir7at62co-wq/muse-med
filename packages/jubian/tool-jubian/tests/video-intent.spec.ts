@@ -665,3 +665,83 @@ it('offers a Host confirmation only for exact same-project previews and binds ap
     await expect(assertPaidVideoIntent(ui, projection(s), operator, target, root, approved)).rejects.toThrow('没有覆盖')
   }
 })
+
+it('binds natural named and final-script requests to the original project and exact episode', async () => {
+  const project = await ledger(), root = await ledger()
+  const config = join(project, 'project_config.json')
+  await writeFile(config, JSON.stringify({ jubian_script_id: 7753, project_bible: { title: '雪夜拾金' } }))
+  const target: VideoPaymentTarget = { projectDir: project, scriptId: 7753, episode: 11 }
+  for (const text of ['生成雪夜的第11集', '生成《雪夜拾金》的第11集',
+    '照定稿把第11集做完，交付成片和同版剪映草稿', '请启动无人值守制作任务。生成第11集', '把第11集做完']) {
+    const instruction = state(text, blank(project))
+    expect(instruction.grant).toMatchObject({ kind: 'episodes', first: 11, last: 11, pack: null })
+    captureEpisodeContext(root, operator.id, instruction)
+    await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, target, root)).resolves.toBeUndefined()
+    await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, { ...target, episode: 12 }, root)).rejects.toThrow('没有覆盖')
+    await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, { ...target, scriptId: 7241 }, root)).rejects.toThrow()
+  }
+  const other = state('生成隔壁剧的第11集', blank(project))
+  captureEpisodeContext(root, operator.id, other)
+  await expect(assertPaidVideoIntent(ctx, projection(other), operator, target, root)).rejects.toThrow('核实')
+})
+
+it('uses the requested HappyWan 480p for an exact natural episode range', async () => {
+  const project = await ledger(), root = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+  const instruction = state('用 HappyWan 480p 无人值守生成第45至46集，不转高清', blank(project))
+  const target: VideoPaymentTarget = { projectDir: project, scriptId: 7753, episode: 45,
+    model: { modelId: 'happywan', resolution: '480p' } }
+  captureEpisodeContext(root, operator.id, instruction)
+  await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, target, root)).resolves.toBeUndefined()
+  await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, { ...target, episode: 46 }, root)).resolves.toBeUndefined()
+  for (const text of [
+    '按剧本从第44集做到第46集，用 HappyWan 480p 无人值守制作，单集预算30元，交付成片和草稿',
+    '按默认交付标准，用 HappyWan 480p 无人值守做完这部剧第 44～46 集，每集预算 30 元，无需转高清。',
+  ]) {
+    const full = state(text, blank(project))
+    captureEpisodeContext(root, operator.id, full)
+    for (const episode of [44, 45, 46]) {
+      await expect(assertPaidVideoIntent(ctx, projection(full), operator, { ...target, episode }, root)).resolves.toBe(3000)
+    }
+    for (const episode of [43, 47]) {
+      await expect(assertPaidVideoIntent(ctx, projection(full), operator, { ...target, episode }, root)).rejects.toThrow('没有覆盖')
+    }
+  }
+  for (const mismatch of [{ projectDir: project, scriptId: 7753, episode: 45 }, { ...target, episode: 47 },
+    { ...target, model: { modelId: 'happywan', resolution: '1080p' } },
+    { ...target, model: { modelId: 'seedance2.5', resolution: '480p' } }]) {
+    await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, mismatch, root)).rejects.toThrow('没有覆盖')
+  }
+})
+
+it('keeps a short submit reply within an existing verified grant without manufacturing a new one', async () => {
+  const project = await ledger(), root = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+  const target: VideoPaymentTarget = { projectDir: project, scriptId: 7753, episode: 11 }
+  const original = state('生成第11集', blank(project))
+  captureEpisodeContext(root, operator.id, original)
+  const approved = state('那你提交啊', original)
+  expect(approved.grantId).toBe(original.grantId)
+  await expect(assertPaidVideoIntent(ctx, projection(approved), operator, target, root)).resolves.toBeUndefined()
+  await expect(assertPaidVideoIntent(ctx, projection(approved), operator, { ...target, episode: 12 }, root)).rejects.toThrow('没有覆盖')
+  const moved = paidVideoIntent.apply(approved, { seq: SessionSeq(1), time: 1, type: 'working-directory/change',
+    data: { cwd: directory } })
+  expect(state('那你提交啊', moved).grant).toBeNull()
+  const uncaptured = state('那你提交啊', state('生成第11集', blank(project)))
+  captureEpisodeContext(root, operator.id, uncaptured)
+  await expect(assertPaidVideoIntent(ctx, projection(uncaptured), operator, target, root)).rejects.toThrow('核实')
+  for (const prior of ['', '先只预览第11集', '撤回刚才的生成授权']) {
+    expect(state('那你提交啊', state(prior, blank(project))).grant).toBeNull()
+  }
+})
+
+it.each([
+  '生成雪夜的第11集吗？', '“生成雪夜的第11集”是示例', '生成雪夜的第11集，先只预览',
+  '照定稿把第11集做完，等我确认后再提交', '照定稿把第11集做完，另外生成第12集',
+  '请启动无人值守制作任务。生成第11集。暂停提交',
+  '用 HappyWan 480p 无人值守生成第45至46集，先给我报价',
+  '按默认交付标准，用 HappyWan 480p 无人值守做完这部剧第 44～46 集，只核对报价，无需转高清。',
+  '按默认交付标准，用 HappyWan 480p 无人值守做完这部剧第 44～46 集，每集预算 30 元，先不要提交。',
+])('never infers approval from a question, quotation or preparation condition: %s', (text) => {
+  expect(state(text).grant).toBeNull()
+})

@@ -14,11 +14,14 @@ import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
 
+const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string() })
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
   z.object({ kind: z.literal('prepared'), round: z.string() }),
   z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(),
-    directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional() }),
+    directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional(),
+    boundProjectRequired: z.literal(true).optional(), projectName: z.string().optional(),
+    model: requestedVideoModel.optional(), episodeBudgetCents: z.number().int().positive().optional() }),
   z.object({ kind: z.literal('storyboard'), id: z.number() }),
   z.object({ kind: z.literal('retry'), id: z.number() }),
 ])
@@ -30,12 +33,13 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   grantId: z.string().nullable(), clarify: z.boolean(), startEpisode: z.number().nullable(),
   episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
   serialPresentations: z.record(z.string(), z.object({ file: z.string(), seq: z.number(), archive: archiveProof.optional() })),
-  candidateStageCalls: z.record(z.string(), stageRequest) })
+  candidateStageCalls: z.record(z.string(), stageRequest), retainBoundGrant: z.boolean() })
 type State = z.infer<typeof stateSchema>
 type Grant = z.infer<typeof grant>
 type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
 
-const projectConfig = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]) })
+const projectConfig = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]),
+  project_bible: z.object({ title: z.string().optional().catch(undefined) }).optional().catch(undefined) })
 const presentedEvent = z.object({
   type: z.literal('deliverables/presented'),
   data: z.object({ files: z.array(z.object({ path: z.string() })) }),
@@ -84,7 +88,8 @@ declare module '@deepseek-ai/cordis' {
  * @param state - Newly folded operator message with an active grant, episode start or count.
  */
 export function captureEpisodeContext(root: string, sessionId: string, state: State): void {
-  if (!state.cwd || !state.grantId || (!state.grant && state.startEpisode === null && state.episodeCount === null)) return
+  if (!state.cwd || !state.grantId || state.retainBoundGrant
+    || (!state.grant && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
     const fd = openSync(join(state.cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
@@ -94,6 +99,12 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
     const parsed = projectConfig.parse(JSON.parse(bytes.subarray(0, length).toString('utf8').replace(/^\uFEFF/u, '')))
     const projectId = Number(parsed.jubian_script_id)
     if (!Number.isSafeInteger(projectId) || projectId < 1) return
+    if (state.grant?.kind === 'episodes' && state.grant.projectName !== undefined) {
+      const name = state.grant.projectName
+      const title = productionText(parsed.project_bible?.title ?? '').toLowerCase()
+      const directory = productionText(basename(win32.basename(state.cwd))).toLowerCase()
+      if (name !== title && name !== directory && !(name.length >= 2 && title.startsWith(name))) return
+    }
     mkdirSync(contextDirectory(root), { recursive: true })
     // Exclusive creation preserves the first binding. Quoted text permits exact comparison even after a truncated write.
     writeFileSync(contextPath(root, sessionId, state.grantId), JSON.stringify(String(projectId)), { flag: 'wx', mode: 0o600 })
@@ -148,6 +159,58 @@ function command(text: string): Grant | null {
   const packText = match[3] ?? match[4], pack = packText === undefined ? null : Number(packText)
   return Number.isSafeInteger(first) && first > 0 && Number.isSafeInteger(last) && last >= first
     && (pack === null || (Number.isSafeInteger(pack) && pack > 0 && first === last)) ? { kind: 'episodes', first, last, pack } : null
+}
+
+function naturalEpisodeOrder(text: string): Grant | undefined {
+  const clauses = text.split(/[。,;\n]/u).map(clause => clause.trim()).filter(Boolean)
+  let action = clauses.shift()?.replace(/^(?:请|麻烦)(?:你)?\s*/u, '') ?? ''
+  const heading = /^(?:启动|开始|派发)无人值守制作任务$/u.test(action)
+  if (heading) action = clauses.shift() ?? ''
+  if (action === '按默认交付标准') action = clauses.shift() ?? ''
+  const modelPrefix = /^(?:使用|用)\s*HappyWan\s*480p\s*/iu
+  const modelInAction = modelPrefix.exec(action)
+  if (modelInAction) action = action.slice(modelInAction[0].length)
+  action = action.replace(/^(无人值守)?做完这部剧(?=第)/u, (_verb, mode: string | undefined) => (mode ?? '') + '做完')
+  const modelClause = clauses.find(clause => /^(?:使用|用)\s*HappyWan\s*480p(?:\s*无人值守制作)?$/iu.test(clause))
+  const model = modelInAction || modelClause ? { modelId: 'happywan', resolution: '480p' } : undefined
+  const named = /^生成(?:《([^《》]+)》的?|([\p{L}\p{N}·_-]{2,40})的)第\s*(\d+)\s*集$/u.exec(action)
+  const fromScript = /^(?:按|照)(?:已)?定稿(?:剧本)?(?:把|将)?第\s*(\d+)\s*集(?:做完|制作完成|做成成片|做成可交付的?成片)$/u.exec(action)
+    ?? /^(?:按|照)(?:已)?定稿(?:剧本)?(?:制作|生成)第\s*(\d+)\s*集(?:并交付)?$/u.exec(action)
+  const range = /^(?:按|照)(?:已)?(?:定稿(?:剧本)?|剧本)从第\s*(\d+)\s*集(?:做到|制作到|生成到)第\s*(\d+)\s*集$/u.exec(action)
+  const commandScope = command(action)
+  const episodes = commandScope?.kind === 'episodes' ? commandScope : undefined
+  const first = Number(named?.[3] ?? fromScript?.[1] ?? range?.[1] ?? episodes?.first)
+  const last = Number(range?.[2] ?? (named || fromScript ? first : episodes?.last))
+  if (!Number.isSafeInteger(first) || first < 1 || !Number.isSafeInteger(last) || last < first
+    || (!heading && !model && !named && !fromScript && !range && clauses.length === 0)
+    || (episodes !== undefined && episodes.pack !== null)) return
+  let serialDelivery: true | 'candidate' | undefined
+  let episodeBudgetCents: number | undefined
+  for (const clause of clauses) {
+    if (clause === modelClause || /^(?:交付成片(?:(?:和|与|及|、)(?:同版)?(?:剪映)?草稿)?|(?:不|无需)转高清)$/u.test(clause)) continue
+    const budget = /^(?:每集|单集)(?:基础视频)?预算(?:上限(?:为)?|不超过|最多)?\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
+    if (budget && episodeBudgetCents === undefined) {
+      const cents = Number(budget[1]) * 100 + Number((budget[2] ?? '').padEnd(2, '0'))
+      if (!Number.isSafeInteger(cents) || cents < 1) return
+      episodeBudgetCents = cents
+      continue
+    }
+    if (serialDelivery === undefined) {
+      if (/^每集(?:候选(?:成片)?)?(?:归档|完成归档)后再(?:做|制作|生成)下[一1]集$/u.test(clause)) {
+        serialDelivery = 'candidate'
+        continue
+      }
+      if (/^(?:每集正式交付后再做下[一1]集|逐集验收通过后再继续|逐集交付)$/u.test(clause)) {
+        serialDelivery = true
+        continue
+      }
+    }
+    return
+  }
+  const projectName = (named?.[1] ?? named?.[2])?.trim().toLowerCase()
+  return { kind: 'episodes', first, last, pack: null, boundProjectRequired: true,
+    ...(projectName ? { projectName } : {}), ...(model ? { model } : {}), ...(serialDelivery ? { serialDelivery } : {}),
+    ...(episodeBudgetCents !== undefined ? { episodeBudgetCents } : {}) }
 }
 
 // A count is not an ordinal. Keep the operator's two pieces of evidence until both are available,
@@ -337,16 +400,17 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 6,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 8,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
-    serialPresentations: {}, candidateStageCalls: {} }),
+    serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
   apply(state, event) {
     const seq = event.seq
     if (seq < state.inherited) return state
     if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
-      startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {} }
+      startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
+      retainBoundGrant: false }
     if (state.grant?.kind === 'episodes' && state.grant.serialDelivery === 'candidate') {
       const next = candidateStageEvent(state, event, state.grant.first, state.grant.last)
       if (next !== state) return next
@@ -370,12 +434,15 @@ export const paidVideoIntent = {
     const text = !extra && part ? productionText(part.text) : ''
     if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)
       || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) return state
+    if (/^(?:那(?:就|你)|就)\s*提交(?:吧|啊|呀|了吧)?[。.!！]?$/u.test(text) && state.grant !== null) {
+      return { ...state, messageId: event.data.id, retainBoundGrant: true }
+    }
     const exclusion = /^(?:第(\d+)集(?:我|我们)(?:自己|手动)(?:做|制作)|(?:跳过|暂停)第(\d+)集)[。.!！]?$/u.exec(text)
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
       human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
-      grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {} }
+      grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
     const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
@@ -383,7 +450,8 @@ export const paidVideoIntent = {
     const ready = state.messageId && clauses.some(s => readyClause.test(s)) && clauses.every(s =>
       readyClause.test(s) || /^不改\d+[pP]?就用\d+[pP]?$/u.test(s) || (outputClause.test(s) && !/提交|下单|付款|付费|[?？]/u.test(s)))
       ? { kind: 'prepared' as const, round: state.messageId } : undefined
-    return { ...state, human: true, grant: ready ?? brief?.grant ?? command(text), projectId: brief?.projectId ?? null, excluded: [],
+    return { ...state, human: true, grant: ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null,
+      projectId: brief?.projectId ?? null, excluded: [], retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarify: /^(?:请|现在|帮我|麻烦你|直接|把|将|开始|生成|提交|制作|重试)/u.test(text)
         && /生成|做成成片|提交视频|重试/u.test(text) && !/[?？]|不|只看|只绑|预览|手动|自己|假设|比如|如果|举例|“|"|[\d零〇一二两三四五六七八九十百千]+集/u.test(text) }
@@ -402,7 +470,11 @@ export interface VideoPaymentTarget {
   storyboardId?: number
   pack?: number
   retryId?: number
+  model?: z.infer<typeof requestedVideoModel>
 }
+
+/** Return the operator's per-episode ceiling in CNY cents when it is stricter than the ordinary submit policy. */
+export type AssertVideoPaymentIntent = (target: VideoPaymentTarget) => Promise<number | void>
 
 /**
  * Explain an unrecognized compound repair without changing its payment scope.
@@ -625,10 +697,11 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
  * @param confirmed - Optional exact previews confirmed in a Host-owned question for this request.
  * @param persist - Write a first-use project binding only when checking a real submission.
  * @param signal - Cancel any formal delivery verification with the initiating tool call.
+ * @returns A request-specific per-episode video ceiling in CNY cents, if the operator set one.
  */
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
   target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true,
-  signal = new AbortController().signal): Promise<void> {
+  signal = new AbortController().signal): Promise<number | undefined> {
   const permits = (state: State) => {
     if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
@@ -644,6 +717,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
         && target.episode !== null && scope.first <= target.episode && scope.last >= target.episode
         && (scope.pack === null || scope.pack === target.pack)
+        && (scope.model === undefined || scope.model.modelId === target.model?.modelId
+          && scope.model.resolution === target.model.resolution)
     }
   }
   const pin = async (identity: string, state: State) => {
@@ -659,6 +734,10 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         '不能核实前一条集数或起点与当前剧变项目相同。请在当前项目用一句话指定起始集和集数。')
     }
     const originalProject = await readFile(contextPath(ledgerRoot, identity, state.grantId), 'utf8').catch(() => null)
+    if (originalProject === null && (state.retainBoundGrant
+      || state.grant?.kind === 'episodes' && state.grant.boundProjectRequired)) {
+      throw new JubianError('INVALID_ARGUMENT', '无法核实原制作指令绑定的剧变项目。请在对应项目工作区确认项目后再提交。')
+    }
     if (originalProject !== null && originalProject !== JSON.stringify(String(target.scriptId))) {
       throw new JubianError('INVALID_ARGUMENT', '项目绑定已改变，原制作指令仅适用于原项目。')
     }
@@ -708,10 +787,20 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       if (approved.length === current.length && approved.every(({ actor, state }, index) =>
         actor === current[index]?.actor && state.messageId === current[index].state.messageId
         && (state.grant?.kind !== 'episodes' || !state.grant.serialDelivery
-          || state.serialPresentations === current[index].state.serialPresentations))) return
+          || state.serialPresentations === current[index].state.serialPresentations))) {
+        const caps = approved.flatMap(({ state }) => state.grant?.kind === 'episodes'
+          && state.grant.episodeBudgetCents !== undefined ? [state.grant.episodeBudgetCents] : [])
+        return caps.length ? Math.min(...caps) : undefined
+      }
     }
   }
-  const missingStart = agent && projection?.stateOf(agent.session).episodeCount
+  const currentIntent = agent && projection?.stateOf(agent.session)
+  const expectedModel = currentIntent?.grant?.kind === 'episodes' && currentIntent.grant.model
+  if (expectedModel && currentIntent.cwd && sameVideoProjectDirectory(currentIntent.cwd, target.projectDir)
+    && (target.model?.modelId !== expectedModel.modelId || target.model.resolution !== expectedModel.resolution)) {
+    throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个冻结预览的模型和画质。请按制作指令核对后保留原预览与原键。')
+  }
+  const missingStart = currentIntent?.episodeCount
   if (missingStart != null) throw new JubianError('INVALID_ARGUMENT',
     `本次只做 ${missingStart} 集，尚未指定从哪一集开始。请在此项目会话告知“从第几集开始”；收到起点后按这个数量连续制作。已保留预览。`)
   const feedback = compoundRepairScopeFeedback(ctx, projection, agent, target)

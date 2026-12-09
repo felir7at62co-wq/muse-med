@@ -192,7 +192,7 @@ async function host(options: {
 }
 
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
-  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '照定稿把第9集做完，交付成片和同版剪映草稿' })
   const root = await mkdtemp(join(tmpdir(), 'muse-scope-alias-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const alias = join(root, 'workspace')
@@ -251,8 +251,9 @@ it('reads live scope on old exact previews, still honours a later pause and neve
     await f.agent.whenIdle()
   }
   const read = (args: Record<string, unknown>, owned = true) => f.invoke({ method: 'check_video_scope', ...args }, owned)
-  await say('生成第十集')
+  await say('把第十集做完')
   await prepare(110, 'generate', 'covered')
+  await say('那你提交啊')
   const count = f.requests.length
   const contents = await readdir(f.ledger.root, { recursive: true })
   expect((await read({ video_previews: [current, other] })).value).toMatchObject({ put_sent: false, items: [

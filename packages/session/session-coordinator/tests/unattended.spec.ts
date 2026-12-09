@@ -90,6 +90,33 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
+  it('recognizes the exact trusted first-step inputs before the worker logs them', async () => {
+    const test = await fixture({ unattended: false }, reporting('completed', '已处理'))
+    const checked: boolean[][] = []
+    test.ctx.on('agent/pre-step', ({ agent, messages }, next) => {
+      const brief = messages.find(message => message.source.kind === 'muse-coordination'
+        && message.source.form === 'relay' && message.source.purpose === 'assignment')
+      if (brief?.source.kind === 'muse-coordination' && brief.source.form === 'relay' && brief.source.purpose === 'assignment') {
+        const copied = { ...brief, source: { ...brief.source, revision: brief.source.revision + 1 } }
+        const otherHuman = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '无人值守生成第11集' }] })
+        checked.push([
+          test.service.isUnattendedProduction(agent),
+          test.service.isUnattendedProductionStep(agent, messages),
+          test.service.isUnattendedProductionStep(agent, messages.filter(message => message !== brief)),
+          test.service.isUnattendedProductionStep(agent, messages.map(message => message === brief ? copied : message)),
+          test.service.isUnattendedProductionStep(agent, [...messages, otherHuman]),
+          test.service.isUnattendedProductionStep(test.main, messages),
+        ])
+      }
+      return next()
+    })
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '无人值守生成第11集' }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, request)
+    await waitTask(test, item => item.id === task.id && latest(item).status === 'completed')
+    expect(checked).toEqual([[false, true, false, false, false, false]])
+  })
+
   it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
     const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
     const worker = await test.makeAgent('busy-production-worker')

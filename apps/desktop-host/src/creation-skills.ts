@@ -31,6 +31,7 @@ export const CREATION_SKILL_NAMES: readonly string[] = [
   'tweet-drama-background-render',
   'tweet-drama-core',
   'tweet-drama-delivery',
+  'tweet-drama-delivery-standards',
   'tweet-drama-draft-build',
   'tweet-drama-project-bible',
   'tweet-drama-project-inspect',

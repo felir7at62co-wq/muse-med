@@ -344,6 +344,17 @@ describe('routing-only Main Session', () => {
     const selection = log.events.find(event => event.type === 'jubian/video-selection')!
     const input = log.events.find(event => event.type === 'user/message' && event.data.id === latest(task).messageId)!
     expect(selection.seq).toBeLessThan(input.seq)
+    const modelChosenDuringWork = (await test.ctx.jubianVideoSelection.catalogue()).find(option => option.resolution.includes('480'))!
+    await test.ctx.jubianVideoSelection.select(worker, modelChosenDuringWork.key,
+      test.ctx.jubianVideoSelection.current(worker)?.revision ?? 0)
+    await waitStatus(test, 'needs-report')
+    await test.service.stop(test.main.id, task.id, 1)
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续原任务' }] }))
+    await test.main.whenIdle()
+    const revision = await test.service.dispatch(test.main, { ...request, key: 'same-model-replacement', taskId: task.id, expectedRevision: 1 })
+    const replacement = test.ctx.agents.get(latest(revision).sessionId)!
+    expect(replacement.id).not.toBe(worker.id)
+    expect(test.ctx.jubianVideoSelection.current(replacement)?.key).toBe(modelChosenDuringWork.key)
   })
 
 

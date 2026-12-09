@@ -28,6 +28,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+[无人自动化交付标准](skills/tweet-drama-delivery-standards/SKILL.md)用于正在执行的无人值守制作和用户明确指定按本标准处理的任务。它指导旧字幕清理、音画核对、成片和同版可编辑草稿的验收，并遵循项目已确认规格和现有授权。
+
 生成、重绘主角或为主角换装前，加载[主角资产图技能](skills/protagonist-asset-sheet/SKILL.md)。它在服装与剧情状态版本间保持已通过的身份，生成和视觉审核仍遵循项目的仿真人或 3D 资产规范。这是技能工作流要求，不拦截收费工具调用。
 
 [剧变项目上传 Skill](skills/jubian-project-upload/SKILL.md) 通过原生工具引导用户授权的文档上传、稿件登记、手动项目创建和向独立本地项目目录的迁移，分别保留原文件、版权信息、稿件 ID 与制作项目 ID；结果未知时按原操作 key 对账。

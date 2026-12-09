@@ -116,12 +116,14 @@ function fixture(packaged = false) {
     'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
     'tweet-drama-shot-asset-match', 'jubian-snatch',
     'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-    'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery',
+    'tweet-drama-delivery-standards']
   const skills = skillNames.map((name) => {
     const path = join(skillRoot, name, 'SKILL.md')
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, '# fixture')
-    return { name, path, source: 'bundled', invocation: { modelInvocable: true } }
+    return { name, path, source: 'bundled', invocation: name === 'tweet-drama-delivery-standards'
+      ? { modelInvocable: false, userInvocable: true } : { modelInvocable: true } }
   })
   skills.push(...layout.selected.map(skill => ({ ...skill, invocation: { modelInvocable: true } })))
   const cordisSkill = {

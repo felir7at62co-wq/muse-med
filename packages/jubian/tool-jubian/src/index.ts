@@ -1536,8 +1536,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             if (!intent || !agent) return { ...identity, status: 'unavailable',
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
-              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
-              return { ...identity, status: 'covered' }
+              const ceiling = await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
+              return { ...identity, status: 'covered',
+                ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
                 const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)

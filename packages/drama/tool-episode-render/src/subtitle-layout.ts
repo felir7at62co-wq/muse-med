@@ -104,11 +104,16 @@ function fontNameKey(name: string): string {
   return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 }
 
-/** Compare the selected regular face with its requested family, including bundled aliases. */
-function selectedFaceMatches(family: string, face: string): boolean {
+/**
+ * Compare the selected regular face with its requested family, including bundled aliases.
+ * @param family - Requested subtitle family.
+ * @param face - Actual face selected by libass.
+ * @returns Whether the selection is a known name for that family's regular face.
+ */
+export function selectedFaceMatches(family: string, face: string): boolean {
   const wanted = fontNameKey(family), actual = fontNameKey(face)
   return wanted !== '' && (actual === wanted || actual === `${wanted}regular`
-    || (wanted === 'zhuquefangsongtechnicalpreview' && actual === 'zhuquefangsongregular')
+    || ((wanted === 'zhuquefangsongtechnicalpreview' || wanted === '朱雀仿宋') && actual === 'zhuquefangsongregular')
     || (wanted === 'arial' && actual === 'arialmt'))
 }
 
@@ -138,7 +143,7 @@ export function subtitleVisualChecks(report: SubtitleLayoutReport): RenderCheck[
     { id: 'subtitle_display_font', severity: 'failure', ok: measured && fontUnverified.length === 0,
       detail: measured && fontUnverified.length === 0 ? `实际字族与请求 ${report.requested_font} 相符。`
         : `实际字族尚未确认与 ${report.requested_font} 相符：${indexes(fontUnverified) || '测量未完成'}。`,
-      fix: measured && fontUnverified.length === 0 ? '' : '检查随包字体与 libass 字族选择日志后重试，保持配置的交付字族（Muse 直出为朱雀仿宋），不以系统替代字体交付。' },
+      fix: measured && fontUnverified.length === 0 ? '' : '检查已配置字体文件与 libass 字族选择日志后重试，使用实际配置的交付字族。' },
   ]
 }
 

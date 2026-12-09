@@ -117,6 +117,7 @@ it('defaults ordinary sessions to short-drama and retains Main Session routing',
     for (const preset of ['short-drama', 'creation']) {
       const presetSource = await readFile(join(productRoot, preset, 'agent.cordis.yml'), 'utf8')
       expect(presetSource).toContain("subtitleFontFamily: !!js process.env.MUSE_SUBTITLE_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'SimHei'")
+      expect(presetSource).not.toContain('enforceSubtitleVisual: true')
       expect(presetSource).toContain("watermarkFontFamily: !!js process.env.MUSE_WATERMARK_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'Microsoft YaHei'")
     }
     const prompt = rows.find(row => row.id === 'persona')?.config?.prefix ?? ''

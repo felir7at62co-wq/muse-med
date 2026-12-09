@@ -15,7 +15,7 @@
  */
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import type { VideoPaymentTarget } from './video-intent.ts'
+import type { AssertVideoPaymentIntent, VideoPaymentTarget } from './video-intent.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError, readEpisodeVideoLimits, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
@@ -360,7 +360,7 @@ export interface MethodDeps {
   /** Check the current conversation choice immediately before reserving new video charges. */
   assertVideoModel?: (model: Record<string, unknown>) => void
   /** Host-owned permission for the next video generation. Existing operations remain reconcilable. */
-  assertVideoIntent?: (target: VideoPaymentTarget) => Promise<void>
+  assertVideoIntent?: AssertVideoPaymentIntent
   /** Called with a frozen native preview, before returning it to the conversation. */
   onVideoPrepared?: ((target: VideoPaymentTarget) => void) | undefined
   /** Current working directory of the Session that requested a provider retry. */

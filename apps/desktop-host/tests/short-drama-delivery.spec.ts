@@ -97,7 +97,13 @@ interface FixtureTimeline { delivery: { width: number; height: number; fps: numb
 interface FixtureDraft { timeline_sha256: string; materials: Array<{ path: string; sha256: string }> }
 const readFixture = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T
 
-async function fixture(videoCount = 1, episodeParent = '视频') {
+const baseFont = 'Zhuque Fangsong (technical preview)', alternateFont = 'Noto Sans CJK SC'
+const subtitleStyle = (font_family: string) => ({ schema_version: 1, reference_width: 480, reference_height: 854,
+  font_size_px: font_family === alternateFont ? 40 : 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9, font_family })
+
+async function fixture(videoCount = 1, episodeParent = '视频',
+  fonts: { project?: string; timeline?: string; render?: string; draft?: string } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-delivery-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const project = join(root, 'short-drama'), episode = join(project, episodeParent, '第41集')
@@ -107,35 +113,37 @@ async function fixture(videoCount = 1, episodeParent = '视频') {
   const master = join(project, 'audio', '41.wav'), sourceVideo = join(project, 'video', '41', 'shot_001.mp4')
   for (const file of [video, working, join(draft, 'draft_content.json'), timeline, master, sourceVideo]) await mkdir(dirname(file), { recursive: true })
   const json = async (path: string, value: unknown) => { await writeFile(path, JSON.stringify(value)); return sha(await readFile(path)) }
-  await json(join(project, 'project_config.json'), { jubian_script_id: 5933 })
+  await json(join(project, 'project_config.json'), { jubian_script_id: 5933,
+    ...(fonts.project === undefined ? {} : { project_bible: { delivery: { subtitle_visual: subtitleStyle(fonts.project) } } }) })
   await writeFile(video, 'candidate-video'); await writeFile(working, 'candidate-video')
   const sourceVideos = Array.from({ length: videoCount }, (_, index) => join(project, 'video', '41', `shot_${String(index + 1).padStart(3, '0')}.mp4`))
   await Promise.all(sourceVideos.map((file, index) => writeFile(file, index === 0 ? 'current-source' : `current-source-${index + 1}`)))
   await writeFile(master, 'current-voice')
-  await json(timeline, { delivery: { width: 480, height: 854, fps: 24 },
-    clips: sourceVideos.map((_, index) => ({ shot: index + 1, start_us: index * 2000000 / videoCount,
-      duration_us: 2000000 / videoCount })) })
+  await json(timeline, { delivery: { width: 480, height: 854, fps: 24,
+    ...(fonts.timeline === undefined ? {} : { subtitle_visual: subtitleStyle(fonts.timeline) }) },
+  clips: sourceVideos.map((_, index) => ({ shot: index + 1, start_us: index * 2000000 / videoCount,
+    duration_us: 2000000 / videoCount })) })
   await writeFile(subtitle, '1\n00:00:00,000 --> 00:00:01,000\n现在回去\n')
   const paths = [timeline, subtitle, master, ...sourceVideos]
   const inputs = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(path)) })))
   const selected = sourceVideos.map((_, index) => ({ shot: index + 1, sha256: inputs[index + 3]!.sha256 }))
-  const layout = join(project, 'editing', '41-layout.json'), font = 'Zhuque Fangsong (technical preview)'
+  const layout = join(project, 'editing', '41-layout.json'), font = fonts.render ?? baseFont
+  const face = font === alternateFont ? 'NotoSansCJKsc-Regular' : 'ZhuqueFangsong-Regular'
   const layoutSha = await json(layout, { schema_version: 1, status: 'measured', requested_font: font, delivery_size: { width: 480, height: 854 }, entries: [
-    { status: 'measured', fits_available_width: true, selected_fonts: ['ZhuqueFangsong-Regular'],
-      fontselect_trace: ['fontselect: (Zhuque Fangsong (technical preview), 400, 0) -> /fonts/ZhuqueFangsong-Regular.ttf, 0, ZhuqueFangsong-Regular'] }] })
+    { status: 'measured', fits_available_width: true, selected_fonts: [face],
+      fontselect_trace: [`fontselect: (${font}, 400, 0) -> /fonts/${face}, 0, ${face}`] }] })
   const sourceQa = sha('fixture-source-qa-summary')
   const sourcePath = `${working}.source-record.json`
   const renderSha = await json(sourcePath, { version: 1, episode: '41', output: { path: working, sha256: sha('candidate-video'), duration_seconds: 2 },
     delivery_inputs: { timeline_sha256: inputs[0]!.sha256, subtitle_sha256: inputs[1]!.sha256,
       master_audio_sha256: inputs[2]!.sha256, videos: selected, source_qa_sha256: sourceQa,
       subtitle_visual_verification: { version: 1, subtitle_sha256: inputs[1]!.sha256, report_path: layout, report_sha256: layoutSha,
-        delivery: { width: 480, height: 854, fps: 24 }, visual: { schema_version: 1, reference_width: 480, reference_height: 854,
-          font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9, font_family: font },
+        delivery: { width: 480, height: 854, fps: 24 }, visual: subtitleStyle(font),
         requested_font: font, checks: ['subtitle_display_text', 'subtitle_display_width', 'subtitle_display_font'].map(id => ({ id, ok: true })) } },
     input_files: [...inputs, { path: layout, sha256: layoutSha }], inputs: [...inputs.map(row => row.sha256), layoutSha, sourceQa] })
   const native = ['draft_content.json', 'draft_meta_info.json']
   for (const name of native) await json(join(draft, name), { tracks: [], marker: name })
-  const draftFont = await draftFontFixture(root, draft)
+  const draftFont = await draftFontFixture(root, draft, fonts.draft ?? font)
   vi.stubEnv('MUSE_FONTS_DIR', draftFont.input.fontsDir)
   const fontSnapshot = join(draft, 'muse-original-draft-content.json')
   await writeFile(fontSnapshot, await readFile(draftFont.contentPath))
@@ -172,6 +180,24 @@ it('keeps a matching same-episode artifact chain at candidate status', async () 
   const f = await fixture()
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
   expect(JSON.parse(await readFile(f.receipt, 'utf8'))).toMatchObject({ status: 'candidate', wholeEpisodeContentAccepted: false })
+})
+
+it.each([
+  { project: alternateFont, render: alternateFont },
+  { project: baseFont, timeline: alternateFont, render: alternateFont },
+])('accepts the configured alternate family in the measured render and original draft', async (fonts) => {
+  const f = await fixture(1, '视频', fonts)
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
+})
+
+it('rejects a measured render using a font other than the one in the bound timeline', async () => {
+  const f = await fixture(1, '视频', { timeline: alternateFont, render: baseFont })
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('short_drama_delivery_evidence')
+})
+
+it('rejects a draft whose real font differs from the configured and measured render font', async () => {
+  const f = await fixture(1, '视频', { timeline: alternateFont, render: alternateFont, draft: baseFont })
+  await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).rejects.toThrow('与成片一致的本地字体文件')
 })
 
 it('rechecks both sources and the internal join in a multi-clip episode', async () => {

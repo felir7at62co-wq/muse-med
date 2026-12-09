@@ -2790,6 +2790,21 @@ describe('submit_video_batch', () => {
     ])
   })
 
+  it('enforces a turn-specific ceiling across separate and batched video reservations', async () => {
+    const { provider, items } = await batch(2, [], [401, 401])
+    const quoted = items.map(item => ({ ...item, estimated_cost_cny: '16.00', estimate_basis: 'Current fixture rate' }))
+    const approve = async () => 3000
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items: quoted },
+      undefined, undefined, undefined, undefined, approve)).rejects.toThrow('超出基础视频额度 30.00')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+    await submitVideoMethod(clientFor(provider), ledger, quoted[0]!, undefined, false, undefined, undefined, undefined, approve)
+    await expect(submitVideoMethod(clientFor(provider), ledger, quoted[1]!,
+      undefined, false, undefined, undefined, undefined, approve)).rejects.toThrow('超出基础视频额度 30.00')
+    expect(putCalls(provider)).toHaveLength(1)
+    expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([[401, '16.00']])
+  })
+
   it('keeps positively identified unlisted episodes on the ordinary project budget in the same batch', async () => {
     const { provider, items } = await batch(2, [], [401, 402])
     await episodeLimits({ '401': 10000 })
