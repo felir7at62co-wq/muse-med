@@ -4,7 +4,8 @@ export { JubianError, codeForHttpStatus, failureForEnvelopeCode } from './error.
 export type { JubianErrorCode } from './error.ts'
 export { JubianLedger } from './ledger.ts'
 export { AUTHORIZATION_FILE, SPENDING_METHODS, authorizationPathFor, centsOf, checkBudget, readAuthorization,
-  readProjectBudget, updateProjectBudget, updateUpscaleBatchBudget, reconcileUpscaleBatchCharges } from './budget.ts'
+  readEpisodeVideoLimits, readEpisodeVideoReservations, readProjectBudget, updateProjectBudget, updateEpisodeVideoBudget,
+  updateUpscaleBatchBudget, reconcileUpscaleBatchCharges } from './budget.ts'
 export type { BudgetAuthorization, BudgetDecision, ProjectAuthorization, BudgetApproval, ProjectBudgetUpdate, UpscaleBudgetUpdate } from './budget.ts'
 export type { UpscaleCharge, UpscaleBatch } from './upscale-budget.ts'
 export type { ProjectBudget, UpscaleBatchBudget } from './types.ts'

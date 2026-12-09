@@ -49,6 +49,8 @@ Desktop 默认组合包在用户配置补丁之前注册[短剧设置](../../pac
 
 桌面端启用 [MediaKit 后处理](../../packages/jubian/tool-jubian/README.zh.md)。新镜头去字幕优先使用剧变羽点，符合条件的转高清任务优先使用 Muse 账号网关。网关保管火山引擎凭据。网关版本较旧或本机尚未登录 Muse 时，新任务仍可使用剧变。
 
+在 Desktop Host 启动环境中设置 `MUSE_EPISODE_VIDEO_BUDGET=1`，可启用原生分集基础视频预算操作；未设置或其他值均关闭。修改后须重启 Host，每次预算更新仍需绑定会话中的真人确认，项目总上限与重复下单检查继续生效。
+
 <a id="compaction-defaults"></a>
 短剧交付按项目明确类型和已准备画布执行；选择方式与旧项目行为见[项目圣经](../../packages/drama/drama-settings/README.zh.md)。
 

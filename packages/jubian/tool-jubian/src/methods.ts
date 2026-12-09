@@ -18,7 +18,7 @@ import { dirname, resolve } from 'node:path'
 import type { VideoPaymentTarget } from './video-intent.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { JubianError, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
+import { JubianError, readEpisodeVideoLimits, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
@@ -336,6 +336,8 @@ function imageSubmissionCatalogue(value: unknown, image: ImageMethodOptions | un
 
 /** The seams a method needs besides the provider transport, injectable for tests. */
 export interface MethodDeps {
+  /** Require a provider project identity for fresh retries in a per-episode budget profile. */
+  episodeVideoBudget?: boolean
   /** Notices for the current execution, isolated from other workers. */
   warnings?: Set<string>
   /** Effective Session directory used for creation when it contains a project binding. */
@@ -1543,6 +1545,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       requireKey(args.idempotency_key)
       const taskId = need(args.task_id)
       let target: VideoPaymentTarget | undefined
+      let taskScriptId: number | null = null
+      let taskEpisodeId: number | null = null
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'video_task_retry',
         async () => {
           // The retry service can change a child result's state before it answers
@@ -1555,7 +1559,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           const settledChild = page.rows.some(row => row.video_url !== null
             || [...SUCCESS_STATUSES, ...ACTIVE_STATUSES].includes((row.status ?? '').trim().toLowerCase()))
           const charged = task.real_cost !== null && task.real_cost !== '0' && task.real_cost !== '0.0'
-          if (!terminalFailure || settledChild || charged) throw new JubianError('CONTRACT_CHANGED')
+          if (task.task_id !== taskId || !terminalFailure || settledChild || charged) throw new JubianError('CONTRACT_CHANGED')
+          taskScriptId = task.script_id
+          taskEpisodeId = task.episode_id
           if (deps.assertVideoIntent && (task.task_type === 1 || task.task_type === null)) {
             const projectDir = need(deps.retryProjectDir, '重试视频需要原项目会话')
             const binding = await validateProjectBinding(projectDir, task.script_id)
@@ -1567,6 +1573,18 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         async () => {
           if (target) await deps.assertVideoIntent?.(target)
           return client.request({ method: 'POST', path: `/admin/aigc/video/task/retry/${taskId}` })
+        }, undefined, {
+          async beforeReserve() {
+            if (taskScriptId === null && !deps.episodeVideoBudget) return
+            const projects = await readEpisodeVideoLimits(ledger)
+            if (projects && taskScriptId === null && deps.episodeVideoBudget && Object.keys(projects).length) {
+              throw new JubianError('BUDGET_EXCEEDED', '重试的原任务缺少已核实的剧变项目，未发送请求。')
+            }
+            const limits = taskScriptId === null ? undefined : projects?.[String(taskScriptId)]
+            if (limits && (taskEpisodeId === null || limits[String(taskEpisodeId)] !== undefined)) {
+              throw new JubianError('BUDGET_EXCEEDED', '已有分集额度的原任务可沿原键查单。新的供应商重试没有可预留的报价，未发送请求。')
+            }
+          },
         })
       return { ...result,
         next: '重试是服务端状态变更：只在父子任务都已终止失败、没有结果 URL、也没有真实费用时才会发出。'

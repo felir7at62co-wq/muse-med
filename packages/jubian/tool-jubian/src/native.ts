@@ -30,7 +30,7 @@ import type { VideoSourceOptions } from './video-sources.ts'
 import { reviewCostumeSelection } from './costume-selection.ts'
 import { join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
-import { centsOf, checkBudget, JubianError } from '@deepseek-ai/dsh-jubian'
+import { centsOf, checkBudget, JubianError, readEpisodeVideoLimits, readEpisodeVideoReservations } from '@deepseek-ai/dsh-jubian'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import {
   assertImageReferenceConsistency, buildNativeVideoPreview, buildSubjectSelection, childrenOf, classifyExistingNativeMatches,
@@ -1125,6 +1125,69 @@ export async function reconcileFencedVideo(client: JubianClient, item: Pick<Vide
     next: '原键保有独立发送记录，付费账本缺失。保留该键只读查询，候选记录须核实归属。' }
 }
 
+interface EpisodeVideoClaim {
+  episodeId: number | null
+  amount: string | undefined
+  unit: string | undefined
+}
+
+// Inside the shared ledger writer lock for both native submission paths.
+async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
+  claims: readonly EpisodeVideoClaim[], signal?: AbortSignal): Promise<ReadonlySet<number>> {
+  const limits = (await readEpisodeVideoLimits(ledger))?.[String(scriptId)]
+  const newReservations = new Map<number, number>()
+  if (!limits || !Object.keys(limits).length) return new Set()
+
+  for (const { episodeId, amount, unit } of claims) {
+    if (episodeId === null) {
+      throw new JubianError('BUDGET_EXCEEDED', '新视频的剧变分集归属未核实。保留预览，先回读原分镜。')
+    }
+    if (limits[String(episodeId)] === undefined) continue
+    const cents = unit === 'CNY' ? centsOf(amount) : null
+    if (cents === null) throw new JubianError('BUDGET_EXCEEDED', '缺少本集的有效人民币报价。保留预览，先核对当前价格。')
+    newReservations.set(episodeId, (newReservations.get(episodeId) ?? 0) + cents)
+  }
+  if (!newReservations.size) return new Set()
+
+  const existing = await readEpisodeVideoReservations(ledger, scriptId, newReservations.keys(),
+    recordedBudgetEpisode(directory, signal), signal)
+  for (const [episodeId, amount] of newReservations) {
+    const limit = need(limits[String(episodeId)])
+    const total = amount + need(existing.get(episodeId))
+    if (!Number.isSafeInteger(total) || total > limit) {
+      throw new JubianError('BUDGET_EXCEEDED',
+        '本集已占账与本次报价合计超出基础视频额度 ' + (limit / 100).toFixed(2) + ' CNY。没有新提交，请保留原订单和预览。')
+    }
+  }
+  return new Set(newReservations.keys())
+}
+
+/**
+ * Resolve an untagged order from its original, verified local preview.
+ * @param directory - Workspace of the bound Jubian project.
+ * @param signal - Cancellation for the workspace and preview reads.
+ * @returns A resolver that returns the verified provider episode ID, or undefined if the evidence is incomplete.
+ */
+export function recordedBudgetEpisode(directory: string, signal?: AbortSignal):
+(record: JubianLedgerRecord) => Promise<number | undefined> {
+  let project: ReturnType<typeof recoveryProject> | undefined
+  return async (record) => {
+    const binding = await (project ??= recoveryProject(directory, signal))
+    const path = await recordedVideoPreview(record, binding, signal)
+    if (path === undefined) return undefined
+    try {
+      const preview = validateNativeVideoPreview(JSON.parse(await readFile(path, { encoding: 'utf8', signal })))
+      if (preview.scriptId === binding.scriptId && preview.idempotencyKey === record.idempotency_key
+        && bodyHash(preview.payload) === record.request_sha256) return nativeEpisodeScope(preview.payload).episodeId ?? undefined
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!(error instanceof SyntaxError) && !(error instanceof JubianError)
+        && !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    }
+    return undefined
+  }
+}
+
 /**
  * Reconcile a frozen native-video preview and submit at most one charged storyboard PUT for its key.
  * @param client - Authenticated transport for live reads and the optional submission.
@@ -1264,14 +1327,18 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
       return response
     }, () => estimatedCostReservation(args), { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
-      async beforeReserve() {
+      async beforeReserve(intent) {
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
         const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
         if (target) await assertIntent?.(target)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
+        const episodeId = nativeEpisodeScope(live.payload).episodeId
+        const budgeted = await checkNativeEpisodeBudget(ledger, live.scriptId, projectRootOfPreview(canonicalPreview),
+          [{ episodeId, amount: intent.quotedAmount, unit: intent.quoteUnit }], signal)
         voiceSampleSlots = voicePlan.samples.get(key) ?? []
-        return { voiceSampleSlots }
+        return { voiceSampleSlots,
+          ...(episodeId !== null && budgeted.has(episodeId) ? { videoEpisodeId: episodeId } : {}) }
       } }).catch((error: unknown) => {
     if (error instanceof VoicePaused) return { voiceWait: need(error.waits.get(key)) }
     throw error
@@ -1668,14 +1735,16 @@ Promise<VideoBatchReport> {
   const limitedRead = readLimiter(options.concurrency)
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
 
-  await Promise.all(items.map(item => limitedRead(async () => {
+  const liveEpisodeIds = await Promise.all(items.map(item => limitedRead(async () => {
     const live = await livePreview(client, item.preview.storyboardId, item.preview.createdAt)
     await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
     if (live.idempotencyKey !== item.preview.idempotencyKey) {
       throw new JubianError('CONTRACT_CHANGED', 'A video preview is stale')
     }
+    const episode = nativeEpisodeScope(live.payload)
     await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), live.storyboardId,
-      String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount, live)
+      String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => episode.episodeCount, live)
+    return episode.episodeId
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
@@ -1726,12 +1795,17 @@ Promise<VideoBatchReport> {
       await assertIntent?.(paymentTarget(item.preview_path, item.preview))
       assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     }
+    const episodeClaims = liveEpisodeIds.map((episodeId, index) => ({ episodeId, ...need(budgets[index]) }))
+    const budgeted = await checkNativeEpisodeBudget(ledger, first.preview.scriptId,
+      projectRootOfPreview(first.preview_path), episodeClaims)
     budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
     return items.map((item, index) => {
       const budget = budgets[index] as { amount: string; unit: string }
+      const episodeId = liveEpisodeIds[index]
       return { idempotencyKey: item.idempotency_key,
         method: 'storyboard_native_submit' as const, scriptId: item.preview.scriptId,
         requestSha256: bodyHash(item.preview.payload), beforeTaskIds: item.beforeTaskIds,
+        ...(episodeId != null && budgeted.has(episodeId) ? { videoEpisodeId: episodeId } : {}),
         videoPreviewPath: item.preview_path, voiceSampleSlots: voicePlan.samples.get(item.idempotency_key) ?? [],
         quotedAmount: budget.amount, quoteUnit: budget.unit }
     })

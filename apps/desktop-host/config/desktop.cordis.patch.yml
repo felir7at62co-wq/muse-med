@@ -182,6 +182,7 @@
       config:
         mediaKitPostprocess: true
         videoRecoverySettings: true
+        episodeVideoBudget: !!js process.env.MUSE_EPISODE_VIDEO_BUDGET === '1'
         imagePlatformId: KU_AI
         imageAllowedStandardIds: [76, 66, 86]
         imageAllowedRoutes:
