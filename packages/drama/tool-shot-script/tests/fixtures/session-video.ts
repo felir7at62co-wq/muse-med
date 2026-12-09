@@ -28,9 +28,11 @@ const catalogue: unknown = JSON.parse(await readFile(new URL('../../../../jubian
  * @param config - Actual compiler deployment settings.
  * @param useDefault - Whether a first use resolves the product's Seedance 2.5 default.
  * @param programmatic - Whether a composing plugin passes the typed config directly to `apply`.
+ * @param videoCatalogue - Optional recorded provider response for a model-specific replay.
  * @returns Conversation creation/resume, scripted real tool turns and catalogue requests.
  */
-export async function sessionVideoShot(root: string, config: ShotCompiler.Config, useDefault = true, programmatic = false) {
+export async function sessionVideoShot(root: string, config: ShotCompiler.Config, useDefault = true, programmatic = false,
+  videoCatalogue?: readonly unknown[]) {
   const ctx = new Context()
   const requests: Array<{ method: string; path: string }> = []
   try {
@@ -53,7 +55,7 @@ export async function sessionVideoShot(root: string, config: ShotCompiler.Config
           throw new Error('This fixture permits catalogue reads only')
         }
         if (typeof catalogue !== 'object' || catalogue === null || !('1' in catalogue)) throw new Error('Missing video catalogue fixture')
-        return new Response(JSON.stringify({ code: 200, data: catalogue['1'] }))
+        return new Response(JSON.stringify({ code: 200, data: videoCatalogue ?? catalogue['1'] }))
       } })
     const video = { apply(scope: Context) {
       scope.plugin(JubianVideoSelection, { client, ledger: new JubianLedger({ root: join(root, 'ledger') }), enabled: true,

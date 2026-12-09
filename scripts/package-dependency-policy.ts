@@ -110,11 +110,11 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'readScriptList', 'readStoryboard', 'readStoryboardPage', 'readSubtaskPage', 'readSubtitleTaskId',
     'readTaskList', 'readTaskPage', 'readUpscaleTaskId', 'readVoiceSlot', 'referenceAudioUrls', 'referenceMaterialItem', 'referenceVideoModeCorrection',
     'requestedImageStyle', 'resolveImageModel', 'resolveMaterialChannelIds', 'resolvePostProcessModel',
-    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'seedanceVideoVersion', 'signTosObjectPut',
+    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'signTosObjectPut',
     'stableJson', 'stableSha256', 'storyboardMaterials', 'subjectIdentitySignature', 'submissionSemantics',
     'taskIdOf', 'taskSemanticFields', 'taskStatusOf',
     'terminalOutcome', 'trustedSubjectId', 'validateAudioMaterial', 'validateImageRequestInput', 'validateNativeVideoPreview',
-    'validateVideoDuration', 'verifySubjectSelection', 'wireText', 'withGenerationDisabled',
+    'validateVideoDuration', 'verifySubjectSelection', 'videoDurationRange', 'wireText', 'withGenerationDisabled',
     'MEDIAKIT_UPSCALE_MODEL', 'SUBTITLE_ERASE_MODELS',
   ],
   // The error base is re-exported from dsh-error; both paths must share its constructor.

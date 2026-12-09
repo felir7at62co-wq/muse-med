@@ -514,6 +514,26 @@ describe('model and identity readers', () => {
     expect(() => resolveVideoModel(CATALOGUE, { ...MODEL_CONFIG, genType: 4 })).toThrow()
   })
 
+  it('freezes a 45-second HappyWan reference preview with the supplied catalogue selectors', () => {
+    const selectors = { modelId: 'happywan', platformId: 'HH', standardId: 121, genType: 3,
+      modelGenerationTypeId: 182, videoStandardId: 636, duration: 45, ratio: '9:16', resolution: '720p', genNum: 1 }
+    const models: unknown = JSON.parse(readFileSync(new URL('./fixtures/catalogue-happywan-20261208.json', import.meta.url), 'utf8'))
+    expect(resolveVideoModel(models, selectors)).toEqual(selectors)
+    const preview = buildNativeVideoPreview({
+      storyboard: { ...STORYBOARD, modelConfig: { ...MODEL_CONFIG, ...selectors } },
+      assets: ASSETS, models, createdAt: '2026-12-08T00:00:00.000Z',
+    })
+    expect(JSON.parse(String(preview.payload.modelConfig))).toMatchObject({ ...selectors, prompt: PROMPT })
+    expect(validateNativeVideoPreview(preview)).toEqual(preview)
+    expect(validateVideoDuration('happywan', 2)).toBe(2)
+    for (const duration of [-1, 1, 2.5, 46]) {
+      expect(() => validateVideoDuration('happywan', duration)).toThrow('from 2 to 45 seconds')
+    }
+    expect(() => resolveVideoModel(models, { ...selectors, duration: 46 })).toThrow('from 2 to 45 seconds')
+    expect(() => resolveVideoModel(models, { ...selectors, platformId: 'OTHER_CHANNEL' })).toThrow('No catalogue row')
+    expect(validateVideoDuration('happywan-other', 46)).toBe(46)
+  })
+
   it.each([
     ['doubao-seedance-2.0', 15, 92, 117, 451],
     ['doubao-seedance-2.5', 30, 93, 114, 438],
