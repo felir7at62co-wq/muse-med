@@ -811,6 +811,8 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
         ? 'unavailable' : 'saved_metadata', duration_verified: false })),
     next: (speakers.some(speaker => speaker.status === 'bind_existing' || speaker.status === 'identify_period')
       ? 'voice_continuity_review.speakers 列出了需要核实或重新绑定的角色；保留其他角色的已确认绑定。' : '')
+      + (speakers.some(speaker => speaker.status === 'identify_speaker')
+        ? 'voice_continuity_review.speakers 存在未登记身份的画外说话人。先按剧本登记角色及声线时期，无须补人物图。' : '')
       + (voiceContinuityReview.status === 'dialogue_without_voice_reference'
         ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
       + (assetReferenceReview.status === 'review' || assetReferenceReview.status === 'project_mismatch'
@@ -1055,6 +1057,8 @@ export interface RecordedVideoReconciliation extends VideoClaimReport {
   replayed: true
   idempotency_key: string
   outcome: 'accepted' | 'unknown' | 'not_sent'
+  /** Roles and periods for which this original order was started as a voice sample. */
+  voice_sample_slots?: readonly string[]
   /** Original reservation without a repeated authorization check or current project totals. */
   budget: WriteBudgetReceipt
 }
@@ -1077,6 +1081,7 @@ async function reconcileNativePreview(client: JubianClient, recorded: JubianLedg
     : classifyNewNativeCandidates(hydrated, expectationOf(preview, recorded.before_task_ids))
   return { replayed: true, put_sent: false, outcome: recorded.outcome ?? 'unknown', response_sha256: recorded.response_sha256,
     budget: recordedWriteBudget(recorded),
+    ...(recorded.voice_sample_slots?.length ? { voice_sample_slots: recorded.voice_sample_slots } : {}),
     preview_path: previewPath, idempotency_key: preview.idempotencyKey, ...claimReport(claim),
     next: `同一个 idempotency_key 已有一条记录（outcome=${recorded.outcome ?? 'unknown'}），`
       + '因此不会再发送任何 PUT。上面是对账结果：submitted 表示这次提交确实已经创建了任务；'
@@ -1221,6 +1226,7 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
   const state = { putFailed: false, putError: null as { code: string; message: string } | null,
     reconciliationFailed: false, sent: false, appearedIds: [] as string[],
     claim: { status: 'none' } as NativeClaim }
+  let voiceSampleSlots: string[] = []
   const result = await writeUnderLedger(client, ledger, key, 'storyboard_native_submit', () => preview.payload,
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
@@ -1264,7 +1270,8 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
         if (target) await assertIntent?.(target)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
-        return { voiceSampleSlots: voicePlan.samples.get(key) ?? [] }
+        voiceSampleSlots = voicePlan.samples.get(key) ?? []
+        return { voiceSampleSlots }
       } }).catch((error: unknown) => {
     if (error instanceof VoicePaused) return { voiceWait: need(error.waits.get(key)) }
     throw error
@@ -1286,6 +1293,7 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
     : claimReport(state.claim)
   return { ...result, preview_path: previewPath, idempotency_key: key,
     ...report,
+    ...(voiceSampleSlots.length ? { voice_sample_slots: voiceSampleSlots } : {}),
     status: state.putFailed || acceptedUnclaimed ? 'reconcile_required' : report.status,
     put_sent: state.sent,
     put_outcome: putOutcome,
@@ -1400,7 +1408,9 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
       waits.set(item.idempotency_key, { status: 'waiting_for_voice_reference', put_sent: false, replayed: false,
         task_id: null, storyboard_id: item.preview.storyboardId, preview_path: item.preview_path,
         idempotency_key: item.idempotency_key, waiting_speakers: waiting,
-        next: '有原卡音频时先保留原绑定，用项目音频清单和 existing_material_keys 核实匹配的素材、角色、时期，采纳已有声线并回读，不再上传。确无可用声线时，从原键的清晰对白截样，在同项目登记并绑定。刷新预览后提交；独立镜头继续。' })
+        next: (waiting.some(voice => voice.reason === 'identify_speaker')
+          ? 'identify_speaker 表示先按剧本补登记画外角色身份及时期，无须人物图片。' : '')
+          + '有原卡音频时先保留原绑定，用项目音频清单和 existing_material_keys 核实匹配的素材、角色、时期，采纳已有声线并回读，不再上传。确无可用声线时，从原键的清晰对白截样，在同项目登记并绑定。刷新预览后提交；独立镜头继续。' })
     } else {
       const slots = unbound.map(voice => voice.slot)
       samples.set(item.idempotency_key, slots)
@@ -1761,6 +1771,7 @@ Promise<VideoBatchReport> {
     .filter(id => !beforeAll.has(id)) ?? []
   const results = await Promise.all(items.map((item, index): Promise<Record<string, unknown>> => limitedRead(async () => {
     const write = sent[index] as (typeof sent)[number]
+    const voiceSampleSlots = reservation[index]?.voice_sample_slots
     let claim: NativeClaim | null = null
     if (finalRecords !== null) {
       try {
@@ -1774,6 +1785,7 @@ Promise<VideoBatchReport> {
     const submitted = report?.status === 'submitted'
     return { preview_path: item.preview_path, idempotency_key: item.idempotency_key,
       storyboard_id: item.preview.storyboardId, replayed: false, put_sent: write.put_sent,
+      ...(voiceSampleSlots?.length ? { voice_sample_slots: voiceSampleSlots } : {}),
       budget: budgetReceipts[index] as WriteBudgetReceipt,
       outcome: write.outcome, response_sha256: write.response_sha256,
       status: submitted ? 'submitted' : 'reconcile_required',
