@@ -4,6 +4,12 @@ import type {} from '@deepseek-ai/dsh-compaction'
 import { manuscriptDeliveryIntent } from './manuscript-task-intent.ts'
 
 const MAX_RECOVERED_ATTACHMENTS = 8
+const windowsWordPath = /(?:^|[\s"'“‘（(])[a-z]:[\\/][^\r\n"'“”‘’<>|]*?\.docx\b/iu
+
+/** Recognize user-provided paths without opening or importing them. */
+export function hasExplicitSourcePath(text: string): boolean {
+  return /(?:^|[\s，：、,(（])@\S/u.test(text) || windowsWordPath.test(text)
+}
 
 function fileKey({ attachment }: FileBlock): string {
   return JSON.stringify([attachment.attachmentId, attachment.name, attachment.bytes])
@@ -11,7 +17,7 @@ function fileKey({ attachment }: FileBlock): string {
 
 function continuesAttachmentTask(message: Message): boolean {
   const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-  return !text.includes('@') && manuscriptDeliveryIntent(text).continuation
+  return !hasExplicitSourcePath(text) && manuscriptDeliveryIntent(text).continuation
 }
 
 /**

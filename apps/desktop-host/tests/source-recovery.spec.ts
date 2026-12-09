@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import Llm, { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Llm, { createMessage, createToolResultMessage, createUserMessage, ToolCallId, type MessageId } from '@deepseek-ai/dsh-llm'
 import Sessions, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
@@ -53,6 +53,24 @@ function prune(session: Session) {
   ctx.provide('tokenMeter', { estimateMessage: () => 30 } as never)
   const pruner = new Pruner.ToolResultPruner(ctx, { thresholdChars: 70, headChars: 10, tailChars: 5 })
   pruner.pruneSession(session)
+}
+
+function compactUpload(session: Session, messageId: MessageId, provider: string, model: string) {
+  const original = events(session).find(event => event.type === 'user/message' && event.data.id === messageId)
+  if (original === undefined) throw new Error('Expected original human message')
+  const compactionId = CompactionId('compact-attachment')
+  const start = session.append('compaction/start', { compactionId, turn: null })
+  const shadowedRange = { start: original.seq, end: original.seq }
+  const summary = session.append('compaction/summary', {
+    compactionId, summary: [{ type: 'text', text: '省略了原件' }], shadowedRange,
+    shadowedSeqs: [original.seq], shadowedTokenCount: 100, provider, model,
+  })
+  session.append('user/message', createUserMessage({ source: { kind: 'compact-checkpoint', compactionId },
+    content: [{ type: 'text', text: '省略了原件' }] }), {
+    surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq },
+    sourceEventSeqs: [start.seq, summary.seq, original.seq],
+  })
+  session.append('compaction/end', { compactionId, turn: null })
 }
 
 describe('source recovery', () => {
@@ -240,21 +258,7 @@ describe('source recovery', () => {
       ] })
       agent.followup(original)
       await agent.whenIdle()
-      const originalEvent = events(agent.session).find(event => event.type === 'user/message' && event.data.id === original.id)
-      if (originalEvent === undefined) throw new Error('Expected original human message')
-      const compactionId = CompactionId('compact-attachment')
-      const start = agent.session.append('compaction/start', { compactionId, turn: null })
-      const shadowed = { start: originalEvent.seq, end: originalEvent.seq }
-      const summary = agent.session.append('compaction/summary', {
-        compactionId, summary: [{ type: 'text', text: '省略了原件' }], shadowedRange: shadowed,
-        shadowedSeqs: [originalEvent.seq], shadowedTokenCount: 100, provider, model,
-      })
-      agent.session.append('user/message', createUserMessage({ source: { kind: 'compact-checkpoint', compactionId },
-        content: [{ type: 'text', text: '省略了原件' }] }), {
-        surfaceOp: { op: 'replace', startSeq: originalEvent.seq, endSeq: originalEvent.seq },
-        sourceEventSeqs: [start.seq, summary.seq, originalEvent.seq],
-      })
-      agent.session.append('compaction/end', { compactionId, turn: null })
+      compactUpload(agent.session, original.id, provider, model)
       for (const text of ['继续第3集', '继续']) {
         agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
         await agent.whenIdle()
@@ -268,6 +272,39 @@ describe('source recovery', () => {
       expect(requests[2]?.includes('fixture.docx')).toBe(adapted)
       const restored = agent.session.deriveMessages().flatMap(message => message.content.filter(block => block.type === 'file'))
       expect(restored).toHaveLength(adapted ? 1 : 0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('does not restore a cached upload when the next admitted request provides a replacement path', async () => {
+    const ctx = new Context(), provider = 'muse-cloud-jubian', model = 'deepseek-v4-flash'
+    try {
+      await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(SystemPrompt)
+      await ctx.plugin(Tools); await ctx.plugin(NativeToolExecutor); await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] }).await()
+      await ctx.plugin(ExactQuery); await ctx.plugin(Recovery, config)
+      const query = vi.spyOn(ctx.sessionQuery, 'readSession')
+      const adapter = new MockAdapter([textResponse('第一轮'), textResponse('第二轮'), textResponse('第三轮')])
+      ctx.llm.registerAdapter([provider], adapter)
+      const agent = await ctx.agentLoop.create(SessionId('replacement-manuscript-source'), { provider, model }, { cwd: '/tmp' })
+      const original = createUserMessage({ source: { kind: 'user' }, content: [
+        { type: 'text', text: '修改剧本并整理成一份 Word 文档' },
+        { type: 'file', attachment: { attachmentId: AttachmentId(`sha256:${'c'.repeat(64)}`), name: 'old.docx', bytes: 66 } },
+      ] })
+      agent.followup(original)
+      await agent.whenIdle()
+      compactUpload(agent.session, original.id, provider, model)
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] }))
+      await agent.whenIdle()
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('old.docx')
+      agent.model.select({ provider, model: 'gemini-4-hydrogen' })
+      const text = String.raw`继续，读 C:\QA\另一稿.docx`
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+      const messages = adapter.requests[2]?.messages ?? []
+      expect(messages.flatMap(message => message.content)).toContainEqual({ type: 'text', text })
+      expect(JSON.stringify(messages)).not.toContain('old.docx')
+      expect(agent.session.deriveMessages().flatMap(message => message.content).some(block => block.type === 'file')).toBe(false)
     } finally { await ctx.fiber.dispose() }
   })
 

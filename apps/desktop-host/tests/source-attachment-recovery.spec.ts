@@ -64,6 +64,20 @@ describe('original word attachment recovery', () => {
     expect(recoverSourceAttachments(session.snapshotEvents(), [...session.deriveMessages(), continuation])).toEqual([])
   })
 
+  it.each([String.raw`继续，读 C:\QA\另一稿.docx`, '继续，照 @新稿.docx'])(
+    'gives an explicit replacement source priority over a compacted upload: %s', (text) => {
+      const session = Session.create(SessionId('attachments'))
+      const original = file(1)
+      const { seq } = session.append('user/message', user(original), { surfaceOp: 'append' })
+      compact(session, seq)
+      expect(recoverSourceAttachments(session.snapshotEvents(), [...session.deriveMessages(), user()])).toEqual([original])
+      const replacement = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+      expect(recoverSourceAttachments(session.snapshotEvents(), [...session.deriveMessages(), replacement])).toEqual([])
+      session.append('user/message', replacement, { surfaceOp: 'append' })
+      expect(recoverSourceAttachments(session.snapshotEvents(), [...session.deriveMessages(), user()])).toEqual([])
+    },
+  )
+
   it('does not follow a plain user event omitted from the visible attachment lineage', () => {
     const session = Session.create(SessionId('attachments'))
     const original = file(1)

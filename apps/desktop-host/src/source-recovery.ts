@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-compaction'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type {} from './manuscript-revisions.ts'
-import { recoverSourceAttachments } from './source-attachment-recovery.ts'
+import { hasExplicitSourcePath, recoverSourceAttachments } from './source-attachment-recovery.ts'
 import { manuscriptDeliveryIntent } from './manuscript-task-intent.ts'
 
 /** Cordis plugin identity. */
@@ -44,9 +44,9 @@ const windowSchema = z.object({ path: z.string(), offset: z.number().int().posit
   continuation: z.object({ offset: z.number().int().positive(), column: z.number().int().positive() }).optional(),
   versionBefore: z.string().optional(), versionAfter: z.string().optional(), versionUnavailable: z.boolean().optional() })
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
-const windowsWordPath = /(?:^|[\s"'“‘（(])[a-z]:[\\/][^\r\n"'“”‘’<>|]*?\.docx\b/iu
 const sourceInstruction = '这是 Muse Med 的本机剧本任务。请用本轮提供的本机工具打开用户给出的路径和上传附件。'
   + ' Word 原稿可用 manuscript_revision 的 materials 读取。'
+  + ' 本轮明确指定了来源时，先读取用户指定的文件。'
   + ' 判断是否缺文件，以工具返回的路径和错误为准。文件未读过或历史只保留部分内容时，先重新读取对应原件。'
   + ' 分页 read 按返回的 offset 和 column 续读，不按请求的 limit 推算下一页。'
   + ' Word 交付以实际导出和 present 回执为准。'
@@ -54,9 +54,9 @@ const sourceInstruction = '这是 Muse Med 的本机剧本任务。请用本轮�
 function sourceIntent(content: UserMessage['content']) {
   const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   const intent = manuscriptDeliveryIntent(text)
-  return { continuation: intent.continuation,
-    local: intent.writing && (intent.file || content.some(block => block.type === 'file')
-      || /(?:^|\s)@\S/u.test(text) || windowsWordPath.test(text)) }
+  const explicitSource = hasExplicitSourcePath(text)
+  return { continuation: intent.continuation, explicitSource,
+    local: intent.writing && (intent.file || explicitSource || content.some(block => block.type === 'file')) }
 }
 
 type ReadEvent = Extract<SessionEvent, { type: 'tool/result' }>
@@ -135,8 +135,7 @@ export function recoveryIndex(events: readonly SessionEvent[], config: Config): 
   if (!entries.length) return undefined
   const retained: Entry[] = []
   const render = (omitted: number) => JSON.stringify({ source_recovery: { entries: retained, omitted,
-    instruction: '这些是已裁剪或压缩的历史 read 记录。source_recover 只能恢复记录中的文字。'
-      + '缺少的原文请用 read 回到实际文件，并按工具返回的 offset 和 column 续读。历史路径的当前文件可能已更改。' } })
+    instruction: '这些是已裁剪或压缩的历史 read 事件索引，不代表已读原文件全文。使用 source_recover 分页读取原事件文本；文件可能已更改。' } })
   for (const entry of entries) {
     if (retained.length >= config.maxEntries) break
     retained.push(entry)
@@ -223,10 +222,8 @@ export function apply(ctx: Context, config: Config): void {
     if ((event.type === 'tool/result' || event.type === 'user/message') && event.surfaceOp !== 'append') dirty.add(session)
     if (event.type === 'user/message' && event.surfaceOp === 'append' && event.data.source.kind === 'user') {
       const intent = sourceIntent(event.data.content)
-      if (!intent.continuation) {
-        localRequests.set(session, intent.local)
-        recoveredFiles.delete(session)
-      }
+      if (!intent.continuation) localRequests.set(session, intent.local)
+      if (!intent.continuation || intent.explicitSource) recoveredFiles.delete(session)
     }
   })
   ctx.tools.register(defineTool({
@@ -312,7 +309,8 @@ export function apply(ctx: Context, config: Config): void {
         .flatMap(block => block.type === 'file' ? [signature(block)] : [])))
       const hasHumanFile = context.some(message => message.role === 'user' && message.source.kind === 'user'
         && message.content.some(block => block.type === 'file'))
-      const files = hasHumanFile ? [] : recoveredFiles.get(agent.session)?.filter(block => !present.has(signature(block))) ?? []
+      const files = hasHumanFile || incoming?.explicitSource ? []
+        : recoveredFiles.get(agent.session)?.filter(block => !present.has(signature(block))) ?? []
       if (files.length > 0 || !hasText(sourceInstruction)) {
         inject.push(createUserMessage({ source: { kind: 'muse-manuscript', form: 'notice', summary: '核对本机剧本来源' },
           content: [{ type: 'text', text: sourceInstruction }, ...files] }))
