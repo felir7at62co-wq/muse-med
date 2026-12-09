@@ -891,7 +891,7 @@ test('daily edits ask no card, while deleting, dropping a tag and the data stati
  const confirmOf=name=>shown(admin.get(name)).confirm;
  const daily=['scripts.claim','scripts.release','scripts.task','scripts.assign','scripts.shelve','scripts.finalize','scripts.unfinal','scripts.save','scripts.lineage',
   'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive',
-  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo'];
+  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo','data.reserve.add','data.reserve.remove'];
  for(const name of daily){
   assert.equal(confirmOf(name),'none',name);
   assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);
@@ -942,24 +942,29 @@ test('a project is read by the pages\' department rule: its maker\'s department 
  } finally{fixture.close();}
 });
 
-test('the reserve board reads what the page reads, and only when the station is connected',async()=>{
+test('Muse reads the 储备栏 the page shows, and 管理员 and 组长 have it put a drama in and take it out',async()=>{
  const fixture=await readFixture();
  try{
-  const board={summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:9,page:1,
-   items:[{work:{id:'hongguo:1',title:'盛夏芬德拉'},job:{state:'transcribing'},script:null}]};
-  const asked=[];
-  const data={hits:async(cookie,query)=>{asked.push(query);return board;}};
-  const ctx={...fixture.contextOfViewer('u3'),sources:{data}};
-  const list=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
-  assert.ok(list.has('data.reserve'));
-  const read=await list.get('data.reserve').run(ctx,{filter:'queued',q:'盛夏',page:2,limit:50});
-  assert.deepEqual(asked,[{filter:'queued',q:'盛夏',page:2,limit:50}]);
-  assert.deepEqual(read.summary,board.summary);
-  assert.deepEqual([read.total,read.page,read.filter],[9,2,'queued']);
-  // An argument the station would refuse is replaced with the page's own default, not passed on.
-  await list.get('data.reserve').run(ctx,{filter:'waiting',page:0,limit:9999});
-  assert.deepEqual(asked[1],{filter:'all',q:undefined,page:1,limit:50});
-  // Without the station connected, the ability is not offered at all.
+  const summary={stock:5,addedToday:1,active:1,queued:2,failures:0};
+  const data={hits:async()=>({summary,total:2,items:[{work:{id:'hongguo:1',title:'盛夏芬德拉',tags:['AI剧']},evaluation:null,job:{state:'transcribing'},script:null},
+   {work:{id:'hongguo:2',title:'另一部',tags:['漫剧']},evaluation:null,job:{state:'queued'},script:null}]})};
+  const owner={...fixture.contextOfViewer('u0'),sources:{data}},member={...fixture.contextOfViewer('u3'),sources:{data}};
+  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data}});
+  const plain=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  const read=await plain.get('data.reserve').run(member,{filter:'queued'});
+  assert.deepEqual([read.summary,read.total,read.page,read.filter],[summary,1,1,'queued']);
+  assert.deepEqual(read.items.map(item=>[item.work.id,item.category,item.platforms]),[['hongguo:2','manju',['hongguo']]]);
+  assert.deepEqual((await plain.get('data.reserve').run(member,{category:'AI 剧'})).items.map(item=>item.work.title),['盛夏芬德拉']);
+  await assert.rejects(()=>plain.get('data.reserve.add').plan(member,{title:'想要的剧',platform:'fanqie'}),error=>error.code==='forbidden');
+  await assert.rejects(()=>admin.get('data.reserve.add').plan(owner,{title:'想要的剧',platform:'shell'}),error=>error.code==='invalid');
+  assert.equal(shown(admin.get('data.reserve.add')).confirm,'none','daily edits ask no card');
+  await admin.get('data.reserve.add').commit(owner,await admin.get('data.reserve.add').plan(owner,{title:'想要的剧',platform:'fanqie'}));
+  const picked=(await admin.get('data.reserve').run(owner,{platform:'fanqie'})).items;
+  assert.deepEqual(picked.map(item=>[item.work.title,item.pick.viaMuse]),[['想要的剧',true]]);
+  await admin.get('data.reserve.remove').commit(owner,await admin.get('data.reserve.remove').plan(owner,{title:'想要的剧'}));
+  assert.equal((await admin.get('data.reserve').run(owner,{platform:'fanqie'})).total,0);
+  await assert.rejects(()=>admin.get('data.reserve.remove').plan(owner,{work:'hongguo:1'}),error=>error.code==='not_found','a drama the station selected is not taken out');
+  // Without the station connected, none of them is offered.
   assert.equal(abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).has('data.reserve'),false);
  } finally{fixture.close();}
 });

@@ -1059,7 +1059,7 @@ test('the sidebar stays in the window with the person at its foot, and people sh
  }finally{await app.close();}
 });
 
-test('储备 进度 shows the cloud first: the 剧本库 copy, then a started 候选 with who does it, then the station, and says where the station differs',async()=>{
+test('储备栏 进度 shows the cloud first: the 剧本库 copy, then a started 候选 with who does it, then the station, and says where the station differs',async()=>{
  const job=(state,episode=0)=>({state,progress:{episode,totalEpisodes:10,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null});
  const items=[['1',job('transcribing',4)],['2',job('queued')],['3',job('queued')],['4',null],['5',job('downloading',1)],['6',job('failed')],['7',job('published')]]
   .map(([id,state])=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[],episodeCount:10},evaluation:{},job:state,script:null}));
@@ -1073,7 +1073,7 @@ test('储备 进度 shows the cloud first: the 剧本库 copy, then a started �
   const t3=task({title:'剧3',group:'u2',editor:'u3'}),t4=task({title:'剧4',group:'u2'}),t5=task({title:'剧5'});
   const start=app.state.prepare("INSERT INTO candidates(day,line,key,position,title,data_json,taken_by,taken_at,task_id) VALUES('2026-12-05','A',?,?,?,'{}',?,1,?)");
   start.run('A:hongguo:3',1,'剧3','u2',t3);start.run('A:hongguo:4',2,'剧4','u2',t4);start.run('A:hongguo:5',3,'剧5','u1',t5);
-  const page=await (await app.get('own','/console/data?view=reserve')).text();
+  const page=await (await app.get('own','/console/reserve')).text();
   const cell=id=>{const row=page.slice(page.indexOf('<b>剧'+id+'</b>'));return row.slice(0,row.indexOf('</div>'));};
   assert.match(cell(1),/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a><span class="note">数据站：转写中<\/span>/,'a final copy; the station still transcribes');
   assert.match(cell(2),/<span class="sd running"><i><\/i>转写中 3\/10<\/span><span class="track"><i style="width:30.0%"><\/i><\/span><\/a><span class="note">数据站：排队/,'a running copy with its episodes');
@@ -1083,11 +1083,59 @@ test('储备 进度 shows the cloud first: the 剧本库 copy, then a started �
   assert.match(cell(6),/<span class="sd failed"><i><\/i>失败<\/span>/);assert.doesNotMatch(cell(6),/数据站：/,'only the station: no second line');
   assert.match(cell(7),/有剧本<\/span><\/a><\/span>/);assert.doesNotMatch(cell(7),/数据站：/,'a final copy and a published job agree');
   assert.match(page,/数据站排队<\/span><span class="sv">2<\/span>/);
-  assert.match(page,/云上已在做<\/span><span class="sv">6<\/span><span class="sl">有剧本或已开工<\/span>/);
-  const member=await (await app.get('d','/console/data?view=reserve')).text();
+  assert.match(page,/云上已在做<\/span><span class="sv">6<\/span><\/div>/);
+  const member=await (await app.get('d','/console/reserve')).text();
   assert.match(member,/已开工 · &lt;丙&gt;/);assert.doesNotMatch(member,new RegExp('#t'+t3+'"'),'no link to a task row the viewer does not see');
   deleteTask(app.state,{id:t3,actor:'u0',now:2});
-  assert.doesNotMatch(await (await app.get('own','/console/data?view=reserve')).text(),/已开工 · &lt;丙&gt;/,'a withdrawn task row is no longer started');
+  assert.doesNotMatch(await (await app.get('own','/console/reserve')).text(),/已开工 · &lt;丙&gt;/,'a withdrawn task row is no longer started');
+ }finally{await app.close();}
+});
+
+test('储备栏 holds one row per drama from the station, the dramas people put in and the drafts nobody has edited, under 大类 and 平台 with 剧壳导入 before 红果',async()=>{
+ const station={work:{id:'hongguo:1',title:'榜上剧',tags:['AI剧'],episodeCount:10},evaluation:{},job:{state:'queued',progress:{},qualifiedAt:'2026-11-27T00:00:00Z'},script:null};
+ const data={hits:async()=>({summary:{stock:0,addedToday:0,active:0,queued:1,failures:0},total:1,items:[station],generatedAt:'2026-11-28T10:00:00Z'})};
+ const app=await serve({data});
+ try{
+  const add=(key,meta,source)=>addVersion(app.state,{scriptKey:key,meta,episodes:[{order:1,title:'',content:key}],submittedAt:1,source}).id;
+  add('folder:转写剧',{title:'转写剧',workId:'douyin:9',status:'checking',kind:'transcribe'},'folder');
+  const shell=add('shell:壳剧',{title:'壳剧',status:'final',kind:'shell'},'shell');
+  const swapped=add('muse:换梗剧',{title:'换梗剧',status:'final',kind:'swap'},'muse');
+  const text=async(who,path)=>(await app.get(who,path)).text();
+  const names=page=>[...page.matchAll(/<div class="row rsv" data-reserve="[^"]*">[^]*?<b>([^<]*)<\/b>/g)].map(match=>match[1]).sort();
+  const all=await text('c','/console/reserve');
+  assert.deepEqual(names(all),['壳剧','榜上剧','转写剧'].sort(),'a 换梗 script is not a draft');
+  assert.match(all,/href="\/console\/reserve"[^>]*aria-current="page"/,'its own entry in the sidebar');
+  assert.ok(all.indexOf('>剧壳导入</a>')<all.indexOf('>红果</a>'),'剧壳导入 before 红果');
+  assert.deepEqual(names(await text('c','/console/reserve?platform=shell')),['壳剧']);
+  assert.deepEqual(names(await text('c','/console/reserve?platform=douyin')),['转写剧']);
+  assert.deepEqual(names(await text('c','/console/reserve?platform=hongguo&category=ai')),['榜上剧']);
+  assert.deepEqual(names(await text('c','/console/reserve?script='+shell)),['壳剧'],'the link back from one draft');
+  assert.deepEqual(names(await text('c','/console/reserve?work=douyin%3A9')),['转写剧'],'the link back by the drama\'s work');
+  assert.deepEqual(names(await text('c','/console/reserve?script='+swapped)),[]);
+ }finally{await app.close();}
+});
+
+test('管理员 and 组长 put a drama from the 数据榜 into the 储备栏 and take it out; a member cannot',async()=>{
+ const work={id:'hongguo:7',title:'想要的剧',tags:['漫剧'],topics:[],metrics:[],sourceUrl:null};
+ const data={rankOptions:async()=>RANK_OPTIONS,collected:async()=>({items:[work],total:1,page:1,limit:50}),hits:async()=>({summary:{},total:0,items:[],generatedAt:'2026-11-28T10:00:00Z'})};
+ const app=await serve({data});
+ try{
+  const board='/console/data?platform=hongguo&list=all',fields={work:'hongguo:7',platform:'hongguo',title:'想要的剧',category:'manju',back:board};
+  const text=async who=>(await app.get(who,board)).text();
+  assert.match(await text('lead'),/action="\/console\/reserve\/add"[^]*?>放进储备<\/button>/);
+  assert.doesNotMatch(await text('c'),/reserve\/add/,'a member sees no button');
+  assert.equal((await app.post('c','/console/reserve/add',fields)).status,403);
+  assert.equal((await app.post('lead','/console/reserve/add',fields,{token:null})).status,403,'the form needs its token');
+  const added=await app.post('lead','/console/reserve/add',fields);
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),board,'back to the board');
+  assert.match(await text('lead'),/<a class="t" href="\/console\/reserve\?work=hongguo%3A7"><span class="sd queued"><i><\/i>在储备/);
+  const reserve=await (await app.get('lead','/console/reserve?platform=hongguo&category=manju')).text();
+  assert.match(reserve,/<b>想要的剧<\/b>/);assert.match(reserve,/title="组长乙"/,'who put it in');assert.match(reserve,/>移出<\/button>/);
+  assert.equal((await app.post('c','/console/reserve/remove',{key:'hongguo:7'})).status,403);
+  const away=await app.post('adm','/console/reserve/remove',{key:'hongguo:7',back:'https://elsewhere.test/'});
+  assert.equal(away.headers.get('location'),'/console/reserve','only a console address is followed back');
+  assert.doesNotMatch(await (await app.get('own','/console/reserve')).text(),/想要的剧/);
+  assert.deepEqual(changes(app.state,{kinds:['reserve']}).map(item=>item.after.action).sort(),['add','remove']);
  }finally{await app.close();}
 });
 
@@ -1504,7 +1552,7 @@ test('a person who changes groups loses the share their old lead gave',async()=>
  }finally{await app.close();}
 });
 
-test('the data board reads the station with the viewer\'s sign-in: trend, our scripts, an opened row\'s 30 days, the reserve, and settings for administrators',async()=>{
+test('the data board reads the station with the viewer\'s sign-in: trend, our scripts, an opened row\'s 30 days, the 储备栏, and settings for administrators',async()=>{
  const seen=[],work=(id,title,rank,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[{label:'逆袭'}],metrics:[{key:'heat',label:'热度',value:123456},{key:'fav',label:'收藏',value:9000}],rank,rankChange:null,sourceUrl:'https://example.test/'+id,...extra});
  const dayView=(date,items)=>({platform:'hongguo',board:'热播榜',period:'day',date,start:date,end:date,days:[{date,observedAt:date+'T10:00:00Z'}],previous:{date:'x',observedAt:'x'},items});
  const days=['2026-11-28','2026-11-27','2026-11-26'];
@@ -1517,7 +1565,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
   day:async(cookie,{date})=>viewOf(date),
   work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
-  hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
+  hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
   saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
   douyinAccounts:async()=>({identities:[],maxIdentities:3,rotationPausedUntil:null,manageable:true,pauseMinutes:360}),lvpaopao:async()=>null,
@@ -1531,7 +1579,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   addVersion(app.state,{scriptKey:'web:换梗',meta:{title:'新剧换梗',workId:'hongguo:2',status:'checking',kind:'swap'},episodes:[{order:1,title:'',content:'y'}],submittedAt:2,source:'muse'});
   const board=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text();
-  assert.deepEqual(seen,['c'],'read with the viewer\'s own session');
+  assert.deepEqual(seen.filter(item=>typeof item==='string'),['c'],'read with the viewer\'s own session');
   assert.match(board,/&lt;盛夏芬德拉&gt;/);assert.ok(!board.includes('<盛夏芬德拉>'));
   assert.match(board,/aria-label="近 3 天名次 3、2、1"/,'the last collected days, oldest first');
   assert.match(board,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'our script, linked');
@@ -1550,12 +1598,13 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(opened,/href="https:\/\/www.douyin.com\/video\/1"/);assert.doesNotMatch(opened,/javascript:/,'only an https link goes out');
   assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
   assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
-  const reserve=await (await app.get('c','/console/data?view=reserve')).text();
-  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/有剧本<\/span><\/a><span class="note">数据站：转写中<\/span>/,'our final copy first, then what the station still shows');assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve.slice(reserve.indexOf('<main class="main">')),/<button/,'the reserve itself has no button; the phone menu button is page chrome');
-  assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
-  const failed=await (await app.get('c','/console/data?view=reserve&filter=failed')).text();
-  assert.match(failed,/储备<\/span><span class="sv big">9/,'the reserve\'s size does not shrink with the filter');
-  assert.doesNotMatch(failed,/列出前/);assert.match(reserve,/列出前 1 部，共 9 部/,'a longer reserve says how much is listed');
+  const moved=await app.get('c','/console/data?view=reserve&filter=failed');
+  assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/reserve?state=failed','the old address of 储备 opens the 储备栏');
+  const reserve=await (await app.get('c','/console/reserve')).text();
+  assert.match(reserve,/储备<\/span><span class="sv big">1</);assert.match(reserve,/有剧本<\/span><\/a><span class="note">数据站：转写中<\/span>/,'our final copy first, then what the station still shows');assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);
+  assert.match(reserve,/<a href="\/console\/data\?platform=hongguo&amp;list=all&amp;q=%3C[^"]*"><b>&lt;盛夏芬德拉&gt;<\/b><\/a>/,'the drama goes back to the 数据榜');
+  assert.match(reserve,/<a href="\/console\/scripts\/\d+" title="&lt;盛夏芬德拉&gt;">转写稿<\/a>/,'its draft');
+  assert.doesNotMatch(reserve,/移出/,'nothing here was put in by hand');
   assert.equal((await app.get('c','/console/data?view=settings')).status,403,'settings are for administrators');
   assert.doesNotMatch(await (await app.get('c','/console/data')).text(),/view=settings/);
   const settings=await (await app.get('own','/console/data?view=settings')).text();
@@ -1563,7 +1612,6 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.equal((await app.post('c','/console/data/settings',{hours:'2'})).status,403);
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
   assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
-  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>!['hits','clips'].includes(item[0])),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
  }finally{await app.close();}
 });
@@ -1668,7 +1716,9 @@ test('a data station that does not answer turns the 数据榜 pages into one not
  const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
  const app=await serve({data});
  try{
-  for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
+  const kept=await app.get('c','/console/reserve');
+  assert.equal(kept.status,200);assert.match(await kept.text(),/数据站后台在重启，现在只列出手动放进来的和有稿子的剧/,'the 储备栏 still lists what the console knows');
+  for(const path of ['/console/data','/console/data?view=topics']){
    const answer=await app.get('c',path);
    assert.equal(answer.status,503,path);
    const page=await answer.text();
@@ -2592,16 +2642,16 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   const own=sidebarGroups(html);
   assert.deepEqual(own.map(group=>group.id),['work','people','manage']);
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
    ['用量监控','用户管理','额度管理','放行记录'],
-   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04)');
+   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09)');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
   assert.doesNotMatch(desktop,/<button|data-collapsed|aria-expanded/,'no group folds or has a title to click');
   for(const title of ['干活','找人找钱','>管理<'])assert.ok(!desktop.includes(title),'no group title: '+title);
   assert.doesNotMatch(desktop,/对照考试/,'对照考试 stays out of the sidebar until the owner decides');
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
-  assert.equal(links.length,18,'every entry stays');
-  assert.equal(new Set(links).size,18,'and only once');
+  assert.equal(links.length,19,'every entry stays');
+  assert.equal(new Set(links).size,19,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 19 entries.
@@ -2609,17 +2659,17 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   assert.match(html,/\.navg\+\.navg\{margin-top:16px\}/,'groups are set apart by space alone');
   const member=await (await app.get('c','/console/usage/person')).text();
   assert.deepEqual(sidebarGroups(member).map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
    ['我的用量','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']]);
   assert.doesNotMatch(member,/>额度管理<|>用户管理<|>服务器状态</,'a member has no quota, account or server page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
    ['用量监控','额度管理','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
   const admin=sidebarGroups(await (await app.get('adm','/console/usage')).text());
-  assert.deepEqual(admin.map(group=>group.items.length),[8,4,6],'a full administrator sees what the owner sees');
+  assert.deepEqual(admin.map(group=>group.items.length),[9,4,6],'a full administrator sees what the owner sees');
  }finally{await app.close();}
 });
 

@@ -36,6 +36,10 @@ import {listRecords,getRecord,recordLog,knownPointers} from './asset-library-sto
 import * as libraryActions from './asset-library-actions.mjs';
 import {planImport,applyImport,IMPORT_NOTE} from './asset-library-import.mjs';
 import {MUSE} from './who.mjs';
+import {stationReserve,readReserve,filterReserve,addPick,removePick,listPicks,mayPick,RESERVE_PLATFORMS,BOARD_PLATFORMS} from './reserve.mjs';
+import {dramaKey} from './scripts.mjs';
+import {categoryId} from './categories.mjs';
+import {heldFor} from './exams.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -96,6 +100,9 @@ export const ROUTES={
  '/feedback/new':{never:'这是人在意见箱页底部写意见的输入框；Muse 提意见用桌面的 muse_feedback_submit，进的是同一个意见箱。'},
  '/data':{ability:'data.boards'},
  '/data/settings':{ability:'data.settings'},
+ '/reserve':{abilities:['data.reserve','data.reserve.add','data.reserve.remove']},
+ '/reserve/add':{ability:'data.reserve.add'},
+ '/reserve/remove':{ability:'data.reserve.remove'},
  '/data/collect':{ability:'data.collect'},
  '/data/douyin':{never:'抖音账号要贴浏览器 cookie，只在网页上由管理员登记和管，不经过模型。'},
  '/connectors/adx':{never:'ADX Cookie 和 VPN 凭证只由管理员在网页连接器页填写，不经过模型；Muse 给出网页链接。'},
@@ -507,19 +514,56 @@ export function abilitiesFor(reach){
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
   }});
 
- if(sources.data)add({name:'data.reserve',kind:'read',title:'数据榜：储备',asker:'account',
-  summary:'数据站的储备榜：剧本储备、今日新增、排队、转写中这些总数，以及按状态筛出来的一页作品：名字、状态、和这一部对不对得上的剧本。'
-   +'`total` 是这一档的总数，`page` 是这一页，`next` 是下一页的页码。',
-  args:{filter:'all、script、active、queued、failed、rejected，默认 all',q:'作品名里的字；不填是全部',
-   page:'第几页，从 1 开始，默认 1',limit:'一页几条，1–200，默认 50'},
+ if(sources.data)add({name:'data.reserve',kind:'read',title:'储备栏',asker:'account',
+  summary:'储备栏：留着做剧本的剧，一部一条。来自数据站选出来的、管理员和组长放进来的，和有还没编辑过的转写稿或剧壳稿的。做转写、出稿从这里拿；编辑过的剧本才进剧本库。'
+   +'每条有 `work`（`id` 是数据站作品编号，可能为空）、`platforms`（`shell` 是剧壳导入）、`category`、数据站的 `job`、`drafts`（待编辑的稿子，用它的 id 调 scripts.read）、`edited`（已经进剧本库的剧本编号）、`pick`（谁放进来的）。'
+   +'`summary` 是数据站的总数，`total` 是这次筛出来的部数，`next` 是下一页的页码。',
+  args:{filter:'all、script、active、queued、failed、rejected，默认 all',platform:'shell（剧壳导入）、hongguo、douyin、lvpaopao、fanqie、qimao；不填是全部',
+   category:'漫剧、AI 剧、真人剧；不填是全部',q:'作品名里的字；不填是全部',page:'第几页，从 1 开始，默认 1',limit:'一页几条，1–200，默认 50'},
   run:async(ctx,args)=>{
    const filter=['all','script','active','queued','failed','rejected'].includes(args.filter)?args.filter:'all';
    const page=Number.isInteger(args.page)&&args.page>=1?args.page:1;
    const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
-   const q=typeof args.q==='string'?args.q.slice(0,100):undefined;
-   const board=await sources.data.hits(dataViewer(ctx),{filter,q:q||undefined,page,limit});
-   return {summary:board.summary,total:Number.isSafeInteger(board.total)?board.total:null,page,filter,items:board.items};
+   let station;
+   try{station=await stationReserve(sources.data,dataViewer(ctx));}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   const rows=filterReserve(readReserve(ctx,station),{state:filter,platform:RESERVE_PLATFORMS.find(([id])=>id===args.platform)?.[0]??null,
+    category:categoryId(args.category),q:typeof args.q==='string'?args.q.slice(0,100):''});
+   // A draft the exam list holds stays listed with `exam`, as scripts.list lists a held script.
+   const held=heldFor(ctx);
+   const items=rows.slice((page-1)*limit,page*limit).map(row=>({work:{id:row.workId,title:row.title,tags:row.tags},platforms:[...row.platforms],category:row.category,
+    job:row.job,evaluation:row.evaluation,
+    drafts:row.drafts.map(draft=>{const exam=held(draft.id);return {id:draft.id,title:draft.title,kind:draft.kind,episodes:draft.episodes,episodesTotal:draft.episodesTotal,status:draft.status,
+     takenBy:draft.claim?ctx.names.nameOf(draft.claim.account):null,...exam===null?{}:{exam}};}),
+    edited:row.edited.map(script=>script.id),pick:row.pick?{by:ctx.names.nameOf(row.pick.pickedBy),at:row.pick.pickedAt,viaMuse:!!row.pick.bot}:null}));
+   return {summary:station.summary,total:rows.length,page,...page*limit<rows.length?{next:page+1}:{},filter,items};
   }});
+
+ if(sources.data)add({name:'data.reserve.add',kind:'change',title:'储备栏：放进一部剧',asker:'owner',card:false,
+  summary:'参数：title、platform，可带 work 和 category。把数据榜上的一部剧放进储备栏，之后做转写、出稿从那里拿。管理员和组长能做；移出用 data.reserve.remove。'+DIRECT,
+  args:{title:'剧名，照数据榜上的写法',platform:'在哪个平台的榜上看到的：hongguo、douyin、lvpaopao、fanqie、qimao',work:'数据站作品编号，如 hongguo:7301928；没有就不填',category:'漫剧、AI 剧、真人剧；不知道就不填'},
+  plan:async(ctx,args)=>{
+   if(!mayPick(ctx.scope))throw fail('forbidden');
+   const title=typeof args.title==='string'?args.title.trim():'',work=typeof args.work==='string'&&args.work?args.work:null;
+   if(!title||title.length>200)throw fail('invalid','参数 title 要填剧名');
+   if(!BOARD_PLATFORMS.includes(args.platform))throw fail('invalid','参数 platform 要填 '+BOARD_PLATFORMS.join('、'));
+   return {do:'data.reserve.add',title,platform:args.platform,work,category:categoryId(args.category),card:`放进储备栏：${title}`};
+  },
+  commit:async(ctx,plan)=>{
+   try{return addPick(ctx.state,{workId:plan.work,platform:plan.platform,title:plan.title,category:plan.category,actor:ctx.me.id,bot:MUSE,now:ctx.now});}
+   catch(error){if(error?.status===400)throw fail('invalid',error.code==='invalid_work'?'参数 work 要写成 平台:编号，比如 hongguo:7301928':'剧名里要有字母或汉字');throw error;}
+  }});
+
+ if(sources.data)add({name:'data.reserve.remove',kind:'change',title:'储备栏：移出一部剧',asker:'owner',card:false,
+  summary:'参数：work 或 title。把手动放进储备栏的一部剧移出去。数据站选出来的、或者还有待编辑稿子的剧仍然会列着。管理员和组长能做。'+DIRECT,
+  args:{work:'数据站作品编号',title:'剧名；没有作品编号时用'},
+  plan:async(ctx,args)=>{
+   if(!mayPick(ctx.scope))throw fail('forbidden');
+   const name=typeof args.title==='string'?dramaKey(args.title):null;
+   const found=listPicks(ctx.state).find(pick=>args.work?pick.workId===args.work:!!name&&dramaKey(pick.title)===name);
+   if(!found)throw fail('not_found','这部剧不是手动放进储备栏的');
+   return {do:'data.reserve.remove',key:found.key,card:`移出储备栏：${found.title}`};
+  },
+  commit:async(ctx,plan)=>removePick(ctx.state,{key:plan.key,actor:ctx.me.id,bot:MUSE,now:ctx.now})});
 
 // ---- 剧本库：read the drama once, then say exactly what the card will change ----
 

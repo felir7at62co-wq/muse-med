@@ -192,6 +192,7 @@ export const ICONS={
  projects:'<path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path>',
  scripts:'<path d="M4 2.5h6l2.5 2.5v8.5H4z"></path><path d="M6 7.5h4.5M6 10h4.5"></path>',
  data:'<path d="M2.5 13.5 6 9l3 2.5 4.5-6"></path><path d="M10.5 5.5h3v3"></path>',
+ reserve:'<path d="M4 3h8l1.5 5.5V13h-11V8.5z"></path><path d="M2.5 8.5h3.2l1 2h2.6l1-2h3.2"></path>',
  skills:'<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"></rect><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"></rect><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"></rect><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"></rect>',
  server:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
  computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"></rect><path d="M5.5 13.5h5M8 11v2.5"></path>',

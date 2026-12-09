@@ -45,7 +45,9 @@ import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
-import {dataBoardBody,adxBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {dataBoardBody,adxBoardBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {reserveSchema,mayPick,addPick,removePick,stationReserve,readReserve,workCategory,RESERVE_PLATFORMS,RESERVE_CATEGORY_PLATFORMS,RESERVE_STATES} from './reserve.mjs';
+import {reserveBody} from './pages/reserve.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
 import {shortdramasNotice,SHORTDRAMAS_WHY} from './pages/shortdramas-connector.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
@@ -171,7 +173,7 @@ const ACCESS_ACTIONS=['disable','enable','signout'];
 const ACCESS_REFUSALS={forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
 const accessNotice=(action,count)=>({disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema];
 
 /**
  * Who is asking and what they may see.
@@ -263,7 +265,8 @@ function navOf(ctx){
  const work=[
   // 公司图 first, and the page the console opens on (owner 12-02).
   item('graph','/graph','公司图'),
-  ...ctx.sources.data?[item('data','/data','数据榜')]:[],
+  // 储备栏 sits under 数据榜 (owner 12-09): its dramas are picked from that board.
+  ...ctx.sources.data?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
   ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
   item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
   item('assets','/assets','资产库'),
@@ -275,7 +278,7 @@ function navOf(ctx){
   ...member?[]:[item('quota','/quota','额度管理')],item('releases','/releases','放行记录')];
  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29). 对照考试 (`/exams`, `admin` only)
- // would go last here if the owner wants it in the sidebar; the row height in html.mjs leaves room for that entry.
+ // would go last here if the owner wants it in the sidebar, which needs the row height in html.mjs counted for one more.
  const manage=[item('knowledge','/knowledge','知识库'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[],
   ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],
   ...admin?[item('server','/server','服务器状态')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
@@ -802,12 +805,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const query={sort:choice.sort,page:choice.page,limit:50,category,...q?{q}:range??{}};
    if(list.kind==='collected'){
     const answer=await sources.data.collected(viewer,{platform:platform.id,...query});
-    return {...page,total:answer.total,rows:answer.items.map(work=>({id:work.id,title:work.title??'（无标题）',meta:meta(work),metrics:(work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),
+    return {...page,total:answer.total,rows:answer.items.map(work=>({id:work.id,workId:work.id,category:workCategory(work)??category,title:work.title??'（无标题）',meta:meta(work),metrics:(work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),
      script:scriptOf(work),firstCollectedAt:work.firstCollectedAt??null}))};
    }
    const answer=await sources.data.douyinCollection(viewer,query);
    if(!answer)return {...page,empty:'数据站还没接上抖音话题读数'};
-   const rows=answer.items.map(item=>({id:item.id,title:item.title,topicName:item.topic?.name??null,mixes:(item.mixes??[]).map(mix=>mix.name).filter(Boolean).join('、'),
+   const rows=answer.items.map(item=>({id:item.id,workId:item.work?.id??null,category:(item.work?workCategory(item.work):null)??category,title:item.title,topicName:item.topic?.name??null,mixes:(item.mixes??[]).map(mix=>mix.name).filter(Boolean).join('、'),
     meta:[item.topic?.name?'#'+item.topic.name:null,...(item.mixes??[]).slice(0,1).map(mix=>'合集 '+mix.name),(item.sources??[]).map(source=>({topic:'话题',search:'搜索'})[source]).filter(Boolean).join('、')].filter(Boolean).join(' · '),
     matched:!!item.work,script:item.work?scriptOf(item.work):null,views:item.topic?.views??null,readingDay:item.topic?.day??null,gain:item.topic?.gain??null,rising:!!item.topic?.rising,firstCollectedAt:item.firstCollectedAt}));
    // Topics are read by turns (P-A20), so a row's play count may be days older than the newest reading; the table says which day.
@@ -818,7 +821,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const board=await sources.data.douyinGain(viewer,{...range??{},category});
    if(!board)return {...page,empty:range?'这段时间没有抖音话题读数':'还没有抖音话题读数',latest:!!range};
    const daily=board.from===board.to;
-   const rows=board.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position,title:item.work.title??'（无标题）',topicName:item.topic?.name??null,
+   const rows=board.items.slice(0,200).map(item=>({id:item.work.id,workId:item.work.id,category:workCategory(item.work)??category,rank:item.position,title:item.work.title??'（无标题）',topicName:item.topic?.name??null,
     meta:[item.topic?.name?'#'+item.topic.name:null,meta(item.work)].filter(Boolean).join(' · '),script:scriptOf(item.work),gain:item.gain,gainDays:item.gainDays,views:item.views,
     change:daily?item.rankChange??null:null,isNew:daily&&board.previous!==null&&item.rankChange===null})).filter(matches);
    return {...page,shown:{from:board.from,to:board.to},daily,rows,detail:await douyinDetail(rows),notice:board.items.length>200?'只列日增最多的 200 部':null};
@@ -834,7 +837,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const views=await Promise.all(shown.map(day=>day.date===view.date?view:sources.data.day(viewer,{platform:platform.id,board:list.id,date:day.date}).catch(()=>null)));
    trend=new Map(view.items.map(item=>[item.work.id,views.map(dayView=>dayView?.items.find(entry=>entry.work.id===item.work.id)?.position??null)]));
   }
-  const rows=view.items.slice(0,200).map(item=>({id:item.work.id,rank:item.position??null,title:item.work.title??'（无标题）',meta:meta(item.work),
+  const rows=view.items.slice(0,200).map(item=>({id:item.work.id,workId:item.work.id,category:workCategory(item.work)??category,rank:item.position??null,title:item.work.title??'（无标题）',meta:meta(item.work),
    metrics:(item.work.metrics??[]).filter(metric=>metric&&typeof metric.label==='string'),change:daily?item.work.rankChange??null:null,isNew:daily&&view.previous!==null&&item.work.rankChange===null&&item.position!==null,
    ranks:trend.get(item.work.id)??[],script:scriptOf(item.work),daysOnBoard:item.daysOnBoard,averageRank:item.averageRank??null,bestRank:item.bestRank??null})).filter(matches);
   let detail=null;
@@ -864,6 +867,47 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
   send(res,503,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png',navScript}),undefined,{'retry-after':'30'});
   return true;
+ }
+
+ // 储备栏 (reserve.mjs). While the station does not answer, the dramas the console knows itself are still listed.
+ async function readStationReserve(ctx){
+  const down={items:[],generatedAt:null,down:true};
+  if(!sources.data.hits)return down;
+  try{return {...await stationReserve(sources.data,dataViewer(ctx)),down:false};}
+  catch(error){if(error?.name!=='SourceError')throw error;return down;}
+ }
+ async function reservePage(res,ctx,params){
+  refreshCategoryNames(ctx);
+  const station=await readStationReserve(ctx),updated=Date.parse(station.generatedAt??'');
+  const platform=RESERVE_PLATFORMS.find(([id])=>id===params.get('platform'))?.[0]??null,category=params.get('category'),shown=params.get('state');
+  const choice={platform,category:CATEGORIES.includes(category)&&RESERVE_CATEGORY_PLATFORMS.includes(platform)?category:null,
+   state:RESERVE_STATES.includes(shown)?shown:'all',q:(params.get('q')??'').trim().slice(0,50),page:pageOf(params),
+   work:(params.get('work')??'').slice(0,200)||null,script:/^\d{1,9}$/.test(params.get('script')??'')?Number(params.get('script')):null};
+  page(res,ctx,{active:'reserve',title:'储备栏',body:reserveBody({base,csrf:formToken(secret,ctx.viewer.session),mayPick:mayPick(ctx.scope),categories:categoryNames,
+   rows:readReserve(ctx,station),choice,startOf:reserveStarts(ctx),nameOf:ctx.names.nameOf,updatedAt:Number.isFinite(updated)?updated:null,
+   notice:station.down?'数据站后台在重启，现在只列出手动放进来的和有稿子的剧':null})});
+ }
+ // Which 数据榜 rows are in the 储备栏 already, and for a viewer who may add one, what the form needs. A row matches by its
+ // station work; a drama the reserve knows only by name matches by name.
+ async function reserveMarks(ctx,params){
+  const works=new Set(),nameOnly=new Set(),names=new Set();
+  for(const row of readReserve(ctx,await readStationReserve(ctx))){
+   const name=dramaKey(row.title);
+   if(row.workId)works.add(row.workId);else nameOnly.add(name);
+   names.add(name);
+  }
+  return {has:row=>row.workId?works.has(row.workId)||nameOnly.has(dramaKey(row.title)):names.has(dramaKey(row.title)),
+   add:mayPick(ctx.scope)?{csrf:formToken(secret,ctx.viewer.session),back:base+'/data'+(params.size?'?'+params:'')}:null};
+ }
+ // 放进储备 and 移出, for administrators and 组长; the form comes back to the 数据榜 or 储备栏 address it was sent from.
+ async function reservePost(req,res,ctx,path){
+  if(!mayPick(ctx.scope))throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  if(path==='/reserve/add')addPick(state,{workId:form.get('work')||null,platform:form.get('platform')??'',title:form.get('title')??'',category:form.get('category')||null,actor:ctx.me.id,now:ctx.now});
+  else removePick(state,{key:form.get('key')??'',actor:ctx.me.id,now:ctx.now});
+  const back=form.get('back')??'';
+  const ours=/^[\x21-\x7e]+$/.test(back)&&['/data','/reserve'].some(at=>[base+at,base+at+'?',base+at+'#'].some((start,index)=>index?back.startsWith(start):back===start));
+  redirect(res,ours?back:base+'/reserve');
  }
 
  // The ADX card on 连接器: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
@@ -1455,6 +1499,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   if((path==='/data/douyin'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
+  if((path==='/reserve/add'||path==='/reserve/remove')&&sources.data){await reservePost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -1766,12 +1811,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const paging=pageAt(pageOf(params),matches.length,25),rows=matches.slice(paging.offset,paging.offset+25);
      page(res,ctx,{active:'data',title:'数据榜 · ADX 热力',body:adxBoardBody({base,admin,board,rows,paging,q})});return;
     }
+    // 储备 was a view of this page; its old address opens the 储备栏.
     if(view==='reserve'){
-     const filter=['script','active','queued','failed'].includes(params.get('filter'))?params.get('filter'):'all',scriptOf=scriptsForData();
-     const board=await sources.data.hits(dataViewer(ctx),{filter}),every=filter==='all'?board:await sources.data.hits(dataViewer(ctx),{filter:'all',limit:1});
-     const total=Number.isSafeInteger(every.total)?every.total:every.items.length;
-     const startOf=reserveStarts(ctx),started=new Map(board.items.map(item=>[item.work.id,startOf(item.work.id)]).filter(([,start])=>start));
-     page(res,ctx,{active:'data',title:'储备',body:reserveBody({base,admin,board,filter,total,scripts:new Map(board.items.map(item=>[item.work.id,scriptOf({id:item.work.id,title:item.work.title})])),started})});return;
+     const next=new URLSearchParams();
+     if(params.get('filter'))next.set('state',params.get('filter'));
+     if(params.get('work'))next.set('work',params.get('work'));
+     redirect(res,base+'/reserve'+(next.size?'?'+next:''));return;
     }
     if(view==='topics'){
      const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
@@ -1784,7 +1829,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
       return {...topic,works,ours:works.filter(work=>work.script?.state==='final').length};
      })}:null;
      page(res,ctx,{active:'data',title:'数据榜 · 题材',body:topicsBody({base,admin,platform,win,sort,open,board,
-      notice:board?null:'这个平台还没有榜单记录'})});return;
+      reserve:await reserveMarks(ctx,params),notice:board?null:'这个平台还没有榜单记录'})});return;
     }
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);
@@ -1795,8 +1840,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const said=settingsNotice(params);
      page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
-    page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
+    const board=await dataBoardPage(ctx,params);
+    page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...board,reserve:await reserveMarks(ctx,params)})});return;
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
+   if(path==='/reserve'&&sources.data){await reservePage(res,ctx,params);return;}
    if(path==='/skills'&&sources.market){
     const admin=manages(ctx.scope),category=params.get('category')??'';
     const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
