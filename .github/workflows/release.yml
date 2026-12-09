@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   # Pack runs per ref so concurrent pull requests never displace each other.
-  group: asset-current-target-0f67-${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-0f67-final-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
           clean: true
 
@@ -113,7 +113,7 @@ jobs:
       # Complete history: the release scripts read tags.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           fetch-depth: 0
           persist-credentials: false
           clean: true

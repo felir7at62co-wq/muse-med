@@ -20,7 +20,7 @@ env:
 
 # Cancel a superseded pull-request run on a new push, as in ci.yml.
 concurrency:
-  group: asset-current-target-0f67-${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-0f67-final-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
 
       - uses: actions/setup-python@v7
         with:

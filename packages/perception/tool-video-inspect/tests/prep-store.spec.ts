@@ -10,11 +10,12 @@ import { PrepStore, type PrepEntry, type PrepScanEntry } from '../src/prep-store
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, stat: vi.fn(actual.stat) }
+  return { ...actual, readdir: vi.fn(actual.readdir), stat: vi.fn(actual.stat) }
 })
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.mocked(Fs.readdir).mockReset()
   vi.mocked(Fs.stat).mockReset()
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
@@ -164,6 +165,14 @@ it('counts a file that a concurrent write removed after the listing as empty, an
   try {
     await expect(h.store.write(entry)).rejects.toMatchObject({ code: 'EACCES' })
   } finally { await chmod(join(h.directory, key), 0o700) }
+})
+
+it('reports a directory scan failure instead of assuming space is available', async () => {
+  const h = await store(10)
+  await expect(h.store.write(entry)).resolves.toMatchObject({ stored: false })
+  vi.mocked(Fs.readdir).mockRejectedValueOnce(Object.assign(new Error('Fixture listing denied'), { code: 'EACCES' }))
+  await expect(h.store.hasRoom()).rejects.toMatchObject({ code: 'EACCES' })
+  await expect(h.store.hasRoom()).resolves.toBe(false)
 })
 
 it('creates the store directory before reporting the free space on its disk', async () => {

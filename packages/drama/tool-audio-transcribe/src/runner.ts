@@ -959,8 +959,8 @@ async function finishReceipt(
     const unaccepted = error instanceof MuseAsrError && error.code === 'job-not-found'
       && ['prepared', 'uncertain'].includes(receipt.status)
       && receipt.service_version === undefined && receipt.recovery === undefined
-      && await stat(receipt.mp3).then(() => true, () => false)
     if (!unaccepted) throw error
+    if (!await stat(receipt.mp3).then(() => true, () => false)) throw error
     if (!allowResumeUpload) return unacceptedResult(project, receiptFile, receipt)
     signal?.throwIfAborted()
     job = await submitStaged(account, receipt.mp3, receipt.id, receipt.sha256, receipt.language, receipt.purpose, budget, signal)

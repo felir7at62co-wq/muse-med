@@ -16,7 +16,7 @@ env:
 # queue a second full run behind a stale one (paid enterprise runners
 # would otherwise stack with no auto-cancellation).
 concurrency:
-  group: asset-current-target-0f67-${{ github.workflow }}-${{ github.ref }}
+  group: asset-current-target-0f67-final-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,7 +65,7 @@ jobs:
       # Fetch complete history so the archive gate can read the trusted PR base from a reused shallow checkout.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           fetch-depth: 0
           persist-credentials: false
 
@@ -144,7 +144,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
 
       - name: Restore coverage duration history
@@ -263,7 +263,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
@@ -318,7 +318,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
 
       - uses: pnpm/action-setup@v5.0.0
@@ -400,7 +400,7 @@ jobs:
 
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
 
       # Redirect the Node compile cache (enabled by pnpm and TypeScript) off
@@ -613,7 +613,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: b60f6a06d120f267d67588b885d606dab8defe85
+          ref: fa4a69c2d8f23ed8283e0c03f293bd437a95202e
           persist-credentials: false
 
       # Shared hosts keep version installs and generated caches inside runner temp.
