@@ -1,6 +1,6 @@
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { describe, expect, it } from 'vitest'
-import { existingUpscaleOrders, readUpscaleCharges } from '../src/upscale-orders.ts'
+import { existingUpscaleOrders, readEpisodeUpscaleCharges, readUpscaleCharges } from '../src/upscale-orders.ts'
 
 const source = { id: 42, taskType: 1, episodeId: 2, scriptId: 7 }
 const sub = { id: 38, aigcVideoTaskId: 42, firstResultId: 71, parentResultId: 72 }
@@ -62,6 +62,17 @@ describe('native conversion-order identity and spend', () => {
     { details: { 85: { ...order, parentResultId: 88 } } },
   ])('refuses incomplete or inconsistent inventory %#', async (options) => {
     await expect(readUpscaleCharges(inventory(options), 7, [42])).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  })
+
+  it('only allocates unattended HD to the verified episode and checks for unaccounted orders there', async () => {
+    expect(await readEpisodeUpscaleCharges(inventory(), 7, 2, [42])).toEqual([{ source_task_id: 42, order_id: '85', actual_cny: null }])
+    await expect(readEpisodeUpscaleCharges(inventory(), 7, 3, [42])).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    const other = { ...order, id: 86, parentResultId: 99 }
+    const client = inventory({ pages: [list(order, other)] })
+    await expect(readEpisodeUpscaleCharges(client, 7, 2, [42])).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    await expect(readUpscaleCharges(client, 7, [42])).resolves.toHaveLength(1)
+    const previous = inventory({ pages: [list(order, { ...other, episodeId: 3 })] })
+    await expect(readEpisodeUpscaleCharges(previous, 7, 2, [42])).resolves.toHaveLength(1)
   })
 
   it('refuses cross-source duplicates and source drift between preview and recovery', async () => {

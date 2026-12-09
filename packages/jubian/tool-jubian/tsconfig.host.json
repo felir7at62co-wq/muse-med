@@ -27,6 +27,7 @@
     "src/mediakit.ts",
     "src/upscale-price.ts",
     "src/upscale-orders.ts",
+    "src/unattended-upscale-budget.ts",
     "src/subtitle-price.ts",
     "src/model-settings.ts",
     "src/storyboard-edit.ts",
