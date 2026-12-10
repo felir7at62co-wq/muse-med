@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
+import { quotaLine } from '../src/host/money.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: the person's money in the account gateway's ledger. Nothing here reaches a real gateway or a real card.
@@ -82,7 +83,7 @@ test('the tool reads the person\'s money in yuan for the person\'s own turns, an
   const { call, ledger, stop } = await start()
   t.after(stop)
   const me = await call({ action: 'me' })
-  assert.equal(me.line, '额度：已用 80%，剩 ¥1,000.00（共 ¥5,000.00）；组长 王五')
+  assert.equal(me.line, '账户额度（所有 Bot 合用，不是你这个任务的花费）：已用 80%，剩 ¥1,000.00（共 ¥5,000.00）；累计花在聊天 ¥12.00；组长 王五')
   assert.deepEqual([me.total_yuan, me.used_yuan, me.left_yuan, me.group_wallet], [5000, 4000, 1000, 'g:wang'])
   assert.deepEqual((await call({ action: 'summary', by: 'bot', who: 'group:wang', days: 7 })).rows, [{ key: 'chat', calls: 3, yuan: 12 }])
   assert.deepEqual(ledger.calls.find(([name]) => name === 'summary')[1].who, 'group:wang')
@@ -90,6 +91,32 @@ test('the tool reads the person\'s money in yuan for the person\'s own turns, an
   assert.equal((await call({ action: 'me' }, 'a', SCHEDULED)).state, 'done')
   const fromChat = await call({ action: 'me' }, 'a', FROM_CHAT_APP)
   assert.equal(fromChat.state, 'refused')
+})
+
+test('the line lists what the money went on, largest first, so transcription is not read as the whole of it', () => {
+  const rows = [{ kind: 'asr', calls: 894, fen: 2341 }, { kind: 'chat', calls: 900, fen: 120_006 }, { kind: 'search', calls: 1, fen: 0.4 }]
+  assert.equal(quotaLine({ ...ME, lead_name: '', by_kind: rows }),
+    '账户额度（所有 Bot 合用，不是你这个任务的花费）：已用 80%，剩 ¥1,000.00（共 ¥5,000.00）；累计花在聊天 ¥1,200.06、转写 ¥23.41')
+})
+
+test('a turn another of the person\'s Bots started reads the person\'s own figures and nothing else', async (t) => {
+  const { rt, call, ledger, stop } = await start()
+  t.after(stop)
+  const from = (senderSessionId, more = {}) => [{ role: 'user', source: { kind: 'bot', senderSessionId, ...more }, content: [] }]
+  assert.equal((await call({ action: 'me' }, 'a', from('b'))).state, 'done')
+  assert.equal((await call({ action: 'summary', by: 'bot' }, 'a', [...SCHEDULED, ...from('b')])).state, 'done')
+  const others = [{ action: 'summary', who: 'all' }, { action: 'wallets' }, { action: 'transfers' }, { action: 'transfer', from: 'g:wang', to: 'p:li', yuan: 5 }]
+  for (const args of others) assert.equal((await call(args, 'a', from('b'))).state, 'refused')
+  assert.equal(ledger.calls.filter(([name]) => name !== 'credit' && name !== 'summary').length, 0)
+  // Someone else behind the turn: another person, a sender nobody can name, a chat app's message beside it.
+  for (const messages of [from('b', { principal: 'someone' }), from(undefined), [...from('b'), ...FROM_CHAT_APP]]) {
+    assert.equal((await call({ action: 'me' }, 'a', messages)).state, 'refused')
+  }
+  // A sender that is a group's Session, and then one whose own chat a chat app reaches.
+  rt.groupOwners.set('g1', { roomId: 'r1' })
+  assert.equal((await call({ action: 'me' }, 'a', from('g1'))).state, 'refused')
+  rt.imSharesChat = id => id === 'b'
+  assert.equal((await call({ action: 'me' }, 'a', from('b'))).state, 'refused')
 })
 
 test('money moves once, as Muse, only for a message the owner typed in a Main Bot\'s own chat', async (t) => {
@@ -177,7 +204,7 @@ test('a Bot\'s own chat hears its money when the used share passes another step,
   rt.quota.refresh()
   await settle(); await settle()
   const [said] = await step()
-  assert.equal(said.content[0].text, '额度：已用 80%，剩 ¥1,000.00（共 ¥5,000.00）；组长 王五')
+  assert.equal(said.content[0].text, '账户额度（所有 Bot 合用，不是你这个任务的花费）：已用 80%，剩 ¥1,000.00（共 ¥5,000.00）；累计花在聊天 ¥12.00；组长 王五')
   assert.deepEqual([said.source.kind, said.source.form, said.source.level], ['muse-quota', 'snapshot', 80])
   // Said once per step reached, again when money comes in.
   assert.deepEqual(await step(), [])
@@ -188,7 +215,7 @@ test('a Bot\'s own chat hears its money when the used share passes another step,
   me = { ...ME, used_fen: 500_000, left_fen: 0 }
   rt.quota.refresh()
   await settle(); await settle()
-  assert.equal((await step('b'))[0].content[0].text, '额度：已用 100%，剩 ¥0.00（共 ¥5,000.00）；组长 王五')
+  assert.equal((await step('b'))[0].content[0].text, '账户额度（所有 Bot 合用，不是你这个任务的花费）：已用 100%，剩 ¥0.00（共 ¥5,000.00）；累计花在聊天 ¥12.00；组长 王五')
   rt.groupOwners.set('room-a', { botId: 'a', roomId: 'r1' })
   assert.deepEqual(await step('room-a'), [])
 })

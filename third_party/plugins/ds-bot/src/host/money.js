@@ -12,13 +12,13 @@
 //
 // Usage notes: before a step of a Bot's own chat, when the person's used share has moved past another of
 // `quotaNoticePercents` since the last note in that chat (or fell back after money was added), one context message
-// states the facts, such as 「额度：已用 80%，剩 ¥1000.00（共 ¥5000.00）」. It is a logged user message like the clock
-// (time-context.js), so the model sees nothing the Session log does not hold. The money is read at most every
-// `quotaReadMs` in the background; a step never waits for it.
+// states the facts: that the money is the whole account's, how much is used and left, and what it went on by kind of
+// paid call. It is a logged user message like the clock (time-context.js), so the model sees nothing the Session log
+// does not hold. The money is read at most every `quotaReadMs` in the background; a step never waits for it.
 import { createHash } from 'node:crypto'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { companyRefusal, whoAsked } from './company.js'
+import { companyRefusal, ownTeamAsked, whoAsked } from './company.js'
 import { output } from './tools.js'
 import { yuanText } from '../shared/spend-limit.js'
 
@@ -31,6 +31,7 @@ const AMOUNT_MAX_YUAN = 1_000_000
 const SUMMARY_BY = ['kind', 'model', 'bot', 'day', 'account']
 const SUMMARY_ROWS_MAX = 60
 const HISTORY_SCAN_MAX = 2_000
+const KIND_NAMES = { chat: '聊天', image: '出图', video: '出视频', upscale: '转高清', erase: '擦字幕', asr: '转写', search: '联网搜索', embedding: '知识库向量' }
 
 const yuanOf = fen => yuanText(Math.max(0, fen) / 100)
 const json = value => JSON.stringify(value)
@@ -54,11 +55,18 @@ export function quotaLevel(me, percents = QUOTA_NOTICE_PERCENTS) {
   return percents.reduce((level, percent) => (used >= percent ? Math.max(level, percent) : level), 0)
 }
 
-/** The one-line facts a Bot sees, in Chinese: used share, what is left, the total, and the lead who adds money. */
+/**
+ * The one-line facts a Bot sees, in Chinese: that the money is the whole account's and not its own task's, the used
+ * share, what is left, the total, what it went on by kind of paid call, and the lead who adds money.
+ */
 export function quotaLine(me) {
-  if (!(me.total_fen > 0)) return `额度：还没有分到额度${me.lead_name ? `；组长 ${me.lead_name}` : ''}`
+  const lead = me.lead_name ? `；组长 ${me.lead_name}` : ''
+  if (!(me.total_fen > 0)) return `账户额度：还没有分到额度${lead}`
   const used = Math.min(100, Math.floor((me.used_fen / me.total_fen) * 100))
-  return `额度：已用 ${used}%，剩 ${yuanOf(me.left_fen)}（共 ${yuanOf(me.total_fen)}）${me.lead_name ? `；组长 ${me.lead_name}` : ''}`
+  const spent = (me.by_kind ?? []).filter(row => row.fen >= 1).sort((a, b) => b.fen - a.fen)
+    .map(row => `${KIND_NAMES[row.kind] ?? row.kind} ${yuanOf(row.fen)}`).join('、')
+  return `账户额度（所有 Bot 合用，不是你这个任务的花费）：已用 ${used}%，剩 ${yuanOf(me.left_fen)}（共 ${yuanOf(me.total_fen)}）`
+    + `${spent === '' ? '' : `；累计花在${spent}`}${lead}`
 }
 
 /** Whole fen from a yuan amount with at most two decimals, or undefined. */
@@ -207,11 +215,13 @@ export function install(rt) {
   rt.companyTools.push(defineTool({
     name: QUOTA_TOOL,
     description: 'Main Bot only. The signed-in person\'s money (额度) in the Muse account ledger, which pays every paid call: chat, images, video, upscale, subtitle erase, transcription and web search. Amounts are yuan. '
+      + 'They are the whole account\'s figures, shared by every Bot, not what your own task or one project has spent: one paid call\'s cost is in that tool\'s own result (audio_transcribe reports it as `cost.yuan`), and "summary" by bot splits spending per Bot. '
       + '"me": total, used (with what running calls hold), left, the group lead who adds money, spending by kind, the last 7 days and how many days the rest lasts at that pace. '
       + '"summary": spending totals grouped by kind, model, bot, day or account, for `who`: me (default), an account id, group:<lead account>, dept:<department id> or all; the gateway answers only within the person\'s reach (a lead sees their group, a department head the department, administrators everyone). '
       + '"wallets": the wallets the person may move money between, with ids (company, d:<department>, g:<lead>, p:<account>), names and what each has left. '
       + '"transfers": the newest transfers into or out of one wallet. '
       + '"transfer": move `yuan` from one wallet to another within the person\'s reach; it is booked as done through Muse and named in the person\'s records. Only for a message the owner typed in this chat. With `ask_owner` the owner confirms it on a money card first. State "unknown" means the answer was lost: check "transfers" of the from wallet before anything else and never send it again unchecked. '
+      + 'In a turn another of the person\'s Bots started, only "me" and the person\'s own "summary" are read. '
       + 'Money data is for the person at this Muse: do not pass it to other Bots, group chats or chat apps.',
     parameters: {
       action: { type: 'string', required: true, enum: ['me', 'summary', 'wallets', 'transfers', 'transfer'], description: 'What to do' },
@@ -234,8 +244,11 @@ export function install(rt) {
       const signIn = login.signal
       const signal = exec.signal === undefined ? signIn : AbortSignal.any([signIn, exec.signal])
       if (args.action !== 'transfer') {
-        if (who !== 'owner' && who !== 'own-schedule' && who !== 'account') {
-          return json({ state: 'refused', reason: 'Money is read only for the person\'s own turns in this chat, not for a chat app, a group or another person.' })
+        const mine = who === 'owner' || who === 'own-schedule' || who === 'account'
+        // A Bot reporting back during a scheduled round starts a turn of its own, which reads the person's own figures.
+        const ownFigures = args.action === 'me' || (args.action === 'summary' && [undefined, '', 'me'].includes(args.who))
+        if (!mine && !(ownFigures && ownTeamAsked(rt, exec))) {
+          return json({ state: 'refused', reason: 'Money is read for the person\'s own turns and schedules in this chat; a turn another of their Bots started reads only "me" and their own "summary". A chat app, a group or another person reads none.' })
         }
         try {
           const result = await read(service, args, signal, signIn)

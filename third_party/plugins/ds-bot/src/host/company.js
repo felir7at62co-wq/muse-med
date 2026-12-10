@@ -244,6 +244,24 @@ export function whoAsked(rt, exec) {
  */
 export const ownerInMuse = (rt, exec) => whoAsked(rt, exec) === 'owner' && !ownerDirectChat(rt, exec.agent?.id)
 
+/**
+ * Whether this turn answers only the account's own Bots and schedules, in a Main Bot's own chat: no person's message,
+ * no chat app at either end, no group Session at either end, and no subagent.
+ * @param {object} rt The Bot runtime.
+ * @param {object} exec The running tool call.
+ * @returns {boolean} Whether only the person's own Bots and schedules asked.
+ */
+export function ownTeamAsked(rt, exec) {
+  const sessionId = exec.agent?.id
+  if (exec.agent?.session?.header?.origin === 'subagent') return false
+  const botId = rt.selfOf(sessionId)
+  if (!rt.isMain(botId) || rt.groupOwners.has(sessionId)) return false
+  if ([sessionId, botId].some(id => rt.imSharesChat?.(id) === true) || rt.imOriginOf?.(sessionId) !== undefined) return false
+  return askedBy(exec.agent?.session?.deriveMessages?.() ?? [], source => isSchedule(source)
+    || (source?.kind === SOURCE_KIND && source.principal === undefined && botChat(rt, source) === undefined
+      && !rt.groupOwners.has(source.senderSessionId)))
+}
+
 // Whether a member's turn in a group belongs to this account's own room: every member is a Bot of this team, no chat app
 // writes into the group, and every asking message is this group's own relay whose people's lines the owner typed in
 // Muse, or that had none (groups.js `voicesOf`).
