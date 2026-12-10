@@ -12,15 +12,18 @@
   "scripts/check-package.mjs": "11034d2aad11bc1a0b9af197ac1a24548afb5dfcd8c67fe412cb87d9480aeb64",
   "scripts/live-smoke.mjs": "cb7a04e1c63ad3db0c75652dd48ea674e82cb5a71eab86d6d9d04787e29d8610",
   "scripts/pack.mjs": "1e639fcce1dacd304ba899f966b59af66e2574d9991fdbd20102ebf194e96ecc",
-  "SOURCES.md": "7d366b3322a246709e42c50ea9134697fc7f16dffa17cfe1473684dc18e3ce0a",
+  "SOURCES.md": "1345ab6d436d52639ea4366d6633812619e1c671e3b847f37cd372f865602cb3",
   "src/client.d.ts": "7e898d112e2f9fcac61e32546e81fdee6db96724a12f5255ed9621224580f779",
   "src/client.js": "ab7a09adcb91a4151ec55e037d44ba28ce175b52766503d2247d319a44b90ff3",
   "src/index.d.ts": "f542f2a3ea038fdc3f9d918605bc3ba5cf092e9a5855ada03a5f6f18db297135",
   "src/index.js": "6f47765aa7ed95c48769bce775f83b055342af37ee2aecfc13b6577e323345ac",
-  "src/parser.d.ts": "e2c6caef16e64eaba1410d3fe0506d00315ad56847cc5530e7bc552cfdbae7c8",
-  "src/parser.js": "3218867f44e8bca7d52e53437dd417d5dc5a7ca3e09f428595fafb6f4b3addb0",
+  "src/parser.d.ts": "eab17e58227e25e166f10cf8904bb54e246722932fb7cdaaa0bce280459b48b9",
+  "src/parser.js": "a30024f4c4b9a88c33c1f57b7aa672ecd642f3f9928f5fd95a0c90f5f653a33c",
   "tests/recovery.test.js": "231986225b46286dbf2ecda8df088cd2cfcbd9320a77ff912ae0d4253b43afa5",
   "VALIDATION.md": "007be8e73b2d36fd667baf136fbdf1912b812e130c9571ab69a87028fa9416f2",
   "tests/ranking-metrics.test.js": "8b90215d92a139e7cb7e8da377416be1839e499ef951c12ddae3581456ce798d",
-  "tests/search-response.test.js": "f25e3e99fe2b2ce83e7f37a1b74bec464fc09d9065e670dfbd0e451297b3f43a"
+  "tests/search-response.test.js": "f25e3e99fe2b2ce83e7f37a1b74bec464fc09d9065e670dfbd0e451297b3f43a",
+  "tests/streamed-loader.test.js": "1a9962cafb9e2f6cac3147fedf4555294e263e34eba66bc80ac0a43b248981b5",
+  "tests/fixtures/detail-page-2026-12-10.html": "0529a6a1cb400cf4d9ad4807dcb94b05d07d85590de44217b0d5b593354fe6e0",
+  "tests/fixtures/detail-page-before-2026-12-10.html": "41c83fa60f3665fb65cef14c23de35b6db4047694f6d4fa787252380d839e0df"
 }
