@@ -82,8 +82,10 @@ function episodes(paragraphs: readonly string[], path: string): Map<number | nul
 }
 
 function pairs(text: string): Set<string> {
-  const characters = [...key(text)]
-  return new Set(characters.slice(1).map((character, index) => `${characters[index]}${character}`))
+  const characters = key(text)
+  const result = new Set<string>()
+  for (let index = 1; index < characters.length; index++) result.add(characters.slice(index - 1, index + 1))
+  return result
 }
 
 /** The paragraph most like `text`, if any shares at least `least` of their character pairs. */
