@@ -1,7 +1,7 @@
 /** Real local length measurement reports an oversized candidate without changing manuscripts or revision history. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importSnapshotModule } from '../muse-fixture-import.mjs'
 
@@ -58,8 +58,7 @@ export async function apply(ctx) {
       assert.equal(result[group][0].sha256, hash(texts[name]))
       assert.equal(hash(await readFile(join(cwd, name))), hash(texts[name]), 'The actual manuscript bytes remain unchanged')
     }
-    const ledgerDirectory = join(cwd, '.muse', 'manuscript-revisions')
-    await assert.rejects(readFile(join(ledgerDirectory, 'ledger.json')), { code: 'ENOENT' })
+    await assert.rejects(realpath(join(cwd, '.muse')), { code: 'ENOENT' }, 'Measuring writes no revision record')
     const probe = { realSession: true, realToolResult: true, sourceLettersAndNumbers: 30_000,
       candidateLettersAndNumbers: 80_000, excessAdvisoryOnly: true, manuscriptBytesUnchanged: true,
       revisionLedgerWritten: false, networkAccessAllowed: false }
@@ -68,7 +67,5 @@ export async function apply(ctx) {
     const destination = join(process.env.DSH_HOME, '.runtime-manuscripts')
     await mkdir(destination, { recursive: true })
     for (const name of Object.keys(texts)) await rename(join(cwd, name), join(destination, name))
-    await rmdir(ledgerDirectory)
-    await rmdir(join(cwd, '.muse'))
   })
 }

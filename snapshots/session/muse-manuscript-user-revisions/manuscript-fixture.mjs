@@ -66,20 +66,13 @@ export async function apply(ctx, { correctionTool = 'bash' } = {}) {
     finalized = true
     assert.ok(owner, 'The shipped headless profile must create a real Agent')
     const cwd = await realpath(owner.session.header.cwd)
-    const ledgerDirectory = join(cwd, '.muse', 'manuscript-revisions')
-    const ledgerBytes = await readFile(join(ledgerDirectory, 'ledger.json'))
-    const ledger = JSON.parse(ledgerBytes)
-    const review = ledger.reviews[owner.id]
+    const recordDirectory = join(cwd, '.muse', 'revisions')
+    const record = JSON.parse(await readFile(join(recordDirectory, 'index.json'), 'utf8'))
     const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-    for (const [field, name] of [['baseline', 'baseline.md'], ['revised', 'user-returned.md']]) {
-      assert.equal(review[field].path, await realpath(join(cwd, 'documents', name)))
-      assert.equal(review[field].sha256, hash(await readFile(review[field].path)))
-      assert.equal(review[field].text, await readFile(review[field].path, 'utf8'))
-    }
-    assert.deepEqual(review.allowed, [])
-    const delivered = ledger.baselines.find(document => document.path === join(cwd, 'documents', 'candidate.md'))
-    assert.ok(delivered, 'Successful present must snapshot the actual protected candidate')
-    assert.equal(delivered.sha256, hash(await readFile(delivered.path)))
+    const delivered = record.manuscripts.flatMap(manuscript => manuscript.versions)
+      .findLast(version => version.delivered !== undefined && basename(version.path) === 'candidate.md')
+    assert.ok(delivered, 'Successful present must record the delivered candidate')
+    assert.equal(delivered.text, hash(await readFile(join(cwd, 'documents', 'candidate.md'))))
     const events = owner.session.snapshotEvents()
     const sourceNotices = owner.session.deriveMessages().filter(message => message.role === 'user'
       && message.source.kind === 'muse-manuscript' && message.content.some(block => block.type === 'text'
@@ -175,17 +168,8 @@ export async function apply(ctx, { correctionTool = 'bash' } = {}) {
     assert.ok(sourceNotices.some(message => message.content.some(block => block.type === 'text'
       && block.text.startsWith('{"manuscript_video_evidence":')
       && JSON.parse(block.text).manuscript_video_evidence.receipt.sha256
-        === delivered.sha256)), 'Shell writes retain saved-draft source materials')
+        === delivered.text)), 'Shell writes retain saved-draft source materials')
     assert.equal(events.filter(event => event.type === 'system/message').length, 1, 'Revision context must not replace the system prompt')
-    const compare = events.find(event => event.type === 'tool/call' && event.data.callId === 'call_manuscript_compare')
-    assert.ok(compare)
-    const forwarded = events.find(event => event.type === 'user/message' && event.data.source.kind === 'muse-manuscript'
-      && event.data.content.some(block => block.type === 'text' && block.text.includes('mc_')))
-    assert.ok(forwarded, 'The real compare must forward the actual diff into logged model context')
-    assert.ok(forwarded.seq > compare.seq)
-    const compareResult = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_manuscript_compare')
-    assert.ok(compareResult)
-    assert.deepEqual(forwarded.data.content, compareResult.data.message.content, 'Deferred model context must contain the exact real comparison result')
     const results = events.filter(event => event.type === 'tool/result').map(event => event.data.message)
     for (const id of ['call_manuscript_bad_review', 'call_manuscript_bad_present']) {
       const denied = results.find(message => message.toolCallId === id)
@@ -224,9 +208,9 @@ export async function apply(ctx, { correctionTool = 'bash' } = {}) {
     const finalPresent = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_manuscript_present')
     assert.ok(finalPresent.seq > guidanceRead.seq, 'Delivery remains available after guidance candidates are reported')
     assert.equal(events.filter(event => event.type === 'deliverables/presented').length, 2)
-    const probe = { realSession: true, comparisonLoggedFromTool: true, systemMessageCount: 1,
+    const probe = { realSession: true, systemMessageCount: 1,
       revertedCandidateRejected: false, revertedDeliveryRejected: false, correctedCandidateAccepted: true,
-      correctedDeliveryAccepted: true, userReturnedFilePreserved: true, privateLedgerVerified: true,
+      correctedDeliveryAccepted: true, userReturnedFilePreserved: true, revisionRecordVerified: true,
       restartVerifiedByThisScenario: false, shellWriteSourceMaterialsLogged: true, retiredWorkToolUnavailable: true,
       noWorkLedgerCreated: true, noWorkBindingContextReturned: true, currentTaskReadCandidateUsed: true,
       guidanceWriteAccepted: true, guidanceReadAttributed: true, guidanceUnsourcedCandidateVisible: true,
@@ -238,13 +222,11 @@ export async function apply(ctx, { correctionTool = 'bash' } = {}) {
       missingEndingMarkerDidNotBlockDelivery: true, changedVisualLineSamplesBoundToCurrentDraft: true,
       endingCuePrecedesStructuredSourceEvidence: true, sourceTailImagesNotClaimedAsChangedLineCoverage: true }
     await writeFile(join(cwd, '_probe.json'), JSON.stringify(probe, null, 2) + '\n')
-    // Retain the genuine private ledger bytes under the harness-owned runtime directory. The
-    // workspace oracle remains portable without rewriting Session ids, absolute paths, or hashes.
+    // The record holds times that differ on every run, so it is moved out of the compared workspace.
     const destination = join(process.env.DSH_HOME, '.runtime-ledgers')
     await mkdir(destination, { recursive: true, mode: 0o700 })
-    await rename(ledgerDirectory, join(destination, 'manuscript-revisions'))
+    await rename(recordDirectory, join(destination, 'revisions'))
     await rm(join(cwd, '.muse', 'video-source-fixture'), { recursive: true })
-    assert.equal(hash(await readFile(join(destination, 'manuscript-revisions', 'ledger.json'))), hash(ledgerBytes))
     await rmdir(join(cwd, '.muse'))
   })
 }

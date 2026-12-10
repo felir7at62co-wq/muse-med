@@ -357,20 +357,23 @@ it('serves approved resources and user skills from an isolated Host-forwarded re
   } finally { await f.ctx.fiber.dispose(); await rm(f.root, { recursive: true, force: true }) }
 })
 
-it('permits manuscript revision comparison through the real creation PTC policy', async () => {
+it('permits manuscript measurement through the real creation PTC policy', async () => {
   const f = await fixture()
   try {
+    await writeFile(join(f.root, 'source.md'), '甲：走。\n')
+    await writeFile(join(f.root, 'candidate.md'), '甲：快走。\n')
     await f.ctx.plugin(ManuscriptRevisions, ManuscriptRevisions.Config({}))
+    const request = { action: 'measure', source_paths: ['source.md'], candidate_paths: ['candidate.md'] }
     f.runtime.behavior = async (spec) => {
       const binding = spec.bindings?.find(namespace => namespace.global === 'tools')?.functions.manuscript_revision
       if (!binding) throw Error('Missing manuscript revision SDK binding')
-      return { logs: [], value: await binding({ action: 'status' }) }
+      return { logs: [], value: await binding(request) }
     }
     const result = await executeModelToolFixture(f.ctx, { agent: f.agent, name: 'run_code', arguments: {
-      description: 'Read manuscript protection', code: 'return await tools.manuscript_revision({action:"status"})',
+      description: 'Measure the manuscript', code: `return await tools.manuscript_revision(${JSON.stringify(request)})`,
     }, callId: ToolCallId('creation-manuscript'), signal: new AbortController().signal })
     expect(result.isError).toBe(false)
-    expect(JSON.stringify(result.content)).toContain('no_comparison')
+    expect(JSON.stringify(result.content)).toContain('candidate.md')
   } finally { await f.ctx.fiber.dispose(); await rm(f.root, { recursive: true, force: true }) }
 })
 
