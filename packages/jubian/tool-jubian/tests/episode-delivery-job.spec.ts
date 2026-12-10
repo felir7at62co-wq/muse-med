@@ -65,11 +65,11 @@ it('closes a POSIX state descriptor rejected as nonregular before reading', asyn
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const info = await stat()
+      vi.spyOn(handle, 'stat').mockImplementation(async (...options) => {
+        const info = await stat(...options)
         info.isFile = () => false
         return info
-      } })
+      })
     }
     return handle
   })
@@ -432,16 +432,16 @@ it.each(['growth before reading', 'size change after reading', 'same-size modifi
       if (args[0] === path) {
         const stat = handle.stat.bind(handle)
         let calls = 0
-        Object.defineProperty(handle, 'stat', { value: async () => {
+        vi.spyOn(handle, 'stat').mockImplementation(async (...options) => {
           if (++calls === 2 && change !== 'growth before reading') {
             await writeFile(path, change === 'size change after reading' ? '{"changed":true}' : '[]')
             const before = await stat()
             await files.utimes(path, before.atime, new Date(before.mtimeMs + 2000))
           }
-          const result = await stat()
+          const result = await stat(...options)
           if (calls === 1 && change === 'growth before reading') await writeFile(path, '12345')
           return result
-        } })
+        })
       }
       return handle
     })
@@ -460,9 +460,9 @@ it('honors state observation cancellation and closes an already opened descripto
     if (args[0] === path) {
       opened = handle
       const stat = handle.stat.bind(handle)
-      Object.defineProperty(handle, 'stat', { value: async () => {
-        const result = await stat(); control.abort(new Error('State observation cancelled')); return result
-      } })
+      vi.spyOn(handle, 'stat').mockImplementation(async (...options) => {
+        const result = await stat(...options); control.abort(new Error('State observation cancelled')); return result
+      })
     }
     return handle
   })
@@ -616,6 +616,35 @@ it.each(['journal', 'input'] as const)('refuses a real %s replacement between ls
   await expect(kind === 'journal' ? readEpisodeRecord(target, 16384) : f.job.admit(f.admission)).rejects.toThrow('changed while opening')
 })
 
+it.each(['journal', 'input'] as const)('distinguishes %s file IDs that round to the same number', async (kind) => {
+  const f = await fixture(), target = kind === 'journal' ? join(f.root, 'record.json') : f.input
+  if (kind === 'journal') await writeFile(target, '{}')
+  const inspectedId = 1n << 54n, openedId = inspectedId + 1n
+  expect(Number(inspectedId)).toBe(Number(openedId))
+  const lstat = files.lstat, open = files.open
+  const inspect = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const stats = await lstat(...args)
+    if (args[0] === target) Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? inspectedId : Number(inspectedId) })
+    return stats
+  })
+  const openTarget = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args)
+    if (args[0] === target) {
+      const stat = file.stat.bind(file)
+      vi.spyOn(file, 'stat').mockImplementation(async (...options) => {
+        const stats = await stat(...options)
+        Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? openedId : Number(openedId) })
+        return stats
+      })
+    }
+    return file
+  })
+  try {
+    await expect(kind === 'journal' ? readEpisodeRecord(target, 16384) : f.job.admit(f.admission)).rejects.toThrow('changed while opening')
+    expect(await f.job.read()).toBeUndefined()
+  } finally { openTarget.mockRestore(); inspect.mockRestore() }
+})
+
 it.each(['journal', 'input'] as const)('refuses a real %s mutation between reading and final descriptor stat', async (kind) => {
   const f = await fixture(), target = kind === 'journal' ? join(f.root, 'record.json') : f.input
   if (kind === 'journal') await writeFile(target, '{}')
@@ -625,10 +654,10 @@ it.each(['journal', 'input'] as const)('refuses a real %s mutation between readi
     if (args[0] === target) {
       const stat = handle.stat.bind(handle)
       let calls = 0
-      Object.defineProperty(handle, 'stat', { value: async () => {
+      vi.spyOn(handle, 'stat').mockImplementation(async (...options) => {
         if (++calls === 2) await writeFile(target, 'changed to a different size')
-        return stat()
-      } })
+        return stat(...options)
+      })
     }
     return handle
   })
