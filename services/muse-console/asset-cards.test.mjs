@@ -67,6 +67,14 @@ test('a card keeps only what a page shows, and a field that cannot be read is na
  for(const read of [{done:61,of:60},{done:-1,of:60},{done:0,of:0},{done:1}])bad(card({read}),'read');
  bad(card({items:[{...card().items[0],prompt:'x'.repeat(8001)}]}),'items[0].prompt');
  bad(card({items:[{...card().items[0],prompt:'a\u0000b'}]}),'items[0].prompt');
+ // A failure reason is only read by people, so an odd one never keeps the card off the console.
+ const versionOf=reason=>readAssetCard(card({items:[{...card().items[1],versions:[{n:1,state:'failed',quote_fen:60,reason}]}]})).items[0].versions[0];
+ assert.equal(versionOf('上游拒绝：\n参考图被判违规\t(code 400)').reason,'上游拒绝： 参考图被判违规 (code 400)','line breaks and tabs become spaces');
+ assert.equal(versionOf('  ').reason,undefined,'an empty reason is left out');
+ assert.equal(versionOf('😀'.repeat(400)).reason,'😀'.repeat(300),'a long reason is cut');
+ bad(card({items:[{...card().items[1],versions:[{n:1,state:'failed',quote_fen:60,reason:7}]}]}),'items[0].versions[0].reason');
+ assert.equal(readAssetCard(card({items:[{...card().items[0],name:'😀'.repeat(100)}]})).items[0].name,'😀'.repeat(100),'a name is counted in characters, as Muse cuts it');
+ bad(card({items:[{...card().items[0],name:'😀'.repeat(101)}]}),'items[0].name');
 });
 
 test('each account keeps its newest card of a drama, and each viewer sees the cards their scope sees',()=>{

@@ -37,10 +37,19 @@ export function assetCardsSchema(db){
 }
 
 const invalid=field=>Object.assign(Error('invalid_field'),{status:400,field});
-const text=(value,field,max=TEXT_MAX,optional=false)=>{
- if(value===undefined&&optional)return undefined;
- if(typeof value!=='string'||!value.trim()||value.length>max||CONTROL.test(value))throw invalid(field);
+// Lengths count characters as Muse cuts them, so a name of 100 characters fits however many of them are emoji.
+const size=value=>Array.from(value).length;
+const text=(value,field,max=TEXT_MAX)=>{
+ if(typeof value!=='string'||!value.trim()||size(value)>max||CONTROL.test(value))throw invalid(field);
  return value.trim();
+};
+// A reason is only read by people: its line breaks become spaces, a long one is cut and an empty one is left out, so one
+// version's reason never keeps the rest of the card off the console.
+const reasonOf=(value,field)=>{
+ if(value===undefined||value===null)return undefined;
+ if(typeof value!=='string')throw invalid(field);
+ const said=value.replace(/[\u0000-\u001f\u007f\s]+/g,' ').trim();
+ return said?Array.from(said).slice(0,REASON_MAX).join(''):undefined;
 };
 const fen=(value,field)=>{
  if(value===undefined)return undefined;
@@ -83,7 +92,7 @@ export function readAssetCard(body){
    if(cost!==undefined)out.cost_fen=cost;
    if(typeof version.at==='string'&&version.at.length<=40)out.at=version.at;
    if(version.ref!==undefined)out.ref=version.ref;
-   const reason=text(version.reason,`${where}.reason`,REASON_MAX,true);
+   const reason=reasonOf(version.reason,`${where}.reason`);
    if(reason!==undefined)out.reason=reason;
    if(jubian!==undefined)out.jubian={state:jubian.state,...typeof jubian.asset_id==='string'&&jubian.asset_id.length<=40?{asset_id:jubian.asset_id}:{}};
    return out;
@@ -91,7 +100,7 @@ export function readAssetCard(body){
   const quote=fen(item.quote_fen,`${at}.quote_fen`);
   // A prompt keeps its tabs and line breaks (a CR LF reads as a line break).
   const prompt=typeof item.prompt==='string'?item.prompt.replace(/\r\n?/g,'\n').trim():item.prompt;
-  if(prompt!==undefined&&(typeof prompt!=='string'||!prompt||prompt.length>PROMPT_MAX||PROMPT_CONTROL.test(prompt)))throw invalid(`${at}.prompt`);
+  if(prompt!==undefined&&(typeof prompt!=='string'||!prompt||size(prompt)>PROMPT_MAX||PROMPT_CONTROL.test(prompt)))throw invalid(`${at}.prompt`);
   return {id:item.id,category:item.category,name:text(item.name,`${at}.name`),...item.picked===undefined?{}:{picked:item.picked},...item.ratio===undefined?{}:{ratio:item.ratio},
    ...quote===undefined?{}:{quote_fen:quote},...prompt===undefined?{}:{prompt},versions};
  });
