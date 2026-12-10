@@ -6,10 +6,11 @@ import { z } from 'zod'
 import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
+import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ScriptReviewEvidence } from '@deepseek-ai/dsh-muse-account'
-import { readManuscript } from './manuscript-document.ts'
-import { installManuscriptHistory, manuscriptAuthor } from './manuscript-history-tool.ts'
+import { ManuscriptMarks } from './manuscript-marks.ts'
+import { isManuscript, readManuscript } from './manuscript-document.ts'
 import { ManuscriptNotes } from './manuscript-notes.ts'
 import { scanManuscriptRepetitions } from './manuscript-repeat-scan.ts'
 import { compareManuscriptLengths, measureManuscriptLength, type ManuscriptLength } from './manuscript-length.ts'
@@ -23,7 +24,7 @@ import { measureTranscriptCoverage, readTranscriptCharacters, transcriptCharacte
   from './manuscript-transcript-coverage.ts'
 import { videoSourceInputsSchema, videoSourceReviewUnchanged } from './manuscript-video-source-review.ts'
 import { CONTINUITY_REVIEW_PRESET, installManuscriptContinuityPreset, ManuscriptContinuity } from './manuscript-continuity.ts'
-import { createManuscriptDelivery, manuscriptDeliveryIntent, manuscriptDeliveryMetadata } from './manuscript-delivery.ts'
+import { createManuscriptDelivery, manuscriptDeliveryMetadata } from './manuscript-delivery.ts'
 import { videoEpisodeFrames } from './video-episode-frames.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -146,7 +147,7 @@ export interface Config {
   overlapMinLineChars: number
   /** Maximum unchanged-line examples `episode_check` returns per episode; the count stays exact. */
   overlapMaxExamples: number
-  /** Largest list of lines or differences one `manuscript_history` result or notice carries, in characters. */
+  /** Largest list of lines or differences one manuscript mark note carries, in characters. */
   revisionNoticeMaxChars: number
   /** Tools whose changes to manuscripts on record are put down to the calling agent, not to the user. */
   ownRevisionTools: string[]
@@ -328,7 +329,15 @@ export class ManuscriptRevisions {
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const revisions = new ManuscriptRevisions(config)
-  const history = installManuscriptHistory(ctx, config)
+  const marks = new ManuscriptMarks(config)
+  /** Resolves the saved path of a file the user attached. */
+  let attached: ((ref: FileAttachmentRef) => string | undefined) | undefined
+  ctx.inject(['attachments'], (scope) => {
+    scope.effect(() => {
+      attached = ref => scope.attachments.fileHostPath(ref)
+      return () => { attached = undefined }
+    })
+  })
   const notes = new ManuscriptNotes(config)
   let videoSourceContext: Context | undefined
   const delivery = await createManuscriptDelivery(ctx, config, {
@@ -380,7 +389,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const userEditNotices = new WeakMap<Agent, string>()
   ctx.tools.register(defineTool({
     name: 'manuscript_revision',
-    description: '支持Word/Markdown/文本。稿子的版本、谁改了什么、用户返稿对照用 manuscript_history，不在这里。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核' + `${config.continuityMaxEpisodeChecks}对相邻集，更多接缝自动分给多个审校员，同时最多${config.continuityMaxConcurrentReviews}个、其余排队，合并为一个结果；` + '合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。measure只统计同范围文字量，不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号，并逐处列出稿件和note_paths里写错的时间（time_errors）；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。',
+    description: '支持Word/Markdown/文本。用户亲手改过哪句会自动记下，不用调任何动作：读稿时标出哪几行是用户写的，改到了工具结果当场告诉你，用户交回的稿自动对照出改动。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核' + `${config.continuityMaxEpisodeChecks}对相邻集，更多接缝自动分给多个审校员，同时最多${config.continuityMaxConcurrentReviews}个、其余排队，合并为一个结果；` + '合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。measure只统计同范围文字量，不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号，并逐处列出稿件和note_paths里写错的时间（time_errors）；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。',
     parameters: {
       action: { type: 'string', required: true, enum: ['measure', 'episode_check', 'materials', 'continuity', 'cross_episode',
         'repeat_scan', 'transcript_coverage', 'repetitions', 'source_fidelity', 'delivery', 'notes'] },
@@ -501,42 +510,73 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       entered = { ...entered, messages: [...entered.messages, context(
         `保留批注未能完整读取：${error instanceof Error ? error.message : String(error)}。不能声称已核对批注；可用 notes 明确本轮原稿，或如实说明尚未核实。`, '文稿批注读取未完成')] }
     }
-    let outside: string | undefined
+    const found: string[] = []
     try {
-      const changed = await history.changed(cwd, { kind: 'outside' }, signal)
-      if (changed.length) outside = history.renderOutside(changed)
+      const edited = await marks.editedOutside(cwd, signal)
+      if (edited !== undefined) found.push(edited)
+      const asked = messages.filter(message => message.source.kind === 'user').flatMap(message => message.content)
+      const files = asked.flatMap((block) => {
+        const path = block.type === 'file' && isManuscript(block.attachment.name) ? attached?.(block.attachment) : undefined
+        return path === undefined ? [] : [path]
+      })
+      const said = asked.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+      for (const path of [...files, ...await marks.named(cwd, said)]) {
+        const note = await marks.received(cwd, path, signal)
+        if (note !== undefined) found.push(note)
+      }
       historyFailures.delete(agent)
     } catch (error) {
       signal.throwIfAborted()
       const reason = (error instanceof Error ? error.message : String(error)).replace(/。$/u, '')
-      const failure = `稿件改动记录未能读取：${reason}。以用户最新稿为准；本提示不阻止继续处理。`
+      const failure = `稿件记号这轮没能读取：${reason}。以用户最新稿为准；本提示不阻止继续处理。`
       // A record that stays unreadable produces the same failure every turn; say it once.
-      if (historyFailures.get(agent) !== failure) outside = failure
+      if (historyFailures.get(agent) !== failure) found.push(failure)
       historyFailures.set(agent, failure)
     }
-    // A single episode worked on in the conversation needs no saved-draft comparison.
-    const refinement = messages.some(message => message.source.kind === 'user' && message.content.some(block => block.type === 'text'
-      && /精修|润色|改稿|改过|用户修改|refin(?:e|ement)|polish/iu.test(block.text) && !manuscriptDeliveryIntent(block.text).singleEpisode))
-    const notice = outside ?? (refinement
-      ? '本轮涉及文稿精修。用户自己改过或重新上传了稿子，先用 manuscript_history receive 收下最新返稿，看清用户增删改了什么并保留；不要从旧稿恢复。没有上一稿记录又拿不到上一稿时，说明看不出逐处改动，以最新返稿为准。'
-      : undefined)
-    return notice === undefined ? entered : { ...entered, messages: [...entered.messages, context(notice)] }
+    return found.length ? { ...entered, messages: [...entered.messages, ...found.map(text => context(text, '用户改过的稿子'))] } : entered
   })
-  // What this Session's own tools write to a manuscript on record is recorded as theirs, not as the user's.
+  // What this Session's own tools write to a manuscript on record is recorded as theirs; the result says when it
+  // changed a line the user wrote.
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     const agent = exec.agent, cwd = agent?.session.header.cwd
     if (agent === undefined || cwd === undefined || !config.ownRevisionTools.includes(exec.name)) return decision
+    let note: string | undefined
     try {
       const written = z.object({ path: z.string() }).safeParse(result.isError ? undefined : result.value)
-      if (written.success) await history.wrote(cwd, written.data.path, agent, exec.signal)
-      else await history.changed(cwd, manuscriptAuthor(agent), exec.signal)
+      note = written.success ? await marks.wrote(cwd, written.data.path, agent, exec.signal)
+        : await marks.ran(cwd, agent, exec.signal)
     } catch (error) {
       // The tool's result stands; the next user turn reports a record it cannot read.
       exec.signal.throwIfAborted()
       if (!(error instanceof Error)) throw error
     }
-    return decision
+    if (note === undefined || decision.kind !== 'accept' || 'value' in decision) return decision
+    return { ...decision, content: [...decision.content ?? result.content, { type: 'text', text: note }] }
+  })
+  // Opening a draft shows which of its lines the user wrote, to Muse and to every sub-task.
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
+    const cwd = exec.agent?.session.header.cwd
+    if (cwd === undefined || result.isError || decision.kind !== 'accept' || 'value' in decision) return decision
+    const read = exec.name === 'read' ? z.object({ path: z.string(), lines: z.array(z.object({ number: z.number() })) })
+      .safeParse(result.value) : undefined
+    const materials = exec.name === 'manuscript_revision' ? z.object({ action: z.literal('materials'),
+      documents: z.array(z.object({ path: z.string() })) }).safeParse(exec.arguments) : undefined
+    const opened = read?.success ? [{ path: read.data.path, shown: new Set(read.data.lines.map(line => line.number)) }]
+      : materials?.success ? materials.data.documents.map(document => ({ path: document.path, shown: undefined })) : []
+    const notes: { type: 'text'; text: string }[] = []
+    for (const file of opened) {
+      try {
+        const text = await marks.marks(cwd, file.path, exec.signal, file.shown)
+        if (text !== undefined) notes.push({ type: 'text', text })
+      } catch (error) {
+        // A file that cannot be read as a draft, or a broken record, leaves the read result as it is.
+        exec.signal.throwIfAborted()
+        if (!(error instanceof Error)) throw error
+      }
+    }
+    return notes.length ? { ...decision, content: [...decision.content ?? result.content, ...notes] } : decision
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -578,7 +618,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const paths = exec.name === 'dsh_im_return_file' && typeof args.path === 'string' ? [args.path]
       : files.flatMap(file => file !== null && typeof file === 'object' && 'path' in file && typeof file.path === 'string' ? [file.path] : [])
     try {
-      const outcome = await history.delivered(cwd, paths, agent, exec.signal)
+      const outcome = await marks.delivered(cwd, paths, agent, exec.signal)
       const notices: ReturnType<typeof context>[] = []
       if (outcome.report !== undefined && userEditNotices.get(agent) !== outcome.report) {
         userEditNotices.set(agent, outcome.report)
@@ -586,15 +626,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       if (outcome.skipped.length) {
         const names = outcome.skipped.map(entry => `${entry.path}（${entry.message}）`).join('；')
-        notices.push(context(`文稿已交付，但以下文件没能记进版本记录：${names}。其他已交付文件照常记录；`
-          + '这些文件的返稿要用 manuscript_history receive 带 baseline_path 收。'))
+        notices.push(context(`文稿已交付，但以下文件没能记下：${names}。其他已交付文件照常记录；用户改了这几个再交回来时看不出改动。`))
       }
       if (!notices.length) return decision
       return { ...decision, additionalContexts: [...decision.additionalContexts ?? [], ...notices] }
     } catch (error) {
       exec.signal.throwIfAborted()
       const message = (error instanceof Error ? error.message : String(error)).replace(/。$/u, '')
-      const text = `文稿交付流程已受理，但版本记录没写成：${message}。后续返稿要显式提供上一稿，不能声称已识别改动。`
+      const text = `文稿交付流程已受理，但稿件记号没写成：${message}。用户改了再交回来时看不出改动，不能声称已识别。`
       return { ...decision, additionalContexts: [...decision.additionalContexts ?? [], context(text)] }
     }
     return decision

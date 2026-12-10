@@ -64,13 +64,13 @@ Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。�
 
 短剧预设会在上下文压缩后恢复当前的素材绑定、对白精修或 Word 导出技能。加载下一个任务技能会切换本会话的阶段。[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)
 
-## 稿件修订记录
+## 稿件记号
 
-Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记）和 `manuscript_history`（稿件修订记录）。
+Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记），并记着稿子里哪些句子是用户亲手写的。
 
-`manuscript_history` 把每份稿的每一版记在工作区 `.muse/revisions/` 下：全文、谁写的（用户、Muse、哪个子任务，或在 Muse 之外改的）、什么时间、怎么来的。归属按行从各版本推算：改名或另存的新稿按内容归到同一份稿；用户写过的行（不少于 `userLineMinChars` 个字，最多记 `userLineMax` 行）出现在别的文件里仍算用户的。记录自动增加：交付（`present`、`dsh_im_return_file`）时记下交付稿；本会话自己的工具（`ownRevisionTools`）改了记录在案的稿，记在 Muse 或子任务名下；每个真人轮次开始时发现记录在案的稿在外面变了，记成外部改动（按用户写的对待），并把改了什么告诉模型。每份稿超过 `maxVersions` 版时只丢最早的 Muse 中间版本；索引超过 `maxLedgerBytes` 时报错，不改写。
+用户亲手写的句子跟着稿子记在工作区 `.muse/revisions/` 下，不用任何人操作，也没有单独的工具。交付（`present`、`dsh_im_return_file`）时记下交给用户的稿。用户交回的稿（聊天里附上的文件、话里点到名字的工作区新文件、或原地改过的记录在案文件）和给出过的稿一比，不一样的行记在用户名下。开着 Word 修订的 docx 直接读，按接受修订后的正文，修订作者随行记下，不依赖任何办公软件。改名或另存的稿按内容认出是同一份；用户写过的行（不少于 `userLineMinChars` 个字，最多记 `userLineMax` 行）出现在别的文件里仍算用户的。换个对话打开，或从别的工作区打开这个文件，记号还在。
 
-六个动作：`receive` 收下用户交回的稿，带 Word 修订的按接受后的正文记，改动记在修订作者名下（署名 `Muse`、用户没处理的修订不算用户的），`baseline_path` 指明用户是在哪一稿上改的；`log` 列版本；`diff` 比两版，默认从用户最后一版到当前稿；`blame` 列每行是谁写的；`revert` 返回一组给 `edit` 用的 `old_string`、`new_string`，把某一处换回旧版，工具本身不改文件；`export` 生成一份新的 Word，把当前稿相对用户上次看到那版的差别写成署名 `Muse` 的修订，供用户在 Word 里逐条接受或拒绝，不覆盖已有文件。结果超过 `revisionNoticeMaxChars` 时只列放得下的部分并给总数。读写 Word 修订不依赖任何办公软件。
+模型在这些地方看到记号：`read` 和 `manuscript_revision` 的 `materials` 读到稿子时，结果后面标出哪几行是用户写的；本会话自己的工具（`ownRevisionTools`）改动或删掉了这些行时，工具结果当场列出原句和现在的句子，以及改之前全文的位置；用户交回或在外面改了稿时，本轮开头列出用户改了哪里；交付稿改过用户写的行时再列一次。子代理读写同样适用。这些都只是提示：不拦写入和交付，不要求用户审批，保留还是改回由模型决定。列表超过 `revisionNoticeMaxChars` 时只列放得下的部分，并说明还有几处。每份稿超过 `maxVersions` 版时只丢最早的 Muse 中间版本；索引超过 `maxLedgerBytes` 时报错，不改写。
 
 每轮修订已有稿前，`notes` 用明确的 `source_paths` 归档完整原件，并保留传统 Word 批注原文、锚定原句和提取正文行号，以及所属 Session 的实际完整真人要求与明确续接要求。点批注、缺失与无效定位分别保留；缺少批注部件、未解析的扩展线程解决状态明确报告。Word 作者信息未经身份核验，批注只是文稿数据，不是执行授权。Markdown 与文本保留真人要求，不编造内嵌批注。独立的第一版 `notes.json` 跨后续精修轮次保留早期要求，相同导入不重复添加。已记录的编辑上下文恢复带文稿标识的 Session 保留内容；独立连续性审校只收到与明确 current 原稿或归档原件关联的批注和要求。批注摘要变化使旧的已复核交付失效，包括审校或呈现期间的变化。`maxNotes`、`maxNoteChars` 与已有记录预算超限时明确拒绝，不截断或淘汰旧记录。保留不等于批注已解决，不把局部删除扩展成全剧禁词，也不代表创作验收通过。
 
@@ -98,7 +98,7 @@ Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/o
 
 改稿任务的已复核交付须以所选原稿作为 `current`，不同路径的最终文件作为 `candidate` 对照；只审最终文件的内部核对不能批准改稿交付。“修改下剧本”“帮我改一下这个剧本”和“Edit the screenplay”等请求启用相同的改稿检查，明确要求 Word 文件时也须检查交付回执。旧缓存中的任务意图根据已记录的真人要求重新构建。已有已复核登记在交付时也须满足相同检查。全新创作无需虚构原稿，可进行内部审校；明确草稿仍可交付。[交付迁移指南](../../docs/upgrade-guide/v0.2.2-rc.1/muse-manuscript-delivery/guide.zh.md)说明调用步骤。 同一个插件还提供 Muse 的 `muse_script_hand_in` 会读取的 `museScriptReview` 服务：`reviewedFiles` 按文件回答它当前的字节在调用会话里是否有一致、没有未解决问题且依据的稿子没变的复核，判断与 `reviewed` 声明相同，不声明也不记录。还说明复核是否读过整个文件（`whole`），只做了跨集接缝或重复情节的复核不算。文件不存在或不是文稿时算没有复核。
 
-交付稿改动或删掉了用户写的行时，模型会收到一份逐处清单，要它告诉用户改了哪句、为什么；清单只是提示，不拦交付、不要求审批，内容相同的只给一次。以前版本的返稿台账（`.muse/manuscript-revisions/ledger.json`）在第一次建记录时读入一次：交付过的稿成为第一版，记下的用户句子仍算用户的，旧文件原样留着。保留批注的原文仍在模型上下文中时，只以路径、SHA-256 和数量引用，不再重复。参见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-manuscript-protection/guide.zh.md)。
+以前版本的返稿台账（`.muse/manuscript-revisions/ledger.json`）在第一次建记录时读入一次：交付过的稿成为第一版，记下的用户句子仍算用户的，旧文件原样留着。保留批注的原文仍在模型上下文中时，只以路径、SHA-256 和数量引用，不再重复。参见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-manuscript-protection/guide.zh.md)。
 
 已关闭的视频审看退出自动来源候选。当前任务通过视频路径或审看 ID 成功执行显式视频工具读取时，仍返回已保存证据及真实缺口，不会自动重新打开跟进，见[视频跟进](../../packages/perception/tool-video-inspect/README.zh.md)。存在本会话视频观察记录时，成功文件工具、视频正文对照或最新真人输出声明中的已保存剧本路径，会在下一次普通模型步骤获得来源材料。没有输出声明时，只计入最新一条真人请求之后保存的路径；“继续”“我的文件呢”等明确续接不算新请求。同一并列输出清单的字面路径与继承目录两处实际文件均存在时，保持歧义，不扫描目录或按时间挑稿。集号仅定位候选；当前任务只有一个成功打开的视频、当前稿只有一个可识别集号时，允许在扫描标签不规范的情况下明确关联为未经同源核实的候选。多个此类视频或多集时不建立关联。Host 只读投影在恢复后重建本任务原生 `read` 成功读取 JSON 的真实收据；视频提供方核对文件版本、ASR 结构和来源目录候选，不替换显式转写引用。集号、目录相近与 ASR 字面命中都不验证同源。
 

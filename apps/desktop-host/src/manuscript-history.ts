@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { diffArrays } from 'diff'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -67,18 +67,10 @@ export interface ManuscriptBlameLine extends ManuscriptLine {
 
 /** One contiguous difference between two versions. */
 export interface ManuscriptChange {
-  /** 1-based position among the differences, which `revert` takes. */
-  change: number
   /** Line of the newer version where the difference starts. */
   line: number
   before: { text: string; by: ManuscriptAuthor }[]
   after: { text: string; by: ManuscriptAuthor }[]
-}
-
-/** A replacement the `edit` tool applies to put one difference back. */
-export interface ManuscriptRestore {
-  old_string: string
-  new_string: string
 }
 
 /** What to record about one version. */
@@ -98,7 +90,7 @@ export interface ManuscriptEntry {
 const SAME_MANUSCRIPT = 0.4
 const SAME_MANUSCRIPT_LINES = 3
 
-/** @param by - Author. @returns Whether the wording is the user's, so rewriting it has to be shown to them. */
+/** @param by - Author. @returns Whether the wording is the user's, so a rewrite of it is pointed out. */
 export function isUsers(by: ManuscriptAuthor): boolean {
   return by.kind === 'user' || by.kind === 'outside'
 }
@@ -107,7 +99,7 @@ export function isUsers(by: ManuscriptAuthor): boolean {
 export function authorLabel(by: ManuscriptAuthor): string {
   const name = by.name === undefined ? '' : `（${by.name}）`
   if (by.kind === 'user') return `用户${name}`
-  if (by.kind === 'outside') return '外部改动（多半是用户）'
+  if (by.kind === 'outside') return `用户${name}`
   return by.kind === 'muse' ? 'Muse' : `子任务${name}`
 }
 
@@ -165,6 +157,53 @@ function resemblance(left: string, right: string): number {
 export class ManuscriptHistory {
   constructor(private readonly limits: ManuscriptHistoryLimits) {}
 
+  /**
+   * The record travels with the manuscript: a file under another workspace that has a record uses that one.
+   * @param cwd - The caller's workspace.
+   * @param path - A file, absolute or relative to the workspace.
+   * @returns The folder whose record covers the file.
+   */
+  async root(cwd: string, path: string): Promise<string> {
+    const workspace = await realpath(cwd)
+    for (let at = dirname(resolve(workspace, path)); at !== workspace && at !== dirname(at); at = dirname(at)) {
+      try {
+        await stat(join(at, '.muse', 'revisions', 'index.json'))
+        return at
+      } catch (error) {
+        // A folder that cannot be looked into holds no record this caller can use.
+        if (!(error instanceof Error && 'code' in error)) throw error
+      }
+    }
+    return workspace
+  }
+
+  /** @param cwd - Workspace. @returns The wording remembered as the user's, with who wrote it. */
+  async userWording(cwd: string): Promise<Map<string, ManuscriptAuthor>> {
+    const index = await this.index(await this.directory(cwd))
+    return new Map(index.user_lines.map(known => [known.key, known.by]))
+  }
+
+  /**
+   * @param cwd - Workspace.
+   * @param chain - Manuscript.
+   * @param text - A copy that came back from the user.
+   * @returns The version handed to the user that the copy is closest to: what they worked from.
+   */
+  async given(cwd: string, chain: ManuscriptChain, text: string): Promise<ManuscriptHistoryVersion | undefined> {
+    let best: { version: ManuscriptHistoryVersion; score: number } | undefined
+    for (const version of chain.versions) {
+      if (version.delivered === undefined) continue
+      const score = resemblance(await this.text(cwd, version.text), text)
+      if (!best || score >= best.score) best = { version, score }
+    }
+    return best?.version ?? chain.versions.at(-1)
+  }
+
+  /** @param cwd - Workspace. @param sha - Version text identity. @returns Where that version's full text is kept. */
+  async textPath(cwd: string, sha: string): Promise<string> {
+    return join(await this.directory(cwd), 'texts', `${sha}.txt`)
+  }
+
   private async directory(cwd: string): Promise<string> {
     return join(await realpath(cwd), '.muse', 'revisions')
   }
@@ -215,7 +254,7 @@ export class ManuscriptHistory {
 
   /** @param cwd - Workspace. @param sha - Version text identity. @returns The stored text. */
   async text(cwd: string, sha: string): Promise<string> {
-    return readFile(join(await this.directory(cwd), 'texts', `${sha}.txt`), 'utf8')
+    return readFile(await this.textPath(cwd, sha), 'utf8')
   }
 
   /** The manuscript a path belongs to: one that has had that file name, else the one its text resembles most. */
@@ -226,9 +265,11 @@ export class ManuscriptHistory {
     if (named[0] || text === undefined) return named[0]?.chain
     let best: { chain: ManuscriptChain; score: number } | undefined
     for (const chain of index.manuscripts) {
-      const head = chain.versions.at(-1)
-      const score = head ? resemblance(await this.text(cwd, head.text), text) : 0
-      if (score >= SAME_MANUSCRIPT && score > (best?.score ?? 0)) best = { chain, score }
+      // A copy the user sends back may come from any draft they were handed, not only the latest.
+      for (const version of chain.versions.filter((known, at) => known.delivered !== undefined || at === chain.versions.length - 1)) {
+        const score = resemblance(await this.text(cwd, version.text), text)
+        if (score >= SAME_MANUSCRIPT && score > (best?.score ?? 0)) best = { chain, score }
+      }
     }
     return best?.chain
   }
@@ -361,57 +402,23 @@ export class ManuscriptHistory {
   async changes(cwd: string, chain: ManuscriptChain, from: number, to?: number): Promise<ManuscriptChange[]> {
     const before = await this.blame(cwd, chain, from), after = await this.blame(cwd, chain, to)
     const side = (line: ManuscriptBlameLine) => ({ text: line.text, by: line.by })
-    return align(before, after).spans.map((span, at) => ({ change: at + 1,
-      line: after[span.newStart]?.line ?? (after.at(-1)?.line ?? 0) + 1,
+    return align(before, after).spans.map(span => ({ line: after[span.newStart]?.line ?? (after.at(-1)?.line ?? 0) + 1,
       before: before.slice(span.oldStart, span.oldEnd).map(side), after: after.slice(span.newStart, span.newEnd).map(side) }))
   }
 
   /**
-   * Where the user's wording has been changed since the last version they had a hand in: revisions they have not seen.
    * @param cwd - Workspace.
    * @param chain - Manuscript.
-   * @returns The compared version and the differences that replace or drop at least one line of the user's.
+   * @returns Where the user's wording has been changed since the last version they had a hand in.
    */
-  async pending(cwd: string, chain: ManuscriptChain): Promise<{ since: number; changes: ManuscriptChange[] }> {
+  async rewritten(cwd: string, chain: ManuscriptChain): Promise<ManuscriptChange[]> {
     const since = lastUsers(chain)?.n ?? chain.versions[0]?.n ?? 1
-    const changes = await this.changes(cwd, chain, since)
-    return { since, changes: changes.filter(change => change.before.some(line => isUsers(line.by))) }
-  }
-
-  /**
-   * The edit that puts one difference back the way an older version had it.
-   * @param cwd - Workspace.
-   * @param chain - Manuscript.
-   * @param from - Version to restore from.
-   * @param change - Number of the difference between `from` and the head.
-   * @returns Text that occurs once in the head, and what to replace it with.
-   */
-  async restore(cwd: string, chain: ManuscriptChain, from: number, change: number): Promise<ManuscriptRestore> {
-    const head = chain.versions.at(-1)
-    const older = chain.versions.find(version => version.n === from)
-    if (!head || !older) throw Error(`MANUSCRIPT_HISTORY_VERSION: 没有第 ${from} 版。`)
-    const current = await this.text(cwd, head.text)
-    const before = manuscriptLines(await this.text(cwd, older.text)), after = manuscriptLines(current)
-    const span = align(before, after).spans[change - 1]
-    if (!span) throw Error(`MANUSCRIPT_HISTORY_CHANGE: 第 ${from} 版到当前稿没有第 ${change} 处改动。`)
-    const raw = current.split('\n'), source = (await this.text(cwd, older.text)).split('\n')
-    const first = before[span.oldStart], last = before[span.oldEnd - 1]
-    const restored = span.oldEnd > span.oldStart && first && last ? source.slice(first.line - 1, last.line) : []
-    let start = (after[span.newStart]?.line ?? raw.length + 1) - 1
-    let end = span.newEnd > span.newStart ? after[span.newEnd - 1]?.line ?? start : start
-    let replacement = restored
-    // Widen with unchanged neighbours until the text to replace names one place; a pure insertion needs one anyway.
-    while (end === start || current.split(raw.slice(start, end).join('\n')).length !== 2) {
-      if (start === 0 && end === raw.length) break
-      if (start > 0) { start--; replacement = [raw[start] ?? '', ...replacement] }
-      if (end < raw.length) { replacement = [...replacement, raw[end] ?? '']; end++ }
-    }
-    return { old_string: raw.slice(start, end).join('\n'), new_string: replacement.join('\n') }
+    return (await this.changes(cwd, chain, since)).filter(change => change.before.some(line => isUsers(line.by)))
   }
 }
 
-/** @param chain - Manuscript. @returns The latest version the user had a hand in. */
-export function lastUsers(chain: ManuscriptChain): ManuscriptHistoryVersion | undefined {
+/** The latest version the user had a hand in. */
+function lastUsers(chain: ManuscriptChain): ManuscriptHistoryVersion | undefined {
   for (let at = chain.versions.length - 1; at >= 0; at--) {
     const version = chain.versions[at]
     if (version && isUsers(version.by)) return version
