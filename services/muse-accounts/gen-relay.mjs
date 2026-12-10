@@ -339,8 +339,11 @@ const fpsTier=fps=>fps>60?2:fps>30?1:0;
 // An upscale or erase quote is an estimate: Volcengine charges what MediaKit produced, and so does the settlement (owner, 12-07).
 const SETTLED_BY_OUTPUT='按实际输出结算';
 
-// PNG / JPEG / WebP type and pixel size from the first bytes; nothing else is parsed.
-function sniffImage(bytes){
+/** PNG, JPEG or WebP type and pixel size from the first bytes; nothing else is parsed.
+ * @param {Buffer} bytes The file.
+ * @returns {{mime:string, w?:number, h?:number}|undefined} The type, with the size when its header gives one; undefined for anything else.
+ */
+export function sniffImage(bytes){
  if(bytes.length>24&&bytes[0]===0x89&&bytes.toString('latin1',1,4)==='PNG')return {mime:'image/png',w:bytes.readUInt32BE(16),h:bytes.readUInt32BE(20)};
  if(bytes.length>4&&bytes[0]===0xff&&bytes[1]===0xd8){
   for(let i=2;i+9<bytes.length&&i<4*1024*1024;){
@@ -355,6 +358,7 @@ function sniffImage(bytes){
   const chunk=bytes.toString('latin1',12,16);
   if(chunk==='VP8X')return {mime:'image/webp',w:1+bytes.readUIntLE(24,3),h:1+bytes.readUIntLE(27,3)};
   if(chunk==='VP8 ')return {mime:'image/webp',w:bytes.readUInt16LE(26)&0x3fff,h:bytes.readUInt16LE(28)&0x3fff};
+  if(chunk==='VP8L'&&bytes[20]===0x2f){const bits=bytes.readUInt32LE(21);return {mime:'image/webp',w:1+(bits&0x3fff),h:1+(bits>>>14&0x3fff)};}
   return {mime:'image/webp'};
  }
  return undefined;
@@ -1302,6 +1306,16 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     if(error instanceof HttpError){answer(error.status,{code:error.code,reason:error.reason,...error.extra.retryAfter?{}:error.extra},error.status===429?{'retry-after':String(error.extra.retryAfter??60)}:error.status===405?{allow:'GET, POST'}:{});return;}
     console.error('[muse-gen] request failed: '+String(error?.code??error?.name??'error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,40));answer(500,{code:'gen_failed',reason:'生成服务出错了，请稍后再试'});
    }
+  },
+  /**
+   * Where a completed job's output is stored, for the knowledge base's copy (kb-assets-http.mjs). No account check: the caller holds the service token.
+   * @param {string} ref A `go_` output ref.
+   * @returns {{key:string, kind:string}|undefined} The storage key and kind, or undefined when the job is not done, the ref is unknown or the file was removed.
+   */
+  outputObject(ref){
+   const row=store.get('gj_'+ref.slice(3,27));
+   const found=row?.status==='done'?parse(row.outputs_json,[]).find(item=>item.ref===ref):undefined;
+   return found&&!found.gone?{key:found.key,kind:found.kind}:undefined;
   },
   /**
    * Sign a stored output of a completed video job for a reader who has project access.

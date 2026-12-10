@@ -1,6 +1,7 @@
 import {createStudioUsageReader} from '../../integrations/localminidrama/cloud/studio-usage.mjs';
 import {studioUsageRoute} from './studio-usage-http.mjs';
 import {createEmbedHttp,resolveEmbedConfig} from './embed-http.mjs';
+import {openKbAssetsHttp,resolveKbAssetsConfig} from './kb-assets-http.mjs';
 import {loadStudioConfig} from '../../integrations/localminidrama/cloud/config.mjs';
 import {createStudioRuntime} from '../../integrations/localminidrama/cloud/runtime.mjs';
 import {studioRoute} from '../../integrations/localminidrama/cloud/proxy.mjs';
@@ -137,7 +138,7 @@ export function resolveConsolePages(value){
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,kbAssetsHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -277,6 +278,11 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(embedHttp&&path===embedHttp.path){
    if(!rate(req,'embed',3000)){reply(res,429,JSON.stringify({error:'rate_limited'}),{'content-type':'application/json','retry-after':'60'});return;}
    await embedHttp.handle(req,res);return;
+  }
+  // Machine entry point for the knowledge base's own copy of a picture (kb-assets-http.mjs), gated by its service token alone.
+  if(kbAssetsHttp&&path.startsWith(kbAssetsHttp.prefix)){
+   if(!rate(req,'kb-assets',3000)){reply(res,429,JSON.stringify({error:'rate_limited'}),{'content-type':'application/json','retry-after':'60'});return;}
+   await kbAssetsHttp.handle(req,res);return;
   }
   // Machine entry point for the cloud knowledge base. It must be answered before
   // the browser session gate: a local agent has a bearer token, not a cookie.
@@ -799,6 +805,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const embedConfig=await resolveEmbedConfig(process.env);
   if(embedConfig){embedHttp=createEmbedHttp({config:embedConfig,credit,log:line=>console.error('[muse-embed] '+line)});console.error(`[muse-embed] ${embedHttp.path} is on (model ${embedHttp.model})`);}
  }catch(error){console.error('[muse-embed] the embedding route is off: '+String(error?.message??'error').slice(0,160));}
+ // The asset library's copies need the service token and storage; a bad setting turns the routes off and says why.
+ let kbAssetsHttp;
+ try{
+  const kbAssetsConfig=await resolveKbAssetsConfig(process.env,{accountFile});
+  if(kbAssetsConfig){
+   kbAssetsHttp=await openKbAssetsHttp({config:kbAssetsConfig,outputOf:genRelay?ref=>genRelay.outputObject(ref):undefined,log:line=>console.error('[muse-kb-assets] '+line)});
+   console.error(`[muse-kb-assets] ${kbAssetsHttp.prefix} is on (copies go to bucket ${kbAssetsConfig.bucket})`);
+  }
+ }catch(error){console.error('[muse-kb-assets] the asset routes are off: '+String(error?.message??'error').slice(0,160));}
  const market=await loadMarket();
  // Shared voice registration needs only a private directory; an empty MUSE_VOICE_SLOTS_DIR disables it.
  const voiceSlotOptions=resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR:join(dirname(accountFile),'voice-slots'),...process.env});
@@ -830,7 +845,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
- const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});
  let sweepInterval,orgTimer;
  installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);jubianClips?.stop();}});

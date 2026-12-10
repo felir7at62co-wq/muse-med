@@ -173,6 +173,8 @@ test('an image submit answers 202 at once, copies the URL result into our bucket
  assert.deepEqual(done.cost,{fen:5,yuan:'0.05',state:'estimated',basis:'剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）'});
  assert.equal(done.attempts,undefined);assert.match(done.started_at,/^\d{4}-\d{2}-\d{2}T/);assert.ok(done.finished_at);
  assert.match(s.tos.fetches[0].key,new RegExp(`^muse-gen/out/\\d{6}/${first.body.job_id}/0\\.png$`));
+ assert.deepEqual(s.relay.outputObject(done.outputs[0].ref),{key:s.tos.fetches[0].key,kind:'image'},'the asset library finds the stored file by its ref');
+ for(const unknown of [`go_${first.body.job_id.slice(3)}_1`,'go_'+'0'.repeat(24)+'_0'])assert.equal(s.relay.outputObject(unknown),undefined);
  const row=s.store.get(first.body.job_id);
  assert.equal(row.carded,0);assert.equal(row.purpose,'shot');assert.equal(row.episode,3);assert.deepEqual(JSON.parse(row.units_json),{images:1,requested_model:'muse-image',tokens_in:82,tokens_out:229});
  assert.doesNotMatch(row.params_json,/secret-prompt-text/,'the full prompt is dropped once the job ends');

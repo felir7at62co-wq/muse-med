@@ -160,15 +160,16 @@ export function createTosClient(options){
    * Store bytes held in memory (PutObject). Content-MD5 and the body SHA-256 are sent, so TOS rejects a damaged body.
    * @param key Object key; an existing object is replaced.
    * @param bytes Uint8Array/Buffer up to `maxPutBytes`.
-   * @param options `{contentType}`.
+   * @param options `{contentType, acl?}`; `acl:'private'` stores the object with a private ACL (`x-tos-acl`), without it the bucket's default applies.
    * @returns `{etag}`.
    */
-  async putObject(key,bytes,{contentType}={}){
+  async putObject(key,bytes,{contentType,acl}={}){
    if(!(bytes instanceof Uint8Array))throw new TypeError('TOS putObject needs bytes');
+   if(acl!==undefined&&acl!=='private')throw new TypeError('Invalid TOS ACL');
    const type=mediaType(contentType);
    if(bytes.byteLength>maxPutBytes)throw new TosError('putObject','too_large');
    const md5=createHash('md5').update(bytes).digest('base64');
-   return exchange('putObject','PUT',key,{headers:{'content-type':type,'content-md5':md5},body:bytes},async response=>{const etag=etagOf(response.headers.get('etag'));await discard(response);return {etag};});
+   return exchange('putObject','PUT',key,{headers:{'content-type':type,'content-md5':md5,...acl?{'x-tos-acl':acl}:{}},body:bytes},async response=>{const etag=etagOf(response.headers.get('etag'));await discard(response);return {etag};});
   },
   /**
    * Synchronous server-side fetch (`POST /<key>?fetch`, FetchObject): TOS downloads a public http(s) URL (≤5 GiB) into `key`, replacing an existing object.
