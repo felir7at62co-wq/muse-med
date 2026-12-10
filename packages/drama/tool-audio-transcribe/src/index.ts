@@ -114,15 +114,12 @@ const resultProperties = {
   } },
   error_code: { type: 'string', description: '安全错误类别；provider_rate 是服务额度或提交频率限制，按等待秒数恢复；daily_quota 先处理账号日额度，sign-in-required 先登录，idempotency_conflict 先核对原任务，不直接重投。' },
   retry_after_seconds: { type: 'number', description: '服务端建议等待的秒数；等待后沿用原收据。' },
-  quota: { type: 'object', additionalProperties: false, description: 'daily_quota 时用满的是哪个日额度；到恢复时间前重投还是会被拒。', properties: {
-    scope: { type: 'string', enum: ['account', 'service'], required: true, description: 'account 是本账号的日额度，service 是整个转写服务的日额度。' },
-    unit: { type: 'string', enum: ['jobs', 'audio_seconds'], required: true },
-    used: { type: 'number', required: true }, limit: { type: 'number', required: true },
-    opens_in_seconds: { type: 'number', description: '多少秒后恢复。' },
+  quota: { type: 'object', additionalProperties: false, description: 'daily_quota 时用满的日额度；恢复前重投仍被拒。', properties: {
+    scope: { type: 'string', enum: ['account', 'service'], required: true }, unit: { type: 'string', enum: ['jobs', 'audio_seconds'], required: true },
+    used: { type: 'number', required: true }, limit: { type: 'number', required: true }, opens_in_seconds: { type: 'number' },
   } },
-  submitted_at: { type: 'string', description: '网关把任务交给识别服务的时间；网关没给就没有。' },
-  finished_at: { type: 'string', description: '任务结束的时间；还没结束就没有。' },
-  submitted_by: { type: 'object', additionalProperties: false, description: '提交任务的 Muse 账号。', properties: {
+  submitted_at: { type: 'string' }, finished_at: { type: 'string' },
+  submitted_by: { type: 'object', additionalProperties: false, properties: {
     account_id: { type: 'string', required: true }, session: { type: 'string' },
   } },
   polling_note: { type: 'string' },

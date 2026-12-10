@@ -771,6 +771,20 @@ interface ToolOutputMap {
     error_code?: string;
     /** 服务端建议等待的秒数；等待后沿用原收据。 */
     retry_after_seconds?: number;
+    /** daily_quota 时用满的日额度；恢复前重投仍被拒。 */
+    quota?: {
+      scope: "account" | "service";
+      unit: "jobs" | "audio_seconds";
+      used: number;
+      limit: number;
+      opens_in_seconds?: number;
+    };
+    submitted_at?: string;
+    finished_at?: string;
+    submitted_by?: {
+      account_id: string;
+      session?: string;
+    };
     polling_note?: string;
     /** 这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。 */
     release_notice?: string;
@@ -855,6 +869,20 @@ interface ToolOutputMap {
       error_code?: string;
       /** 服务端建议等待的秒数；等待后沿用原收据。 */
       retry_after_seconds?: number;
+      /** daily_quota 时用满的日额度；恢复前重投仍被拒。 */
+      quota?: {
+        scope: "account" | "service";
+        unit: "jobs" | "audio_seconds";
+        used: number;
+        limit: number;
+        opens_in_seconds?: number;
+      };
+      submitted_at?: string;
+      finished_at?: string;
+      submitted_by?: {
+        account_id: string;
+        session?: string;
+      };
       polling_note?: string;
       /** 这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。 */
       release_notice?: string;
