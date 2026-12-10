@@ -341,7 +341,9 @@ export class ManuscriptHistory {
         chain = { id: `m${index.manuscripts.length + 1}`, versions: [head] }
         index.manuscripts.push(chain)
       }
-      if (isUsers(entry.by)) {
+      // A draft the user brought is theirs through its own versions; only what they change is remembered across files,
+      // so a whole script does not crowd their edits out of that memory.
+      if (isUsers(entry.by) && (previous !== undefined || entry.base !== undefined)) {
         const before = entry.base ?? (previous ? await this.text(cwd, previous.text) : '')
         const old = new Set(manuscriptLines(before).map(line => lineKey(line.text)))
         for (const line of manuscriptLines(entry.text)) {

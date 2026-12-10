@@ -520,8 +520,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return path === undefined ? [] : [path]
       })
       const said = asked.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-      for (const path of [...files, ...await marks.named(cwd, said)]) {
-        const note = await marks.received(cwd, path, signal)
+      const handed = [...files.map(path => ({ path, attached: true })),
+        ...(await marks.named(cwd, said)).map(path => ({ path, attached: false }))]
+      for (const file of handed) {
+        const note = await marks.received(cwd, file.path, signal, file.attached)
         if (note !== undefined) found.push(note)
       }
       historyFailures.delete(agent)

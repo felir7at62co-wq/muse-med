@@ -68,7 +68,7 @@ Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。�
 
 Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记），并记着稿子里哪些句子是用户亲手写的。
 
-用户亲手写的句子跟着稿子记在工作区 `.muse/revisions/` 下，不用任何人操作，也没有单独的工具。交付（`present`、`dsh_im_return_file`）时记下交给用户的稿。用户交回的稿（聊天里附上的文件、话里点到名字的工作区新文件、或原地改过的记录在案文件）和给出过的稿一比，不一样的行记在用户名下。开着 Word 修订的 docx 直接读，按接受修订后的正文，修订作者随行记下，不依赖任何办公软件。改名或另存的稿按内容认出是同一份；用户写过的行（不少于 `userLineMinChars` 个字，最多记 `userLineMax` 行）出现在别的文件里仍算用户的。换个对话打开，或从别的工作区打开这个文件，记号还在。
+用户亲手写的句子跟着稿子记在工作区 `.muse/revisions/` 下，不用任何人操作，也没有单独的工具。交付（`present`、`dsh_im_return_file`）时记下交给用户的稿。用户交回的稿（聊天里附上的文件、话里点到名字的工作区新文件、或原地改过的记录在案文件）和给出过的稿一比，不一样的行记在用户名下。聊天里附上的稿子要是和任何记录都对不上，就是用户自己的原稿，整篇记在用户名下，读它时直接这么说。开着 Word 修订的 docx 直接读，按接受修订后的正文，修订作者随行记下，不依赖任何办公软件。改名或另存的稿按内容认出是同一份；用户写过的行（不少于 `userLineMinChars` 个字，最多记 `userLineMax` 行）出现在别的文件里仍算用户的。换个对话打开，或从别的工作区打开这个文件，记号还在。
 
 模型在这些地方看到记号：`read` 和 `manuscript_revision` 的 `materials` 读到稿子时，结果后面标出哪几行是用户写的；本会话自己的工具（`ownRevisionTools`）改动或删掉了这些行时，工具结果当场列出原句和现在的句子，以及改之前全文的位置；用户交回或在外面改了稿时，本轮开头列出用户改了哪里；交付稿改过用户写的行时再列一次。子代理读写同样适用。这些都只是提示：不拦写入和交付，不要求用户审批，保留还是改回由模型决定。列表超过 `revisionNoticeMaxChars` 时只列放得下的部分，并说明还有几处。每份稿超过 `maxVersions` 版时只丢最早的 Muse 中间版本；索引超过 `maxLedgerBytes` 时报错，不改写。
 

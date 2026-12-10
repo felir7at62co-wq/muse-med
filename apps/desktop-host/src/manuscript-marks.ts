@@ -110,7 +110,7 @@ export class ManuscriptMarks {
     if (!recordable(path)) return undefined
     const document = await readManuscript(path, cwd, this.config, signal)
     const root = await this.history.root(cwd, document.path)
-    const chain = await this.history.manuscript(root, document.path)
+    const chain = await this.history.manuscript(root, document.path, document.text)
     const sha = digest(document.text)
     const version = chain?.versions.findLast(known => known.text === sha)
     let mine: (ManuscriptLine & { by: ManuscriptAuthor })[]
@@ -123,12 +123,13 @@ export class ManuscriptMarks {
         return by ? [{ ...line, by }] : []
       })
     }
+    const whole = mine.length > 0 && mine.length === manuscriptLines(document.text).length
     if (shown) mine = mine.filter(line => shown.has(line.line))
     if (!mine.length) return undefined
-    const authors = Map.groupBy(mine, line => authorLabel(line.by))
-    return `【稿件记号，不在文件里】${basename(document.path)}：`
-      + [...authors].map(([author, lines]) => `${ranges(lines)}是${author}亲手写的`).join('；')
-      + '。用户这次没让改的，照原样留着。'
+    const original = version?.n === 1 && version.how === 'returned' && version.base === undefined
+    const whose = whole ? `${original ? '这份是用户给的原稿，' : ''}整篇是用户写的`
+      : [...Map.groupBy(mine, line => authorLabel(line.by))].map(([author, lines]) => `${ranges(lines)}是${author}亲手写的`).join('；')
+    return `【稿件记号，不在文件里】${basename(document.path)}：${whose}。用户这次没让改的，照原样留着。`
   }
 
   /**
@@ -232,13 +233,15 @@ export class ManuscriptMarks {
 
   /**
    * Take in a file the user handed over: compared with the draft Muse last gave them, what differs is theirs.
-   * Tracked changes in a Word file say so themselves, with the editor's name.
+   * Tracked changes in a Word file say so themselves, with the editor's name. A file attached to a message that is no
+   * copy of anything known is the user's own draft, theirs from top to bottom.
    * @param cwd - Workspace.
    * @param path - The file.
    * @param signal - Cancellation.
-   * @returns A note on what the user changed, or undefined when the file is not a copy of anything known.
+   * @param attached - The user attached it, so it is theirs even when nothing is on record to compare with.
+   * @returns A note on what is the user's, or undefined when there is nothing to say.
    */
-  async received(cwd: string, path: string, signal: AbortSignal): Promise<string | undefined> {
+  async received(cwd: string, path: string, signal: AbortSignal, attached = false): Promise<string | undefined> {
     let file
     try { file = await readManuscriptFile(path, cwd, this.config, signal) }
     catch (error) {
@@ -248,7 +251,12 @@ export class ManuscriptMarks {
     const { text } = file.document
     const chain = await this.history.manuscript(cwd, file.document.path, text)
     const word = file.word
-    if (!chain && !word) return undefined
+    if (!chain && !word) {
+      if (!attached) return undefined
+      const first = await this.history.record(cwd, { path: file.document.path, text, by: { kind: 'user' }, how: 'returned' })
+      return first?.added
+        ? `【稿件记号】${basename(file.document.path)} 是用户给的原稿，整篇是用户写的。用户没让改的地方照原样留着。` : undefined
+    }
     const given = chain ? await this.history.given(cwd, chain, text) : undefined
     const base = word ? word.original
       : given && given.n !== chain?.versions.at(-1)?.n ? await this.history.text(cwd, given.text) : undefined

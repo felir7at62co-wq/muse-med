@@ -19,6 +19,7 @@ import { MockAdapter, textResponse } from '../../../packages/core/agent-loop/tes
 import * as RevisionPlugin from '../src/manuscript-revisions.ts'
 import { Config } from '../src/manuscript-revisions.ts'
 import { ManuscriptMarks } from '../src/manuscript-marks.ts'
+import LocalAttachments from '../../../packages/attachment/attachment-local/src/index.ts'
 import { LocalFileSystem } from '../../../packages/fs/fs-local/src/index.ts'
 
 const roots: string[] = [], contexts: Context[] = []
@@ -129,6 +130,23 @@ it('leaves a file that is no copy of anything alone, and an unchanged copy unmar
   expect(await f.read('原样发回.md')).toBeUndefined()
 })
 
+it('takes a draft the user hands over first as theirs from top to bottom', async () => {
+  const f = await fixture()
+  await f.write('A版.md', returned)
+  const path = join(f.root, 'A版.md')
+  // A file only named in passing, with nothing to compare it with, is not claimed for anyone.
+  expect(await f.marks.received(f.root, path, signal)).toBeUndefined()
+  expect(await f.marks.received(f.root, path, signal, true)).toContain('是用户给的原稿，整篇是用户写的')
+  expect(await f.marks.received(f.root, path, signal, true)).toBeUndefined()
+  expect(await f.read('A版.md')).toContain('这份是用户给的原稿，整篇是用户写的')
+  await f.write('复制出来的.md', returned)
+  expect(await f.read('复制出来的.md')).toContain('整篇是用户写的')
+  await f.write('B版.md', polished)
+  expect(await f.marks.wrote(f.root, 'B版.md', f.agent, signal)).toContain(`原「${handLine}」→ 现「阿青：我有钱。」`)
+  expect(await f.read('B版.md')).toContain('第 1、3–5 行是用户亲手写的')
+  expect((await f.deliver('B版.md')).report).toContain(handLine)
+})
+
 it('reads a Word return by its tracked changes and keeps the editor’s name on the line', async () => {
   const f = await fixture()
   const paragraph = (inner: string) => `<w:p>${inner}</w:p>`
@@ -204,8 +222,10 @@ async function toolRan(f: Awaited<ReturnType<typeof fixture>>, name: string, val
   } finally { off() }
 }
 
-async function userTurn(f: Awaited<ReturnType<typeof fixture>>, text: string, turn: number) {
-  const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+async function userTurn(f: Awaited<ReturnType<typeof fixture>>, text: string, turn: number, attached?: { name: string; text: string }) {
+  const files = attached === undefined ? [] : [{ type: 'file' as const,
+    attachment: await f.ctx.attachments.saveFile({ name: attached.name, data: Buffer.from(attached.text) }) }]
+  const message = createUserMessage({ source: { kind: 'user' }, content: [...files, { type: 'text', text }] })
   const modelSelection = f.agent.model.current()
   if (modelSelection === undefined) throw new Error('Manuscript fixture did not configure its model selection')
   const result = await agentEvents(f.ctx, f.agent).waterfall('agent/pre-step', {
@@ -260,6 +280,19 @@ it('compares a copy the user saved under a new name as soon as they mention it',
   const notice = await userTurn(f, '我改好了，看一下我改好的.md 接着写。', 1)
   expect(notice).toContain('用户交回了 我改好的.md')
   expect(notice).toContain(handLine)
+})
+
+it('takes an attached file as the user’s draft, and a later attached copy as their edits to what they were given', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(LocalAttachments, { dshHome: await folder() })
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  const first = await userTurn(f, '帮我顺一下。', 1, { name: 'A版.md', text: draft })
+  expect(first).toContain('A版.md 是用户给的原稿，整篇是用户写的')
+  await f.write('顺过的.md', draft.replace('掌柜：成交。', '掌柜：行。'))
+  await f.deliver('顺过的.md')
+  const second = await userTurn(f, '我又改了。', 2, { name: '顺过的-我改.md', text: returned.replace('掌柜：成交。', '掌柜：行。') })
+  expect(second).toContain('用户交回了 顺过的-我改.md')
+  expect(second).toContain(handLine)
 })
 
 it('hands the model what it rewrote of the user’s after it presents the draft, once', async () => {
