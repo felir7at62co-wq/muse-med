@@ -117,7 +117,8 @@ function videoCard(data,{shot,index,versions,may}){
 ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</button>`:`<div class="vp">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</div>`}
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
- const middle=`<div class="vm vv">${videoBox(base,shown,now)}${vers}</div>`;
+ // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
+ const middle=`<div class="vm vv">${videoBox(base,shown,now)}</div><div class="vm vhist">${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
@@ -289,7 +290,7 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wep .wdot{position:absolute;right:4px;top:6px;width:5px;height:5px;margin:0}
 .wpane{flex:1;min-width:0}
 .wnote{color:var(--ink2);margin:24px 0}.wnote.bad{color:var(--danger);margin:0 0 12px}
-.vc{display:grid;grid-template-columns:minmax(0,1fr) 220px 360px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.vc{display:grid;grid-template-columns:minmax(0,1fr) 236px 72px 340px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
 .vc.bad{border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
 .vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}
 .vh{display:flex;align-items:baseline;gap:10px;height:26px;flex:none}.vh h2{margin:0;font-size:20px;line-height:24px;font-weight:650;font-variant-numeric:tabular-nums}.vh span{color:var(--ink2);font-size:12px}
@@ -304,8 +305,8 @@ button.vp{cursor:text}button.vp:hover{background:var(--hover)}
 .ved textarea{flex:1;min-height:0;resize:none;border:.5px solid var(--line2);border-radius:9px;padding:8px;font:inherit;line-height:22px;background:var(--main);color:var(--ink)}
 .vedrow{display:flex;gap:8px;align-items:center}.vedrow input{height:30px;border:.5px solid var(--line2);border-radius:8px;padding:0 8px;font:inherit;background:var(--main);color:var(--ink);min-width:0}
 .vedrow input[name=line]{flex:1}.vedrow input[name=seconds]{width:72px}
-.vv{flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:14px 10px}
-.vbox{position:relative;width:146px;height:260px;border-radius:12px;overflow:hidden;background:#0d0d0f;flex:none}
+.vv{flex-direction:row;align-items:center;justify-content:center;padding:14px 10px}.vhist{align-items:center;padding:14px 6px}
+.vbox{position:relative;width:164px;height:292px;border-radius:12px;overflow:hidden;background:#0d0d0f;flex:none}
 .vbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0d0d0f}
 .vlen{position:absolute;right:6px;bottom:6px;padding:0 5px;border-radius:5px;background:rgba(0,0,0,.5);color:#fff;font-size:11px;line-height:16px;pointer-events:none}
 .vbox video+.vlen{bottom:40px}
@@ -318,8 +319,8 @@ a.vgo{color:rgba(255,255,255,.88);text-decoration:none}a.vgo:hover{background:rg
 @keyframes vsh{from{background-position:120% 0}to{background-position:-120% 0}}
 .vring{width:44px;height:44px;border-radius:50%;background:conic-gradient(#7d97ff calc(var(--p)*1%),rgba(255,255,255,.14) 0);display:flex;align-items:center;justify-content:center}
 .vring::after{content:attr(data-p);width:36px;height:36px;border-radius:50%;background:#16171b;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff}
-.vtakes{display:flex;flex-direction:column;gap:6px;width:40px;height:260px;padding:3px;overflow:auto;flex:none;scrollbar-width:none}.vtakes form{margin:0;display:contents}
-.vtake{position:relative;display:block;width:34px;height:52px;flex:none;border-radius:7px;border:0;padding:0;overflow:hidden;background:#222;opacity:.6;outline:1.5px solid transparent;outline-offset:1px;cursor:default}
+.vtakes{display:flex;flex-direction:column;gap:8px;width:100%;height:292px;padding:3px;align-items:center;overflow:auto;flex:none;scrollbar-width:none}.vtakes form{margin:0;display:contents}
+.vtake{position:relative;display:block;width:48px;height:84px;flex:none;border-radius:7px;border:0;padding:0;overflow:hidden;background:#222;opacity:.6;outline:1.5px solid transparent;outline-offset:1px;cursor:default}
 button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{opacity:1;outline-color:var(--accent)}
 .vtake video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .vtake span{position:absolute;left:3px;bottom:2px;color:#fff;font-size:10px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.8)}
@@ -362,4 +363,4 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
 .wbare{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:12px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
-@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px;height:auto}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;
+@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px 64px;height:auto}.vhist .vtake{width:40px;height:70px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;

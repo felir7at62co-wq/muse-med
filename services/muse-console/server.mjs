@@ -78,14 +78,15 @@ import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews,projectCovers,scriptOfProject} from './projects.mjs';
 import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
 import {projectTableOf,projectsAt,addProject} from './project-data.mjs';
-import {stageOfRow,assetShelf,assetUses} from './project-view.mjs';
+import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
+import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
 import {projectHead,projectTabHref} from './pages/project-head.mjs';
-import {assetView,projectAssetsPage} from './pages/project-assets.mjs';
+import {assetView,projectAssetsPage,refChoices} from './pages/project-assets.mjs';
 import {projectDeliveryPage} from './pages/project-delivery.mjs';
 import {assetLibraryBody,assetNotice} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
-import {assetLibrarySchema,listRecords,recordLog,knownPointers} from './asset-library-store.mjs';
+import {assetLibrarySchema,listRecords,recordLog,knownPointers,generatedPictures} from './asset-library-store.mjs';
 import * as libraryActions from './asset-library-actions.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
@@ -1449,6 +1450,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    redirect(res,projectCardsHref(base,{at:String(form.get('at')??'').slice(0,80),e:why}));
   }
  }
+ // The price on the 资产 tab's button: the next picture at the asset's frame with no references, asked of the gateway at
+ // most once per viewer and frame every ten minutes, so the region's re-reads do not ask again.
+ const assetQuotes=new Map();
+ async function assetButtonQuote(ctx,name,item){
+  const ratio=ASSET_RATIOS.includes(item.ratio)?item.ratio:KIND_RATIO[item.kind]??'1:1',key=ctx.me.id+'\n'+ratio,hit=assetQuotes.get(key);
+  if(hit&&ctx.now-hit.at<600_000)return hit.fen;
+  try{
+   const quote=await sources.images.quote(ctx.viewer.session,imageJob({project:name,prompt:item.prompt||item.name,ratio}),{origin:config.publicOrigin});
+   if(assetQuotes.size>=2000)assetQuotes.clear();
+   assetQuotes.set(key,{fen:quote.fen,at:ctx.now});
+   return quote.fen;
+  }catch(error){if(error?.name!=='SourceError')throw error;return null;}
+ }
  // A drama's 资产 tab, at /assets?p=, at /project?p= (the drama's own address, which Feishu records link to; `below` is
  // their panel) and at /asset-card?p= (what Muse's asset cards open).
  async function projectAssetsView(res,ctx,url,{below=''}={}){
@@ -1460,10 +1474,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const found=row?projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)}):null;
   const shelf=assetShelf({cards,viewer:ctx.me.id,pictures:found?.images.asset??[]});
   const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
-  const [thumbs,fulls,uses,me]=await Promise.all([workbenchSign(ctx,view.thumbs,'thumb'),workbenchSign(ctx,view.fulls,'full'),
-   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx)]);
+  const item=view.item,named=!!item&&item.kind!=='other';
+  const choices=named?refChoices(shelf,item,generatedPictures(state)):[];
+  const [thumbs,fulls,uses,me,quoteFen]=await Promise.all([workbenchSign(ctx,[...view.thumbs,...choices.map(choice=>choice.ref)],'thumb'),workbenchSign(ctx,view.fulls,'full'),
+   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),named&&sources.images?assetButtonQuote(ctx,name,item):null]);
+  const script=scriptOfProject(state,name);
+  const flow={episodes:script?.episodes_total??script?.episodes??row?.episodesPlanned??null,read:readProgress(cards,ctx.me.id)};
   const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
-   pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??'')})+below;
+   pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
+   flow,list:params.get('l')==='1',gen:named?{quoteFen,choices}:null})+below;
   if(partial){ownParts(res,url,body);return;}
   picturePage(res,ctx,{active:'projects',title:name+' · 资产',body:body(),live:true});
  }
@@ -1994,6 +2013,7 @@ async function main(){
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  images:createImageSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   characters:createCharacterSource(),
   ...config.assetLibraryFile?{assetLibrary:await openAssetLibraryFile(config.assetLibraryFile,config.basePath,{cloudBacked:true})}:{},
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},

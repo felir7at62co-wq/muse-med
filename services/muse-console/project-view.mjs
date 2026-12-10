@@ -26,23 +26,34 @@ export function stageOfRow(row){
 /**
  * One drama's assets: those on the asset cards, one per name (the viewer's own card first), then the asset pictures its
  * records hold that no card names.
- * @param {{cards:Array<{account:string,items:object[]}>,viewer:string,pictures:{ref:string,prompt:string}[]}} input Cards
- * the viewer may see and the asset pictures of the generation records.
- * @returns {{key:string,name:string,kind:string,state:'making'|'done'|'failed'|'none',picked:number|null,
- * versions:{n:number,state:string,ref:string|null,reason:string|null,fen:number|null}[]}[]} Assets in card order; `picked`
- * is the version in use.
+ * @param {{cards:Array<{account:string,items:object[]}>,viewer:string,pictures:{ref:string,prompt:string}[]}} input Cards the viewer
+ * may see and the asset pictures of the generation records.
+ * @returns {{key:string,name:string,kind:string,state:'making'|'done'|'failed'|'none',picked:number|null,prompt:string|null,ratio:string|null,
+ * versions:{n:number,state:string,ref:string|null,reason:string|null,fen:number|null}[]}[]} Assets in card order; `picked` is the
+ * version in use: the card's choice, else its newest done version.
  */
 export function assetShelf({cards,viewer,pictures}){
  const named=[...assetsByName(cards,viewer).values()].map(item=>{
   const versions=item.versions.map(version=>({n:version.n,state:version.state,ref:version.ref??null,reason:version.reason??null,fen:version.cost_fen??null}));
-  const made=versions.filter(version=>version.state==='done'),picked=(made.find(version=>version.n===item.picked)??made.at(-1))?.n??null;
+  const done=versions.filter(version=>version.state==='done');
+  const picked=(done.find(version=>version.n===item.picked)??done.at(-1))?.n??null;
   const state=versions.some(version=>version.state==='making')?'making':picked!==null?'done':versions.length?'failed':'none';
-  return {key:'n:'+item.name,name:item.name,kind:item.category,state,picked,versions};
+  return {key:'n:'+item.name,name:item.name,kind:item.category,state,picked,prompt:item.prompt??null,ratio:item.ratio??null,versions};
  });
- const held=new Set(cards.flatMap(card=>card.items.flatMap(item=>item.versions.map(version=>version.ref))));
- const loose=pictures.filter(picture=>!held.has(picture.ref)).map(picture=>({key:'r:'+picture.ref,name:picture.prompt||'—',kind:'other',state:'done',picked:1,
+ const held=new Set(cards.flatMap(card=>card.items.flatMap(item=>item.versions.map(version=>version.ref))).filter(Boolean));
+ const loose=pictures.filter(picture=>!held.has(picture.ref)).map(picture=>({key:'r:'+picture.ref,name:picture.prompt||'—',kind:'other',state:'done',picked:1,prompt:null,ratio:null,
   versions:[{n:1,state:'done',ref:picture.ref,reason:null,fen:picture.fen??null}]}));
  return [...named,...loose];
+}
+
+/**
+ * How far Muse has read the script for the drama's assets, as the cards say: the viewer's own card first, then the newest.
+ * @param {Array<{account:string,read:{done:number,of:number}|null}>} cards Cards the viewer may see, newest first.
+ * @param {string} viewer The viewer's account.
+ * @returns {{done:number,of:number}|null} Episodes read and in the script, or null when no card says.
+ */
+export function readProgress(cards,viewer){
+ return [...cards.filter(card=>card.account===viewer),...cards.filter(card=>card.account!==viewer)].find(card=>card.read)?.read??null;
 }
 
 /**

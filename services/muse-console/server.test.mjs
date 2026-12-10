@@ -51,7 +51,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,images=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -113,7 +113,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
-  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
+  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...images?{images}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -1343,6 +1343,34 @@ test('a project\'s pictures are named by their asset card, so a character is fou
    const loose=cards(await (await bare.get('c','/console/assets?p='+encodeURIComponent('雨夜便利店'))).text());
    assert.equal(loose.length,3);assert.ok(loose.every(title=>title.startsWith('白底横版人物资产卡')));
   }finally{await bare.close();}
+ }finally{await app.close();}
+});
+
+test('the 资产 tab shows how far Muse has come, and the open asset\'s next picture with its price, kept from sending until the gateway records asset versions',async()=>{
+ const ref=n=>`go_${String(n).padStart(24,'0')}_0`,drama='雨夜便利店',page='/console/assets?p='+encodeURIComponent(drama);
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ const calls=[];
+ const images={quote:async(cookie,job,context)=>{calls.push([cookie,job,context?.origin]);return {fen:20,yuan:'0.20',basis:'',model:'gpt-image'};}};
+ const app=await serve({media,images});
+ try{
+  putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:drama,read:{done:3,of:10},items:[
+   {id:'character-lin',category:'character',name:'林小满',prompt:'林小满，二十岁，便利店夜班店员，短发',versions:[]},
+   {id:'character-zhou',category:'character',name:'周远',versions:[{n:1,state:'done',ref:ref(2)}]}]}});
+  const first=await (await app.get('c',page)).text();
+  assert.match(first,/读剧本 <b>3\/10<\/b>/,'Muse\'s reading progress is on the line above the assets');
+  assert.match(first,/提取 <b>2<\/b> 个资产/);
+  assert.match(first,/<span class="pa-pq">林小满，二十岁，便利店夜班店员，短发<\/span>/,'an asset without a picture shows its prompt');
+  assert.match(first,/<option selected>2:3<\/option>/,'a character starts at 2:3');
+  assert.match(first,/<textarea name="prompt"[^>]*>林小满，二十岁，便利店夜班店员，短发<\/textarea>/);
+  assert.match(first,/<button type="button" class="btn go" disabled[^>]*>生成 ¥0\.20<\/button>/,'the button carries the price and waits for the gateway');
+  assert.deepEqual(calls[0],['c',{project:drama,purpose:'asset',prompt:'林小满，二十岁，便利店夜班店员，短发',ratio:'2:3',count:1,carded:true},PUBLIC],'the price is asked with the viewer\'s own session');
+  assert.match(first,new RegExp(`name="refs" value="${ref(2)}"`),'another asset\'s picture in use can be a reference');
+  assert.match(first,/<div class="pa-gf" data-live-keep>/,'what is being typed survives the region re-reading itself');
+  await app.get('c',page);
+  assert.equal(calls.length,1,'the price is asked once per viewer and frame for a while');
+  const zhou=await (await app.get('c',page+'&a='+encodeURIComponent('n:周远'))).text();
+  assert.match(zhou,/<span class="pa-chip">在用<\/span>/);
+  assert.doesNotMatch(first,/<form[^>]*action="[^"]*\/assets\/(?:quote|generate)"/,'nothing sends a picture job from the console yet');
  }finally{await app.close();}
 });
 

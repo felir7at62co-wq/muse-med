@@ -158,6 +158,19 @@ export function knownPointers(db){
  return new Set(db.prepare('SELECT pointer FROM asset_images').all().map(row=>row.pointer));
 }
 
+/**
+ * The library's pictures that came from generation (pointer `go:<ref>`), newest record first, for a new picture to take
+ * as a reference: the generation relay accepts these references, and not the library's other files.
+ * @param {import('node:sqlite').DatabaseSync} db Database with `assetLibrarySchema`.
+ * @param {{limit?:number}} [options] How many to give.
+ * @returns {{ref:string,name:string}[]} Gateway reference and the picture's label, else its record's caption.
+ */
+export function generatedPictures(db,{limit=40}={}){
+ return db.prepare(`SELECT i.pointer pointer,i.label label,r.caption caption FROM asset_images i JOIN asset_records r ON r.id=i.record_id
+   WHERE r.status='active' AND i.pointer LIKE 'go:%' ORDER BY r.n DESC,i.idx LIMIT ?`).all(Math.min(Math.max(Math.floor(limit)||40,1),200))
+  .map(row=>({ref:row.pointer.slice(3),name:row.label||row.caption||'资产库'}));
+}
+
 const like=value=>'%'+String(value).replace(/[\\%_]/g,'\\$&')+'%';
 
 /**

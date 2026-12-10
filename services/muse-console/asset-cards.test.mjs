@@ -59,6 +59,12 @@ test('a card keeps only what a page shows, and a field that cannot be read is na
  bad({...card(),items:new Array(201).fill(card().items[3])},'items');
  bad({...card(),items:[{...card().items[3],ratio:'5:4'}]},'items[0].ratio');
  assert.equal(read.items[3].ratio,'16:9');
+ // How far Muse has read the script, and the prompt it wrote for each asset.
+ const told=readAssetCard(card({read:{done:12,of:60},items:[{...card().items[0],prompt:'  陈山，三十岁，猎户\n粗布短打  '}]}));
+ assert.deepEqual(told.read,{done:12,of:60});
+ assert.equal(told.items[0].prompt,'陈山，三十岁，猎户\n粗布短打');
+ for(const read of [{done:61,of:60},{done:-1,of:60},{done:0,of:0},{done:1}])bad(card({read}),'read');
+ bad(card({items:[{...card().items[0],prompt:'x'.repeat(4001)}]}),'items[0].prompt');
 });
 
 test('each account keeps its newest card of a drama, and each viewer sees the cards their scope sees',()=>{
@@ -118,7 +124,7 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.match(html,/assets\/live\.js/);
   assert.match(html,/<span class="pa-face"><img src="https:\/\/cdn\.example\/thumb\/go_bbbb_1\.png"/,'the version in use is the picture');
   assert.match(html,/<a class="pa-v view on"[^]*?第 2 版<\/a>/,'the open asset shows the version in use');
-  assert.match(html,/<div class="pa-line"><span>¥0\.56<\/span><span class="sp"><\/span><span class="pa-chip">在用<\/span>/);
+  assert.match(html,/<div class="pa-line"><span>¥0\.56<\/span>[^]*?<span class="pa-chip">在用<\/span><\/div>/,'the version in use says its price and that it is in use');
   assert.match(await of('&a=n%3A'+encodeURIComponent('陈山')+'&v=1'),/<a class="pa-v view"[^]*?第 1 版<\/a>/,'another version opens by its address');
   assert.match(await of('&k=scene'),/参考图被判违规/);
   assert.match(await of('&k=prop'),/<em>出图中<\/em>/);
