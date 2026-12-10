@@ -1,6 +1,6 @@
 /** `episode_check` counts each episode's Chinese characters, dialogue time and overlap with a base text. */
 import { expect, it } from 'vitest'
-import { checkEpisodes, type EpisodeCheckLimits } from '../src/manuscript-episode-check.ts'
+import { briefEpisodeCheck, checkEpisodes, type EpisodeCheckLimits } from '../src/manuscript-episode-check.ts'
 
 const limits: EpisodeCheckLimits = { episodeSpeechCharsPerSecond: 7, overlapShingleChars: 8, overlapMinLineChars: 6, overlapMaxExamples: 1,
   formatMaxMessages: 3 }
@@ -121,4 +121,24 @@ it('also finds a time past the source video\'s length when the length is given, 
   const bounded = checkEpisodes([{ path: 'new.md', sha256: 'a'.repeat(64), text }], [], { durationSeconds: 100 }, limits)
   expect(bounded.time_errors).toEqual([{ path: 'new.md', line: 5, text: '02:05.5', problem: '超过原片时长 100 秒，核对原片时间' }])
   expect(bounded.basis).toContain('不超过原片时长100秒')
+})
+
+it('returns in full only the episodes that miss a target, and the counts of those that pass', () => {
+  const files = [{ path: 'new.md', sha256: 'a'.repeat(64), text: merged }]
+  const targets = { minChars: 30 }
+  const full = checkEpisodes(files, [], targets, limits)
+  const [first, second] = full.episodes
+  expect([first?.length, second?.length]).toEqual(['within', 'below'])
+  const brief = briefEpisodeCheck(full, targets, false)
+  expect(brief.episodes).toEqual([second])
+  expect(brief.passed).toEqual([{ episode: 1, han_chars: first?.han_chars, body_han_chars: first?.body_han_chars }])
+  expect(brief.totals).toEqual(full.totals)
+})
+
+it('keeps every episode when there is no target, or when a source is compared', () => {
+  const files = [{ path: 'new.md', sha256: 'a'.repeat(64), text: merged }]
+  const untargeted = checkEpisodes(files, [], {}, limits)
+  expect(briefEpisodeCheck(untargeted, {}, false)).toBe(untargeted)
+  const compared = checkEpisodes(files, files, { minChars: 30 }, limits)
+  expect(briefEpisodeCheck(compared, { minChars: 30 }, true)).toBe(compared)
 })

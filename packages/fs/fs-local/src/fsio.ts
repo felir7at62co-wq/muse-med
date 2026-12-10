@@ -834,9 +834,64 @@ export async function readTextForDiff(
   }
 }
 
+/** Search-line × file-line comparisons beyond which a failed edit is reported without quoting a similar passage. */
+const SIMILAR_MAX_COMPARISONS = 200_000
+/** Longest passage quoted after a failed edit; whole lines beyond it are left out and the report says so. */
+const SIMILAR_MAX_CHARS = 2_000
+/** Share of the search text's character pairs a passage must roughly carry to be worth quoting. */
+const SIMILAR_MIN_SCORE = 0.4
+
+function characterPairs(line: string): Set<string> {
+  const text = line.replace(/\s+/gu, '')
+  const pairs = new Set<string>()
+  for (let index = 1; index < text.length; index++) pairs.add(text.slice(index - 1, index + 1))
+  return pairs
+}
+
+/**
+ * Describe the run of lines most like a search text that matched nowhere, so the caller can correct it in one
+ * step. This only words the failure: matching stays literal, and nothing similar is ever replaced.
+ */
+function similarPassage(content: string, search: string): string {
+  const wanted = search.replace(/\n+$/u, '').split('\n').map(characterPairs)
+  const lines = content.split('\n')
+  const total = wanted.reduce((sum, pairs) => sum + pairs.size, 0)
+  const reread = ' Read the file again and copy old_string from its current text.'
+  if (total === 0 || wanted.length * lines.length > SIMILAR_MAX_COMPARISONS) return reread
+  const found = lines.map(characterPairs)
+  const span = Math.min(wanted.length, lines.length)
+  let best: number | undefined, bestScore = SIMILAR_MIN_SCORE
+  for (let start = 0; start + span <= lines.length; start++) {
+    let score = 0
+    for (const [offset, pairs] of wanted.slice(0, span).entries()) {
+      const other = found[start + offset] ?? new Set<string>()
+      let shared = 0
+      for (const pair of pairs) if (other.has(pair)) shared++
+      // Mostly how much of the wanted line is there; partly how little else the file line holds.
+      if (shared) score += (shared + 2 * shared * pairs.size / (pairs.size + other.size)) / 2
+    }
+    score /= total
+    if (score > bestScore) { best = start; bestScore = score }
+  }
+  if (best === undefined) return reread
+  const quoted: string[] = []
+  let length = 0
+  for (const line of lines.slice(best, best + span)) {
+    length += line.length + 1
+    if (length > SIMILAR_MAX_CHARS) break
+    quoted.push(line)
+  }
+  if (!quoted.length) return ` The closest text is on line ${best + 1}, too long to quote; read it before editing.`
+  const range = quoted.length === 1 ? `line ${best + 1}` : `lines ${best + 1}-${best + quoted.length}`
+  const cut = quoted.length < span ? ' (only the first part of the passage)' : ''
+  return ` The closest text now in the file is ${range}${cut}:\n${quoted.join('\n')}\n`
+    + 'If this is the passage you meant, use it exactly as old_string; otherwise read the file again.'
+}
+
 /**
  * Apply a literal replacement to LF-normalized content. Empty or missing search text throws
- * `FS_EDIT_NOT_FOUND`; multiple matches throw `FS_AMBIGUOUS_EDIT` unless `replaceAll` is true.
+ * `FS_EDIT_NOT_FOUND`, and the message for missing text quotes the most similar passage when there is one;
+ * multiple matches throw `FS_AMBIGUOUS_EDIT` unless `replaceAll` is true.
  * @param content - the current file content, already LF-normalized.
  * @param oldString - literal text to find; CRLF inside it is normalized to LF before
  *   matching.
@@ -859,7 +914,7 @@ export function applyLiteralEdit(
   const newNorm = normalizeLineEndings(newString)
   const replacements = countOccurrences(content, oldNorm)
   if (replacements === 0) {
-    throw new FsError(`old_string was not found in "${displayPath}"`, 'FS_EDIT_NOT_FOUND')
+    throw new FsError(`old_string was not found in "${displayPath}".${similarPassage(content, oldNorm)}`, 'FS_EDIT_NOT_FOUND')
   }
   if (!replaceAll && replacements > 1) {
     throw new FsError(`old_string matched ${replacements} times in "${displayPath}"; provide a more specific old_string or set replace_all to true`, 'FS_AMBIGUOUS_EDIT')

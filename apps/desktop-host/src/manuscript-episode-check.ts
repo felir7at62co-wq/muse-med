@@ -142,6 +142,29 @@ export interface EpisodeCheckResult {
   basis: string
 }
 
+/** A passing episode in a brief result: its number, or its file when it has none, and the counts a report cites. */
+export type EpisodePassed = ({ episode: number } | { path: string }) & { han_chars: number; body_han_chars: number }
+
+/**
+ * Shorten a result checked against targets: `episodes` keeps those that need work, and the rest are listed with
+ * their character counts only. A result without targets, or compared with a source, is returned whole, because
+ * there the per-episode figures are what was asked for.
+ * @param result - Complete measurement.
+ * @param targets - Targets the measurement used.
+ * @param compared - Whether a source was given.
+ * @returns The result to show the model; totals and time errors are unchanged.
+ */
+export function briefEpisodeCheck(result: EpisodeCheckResult, targets: EpisodeCheckTargets, compared: boolean):
+EpisodeCheckResult & { passed?: EpisodePassed[] } {
+  if (compared || targets.minChars === undefined && targets.maxChars === undefined && targets.minSeconds === undefined) return result
+  const needsWork = (episode: EpisodeCheck) => episode.length === 'below' || episode.length === 'above'
+    || episode.seconds === 'needs_action_time' || episode.mismatched_scene_lines.length > 0
+  return { ...result, episodes: result.episodes.filter(needsWork),
+    passed: result.episodes.filter(episode => !needsWork(episode)).map(({ episode, path, han_chars, body_han_chars }) =>
+      ({ ...episode === null ? { path } : { episode }, han_chars, body_han_chars })),
+    basis: `${result.basis}本次给了目标，episodes只列要改的集；passed是合格的集，只给han_chars和body_han_chars，要某集的完整分项就不带目标单独量。` }
+}
+
 const HAN = /\p{Script=Han}/gu
 /** Raised whenever a figure's counting changes, so a cited version names one set of rules. */
 const COUNTING_VERSION = 1

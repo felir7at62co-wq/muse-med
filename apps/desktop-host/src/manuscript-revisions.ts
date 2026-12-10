@@ -19,7 +19,7 @@ import { checkUserEdits, earlierUserLines, rememberUserEdits, renderUserEditRepo
 import { ManuscriptNotes } from './manuscript-notes.ts'
 import { scanManuscriptRepetitions } from './manuscript-repeat-scan.ts'
 import { compareManuscriptLengths, measureManuscriptLength, type ManuscriptLength } from './manuscript-length.ts'
-import { checkEpisodes } from './manuscript-episode-check.ts'
+import { briefEpisodeCheck, checkEpisodes } from './manuscript-episode-check.ts'
 import { isManuscriptGuidancePath, manuscriptGuidanceCandidates, manuscriptReadGuidanceCandidates } from './manuscript-advisories.ts'
 import { ManuscriptVideoEvidence, manuscriptDeclaredOutputs } from './manuscript-video-evidence.ts'
 import { installManuscriptVideoReads } from './manuscript-video-reads.ts'
@@ -123,6 +123,8 @@ export interface Config {
   videoEvidenceMaxBytes: number
   /** Maximum saved ASR bytes parsed while reading a video source. */
   videoEvidenceMaxTranscriptBytes: number
+  /** Also attach changed-line materials in a Session with no video source, comparing saved drafts with full text reads. */
+  videoEvidenceWithoutVideo: boolean
   /** Minimum dialogue lines in one episode before a single speaker's share is reported by video delivery checks. */
   formatDominantSpeakerMinLines: number
   /** Share of one episode's dialogue lines carried by one speaker label that video delivery checks report as a warning. */
@@ -201,6 +203,7 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   videoEvidenceMaxFrames: Schema.number().step(1).min(1).max(8).default(4),
   videoEvidenceMaxBytes: Schema.number().step(1).min(1).default(256 * 1024),
   videoEvidenceMaxTranscriptBytes: Schema.number().step(1).min(1).default(2 * 1024 * 1024),
+  videoEvidenceWithoutVideo: Schema.boolean().default(false),
   formatDominantSpeakerMinLines: Schema.number().step(1).min(1).default(8),
   formatDominantSpeakerShare: Schema.number().min(0.5).max(1).default(0.9),
   formatRepeatedSceneEpisodes: Schema.number().step(1).min(2).default(12),
@@ -597,7 +600,8 @@ export class ManuscriptRevisions {
         throw Error('measure 需要 source_paths 和 candidate_paths，明确本轮对应范围；不会用返稿基线代替原作。')
       }
       if (args.source_paths.length + args.candidate_paths.length > this.config.maxDocuments) {
-        throw Error('MANUSCRIPT_DOCUMENT_LIMIT: 本次篇幅统计文件过多，请按实际对应范围分批统计。')
+        throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 本次篇幅统计给了 ${args.source_paths.length + args.candidate_paths.length} 个文件，`
+          + `一次最多 ${this.config.maxDocuments} 个（source_paths 和 candidate_paths 合计），请按实际对应范围分批统计。`)
       }
       const collect = async (paths: readonly string[]) => {
         const documents = await Promise.all(paths.map(path => readManuscript(path, cwd, this.config, signal)))
@@ -625,7 +629,8 @@ export class ManuscriptRevisions {
       const sources = args.source_paths ?? []
       const notePaths = args.note_paths ?? []
       if (args.candidate_paths.length + sources.length + notePaths.length > this.config.maxDocuments) {
-        throw Error('MANUSCRIPT_DOCUMENT_LIMIT: 本次逐集统计文件过多，请分批统计。')
+        throw Error(`MANUSCRIPT_DOCUMENT_LIMIT: 本次逐集统计给了 ${args.candidate_paths.length + sources.length + notePaths.length} 个文件，`
+          + `一次最多 ${this.config.maxDocuments} 个（candidate_paths、source_paths、note_paths 合计），请分批统计。`)
       }
       const read = (paths: readonly string[]) => Promise.all(paths.map(path => readManuscript(path, cwd, this.config, signal)))
       const [candidates, bases, notes] = await Promise.all([read(args.candidate_paths), read(sources), read(notePaths)])
@@ -633,7 +638,7 @@ export class ManuscriptRevisions {
         ...args.target_max_chars === undefined ? {} : { maxChars: args.target_max_chars },
         ...args.min_seconds === undefined ? {} : { minSeconds: args.min_seconds },
         ...args.duration_seconds === undefined ? {} : { durationSeconds: args.duration_seconds } }
-      return JSON.stringify(checkEpisodes(candidates, bases, targets, this.config, notes))
+      return JSON.stringify(briefEpisodeCheck(checkEpisodes(candidates, bases, targets, this.config, notes), targets, bases.length > 0))
     }
     if (args.action === 'release') {
       if (!args.source_paths?.length) throw Error('release 需要 source_paths，明确指出要释放的交付基线。')

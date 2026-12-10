@@ -128,7 +128,8 @@ async function fixture(script = [textResponse('已完成。')], config: Partial<
   await ctx.plugin(LocalAttachmentStore, { dshHome: join(root, '.state') })
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: root }) } as never)
   await ctx.plugin(ToolFs)
-  await ctx.plugin(RevisionPlugin, config)
+  // Many cases here exercise the full-read comparison without a video, which is off unless asked for.
+  await ctx.plugin(RevisionPlugin, { videoEvidenceWithoutVideo: true, ...config })
   await installReviewState(ctx)
   await ctx.fiber.await()
   class MaterialAdapter extends MockAdapter {
@@ -1302,6 +1303,16 @@ it('reads an older presentation receipt without allowing it to suppress the new 
   expect(JSON.stringify(current)).toContain(MANUSCRIPT_VIDEO_PRESENTATION)
   await f.run('继续。')
   expect(f.evidence()).toHaveLength(before + 1)
+})
+
+it('attaches nothing to a draft adapted from text, which has no video to be checked against', async () => {
+  const f = await fixture([toolCallResponse('read-original', 'read', { file_path: 'source.md' }),
+    toolCallResponse('write-new', 'write', { file_path: 'draft.md', content: '第4集\n4-1 家 日 内\n甲（端杯）：我不走。\n' }),
+    textResponse('改编完成。')], { videoEvidenceWithoutVideo: false })
+  await writeFile(join(f.root, 'source.md'), '第4集\n4-1 家 日 内\n▲甲把杯子放回桌上。\n甲：我不走。\n')
+  await f.run('把来源改编一下，保存为draft.md。')
+  expect(f.evidence()).toEqual([])
+  expect(RevisionPlugin.Config({}).videoEvidenceWithoutVideo).toBe(false)
 })
 
 it('automatically returns actual complete-read before and after lines for a new saved manuscript without video or compare calls', async () => {

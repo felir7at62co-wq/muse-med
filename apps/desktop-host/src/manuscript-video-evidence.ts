@@ -572,7 +572,8 @@ export class ManuscriptVideoEvidence {
    * @param signal - Cancels source and manuscript reads.
    * @param pendingMessages - Current admitted inputs, which enter the log with this request.
    * @returns Logged-message-ready blocks, only for saved current-task scenes with a single matched video source timeline
-   *   or a differing complete same-episode read; no input is rewritten, approved or required for delivery.
+   *   or, with `videoEvidenceWithoutVideo`, a differing complete same-episode read; no input is rewritten, approved or
+   *   required for delivery. A Session with no video source gets nothing unless that setting is on.
    *   Draft materials after the first returned draft stay within the remaining `videoEvidenceMaxBytes`; a draft that does
    *   not fit waits for a later step without a receipt.
    */
@@ -602,7 +603,9 @@ export class ManuscriptVideoEvidence {
     const automaticSources = sources.filter(source => source.follow_up.status === 'active' || sourceScope.paths.has(source.path))
     const transcriptCandidates = manuscriptVideoReadCandidates(ctx, agent.session)
     const registered = registeredPaths(taskStart < 0 ? messages : messages.slice(taskStart), cwd, cache)
-    if (!automaticSources.length && !manuscriptTextReadSnapshots(ctx, agent.session)?.reads.length) return []
+    // These materials serve checking a transcription against its video; a draft adapted from text has nothing to check.
+    if (!automaticSources.length && (!this.config.videoEvidenceWithoutVideo
+      || !manuscriptTextReadSnapshots(ctx, agent.session)?.reads.length)) return []
     const output: ContentBlock[] = [], declarations = new Map<string, { literal: string; basis: string; candidates: string[] }>()
     // Frames already named by an offload diagnostic still in context are not listed again.
     const reported = new Set(messages.flatMap(message => message.source.kind !== 'muse-manuscript' ? []

@@ -947,6 +947,44 @@ describe('applyLiteralEdit', () => {
     expect(() => applyLiteralEdit('a b c', 'z', 'X', false, 'f')).toThrow(expect.objectContaining({ code: 'FS_EDIT_NOT_FOUND' }))
   })
 
+  const script = ['第8集', '▲她低着头往里走，脚下步子越迈越紧，直到进了门廊才敢喘口大气。', '丫鬟：姑娘这是怎么了？', '▲两人对视一眼。'].join('\n')
+  const failure = (search: string, content = script): string => {
+    try { applyLiteralEdit(content, search, 'X', false, 'ep08.md') }
+    catch (error) { return (error as Error).message }
+    throw new Error('expected the edit to be refused')
+  }
+
+  it('replaces exact text, including across lines, exactly as before', () => {
+    const exact = '▲她低着头往里走，脚下步子越迈越紧，直到进了门廊才敢喘口大气。\n丫鬟：姑娘这是怎么了？'
+    expect(applyLiteralEdit(script, exact, '改过的一行', false, 'ep08.md'))
+      .toEqual({ content: '第8集\n改过的一行\n▲两人对视一眼。', replacements: 1 })
+    expect(applyLiteralEdit(script, '▲', '△', true, 'ep08.md').replacements).toBe(2)
+  })
+
+  it('quotes the passage as it now reads when the search text is an older version of it', () => {
+    const message = failure('▲她低着头往里走，脚下步子越迈越紧。\n丫鬟：姑娘这是怎么了？')
+    expect(message).toContain('old_string was not found in "ep08.md".')
+    expect(message).toContain('lines 2-3:\n▲她低着头往里走，脚下步子越迈越紧，直到进了门廊才敢喘口大气。\n丫鬟：姑娘这是怎么了？\n')
+  })
+
+  it('still refuses text that is only nearly right, and leaves the choice to the caller', () => {
+    expect(() => applyLiteralEdit(script, '丫鬟：姑娘这是怎么啦？', 'X', false, 'ep08.md'))
+      .toThrow(expect.objectContaining({ code: 'FS_EDIT_NOT_FOUND' }))
+    expect(failure('丫鬟：姑娘这是怎么啦？')).toContain('line 3:\n丫鬟：姑娘这是怎么了？\n')
+  })
+
+  it('asks for a fresh read when nothing in the file is alike', () => {
+    expect(failure('老爷今日不见客，请回吧。')).toBe('old_string was not found in "ep08.md". '
+      + 'Read the file again and copy old_string from its current text.')
+  })
+
+  it('says when it quotes only the start of a long passage', () => {
+    const long = Array.from({ length: 6 }, (_, index) => `第${index}行${'很长的一句话'.repeat(80)}`)
+    const message = failure(long.join('\n').replace('第0行', '第零行'), long.join('\n'))
+    expect(message).toContain('(only the first part of the passage)')
+    expect(message.length).toBeLessThan(2_400)
+  })
+
   it('rejects an empty oldString without scanning forever', () => {
     expect(() => applyLiteralEdit('a b c', '', 'X', false, 'f')).toThrow(expect.objectContaining({ code: 'FS_EDIT_NOT_FOUND' }))
   })
