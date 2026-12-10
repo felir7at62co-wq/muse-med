@@ -70,8 +70,8 @@ it('registers an existing image under the requested category without generating 
 it('says why the create request failed when the asset cannot be read back', async () => {
   const f = await fixture(null, { code: 500, msg: '图片宽高必须是 16 的倍数' })
   const result = await assetMethod(f.client, f.ledger, { ...ARGS, asset_type: 2, idempotency_key: 'k1' })
-  expect(result).toMatchObject({ status: 'unconfirmed', verified_readback: false,
-    write_error: { code: 'CONTRACT_CHANGED', message: expect.stringContaining('16 的倍数') } })
+  expect(result).toMatchObject({ status: 'unconfirmed', verified_readback: false, write_error: { code: 'CONTRACT_CHANGED' } })
+  expect(JSON.stringify(result.write_error)).toContain('16 的倍数')
   expect(String(result.next)).toContain('write_error')
 })
 

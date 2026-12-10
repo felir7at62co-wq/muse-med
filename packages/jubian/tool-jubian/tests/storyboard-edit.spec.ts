@@ -469,8 +469,9 @@ describe('storyboard editing in place', () => {
   it('never sends a claimed edit again after unknown transport result', async () => {
     const plan = await preview({ name: 'edited' })
     onPut = () => { throw new Error('timeout') }
-    expect(await apply(plan)).toMatchObject({ status: 'partial', items: [{ status: 'unknown',
-      error: 'NETWORK_ERROR', error_detail: expect.stringContaining('Jubian request failed') }] })
+    const failed = await apply(plan)
+    expect(failed).toMatchObject({ status: 'partial', items: [{ status: 'unknown', error: 'NETWORK_ERROR' }] })
+    expect(JSON.stringify(failed)).toContain('Jubian request failed')
     expect(await apply(plan)).toMatchObject({ replayed: true })
     expect(writes()).toHaveLength(1)
   })

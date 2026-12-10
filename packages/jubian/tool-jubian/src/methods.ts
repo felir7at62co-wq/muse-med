@@ -2084,7 +2084,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         })
       // A save changes only isGenerate, which the check does not compare.
       if (checked !== undefined) check?.remember(storyboardId(), checked)
-      return { ...result }
+      return { ...result, next: STORED_GENERATION_FLAG_NOTE }
     }
     case 'generate': {
       const method = await resolveGenerateMethod(ledger, args)
