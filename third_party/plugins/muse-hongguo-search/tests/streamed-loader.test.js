@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { IncompletePageError, parseDetail, routeData } from '../src/parser.js';
 import { HongguoClient } from '../src/client.js';
+import { readFileSync } from 'node:fs';
 
 const origin = 'https://hongguoduanju.com';
 const options = { seriesId: '123', sourceUrl: `${origin}/detail?series_id=123`, fetchedAt: '2026-12-10T03:30:00Z' };
@@ -16,6 +17,17 @@ const resolved = (...args) => `<script async data-fn-name="r" data-script-src="m
 const related = { isSuccess: true, videoList: [], relatedDramas: [{ series_id: '456', title: '推荐剧 & 续集' }] };
 /** The detail page as Hongguo serves it since 2026-12-10: the recommendations value arrives in an `r` script after the document. */
 const current = `<html><body>${initial()}${announce('recommendations')}</body></html>${resolved('detail_page', 'recommendations', related)}`;
+
+test('the trimmed live detail page of 2026-12-10 and the same page in the earlier p-entry format both parse', () => {
+  const live = { seriesId: '7703596559572667454', sourceUrl: `${origin}/detail?series_id=7703596559572667454`, fetchedAt: '2026-12-10T03:48:06Z' };
+  for (const name of ['detail-page-2026-12-10.html', 'detail-page-before-2026-12-10.html']) {
+    const html = readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+    const drama = parseDetail(html, live);
+    assert.deepEqual([drama.title, drama.episodeCount, drama.episodeStatus, drama.collection.value, drama.heat.value],
+      ['灵葫仙缘：凡夫问道', 1000, '全1000集', 2748000, 71256931], name);
+    assert.equal(routeData(html, 'detail_page').recommendations.relatedDramas[0].series_id, '7713639188150619161', name);
+  }
+});
 
 test('a value in an r script resolves the key its mergeLoaderData entry announced', () => {
   const data = routeData(current, 'detail_page');
