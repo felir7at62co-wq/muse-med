@@ -261,6 +261,7 @@ export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
  *  `ffprobe` (`MUSE_GEN_FFPROBE`, an absolute path, default `ffprobe` on PATH) reads an upscale or erase source's length and frame rate before the quote
  *  and a finished upscale's frame rate and size before it is charged, and
  *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts;
+ *  `imageTotal` (`MUSE_GEN_IMAGE_TOTAL`, 1–500, default 60) and `imagePerAccount` (`MUSE_GEN_IMAGE_PER_ACCOUNT`, 1–500, default 20) are how many images are being made at once, in all and for one person; the rest wait their turn;
  *  `refusedHoldMs` (`MUSE_GEN_REFUSED_HOLD_MINUTES`, whole minutes 1–10080, default 360) is how long a video model 剧变 refused stays unavailable;
  *  `videoCapMarginPercent` (`MUSE_GEN_VIDEO_CAP_MARGIN_PERCENT`, 0–100, default 10) is added to a video quote unless that model's output at that resolution was measured;
  *  `refetchTries` (`MUSE_GEN_OUTPUT_REFETCH_TRIES`, 0–48, default 6) and `refetchMs` (`MUSE_GEN_OUTPUT_REFETCH_MINUTES`, whole minutes 1–240, default 10) are how often and how far apart
@@ -288,7 +289,8 @@ export function resolveGenConfig(env,{accountFile}){
  const ffprobe=env.MUSE_GEN_FFPROBE??'ffprobe';
  if(ffprobe!=='ffprobe'&&!isAbsolute(ffprobe))throw Error('Invalid MUSE_GEN_FFPROBE; use an absolute path');
  const mediakit={ffprobe,mediakitMaxSeconds:whole('MUSE_GEN_MEDIAKIT_MAX_SECONDS','600',10,7200)};
- return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ const images={imageTotal:whole('MUSE_GEN_IMAGE_TOTAL','60',1,500),imagePerAccount:whole('MUSE_GEN_IMAGE_PER_ACCOUNT','20',1,500)};
+ return {dbFile,...images,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -374,7 +376,8 @@ export function sniffImage(bytes){
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `setImageCatalog(read)`, `stopAdmission()`, `close()`, `status()`.
  */
 export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
- const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
+ const limits={imageTotal:60,imagePerAccount:20,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:2000,queuePerAccount:400,pollTracked:5000,
+  imageSubmitsPerMinute:600,quotesPerMinute:1200,jobReadsPerMinute:1200,rateRetries:4,rateRetryMs:3000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,...overrides};
  const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
@@ -853,6 +856,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   }
   return handles;
  }
+ /** Wait `ms`; false when the relay closed meanwhile. */
+ async function waited(ms){
+  try{await delay(ms,undefined,{signal:controller.signal});return true;}
+  catch(error){void error;/* Only closing aborts this wait. */return false;}
+ }
  async function runImage(id){
   const row=store.get(id);if(!row||row.status!=='queued')return;
   const params=parse(row.params_json,{});
@@ -862,13 +870,17 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!entry)return finish(row,params,failure(row,params,'all_failed'));
   let refs,result;
   try{refs=await referenceHandles(params.refs??[],entry.protocol);}catch(error){void error;return finish(row,params,failure(row,params,'ref_missing'));}
-  try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:params.size??entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});}
-  catch(error){
-   const kind=error instanceof JubianGenError?error.kind:'network';
-   const attempts=[{model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{},...error instanceof JubianGenError&&error.requestId?{upstream_request_id:error.requestId}:{}}];
-   mark(model,kind);store.update(id,{attempts_json:JSON.stringify(attempts)},['running']);
-   console.error(`[muse-gen] job ${id} attempt ${model} ${kind}${failureDetail(error)}`);
-   return finish(row,params,failure(row,params,kind==='source_failed'?'ref_missing':kind));
+  for(let retry=0;;retry++){
+   try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:params.size??entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});break;}
+   catch(error){
+    const kind=error instanceof JubianGenError?error.kind:'network';
+    // 剧变 answers 429 before it takes the request, so nothing was charged and the same request can be sent again.
+    if(kind==='rate_limited'&&retry<limits.rateRetries&&await waited(limits.rateRetryMs*2**retry*(0.5+Math.random())))continue;
+    const attempts=[{model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{},...error instanceof JubianGenError&&error.requestId?{upstream_request_id:error.requestId}:{}}];
+    mark(model,kind);store.update(id,{attempts_json:JSON.stringify(attempts)},['running']);
+    console.error(`[muse-gen] job ${id} attempt ${model} ${kind}${retry?` after ${retry} retries`:''}${failureDetail(error)}`);
+    return finish(row,params,failure(row,params,kind==='source_failed'?'ref_missing':kind));
+   }
   }
   mark(model);
   return completeImage(row,params,model,entry,result);
@@ -1065,7 +1077,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
 
  // ---- routes ----
  async function submit(kind,req,res,session,currentSession,answer){
-  rate('submit:'+kind,session.id,60);
+  rate('submit:'+kind,session.id,kind==='image'?limits.imageSubmitsPerMinute:60);
   const body=await readJson(req);
   const requestId=plain(body)?body.request_id:undefined;
   // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,
@@ -1127,7 +1139,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
  async function quote(kind,req,session,answer){
-  rate('quote',session.id,120);
+  rate('quote',session.id,limits.quotesPerMinute);
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,await readJson(req),session,{quote:true});
   answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},
@@ -1169,7 +1181,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...fallback.length?{portrait_fallback:fallback}:{}});
  }
  async function getJob(id,session,answer){
-  rate('jobs',session.id,120);
+  rate('jobs',session.id,limits.jobReadsPerMinute);
   const row=/^gj_[0-9a-f]{24}$/.test(id)?store.get(id):undefined;
   if(!row)throw new HttpError(404,'not_found','没有这条生成记录');
   if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
@@ -1177,7 +1189,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   answer(200,jobView(row,{list:false}));
  }
  async function listJobs(search,session,answer){
-  rate('jobs',session.id,120);
+  rate('jobs',session.id,limits.jobReadsPerMinute);
   const allowed=['state','kind','from','to','cursor','q','who','project','limit'],params={};
   for(const [key,value] of search){if(!allowed.includes(key)||Object.hasOwn(params,key))throw invalid(`查询参数 ${key} 不对`);params[key]=value;}
   const who=params.who||session.id;if(!ACCOUNT.test(who))throw invalid('who 不对');
@@ -1423,7 +1435,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{imageTotal:config.imageTotal,imagePerAccount:config.imagePerAccount,mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
    portraitCheckTries:config.portraitCheckTries,portraitSubmitMs:config.portraitSubmitMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);

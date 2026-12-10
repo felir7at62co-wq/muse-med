@@ -143,7 +143,7 @@ test('model table and settings validate strictly',()=>{
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  const former=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,cooldownMinutes:15,moveOn:['content_rejected']}});
  assert.deepEqual(Object.keys(former.image),['chain','models'],'a table written for the channel chain still loads; its cool-down and move-on list are ignored');
- assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',imageTotal:60,imagePerAccount:20,jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
@@ -261,7 +261,7 @@ test('an image timeout stays uncertain on its model; refusals and supplier failu
   if(mode==='down')throw new JubianGenError('rate_limited',{status:429});
   return {images:[{url:'https://cdn.jubian.example/2.png'}]};
  }});
- const s=await setup(t,{jubian});
+ const s=await setup(t,{jubian,limits:{rateRetries:0}});
  mode='timeout';
  const a=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t1',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(a.state,'uncertain');assert.equal(a.model,'gpt-image-2.6-sunburst');assert.equal(s.jubian.calls.length,1,'a timeout is not retried on another model');
@@ -1302,4 +1302,34 @@ test('image specs in a model table are checked: GPT models only, a catalogue pre
   m=>({...m,specs:[{ratio:'16:9',resolution:'2K',size:'2560x1440',price:1}]})])assert.throws(()=>validateGenModels(withGpt(bad)),/image specs/);
  const gemini=DEFAULT_GEN_MODELS.image.models.find(m=>m.id==='gemini-3.1-flash-image');
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m===gemini?{...m,catalogPrefix:'gemini',specs:[]}:m)}}),/image specs/);
+});
+
+test('an image 剧变 turns away with 429 is sent again on the same model until it is taken, and fails uncharged when it never is',async t=>{
+ let busy=2;
+ const jubian=fakeJubian({images:async()=>{if(busy-->0)throw new JubianGenError('rate_limited',{status:429});return {images:[{url:'https://cdn.jubian.example/1.png'}]};}});
+ const s=await setup(t,{jubian,limits:{rateRetries:3,rateRetryMs:1}});
+ const made=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'r1',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(made.state,'done');assert.equal(s.jubian.calls.length,3);assert.equal(made.attempts,undefined,'a turned-away send is not a try of another channel');
+ busy=99;const before=s.jubian.calls.length;
+ const refused=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'r2',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(refused.state,'failed');assert.equal(refused.error.kind,'upstream_unavailable');assert.equal(s.jubian.calls.length-before,4);
+ assert.deepEqual({fen:refused.cost.fen,state:refused.cost.state},{fen:0,state:'exact'});
+});
+
+test('twenty images of one person run at once and the others wait their turn',async t=>{
+ let running=0,most=0,release;const gate=new Promise(resolve=>{release=resolve;});
+ const jubian=fakeJubian({images:async()=>{most=Math.max(most,++running);await gate;running--;return {images:[{url:'https://cdn.jubian.example/1.png'}]};}});
+ const s=await setup(t,{jubian});
+ const ids=[];for(let i=0;i<45;i++)ids.push((await s.call('POST','/api/muse/gen/image',{body:{request_id:'many-'+i,model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
+ await waitFor(()=>running===20);assert.equal(most,20);assert.ok(ids.every(Boolean),'all forty-five are accepted');
+ release();for(const id of ids)assert.equal((await s.settled(id)).state,'done');
+ assert.equal(most,20);
+});
+
+test('image limits come from the environment',()=>{
+ const defaults=resolveGenConfig({},{accountFile:'/x/accounts.json'});
+ assert.deepEqual([defaults.imageTotal,defaults.imagePerAccount],[60,20]);
+ const set=resolveGenConfig({MUSE_GEN_IMAGE_TOTAL:'30',MUSE_GEN_IMAGE_PER_ACCOUNT:'5'},{accountFile:'/x/accounts.json'});
+ assert.deepEqual([set.imageTotal,set.imagePerAccount],[30,5]);
+ assert.throws(()=>resolveGenConfig({MUSE_GEN_IMAGE_PER_ACCOUNT:'0'},{accountFile:'/x/accounts.json'}),/MUSE_GEN_IMAGE_PER_ACCOUNT/);
 });
