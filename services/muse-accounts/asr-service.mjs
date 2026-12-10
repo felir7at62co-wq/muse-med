@@ -152,7 +152,9 @@ export function createAsrService(options){
   const rate=Number.isFinite(job.duration)?asrRate(job.serviceVersion??(flash?'flash':'standard-v1')):null;
   const fen=rate===null?null:job.status==='failed'?0:Math.ceil(asrMicros(job.duration,rate)/(MICROS_PER_YUAN/100));
   const cost=fen===null?undefined:{yuan_per_hour:rate,fen,yuan:(fen/100).toFixed(2),state:['complete','silent'].includes(job.status)?'charged':job.status==='failed'?'not_charged':'quoted'};
-  return {id:job.id,status:job.status==='queued'?'processing':job.status,...Number.isFinite(job.duration)?{duration_sec:job.duration}:{},...cost?{cost}:{},...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
+  // Who sent the job and when it reached the provider and ended, for the receipt the client writes. A time that has not happened is left out.
+  const timeline={...Number.isFinite(job.submittedAtMs)?{submitted_at:new Date(job.submittedAtMs).toISOString()}:{},...Number.isFinite(job.finishedAtMs)?{finished_at:new Date(job.finishedAtMs).toISOString()}:{},submitted_by:{account_id:job.account,...job.session?{session:job.session}:{}}};
+  return {id:job.id,status:job.status==='queued'?'processing':job.status,...timeline,...Number.isFinite(job.duration)?{duration_sec:job.duration}:{},...cost?{cost}:{},...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
  }
  const resourceOf=job=>resourceForJob(job,resources,pool.defaultPoolId);
  const applicationService=resource=>resource.appId+'\0'+resource.resourceId;
@@ -174,7 +176,10 @@ export function createAsrService(options){
   for(const field of indexFields)if(field!=='id'&&typeof copy[field]==='string'){const shared=indexStrings.get(copy[field]);if(shared===undefined)indexStrings.set(copy[field],copy[field]);else copy[field]=shared;}
   return Object.freeze(copy);
  }
- async function save(account,key,job){const target=path(account,key),body=JSON.stringify(job)+'\n',row=indexRow(job);await fileOperation(target,async()=>{const staged=target+'.'+randomUUID()+'.tmp';try{await writeFile(staged,body,{mode:0o600});await rename(staged,target);indexReceipt(target,row);}finally{await rm(staged,{force:true});}});}
+ async function save(account,key,job){const target=path(account,key);
+  // `finishedAtMs` is set by the write that ends a job and dropped when the job is taken up again; an ended receipt from an earlier gateway gets none.
+  if(!terminalStatuses.includes(job.status))delete job.finishedAtMs;else if(receiptIndex.get(target)?.status!==job.status)job.finishedAtMs=now();
+  const body=JSON.stringify(job)+'\n',row=indexRow(job);await fileOperation(target,async()=>{const staged=target+'.'+randomUUID()+'.tmp';try{await writeFile(staged,body,{mode:0o600});await rename(staged,target);indexReceipt(target,row);}finally{await rm(staged,{force:true});}});}
  /** Visit receipts in directory order; reads run 64 at a time, so startup never holds every parsed receipt. */
  async function scanReceipts(visit){
   const targets=(await readdir(jobs)).filter(name=>name.endsWith('.json')).map(name=>join(jobs,name));
@@ -199,14 +204,21 @@ export function createAsrService(options){
    await prior;if(workerFailure||closing)throw fail(503,'ASR job storage is unavailable');
    const today=new Date(now()).toISOString().slice(0,10),all=ledger(today);
    const billed=all.filter(entry=>entry.day===today&&!(entry.id===job.id&&entry.account===job.account)&&(entry.status!=='failed'||entry.submittedAtMs!==undefined));
-   const accountJobs=billed.filter(entry=>entry.account===job.account);
-   if(accountJobs.length>=maxDailyJobs||accountJobs.reduce((sum,entry)=>sum+entry.duration,0)+job.duration>maxDailySeconds)throw fail(429,'Daily cloud transcription limit reached','daily_quota');
+   const accountJobs=billed.filter(entry=>entry.account===job.account),seconds=entries=>entries.reduce((sum,entry)=>sum+entry.duration,0);
+   // The days counted above are UTC days, so the limit opens again at the next UTC midnight.
+   const dayFull=(scope,unit,used,limit)=>Object.assign(fail(429,'Daily cloud transcription limit reached','daily_quota',Math.max(1,Math.ceil((Date.parse(today)+86400000-now())/1000))),{quota:{scope,unit,used:Math.ceil(used),limit}});
+   if(accountJobs.length>=maxDailyJobs)throw dayFull('account','jobs',accountJobs.length,maxDailyJobs);
+   if(seconds(accountJobs)+job.duration>maxDailySeconds)throw dayFull('account','audio_seconds',seconds(accountJobs),maxDailySeconds);
    const candidates=existing?[resourceOf(existing)]:[...resources.values()].filter(row=>row.serviceVersion===job.serviceVersion);
    let eligible=candidates.filter(resource=>{
     const group=groups.get(resource.quotaGroup),groupJobs=billed.filter(entry=>resourceOf(entry).quotaGroup===group.id);
     return (group.maxDailyJobs===undefined||groupJobs.length<group.maxDailyJobs)&&(group.maxDailySeconds===undefined||groupJobs.reduce((sum,entry)=>sum+entry.duration,0)+job.duration<=group.maxDailySeconds);
    });
-   if(!eligible.length)throw fail(429,'Daily cloud transcription limit reached','daily_quota');
+   if(!eligible.length){
+    // Every application that could take the job has used up its group's day; report the first one's.
+    const group=groups.get(candidates[0].quotaGroup),groupJobs=billed.filter(entry=>resourceOf(entry).quotaGroup===group.id);
+    throw group.maxDailyJobs!==undefined&&groupJobs.length>=group.maxDailyJobs?dayFull('service','jobs',groupJobs.length,group.maxDailyJobs):dayFull('service','audio_seconds',seconds(groupJobs),group.maxDailySeconds);
+   }
    const retryAfter=[];
    eligible=eligible.filter(resource=>{
     const group=groups.get(resource.quotaGroup);if(group.rollingAudioWindowSeconds===undefined)return true;
@@ -517,7 +529,7 @@ export function createAsrService(options){
   async idle(){await initialized;await reservationTail;while(active.size||workers.size||expiring.size){await Promise.all([...active.values()].map(item=>item.promise).concat([...workers.values()].map(item=>item.promise),[...expiring.values()]));await reservationTail;}if(workerFailure)throw workerFailure;},
   /** Upload verified audio and make at most one billable submit per account/key. `service` picks a configured service version instead of the
    * purpose's route; resending the key with another service is an idempotency conflict. */
-  async submit(account,key,expectedHash,language,req,purpose,service){
+  async submit(account,key,expectedHash,language,req,purpose,service,session){
    await initialized;if(workerFailure||closing)throw fail(503,'ASR job storage is unavailable');
    if(!validKey(key)||!(/^[0-9a-f]{64}$/i).test(expectedHash)||!['zh','auto'].includes(language)||purpose!==undefined&&!['subtitles','screenplay'].includes(purpose))throw fail(400,'Invalid ASR request fields','invalid_request');
    if(service!==undefined&&!pool.resources.some(row=>row.serviceVersion===service))throw fail(400,'This transcription service is not enabled on this server','invalid_request');
@@ -562,7 +574,7 @@ export function createAsrService(options){
     if(duration>maxDurationSeconds||kind==='flash'&&duration>7200)throw fail(413,'Audio exceeds the transcription duration limit');
     if(kind==='flash'&&(await stat(file)).size>100_000_000)throw fail(413,'Audio exceeds the gateway limit');
     const taskHash=digest(account+'\0'+key),taskId=`${taskHash.slice(0,8)}-${taskHash.slice(8,12)}-4${taskHash.slice(13,16)}-8${taskHash.slice(17,20)}-${taskHash.slice(20,32)}`;
-    const job={id,taskId,account,hash:expectedHash,language,...purpose?{purpose}:{},duration,audioFormat,day:new Date(now()).toISOString().slice(0,10),providerKind:kind,serviceVersion:version,...kind==='standard'?{storageKind}:{},status:'preparing'};
+    const job={id,taskId,account,hash:expectedHash,language,...purpose?{purpose}:{},duration,audioFormat,day:new Date(now()).toISOString().slice(0,10),providerKind:kind,serviceVersion:version,...kind==='standard'?{storageKind}:{},...typeof session==='string'&&/^[A-Za-z0-9_.:-]{1,64}$/.test(session)?{session}:{},status:'preparing'};
     const resource=await reserve(job,existing),activeJob=active.get(activeKey);activeJob.quotaGroup=resource.quotaGroup;
     retainAudio=true;return publicJob({...job,status:workers.has(jobKey(job))?'processing':'queued'});
    }finally{if(ownsAudio&&!retainAudio)await rm(file,{force:true});}

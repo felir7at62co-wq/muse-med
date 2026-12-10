@@ -433,7 +433,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
      // The money ledger refuses a new transcription when nothing is left; the finished job is charged by its verified length.
      const refused=credit?.check(s.id);
      if(refused){req.resume();answer(402,{error:refused.reason,error_code:'quota_exhausted',quota_kind:refused.quota_kind,left_fen:refused.left_fen,...refused.lead_name?{lead_name:refused.lead_name}:{}});return;}
-     const job=await asr.submit(s.id,req.headers['idempotency-key'],req.headers['x-audio-sha256'],req.headers['x-audio-language'],req,req.headers['x-muse-asr-purpose'],req.headers['x-muse-asr-service']);
+     const job=await asr.submit(s.id,req.headers['idempotency-key'],req.headers['x-audio-sha256'],req.headers['x-audio-language'],req,req.headers['x-muse-asr-purpose'],req.headers['x-muse-asr-service'],req.headers['x-muse-session']);
      answer(202,job);return;
     }
     const match=/^\/api\/asr\/jobs\/([0-9a-f-]{36})$/i.exec(path);
@@ -442,7 +442,9 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    }catch(error){
     const code=['queue_full','upload_busy','daily_quota','provider_rate','invalid_request','idempotency_conflict'].includes(error.code)?error.code:undefined;
     const retryAfter=Number.isSafeInteger(error.retryAfter)&&error.retryAfter>0?error.retryAfter:undefined;
-    answer(error.status||503,{error:error.status?error.message:'Cloud transcription is temporarily unavailable; retry the same job ID',...code?{error_code:code}:{},...retryAfter?{retry_after:retryAfter}:{}},retryAfter);return;
+    answer(error.status||503,{error:error.status?error.message:'Cloud transcription is temporarily unavailable; retry the same job ID',...code?{error_code:code}:{},...retryAfter?{retry_after:retryAfter}:{},...code==='daily_quota'&&error.quota?{quota:error.quota}:{}},
+     // A used-up day is not a wait to sit out: its seconds are in the body only, with no Retry-After header for a client to act on.
+     code==='daily_quota'?undefined:retryAfter);return;
    }
   }
   let context;try{context=scope(req,s);}catch(error){reply(res,error.status||403,'管理授权已失效，请返回管理员中心重新验证。');return;}

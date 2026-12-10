@@ -322,7 +322,7 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 账号自己的音频仍在暂存、持久收据尚未写入时，查询返回 `preparing` 和恢复动作 `wait`。此临时响应不代表已向提供方提交，也不会跨网关重启保留；上传失败后仍可能返回 404。
 
-HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`、`daily_quota`、`provider_rate`、`request_rate`、`server_draining`、`invalid_request` 或 `idempotency_conflict`。队列／上传上限与排空状态带 `Retry-After: 2`，滚动额度给出最早重试间隔；提交与查询共享每账号／IP 每分钟 `requestRatePerMinute` 次限制（默认 60），超出带 `Retry-After: 60`，日额度不提示立即重试。未受理上传在容量恢复后沿用原 ID；已受理或未知收据须对账，不以新 ID 重提。
+HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`、`daily_quota`、`provider_rate`、`request_rate`、`server_draining`、`invalid_request` 或 `idempotency_conflict`。队列／上传上限与排空状态带 `Retry-After: 2`，滚动额度给出最早重试间隔；提交与查询共享每账号／IP 每分钟 `requestRatePerMinute` 次限制（默认 60），超出带 `Retry-After: 60`，日额度不带 `Retry-After` 响应头。`daily_quota` 的正文另带 `retry_after`（到下一个 UTC 日的秒数）和 `quota: {scope, unit, used, limit}`：`scope` 是 `account`（本账号）或 `service`（所有账号共用的应用组），`unit` 是 `jobs`（个数）或 `audio_seconds`（音频秒数）。任务回包带 `submitted_by: {account_id, session?}`（`session` 是提交时的 `x-muse-session` 请求头，1 到 64 个 `A–Z a–z 0–9 _ . : -`）；音频发给服务商后带 `submitted_at`，任务变成 `complete`、`silent` 或 `failed` 后带 `finished_at`，都是 ISO 8601 UTC；在这版网关之前结束的任务没有 `finished_at`。未受理上传在容量恢复后沿用原 ID；已受理或未知收据须对账，不以新 ID 重提。
 
 `GET /api/admin/asr/diagnostics` 只允许已登录且短时提升权限仍有效的管理员访问，并把访问写入管理员审计日志。审计持久化后重新核验授权；已取消的请求不读取诊断。响应禁止缓存，只包含内存聚合数量和配置上限：active、worker 与 waiting 占用，按服务版本和额度组汇总的使用量，标准版未解决任务的年龄桶，以及本次网关进程启动以来的 `queue_full` 类别。该接口不读取或修改收据，也不返回账号、任务、应用、音频、路径、提供方响应或凭据数据；网关重启后计数清零。
 
