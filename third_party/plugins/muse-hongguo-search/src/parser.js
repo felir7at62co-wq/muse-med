@@ -54,33 +54,51 @@ function assignmentObject(html, name) {
   throw new Error(`Truncated ${name} JSON`);
 }
 
-/** Extract a route's initial JSON plus streamed loader JSON attributes. */
-export function routeData(html, route, { allowPending = false } = {}) {
+/**
+ * Extract a route's initial JSON plus streamed loader JSON attributes. `mergeLoaderData` announces a streamed key with an
+ * `s` entry; the value arrives as a `p` entry there or as a `data-fn-name="r"` script whose arguments are
+ * `[route, key, value]`. An `r` script with other arguments resolves nothing.
+ * @param {string} html Public page HTML.
+ * @param {string} route Loader route ID.
+ * @param {{allowPending?: boolean, needed?: string[]}} [options] `allowPending` returns whatever arrived; `needed` names
+ *   the keys whose missing value makes the page incomplete, otherwise every announced key must arrive.
+ * @returns {Record<string, unknown>} Initial loader data with every streamed value that arrived.
+ */
+export function routeData(html, route, { allowPending = false, needed } = {}) {
   const root = assignmentObject(html, '_ROUTER_DATA');
   const initial = root?.loaderData?.[route];
   const result = record(initial) ? { ...initial } : {};
   let found = record(initial);
-  const pending = new Set();
+  const pending = new Set(), resolved = new Set();
+  const resolve = (key, value) => {
+    pending.delete(key); resolved.add(key);
+    // Fixed own-property definition also makes __proto__ inert.
+    Object.defineProperty(result, key, { value, enumerable: true, configurable: true });
+  };
   for (const match of html.matchAll(/<script\b([^>]*)>/gi)) {
     const attrs = {};
     for (const a of match[1].matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]] = decodeEntities(a[2] ?? a[3]);
-    if (attrs['data-fn-name'] !== 'mergeLoaderData') continue;
+    const name = attrs['data-fn-name'];
+    if (name !== 'mergeLoaderData' && name !== 'r') continue;
     const args = JSON.parse(attrs['data-fn-args'] ?? 'null');
     if (!Array.isArray(args) || args[0] !== route) continue;
-    if (!Array.isArray(args[1])) throw new Error('Invalid streamed loader entries');
     found = true;
+    if (name === 'r') {
+      if (args.length === 3 && typeof args[1] === 'string') resolve(args[1], args[2]);
+      continue;
+    }
+    if (!Array.isArray(args[1])) throw new Error('Invalid streamed loader entries');
     for (const entry of args[1]) {
       if (!record(entry) || typeof entry.key !== 'string' || !Array.isArray(entry.routerDataFnArgs)
         || typeof entry.routerDataFnArgs[0] !== 'string') throw new Error('Invalid streamed loader JSON');
-      if (entry.routerDataFnName === 's') { pending.add(entry.key); continue; }
+      if (entry.routerDataFnName === 's') { if (!resolved.has(entry.key)) pending.add(entry.key); continue; }
       if (entry.routerDataFnName !== 'p') throw new Error('Unsupported streamed loader encoding');
       if (entry.routerDataFnArgs[1] != null) throw new Error('Public page loader reported an error');
-      pending.delete(entry.key);
-      // Fixed own-property definition also makes __proto__ inert.
-      Object.defineProperty(result, entry.key, { value: JSON.parse(entry.routerDataFnArgs[0]), enumerable: true, configurable: true });
+      resolve(entry.key, JSON.parse(entry.routerDataFnArgs[0]));
     }
   }
-  if (pending.size && !allowPending) throw new IncompletePageError();
+  const missing = needed ? [...pending].filter(key => needed.includes(key)) : [...pending];
+  if (missing.length && !allowPending) throw new IncompletePageError();
   if (!found) throw new Error(`Public page data missing for ${route}; page changed or access is restricted`);
   return result;
 }
@@ -232,10 +250,10 @@ function parseRenderedRanking(html, { board, page, sourceUrl, fetchedAt }) {
   return { items, page, totalPages, updateDate: updated };
 }
 
-/** Parse the requested series only; recommendations cannot substitute for it. */
+/** Parse the requested series only; recommendations cannot substitute for it, and their unfinished stream is not needed. */
 export function parseDetail(html, { seriesId, sourceUrl, fetchedAt }) {
   id(seriesId);
-  const data = routeData(html, 'detail_page');
+  const data = routeData(html, 'detail_page', { needed: ['isSuccess', 'seriesDetail', 'seriesSocialInfo'] });
   if (data.isSuccess !== true || !record(data.seriesDetail)) throw new Error('Series detail unavailable');
   const item = baseItem(data.seriesDetail);
   if (item.seriesId !== seriesId) throw new Error(`Detail ID mismatch: requested ${seriesId}, received ${item.seriesId}`);
