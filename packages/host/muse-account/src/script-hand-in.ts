@@ -404,7 +404,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       + '每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），'
       + '转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；'
       + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；'
-      + '给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
+      + '给已有剧本加一版（scriptId）来源、做法和上一版都沿用那本的，这时写了 parent 也不记。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
       + '我们自己的 Bot 知道就直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
       + '规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。'
       + '定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。'
@@ -544,8 +544,11 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       }
       try {
         const stored = await client.handIn({ ...body, ...kept })
-        const parent = stored.parent === null ? '没连到原稿'
-          : `从 #${stored.parent.scriptId} 第 ${stored.parent.version} 版来${stored.parent.inferred === true ? '（管理台按原剧推测的）' : ''}`
+        // `created` says a version was written, so only the call's `scriptId` tells a new script from a new version.
+        const what = newScript ? '新剧本' : stored.created ? '已有剧本的新一版' : '内容和这一版一样，没有多出新版本'
+        const parent = stored.parent !== null
+          ? `从 #${stored.parent.scriptId} 第 ${stored.parent.version} 版来${stored.parent.inferred === true ? '（管理台按原剧推测的）' : ''}`
+          : newScript ? '没连到原稿' : '来源和上一版沿用这本原来的'
         const result: Record<string, JsonValue> = {
           state: 'done', scriptId: stored.id, version: stored.version, created: stored.created,
           ...typeof stored.lineage?.source === 'string' ? { source: stored.lineage.source } : {},
@@ -555,7 +558,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
           ...report.isolated.length + report.without.length === 0 ? {} : { review: { isolated: report.isolated, without: report.without } },
           parent: stored.parent === null ? null
             : { scriptId: stored.parent.scriptId, version: stored.parent.version, inferred: stored.parent.inferred === true },
-          guidance: `已交进剧本库：#${stored.id} 第 ${stored.version} 版（${stored.created ? '新剧本' : '新的一版'}），${parent}，记在这个账号名下，`
+          guidance: `已交进剧本库：#${stored.id} 第 ${stored.version} 版（${what}），${parent}，记在这个账号名下，`
             + (final ? '已定稿。' + FINAL_LOCKED : '状态待查。') + reminderSentence(reminders)
             + '剧本库里的编号用来写以后的 parent 和 scriptId。',
         }

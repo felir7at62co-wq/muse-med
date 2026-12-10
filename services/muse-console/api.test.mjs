@@ -309,7 +309,10 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assert.equal(one.originRecord.episodes_scope,'episodes');assert.equal(one.originRecord.state,'known');assert.equal(one.originRecord.drama_platform,'hongguo');
   assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
   const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
-  assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
+  assert.equal(again.status,201);
+  const second=(await again.json()).script;
+  assert.equal(second.version,2);
+  assert.deepEqual(second.parent,{scriptId:base.id,version:1,inferred:true},'a version added to a script answers the 上一版 the script keeps');
   assert.equal(base.claimed,false,'a transcription brings the drama into the library for people to choose: it holds nothing');
   assert.equal(refine.script.claimed,true,'the 精修 made from it is someone at work: it holds the drama for its starter');
   assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the claimant\'s lead adds versions');

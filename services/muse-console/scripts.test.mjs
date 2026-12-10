@@ -185,6 +185,30 @@ test('parseReadme falls back to the folder name and leaves unknown fields empty'
  assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'checking']);
 });
 
+test('a README heading that names the document gives way to the folder name',()=>{
+ const title=heading=>parseReadme('# '+heading+'\n','消失的那些年').title;
+ for(const heading of ['README','交付说明','《先赴前程，再赴婚约》转写交付说明（README）','《一纸离书，四个春天》转写交付说明','《消失的那些年》转写收口（全 74 集）'])assert.equal(title(heading),'消失的那些年',heading);
+ for(const heading of ['爱情说明书','错把真心交付你'])assert.equal(title(heading),heading,'a drama name that only holds 说明 or 交付 stays');
+});
+
+test('folder sync renames a script it once titled after its README, with its 原剧名 and claim, whether or not the folder changed',()=>{
+ const {db}=store(),root=tmp();
+ try{
+  originsSchema(db);
+  mkdirSync(join(root,'家里家外'));writeFileSync(join(root,'家里家外','README.md'),'# 交付说明\n');writeFileSync(join(root,'家里家外','第1集.md'),'正文');
+  const {id}=addVersion(db,{scriptKey:'folder:家里家外',meta:{title:'交付说明',kind:'transcribe',status:'checking'},episodes:[{order:1,title:'第1集',content:'正文'}],submittedAt:1,source:'folder'});
+  setOrigin(db,id,{drama_title:'交付说明'},1);
+  claimScript(db,{id,account:'u1',group:'u1',now:2});
+  db.exec('CREATE TABLE IF NOT EXISTS folder_sync(folder TEXT PRIMARY KEY,mtime INTEGER NOT NULL)');
+  db.prepare('INSERT INTO folder_sync(folder,mtime) VALUES(?,?)').run('家里家外',Date.now()+60_000);
+  assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,0);
+  assert.equal(db.prepare('SELECT title FROM scripts WHERE id=?').get(id).title,'家里家外');
+  assert.equal(originRecordOf(db,id).origin.drama_title,'家里家外');
+  assert.equal(claimOfScript(db,id).account,'u1');
+  assert.equal(claimKeyOf(db,id),'drama:家里家外');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('a 定稿 records which version it was, a later version shows as after it, taking it back out forgets it, and one finalized before this was kept is worked out',()=>{
  const {db}=store();
  const add=(key,at,text)=>addVersion(db,{scriptKey:key,meta:{title:key,kind:'transcribe',status:'checking'},episodes:[{order:1,title:'',content:text}],submittedAt:at,source:'folder',keepFinal:true});

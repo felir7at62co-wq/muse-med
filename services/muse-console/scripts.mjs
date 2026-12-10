@@ -101,16 +101,39 @@ export function charsPerMinute(info){
  return Number.isFinite(chars)&&Number.isFinite(seconds)&&seconds>0?chars/(seconds/60):null;
 }
 
+const DOCUMENT_HEADING=/read\s*me|转写|交付(?:说明|清单|记录)|入库说明/i;
+
+/**
+ * Give a folder script that carries its README's document heading as a title the drama's name. Its 原剧名 follows, and
+ * so do the claim and shelf records of the old name when no other script shares it. Any other title is left alone.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{key:string,title:string}} input The script's key and the title its folder reads as now.
+ * @returns {boolean} Whether the script was renamed.
+ */
+export function renameDocumentTitle(db,{key,title}){
+ const script=db.prepare('SELECT id,title,drama_key FROM scripts WHERE script_key=?').get(key);
+ if(!script||!DOCUMENT_HEADING.test(script.title)||DOCUMENT_HEADING.test(title))return false;
+ const next=dramaKey(title);
+ db.prepare('UPDATE scripts SET title=?,drama_key=? WHERE id=?').run(title,next,script.id);
+ db.prepare('UPDATE script_origin SET drama_title=? WHERE script_id=? AND drama_title=?').run(title,script.id,script.title);
+ if(script.drama_key&&next&&!db.prepare('SELECT 1 FROM scripts WHERE drama_key=?').get(script.drama_key)){
+  for(const table of ['script_claims','script_dramas'])db.prepare(`UPDATE OR IGNORE ${table} SET drama=? WHERE drama=?`).run('drama:'+next,'drama:'+script.drama_key);
+ }
+ return true;
+}
+
 /**
  * Read the `README.md` the cloud Muse writes into each delivered drama folder, used when the folder has no `说明.json`.
  * Recognised lines, in any order and with a full-width or ASCII colon: `# <title>`, `<platform> 编号：<platform>:<id>`,
  * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>`, `入库日期：YYYY-MM-DD` and
  * `风格：漫剧 | AI剧 | 真人剧` (a value that is none of them is ignored).
+ * A heading that names the document (README, 交付说明, 《X》转写收口 and the like) is not a title: the folder name, which
+ * is the drama's name, is used.
  * A README with a section headed 验收记录, 验收结论, 验收数据, 验收状态, 交付与验收 or 放行条 carries its own acceptance record, so the status is
  * final and `review` says which heading and, when that heading names one (主编N, 主控), who accepted it; a README without one
  * is 待查 (owner 12-08).
  * @param {string} text README text.
- * @param {string} folder Folder name, used as the title when the README has no heading.
+ * @param {string} folder Folder name, used as the title when the README has no heading that names the drama.
  * @returns {object} Object with every INFO_FIELDS key; unrecognised fields are null.
  */
 export function parseReadme(text,folder){
@@ -118,7 +141,7 @@ export function parseReadme(text,folder){
  const info=Object.fromEntries(INFO_FIELDS.map(field=>[field.key,null]));
  const heading=find(/^#[ \t]+(.+)$/m),workId=find(/编号[ \t]*[：:][ \t]*([a-z]{1,32}:[A-Za-z0-9_-]{1,64})/);
  const done=find(/完成集数[ \t]*[：:][ \t]*(\d{1,5})/),by=find(/转写[ \t]*Bot[ \t]*[：:][ \t]*([^\s，,（(]{1,64})/i),day=find(/入库日期[ \t]*[：:][ \t]*(\d{4}-\d{2}-\d{2})/);
- info.title=textOk(heading,200)?heading:folder.slice(0,200);
+ info.title=textOk(heading,200)&&!DOCUMENT_HEADING.test(heading)?heading:folder.slice(0,200);
  info.platform=workId?workId.split(':')[0]:null;
  info.workId=workId;
  info.episodesDone=done===null?null:Number(done);
@@ -1090,6 +1113,7 @@ const handInFail=code=>Object.assign(Error(code),{status:400});
  * A script handed in by Muse (POST /console/api/scripts). New script, or a new version of one the account made
  * (administrators may add to any). For 换梗, 改编 and 精修 the parent is the script and version it was made from; when
  * the tool does not know them, the latest transcription or official script of `drama.workId` is taken and marked inferred.
+ * A version added to a script without a `parent` keeps the script's own, and the result's `parent` is that one.
  * `scope` 'episodes' says the delivery holds only some episodes of the parent. Who made it and the group come from the
  * signed-in account; spend, heat and the video entry are filled by the server later.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
@@ -1188,7 +1212,10 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  // as the migration reads it.
  const legacy=source||method?null:sourceFor(kind,platform,!!from);
  const lineage=target?null:{source:source??legacy,method:method??(source||legacy?null:METHOD_CODES[kind]??null)};
- return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed,lineage};
+ // A version added to a script keeps that script's 上一版, which the receipt names.
+ const kept=target&&!from?db.prepare('SELECT parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(stored.id):null;
+ const parentOfStored=from??(kept?.parent_id&&kept.parent_version?{scriptId:kept.parent_id,version:kept.parent_version,inferred:!!kept.parent_inferred}:null);
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:parentOfStored,claimed,lineage};
 }
 
 /** Largest script text one web upload carries, in characters (about 3 MB of Chinese). */

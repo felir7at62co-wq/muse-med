@@ -16,7 +16,7 @@ import {clearMovedQuotas,stopListDocument,queueNoCardNotices} from './quota.mjs'
 import {mediaWithoutCard} from './generations.mjs';
 import {dayStart} from './export.mjs';
 import {directory} from './views.mjs';
-import {dramaKey,setOrigin,consoleEpisodes,recordFolderReview} from './scripts.mjs';
+import {dramaKey,setOrigin,consoleEpisodes,recordFolderReview,renameDocumentTitle} from './scripts.mjs';
 import {fillCategory,SYSTEM} from './script-origins.mjs';
 
 /**
@@ -120,6 +120,8 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
   const syncKey=(shell?'shell/':'')+folder;
   // A script already 定稿 on the import alone gets who accepted it and where the README says so, whether or not its folder changed.
   if(!shell&&info?.review)recordFolderReview(state,{key:'folder:'+folder,review:info.review});
+  // Likewise a script titled after its README's own heading takes the drama's name.
+  if(!shell&&info?.title)renameDocumentTitle(state,{key:'folder:'+folder,title:info.title});
   const seen=state.prepare('SELECT mtime FROM folder_sync WHERE folder=?').get(syncKey)?.mtime;
   // Times are stored in whole milliseconds; compare the same way, or every folder is read again on every pass.
   if(seen!==undefined&&Number(seen)>=Math.floor(mtime))continue;

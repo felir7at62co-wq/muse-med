@@ -661,7 +661,7 @@ add({name:'scripts.shelve',kind:'change',title:'剧本：归档或恢复',asker:
  commit:async(ctx,plan)=>({...scriptActions.shelveDrama(ctx,{id:plan.id,archive:plan.archive})})});
 
 add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner',card:false,
- summary:'参数：id，version（可不填）。把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。'+DIRECT,
+ summary:'参数：id，version（可不填）。把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。团队 Bot 的回报开的那一轮做不了（回 user_initiated_required）：交稿时就用 muse_script_hand_in 的 final:true，或者在定时的交库轮、本人当场说话的那一轮定稿。'+DIRECT,
  args:{id:'剧本编号',version:'定下来的那一版；不填是当前版本'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);

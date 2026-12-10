@@ -100,6 +100,19 @@ it('sends exactly the files\' text, with no card, and says a final script is loc
   expect(draft).not.toContain('已定稿')
 })
 
+it('calls a version added to a script a new version, not a new script missing its original', async () => {
+  const cwd = await workspace()
+  const { ctx, client } = await setup()
+  client.handIn.mockResolvedValue({ id: 41, version: 2, created: true, kind: 'original', parent: null as never, claimed: false })
+  const added = text(await run(ctx, { title: '回来', scriptId: 41, episodes: refine.episodes }, cwd))
+  expect(added).toContain('#41 第 2 版（已有剧本的新一版），来源和上一版沿用这本原来的')
+  expect(added).not.toContain('没连到原稿')
+  client.handIn.mockResolvedValue({ id: 41, version: 2, created: false, kind: 'original', parent: { scriptId: 7, version: 1, inferred: false }, claimed: false })
+  nextTurn(ctx, 2)
+  expect(text(await run(ctx, { title: '回来', scriptId: 41, episodes: refine.episodes }, cwd)))
+    .toContain('（内容和这一版一样，没有多出新版本），从 #7 第 1 版来')
+})
+
 it('takes numbered files as a folder, a file name with the number in it and a range, and sends the same episodes', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()
