@@ -6,7 +6,7 @@ import {resolveSearchKey} from './web-search.mjs';
 /** 剧变 generation failure.
  * `kind`: `unsent` (never reached 剧变), `timeout`/`network`/`aborted` (sent, outcome unknown), `bad_response` (answered 2xx without a usable result),
  * `upstream_quota` (402, or a refusal naming balance/quota), `supplier_refused` (other 401/403, missing model or channel), `rate_limited` (429), `server_error` (5xx),
- * `content_rejected` (moderation), `rejected` (other 4xx), `not_found` (task id unknown), `source_failed` (our own reference read failed mid-upload, request incomplete), `not_configured`.
+ * `upstream_text_reply` (剧变's code of that name: the image model answered with text and no picture), `content_rejected` (moderation), `rejected` (other 4xx), `not_found` (task id unknown), `source_failed` (our own reference read failed mid-upload, request incomplete), `not_configured`.
  */
 export class JubianGenError extends Error{
  /** @param {string} kind Failure class. @param {object} [details] `{status, code, requestId}`; `code` is the provider's short error code when it is a plain token, `requestId` 剧变's `X-Oneapi-Request-Id` when the failed answer carried one. */
@@ -33,6 +33,8 @@ export function classifyJubianFailure(status,text){
  const code=providerCode(parsed),low=String(text).toLowerCase();
  let kind;
  if(status===402)kind='upstream_quota';
+ // Before the word matching below: the body may quote the model's own text.
+ else if(code==='upstream_text_reply')kind='upstream_text_reply';
  else if(/sensitive|moderation|content[\s_-]*policy|safety|unsafe|prohibited|审核|违规|敏感|违禁/.test(low))kind='content_rejected';
  else if(/insufficient|not enough|balance|quota|余额|额度|欠费/.test(low))kind='upstream_quota';
  else if(status===401||status===403)kind='supplier_refused';

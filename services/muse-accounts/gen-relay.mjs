@@ -41,6 +41,7 @@ const TEXT={
  modelUnavailable:'这个模型现在不能用',
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
  content:'内容没有通过供应商审核，请修改提示词或参考图',rejected:'供应商不接受这次请求的参数',badResponse:'供应商回了结果，但没有成品',
+ textReply:'模型这次回了文字、没出图，可以再试一次；没扣钱',
  taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',
  storageLost:'成品生成好了，但几次都没能存进对象存储，没有拿到文件；这笔费用已经记下，管理员会按供应商实收核对退款',refMissing:'参考文件读不到（还没上传完成或已删除）',
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
@@ -742,6 +743,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(row.error_kind){
    error={kind:row.error_kind,text:row.kind==='image'&&row.error_text===OLD_EXPLICIT_IMAGE?TEXT.modelUnavailable:row.error_text??''};
    if(row.error_kind==='upstream_unavailable'&&(row.kind==='video'||row.kind==='image'))error.alternatives=alternatives(row.kind,row.model);
+   // The same request can succeed on another try; the gateway does not resend it itself.
+   if(row.error_kind==='upstream_text_reply')error.retryable=true;
   }
   return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
    ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,cost:costView(row),
@@ -805,6 +808,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    case 'bad_response':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.badResponse,cost_fen:null,cost_state:'unpriced',cost_basis:`${row.cost_basis??''}；供应商可能已扣费`};
    case 'content_rejected':return {status:'failed',error_kind:'content_rejected',error_text:TEXT.content,...refund};
    case 'rejected':return {status:'failed',error_kind:'rejected',error_text:TEXT.rejected,...refund};
+   case 'upstream_text_reply':return {status:'failed',error_kind:'upstream_text_reply',error_text:TEXT.textReply,...refund};
    case 'source_failed':case 'ref_missing':return {status:'failed',error_kind:'rejected',error_text:TEXT.refMissing,...refund};
    case 'task_failed':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.taskFailed,...refund};
   }

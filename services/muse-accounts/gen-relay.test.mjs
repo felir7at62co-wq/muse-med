@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {readFileSync,realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
-import {JubianGenError} from './jubian-gen.mjs';
+import {JubianGenError,classifyJubianFailure} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
 import {DatabaseSync} from 'node:sqlite';
 // The built-in table prices gpt-image-2.6-sunburst at 剧变's flat ¥0.20; tests of token pricing price the head model by its tokens.
@@ -867,6 +867,15 @@ test('a hold above the actual cost settles at the actual cost: ledger, wallet an
  assert.ok(s.store.get(image.job_id).quote_fen>image.cost.fen,'the image hold was above its cost');
  assert.deepEqual([ledger.charge('gen:acct:hold-2').held,ledger.charge('gen:acct:hold-2').micros],[0,image.cost.fen*10000]);
  assert.deepEqual([ledger.wallet('p:acct').held,ledger.wallet('p:acct').spent],[0,310000+image.cost.fen*10000]);
+});
+
+test('a model that answered with text instead of a picture fails as its own kind: retryable, nothing charged',async t=>{
+ const jubian=fakeJubian({images:async()=>{throw classifyJubianFailure(400,JSON.stringify({error:{code:'upstream_text_reply',message:'I would rather describe it, for safety'}}));}});
+ const s=await setup(t,{jubian});
+ const view=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'text-1',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.deepEqual([view.state,view.error],['failed',{kind:'upstream_text_reply',text:'模型这次回了文字、没出图，可以再试一次；没扣钱',retryable:true}]);
+ assert.deepEqual([view.cost.fen,view.cost.state],[0,'exact']);
+ assert.equal(jubian.calls.filter(call=>call.op==='images').length,1,'not sent again by the gateway');
 });
 
 test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{
