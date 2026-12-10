@@ -48,7 +48,7 @@ export function installUnattendedDeliveryStandards(ctx: Context): void {
       || ctx.get('tools')?.get('skill', agent) === undefined)) return decision
     const text = await bundledStandards(ctx, signal)
     if (text === undefined) return decision
-    if (firstUnattendedStep && coordinator?.isUnattendedProductionStep(agent, decision.messages) !== true) return decision
+    if (firstUnattendedStep && !coordinator.isUnattendedProductionStep(agent, decision.messages)) return decision
     return { ...decision, messages: [...decision.messages, createUserMessage({
       source: { kind: 'skill-invocation', name, form: 'instructions' },
       content: [{ type: 'text', text }],

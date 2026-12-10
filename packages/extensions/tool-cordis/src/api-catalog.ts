@@ -3947,6 +3947,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'agent', description: 'The live Host tool execution owner, including a child of the assigned worker.' }],
         returns: 'Whether this task still owns the original request and the current work.',
       },
+      {
+        signature: 'isUnattendedProductionStep(agent: Agent, messages: readonly UserMessage[]): boolean',
+        description: 'Recognize the first model step of a leased production assignment before the Agent logs its claimed inputs.',
+        parameters: [{ name: 'agent', description: 'Live execution Agent about to enter a model step.' }, { name: 'messages', description: 'Original messages claimed by the Host for this step.' }],
+        returns: 'Whether the step claims the exact current assignment and its owner input.',
+      },
     ],
   },
   {
