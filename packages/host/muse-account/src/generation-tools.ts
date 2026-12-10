@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -819,13 +820,38 @@ export interface MuseImageRequest {
   readonly items: readonly MuseImageItem[]
 }
 
+/** One item of an approved batch as it is sent outside any tool call. */
+export interface MuseImageSend {
+  readonly request_id: string
+  readonly project?: string | undefined
+  /** Whether the owner answered a money card for the batch. */
+  readonly carded: boolean
+  /** The conversation that asked for the batch, which the charge is recorded with. */
+  readonly sessionId?: string | undefined
+}
+
 /** Image generation as `image_generate` does it, for another tool of this Host that keeps its own record of the images. */
 export interface MuseImageGeneration {
   /** Quote each item, in order; null where the gateway gives no price. Nothing is submitted or charged. */
   quote(exec: ToolRunContext, request: MuseImageRequest): Promise<Array<number | null>>
-  /** Quote, ask the owner's spending rule once for the whole request, then submit each item under `request_id`-n; it does not wait. */
+  /**
+   * Quote, ask the owner's spending rule once for the whole request, then submit each item under `request_id`-n; it does not
+   * wait. With `approved`, the rule was already asked through {@link approve} and is not asked again.
+   */
   submit(exec: ToolRunContext,
-    request: MuseImageRequest & { readonly label: string; readonly request_id: string }): Promise<MuseImageSubmission>
+    request: MuseImageRequest & {
+      readonly label: string
+      readonly request_id: string
+      readonly approved?: { readonly carded: boolean } | undefined
+    }): Promise<MuseImageSubmission>
+  /** Ask the owner's spending rule about a whole batch, for the most it can cost in fen, before any of it is submitted. */
+  approve(exec: ToolRunContext, reason: string, fen: number | null): Promise<{ readonly carded: boolean } | { readonly refused: string }>
+  /**
+   * Submit one item of a batch the spending rule already approved, with its reference files read from below `root`.
+   * @throws MuseGenerationError as a submission does, when the gateway refuses it.
+   */
+  send(root: string, item: MuseImageItem, request: MuseImageSend,
+    signal: AbortSignal): Promise<{ readonly job_id: MuseGenerationJobId; readonly fen: number | null }>
   /** Read one job. */
   job(id: MuseGenerationJobId, signal: AbortSignal): Promise<MuseGenerationJob>
   /**
@@ -1016,12 +1042,12 @@ export function mountMuseGenerationTools(ctx: Context,
    * @returns The spending rule's refusal, or each item's outcome with the quotes and whether the owner answered a card.
    */
   async function submitPlanned<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string,
-    requestId: string | undefined, planned: readonly Planned<K>[]) {
+    requestId: string | undefined, planned: readonly Planned<K>[], approved?: { readonly carded: boolean }) {
     if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
     const base = requestKey(requestId)
     const bodies = await bodiesOf(exec, planned)
     const { quotes, total, most, priced } = await priceAll(exec, operation, bodies)
-    const decision = await spend(exec, cardText(label, quotes, total, most), total ?? most)
+    const decision = approved ?? await spend(exec, cardText(label, quotes, total, most), total ?? most)
     if ('refused' in decision) return { refused: decision.refused }
     exec.signal.throwIfAborted()
     // Read live: a stop can come during any await below.
@@ -1276,15 +1302,15 @@ export function mountMuseGenerationTools(ctx: Context,
    * The items of one image request as the gateway takes them, each naming its model: the item's, else the request's. For the
    * items naming none, one read of the gateway's model list gives each its {@link defaultImageModel}, so the quote, the money
    * card and the submission agree.
-   * @param exec - The calling tool run.
+   * @param signal - Cancels the model list read.
    * @param request - The request's items, its named model if any, and its drama title.
    * @returns The planned items.
    * @throws MuseGenerationError `upstream-unavailable` when no model of the family can take an item; nothing is quoted then.
    */
-  async function imagePlans(exec: ToolRunContext, request: MuseImageRequest): Promise<Planned<'image'>[]> {
+  async function imagePlans(signal: AbortSignal, request: MuseImageRequest): Promise<Planned<'image'>[]> {
     const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
     if (planned.every(plan => plan.body.model !== undefined)) return planned
-    const { image } = await client.models(exec.signal)
+    const { image } = await client.models(signal)
     return planned.map((plan) => {
       if (plan.body.model !== undefined) return plan
       const chosen = defaultImageModel(image, options.imageFamily, plan.body)
@@ -1295,13 +1321,13 @@ export function mountMuseGenerationTools(ctx: Context,
 
   const images: MuseImageGeneration = {
     quote: async (exec, request) => {
-      const planned = await imagePlans(exec, request)
+      const planned = await imagePlans(exec.signal, request)
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
       return (await priceAll(exec, 'image', await bodiesOf(exec, planned))).priced.map(item => item.fen)
     },
     submit: async (exec, request) => {
-      const planned = await imagePlans(exec, request)
-      const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned)
+      const planned = await imagePlans(exec.signal, request)
+      const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned, request.approved)
       if ('refused' in submitted) return { state: 'not-confirmed', reason: submitted.refused }
       const items = submitted.outcomes.map(outcome => ({ index: outcome.index, request_id: outcome.request_id,
         fen: submitted.priced[outcome.index - 1]?.fen ?? null,
@@ -1309,6 +1335,19 @@ export function mountMuseGenerationTools(ctx: Context,
       return { state: 'submitted', items, result: generationResult(submission(submitted.outcomes, submitted.priced, submitted.total, submitted.carded,
         undefined, 0, false)) }
     },
+    approve: async (exec, reason, fen) => await spend(exec, reason, fen),
+    send: async (root, item, request, signal) => await guarded((async () => {
+      const both = AbortSignal.any([signal, stop.signal])
+      const [plan] = await imagePlans(both, { items: [item], project: request.project })
+      if (plan === undefined) throw new MuseGenerationError('invalid-input')
+      const added: MuseGenerationRef[] = []
+      for (const file of plan.files) added.push(await uploads.upload(root, file.path, file.kind, both))
+      const body = added.length === 0 ? plan.body : { ...plan.body, refs: [...(plan.body.refs ?? []), ...added] }
+      const quoted = await client.quote('image', body, both)
+      const receipt = await client.submit('image', brandString<MuseGenerationRequestId>(request.request_id), body, request.carded, both,
+        { sessionId: request.sessionId === undefined ? undefined : SessionId(request.sessionId), bot: callBotOf(ctx, request.sessionId) })
+      return { job_id: receipt.job_id, fen: quoted.fen }
+    })()),
     job: async (id, signal) => await client.job(id, signal),
     saveInto: async (root, segments, job, stem, signal) => await guarded((async () => {
       const both = AbortSignal.any([signal, stop.signal])
@@ -1339,7 +1378,7 @@ export function mountMuseGenerationTools(ctx: Context,
     presentCall: args => ({ card: 'generic', title: `${args.items.length} image prompt(s)`, kind: 'execute' }),
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
-        const planned = await imagePlans(exec, { items: args.items, model: args.model, project: args.project })
+        const planned = await imagePlans(exec.signal, { items: args.items, model: args.model, project: args.project })
         return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir,
           args.model === undefined ? defaultModelRule(options.imageFamily) : undefined)
       })

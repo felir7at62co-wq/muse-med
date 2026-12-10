@@ -21,6 +21,7 @@ import type {
   MuseVideoBatchEdits, MuseVideoBatchId, MuseVideoBatchParams, MuseVideoBatchView, MuseVideoSettings,
   MuseVideoSettingsChoice,
 } from './generation-types.ts'
+import { sessionNotifier } from './session-notice.ts'
 import {
   parseVideoBatchId, videoBatchId, videoDurationRange, videoParamsProblem, videoUnavailable, type MuseVideoBatchDraft,
   type MuseVideoBatches,
@@ -157,24 +158,12 @@ function noticeMessage(text: string, summary: string) {
 }
 
 /**
- * Build the delivery of a batch notice: it steers the confirming conversation, reading a conversation that is not open
- * through the session controller. An idle conversation starts a turn with the notice, so the agent tells the person without
- * waiting for their next message; a running turn reads it at its next step.
+ * Build the delivery of a video batch notice to the confirming conversation through {@link sessionNotifier}.
  * @param ctx - Plugin scope; `agents` and `sessionController` are read when a notice is sent.
  * @returns The delivery, resolving whether the conversation received the notice.
  */
 export function videoBatchNotifier(ctx: Context): (sessionId: string, text: string, summary: string) => Promise<boolean> {
-  return async (sessionId, text, summary) => {
-    const id = SessionId(sessionId)
-    let agent = ctx.get('agents')?.get(id)
-    if (agent === undefined) {
-      const resolved = await ctx.get('sessionController')?.resolveAgent(id)
-      if (resolved === undefined || 'error' in resolved) return false
-      agent = resolved.agent
-    }
-    agent.steer(noticeMessage(text, summary))
-    return true
-  }
+  return sessionNotifier(ctx, noticeMessage)
 }
 
 /**

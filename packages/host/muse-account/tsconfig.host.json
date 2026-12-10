@@ -7,6 +7,7 @@
   },
   "files": [
     "src/account.ts",
+    "src/asset-batch.ts",
     "src/asset-card.ts",
     "src/card-output.ts",
     "src/console-card.ts",
@@ -25,6 +26,7 @@
     "src/release-store.ts",
     "src/service.ts",
     "src/session.ts",
+    "src/session-notice.ts",
     "src/secret-redaction.ts",
     "src/failure-trace.ts",
     "src/exit-trace.ts",

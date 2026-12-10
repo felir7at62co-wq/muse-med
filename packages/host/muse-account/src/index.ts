@@ -26,6 +26,7 @@ import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
 import { gatewayPortraits, mountMuseAssetCard } from './asset-card.ts'
+import { assetBatchNotifier } from './asset-batch.ts'
 import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoProjectTools, videoProjectReader } from './video-project-tools.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
@@ -203,6 +204,11 @@ export interface Config {
   readonly assetCardPortraitConcurrency: number
   /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
   readonly assetCardPortraitCheckMs: number
+  /**
+   * Times the agent may make an asset of an asset-card batch again without another spending question; the question that
+   * starts the batch names the most it can cost with these.
+   */
+  readonly assetRedoLimit: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -439,6 +445,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   assetCardPortraits: Schema.boolean().default(true),
   assetCardPortraitConcurrency: Schema.number().step(1).min(1).max(8).default(2),
   assetCardPortraitCheckMs: Schema.number().step(1).min(1_000).max(86_400_000).default(60_000),
+  assetRedoLimit: Schema.number().step(1).min(0).max(5).default(2),
   generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
@@ -637,7 +644,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             const web = config.consoleTools ? new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
               consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
             if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
-            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+            // The conversation hears when a batch of asset images has ended, so the agent looks at them itself.
+            const review = { redos: config.assetRedoLimit, notify: assetBatchNotifier(ctx) }
+            mountMuseAssetCard(cards, generated.images, { batches: review,
+              pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
               ...(config.assetCardPortraits && batches !== undefined ? { portraits: { service: gatewayPortraits(client, uploads),
                 concurrency: config.assetCardPortraitConcurrency, checkMs: config.assetCardPortraitCheckMs } } : {}),
               ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })

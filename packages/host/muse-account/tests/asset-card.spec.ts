@@ -22,6 +22,7 @@ import {
   assetCardFrom, assetStem, gatewayPortraits, mountMuseAssetCard, type AssetCard, type AssetPortraitOptions, type AssetPortraitService,
   type AssetSyncService,
 } from '../src/asset-card.ts'
+import { FUSION_HINT } from '../src/asset-batch.ts'
 import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import type { MuseGenerationClient } from '../src/generation.ts'
 import type {
@@ -40,7 +41,8 @@ const job = (id: string, state: MuseGenerationJob['state'], extra: Partial<MuseG
   ({ job_id: brandString<MuseGenerationJobId>(id), kind: 'image', state, outputs: state === 'done' ? [{ ref: brandString<MuseGenerationRef>(`ref-${id}`), type: 'image' }] : [], ...extra })
 
 async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, publish?: (card: Record<string, unknown>) => Promise<void>,
-  portraits?: AssetPortraitOptions) {
+  portraits?: AssetPortraitOptions, redos?: number) {
+  const notify = vi.fn(async (_sessionId: string, _text: string, _summary: string) => true)
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-asset-card-'))); roots.push(cwd)
   const project = join(cwd, 'drama')
   await mkdir(project)
@@ -48,7 +50,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(SubprocessLocal)
   await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: cwd })
-  const confirm = vi.fn(async (_request: { readonly fen?: number | undefined }) => (answer === 'yes' ? { go: true as const, asked: false } : { go: false as const, reason: '主人没同意' }))
+  const confirm = vi.fn(async (_request: { readonly fen?: number | undefined; readonly reason?: string }) => (answer === 'yes' ? { go: true as const, asked: false } : { go: false as const, reason: '主人没同意' }))
   ctx.provide('museSpend', { confirm })
   if (sync !== undefined) ctx.provide('jubianAssetSync', sync)
   const routes = new Map<string, ConnectionFetchRoute>()
@@ -80,7 +82,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
       maxItems: 3, concurrency: 2, directory: 'source/media/generated', maxDownloadBytes: 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg',
       ffprobePath: 'ffprobe', commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: false })
     mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000, ...(publish === undefined ? {} : { publish }),
-      ...(portraits === undefined ? {} : { portraits }) })
+      ...(portraits === undefined ? {} : { portraits }), ...(redos === undefined ? {} : { batches: { redos, notify } }) })
   } })
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(sessionId), {}, { cwd })
@@ -108,7 +110,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
     for (let i = 0; i < 300; i += 1) { if (await test()) return; await new Promise(resolve => setTimeout(resolve, 10)) }
     throw new Error('timed out')
   }
-  return { ctx, fiber, cwd, project, client, jobs, confirm, routes, raw, call, fetchRoute, card, until, sessionId }
+  return { ctx, fiber, cwd, project, client, jobs, confirm, notify, routes, raw, call, fetchRoute, card, until, sessionId }
 }
 
 const LIST = { project: 'drama', title: '春山回眸见仙君', items: [
@@ -253,6 +255,154 @@ it('records the model that made each version and the channels tried before it, a
   expect((await f.card()).items[0]?.versions[1]).toMatchObject({ model: 'gpt-image-2.6-sunburst', attempts: [], reason: '内容被拒' })
   expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'prop', name: 'x', prompt: 'p', versions: [{ n: 1, state: 'done',
     at: '2026-12-01T00:00:00.000Z', quote_fen: 60, attempts: [{ model: 'm' }] }] }] })).toThrow(/attempts/)
+})
+
+it('asks once for the most a batch can cost, hands the finished images to the conversation, and makes one again without asking', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  f.client.job.mockImplementation(async id => job(id, 'done'))
+  await f.call('muse_asset_card', LIST)
+  const result = await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  expect(result).toMatchObject({ state: 'submitted', submitted: 3, of: 3, batch: 'asset-k1' })
+  expect(String(result['guidance'])).toContain('A notice comes to this conversation')
+  // One question, for the first round and every redo.
+  expect(f.confirm.mock.calls[0]?.[0]).toMatchObject({ fen: 540,
+    reason: '资产卡生图「春山回眸见仙君」，共 3 张，首轮 ¥1.80。出完 Muse 自己看，不行的会重出（每张最多 2 次），算上重出最多 ¥5.40。' })
+  const told = async (count: number) => {
+    await f.until(async () => f.notify.mock.calls.length === count && (await f.card()).batches?.[0]?.told?.['a1'] === count)
+  }
+  await told(1)
+  const [sessionId, text] = f.notify.mock.calls[0] as [string, string, string]
+  expect(sessionId).toBe(f.sessionId)
+  expect(text).toContain('批次号 asset-k1）：3 张出好，这批到现在花了 ¥1.80。')
+  expect(text).toContain('- 陈山（a1，角色）assets/角色/陈山-v1.png｜要的是：陈山，白底横版三视图')
+  expect(text).toContain(FUSION_HINT)
+
+  // The agent found the character wanting: it changes the prompt and makes it again within what was agreed.
+  await f.call('muse_asset_card', { project: 'drama', items: [{ ...LIST.items[0], prompt: '陈山，纯白背景三视图' }] })
+  const again = await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'asset-k1', request_id: 'asset-k2' })
+  expect(again).toMatchObject({ state: 'submitted', batch: 'asset-k1', redo_covered: true })
+  await told(2)
+  expect(f.notify.mock.calls[1]?.[1]).toContain('assets/角色/陈山-v2.png｜要的是：陈山，纯白背景三视图（还能重出 1 次）')
+  expect(f.notify.mock.calls[1]?.[1]).not.toContain('山神庙')
+  expect((await f.card()).items[0]).toMatchObject({ picked: 2, versions: [{ n: 1, batch: 'asset-k1' }, { n: 2, batch: 'asset-k1', redo_of: 1 }] })
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'asset-k1', request_id: 'asset-k3' })
+  await told(3)
+  expect(f.confirm).toHaveBeenCalledTimes(1)
+
+  // A third time is more than was agreed to: it is asked about, as a batch of its own.
+  const third = await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'asset-k1', request_id: 'asset-k4' })
+  expect(third).toMatchObject({ batch: 'asset-k4', redo_covered: false, not_covered_because: '陈山 在那一批里已经重出过 2 次' })
+  expect(f.confirm).toHaveBeenCalledTimes(2)
+  expect(f.confirm.mock.calls[1]?.[0]).toMatchObject({ fen: 180 })
+  await f.until(async () => (await f.card()).items[0]?.picked === 4)
+})
+
+it('asks again for a redo the agreed amount no longer covers, and submits nothing when the answer is no', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  f.client.job.mockImplementation(async id => job(id, 'done'))
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  await f.until(async () => f.notify.mock.calls.length > 0)
+  f.client.quote.mockResolvedValue({ fen: 500, basis: 'gpt-image-2', model: 'gpt-image-2' })
+  f.confirm.mockResolvedValueOnce({ go: false, reason: '主人没同意' })
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'asset-k1', request_id: 'asset-k2' }))
+    .toMatchObject({ state: 'not-confirmed', submitted: 0 })
+  expect(f.confirm).toHaveBeenCalledTimes(2)
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+  expect(JSON.stringify(await f.raw('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'nope', request_id: 'asset-k3' })))
+    .toMatch(/资产卡里没有批次 nope/)
+  expect(JSON.stringify(await f.raw('muse_asset_generate', { project: 'drama', redo_of_batch: 'asset-k1', request_id: 'asset-k3' })))
+    .toMatch(/重出要在 ids 里写明/)
+})
+
+it('does not take the card file as leave to spend: after a restart a redo is asked about and a waiting look is not submitted', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  await mkdir(join(f.project, 'assets'), { recursive: true })
+  await writeFile(join(f.project, 'assets', 'asset-card.json'), JSON.stringify({ version: 1,
+    batches: [{ request_id: 'old', session_id: f.sessionId, carded: true, ids: ['a1', 'a2'], limit_fen: 100_000, told: { a1: 1 } }],
+    items: [made('a1', '陈山', { batch: 'old' }), { id: 'a2', category: 'character', name: '陈山·官服', prompt: '陈山，官服', base: 'a1',
+      versions: [{ n: 1, state: 'making', at: new Date().toISOString(), request_id: 'old-w-a2', quote_fen: 60, waits_for: 'a1', batch: 'old' }] }] }))
+  await f.until(async () => (await f.card()).items[1]?.versions[0]?.state === 'failed')
+  expect((await f.card()).items[1]?.versions[0]?.reason).toBe('Muse 重启过，这张没有接着提交；要的话再出一次')
+  expect(f.client.submit).not.toHaveBeenCalled()
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], redo_of_batch: 'old', request_id: 'asset-r1' }))
+    .toMatchObject({ redo_covered: false, not_covered_because: 'Muse 重启过，那一批的同意记录没了' })
+  expect(f.confirm).toHaveBeenCalledTimes(1)
+})
+
+it('tells the conversation again until it was told, and names what was not made', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  f.notify.mockResolvedValueOnce(false)
+  f.client.job.mockImplementation(async id => (id === 'job-1' ? job(id, 'done') : job(id, 'failed', { error: { kind: 'policy', text: '内容被拒' } })))
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0], LIST.items[1]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  // A conversation that could not be told is told at a later read of the card.
+  await f.until(async () => (await f.card()).batches?.[0]?.told !== undefined)
+  expect(f.notify).toHaveBeenCalledTimes(2)
+  expect(f.notify.mock.calls[1]?.[1]).toContain('1 张出好，1 张没出成')
+  expect(f.notify.mock.calls[1]?.[1]).toContain('内容被拒')
+})
+
+it('makes a character\'s main look first and each other look from it', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  f.client.upload.mockResolvedValue(brandString<MuseGenerationRef>('gi_aaaaaaaaaaaaaaaaaaaaaaaa'))
+  await f.call('muse_asset_card', { project: 'drama', items: [
+    { category: 'character', name: '陈山·官服', prompt: '陈山，官服', base: '陈山' },
+    { category: 'character', name: '陈山', prompt: '陈山，布衣' },
+  ] })
+  // Only the other look is asked for: its base has no image yet, so it is made too, and first.
+  expect(await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-b1' }))
+    .toMatchObject({ state: 'submitted', submitted: 1, of: 2, waiting_for_base: ['a1'] })
+  expect(f.confirm.mock.calls[0]?.[0]).toMatchObject({ fen: 360 })
+  // Reading the card while the base is being made submits nothing more.
+  await f.card()
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+  f.client.job.mockImplementation(async id => job(id, 'done'))
+  await f.until(async () => f.notify.mock.calls.length > 0)
+  expect(f.client.submit.mock.calls[1]?.[1]).toBe('asset-b1-w-a1')
+  expect(f.client.submit.mock.calls[1]?.[2]).toMatchObject({ refs: ['gi_aaaaaaaaaaaaaaaaaaaaaaaa'] })
+  expect((f.client.submit.mock.calls[1]?.[2] as { prompt: string }).prompt).toContain('最后一张参考图是这个角色的定妆图')
+  // The conversation hears once, when both looks have ended.
+  expect(f.notify).toHaveBeenCalledTimes(1)
+  expect(f.notify.mock.calls[0]?.[1]).toContain('2 张出好')
+  expect((await f.card()).items[0]?.versions[0]).toMatchObject({ state: 'done', base_file: 'assets/角色/陈山-v1.png', batch: 'asset-b1' })
+})
+
+it('ends a look whose main look was not made, or whose submission is refused, without trying again', async () => {
+  const f = await fixture('yes', undefined, undefined, undefined, 2)
+  f.client.upload.mockResolvedValue(brandString<MuseGenerationRef>('gi_aaaaaaaaaaaaaaaaaaaaaaaa'))
+  await f.call('muse_asset_card', { project: 'drama', items: [
+    { category: 'character', name: '陈山', prompt: '陈山，布衣' },
+    { category: 'character', name: '陈山·官服', prompt: '陈山，官服', base: 'a1' },
+  ] })
+  f.client.job.mockImplementation(async id => job(id, 'failed'))
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-b2' })
+  await f.until(async () => f.notify.mock.calls.length > 0)
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+  expect((await f.card()).items[1]?.versions[0]).toMatchObject({ state: 'failed', reason: '定妆图没出成，这张没提交，没花钱' })
+  expect(f.notify.mock.calls[0]?.[1]).toContain('0 张出好，2 张没出成')
+
+  // The main look is made this time, and the balance runs out before the other one.
+  f.client.job.mockImplementation(async id => job(id, 'running'))
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-b3' })
+  f.client.submit.mockRejectedValue(new Error('余额不足'))
+  f.client.job.mockImplementation(async id => job(id, 'done'))
+  await f.until(async () => (await f.card()).items[1]?.versions[1]?.state === 'failed')
+  expect(f.client.submit).toHaveBeenCalledTimes(3)
+})
+
+it('takes as a base only another asset that has none of its own, and forgets it with that asset', async () => {
+  const f = await fixture()
+  const main = { category: 'character', name: '陈山', prompt: 'p' }, other = { category: 'character', name: '陈山·官服', prompt: 'p' }
+  await f.call('muse_asset_card', { project: 'drama', items: [main, { ...other, base: 'a1' }] })
+  expect((await f.card()).items[1]?.base).toBe('a1')
+  expect(JSON.stringify(await f.raw('muse_asset_card', { project: 'drama', items: [{ ...main, base: '陈山·官服' }] }))).toMatch(/主造型/)
+  expect(JSON.stringify(await f.raw('muse_asset_card', { project: 'drama', items: [{ ...other, base: '没有这个人' }] }))).toMatch(/资产卡里没有 base/)
+  await f.call('muse_asset_card', { project: 'drama', items: [{ ...other, base: '' }] })
+  expect((await f.card()).items[1]).not.toHaveProperty('base')
+  await f.call('muse_asset_card', { project: 'drama', items: [{ ...other, base: '陈山' }] })
+  await f.call('muse_asset_card', { project: 'drama', remove: ['a1'] })
+  expect((await f.card()).items[0]).not.toHaveProperty('base')
 })
 
 it('records nothing when the owner does not agree', async () => {
