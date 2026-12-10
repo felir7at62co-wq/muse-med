@@ -13,6 +13,7 @@ import {manages,canSee,sharesDepartment} from './access.mjs';
 import {walletState} from './quota-people.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
+import {projectRows,addStartedProject} from './project-table.mjs';
 import {stateOf,claimKeyOf,claimKeyReader,OFFICIAL_KINDS} from './scripts.mjs';
 import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask,todayOf} from './tasks.mjs';
 
@@ -118,6 +119,7 @@ export function taskForClaim(ctx,{scriptId,title,account,group:held,via='web'}){
   if(group&&groups.has(group))for(const task of rows)if(task.group!==group)moveTaskRow(ctx,{task,group,checks});
   return null;
  }
+ addStartedProject(ctx.state,{name:title,creator:account,at:ctx.now});
  // A row the table refuses (a title it cannot take) leaves the claim as it is; the caller logs it.
  try{return createTask(ctx.state,{actor:ctx.me.id,via,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
  catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}
@@ -154,8 +156,9 @@ export function startedReader(ctx){
 /**
  * Who opens which project (owner 11-28): a project belongs to the department of whoever made its first record, and
  * everyone in that department, sub-departments included, opens it; the owner and full administrators open all; a lead
- * opens the projects their members started; someone the task table puts on a drama (编辑, 生成, 资产师) opens that one
- * project even from another department. Tagging a generation with a project's name opens nothing.
+ * opens the projects their members started; someone the task table or the project table puts on a drama (编辑, 生成,
+ * 资产师, 负责人, 成员) opens that one project even from another department. Tagging a generation with a project's name
+ * opens nothing.
  * @param {object} ctx Request context.
  * @returns {(project:{name:string,creator:string|null})=>boolean} Check for `listProjects` and `projectDetail`.
  */
@@ -163,6 +166,7 @@ export function projectOpener(ctx){
  if(manages(ctx.scope))return ()=>true;
  const members=ctx.org.current()?.members??[],byId=new Map(members.map(member=>[member.id,member])),me=byId.get(ctx.me.id);
  const assigned=new Set(allTasks(ctx.state).filter(task=>[task.editor,...task.gens,task.asset].includes(ctx.me.id)).map(task=>task.project||task.title));
+ for(const row of projectRows(ctx.state))if(row.owner===ctx.me.id||row.members.some(item=>item.id===ctx.me.id))assigned.add(row.name);
  return ({name,creator})=>assigned.has(name)||creator!==null&&(creator===ctx.me.id||!!ctx.scope.sees?.has(creator)||sharesDepartment(me,byId.get(creator)));
 }
 

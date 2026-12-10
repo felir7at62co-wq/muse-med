@@ -69,6 +69,7 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
+import {projectTableSchema,addStartedProject} from './project-table.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
 import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
@@ -173,7 +174,7 @@ const ACCESS_ACTIONS=['disable','enable','signout'];
 const ACCESS_REFUSALS={forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
 const accessNotice=(action,count)=>({disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema,projectTableSchema];
 
 /**
  * Who is asking and what they may see.
@@ -1160,6 +1161,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const data=JSON.parse(found.data_json),fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
    try{
     const made=transaction(state,()=>{const row=createTaskRow(ctx,{fields});takeCandidate(state,{day,key,actor:ctx.me.id,task:row.id,now:ctx.now});return row;});
+    addStartedProject(state,{name:found.title,creator:ctx.me.id,at:ctx.now});
     redirect(res,base+'/tasks#t'+made.id);
    }catch(error){
     if(error?.message!=='taken')throw error;

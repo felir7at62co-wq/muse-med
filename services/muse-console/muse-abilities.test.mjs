@@ -891,7 +891,7 @@ test('daily edits ask no card, while deleting, dropping a tag and the data stati
  const confirmOf=name=>shown(admin.get(name)).confirm;
  const daily=['scripts.claim','scripts.release','scripts.task','scripts.assign','scripts.shelve','scripts.finalize','scripts.unfinal','scripts.save','scripts.lineage',
   'tasks.candidates.start','tasks.candidates.build','tasks.create','tasks.edit','tasks.again','tasks.tags','tasks.undo','tasks.restore','feedback.handle','feedback.archive',
-  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo','data.reserve.add','data.reserve.remove'];
+  'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo','data.reserve.add','data.reserve.remove','projects.add','projects.edit','projects.undo'];
  for(const name of daily){
   assert.equal(confirmOf(name),'none',name);
   assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);
@@ -1192,4 +1192,28 @@ test('feedback JSON keeps the names and masked identity fields after handle and 
   shown(own);
   shown((await app.call('tok-own',list)).value.result.items[0]);
  }finally{await app.close();stub.server.close();}
+});
+
+test('Muse adds a project, changes it by names as one batch, and undoes it',async()=>{
+ const fixture=await readFixture();
+ try{
+  const user=fixture.contextOfViewer('u2'),list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  await list.get('projects.add').commit(user,await list.get('projects.add').plan(user,{name:'新戏'}));
+  const read=await list.get('projects.list').run(user,{});
+  assert.ok(read.statuses.includes('审核中'));
+  assert.equal(read.projects.find(project=>project.name==='新戏').table.version,1);
+  assert.equal((await list.get('projects.detail').run(user,{name:'新戏'})).table.version,1,'a drama with no records yet is read from the table');
+  const name=user.names.nameOf('u3');
+  const plan=await list.get('projects.edit').plan(user,{rows:[{name:'新戏',version:1,fields:{status:'审核中',owner:name,members:[{name,role:'编辑'}],episodes:60}}]});
+  assert.match(plan.card,/《新戏》进度：审核中/);
+  const saved=await list.get('projects.edit').commit(user,plan);
+  await assert.rejects(()=>list.get('projects.edit').commit(user,plan),error=>error.code==='conflict');
+  const log=await list.get('projects.log').run(user,{name:'新戏'});
+  assert.equal(log.entries[0].via,'muse');
+  await list.get('projects.undo').commit(user,await list.get('projects.undo').plan(user,{batch:saved.batch}));
+  const back=(await list.get('projects.list').run(user,{})).projects.find(project=>project.name==='新戏').table;
+  assert.equal(back.status,null);
+  assert.equal(back.owner,null);
+  await assert.rejects(()=>list.get('projects.edit').plan(user,{rows:[{name:'新戏',version:3,fields:{status:'没有这个'}}]}),error=>error.code==='invalid');
+ }finally{fixture.close();}
 });

@@ -68,6 +68,16 @@ export function scriptOfProject(state,name){
 const FIRST_RECORD=`SELECT project,account_id FROM (SELECT project,account_id,ROW_NUMBER() OVER (PARTITION BY project ORDER BY started_at,id) AS n FROM generations WHERE project IS NOT NULL) WHERE n=1`;
 const creatorsOf=db=>new Map(db.prepare(FIRST_RECORD).all().map(row=>[row.project,row.account_id]));
 const creatorOf=(db,project)=>db.prepare(`${FIRST_RECORD} AND project=?`).get(project)?.account_id??null;
+/**
+ * Each project's first record: who made it and when.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @returns {{name:string,creator:string|null,at:number}[]} One per project with records.
+ */
+export function projectOrigins(db){
+ if(!generationsConnected(db))return [];
+ return db.prepare(`SELECT project name,account_id creator,started_at at FROM (SELECT project,account_id,started_at,ROW_NUMBER() OVER (PARTITION BY project ORDER BY started_at,id) AS n
+  FROM generations WHERE project IS NOT NULL AND project!='') WHERE n=1`).all();
+}
 const opener=(scope,opens)=>{
  if(scope.all)return ()=>true;
  if(typeof opens!=='function')throw new TypeError('opens is required for a viewer who does not see everything');

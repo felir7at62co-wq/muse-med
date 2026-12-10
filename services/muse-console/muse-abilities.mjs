@@ -40,6 +40,8 @@ import {stationReserve,readReserve,filterReserve,addPick,removePick,listPicks,ma
 import {dramaKey} from './scripts.mjs';
 import {categoryId} from './categories.mjs';
 import {heldFor} from './exams.mjs';
+import {PROJECT_FIELDS,addStartedProject} from './project-table.mjs';
+import {projectTableOf,projectLogFor,resolveProjectFields,valueWords,editProjects,addProject,undoProject} from './project-data.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -230,6 +232,8 @@ function handedOver(){
 // logged and the opposite ability puts it back. Deleting, moving money and the release list still ask a card.
 const DIRECT='不弹卡，按账号权限直接做；做完说一句改了什么，管理台里能改回来。不确定是谁要的就先问。';
 const RESTORE_CHECK='恢复前先看有没有别人更新的改动，有就先问。';
+// The project table has no page yet, so its changes are undone through the interface rather than in the console.
+const PROJECT_DIRECT='不弹卡，按账号权限直接做；做完说一句改了什么，用 projects.undo 能撤回。不确定是谁要的就先问。';
 
 /**
  * Every ability Muse could be offered, by name. A read has `run(ctx, args)`; a change has `plan(ctx, args)` answering
@@ -440,26 +444,40 @@ export function abilitiesFor(reach){
   args:{},
   run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
-  summary:'每个项目：参与的成员、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和现在到哪个阶段。'
-   +'项目归做出它第一条记录的人所在的部门：同部门的人、分到这一行任务的人和组长能看，管理员看全部。金额单位是分。',
-  args:{stage:'只看某个阶段：0 待排、1 剧本、2 资产、3 出片'},
+  summary:'项目表是新表，管理台里它的页面还没上线：本人说「任务表」时用 tasks.*，说「项目表」时用 projects.*。一部剧一项。`table` 是表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
+   +'外面几项是系统算的：出过图或片的人、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和做到哪一步。进度的可选值在 statuses。改表用 projects.edit。'
+   +'项目归做出它第一条记录的人所在的部门：同部门的人、负责人和成员、组长能看，管理员看全部。金额单位是分。',
+  args:{status:'只看某个进度，比如 审核中',group:'只看某个组，写组名',company:'只看某个公司，写公司名',q:'只看剧名里带这几个字的',stage:'只看系统算到某一步的：0 待排、1 剧本、2 资产、3 出片'},
   run:async(ctx,args)=>{
-   const data=projectsOf(ctx);
-   const stage=Number.isInteger(args.stage)?args.stage:null;
-   return {connected:data.connected,
-    projects:data.projects.filter(project=>stage===null||project.stage===stage).map(project=>({...project,members:namesOf(ctx,project.members)})),
+   const table=projectTableOf(ctx),data=projectsOf(ctx),found=new Map(data.projects.map(project=>[project.name,project]));
+   const stage=Number.isInteger(args.stage)?args.stage:null,word=key=>typeof args[key]==='string'?args[key].trim():'';
+   const rows=table.rows.filter(row=>(!word('status')||row.status?.name===word('status'))&&(!word('group')||row.group?.name===word('group'))
+    &&(!word('company')||row.company?.name===word('company'))&&(!word('q')||row.name.includes(word('q')))&&(stage===null||found.get(row.name)?.stage===stage));
+   return {connected:data.connected,statuses:table.statuses.map(choice=>choice.name),
+    projects:rows.map(row=>{
+     const project=found.get(row.name);
+     return {name:row.name,...project?{...project,members:namesOf(ctx,project.members)}:{},table:tableRowOf(ctx,row)};
+    }),
     unassigned:data.unassigned===null?null:{...data.unassigned,members:namesOf(ctx,data.unassigned.members)}};
   }});
+ add({name:'projects.log',kind:'read',title:'项目：改动记录',asker:'account',
+  summary:'项目表最近谁改了什么，一批一项，新的在前；via 是 muse 的是 Muse 改的，undoneBy 有值的已经撤回过。撤回用 projects.undo 带 batch。',
+  args:{name:'只看某部剧，写剧名'},
+  run:async(ctx,args)=>({entries:projectLogFor(ctx,{name:typeof args.name==='string'&&args.name?args.name.slice(0,100):null}).slice(0,100).map(({actor,...entry})=>entry)})});
  add({name:'projects.detail',kind:'read',title:'项目：一个',asker:'account',
-  summary:'一个项目：成员、按用途分的图片数量和各取几张、每集出了几个片、最近生成的记录、每个人花了多少。'
-   +'名字要和项目页上的写法一字不差。金额单位是分。',
+  summary:'一个项目。`table` 是项目表里这一行（字段同 projects.list）；外面几项是系统算的：出过图或片的人、按用途分的图片数量和各取几张、每集出了几个片、最近生成的记录、每个人花了多少。'
+   +'还没出过图和视频的剧只有 `table`。名字要和项目页上的写法一字不差。金额单位是分。',
   args:{name:'项目名'},
   run:async(ctx,args)=>{
    const name=typeof args.name==='string'?args.name.slice(0,100):'';
+   const row=projectTableOf(ctx).rows.find(item=>item.name===name);
    const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
-   if(found===null)throw fail('not_found');
+   if(found===null){
+    if(row===undefined)throw fail('not_found');
+    return {name,table:tableRowOf(ctx,row)};
+   }
    const project=ctx.readsScripts?found:{...found,script:null,scriptHidden:true};
-   return {...project,members:namesOf(ctx,project.members),
+   return {...project,members:namesOf(ctx,project.members),...row?{table:tableRowOf(ctx,row)}:{},
     images:Object.fromEntries(Object.entries(project.images).map(([purpose,list])=>[purpose,{count:list.length,refs:list.slice(0,5).map(item=>item.ref)}])),
     records:project.records.map(row=>({...row,account:ctx.names.nameOf(row.account)}))};
   }});
@@ -976,7 +994,9 @@ add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工
  commit:async(ctx,plan)=>{
   // The page's own order: the row and the candidate's mark are one change, so a race leaves neither.
   try{
-   return {...transaction(ctx.state,()=>{const row=taskActions.createTaskRow(ctx,{fields:plan.fields});takeCandidate(ctx.state,{day:plan.day,key:plan.key,actor:ctx.me.id,task:row.id,now:ctx.now});return row;})};
+   const made=transaction(ctx.state,()=>{const row=taskActions.createTaskRow(ctx,{fields:plan.fields});takeCandidate(ctx.state,{day:plan.day,key:plan.key,actor:ctx.me.id,task:row.id,now:ctx.now});return row;});
+   addStartedProject(ctx.state,{name:plan.fields.title,creator:ctx.me.id,at:ctx.now});
+   return {...made};
   }catch(error){if(error?.message==='taken')throw fail('conflict');throw error;}
  }});
 add({name:'tasks.candidates.build',kind:'change',title:'任务表：重拼候选单',asker:'owner',card:false,
@@ -1058,6 +1078,39 @@ add({name:'tasks.restore',kind:'change',title:'任务表：恢复到一个改动
    card:[`恢复任务表：${set===null?`任务 ${args.task}`:`标签「${TAG_SETS[set]}」`}`,`回到批次 ${batch} 之前。`].join('\n')};
  },
  commit:async(ctx,plan)=>({...taskActions.restoreTaskEntry(ctx,{batch:plan.batch,set:plan.set,task:plan.task})})});
+
+add({name:'projects.edit',kind:'change',title:'项目：改项目表',asker:'owner',card:false,
+ summary:'改项目表的进度、负责人、成员、开工、交付日、集数。一次能改很多部，算一批，能整批撤回；有一部改不了就一部都不改。'
+  +'每部带上 projects.list 里读到的 table.version，这期间别人改过就回 conflict，重新读了再改。'+PROJECT_DIRECT,
+ args:{rows:'数组，每项 {name:剧名, version:读到的版本, fields:{status:进度名, owner:人的全名, members:[{name:人的全名, role:"编辑"、"生成" 或 "资产师"}], start:"2026-12-10", due:"2026-12-20", episodes:60}}。fields 里只写要改的；写空字符串是清掉；members 写改完以后的全部成员'},
+ plan:async(ctx,args)=>{
+  const rows=Array.isArray(args.rows)?args.rows:[];
+  if(!rows.length||rows.length>100)throw fail('invalid');
+  const edits=projectTableCall(()=>rows.map(row=>({name:String(row?.name??''),version:Number(row?.version),changes:resolveProjectFields(ctx,row?.fields)})));
+  const lines=edits.slice(0,12).map(edit=>`《${edit.name}》${Object.entries(edit.changes).map(([field,value])=>`${PROJECT_FIELDS[field]}：${valueWords(ctx,field,value)}`).join('，')}`);
+  return {do:'projects.edit',edits,card:[`改项目表：${edits.length} 部`,...lines].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...projectTableCall(()=>editProjects(ctx,{edits:plan.edits,via:'muse'}))})});
+
+add({name:'projects.add',kind:'change',title:'项目：新建',asker:'owner',card:false,
+ summary:'在项目表里新建一部还没出过图和视频的剧；出过的剧本来就在表里。'+PROJECT_DIRECT,
+ args:{name:'剧名'},
+ plan:async(ctx,args)=>{
+  const name=typeof args.name==='string'?args.name.trim():'';
+  if(!name||[...name].length>100)throw fail('invalid');
+  return {do:'projects.add',name,card:`新建项目：${name}`};
+ },
+ commit:async(ctx,plan)=>({...projectTableCall(()=>addProject(ctx,{name:plan.name,via:'muse'}))})});
+
+add({name:'projects.undo',kind:'change',title:'项目：撤回一批改动',asker:'owner',card:false,
+ summary:'把项目表的一批改动改回去，批次号从 projects.log 里拿。后来又改过的字段撤不了，回 conflict。'+RESTORE_CHECK+PROJECT_DIRECT,
+ args:{batch:'批次号'},
+ plan:async(ctx,args)=>{
+  const batch=Number(args.batch);
+  if(!Number.isSafeInteger(batch)||batch<1)throw fail('invalid');
+  return {do:'projects.undo',batch,card:`撤回项目表的第 ${batch} 批改动`};
+ },
+ commit:async(ctx,plan)=>({...projectTableCall(()=>undoProject(ctx,{batch:plan.batch,via:'muse'}))})});
 
 // A tag edit goes without a card; dropping a tag is a deletion, so it is its own ability and asks one.
 const tagPlan=(args,name,actions)=>{
@@ -1240,6 +1293,25 @@ function departmentOf(ctx,value){
  if(typeof value!=='string'||value==='')return undefined;
  const known=ctx.names.departmentOptions;
  return known.some(([id])=>id===value)?value:known.find(([,name])=>name===value)?.[0]??value;
+}
+
+// One row of the project table with people and places by name.
+const tableRowOf=(ctx,row)=>({version:row.version,status:row.status?.name??null,owner:row.owner?ctx.names.nameOf(row.owner):null,
+ members:row.members.map(item=>({name:ctx.names.nameOf(item.id),role:item.role||null})),start:row.start,due:row.due,episodes:row.episodes,
+ group:row.group?.name??null,company:row.company?.name??null,overdue:row.overdue,mayEdit:row.mayEdit});
+
+// The project table's refusals as the interface answers them.
+function projectTableCall(run){
+ try{return run();}
+ catch(error){
+  const code=String(error?.message??'');
+  if(['version_changed','project_exists','changed_since','already_undone'].includes(code))throw fail('conflict',code+(error.project?`：${error.project}`:''));
+  if(code==='project_not_found'||code==='batch_not_found')throw fail('not_found',code);
+  if(code==='forbidden')throw fail('forbidden',error.project);
+  if(code==='unknown_person'||code==='ambiguous_person')throw fail('invalid',`${code}：${error.person}`);
+  if(code.startsWith('invalid_'))throw fail('invalid',code);
+  throw error;
+ }
 }
 
 /**
