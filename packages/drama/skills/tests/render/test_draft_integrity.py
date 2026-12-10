@@ -354,6 +354,16 @@ class NativeMaterialDurationTests(unittest.TestCase):
             json.loads(result.read_text(encoding='utf-8')), self.durations))
         self.assertEqual(self.document, before)
 
+    def test_whole_millisecond_readback_of_a_fractional_source_is_accepted(self):
+        self.durations[self.source] = 4_041_667
+        self.row['metadata']['duration_us'] = 4_041_000
+        self.assertIsNone(self.verify())
+        for duration in (4_040_000, 4_042_000, 4_041_666):
+            with self.subTest(duration=duration):
+                self.row['metadata']['duration_us'] = duration
+                with self.assertRaisesRegex(ValueError, '完整源时长不一致'):
+                    self.verify()
+
     def test_three_second_or_other_incomplete_source_duration_is_rejected(self):
         for duration in (3_000_000, 2_000_000, 8_099_999, 8_100_001):
             with self.subTest(duration=duration):

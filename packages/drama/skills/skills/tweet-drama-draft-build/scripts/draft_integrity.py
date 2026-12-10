@@ -167,14 +167,24 @@ def _source_bounds(durations, selected, label):
     return bounds
 
 
+def _keeps_source_duration(saved, measured):
+    """Whether ``saved`` is the probed duration, or that value with the part under one millisecond dropped.
+
+    Jianying keeps media time in milliseconds, so a 24 fps source probed at
+    4041667 microseconds can read back as 4041000. A longer value never passes.
+    """
+    return saved in (measured, measured // 1000 * 1000)
+
+
 def verify_native_material_durations(document, source_durations):
     """Require read-only native resource metadata to retain each complete source.
 
     ``source_durations`` maps selected video paths to measured positive integer
     microseconds. A native ``xmldraft`` readback must report ``written: false``
     and include every selected path. Every matching video record, including
-    repeated uses of one file, must retain its complete source duration. Native
-    integral floats are accepted; missing, fractional or non-finite values fail.
+    repeated uses of one file, must retain its complete source duration, either
+    exactly or truncated to whole milliseconds. Native integral floats are
+    accepted; missing, fractional or non-finite values fail.
     Unselected resources are ignored, and this function changes no input data.
     """
     if (not isinstance(document, dict) or document.get('protocol') != 'xmldraft'
@@ -214,8 +224,9 @@ def verify_native_material_durations(document, source_durations):
         if (type(duration) not in (int, float) or duration <= 0
                 or (isinstance(duration, float) and (not math.isfinite(duration) or not duration.is_integer()))):
             raise ValueError('原生素材 duration_us 必须是有限正整数微秒')
-        if duration != measured[key]:
-            raise ValueError('原生素材 duration_us 与探测的完整源时长不一致')
+        if not _keeps_source_duration(duration, measured[key]):
+            raise ValueError(f'原生素材 duration_us 与探测的完整源时长不一致：草稿里是 {int(duration)}，'
+                             f'探测到 {measured[key]}（微秒）')
         seen.add(key)
     if seen != set(measured):
         raise ValueError('原生素材回读未包含所有选定正文视频')
@@ -262,7 +273,7 @@ def verify_embedded_source_ranges(content, selected_paths, source_durations=None
         if material.get('type', 'video') != 'video':
             raise ValueError('选定正文视频材料被保存为非视频类型')
         duration = _positive_duration(material.get('duration'), '选定正文视频 material.duration')
-        if measured is not None and duration != measured[key]:
+        if measured is not None and not _keeps_source_duration(duration, measured[key]):
             raise ValueError('选定正文视频 material.duration 与探测的完整源时长不一致')
         body[identifier] = (key, duration)
     if any(all_ids[identifier] != 1 for identifier in body):

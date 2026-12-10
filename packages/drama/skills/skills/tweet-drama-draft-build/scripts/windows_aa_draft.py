@@ -196,6 +196,9 @@ def native_ratio(width: int, height: int) -> str:
     raise ValueError('The installed Jianying CLI cannot configure this custom aspect ratio')
 
 
+FONT_BY_HAND = '处理办法：在剪映里打开这份草稿，全选字幕，手动换成要用的字体后再导出。'
+
+
 def native_font_choice(name: str | None, *, required: bool) -> dict:
     """Select one manifest-verified bundled font file; the installed CLI has no font argument."""
     choice = subtitle_font_request(name, 'aa-jianying', required=required)
@@ -205,11 +208,12 @@ def native_font_choice(name: str | None, *, required: bool) -> dict:
         local = draft_fonts.resolve_managed_font(name)
     except (OSError, ValueError) as error:
         choice.update(status='resourceUnavailable', warnings=[
-            f'请求字体“{name}”的随包资源不可用：{error}；保留待修草稿，禁止交付。'])
+            f'请求字体“{name}”的随包资源不可用：{error}；保留待修草稿，禁止交付。{FONT_BY_HAND}'])
         return choice
     if local is None:
         choice['warnings'] = [f'请求字幕字体“{name}”；随包字体目录中没有该字族的受管文件，aa-jianying 无法绑定，'
-                              '草稿保留为待修候选，禁止交付。未下载或安装字体。']
+                              '草稿保留为待修候选，禁止交付。未下载或安装字体。' + FONT_BY_HAND
+                              + '能自动绑定的随包字体名只有“朱雀仿宋（预览测试版）”和“Noto Sans CJK SC”，系统字体绑定不了。']
         return choice
     choice.update(local, resolved=name, binding='local_file', status='localFilePending', warnings=[])
     return choice
@@ -855,7 +859,7 @@ def bind_saved_subtitle_font(plan: dict, result: dict, choice: dict) -> dict:
     except (OSError, UnicodeError, ValueError) as error:
         failed['status'] = 'savedContentOpaque'
         failed['warnings'].append(f'剪映保存的 draft_content.json 无法按 JSON 读取（{error}），未写入字幕字体引用；'
-                                  '候选已保留为待修，禁止交付。')
+                                  '候选已保留为待修，禁止交付。' + FONT_BY_HAND)
         return failed
     try:
         retained = draft_fonts.retain_managed_font(choice, draft)
@@ -869,7 +873,7 @@ def bind_saved_subtitle_font(plan: dict, result: dict, choice: dict) -> dict:
             raise ValueError('回读的 draft_content.json 与写入内容不一致')
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         failed['status'] = 'bindingFailed'
-        failed['warnings'].append(f'随稿字体写入剪映草稿失败：{error}；候选已保留为待修，禁止交付。')
+        failed['warnings'].append(f'随稿字体写入剪映草稿失败：{error}；候选已保留为待修，禁止交付。{FONT_BY_HAND}')
         return failed
     checked = draft_fonts.verify_saved_subtitle_font(saved, retained, expected_subtitle_count=len(plan['native_subtitles']))
     checked['native_patch'] = patch
