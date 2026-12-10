@@ -6,7 +6,7 @@
  * A clip is one generated video covering one or more adjacent shots of an episode, with its trace: who asked, through which
  * entrance, the prompt as sent, the model and parameters, the asset versions used, the quote and the cost. Clips are never
  * deleted; a regeneration is a new clip that names the one it `replaces`. A clip that finishes `done` becomes the chosen clip
- * of every shot it covers, so a new take lands in place; people can choose an older one again. A 剧变 task someone started on
+ * of each shot it covers that has none yet; a shot that already has one keeps it until someone chooses another. A 剧变 task someone started on
  * the 剧变 website is recorded by the gateway's 剧变 copy as an unmatched clip (`via: jubian_web`) with no shots and, when the
  * episode is unknown, no episode.
  */
@@ -520,7 +520,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   },
   /**
    * Move a clip forward: state, reason, cost, media and length. Identity fields never change; states only move forward.
-   * A clip that becomes `done` is chosen for every live shot it covers.
+   * A clip that becomes `done` is chosen for each live shot it covers that has no chosen clip yet.
    * @param {string} id Clip id.
    * @param {object} fields `{state?, reason?, cost_fen?, cost_state?, media?, seconds?, sub_task_id?}`.
    * @returns {object} The updated clip.
@@ -548,7 +548,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
     run('UPDATE clips SET state=?,reason=?,cost_fen=?,cost_state=?,media_json=?,seconds=?,jubian_json=?,finished_at=?,updated_at=? WHERE id=?',
      next.state,next.reason,next.cost_fen,next.cost_state,next.media_json,next.seconds,next.jubian_json,next.finished_at,time,id);
     const shots=parse(row.shots_json,[]);
-    if(next.state==='done'&&row.state!=='done')for(const shot of shots)run('UPDATE shots SET chosen_clip=?,rev=rev+1,updated_at=? WHERE id=? AND deleted_at IS NULL',id,time,shot);
+    if(next.state==='done'&&row.state!=='done')for(const shot of shots)run('UPDATE shots SET chosen_clip=?,rev=rev+1,updated_at=? WHERE id=? AND deleted_at IS NULL AND chosen_clip IS NULL',id,time,shot);
     if(shots.length)touchShotPage(row.episode_id);
     touchProject(row.project_id,time);
    });

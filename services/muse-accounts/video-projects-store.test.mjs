@@ -73,7 +73,7 @@ test('a clip covers adjacent shots of one episode that the account may change',(
  refused(()=>store.checkTarget({account:'amy',project_id:project.id,episode_id:other.id,shot_ids:[shots[0].id]}),'invalid');
 });
 
-test('our clip moves forward, lands in place when done, and keeps its trace',()=>{
+test('our clip moves forward, is chosen only where no clip is chosen yet, and keeps its trace',()=>{
  const store=fresh();
  const {project,episode,shots}=episodeWithShots(store,3);
  const clip=store.insertClip({entrance:'ours',job_id:'gj_0123456789abcdef',account:'amy',via:'muse',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id],
@@ -102,6 +102,13 @@ test('our clip moves forward, lands in place when done, and keeps its trace',()=
  view=store.getEpisode(episode.id);
  assert.equal(view.shots[0].chosen.id,clip.id);assert.equal(view.shots[0].latest.state,'failed');assert.equal(view.shots[0].clips,2);
  assert.deepEqual(store.listClips({shot_id:shots[0].id}).map(item=>item.id),[again.id,clip.id]);
+ const later=store.insertClip({entrance:'ours',job_id:'gj_00000000bbbbbbbb',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[2].id],replaces:clip.id});
+ store.updateClip(later.id,{state:'done',media:{tos_key:'muse-gen/out/2026-12/gj_00000000bbbbbbbb/0.mp4'}});
+ view=store.getEpisode(episode.id);
+ assert.equal(view.shots[1].chosen.id,clip.id,'a shot that has a chosen clip keeps it');
+ assert.equal(view.shots[2].chosen.id,later.id,'a shot with none takes the first clip done');
+ store.chooseClip(shots[1].id,later.id);
+ assert.equal(store.getEpisode(episode.id).shots[1].chosen.id,later.id,'a person can still choose the newer one');
 });
 
 test('a 剧变 clip is recorded with its task ids and is never charged here',()=>{
