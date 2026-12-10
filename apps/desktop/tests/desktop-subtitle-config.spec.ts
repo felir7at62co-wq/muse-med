@@ -10,7 +10,7 @@ it.each(['creation', 'short-drama'])('provides the approved native subtitle styl
   const rows = yaml.load(source, { schema: entryListSchema }) as EntryOptions[]
   const tools: unknown = rows.find(row => row.id === 'local-episode-tools')?.config
   if (!Array.isArray(tools)) throw new Error('Missing local episode tools')
-  const config = (tools as EntryOptions[]).find(row => row.id === 'tool-episode-render')?.config
+  const config: unknown = (tools as EntryOptions[]).find(row => row.id === 'tool-episode-render')?.config
   expect(config).toMatchObject({
     defaultSubtitleVisual: { schema_version: 1, reference_width: 480, reference_height: 854,
       font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9 },
