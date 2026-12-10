@@ -133,6 +133,39 @@ describe('desktop development project', () => {
     expect(descriptor.sharedPackages).toContainEqual({ name: 'unhoisted', version: '1.2.3', path: 'node_modules/unhoisted' })
   })
 
+  it('links a community dependency that only the checkout root installs, as pnpm does not hoist a direct dependency', () => {
+    const root = temporaryRoot()
+    const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
+    const cliDir = join(root, 'cli')
+    const hostDir = join(root, 'host')
+    const dependencyDir = join(root, 'hoisted')
+    mkdirSync(cliDir)
+    mkdirSync(join(hostDir, 'lib'), { recursive: true })
+    mkdirSync(dependencyDir)
+    writeFileSync(join(cliDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3' }))
+    writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3' }))
+    writeFileSync(join(hostDir, 'lib/index.js'), '')
+    const native = join(repositoryRoot, 'node_modules', 'native-binding')
+    mkdirSync(native, { recursive: true })
+    writeFileSync(join(native, 'package.json'), JSON.stringify({ name: 'native-binding', version: '3.1.1', main: 'index.js' }))
+    writeFileSync(join(native, 'index.js'), 'module.exports = 7\n')
+    const source = join(repositoryRoot, 'third_party/plugins')
+    const manifest = { name: 'muse-native-user', version: '1.0.0', main: 'lib/index.js', dependencies: { 'native-binding': '3.1.1' } }
+    writeFileSync(join(source, 'owned-downloads.json'), JSON.stringify({ 'muse-native-user': { version: '1.0.0' } }))
+    mkdirSync(join(source, 'muse-native-user'))
+    writeFileSync(join(source, 'muse-native-user/package.json'), JSON.stringify(manifest))
+    const build = join(root, 'build')
+    const directory = join(build, 'package')
+    mkdirSync(join(directory, 'lib'), { recursive: true })
+    writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest))
+    writeFileSync(join(directory, 'SOURCE.json'), JSON.stringify({ hostVersion: '1.2.3' }))
+    writeFileSync(join(directory, 'lib/index.js'), 'module.exports = require("native-binding") + 1\n')
+    c({ sync: true, gzip: true, cwd: build, file: join(communityArtifactsDir, 'muse-native-user-1.0.0.tgz') }, ['package'])
+    const projectDir = prepareDevelopmentProject({ repositoryRoot, communityArtifactsDir, cliDir, hostDir, dependencyDir,
+      projectDir: join(root, 'development'), release: release(), target: 'mac-arm64' })
+    expect(createRequire(join(projectDir, 'package.json'))('muse-native-user')).toBe(8)
+  })
+
   it.each([
     ['dsh-ffmpeg', 'sources.json'],
     ['muse-hongguo-download', 'owned-downloads.json'],

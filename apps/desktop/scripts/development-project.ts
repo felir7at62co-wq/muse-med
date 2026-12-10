@@ -248,8 +248,13 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
           pkg.dependencies.push([dependency, join(destinationModules, dependency)])
           continue
         }
+        // pnpm hoists transitive packages into dependencyDir; a direct dependency of the checkout root (koffi in a
+        // fresh install) is linked only in the root's own node_modules.
         const tool = join(sourceRoot, 'toolchain', 'node_modules', dependency)
-        const target = !dependency.startsWith('@deepseek-ai/') && existsSync(tool) ? tool : join(options.dependencyDir, dependency)
+        const hoisted = join(options.dependencyDir, dependency)
+        const direct = join(options.repositoryRoot, 'node_modules', dependency)
+        const target = !dependency.startsWith('@deepseek-ai/') && existsSync(tool) ? tool
+          : existsSync(hoisted) || !existsSync(direct) ? hoisted : direct
         if (!existsSync(target) || !satisfies(readManifest(join(target, 'package.json')).version ?? '', version)) {
           throw new Error(`desktop development: missing pinned community dependency ${dependency}@${version}; run pnpm run dev:desktop`)
         }
