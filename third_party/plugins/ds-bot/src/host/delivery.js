@@ -14,7 +14,7 @@ export function install(rt) {
     return resolved.agent
   }
 
-  const headerFor = (role, fromName, roomName, audience, note = 'new message', deferred = false, { resumed = false, retried = false, resent = false, abandoned = false, restarted = false, asker } = {}) => {
+  const headerFor = (role, fromName, roomName, audience, note = 'new message', deferred = false, { resumed = false, retried = false, resent = false, abandoned = false, restarted = false, asker, midTurn = false } = {}) => {
     // What came back for work another Bot gave this one says where its answer goes.
     const goesOn = asker === undefined ? '' : ` · for the work ${asker} asked you for; your answer goes to ${asker} once everything you handed on is back`
     // A wait the user gave up reads as its own thing: the other Bot never answered.
@@ -41,6 +41,11 @@ export function install(rt) {
     if (role === 'secret') return '[Secret card]'
     if (role === 'notice') return `[Team notice from Muse · ${note}]`
     if (audience === 'user') return `[Message from ${fromName} · the user sees your reply here]`
+    // A request read in the middle of a task joins it and is answered in a turn of its own
+    // (turns.js); a Bot not told so answers it in the task's text, which goes to the task's
+    // asker. The header is written before the target reads it, and the running turn can end
+    // first, so it states the condition.
+    if (midTurn) return `[Message from ${fromName} · sent while you were working · if you read it in the middle of a task, that task's text answers only the request the task is for: you answer this message in a turn of its own after the task, so keep your answer to it until then and do not write it into that task's text]`
     return `[Message from ${fromName}]`
   }
 
@@ -115,6 +120,10 @@ export function install(rt) {
       ...(abandoned ? { abandoned: true } : {}),
     }
     const targetSessionId = sessionId ?? rt.chatOf(toId)
+    // A steered request joins a turn that a message already opened; one that reaches a turn
+    // no message opened yet claims that turn as its own trigger (turns.js).
+    const running = rt.live.get(targetSessionId)
+    const midTurn = steer && role === 'request' && audience !== 'user' && running?.turn !== undefined && running.opened === true
     // On disk before it goes out: a message the book could not keep is not sent, so none is
     // delivered with no record of it. A resend keeps the record it has; only a merged request
     // replaces it with its added text.
@@ -129,7 +138,7 @@ export function install(rt) {
     // queues for the next turn (see turns.js for how each is routed).
     const message = createUserMessage({
       content: [
-        { type: 'text', text: `${headerFor(role, fromName, room?.name, audience, note, deferred, { resumed, retried, resent, abandoned, restarted, asker })}\n${text}` },
+        { type: 'text', text: `${headerFor(role, fromName, room?.name, audience, note, deferred, { resumed, retried, resent, abandoned, restarted, asker, midTurn })}\n${text}` },
         ...images.map(attachment => ({ type: 'image', attachment })),
         ...files.map(attachment => ({ type: 'file', attachment })),
       ],

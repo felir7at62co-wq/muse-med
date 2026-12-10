@@ -1038,6 +1038,31 @@ test('a queued or user-facing message to a Bot that waits for the result is not 
   assert.equal(textOf(callsOf(agents, 'a')[0][1].content), '[Reply from Writer]\nWriter finished without a reply.')
 })
 
+// Feedback 420e48d2: Tester's request joined Writer's turn for Chief, so the turn's text goes to Chief alone.
+test('a request that reaches a working Bot, and a message back to its sender, say where the turn text goes and when that sender is answered', async (t) => {
+  const team = await start(threeBots())
+  t.after(team.stop)
+  const { agents, emit, tool } = team
+  const turns = turnTaker(agents, emit)
+  turns.userTurn('a', 'have Writer do it')
+  await tool('message_bot', { to: 'Writer', message: 'write the summary' }, 'a')
+  turns.end('a')
+  turns.take('b')
+  turns.userTurn('c', 'ask Writer about the data')
+  await tool('message_bot', { to: 'Writer', message: 'which year is the data?' }, 'c')
+  const steered = callsOf(agents, 'b').at(-1)[1]
+  assert.equal(textOf(steered.content), "[Message from Tester · sent while you were working · if you read it in the middle of a task, that task's text answers only the request the task is for: you answer this message in a turn of its own after the task, so keep your answer to it until then and do not write it into that task's text]\nwhich year is the data?")
+  emit('b', 'user/message', { content: steered.content, source: steered.source })
+  assert.equal(await tool('message_bot', { to: 'Tester', message: 'The data is from 2025.' }, 'b'), 'Not sent: nothing was delivered. Tester is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. The text this turn writes goes only to Chief, who asked for the work this turn is doing. Tester\'s request is answered in a turn of its own after this one: keep what you have for Tester until then, and do not write it into this turn\'s text. Finish the work of this turn and end your turn.')
+  assert.equal(Object.values(await worksIn(team)).find(work => work.to === 'b' && work.from === 'a').held, undefined)
+  turns.end('b', 'summary done')
+  await settled(() => callsOf(agents, 'a').length === 1)
+  assert.equal(textOf(callsOf(agents, 'a')[0][1].content), '[Reply from Writer]\nsummary done')
+  await settled(() => callsOf(agents, 'b').length === 3)
+  assert.match(textOf(callsOf(agents, 'b')[2][1].content), /^\[Message from Tester · you read it during your last task; answer it now\]\nwhich year is the data\?$/)
+  assert.equal(callsOf(agents, 'c').length, 0)
+})
+
 test('a stopped turn answers at once, and what it handed on comes back to it alone', async (t) => {
   const team = await start(threeBots())
   t.after(team.stop)

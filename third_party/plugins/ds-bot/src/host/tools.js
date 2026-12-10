@@ -369,10 +369,17 @@ export function install(rt) {
     const turn = rt.live.get(exec.agent?.id)
     const work = rt.workOf(turn?.info)
     const asker = rt.ownsWork(sender.id, work) ? rt.botOf(state.works[work].from) : undefined
-    // A request that joined the turn is answered in a later turn, and a queued or
-    // user-facing message is not an answer to this work.
-    const answers = asker !== undefined && args.reply_to !== 'user' && args.when !== 'queue' && rt.upstreamOf([work]).has(target.id)
-    if (!answers) return `${dropped} This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
+    // A queued or user-facing message is not an answer to this work.
+    const answersTarget = asker !== undefined && rt.upstreamOf([work]).has(target.id)
+    if (answersTarget && (args.reply_to === 'user' || args.when === 'queue')) return `${dropped} This turn is not answering that work, so there is nothing to attach the message to. Finish the work and end your turn; to ask ${target.name} something, end your turn with the question.`
+    // Otherwise the target waits for a request that joined this turn, which is answered in a later turn of its own;
+    // the refusal says where this turn's text goes, so the answer for the target stays out of it.
+    if (!answersTarget) {
+      const goes = asker === undefined
+        ? `The text this turn writes does not go to ${target.name}.`
+        : `The text this turn writes goes only to ${asker.name}, who asked for the work this turn is doing.`
+      return `${dropped} ${goes} ${target.name}'s request is answered in a turn of its own after this one: keep what you have for ${target.name} until then, and do not write it into this turn's text. Finish the work of this turn and end your turn.`
+    }
     const to = asker.id === target.id ? target.name : `${asker.name} as your answer, and reaches ${target.name} with ${asker.name}'s answer`
     // The turn's reply is all the text it wrote, so text from before this call goes up
     // in place of a kept message.
