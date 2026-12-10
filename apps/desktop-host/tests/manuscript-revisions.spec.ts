@@ -465,21 +465,18 @@ it('keeps an unknown ledger field instead of failing every later delivery', asyn
   expect(ledger.baselines).toHaveLength(1)
 })
 
-it('releases a chosen delivery baseline and names the occupancy when the limit is reached', async () => {
+it('releases a chosen delivery baseline, which a later delivery re-establishes', async () => {
   const f = await fixture()
-  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
-  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
-  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).rejects.toThrow(
-    /MANUSCRIPT_DOCUMENT_LIMIT: 已保留 1 条交付基线，本次新增 1 条，上限 1/u)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
   const released = z.object({ state: z.string(), removed: z.array(z.object({ path: z.string(), session: z.string() })),
-    retained: z.object({ count: z.number(), max: z.number() }) }).parse(JSON.parse(
-    await limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal)))
+    retained: z.object({ count: z.number() }) }).parse(JSON.parse(
+    await f.revisions.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal)))
   expect(released.state).toBe('released')
   expect(released.removed).toHaveLength(1)
-  expect(released.retained).toEqual({ count: 0, max: 1 })
-  await expect(limited.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal))
+  expect(released.retained.count).toBe(0)
+  await expect(f.revisions.request({ action: 'release', source_paths: ['baseline.md'] }, f.agent, signal))
     .rejects.toThrow('MANUSCRIPT_RELEASE_MISSING')
-  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).resolves.toMatchObject({ skipped: [] })
+  await expect(f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
 })
 
 it('releases through the published tool schema, counting only the baselines a delivery adds', async () => {
@@ -500,57 +497,39 @@ it('releases through the published tool schema, counting only the baselines a de
   expect(body.retained.count).toBe(0)
 })
 
-it('names only persisted baselines when a delivery would exceed the limit', async () => {
+const storedBaselines = async (root: string) => z.object({ baselines: z.array(z.record(z.string(), z.unknown())) })
+  .parse(JSON.parse(await readFile(join(root, '.muse', 'manuscript-revisions', 'ledger.json'), 'utf8'))).baselines
+
+it('saves a new delivery when the baseline pool is full, moving the oldest out without losing it', async () => {
   const f = await fixture()
   const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
   await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
-  await expect(limited.delivered(f.root, f.agent.id, ['baseline.md', 'returned.md'], signal)).rejects.toThrow(
-    /MANUSCRIPT_DOCUMENT_LIMIT: 已保留 1 条交付基线，本次新增 1 条，上限 1/u)
-  const error: unknown = await limited.delivered(f.root, f.agent.id, ['returned.md'], signal).catch((reason: unknown) => reason)
-  expect(error).toBeInstanceOf(Error)
-  const message = (error as Error).message
-  expect(message).toContain('baseline.md')
-  expect(message).not.toContain('returned.md')
-  await expect(limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)).resolves.toMatchObject({ skipped: [] })
-})
-
-it('names every Session holding baselines, with counts and the earliest paths, when the limit is reached', async () => {
-  const f = await fixture()
-  const limited = new ManuscriptRevisions(Config({ maxDocuments: 3 }))
-  const other = await f.ctx.agentLoop.create(SessionId('holder-other-session'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
-  await writeFile(join(f.root, 'episode.md'), baseline)
-  await writeFile(join(f.root, 'extra.md'), baseline)
-  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
-  await limited.delivered(f.root, other.id, ['returned.md', 'episode.md'], signal)
-  const ledgerPath = join(f.root, '.muse', 'manuscript-revisions', 'ledger.json')
-  const stored = z.object({ baselines: z.array(z.record(z.string(), z.unknown())) }).parse(JSON.parse(await readFile(ledgerPath, 'utf8')))
-  // The ledger is compared byte for byte by workspace snapshots, so an entry carries no clock reading.
-  for (const entry of stored.baselines) expect(Object.keys(entry).toSorted()).toEqual(['path', 'session', 'sha256', 'text'])
-  const error: unknown = await limited.delivered(f.root, f.agent.id, ['extra.md'], signal).catch((reason: unknown) => reason)
-  expect(error).toBeInstanceOf(Error)
-  const message = (error as Error).message
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md'], signal)).resolves.toMatchObject({ skipped: [] })
   const root = await realpath(f.root)
-  expect(message).toContain(`占位按会话：会话 manuscri（本会话） 1 条，最早存的是 ${join(root, 'baseline.md')}；`)
-  expect(message).toContain(`会话 holder-o 2 条，最早存的是 ${join(root, 'returned.md')}、${join(root, 'episode.md')}`)
-  expect(message.indexOf('会话 manuscri')).toBeLessThan(message.indexOf('会话 holder-o'))
-  expect(message).toContain('释放前请让用户看上面的清单点名')
-  expect(message).not.toContain('extra.md')
+  expect((await storedBaselines(f.root)).map(entry => entry.path)).toEqual([join(root, 'returned.md')])
+  // The moved-out snapshot still serves as the baseline when that file comes back edited.
+  await writeFile(join(f.root, 'baseline.md'), returned)
+  const comparison = await limited.request({ action: 'compare', revised_path: 'baseline.md' }, f.agent, signal)
+  expect(comparison).toContain('甲：证据就在这里，别再骗我。')
+  expect(comparison).toContain('甲：我不相信你。')
 })
 
-it('summarises holders beyond the sixth by count', async () => {
+it('makes room from other Sessions before this one, and takes a batch larger than the pool', async () => {
   const f = await fixture()
-  const directory = join(f.root, '.muse', 'manuscript-revisions')
-  await mkdir(directory, { recursive: true })
-  const baselines = Array.from({ length: 8 }, (_, index) =>
-    ({ path: join(f.root, `ep${index}.md`), sha256: 'b'.repeat(64), text: '稿', session: `holder-${index}-session` }))
-  await writeFile(join(directory, 'ledger.json'), JSON.stringify({ version: 1, baselines, reviews: {} }))
-  const limited = new ManuscriptRevisions(Config({ maxDocuments: 8 }))
-  const error: unknown = await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal).catch((reason: unknown) => reason)
-  expect(error).toBeInstanceOf(Error)
-  const message = (error as Error).message
-  expect(message).toContain('已保留 8 条交付基线，本次新增 1 条，上限 8')
-  expect(message.match(/会话 holder-/gu)).toHaveLength(6)
-  expect(message).toContain('；另有 2 个会话共 2 条。')
+  const limited = new ManuscriptRevisions(Config({ maxDocuments: 2 }))
+  const other = await f.ctx.agentLoop.create(SessionId('holder-other-session'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
+  for (const name of ['episode.md', 'extra.md', 'third.md']) await writeFile(join(f.root, name), baseline)
+  await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await limited.delivered(f.root, other.id, ['returned.md'], signal)
+  await limited.delivered(f.root, f.agent.id, ['episode.md'], signal)
+  const root = await realpath(f.root)
+  const stored = await storedBaselines(f.root)
+  expect(stored.map(entry => entry.path)).toEqual([join(root, 'baseline.md'), join(root, 'episode.md')])
+  // The ledger is compared byte for byte by workspace snapshots, so an entry carries no clock reading.
+  for (const entry of stored) expect(Object.keys(entry).toSorted()).toEqual(['path', 'session', 'sha256', 'text'])
+  await expect(limited.delivered(f.root, f.agent.id, ['returned.md', 'extra.md', 'third.md'], signal))
+    .resolves.toMatchObject({ skipped: [] })
+  expect((await storedBaselines(f.root)).map(entry => entry.path)).toEqual([join(root, 'extra.md'), join(root, 'third.md')])
 })
 
 it.skipIf(process.platform === 'win32')('releases a deleted episode through a differently canonicalized workspace', async () => {
@@ -712,20 +691,140 @@ it('keeps a field a person added to a baseline out of the review record', async 
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
 })
 
-it('says when another Session’s baselines hold the delivery limit', async () => {
-  const f = await fixture()
-  const other = await f.ctx.agentLoop.create(SessionId('manuscript-other'), { provider: 'mock', model: 'mock' }, { cwd: f.root })
-  const limited = new ManuscriptRevisions(Config({ maxDocuments: 1 }))
-  await limited.delivered(f.root, other.id, ['returned.md'], signal)
-  const error: unknown = await limited.delivered(f.root, f.agent.id, ['baseline.md'], signal)
-    .catch((reason: unknown) => reason)
-  expect(error).toBeInstanceOf(Error)
-  const message = (error as Error).message
-  expect(message).toContain('MANUSCRIPT_DOCUMENT_LIMIT')
-  expect(message).toContain('其中 1 条属于其他会话')
-  expect(message).toContain('all_sessions')
-})
-
 it('leaves a reasoning reviewer room to finish thinking and submit its continuity result', () => {
   expect(RevisionPlugin.Config({}).continuityMaxOutputTokens).toBeGreaterThanOrEqual(16_384)
+})
+
+/*
+ * A writer returns hand edits more than once, then asks for a restyle: the draft that comes back rewrites lines
+ * from an earlier return and also touches the episode the writer had just settled. The script here is invented.
+ */
+const firstDraft = [
+  '第1集', '1-1 老街 日 外', '人物：阿青、掌柜', '掌柜：这匹布不卖给外乡来的人。', '阿青：我出双倍的价钱行不行。',
+  '第2集', '2-1 染坊 夜 内', '人物：阿青、师父', '师父：手艺不是一天两天练成的。', '▲阿青低头搓着发红的手指。', '阿青：那我就在这儿练一百天。',
+  '第3集', '3-1 码头 日 外', '人物：阿青、船夫', '船夫：潮水可从来不等人。', '▲渡船缓缓离开了岸边。',
+].join('\n')
+const handLineTwo = '师父：手艺是熬出来的，不是催出来的。'
+const handLineThree = '阿青：潮水不等人，我也不等任何人。'
+const handLineOne = '阿青：双倍不够，我拿祖传的剪子抵给你。'
+const firstReturn = firstDraft.replace('师父：手艺不是一天两天练成的。', handLineTwo)
+  .replace('▲渡船缓缓离开了岸边。', `${handLineThree}\n▲渡船缓缓离开了岸边。`)
+const secondReturn = firstReturn.replace('阿青：我出双倍的价钱行不行。', handLineOne)
+
+async function twoReturns() {
+  const f = await fixture()
+  const write = (name: string, text: string) => writeFile(join(f.root, name), text)
+  const deliver = (name: string) => f.revisions.delivered(f.root, f.agent.id, [name], signal)
+  const compare = (before: string, after: string) =>
+    f.revisions.request({ action: 'compare', baseline_path: before, revised_path: after }, f.agent, signal)
+  await write('v4.md', firstDraft); await deliver('v4.md')
+  await write('v4-returned.md', firstReturn); await compare('v4.md', 'v4-returned.md')
+  await write('v5.md', firstReturn)
+  expect(await deliver('v5.md')).not.toHaveProperty('userEdits')
+  await write('v5-returned.md', secondReturn)
+  const comparison = await compare('v5.md', 'v5-returned.md')
+  return { ...f, write, deliver, compare, comparison }
+}
+
+it('reminds a later comparison of the lines the user wrote in an earlier return', async () => {
+  const f = await twoReturns()
+  const earlier = f.comparison.slice(f.comparison.indexOf('此前返稿里用户亲手改过'))
+  expect(earlier).toContain(handLineTwo)
+  expect(earlier).toContain(handLineThree)
+  expect(earlier).not.toContain(handLineOne)
+  expect(f.comparison).toContain('派子代理重写时，把用户改过的句子原样写进简报')
+})
+
+it('lists the hand-written lines a delivery lost and its changes to the episode the user just settled', async () => {
+  const f = await twoReturns()
+  await f.write('polished.md', secondReturn
+    .replace('1-1 老街 日 外', '1-2 老街 日 外')
+    .replace('掌柜：这匹布不卖给外乡来的人。', '掌柜：这匹布只卖给本地的熟客。')
+    .replace(handLineTwo, '师父：学手艺这种事急不得。'))
+  const report = (await f.deliver('polished.md')).userEdits
+  expect(report?.finalized_changed).toEqual([
+    { episode: 1, user: ['1-1 老街 日 外'], now: ['1-2 老街 日 外'] },
+    { episode: 1, user: ['掌柜：这匹布不卖给外乡来的人。'], now: ['掌柜：这匹布只卖给本地的熟客。'] },
+  ])
+  expect(report?.lines_missing.map(line => [line.episode, line.user])).toEqual([[2, handLineTwo]])
+})
+
+it('stays quiet when a delivery keeps the user’s text, or is a different work', async () => {
+  const f = await twoReturns()
+  await f.write('kept.md', secondReturn.replace('船夫：潮水可从来不等人。', '船夫：再不上船就走啦。'))
+  expect(await f.deliver('kept.md')).not.toHaveProperty('userEdits')
+  await f.write('other.md', '第1集\n1-1 办公室 日 内\n甲：这份合同我不会签的。\n第2集\n乙：那你明天不用来了。')
+  expect(await f.deliver('other.md')).not.toHaveProperty('userEdits')
+})
+
+it('checks a single episode file against that episode only', async () => {
+  const f = await twoReturns()
+  await f.write('ep02.md', '2-1 染坊 夜 内\n人物：阿青、师父\n师父：学手艺这种事急不得。\n▲阿青低头搓着发红的手指。\n')
+  const report = (await f.deliver('ep02.md')).userEdits
+  expect(report?.finalized_changed).toEqual([])
+  expect(report?.lines_missing.map(line => line.user)).toEqual([handLineTwo])
+  await f.write('第2集.md', `第2集\n2-1 染坊 夜 内\n${handLineTwo}\n▲阿青低头搓着发红的手指。\n`)
+  expect(await f.deliver('第2集.md')).not.toHaveProperty('userEdits')
+})
+
+it('follows a rename the user has since accepted, and forgets a line the user rewrites', async () => {
+  const f = await twoReturns()
+  const renamed = secondReturn.replaceAll('阿青', '阿成')
+  await f.write('v6.md', renamed); await f.deliver('v6.md')
+  const rewritten = '师父：熬得住的人才配拿这把尺子。'
+  await f.write('v6-returned.md', renamed.replace(handLineTwo, rewritten))
+  await f.compare('v6.md', 'v6-returned.md')
+  await f.write('v7.md', renamed.replace(handLineTwo, rewritten))
+  expect(await f.deliver('v7.md')).not.toHaveProperty('userEdits')
+  await f.write('v8.md', renamed.replace(handLineTwo, rewritten).replace('阿成：潮水不等人，我也不等任何人。', '阿成：走吧。'))
+  expect((await f.deliver('v8.md')).userEdits?.lines_missing.map(line => line.user)).toEqual(['阿成：潮水不等人，我也不等任何人。'])
+})
+
+it('hands the model the departures after it presents the draft, once', async () => {
+  const f = await twoReturns()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.write('polished.md', secondReturn.replace(handLineTwo, '师父：学手艺这种事急不得。'))
+  f.ctx.tools.register(defineTool({ name: 'present', description: 'Test present.',
+    parameters: { files: { type: 'array', required: true, items: { type: 'object', additionalProperties: false,
+      properties: { path: { type: 'string', required: true } } } } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: () => Promise.resolve('ok'),
+  }))
+  const present = async (call: string) => JSON.stringify(await executeModelToolFixture(f.ctx, { signal, agent: f.agent,
+    callId: ToolCallId(call), name: 'present', arguments: { files: [{ path: 'polished.md' }] } }))
+  const first = await present('present-1')
+  expect(first).toContain('交付稿和你改过的地方有出入')
+  expect(first).toContain(handLineTwo)
+  expect(await present('present-2')).not.toContain(handLineTwo)
+})
+
+it('does not take a draft it delivered itself for the user’s writing', async () => {
+  const f = await twoReturns()
+  await f.write('v6.md', secondReturn.replace(handLineTwo, '师父：学手艺这种事急不得。'))
+  await f.deliver('v6.md')
+  await f.compare('v5-returned.md', 'v6.md')
+  expect((await f.deliver('v6.md')).userEdits?.lines_missing.map(line => line.user)).toEqual([handLineTwo])
+})
+
+it('keeps the user’s lines when a returned file is then changed on disk', async () => {
+  const f = await twoReturns()
+  const changed = secondReturn.replace(handLineTwo, '师父：学手艺这种事急不得呀。')
+  await f.write('v5-returned.md', changed)
+  await f.revisions.refresh(f.root, f.agent.id, signal)
+  await f.write('next.md', changed.replace(handLineThree, '阿青：走吧。'))
+  expect((await f.deliver('next.md')).userEdits?.lines_missing.map(line => line.user)).toEqual([handLineTwo, handLineThree])
+})
+
+it('marks lines found edited on disk as unconfirmed until a comparison names them', async () => {
+  const f = await fixture()
+  const deliver = (name: string) => f.revisions.delivered(f.root, f.agent.id, [name], signal)
+  await writeFile(join(f.root, 'draft.md'), firstDraft); await deliver('draft.md')
+  await writeFile(join(f.root, 'draft.md'), firstReturn)
+  await f.revisions.refresh(f.root, f.agent.id, signal)
+  await writeFile(join(f.root, 'next.md'), firstDraft)
+  expect((await deliver('next.md')).userEdits?.lines_missing.map(line => line.unconfirmed)).toEqual([true, true])
+  await f.revisions.request({ action: 'compare', revised_path: 'draft.md' }, f.agent, signal)
+  const named = (await deliver('next.md')).userEdits
+  expect(named?.lines_missing).toEqual([])
+  expect(named?.finalized_changed.map(change => change.episode)).toEqual([2, 3])
 })
