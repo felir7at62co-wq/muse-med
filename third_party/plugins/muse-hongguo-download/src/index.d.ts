@@ -51,6 +51,10 @@ export interface DownloadFailure {
   sourceFailures?: { source: 'web' | 'app' | 'api' | 'sdk' | 'openhongguo'; code: string; registrationFailure?: string }[];
   httpStatus?: number; responseBytes?: number;
   path?: string; checkpoint?: string; cleanupPendingPath?: string; retainedEpisodeCount?: number; reusedEpisodeCount?: number;
+  /** Why a native process was retained: this Host lost its exit confirmation, or an earlier run left a lease in this workspace. */
+  cleanupCause?: 'exit_unconfirmed' | 'pending_lease';
+  /** Processing stage whose exit was not confirmed, such as `probe`, `decode`, `convert`, `decrypt-worker` or `merge`. */
+  cleanupStep?: string;
   requestedQuality?: '1080p' | '720p' | 'auto';
   remainingEpisodeCount?: number; discoveryTruncated?: boolean; resume?: DownloadOptions;
 }

@@ -8,7 +8,7 @@ import { DownloadError, safeError } from './errors.js';
 import { verifiedEpisode } from './checkpoint.js';
 import { validateMp4 } from './media.js';
 import { createMediaProcessor } from './runtime.js';
-import { createMediaLease, mediaCleanupError } from './media-ownership.js';
+import { createMediaLease, mediaCleanupError, reportMediaQuarantine } from './media-ownership.js';
 import { validTaskId } from './task-store.js';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -77,11 +77,11 @@ export class HongguoMerger {
       try {
         active.throwIfAborted();
         if (this.closing) fail('cancelled', '合并组件正在停止');
-        if (this.quarantinedPath) throw mediaCleanupError(this.quarantinedPath);
+        if (this.quarantinedPath) throw mediaCleanupError(this.quarantinedPath, { step: 'merge' });
         const options = argumentsFor(args, this.config);
         return await this.tasks.withStoppedTask(options.taskId, caller, active, context => this.execute(options, context, context.signal));
       } catch (error) {
-        if (error.code === 'cleanup_unconfirmed') this.quarantinedPath = error.cleanupPendingPath;
+        if (error.code === 'cleanup_unconfirmed' && error.cleanupCause !== 'pending_lease') this.quarantinedPath ??= error.cleanupPendingPath;
         return { ok: false, complete: false, ...(active.aborted && error.code !== 'cleanup_unconfirmed'
           ? { code: 'cancelled', message: '视频合并已取消或超过时限；原始分集保留' } : safeError(error)) };
       }
@@ -126,7 +126,12 @@ export class HongguoMerger {
       } catch (error) { unsafeLocation = true; fail('unsafe_path', '合并目录已变化；没有写入或清理替换后的目录'); }
     };
     const ownedLeases = new Set();
-    const retain = () => { unknown = true; this.quarantinedPath = lease ?? stage; return mediaCleanupError(this.quarantinedPath); };
+    const retain = () => {
+      unknown = true;
+      if (!this.quarantinedPath) reportMediaQuarantine(lease ?? stage, 'merge');
+      this.quarantinedPath = lease ?? stage;
+      return mediaCleanupError(this.quarantinedPath, { step: 'merge' });
+    };
     const run = async argv => {
       let handle;
       try {

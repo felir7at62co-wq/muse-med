@@ -1,4 +1,4 @@
-/** An unconfirmed media process exit blocks the jackotom task, retains its stage and refuses task recovery. */
+/** An unconfirmed media process exit blocks the jackotom task, retains its stage, logs one pause line and refuses task recovery. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { lstat, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -84,8 +84,11 @@ async function verifyResult(message, step, state) {
     assert.equal(value.state, 'blocked')
     assert.equal(value.retainedEpisodeCount, 1)
     assert.equal(value.remainingEpisodeCount, 1)
+    assert.equal(value.cleanupCause, 'exit_unconfirmed')
+    assert.equal(value.cleanupStep, 'decode')
+    assert.match(value.message, /（decode）已退出；本进程内的红果视频处理已全部暂停，重启 Muse/)
     assert.deepEqual(value.task.summary, { ok: false, complete: false, code: 'cleanup_unconfirmed',
-      path: value.path, cleanupPendingPath: value.cleanupPendingPath })
+      path: value.path, cleanupPendingPath: value.cleanupPendingPath, cleanupCause: 'exit_unconfirmed', cleanupStep: 'decode' })
     assert.equal(dirname(value.cleanupPendingPath), value.path)
     assert.match(basename(value.cleanupPendingPath), /^\.media-process-[a-f0-9-]{36}$/)
     const lease = JSON.parse(await readFile(join(value.cleanupPendingPath, 'lease.json'), 'utf8'))
@@ -167,6 +170,16 @@ export async function apply(ctx) {
     } })
     return () => hooks.deregister()
   }, 'hongguo-jackotom-cleanup-fixture.external-engine-transport-and-lease-ids')
+  const hostLog = []
+  ctx.effect(() => {
+    const original = console.error
+    // The plugin's pause line is Host log output, not Session output; the fixture checks it so stderr stays the Session's own.
+    console.error = (...args) => {
+      if (typeof args[0] === 'string' && args[0].startsWith('[muse-hongguo-download] ')) hostLog.push(args[0])
+      else original.apply(console, args)
+    }
+    return () => { console.error = original }
+  }, 'hongguo-jackotom-cleanup-fixture.host-log')
   const plugin = await import(pluginURL.href)
   assert.equal(networkReplaced, true, 'The fixture must intercept the exact client transport before plugin evaluation')
   assert.equal(leaseReplaced, true, 'The fixture must make process lease names deterministic before plugin evaluation')
@@ -187,6 +200,8 @@ export async function apply(ctx) {
   })
   ctx.on('agent/turn-stopping', async ({ agent }) => {
     assert.deepEqual(state.results, steps.map(step => step.id))
+    assert.equal(hostLog.length, 1, 'The processor logs its pause once')
+    assert.equal(hostLog[0], `[muse-hongguo-download] video processing paused until restart: exit of decode was not confirmed; retained ${state.blocked.cleanupPendingPath}`)
     const events = agent.session.snapshotEvents()
     assert.deepEqual(events.filter(event => event.type === 'tool/call').map(event => event.data.name), steps.map(step => step.tool))
     assert.ok(!JSON.stringify(events).includes(privateMarker))

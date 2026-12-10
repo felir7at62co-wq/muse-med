@@ -83,10 +83,14 @@ test('cross-instance cancellation uses the exact run and waits for acknowledgeme
 });
 
 test('unconfirmed native cleanup remains blocked and cannot be resumed or removed', async () => {
-  const f = await fixture(async () => ({ ok: false, code: 'cleanup_unconfirmed', cleanupPendingPath: '/retained/private-stage' }));
+  const f = await fixture(async () => ({ ok: false, code: 'cleanup_unconfirmed', cleanupPendingPath: '/retained/private-stage',
+    cleanupCause: 'exit_unconfirmed', cleanupStep: 'decode' }));
   try {
     const row = await f.tasks.download({ seriesIds: ['123'] }, f.caller);
     assert.equal(row.state, 'blocked');
+    assert.deepEqual(row.task.summary, { ok: false, complete: false, code: 'cleanup_unconfirmed', cleanupPendingPath: '/retained/private-stage',
+      cleanupCause: 'exit_unconfirmed', cleanupStep: 'decode' });
+    assert.deepEqual((await new TaskStore(f.cwd, f.config).list())[0].summary.cleanupStep, 'decode');
     assert.equal((await f.tasks.control({ action: 'resume', taskId: row.taskId }, f.caller)).code, 'task_locked');
     assert.equal((await f.tasks.control({ action: 'remove', taskId: row.taskId }, f.caller)).ok, false);
     assert.equal(f.calls(), 1);
@@ -313,7 +317,7 @@ test('unknown media cleanup outranks an independent control-reader failure', asy
     const name = (await readdir(folder)).find(name => /^hgt-[a-f0-9]{32}\.json$/.test(name));
     assert.ok(name); inject = true;
     await observed.promise;
-    return { ok: false, code: 'cleanup_unconfirmed', cleanupPendingPath: '/retained/native-stage' };
+    return { ok: false, code: 'cleanup_unconfirmed', cleanupPendingPath: '/retained/native-stage', cleanupCause: 'unknown', cleanupStep: 'Not A Step' };
   });
   try {
     const result = await f.tasks.download({ seriesIds: ['123'] }, f.caller);
@@ -321,6 +325,7 @@ test('unknown media cleanup outranks an independent control-reader failure', asy
     const store = new TaskStore(f.cwd, f.config), row = (await store.list())[0];
     assert.equal(row.state, 'blocked'); assert.equal(row.summary.code, 'cleanup_unconfirmed');
     assert.equal(row.summary.cleanupPendingPath, '/retained/native-stage');
+    assert.equal(row.summary.cleanupCause, undefined); assert.equal(row.summary.cleanupStep, undefined);
   } finally { await f.cleanup(); }
 });
 

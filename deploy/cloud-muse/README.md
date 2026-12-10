@@ -47,6 +47,8 @@ The cloud uses a Linux SDK playback helper that the plugin archive does not carr
 
 Before a release installs the built plugin instead of `--carry-live=muse-hongguo-download`, check that the drop-in names the helper.
 
+Who built the deployed helper, and from which source, was not recorded. Upstream builds no Linux helper; [`build-sdk-playback-linux.sh`](../../third_party/plugins/muse-hongguo-download/scripts/build-sdk-playback-linux.sh) rebuilds one from the upstream source at the plugin's `SOURCE.json` revision and prints the upstream revision, image digest and SHA-256. A rebuilt helper has a different SHA-256 from the one above; record its values in this section when it replaces the deployed helper.
+
 ## Standing settings
 
 Three drop-ins beside the release drop-in hold settings the owner chose for this host. Releases never write them, so a rebuilt host needs them installed again before its first release; prepare and check stop when the first is missing.

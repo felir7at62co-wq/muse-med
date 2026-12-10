@@ -35,6 +35,20 @@ export function taskSourceDiagnostic(value) {
   } };
 }
 
+/** Causes and stage names a retained native process may record; other values never enter the task record. */
+const cleanupCauses = ['exit_unconfirmed', 'pending_lease'];
+const cleanupStep = value => typeof value === 'string' && /^[a-z0-9-]{1,32}$/.test(value);
+
+/**
+ * Persist why a run stopped on a retained native process: the enumerated cause and the processing stage, when known.
+ * @param {object|undefined} value Download result or safe failure carrying `cleanupCause` and `cleanupStep`.
+ * @returns {{cleanupCause?: string, cleanupStep?: string}} Validated fields only.
+ */
+export function taskCleanupReason(value) {
+  return { ...(cleanupCauses.includes(value?.cleanupCause) ? { cleanupCause: value.cleanupCause } : {}),
+    ...(cleanupStep(value?.cleanupStep) ? { cleanupStep: value.cleanupStep } : {}) };
+}
+
 function validSourceDiagnostic(value) {
   return object(value) && keys(value, ['sourceStage', 'retryable', 'sourceFailures'])
     && (value.sourceStage !== undefined || value.sourceFailures !== undefined)
@@ -102,10 +116,12 @@ export class TaskStore {
         || !Number.isSafeInteger(value.progress.recordedCompletedEpisodeCount) || value.progress.recordedCompletedEpisodeCount < 0
         || !Number.isSafeInteger(value.progress.remainingEpisodeCount) || value.progress.remainingEpisodeCount < 0
         || !['1080p', '720p', 'auto'].includes(value.progress.requestedQuality))
-      || value.summary !== null && (!object(value.summary) || !keys(value.summary, ['ok', 'complete', 'code', 'path', 'cleanupPendingPath', 'sourceDiagnostic'])
+      || value.summary !== null && (!object(value.summary) || !keys(value.summary, ['ok', 'complete', 'code', 'path', 'cleanupPendingPath', 'cleanupCause', 'cleanupStep', 'sourceDiagnostic'])
         || typeof value.summary.ok !== 'boolean' || value.summary.complete !== undefined && typeof value.summary.complete !== 'boolean'
         || value.summary.code !== undefined && (typeof value.summary.code !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value.summary.code))
         || value.summary.sourceDiagnostic !== undefined && !validSourceDiagnostic(value.summary.sourceDiagnostic)
+        || value.summary.cleanupCause !== undefined && !cleanupCauses.includes(value.summary.cleanupCause)
+        || value.summary.cleanupStep !== undefined && !cleanupStep(value.summary.cleanupStep)
         || ['path', 'cleanupPendingPath'].some(key => value.summary[key] !== undefined && (typeof value.summary[key] !== 'string' || !isAbsolute(value.summary[key]))))) {
       throw taskError('task_state_invalid', '下载任务公开字段无效，已保留供检查');
     }

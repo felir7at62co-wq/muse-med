@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JackotomSource } from '../src/jackotom.js';
+import { resolveSdkPlaybackExecutable } from '../src/sdk-playback.js';
 import { resolveConfig } from '../src/config.js';
 const signal = () => new AbortController().signal;
 const id = '7691229866846325822', vid = '7691231894586805273';
@@ -149,4 +150,17 @@ test('cancellation during a retry wait stops further lookups', async () => {
   const source = new JackotomSource(resolveConfig({ sourceRetryDelayMs: 60000 }), engine);
   await assert.rejects(source.videoUrls([vid], controller.signal, id));
   assert.equal(calls, 1);
+});
+
+test('an SDK failure names why the helper could not run', async () => {
+  const failing = code => new JackotomSource(resolveConfig({ sourceRetryDelayMs: 0 }), { fetchPlayUrlSingle: async () => ({
+    url: null, code: 'SOURCE_UNAVAILABLE', sources: [{ source: 'sdk', code }, { source: 'web', code: 'PREVIEW_ONLY' }] }) });
+  assert.equal(resolveSdkPlaybackExecutable({ env: { MUSE_SDK_PLAYBACK_BIN: '/missing/hongguo-sdk-playback' }, platform: 'linux', arch: 'x64',
+    packageRoot: '/missing/package' }), null);
+  await assert.rejects(failing('SDK_UNAVAILABLE').videoUrls([vid], signal(), id),
+    error => /SDK 助手找不到：MUSE_SDK_PLAYBACK_BIN 指向的文件不存在，插件包未含 linux-x64 的执行文件，未设置 MUSE_SDK_PLAYBACK_PY，macOS 专用兜底，当前平台不适用；/.test(error.message));
+  await assert.rejects(failing('SDK_TIMEOUT').videoUrls([vid], signal(), id), error => !error.message.includes('SDK 助手'));
+  assert.ok(resolveSdkPlaybackExecutable({ env: { MUSE_SDK_PLAYBACK_BIN: process.execPath } }));
+  await assert.rejects(failing('SDK_SPAWN_FAILED').videoUrls([vid], signal(), id), error => error.message.includes(`SDK 助手无法启动：${process.execPath}`));
+  await assert.rejects(failing('SDK_UNAVAILABLE').videoUrls([vid], signal(), id), error => !error.message.includes('SDK 助手'));
 });

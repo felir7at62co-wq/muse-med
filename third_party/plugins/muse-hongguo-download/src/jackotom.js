@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DownloadError } from './errors.js';
-import { installSdkPlayback } from './sdk-playback.js';
+import { installSdkPlayback, sdkPlaybackDiagnostics } from './sdk-playback.js';
 const require = createRequire(import.meta.url);
 const { revision } = require('../SOURCE.json');
 const sourceNames = { web: '网页', app: 'App', api: '旧接口', sdk: 'SDK', openhongguo: 'openhongguo' };
@@ -38,9 +38,21 @@ function transientFailure(info, failures) {
     || failures.some(item => emptyOrMissing(item) && item.source === 'web' || /^(?:TIMEOUT|NETWORK_ERROR|HTTP_(?:408|5\d\d))$/.test(item.code));
 }
 
+/**
+ * Name why the local SDK helper did not run when the engine reports SDK_UNAVAILABLE or SDK_SPAWN_FAILED, from the latest
+ * helper resolution: no level found an executable, or the resolved executable failed to start. Otherwise returns ''.
+ */
+function sdkHelperProblem(failures) {
+  const sdk = failures.find(item => item.source === 'sdk');
+  const resolution = sdkPlaybackDiagnostics();
+  if (!resolution || !['SDK_UNAVAILABLE', 'SDK_SPAWN_FAILED'].includes(sdk?.code)) return '';
+  if (resolution.source === null) return `；SDK 助手找不到：${resolution.attempts.map(item => item.reason).join('，')}`;
+  return sdk?.code === 'SDK_SPAWN_FAILED' ? `；SDK 助手无法启动：${resolution.source.path}` : '';
+}
+
 function unavailable(info, failures, transient) {
   const reason = failures.length ? `（${failures.map(item => `${sourceNames[item.source]}：${item.code}`).join('；')}）` : '';
-  return new DownloadError('source_unavailable', `红果未返回可用的完整分集片源${reason}；${transient ? '多次重试仍失败，可稍后用同一请求续下载' : '已停止请求'}，已验证文件保留`, {
+  return new DownloadError('source_unavailable', `红果未返回可用的完整分集片源${reason}${sdkHelperProblem(failures)}；${transient ? '多次重试仍失败，可稍后用同一请求续下载' : '已停止请求'}，已验证文件保留`, {
     sourceStage: 'video_model', retryable: transient,
     ...(/^[A-Z][A-Z0-9_]{0,39}$/.test(String(info?.code ?? '')) ? { upstreamCode: String(info.code) } : {}),
     ...(failures.length ? { sourceFailures: failures } : {}) });

@@ -21,6 +21,7 @@ export interface HongguoTaskEnvelope {
   request: DownloadOptions; progress: Record<string, number | string> | null;
   summary: {
     ok: boolean; complete?: boolean; code?: string; path?: string; cleanupPendingPath?: string;
+    cleanupCause?: 'exit_unconfirmed' | 'pending_lease'; cleanupStep?: string;
     sourceDiagnostic?: Pick<DownloadFailure, 'sourceStage' | 'retryable' | 'sourceFailures'>;
   } | null;
   createdAt: string; updatedAt: string;

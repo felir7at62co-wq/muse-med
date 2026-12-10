@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { open, lstat, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createDecryptor } from './decryption.js';
-import { pendingMediaProcess, mediaCleanupError, createMediaLease } from './media-ownership.js';
+import { pendingMediaProcess, mediaCleanupError, createMediaLease, reportMediaQuarantine } from './media-ownership.js';
 import { DownloadError } from './errors.js';
 
 const bridge = fileURLToPath(new URL('../python/decrypt.py', import.meta.url))
@@ -134,11 +134,17 @@ export function createDeviceBootstrap(subprocess, config) {
 export function createMediaProcessor(subprocess, config, dependencies = {}) {
   const decrypt = dependencies.decrypt ?? createDecryptor(config);
   const waiting = [];
-  let converting = 0, quarantinedPath = null;
+  let converting = 0, quarantinedPath = null, quarantinedStep;
   const ownedLeases = new Set();
+  const paused = () => mediaCleanupError(quarantinedPath, { step: quarantinedStep });
+  /** Stop this processor's later work once; a native process or worker of this Host may still write the retained paths. */
+  function quarantine(path, step) {
+    if (!quarantinedPath) { quarantinedPath = path; quarantinedStep = step; reportMediaQuarantine(path, step); }
+    drain();
+  }
   function acquire(signal) {
     signal.throwIfAborted();
-    if (quarantinedPath) throw mediaCleanupError(quarantinedPath);
+    if (quarantinedPath) throw paused();
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject, signal, abort: () => {
         const index = waiting.indexOf(entry);
@@ -152,7 +158,7 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
   }
   function drain() {
     if (quarantinedPath) {
-      for (const entry of waiting.splice(0)) { entry.signal.removeEventListener('abort', entry.abort); entry.reject(mediaCleanupError(quarantinedPath)); }
+      for (const entry of waiting.splice(0)) { entry.signal.removeEventListener('abort', entry.abort); entry.reject(paused()); }
       return;
     }
     while (converting < config.bytevc2Concurrency && waiting.length) {
@@ -166,7 +172,7 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
   return async (media, { inputPath, outputPath, workspace, signal }) => {
     const encrypted = media.encryption !== null && media.encryption !== undefined;
     const bytevc2 = media.codec === 'bytevc2';
-    if (quarantinedPath) throw mediaCleanupError(quarantinedPath);
+    if (quarantinedPath) throw paused();
     if (bytevc2 && (!Number.isFinite(media.expectedDuration) || media.expectedDuration <= 0
       || !Number.isSafeInteger(media.expectedWidth) || media.expectedWidth <= 0
       || !Number.isSafeInteger(media.expectedHeight) || media.expectedHeight <= 0)) throw new DownloadError('invalid_source_metadata', 'ByteVC2 来源缺少有效时长或画面尺寸；未开始转换');
@@ -210,9 +216,8 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
           const outcomes = await Promise.allSettled([handle.done, handle.waitForExit()]);
           if (!terminated || outcomes[1].status !== 'fulfilled' || outcomes[1].value !== true) {
             unconfirmed = true;
-            quarantinedPath = lease ?? workspace;
-            drain();
-            throw mediaCleanupError(quarantinedPath);
+            quarantine(lease ?? workspace, kind);
+            throw mediaCleanupError(lease ?? workspace, { step: kind });
           }
         }
         if (active.aborted) throw active.reason;
@@ -222,8 +227,9 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
 
     try {
       active.throwIfAborted();
+      // A lease left by an earlier run guards only this workspace; no native process of this processor owns it.
       const pending = await pendingMediaProcess(workspace, ownedLeases);
-      if (pending) { quarantinedPath = pending; throw mediaCleanupError(pending); }
+      if (pending) throw mediaCleanupError(pending, { cause: 'pending_lease' });
       if (bytevc2) release = await acquire(active);
       lease = await createMediaLease(workspace, [inputPath, outputPath], ownedLeases);
       leaseIdentity = await lstat(lease, { bigint: true });
@@ -283,7 +289,8 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
 
     } catch (error) {
       if (bytevc2) await cleanupOutput();
-      if (error.code === 'cleanup_unconfirmed') { unconfirmed = true; quarantinedPath = lease ?? error.cleanupPendingPath; drain(); throw error; }
+      if (error.code === 'cleanup_unconfirmed' && error.cleanupCause === 'pending_lease') throw error;
+      if (error.code === 'cleanup_unconfirmed') { unconfirmed = true; quarantine(lease ?? error.cleanupPendingPath, error.cleanupStep); throw error; }
       if (active.aborted) throw new DownloadError('cancelled', '视频处理已取消或超过时限；未完成文件已清理');
       if (error instanceof DownloadError) throw error;
       if (bytevc2 && error.code === 'EEXIST') throw new DownloadError('output_exists', 'ByteVC2 转换目标已存在；已有文件已保留');

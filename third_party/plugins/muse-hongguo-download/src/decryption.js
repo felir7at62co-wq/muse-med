@@ -20,7 +20,7 @@ export function createDecryptor(config, { createWorker = (path, options) => new 
   let running = 0, quarantinedPath = null;
   function drain() {
     if (quarantinedPath) {
-      for (const entry of waiting.splice(0)) { entry.signal.removeEventListener('abort', entry.abort); entry.reject(mediaCleanupError(quarantinedPath)); }
+      for (const entry of waiting.splice(0)) { entry.signal.removeEventListener('abort', entry.abort); entry.reject(mediaCleanupError(quarantinedPath, { step: 'decrypt-worker' })); }
       return;
     }
     while (running < config.decryptionConcurrency && waiting.length) {
@@ -33,7 +33,7 @@ export function createDecryptor(config, { createWorker = (path, options) => new 
   }
   async function acquire(signal) {
     signal.throwIfAborted();
-    if (quarantinedPath) throw mediaCleanupError(quarantinedPath);
+    if (quarantinedPath) throw mediaCleanupError(quarantinedPath, { step: 'decrypt-worker' });
     return new Promise((resolve, reject) => {
       const entry = { resolve, reject, signal, abort: () => {
         const index = waiting.indexOf(entry);
@@ -61,7 +61,7 @@ export function createDecryptor(config, { createWorker = (path, options) => new 
           try { await worker.terminate(); }
           catch (terminationError) {
             quarantinedPath = dirname(outputPath); drain();
-            reject(mediaCleanupError(quarantinedPath)); return;
+            reject(mediaCleanupError(quarantinedPath, { step: 'decrypt-worker' })); return;
           }
           if (signal.aborted) reject(signal.reason);
           else if (error) reject(error);

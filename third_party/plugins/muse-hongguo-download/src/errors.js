@@ -8,6 +8,8 @@ export class DownloadError extends Error {
     this.httpStatus = details.httpStatus;
     this.responseBytes = details.responseBytes;
     this.cleanupPendingPath = details.cleanupPendingPath;
+    this.cleanupCause = details.cleanupCause;
+    this.cleanupStep = details.cleanupStep;
     this.sourceFailures = details.sourceFailures;
     this.retryAfterMs = details.retryAfterMs;
   }
@@ -22,6 +24,8 @@ export function safeError(error) {
     ...(error.httpStatus !== undefined ? { httpStatus: error.httpStatus } : {}),
     ...(error.responseBytes !== undefined ? { responseBytes: error.responseBytes } : {}),
     ...(error.cleanupPendingPath !== undefined ? { cleanupPendingPath: error.cleanupPendingPath } : {}),
+    ...(error.cleanupCause !== undefined ? { cleanupCause: error.cleanupCause } : {}),
+    ...(error.cleanupStep !== undefined ? { cleanupStep: error.cleanupStep } : {}),
     ...(error.sourceFailures !== undefined ? { sourceFailures: error.sourceFailures } : {}) };
   if (error?.name === 'AbortError' || error?.name === 'TimeoutError') return { code: 'cancelled', message: '下载已取消或超过时限；未完成文件已清理' };
   const cause = failureCause(error);

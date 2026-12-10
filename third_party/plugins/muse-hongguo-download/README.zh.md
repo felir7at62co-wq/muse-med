@@ -14,7 +14,7 @@ description: "使用固定版本的 GPL 引擎和 Muse 会话权限下载红果�
 
 创作预设按会话启用插件。部署配置 `quality` 默认 `auto`，也可固定为 `1080p` 或 `720p`；`sdkMaxHeight` 默认 `null`，设为整数（例如 `480`）时 SDK 取源只保留短边不超过该像素的最高一档（竖屏源的 `vheight` 是长边，口径与 `quality` 的清晰度一致），过滤后为空则不过滤；`sdkSourceBudgetMs` 默认 `60000`（5–300 秒），是引擎给 SDK 来源的取源预算，执行文件超时始终比该预算小 5 秒，保证超时由执行文件先报 `SDK_TIMEOUT`；`ffmpegExecutable`、`ffprobeExecutable`、`bytevc2Executable` 必须是绝对路径。ByteVC2 片源保持分辨率转换为 H.264/AAC；`bytevc2Concurrency` 限制并行转换数（默认 1），`bytevc2Threads` 限制解码及编码线程数（默认 2）。ByteVC2 密钥只在线程内传递，不进入进程参数。`decryptionConcurrency` 默认 1，`maxDecryptionBytes` 默认 256 MiB，`decryptionWorkerHeapMb` 默认 128。桌面预设使用内置媒体工具。新下载引擎不需要旧 Java 签名器、原 Python 模块或 v2 授权服务。共享 Python 准备仍供独立的番茄下载使用。
 
-SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对路径）、插件包内 `native/sdk-playback/<平台目录>/`、环境变量 `MUSE_SDK_PLAYBACK_PY`（源码 `resolve_cli.py`，用 `MUSE_SDK_PYTHON` 或 `python3` 运行）、macOS 上红果短剧 App 包内的执行文件；都不满足时不做 SDK 取源。超时默认 90 秒，`MUSE_SDK_TIMEOUT_MS` 可调（钳 5–300 秒）；缓存目录默认在系统用户缓存目录下的 `hongguo-drama/sdk-playback`，`MUSE_SDK_CACHE` 可覆盖。执行文件是第三方的 PyInstaller 程序，由上游项目为 macOS 和 Windows x64 构建、随其桌面 App 发布；它不在本仓库里，Git 忽略 `native/sdk-playback/`。只有打包的人在运行 `scripts/pack.mjs` 之前把它放进 `native/sdk-playback/<平台目录>/`，包里才会带上；`scripts/pack.mjs` 打完会列出包里带了哪些平台，一个都没带时给出警告。macOS 上由已安装的红果短剧 App 提供执行文件；云端由运维提供 Linux 版，通过 `MUSE_SDK_PLAYBACK_BIN` 指向它（[云端部署](../../../deploy/cloud-muse/README.zh.md#hongguo-downloads-on-the-cloud)）。
+SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对路径）、插件包内 `native/sdk-playback/<平台目录>/`、环境变量 `MUSE_SDK_PLAYBACK_PY`（源码 `resolve_cli.py`，用 `MUSE_SDK_PYTHON` 或 `python3` 运行）、macOS 上红果短剧 App 包内的执行文件；都不满足时不做 SDK 取源。超时默认 90 秒，`MUSE_SDK_TIMEOUT_MS` 可调（钳 5–300 秒）；缓存目录默认在系统用户缓存目录下的 `hongguo-drama/sdk-playback`，`MUSE_SDK_CACHE` 可覆盖。执行文件是第三方的 PyInstaller 程序，由上游项目为 macOS 和 Windows x64 构建、随其桌面 App 发布；它不在本仓库里，Git 忽略 `native/sdk-playback/`。只有打包的人在运行 `scripts/pack.mjs` 之前把它放进 `native/sdk-playback/<平台目录>/`，包里才会带上；`scripts/pack.mjs` 打完会列出包里带了哪些平台，一个都没带时给出警告。macOS 上由已安装的红果短剧 App 提供执行文件；云端运行 Linux 版，通过 `MUSE_SDK_PLAYBACK_BIN` 指向它（[云端部署](../../../deploy/cloud-muse/README.zh.md#hongguo-downloads-on-the-cloud)）。上游不出 Linux 版；[`scripts/build-sdk-playback-linux.sh`](scripts/build-sdk-playback-linux.sh) 用 `SOURCE.json` 里那个版本的上游检出，在 linux/amd64 容器里按上游 macOS 构建的输入、包版本和 PyInstaller 选项构建，并在旁边写下镜像摘要和 SHA-256。SDK 取源因为找不到执行文件、或找到的执行文件起不来而失败时，`source_unavailable` 的说明会写出每一级跳过的原因或执行文件路径。
 
 下载参数为十进制字符串 `seriesIds`，可选正整数集号 `episodes`、`quality`（`1080p`、`720p`、`auto`）和 `outputDir`。每次请求固定所选画质，并发请求和重试不会改变其他请求的来源。开源引擎省略 `quality` 时采用部署配置；官网公开播放器和授权媒体目录则默认 `auto`，保持原有的源文件语义。固定画质要求实际短边至少达到对应像素数，不会暗降级；更高分辨率保留原样。`auto` 沿用上游兼容优先的选源规则。
 
@@ -41,7 +41,7 @@ SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对�
 
 ## 模型体验
 
-无法确认进程退出时，`cleanup_unconfirmed` 保留私有暂存目录及持久进程记录；重启后仍拒绝复用，需先检查对应进程和文件。已有目标文件不会被覆盖。
+无法确认进程退出时，`cleanup_unconfirmed` 保留私有暂存目录及持久进程记录，`cleanupStep` 写明是哪一步，例如 `probe`、`decode`、`convert`、`decrypt-worker` 或 `merge`。`cleanupCause` 为 `exit_unconfirmed` 时，本 Host 之后的视频处理全部暂停，重启后恢复，并在 stderr 写一行，写明这一步和保留的路径。`cleanupCause` 为 `pending_lease` 时，是此前运行留下的进程记录，只拒绝它所在的下载目录，检查对应进程和文件并删掉该记录后才能继续。扫描进程记录时跳过目录已经不在的记录，所以扫描期间刚收尾的同批分集不会被当成残留。任务记录保存这两个字段。已有目标文件不会被覆盖。
 
 模型看到目录集数、真实文件路径、校验值和安全错误。意外失败（`operation_failed`）在安全时写明原因：引擎已知的分集数据错误「官网分集数据异常」或已知的系统原因，如没有写入权限、磁盘已满、网络不通；其他报错内容不显示，仍用通用说明。下载回执区分 `requestedQuality` 与各集实测的 `width`、`height`、`quality`、`videoCodec`。旧已验证文件缺少测量记录时返回 `null`，不会用请求画质编造尺寸；只有来源和画质标识匹配才允许复用。结果不含媒体直链、签名、匿名设备信息或解密密钥。工具结果进入普通会话日志；只查目录不会下载媒体。
 

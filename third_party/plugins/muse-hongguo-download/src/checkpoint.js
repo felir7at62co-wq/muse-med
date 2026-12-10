@@ -197,7 +197,7 @@ export class DownloadCheckpoint {
   /** Refuse unfinished process leases, then load matching versioned metadata with complete catalogs. */
   async read() {
     const pending = await pendingMediaProcess(this.directory);
-    if (pending) throw mediaCleanupError(pending);
+    if (pending) throw mediaCleanupError(pending, { cause: 'pending_lease' });
     if (!await regularPath(this.root, this.directory, true)) return null;
     const value = await privateJson(this.file, this.config.maxResponseBytes);
     if (!record(value) || value.version !== 1 || JSON.stringify(value.request) !== JSON.stringify(this.request)
@@ -219,7 +219,7 @@ export class DownloadCheckpoint {
     if (!await regularPath(this.root, this.directory, true)) throw new DownloadError('unsafe_path', '续下载目录包含链接或已被替换');
     try { return await withFileLock(this.file, async () => {
       const pending = await pendingMediaProcess(this.directory);
-      if (pending) throw mediaCleanupError(pending);
+      if (pending) throw mediaCleanupError(pending, { cause: 'pending_lease' });
       return operation();
     }, { waitMs: 0 }); }
     catch (error) {

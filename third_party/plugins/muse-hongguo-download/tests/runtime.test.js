@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { mkdtemp, mkdir, copyFile, writeFile, readFile, realpath, rm } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createDeviceBootstrap, createMediaProcessor } from '../src/runtime.js';
+import { createMediaLease } from '../src/media-ownership.js';
 
 const config = () => ({ legacyAppDir: join(tmpdir(), 'source-app'), pythonExecutable: join(tmpdir(), 'runtime', 'python'),
   ffmpegExecutable: join(tmpdir(), 'runtime', 'ffmpeg'), ffprobeExecutable: join(tmpdir(), 'runtime', 'ffprobe'),
@@ -443,6 +444,7 @@ test('ByteVC2 refuses non-H264 output, invalid audio and oversized conversions',
 
 
 test('unknown process exit retains its lease and files and quarantines queued and future work', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
   const local = await conversionPaths(t);
   const f = fixture([decoderHelp, { waitForExit: async () => { throw new Error('PRIVATE_OBSERVATION'); } }]);
   const spawn = f.subprocess.spawn;
@@ -454,15 +456,30 @@ test('unknown process exit retains its lease and files and quarantines queued an
   let pending;
   await assert.rejects(f.process({ ...byteMedia, encryption: null }, local), error => {
     pending = error.cleanupPendingPath;
-    return error.code === 'cleanup_unconfirmed' && !error.message.includes('PRIVATE');
+    return error.code === 'cleanup_unconfirmed' && error.cleanupCause === 'exit_unconfirmed' && error.cleanupStep === 'convert'
+      && error.message.includes('重启 Muse') && !error.message.includes('PRIVATE');
   });
   assert.equal(await readFile(local.outputPath, 'utf8'), 'native output');
   assert.ok(await readFile(join(pending, 'lease.json'), 'utf8'));
-  await assert.rejects(f.process({ ...byteMedia, encryption: null }, await conversionPaths(t)), { code: 'cleanup_unconfirmed' });
+  await assert.rejects(f.process({ ...byteMedia, encryption: null }, await conversionPaths(t)),
+    { code: 'cleanup_unconfirmed', cleanupPendingPath: pending, cleanupCause: 'exit_unconfirmed', cleanupStep: 'convert' });
   assert.equal(f.calls.length, 2);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(logged.mock.calls[0].arguments[0], /paused until restart: exit of convert was not confirmed/);
   const restarted = fixture([]);
-  await assert.rejects(restarted.process({ ...byteMedia, encryption: null }, local), { code: 'cleanup_unconfirmed' });
+  await assert.rejects(restarted.process({ ...byteMedia, encryption: null }, local), { code: 'cleanup_unconfirmed', cleanupCause: 'pending_lease' });
   assert.equal(restarted.calls.length, 0);
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+test('a lease left by an earlier run refuses only its own workspace', async () => {
+  const f = fixture(spec => ({ stdout: spec.argv.includes('-of') ? probe() : '' }));
+  const blocked = paths(), other = paths();
+  const left = await createMediaLease(blocked.workspace, [blocked.inputPath], new Set());
+  await assert.rejects(f.process({ encryption: null }, blocked), { code: 'cleanup_unconfirmed', cleanupPendingPath: left, cleanupCause: 'pending_lease' });
+  assert.equal(f.calls.length, 0);
+  assert.equal((await f.process({ encryption: null }, other)).processedPath, other.inputPath);
+  assert.equal(f.calls.length, 2);
 });
 
 test('concurrent ordinary media processing shares its live leases without false quarantine', async () => {

@@ -47,6 +47,8 @@
 
 发布改装构建出的插件、而不是用 `--carry-live=muse-hongguo-download` 时，先确认 drop-in 指向了助手。
 
+线上这份助手是谁、用什么源码构建的，没有记录。上游不出 Linux 版；[`build-sdk-playback-linux.sh`](../../third_party/plugins/muse-hongguo-download/scripts/build-sdk-playback-linux.sh) 用插件 `SOURCE.json` 里那个版本的上游源码重新构建，并打印上游版本、镜像摘要和 SHA-256。重建出的助手 SHA-256 和上面那个不同；它替换线上助手时，把这些值记进本节。
+
 ## 常驻设置
 
 发布 drop-in 旁边有三个 drop-in，放的是主人给这台主机定的设置。发布从不写它们，所以重建的主机要在第一次发布前重新装上；缺了第一个时，准备和检查都会停下。

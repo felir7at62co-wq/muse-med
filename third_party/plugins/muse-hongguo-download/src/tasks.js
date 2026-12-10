@@ -8,7 +8,7 @@ import { resolveConfig } from './config.js';
 import { safeError } from './errors.js';
 import { pendingMediaProcess, mediaCleanupError } from './media-ownership.js';
 import { DownloadCheckpoint } from './checkpoint.js';
-import { TaskStore, taskError, taskSourceDiagnostic, validTaskId, validRunId } from './task-store.js';
+import { TaskStore, taskError, taskCleanupReason, taskSourceDiagnostic, validTaskId, validRunId } from './task-store.js';
 const activeStates = ['queued', 'running'];
 const inside = (root, path) => { const part = relative(root, path); return !isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`); };
 const identity = () => randomUUID().replaceAll('-', '');
@@ -23,6 +23,7 @@ const envelope = task => ({ id: task.id, taskId: task.id, kind: 'download', runI
   summary: task.summary === null ? null : { ok: task.summary.ok, ...(task.summary.complete !== undefined ? { complete: task.summary.complete } : {}),
     ...(task.summary.code ? { code: task.summary.code } : {}), ...(task.summary.path ? { path: task.summary.path } : {}),
     ...(task.summary.cleanupPendingPath ? { cleanupPendingPath: task.summary.cleanupPendingPath } : {}),
+    ...taskCleanupReason(task.summary),
     ...(task.summary.sourceDiagnostic === undefined ? {} : { sourceDiagnostic: task.summary.sourceDiagnostic }) },
   createdAt: task.createdAt, updatedAt: task.updatedAt });
 const wrapped = task => ({ ok: true, taskId: task.id, runId: task.runId, jobId: task.jobId, state: task.state,
@@ -74,7 +75,7 @@ export class HongguoTasks {
             if (current.runId !== latest.runId || !activeStates.includes(current.state)) return null;
             current.state = pending ? 'blocked' : 'interrupted';
             current.summary = { ok: false, code: pending ? 'cleanup_unconfirmed' : 'task_interrupted',
-              ...(pending ? { cleanupPendingPath: pending } : {}) }; return current;
+              ...(pending ? { cleanupPendingPath: pending, cleanupCause: 'pending_lease' } : {}) }; return current;
           });
         }, { waitMs: 0 });
       } catch (error) { if (!locked(error)) throw error; }
@@ -235,6 +236,7 @@ export class HongguoTasks {
         current.summary = { ok: result.ok, complete: result.complete === true,
           ...(result.code ? { code: result.code } : {}), ...(result.path ? { path: result.path } : {}),
           ...(result.cleanupPendingPath ? { cleanupPendingPath: result.cleanupPendingPath } : {}),
+          ...(result.code === 'cleanup_unconfirmed' ? taskCleanupReason(result) : {}),
           ...(!result.ok ? taskSourceDiagnostic(result) : {}) };
         return current;
       });
@@ -249,7 +251,7 @@ export class HongguoTasks {
         current.state = unknown ? 'blocked' : 'failed';
         current.summary = { ok: false, code: unknown ? 'cleanup_unconfirmed' : failure.code,
           ...(result?.cleanupPendingPath ? { cleanupPendingPath: result.cleanupPendingPath } : {}),
-          ...(!unknown ? taskSourceDiagnostic(failure) : {}) }; return current;
+          ...(unknown ? taskCleanupReason(result?.code === 'cleanup_unconfirmed' ? result : failure) : taskSourceDiagnostic(failure)) }; return current;
       });
       published = true;
       return { ...wrapped(task), ok: false, complete: false, ...failure };
@@ -346,7 +348,7 @@ export class HongguoTasks {
           episodes: task.request.episodes ?? null, sourceIdentity: task.sourceIdentity }, this.config);
         if (checkpoint.directory !== task.checkpointDirectory) throw taskError('task_state_invalid', '下载进度目录与固定任务请求不一致');
         const pending = await pendingMediaProcess(checkpoint.directory);
-        if (pending) throw mediaCleanupError(pending);
+        if (pending) throw mediaCleanupError(pending, { cause: 'pending_lease' });
         return checkpoint.locked(() => operation({ task, cwd: task.cwd, policy: live.policy, output, checkpoint, signal }));
       }, { waitMs: 0, signal });
     } catch (error) { if (locked(error)) throw taskError('task_locked', '下载任务仍由另一操作占用'); throw error; }
