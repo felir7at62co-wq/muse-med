@@ -125,13 +125,22 @@ it('compares a real renamed Word return and retains exact text including table p
 })
 
 it.each([
-  ['<w:ins><w:r><w:t>尚未确认修订</w:t></w:r></w:ins>', 'TRACKED_CHANGES'],
   ['<w:p><w:r><w:txbxContent><w:p><w:r><w:t>浮动文本</w:t></w:r></w:p></w:txbxContent></w:r></w:p>', 'TEXTBOX'],
   ['<!DOCTYPE w:document [<!ENTITY example "X">]>', 'INVALID_DOCX'],
 ])('refuses ambiguous Word content instead of claiming complete comparison: %s', async (body, code) => {
   const f = await fixture()
   await writeFile(join(f.root, 'unsupported.docx'), docx(`<w:document xmlns:w="urn:test"><w:body>${body}</w:body></w:document>`))
   await expect(readManuscript('unsupported.docx', f.root, f.config, signal)).rejects.toThrow(code)
+})
+
+it('compares a return made with Word tracked changes as the editor left it, changes accepted', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, '开修订的返稿.docx'), docx('<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>甲：</w:t></w:r>'
+    + '<w:del w:author="王编"><w:r><w:delText>原来的话。</w:delText></w:r></w:del>'
+    + '<w:ins w:author="王编"><w:r><w:t>编辑改过的话。</w:t></w:r></w:ins></w:p></w:body></w:document>'))
+  const result = await f.revisions.request({ action: 'compare', baseline_path: 'baseline.md', revised_path: '开修订的返稿.docx' }, f.agent, signal)
+  expect(result).toContain('甲：编辑改过的话。')
+  expect(result).not.toContain('甲：原来的话。')
 })
 
 it('returns exact user changes and candidate differences without preventing delivery', async () => {

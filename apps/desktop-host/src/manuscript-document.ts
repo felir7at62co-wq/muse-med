@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { unzipSync, strFromU8 } from 'fflate'
-import { XMLParser } from 'fast-xml-parser'
 import { SyntaxValidator } from 'fast-xml-validator'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { readWordBody, type WordBody } from './manuscript-word.ts'
 
 /** Exact source identity and extracted reading text. */
 export interface ManuscriptDocument {
@@ -18,6 +18,8 @@ export interface ManuscriptDocument {
 export interface ManuscriptFile {
   document: ManuscriptDocument
   bytes: Uint8Array
+  /** Present for a Word file carrying tracked changes; `document.text` is then the text with all of them accepted. */
+  word?: WordBody
 }
 
 /** Limits enforced before decompression and comparison. */
@@ -28,7 +30,7 @@ export interface DocumentLimits {
 
 /** Why one path could not be read as manuscript text; each names a condition the caller reports per file. */
 export type ManuscriptReadCode = 'MANUSCRIPT_FORMAT' | 'MANUSCRIPT_FILE' | 'MANUSCRIPT_SIZE'
-  | 'MANUSCRIPT_INVALID_DOCX' | 'MANUSCRIPT_INVALID_TEXT' | 'MANUSCRIPT_TRACKED_CHANGES' | 'MANUSCRIPT_DOCX_TEXTBOX'
+  | 'MANUSCRIPT_INVALID_DOCX' | 'MANUSCRIPT_INVALID_TEXT' | 'MANUSCRIPT_DOCX_TEXTBOX'
 
 /**
  * One path cannot supply manuscript text: it is not a supported format, not a plain file within the
@@ -54,48 +56,16 @@ export function isManuscript(path: string): boolean {
   return ['.md', '.txt', '.docx'].includes(extname(path).toLowerCase())
 }
 
-function wordText(xml: string): string {
+function wordBody(xml: string): WordBody {
   if (/<!DOCTYPE|<!ENTITY/u.test(xml)) throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: Word 正文不接受自定义实体。', 'MANUSCRIPT_INVALID_DOCX')
   try { SyntaxValidator.validate(xml, { multipleRoots: false }) }
   catch (error) {
     throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: Word XML 无法解析。', 'MANUSCRIPT_INVALID_DOCX', { cause: error })
   }
-  // Revision marks need an explicit editorial decision; neither silently accept nor reject them.
-  if (/<(?:\w+:)?(?:ins|del|moveFrom|moveTo)\b/u.test(xml)) {
-    throw new ManuscriptReadError('MANUSCRIPT_TRACKED_CHANGES: 请先在 Word 中确认修订，再比较最终正文；源文件未改动。',
-      'MANUSCRIPT_TRACKED_CHANGES')
-  }
   if (/<(?:\w+:)?txbxContent\b/u.test(xml)) {
     throw new ManuscriptReadError('MANUSCRIPT_DOCX_TEXTBOX: 文本框正文暂不支持可靠排序，请另存为普通段落后比较。', 'MANUSCRIPT_DOCX_TEXTBOX')
   }
-  const parsed: unknown = new XMLParser({ preserveOrder: true, ignoreAttributes: true,
-    parseTagValue: false, trimValues: false, processEntities: true }).parse(xml)
-  const paragraphs: string[] = []
-  let paragraph = ''
-  const walk = (value: unknown, inText = false): void => {
-    if (!Array.isArray(value)) return
-    const nodes: unknown[] = value
-    for (const node of nodes) {
-      if (node === null || typeof node !== 'object') continue
-      for (const [key, children] of Object.entries(node)) {
-        const local = key.split(':').at(-1)
-        if (key === '#text') { if (inText) paragraph += String(children); continue }
-        if (local === 'tab') { paragraph += '\t'; continue }
-        if (local === 'noBreakHyphen') { paragraph += '\u2011'; continue }
-        if (local === 'softHyphen') { paragraph += '\u00ad'; continue }
-        if (local === 'br' || local === 'cr') { paragraph += '\n'; continue }
-        if (local === 'p') {
-          const previous = paragraph
-          paragraph = ''
-          walk(children)
-          paragraphs.push(paragraph)
-          paragraph = previous
-        } else walk(children, inText || local === 't')
-      }
-    }
-  }
-  walk(parsed)
-  return paragraphs.join('\n')
+  return readWordBody(xml)
 }
 
 /**
@@ -134,6 +104,7 @@ export async function readManuscriptFile(path: string, cwd: string, limits: Docu
       'MANUSCRIPT_SIZE')
   }
   let text: string
+  let word: WordBody | undefined
   if (extname(absolute).toLowerCase() === '.docx') {
     let expanded = 0
     let parts: Record<string, Uint8Array>
@@ -154,7 +125,9 @@ export async function readManuscriptFile(path: string, cwd: string, limits: Docu
     }
     const document = parts['word/document.xml']
     if (document === undefined) throw new ManuscriptReadError('MANUSCRIPT_INVALID_DOCX: 缺少 Word 正文。', 'MANUSCRIPT_INVALID_DOCX')
-    text = wordText(strFromU8(document))
+    const read = wordBody(strFromU8(document))
+    text = read.text
+    if (read.revisions.length) word = read
   } else {
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
     catch (error) {
@@ -167,5 +140,6 @@ export async function readManuscriptFile(path: string, cwd: string, limits: Docu
       'MANUSCRIPT_SIZE')
   }
   signal.throwIfAborted()
-  return { document: { path: await realpath(absolute), sha256: createHash('sha256').update(bytes).digest('hex'), text }, bytes }
+  return { document: { path: await realpath(absolute), sha256: createHash('sha256').update(bytes).digest('hex'), text }, bytes,
+    ...word === undefined ? {} : { word } }
 }
