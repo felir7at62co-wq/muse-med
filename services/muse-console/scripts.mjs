@@ -205,16 +205,25 @@ export function reserveIds(db){
  return new Set(db.prepare(`SELECT id FROM scripts s WHERE kind IN (${RAW_KINDS.map(()=>'?').join(',')}) AND NOT EXISTS(SELECT 1 FROM script_versions v WHERE v.script_id=s.id AND v.source IN ('web','muse') AND v.number>(SELECT min(number) FROM script_versions f WHERE f.script_id=s.id))`).all(...RAW_KINDS).map(row=>row.id));
 }
 /**
+ * Whether a script takes no edit and no new version: it is 定稿 and not waiting in 储备. Imports marked most of those
+ * 定稿 themselves, so their first edit goes through and puts them back to 待查.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,status:string}} script Script row.
+ * @returns {boolean} Whether a change is refused.
+ */
+export const finalLocks=(db,script)=>script.status==='final'&&!reserveIds(db).has(script.id);
+/**
  * The raw scripts as 储备 lists them, newest first.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @returns {{id:number,title:string,kind:'transcribe'|'shell',workId:string|null,platform:string|null,dramaTitle:string,episodes:number,episodesTotal:number|null,status:string,updatedAt:number,claim:{account:string,at:number,group:string|null,bot:string|null}|null}[]} One entry per script; `workId` and `platform` name its data station work where known, `dramaTitle` the drama it is of.
+ * @returns {{id:number,title:string,kind:'transcribe'|'shell',workId:string|null,platform:string|null,dramaTitle:string,episodes:number,episodesTotal:number|null,category:string|null,status:string,updatedAt:number,claim:{account:string,at:number,group:string|null,bot:string|null}|null,archived:boolean}[]} One entry per script; `category` is its 风格 id and `archived` says its drama is shelved; `workId` and `platform` name its data station work where known, `dramaTitle` the drama it is of.
  */
 export function reserveScripts(db){
  const ids=reserveIds(db),keyOf=claimKeyReader(db);
+ const styles=new Map(hasTable(db,'script_tags')?db.prepare("SELECT script_id,value FROM script_tags WHERE kind='category'").all().map(row=>[row.script_id,row.value]):[]);
  return db.prepare('SELECT s.id,s.title,s.kind,s.platform,s.work_id,s.episodes,s.episodes_total,s.status,s.updated_at,o.drama_title,o.drama_platform,o.drama_work_id FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id ORDER BY s.updated_at DESC,s.id DESC').all()
-  .filter(row=>ids.has(row.id)).map(row=>{const workId=row.drama_work_id??row.work_id??null;
+  .filter(row=>ids.has(row.id)).map(row=>{const workId=row.drama_work_id??row.work_id??null,key=keyOf(row.id);
    return {id:row.id,title:row.title,kind:row.kind,workId,platform:row.drama_platform??row.platform??(workId?.includes(':')?workId.split(':')[0]:null),dramaTitle:row.drama_title??row.title,
-    episodes:row.episodes,episodesTotal:row.episodes_total??null,status:row.status,updatedAt:row.updated_at,claim:claimAt(db,keyOf(row.id))};});
+    episodes:row.episodes,episodesTotal:row.episodes_total??null,category:styles.get(row.id)??null,status:row.status,updatedAt:row.updated_at,claim:claimAt(db,key),archived:!!dramaRow(db,key)?.archived_at};});
 }
 /**
  * 来源大类 shown in the library list (owner 12-03, with the 主脑's 12-03 rule for made scripts): a script made from another
@@ -912,11 +921,13 @@ export function lineageReader(db){
 // 来源 as the pages show it: what was said on this script, else on its first version. A named drama is the script's own,
 // else the first version's; one made from video or an import that never named it is the drama its first version is titled.
 function fromOf(row,root,mark){
- const value=mark?.value??null,none={title:null,named:false,workId:null,platform:null};
+ const value=mark?.value??null,none={title:null,named:false,workId:null,platform:null,script:null};
  if(value==='original'||value==='purchase')return {kind:value,...none,mark};
  const title=row.drama_title??root.drama_title??null,workId=row.drama_work_id??root.drama_work_id??null;
  if(!title&&!workId&&(!value||value==='other'))return {kind:null,...none,mark};
- return {kind:'drama',title:title??root.title,named:!!title,workId,platform:row.drama_platform??root.drama_platform??(workId?.includes(':')?workId.split(':')[0]:null),mark};
+ return {kind:'drama',title:title??root.title,named:!!title,workId,platform:row.drama_platform??root.drama_platform??(workId?.includes(':')?workId.split(':')[0]:null),
+  // The first version when it is a transcription or 剧壳 import: what 储备 is searched by without a station work.
+  script:RAW_KINDS.includes(root.kind)?root.id:null,mark};
 }
 
 /**
@@ -1131,7 +1142,7 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
   if(!Number.isSafeInteger(scriptId))throw handInFail('invalid_script');
   target=db.prepare('SELECT s.id,s.script_key,s.kind,s.status,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
-  if(target.status==='final')throw Object.assign(Error('final_locked'),{status:409});
+  if(finalLocks(db,target))throw Object.assign(Error('final_locked'),{status:409});
   // Owner 11-29: its claimant, that claimant's own lead, administrators and the owner write; the maker has no say, and
   // another group's lead never does. An unclaimed script is claimed first.
   const claim=claimOfScript(db,target.id);
@@ -1294,8 +1305,8 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now,fo
  try{
   const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
   if(!script)throw fail('script_not_found',404);
-  // 定稿 is final (owner 11-29): withdraw it first.
-  if(script.status==='final')throw fail('final_locked',409);
+  // 定稿 is final (owner 11-29): withdraw it first. `finalLocks` names the exception.
+  if(finalLocks(db,script))throw fail('final_locked',409);
   assertClaimedByMe(db,id,account,{force});
   if(script.current_version!==baseVersion)throw fail('version_changed',409);
   const list=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(id,script.current_version).episodes_json);
@@ -1306,6 +1317,8 @@ export function editEpisode(db,{id,order,content,baseVersion,account,name,now,fo
    list[at]={...list[at],content:text};
    const stored=addVersion(db,{scriptKey:script.script_key,meta:{title:script.title,dramaKey:script.drama_key??undefined},episodes:list,submittedBy:name,account,submittedAt:now,source:'web'});
    result={version:stored.version,created:stored.created};
+   // Only a script from 储备 is saved while 定稿, and that first edit puts it back to 待查.
+   if(stored.created&&script.status==='final')db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL,final_basis=NULL,final_version=NULL WHERE id=?").run(id);
   }
   db.exec('COMMIT');
   return result;

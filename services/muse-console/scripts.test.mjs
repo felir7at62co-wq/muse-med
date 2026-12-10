@@ -693,6 +693,32 @@ test('储备栏: a transcription or 剧壳 import stays off the library until so
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
+test('a 储备栏 script an import marked 定稿 takes its first edit and goes back to 待查; a re-import does not make it 定稿 again',()=>{
+ const {dir,db}=store();
+ try{
+  originsSchema(db);
+  let mtime=1,text='正版';
+  const library={list:()=>[{folder:'f1',mtime,info:{shellId:'9',title:'导入的'}}],orders:()=>[1],episodes:()=>[{order:1,title:'',content:text}]};
+  const sync=()=>syncFolders({state:db,library,addVersion,shell:true});
+  sync();
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='shell:9'").get().id;
+  const row=()=>({...db.prepare('SELECT status,final_at,final_version,current_version FROM scripts WHERE id=?').get(id)});
+  assert.equal(row().status,'final');
+  const save=(content,baseVersion)=>editEpisode(db,{id,order:1,content,baseVersion,account:'u1',name:'甲',now:2,force:true});
+  assert.equal(save('人改过',1).created,true);
+  assert.deepEqual(row(),{status:'checking',final_at:null,final_version:null,current_version:2});
+  mtime=2_000;text='重新导入';sync();
+  assert.equal(row().status,'checking');
+  // Out of 储备栏, 定稿 locks it like any script.
+  finalizeScript(db,{id,account:'u1',now:3,version:row().current_version,force:true});
+  assert.throws(()=>save('再改',row().current_version),{message:'final_locked'});
+  const other=addVersion(db,{scriptKey:'shell:10',meta:{title:'另一部',kind:'shell',status:'final'},episodes:[{order:1,title:'',content:'正版'}],submittedAt:1,source:'shell'}).id;
+  const hand=content=>handIn(db,{body:{title:'另一部',scriptId:other,episodes:[{order:1,content}]},account:'u1',accountName:'甲',canEditAny:true,now:4});
+  assert.equal(hand('Muse 改过').created,true);
+  assert.equal(db.prepare('SELECT status FROM scripts WHERE id=?').get(other).status,'checking');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
 test('an edited transcription shows in the library although the drama\'s unedited 剧壳 script stays in 储备栏',()=>{
  const {dir,db}=store();
  try{

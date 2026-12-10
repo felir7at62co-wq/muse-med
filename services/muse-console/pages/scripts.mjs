@@ -172,12 +172,12 @@ const workHref=(base,drama)=>drama?.workId?base+'/data'+query({platform:drama.pl
 const workText=drama=>drama?(drama.title?`《${drama.title}》`:drama.workId??''):'';
 // 来源 of one script as words: 原创, 商务购本, or the drama's name; nothing when nobody has written it.
 const fromText=from=>from?.kind==='drama'?`《${from.title}》`:FROM_LABELS[from?.kind]??'';
-// The same as it is shown: a chip, or the drama's name linking to its work on the data board.
+// The same as it is shown: a chip, or the drama's name linking to that drama in 储备.
 function fromMark(base,from){
  if(!from?.kind)return '';
  if(from.kind!=='drama')return chip(FROM_TINTS[from.kind],FROM_LABELS[from.kind]);
- const href=workHref(base,from),text=escape(fromText(from));
- return href?`<a href="${escape(href)}">${icon(LINK_ICON)}${text}</a>`:`<span>${text}</span>`;
+ const wanted=from.workId?{work:from.workId}:from.script?{script:from.script}:null,text=escape(fromText(from));
+ return wanted?`<a href="${escape(base+'/reserve'+query(wanted))}">${icon(LINK_ICON)}${text}</a>`:`<span>${text}</span>`;
 }
 const MISSING_FROM='<span class="miss">来源待补</span>';
 // 来源 inside a link or a graph node, where the drama's name cannot be a link of its own.
@@ -454,9 +454,9 @@ ${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null,feishuScheduleHref?:string|null,disabledOf?:(account:string)=>boolean}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it, a line saying why it was not saved, and a draft link for authorized managers when enabled. Disabled accounts, which `disabledOf` names, keep their names marked 已停用.
  * @returns {string} Page body.
  */
-export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,hold=null,release=[],mayHoldTask=false,did=null,error=null,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,audiences=[],category=null,categories=DEFAULT_CATEGORIES,tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),disabledOf=()=>false,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
+export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,reserve=false,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,hold=null,release=[],mayHoldTask=false,did=null,error=null,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,audiences=[],category=null,categories=DEFAULT_CATEGORIES,tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),disabledOf=()=>false,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
- const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
+ const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final'&&!reserve,editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
  const versionRows=versions.map(item=>{

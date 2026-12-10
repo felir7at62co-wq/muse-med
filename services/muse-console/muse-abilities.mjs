@@ -24,7 +24,7 @@ import {listProjects,projectDetail} from './projects.mjs';
 import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
-import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
+import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
 import {FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
@@ -653,7 +653,7 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
   if(args.content.length>2_000_000)throw fail('invalid');
   if(!Number.isSafeInteger(version)||version<1)throw fail('invalid');
   if(version!==found.script.current_version)throw fail('conflict');
-  if(found.script.status==='final')throw fail('conflict');
+  if(finalLocks(ctx.state,found.script))throw fail('conflict');
   const first=args.content.trim().split('\n')[0].slice(0,60);
   return {do:'scripts.save',id:found.script.id,order,version,content:args.content,
    card:[`改剧本：${found.script.title} 第 ${order} 集`,`在第 ${version} 版上改，存成新的一版。`,

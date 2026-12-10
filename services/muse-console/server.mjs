@@ -81,7 +81,7 @@ import * as libraryActions from './asset-library-actions.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHARACTER_PREFIXES} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading,reserveIds} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
 import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,walletsForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
@@ -1211,7 +1211,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const facts=libraryFacts(ctx)({id:found.script.id,claim}),mayRelease=facts.may.release;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
-   body:scriptBody({base,category:markOf(state,found.script.id,'category'),categories:categoryNames,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
+   body:scriptBody({base,category:markOf(state,found.script.id,'category'),categories:categoryNames,script:found.script,reserve:reserveIds(state).has(found.script.id),versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,scriptSrc:libraryScript,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:facts.claim,hold:facts.hold,release:facts.release,mayHoldTask:facts.may.holdTask,did,error,mayClaim:!claim&&!archived&&facts.may.select&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,

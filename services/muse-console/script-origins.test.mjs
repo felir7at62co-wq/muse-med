@@ -170,7 +170,7 @@ test('the library shows 来源 and 受众与题材, never 做法, 上线平台 o
  assert.match(list,/<div class="seg" role="group" aria-label="来源"><a href="\/console\/scripts\?sort=heat">全部<\/a><a [^>]*from=original">原创<\/a><a [^>]*from=purchase">商务购本<\/a><a [^>]*from=drama" aria-current="page">原剧<\/a><\/div>/,'来源 is the slider at the top');
  assert.ok(list.indexOf('aria-label="来源"')<list.indexOf('class="stats"'),'above the figures');
  assert.doesNotMatch(list,/上线平台|授权|只上红果|未授权|做法|原剧消耗|换梗|aria-label="状态"|aria-label="谁在做"|aria-label="风格"/);
- assert.match(list,/<span class="og"><span class="l1"><a href="\/console\/data\?platform=hongguo&amp;q=%E7%9B%9B%E5%A4%8F%E8%8A%AC%E5%BE%B7%E6%8B%89&amp;open=hongguo%3A7"><svg[^]*?<\/svg>《盛夏芬德拉》<\/a><\/span><\/span>/);
+ assert.match(list,/<span class="og"><span class="l1"><a href="\/console\/reserve\?work=hongguo%3A7"><svg[^]*?<\/svg>《盛夏芬德拉》<\/a><\/span><\/span>/);
  assert.match(list,/<span class="og"><span class="l1"><span class="tg c-green">原创<\/span><\/span><\/span>/);
  assert.match(list,/<span class="miss">来源待补<\/span>/);
  assert.match(list,/<span class="aud"><span class="tg c-gray">风格未分<\/span><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><span class="tg c-gray">加急<\/span><\/span>/,'受众 first, then 题材');
@@ -217,7 +217,7 @@ test('the script page shows 溯源, 来源 and 受众与题材; only people who 
  assert.match(html,/<a class="nd ext first" href="\/console\/data\?platform=hongguo[^"]*"><span class="dt"><i><\/i><\/span><span class="bx"><b>《&lt;盛夏芬德拉&gt;》 原剧<\/b>/);
  assert.match(html,/<a class="nd" href="\/console\/scripts\/1\?version=1">[^]*?<b>盛夏 v1<\/b><span><span class="tg c-gray">《&lt;盛夏芬德拉&gt;》<\/span>/);
  assert.match(html,/<div class="nd here"><span class="dt"><i><\/i><\/span><span class="bx"><b>新名字（这份）<\/b><span><span class="tg c-gray">《&lt;盛夏芬德拉&gt;》<\/span>/,'a made script has the 来源 of its first version');
- assert.match(html,/<h3>来源<\/h3><div class="kv3"><span>来源<\/span><span><a href="\/console\/data\?platform=hongguo[^"]*"><svg[^]*?<\/svg>《&lt;盛夏芬德拉&gt;》<\/a>/);
+ assert.match(html,/<h3>来源<\/h3><div class="kv3"><span>来源<\/span><span><a href="\/console\/reserve\?work=hongguo[^"]*"><svg[^]*?<\/svg>《&lt;盛夏芬德拉&gt;》<\/a>/);
  assert.doesNotMatch(html.slice(html.indexOf('id="origin"'),html.indexOf('id="tags"')),/做法|原剧消耗|name="lineage_method"/,'做法 and the drama\'s spend are gone from the 来源 card');
  assert.match(html,/<span>上一版<\/span><span><a href="\/console\/scripts\/1\?version=1">盛夏 v1<\/a><\/span>/);
  assert.match(html,/<span>谁做的<\/span><span>丙 · 换梗1<\/span>/);

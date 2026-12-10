@@ -108,7 +108,7 @@ export function fileAge(path,now){
  * - The import folder (`shell`): each folder is one official script, keyed by the `shellId` (剧壳 import) or `jubianId` (the
  *   gateway's 剧变 sync) in its `说明.json`; a folder without a valid `说明.json` is skipped until it has one.
  * Episodes a person or Muse changed in the console (web edits, Muse hand-ins) keep their console text over every folder
- * copy, and a 定稿 made on the web is not lowered by the folder's description.
+ * copy, and the folder's description changes neither a 定稿 made on the web nor the status of a script changed in the console.
  * @param {{state:import('node:sqlite').DatabaseSync,library:{list():object[],orders(folder:string):number[]|null,episodes(folder:string,from:number,count:number):object[]|null},addVersion:Function,shell?:boolean,now?:number}} deps State database, folder library, the store's version writer, which library this is and the time.
  * @returns {{read:number,versions:number}} Dramas re-read and new versions written.
  */
@@ -140,9 +140,11 @@ export function syncFolders({state,library,addVersion,shell=false,defaultCategor
      origin:{shellId:info.shellId,originalTitle:info.originalTitle,onlineTitle:info.onlineTitle,spendYuan:info.spendYuan,spendThrough:info.spendThrough,importedAt:info.importedAt,episodesSplit:info.episodesSplit,files:info.files}}
     :{title:info?.title??folder,platform:info?.platform,workId:info?.workId,kind:'transcribe',status:kept?undefined:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds};
    const submittedAt=shell&&info.importedAt?Date.parse(info.importedAt):mtime;
-   // Episodes a person or Muse changed in the console keep their console text over every folder copy.
-   const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}]));
-   for(const [order,episode] of consoleEpisodes(state,scriptKey))copy.set(order,episode);
+   // A script a person or Muse changed in the console keeps their episodes over every folder copy, and its status: a
+   // re-read never makes it 定稿 again.
+   const copy=new Map(episodes.map(({order,title,content})=>[order,{order,title,content}])),changed=consoleEpisodes(state,scriptKey);
+   for(const [order,episode] of changed)copy.set(order,episode);
+   if(changed.size)meta.status=undefined;
    const result=addVersion(state,{scriptKey,meta,episodes:[...copy.values()],submittedBy:shell?by:info?.by,submittedAt,source:jubian?'jubian':shell?'shell':'folder',sourceRef:folder,keepFinal:true});
    if(result.created)versions++;
    // Where it came from: the drama named in the folder, the Bot that transcribed it, or the 剧壳 import with its spend.
