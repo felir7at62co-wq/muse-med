@@ -1,0 +1,11 @@
+# The daily backup (daily_backup.py), started by muse-daily-backup.timer. It reads the gateway's files and never stops or writes them.
+[Unit]
+Description=Muse daily backup of the credit ledger and account file
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/muse/daily-backup/daily_backup.py
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=1800
