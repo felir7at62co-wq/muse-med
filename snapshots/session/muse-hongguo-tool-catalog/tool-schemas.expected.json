@@ -188,7 +188,7 @@
     },
     {
       "name": "hongguo_detail",
-      "description": "当用户想查某部红果剧的数据时，按搜索或榜单给出的seriesId读取官方公开详情：简介、演员、集数、收藏与点赞源字段。仅返回请求的ID；url是官网详情页；watchPageUrl如有则为网页实际链接的官方播放页，并非视频文件或保证可播放的直链。不返回用户评论或下载视频。source整数可能经过平台处理，不承诺后台精度。",
+      "description": "当用户想查某部红果剧的数据时，按搜索或榜单给出的seriesId读取官方公开详情：简介、演员、集数、收藏与点赞源字段。仅返回请求的ID；url是官网详情页；watchPageUrl如有则为网页实际链接的官方播放页，并非视频文件或保证可播放的直链。accessibleEpisodeCount是红果网页公开能看的集数（页面给出时，否则为null），accessNote在它少于总集数时用一句话说明；不提供逐集时长。不返回用户评论或下载视频。source整数可能经过平台处理，不承诺后台精度。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,

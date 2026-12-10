@@ -34,3 +34,16 @@ test('pre-abort and disposal block requests',async()=>{let n=0;const c=client(as
 test('only the keyword search joins parallel tool calls and is bounded by searchTimeoutMs',()=>{const register=config=>{const defs=[];apply({tools:{register:d=>{defs.push(d);return()=>{}}},effect:()=>{}},config);return Object.fromEntries(defs.map(d=>[d.name,d]))};const defs=register();assert.equal(defs.hongguo_search.isConcurrencySafe({query:'剧'}),true);assert.equal(defs.hongguo_search.timeoutMs,45000);for(const name of ['hongguo_rankings','hongguo_detail','hongguo_collections']){assert.equal(defs[name].isConcurrencySafe,undefined);assert.ok(defs[name].timeoutMs>45000)}assert.equal(register({searchTimeoutMs:20000}).hongguo_search.timeoutMs,20000);assert.throws(()=>resolveConfig({searchTimeoutMs:999}));assert.throws(()=>resolveConfig({searchTimeoutMs:600001}))});
 test('four tool definitions register, validate args and dispose',async()=>{const defs=[],disposers=[];apply({tools:{register:d=>{defs.push(d);return()=>{}}},effect:fn=>disposers.push(fn())});assert.equal(defs.length,4);for(const d of defs){assert.equal(d.parameters.type,'object');assert.ok(d.output.schema);assert.doesNotThrow(()=>JSON.stringify(d.parameters));await assert.rejects(()=>d.execute({bogus:1},{signal:new AbortController().signal}))}for(const d of disposers)d()});
 test('search client does not equate returned window to source total',async()=>{const c=client(async()=>resp(JSON.stringify({searchList:[{doc_type:23,video_data:{series_id:'123',series_title:'样例',favorite_text:'120万收藏'}}],totalCount:'100',pageNum:1,totalPages:10,hasMore:true}),{headers:{'content-type':'application/json'}}));const r=await c.search({query:'剧'});assert.equal(r.complete,false);assert.equal(r.truncated,true);assert.equal(r.availableInWindow,1);c.dispose()});
+test('detail states how many episodes the website opens only when the page says so',()=>{
+  const page=(series)=>html('detail_page',{isSuccess:true,seriesDetail:{series_id:'123',series_name:'样例',tags:[],celebrities:[],...series},seriesSocialInfo:{}});
+  const options={seriesId:'123',sourceUrl:origin+'/detail?series_id=123',fetchedAt:stamp};
+  const partial=parseDetail(page({episode_cnt:91,accessible_episode_cnt:3}),options);
+  assert.equal(partial.accessibleEpisodeCount,3);
+  assert.equal(partial.accessNote,'共 91 集，红果网页公开能看前 3 集；后面的集下载下来可能只有每集开头一段试看，不是整集。');
+  const open=parseDetail(page({episode_cnt:20,accessible_episode_cnt:20}),options);
+  assert.deepEqual([open.accessibleEpisodeCount,open.accessNote],[20,null]);
+  for(const series of [{episode_cnt:20},{episode_cnt:20,accessible_episode_cnt:21},{episode_cnt:20,accessible_episode_cnt:'3'}]){
+    const unknown=parseDetail(page(series),options);
+    assert.deepEqual([unknown.accessibleEpisodeCount,unknown.accessNote],[null,null]);
+  }
+});

@@ -15,6 +15,7 @@ import { validateMp4 } from './media.js';
 import { createMediaProcessor } from './runtime.js';
 import { transferMedia } from './transfer.js';
 import { DownloadCheckpoint, adoptEpisode, discoverReceipts, reusableSeries, verifiedEpisode } from './checkpoint.js';
+import { episodeRanges, previewFacts } from './preview.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const modes = ['legacy', 'manifest', 'public'];
@@ -152,7 +153,30 @@ export class HongguoDownloadClient {
     if (mode === 'manifest') return this.manifest.episodes(id);
     const { info, vids } = await this.player(id, 1, active, { metadataOnly: true });
     return { seriesId: id, title: info.title, episodeCount: info.episodeCount, source: 'official-public-player',
-      accessibleEpisodeCount: info.accessibleEpisodeCount, episodes: vids.map((vid, position) => ({ index: position + 1, vid, title: `第 ${position + 1} 集`, durationSeconds: null })) };
+      accessibleEpisodeCount: info.accessibleEpisodeCount, episodes: vids.map((vid, position) => ({ index: position + 1, vid, title: `第 ${position + 1} 集`, durationSeconds: null,
+        webAvailable: position < info.accessibleEpisodeCount })) };
+  }
+
+  /**
+   * Add how many episodes the Hongguo website opens to an open-engine catalog that does not state it, from one read of
+   * the public player page's episode list; no media is requested and nothing is retried. A failed read, or a page whose
+   * episode count differs from the catalog, leaves the count null and the download continues.
+   * @param catalog - Freshly loaded catalog.
+   * @param mode - Request source mode; only `legacy` catalogs can lack the count.
+   * @param signal - Request cancellation; cancellation still stops the download.
+   * @returns The catalog with `accessibleEpisodeCount` and each episode's `webAvailable` filled in when the page states them.
+   */
+  async withOpenness(catalog, mode, signal) {
+    if (mode !== 'legacy' || catalog.accessibleEpisodeCount != null) return catalog;
+    let info;
+    try { ({ info } = await this.player(catalog.seriesId, 1, signal, { metadataOnly: true })); }
+    catch (error) {
+      if (signal.aborted) throw error;
+      return { ...catalog, accessibleEpisodeCount: null };
+    }
+    if (info.episodeCount !== catalog.episodeCount) return { ...catalog, accessibleEpisodeCount: null };
+    return { ...catalog, accessibleEpisodeCount: info.accessibleEpisodeCount,
+      episodes: catalog.episodes.map(episode => episode.webAvailable == null ? { ...episode, webAvailable: episode.index <= info.accessibleEpisodeCount } : episode) };
   }
 
   /** List declared counts without returning signed URLs or treating configuration as live verification. */
@@ -256,7 +280,8 @@ export class HongguoDownloadClient {
         try { await link(processed, path); }
         catch (error) { if (error.code === 'EEXIST') throw new DownloadError('output_exists', '视频目标已存在；已有文件已保留，请检查输出目录'); throw error; }
         return { bytes: finalBytes, sha256: finalSha256, sourceBytes: bytes, sourceSha256: sha256,
-          encryptedSource: Boolean(media.encryption), ...(media.codec === 'bytevc2' ? { convertedFrom: 'bytevc2' } : {}), durationSeconds: validation.durationSeconds,
+          encryptedSource: Boolean(media.encryption), ...(media.codec === 'bytevc2' ? { convertedFrom: 'bytevc2' } : {}),
+          ...(media.sourceRoute ? { sourceRoute: media.sourceRoute } : {}), durationSeconds: validation.durationSeconds,
           width, height, quality: width !== null && height !== null ? `${Math.min(width, height)}p` : null,
           videoCodec: typeof validation.videoCodec === 'string' ? validation.videoCodec : null,
           format: 'mp4', validationLevel: 'ffprobe-full-decode-sha256', fullDecodeChecked: true };
@@ -324,10 +349,12 @@ export class HongguoDownloadClient {
         if (existing) retained.set(id, existing);
         const saved = prior?.plans.find(plan => plan.seriesId === id && !plan.fromReceipt);
         const catalog = existing ? { seriesId: id, title: existing.title, source: existing.source,
-          episodeCount: existing.episodeCount, fromReceipt: true,
+          episodeCount: existing.episodeCount, fromReceipt: true, accessibleEpisodeCount: existing.accessibleEpisodeCount ?? null,
           episodes: discovery.items.find(item => item.seriesId === id && item.episodeCount === existing.episodeCount).episodes
-            .map(episode => ({ index: episode.index, vid: `retained:${episode.index}`, title: episode.title, durationSeconds: episode.durationSeconds })) }
-          : manifestCatalogs ? manifestCatalogs.find(item => item.seriesId === id) : saved ?? await this.catalog(id, options.mode, active, source);
+            .map(episode => ({ index: episode.index, vid: `retained:${episode.index}`, title: episode.title, durationSeconds: episode.durationSeconds,
+              webAvailable: episode.webAvailable ?? null })) }
+          : manifestCatalogs ? manifestCatalogs.find(item => item.seriesId === id)
+            : saved ?? await this.withOpenness(await this.catalog(id, options.mode, active, source), options.mode, active);
         if (!catalog) throw new DownloadError('series_not_found', '授权媒体目录中没有请求的系列');
         const selected = options.episodes ? catalog.episodes.filter(episode => options.episodes.includes(episode.index)) : catalog.episodes;
         if (options.episodes && selected.length !== options.episodes.length) throw new DownloadError('episode_not_found', '请求集号不在此剧完整列表中');
@@ -337,7 +364,7 @@ export class HongguoDownloadClient {
       await output.create(); active.throwIfAborted();
       return await checkpoint.locked(async () => {
         const previous = await checkpoint.read();
-        const state = { version: 1, request: checkpoint.request, plans: plans.map(({ catalog }) => ({ ...catalog, episodes: catalog.episodes.map(({ index, vid, title, durationSeconds }) => ({ index, vid, title, durationSeconds })) })), completed: [] };
+        const state = { version: 1, request: checkpoint.request, plans: plans.map(({ catalog }) => ({ ...catalog, episodes: catalog.episodes.map(({ index, vid, title, durationSeconds, webAvailable = null }) => ({ index, vid, title, durationSeconds, webAvailable })) })), completed: [] };
         let saveTail = Promise.resolve();
         const persist = () => {
           const snapshot = { ...state, completed: [...state.completed] };
@@ -366,7 +393,8 @@ export class HongguoDownloadClient {
               if (old?.index !== episode.index || !await verifiedEpisode(output.path, old, this.config, active, options.quality)) continue;
               const adopted = await adoptEpisode(output.path, folders.get(catalog.seriesId).path, old, this.config, active, options.quality);
               state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid, episode: { ...adopted,
-                width: adopted.width ?? null, height: adopted.height ?? null, quality: adopted.quality ?? null, videoCodec: adopted.videoCodec ?? null } }); reused++;
+                width: adopted.width ?? null, height: adopted.height ?? null, quality: adopted.quality ?? null, videoCodec: adopted.videoCodec ?? null,
+                ...catalogFacts(catalog, episode, adopted) } }); reused++;
               break;
             }
           }
@@ -405,7 +433,7 @@ export class HongguoDownloadClient {
                 throw error;
               }
               state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid,
-                episode: { index: episode.index, title: episode.title, path, ...saved } }); downloaded++;
+                episode: { index: episode.index, title: episode.title, path, ...saved, ...catalogFacts(catalog, episode) } }); downloaded++;
               await persist();
               await observer.onProgress?.(progress());
             };
@@ -450,23 +478,29 @@ export class HongguoDownloadClient {
             }
           }
           active.throwIfAborted();
-          const items = await Promise.all(plans.map(async ({ catalog }) => {
-            const episodes = state.completed.filter(item => item.seriesId === catalog.seriesId).map(item => item.episode).sort((a, b) => a.index - b.index);
+          const preview = seriesPreview(plans, state.completed);
+          const items = await Promise.all(plans.map(async ({ catalog }, position) => {
+            const { episodes, notice } = preview.items[position];
             const complete = episodes.length === catalog.episodeCount && episodes.every((episode, index) => episode.index === index + 1);
             const folder = folders.get(catalog.seriesId);
             return { seriesId: catalog.seriesId, title: catalog.title, source: catalog.source, episodeCount: catalog.episodeCount,
+              accessibleEpisodeCount: catalog.accessibleEpisodeCount ?? null,
               downloadedEpisodeCount: episodes.length, complete, path: folder.path,
+              previewSuspectedEpisodeCount: episodes.filter(episode => episode.previewSuspected).length, previewNotice: notice,
               folder: { path: folder.path, reused: folder.existed, episodeFiles: await episodeFiles(folder.path) }, episodes };
           }));
-          const value = { ok: true, sourceMode: options.mode, sourceIdentity, complete: items.every(item => item.complete), items,
+          const value = { ok: true, sourceMode: options.mode, sourceIdentity, complete: items.every(item => item.complete),
+            ...(preview.notice ? { previewNotice: preview.notice } : {}), items,
             ...progress(), newlyDownloadedEpisodeCount: downloaded,
             validatedBytes: items.reduce((sum, item) => sum + item.episodes.reduce((total, episode) => total + episode.bytes, 0), 0),
             validationLevel: 'ffprobe-full-decode-sha256', fullDecodeChecked: true, note: note(options.mode) };
           await checkpoint.publish(value); return value;
         } catch (error) {
           fail(error); await pendingSource; await saveTail;
+          const { notice } = seriesPreview(plans, state.completed);
           return { ok: false, complete: false, ...safeError(firstFailure), ...progress(),
             partial: state.completed.length > 0, completedEpisodes: completedRanges(plans, state.completed),
+            ...(notice ? { previewNotice: notice } : {}),
             ...(failedEpisodes.length ? { failedEpisodes } : {}),
             resume: { seriesIds: options.seriesIds, ...(options.episodes ? { episodes: options.episodes } : {}), sourceMode: options.mode, outputDir: output.path, quality: options.quality },
             ...(active.aborted && firstFailure.code !== 'cleanup_unconfirmed' ? { code: 'cancelled', message: '下载已取消或超过时限；已验证集和进度已保留，可按原请求继续' } : {}) };
@@ -520,15 +554,35 @@ async function episodeFiles(folder) {
 export function completedRanges(plans, completed) {
   return plans.map(({ catalog }) => {
     const numbers = completed.filter(item => item.seriesId === catalog.seriesId).map(item => item.episode.index).sort((a, b) => a - b);
-    const ranges = [];
-    for (const number of numbers) {
-      const last = ranges.at(-1);
-      if (last && number === last[1] + 1) last[1] = number;
-      else if (!last || number !== last[1]) ranges.push([number, number]);
-    }
-    return { seriesId: catalog.seriesId, title: catalog.title, count: numbers.length,
-      episodes: ranges.map(([from, to]) => from === to ? String(from) : `${from}–${to}`).join('、') };
+    return { seriesId: catalog.seriesId, title: catalog.title, count: numbers.length, episodes: episodeRanges(numbers) };
   });
+}
+
+/**
+ * The catalog facts a verified episode carries for its preview verdict. A fresh catalog states them; a catalog rebuilt
+ * from an earlier receipt only repeats measured lengths, so the earlier record's own facts are kept.
+ * @param catalog - The series catalog of this request.
+ * @param episode - The catalog episode.
+ * @param record - An earlier verified record of the episode, when it is reused.
+ * @returns The catalog duration in seconds and whether the Hongguo website opens the episode, each null when unknown.
+ */
+function catalogFacts(catalog, episode, record = {}) {
+  return catalog.fromReceipt
+    ? { expectedDurationSeconds: record.expectedDurationSeconds ?? null, webAvailable: record.webAvailable ?? episode.webAvailable ?? null }
+    : { expectedDurationSeconds: episode.durationSeconds ?? null, webAvailable: episode.webAvailable ?? null };
+}
+
+/**
+ * Preview verdicts of each requested series.
+ * @param plans - Requested series and their selected episodes.
+ * @param completed - Verified episodes of this request.
+ * @returns For each series in request order, its verified episodes in index order with `previewSuspected` and its
+ *   notice; `notice` joins the notices of every series, or is null when no episode is suspected.
+ */
+function seriesPreview(plans, completed) {
+  const items = plans.map(({ catalog }) => previewFacts(catalog, completed.filter(item => item.seriesId === catalog.seriesId)
+    .map(item => item.episode).sort((a, b) => a.index - b.index)));
+  return { items, notice: items.map(item => item.notice).filter(Boolean).join('\n') || null };
 }
 
 export { resolveConfig } from './config.js';

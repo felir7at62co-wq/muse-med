@@ -24,7 +24,10 @@ async function fixture(t,respond,{retries=0,count=2}={}){
  const client=new HongguoDownloadClient({legacyAppDir:legacy,signServer:'http://127.0.0.1:1234',outputRoot:root,retries,retryDelayMs:0,mediaRequestIntervalMs:0},{
   sign:async()=>reply({}),processMedia:async(_media,{inputPath})=>({processedPath:inputPath,durationSeconds:1,fullDecodeChecked:true,validationLevel:'ffprobe-full-decode-sha256'}),
   request:async(url,kind,active,options)=>{
-   active.throwIfAborted();calls.push({kind,url});
+   active.throwIfAborted();
+   // The public player page read that looks up open episodes gets no data and stays out of the call log.
+   if(new URL(url).pathname.startsWith('/player/'))return Object.assign(Readable.from([Buffer.alloc(0)]),{statusCode:404,headers:{}});
+   calls.push({kind,url});
    if(kind==='media')return Object.assign(Readable.from([media]),{statusCode:200,headers:{'content-length':String(media.length),'content-type':'video/mp4'}});
    const body=options.body ? JSON.parse(options.body) : null;
    if(new URL(url).pathname.includes('multi_video_detail'))return reply(detail(body.series_id,count));

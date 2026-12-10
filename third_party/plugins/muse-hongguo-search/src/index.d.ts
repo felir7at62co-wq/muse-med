@@ -27,6 +27,10 @@ export interface MetricCoverage {
 export interface Drama {
   seriesId: string; title: string; url: string; watchPageUrl: string | null; urlKind: string; watchPageKind: string; coverUrl: string | null; description: string;
   tags: string[]; collection: Count; likes: Count; episodeCount: number | null;
+  /** Detail only: episodes the Hongguo website plays in full, or null when the page states none. */
+  accessibleEpisodeCount?: number | null;
+  /** Detail only: a Chinese sentence when fewer episodes are open than the series has, otherwise null. */
+  accessNote?: string | null;
   [key: string]: unknown;
 }
 /** A parsed ranking card before cross-board deduplication. */

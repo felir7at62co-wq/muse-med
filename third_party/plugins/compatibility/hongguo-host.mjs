@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reviewedHostVersion } from './host-runtime.mjs'
 
-const sourceFilesSha256 = '4f0a2dd6f907cc0ddecad917365c2b4c3f3998e0ab66d1d1a1be3f0bdd3fab4f'
+const sourceFilesSha256 = 'd43e5f2306f470c29d08098a3d9200f8b63e046af15eb10e7422f09f75597b86'
 const sourceBytes = readFileSync(new URL('./hongguo-source-files.json', import.meta.url))
 if (createHash('sha256').update(sourceBytes).digest('hex') !== sourceFilesSha256) throw new Error('community plugins: Hongguo source inventory requires review')
 const sourceFiles = JSON.parse(sourceBytes.toString('utf8'))

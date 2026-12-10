@@ -41,6 +41,14 @@ export interface DownloadedEpisode {
   sourceBytes: number | null; sourceSha256: string | null; encryptedSource: boolean | null; convertedFrom?: 'bytevc2'; origin?: 'engine-output';
   width?: number | null; height?: number | null; quality?: string | null; videoCodec?: string | null;
   format: 'mp4'; validationLevel: 'ffprobe-full-decode-sha256'; fullDecodeChecked: true;
+  /** Duration the catalog states for the episode, or null when it states none. */
+  expectedDurationSeconds?: number | null;
+  /** Whether the Hongguo website opens the episode, or null when the catalog does not say. */
+  webAvailable?: boolean | null;
+  /** Engine route that served the episode, when the engine names one. */
+  sourceRoute?: string;
+  /** Whether the episode is probably only the opening of a locked episode; information only, never a refusal. */
+  previewSuspected?: boolean;
 }
 export interface DownloadFailure {
   ok: false; complete: false; code: string; message: string; sourceBackend?: 'v2';
@@ -57,6 +65,8 @@ export interface DownloadFailure {
   cleanupStep?: string;
   requestedQuality?: '1080p' | '720p' | 'auto';
   remainingEpisodeCount?: number; discoveryTruncated?: boolean; resume?: DownloadOptions;
+  /** Chinese sentences naming the verified episodes that are probably only previews; absent when none is suspected. */
+  previewNotice?: string;
 }
 export interface DownloadResult {
   ok: true; sourceBackend?: 'v2'; sourceMode: 'legacy' | 'manifest' | 'public'; complete: boolean; path: string; validatedBytes: number;
@@ -64,7 +74,10 @@ export interface DownloadResult {
   newlyDownloadedEpisodeCount: number; discoveryTruncated: boolean; sourceIdentity: string | null;
   requestedQuality: '1080p' | '720p' | 'auto';
   validationLevel: 'ffprobe-full-decode-sha256'; fullDecodeChecked: true; note: string;
-  items: { seriesId: string; title: string; source: string; episodeCount: number; downloadedEpisodeCount: number; complete: boolean; path: string; episodes: DownloadedEpisode[] }[];
+  /** Every item's preview notice joined by newlines; absent when no episode is suspected. */
+  previewNotice?: string;
+  items: { seriesId: string; title: string; source: string; episodeCount: number; accessibleEpisodeCount: number | null; downloadedEpisodeCount: number;
+    complete: boolean; path: string; previewSuspectedEpisodeCount: number; previewNotice: string | null; episodes: DownloadedEpisode[] }[];
 }
 export interface DownloadInfo {
   ok: true; sourceBackend?: 'v2'; sourceMode: 'legacy' | 'manifest' | 'public'; verifiedDownload: false; note: string;

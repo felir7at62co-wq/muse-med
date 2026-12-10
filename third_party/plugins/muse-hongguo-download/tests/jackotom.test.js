@@ -15,6 +15,29 @@ test('preserves long ids and checks complete ordered unlocked catalogs', async (
     await assert.rejects(source.episodes(id, signal()), { code: 'invalid_catalog' });
   }
 });
+test('keeps the website openness the catalog states and leaves it unknown otherwise', async () => {
+  const second = '7691231894586805274';
+  const engine = { fetchEpisodeList: async () => ({ ...catalog, total: 2, web_accessible_episodes: 1,
+    episodes: [{ vid, vid_index: 1, web_available: true }, { vid: second, vid_index: 2, web_available: false }] }) };
+  const source = new JackotomSource(resolveConfig(), engine);
+  const open = await source.episodes(id, signal());
+  assert.equal(open.accessibleEpisodeCount, 1);
+  assert.deepEqual(open.episodes.map(episode => episode.webAvailable), [true, false]);
+  engine.fetchEpisodeList = async () => ({ ...catalog, web_accessible_episodes: null, episodes: [{ vid, vid_index: 1, web_available: null }] });
+  const unknown = await source.episodes(id, signal());
+  assert.equal(unknown.accessibleEpisodeCount, null); assert.equal(unknown.episodes[0].webAvailable, null);
+  engine.fetchEpisodeList = async () => ({ ...catalog, web_accessible_episodes: 5 });
+  assert.equal((await source.episodes(id, signal())).accessibleEpisodeCount, null);
+});
+
+test('records which engine route served each episode', async () => {
+  let route = 'openhongguo';
+  const source = new JackotomSource(resolveConfig(), { fetchPlayUrlSingle: async () => ({ vid, url: 'https://a.qznovelvod.com/video', source: route, width: 1080, height: 1920 }) });
+  assert.equal((await source.videoUrls([vid], signal(), id)).get(vid).sourceRoute, 'openhongguo');
+  route = 'https://private.example/';
+  assert.equal('sourceRoute' in (await source.videoUrls([vid], signal(), id)).get(vid), false);
+});
+
 test('passes requested quality without exposing keys in catalog or changing episode identity', async () => {
   let options;
   const source = new JackotomSource(resolveConfig(), { fetchPlayUrlSingle: async (_vid, _id, o) => { options = o; return { vid, url: 'https://a.qznovelvod.com/video', contentKey: 'a'.repeat(32), width: 1080, height: 1920 }; } });

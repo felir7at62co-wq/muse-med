@@ -261,7 +261,12 @@ export function parseDetail(html, { seriesId, sourceUrl, fetchedAt }) {
   const social = record(data.seriesSocialInfo) ? data.seriesSocialInfo : {};
   const detail = data.seriesDetail;
   const integerCount = raw => typeof raw === 'string' && /^\d+$/.test(raw) ? parseCount(raw, '') : parseCount(null);
-  return { ...item, episodeCount: Number.isSafeInteger(detail.episode_cnt) ? detail.episode_cnt : null,
+  const total = Number.isSafeInteger(detail.episode_cnt) ? detail.episode_cnt : null, open = detail.accessible_episode_cnt;
+  // The website plays only its open episodes in full; a later episode downloaded elsewhere may be only its opening.
+  const accessible = Number.isSafeInteger(open) && open >= 0 && (total === null || open <= total) ? open : null;
+  return { ...item, episodeCount: total, accessibleEpisodeCount: accessible,
+    accessNote: accessible !== null && total !== null && accessible < total
+      ? `共 ${total} 集，红果网页公开能看前 ${accessible} 集；后面的集下载下来可能只有每集开头一段试看，不是整集。` : null,
     episodeStatus: text(detail.episode_right_text) || null,
     actors: Array.isArray(detail.celebrities) ? detail.celebrities.filter(record).map(actor => ({ name: text(actor.nickname), role: text(actor.sub_title) })) : [],
     collection: integerCount(social.series_favorite_count), likes: integerCount(social.series_like_count),

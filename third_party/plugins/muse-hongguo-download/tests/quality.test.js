@@ -38,6 +38,8 @@ async function fixture(t, extra = {}) {
       height: extra.dimensions?.height ?? (extra.actualEdge ?? media.expectedWidth) * 2, videoCodec: 'h264' }),
     fullDecodeChecked: true, validationLevel: 'ffprobe-full-decode-sha256' });
   const request = async (url) => {
+    // The public player page read that looks up open episodes gets no data and stays out of the request log.
+    if (new URL(url).pathname.startsWith('/player/')) return Object.assign(Readable.from([Buffer.alloc(0)]), { statusCode: 404, headers: {} });
     requests.push(url);
     return Object.assign(Readable.from([mp4]), { statusCode: 200, headers: { 'content-length': String(mp4.length) } });
   };

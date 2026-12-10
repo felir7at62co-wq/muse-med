@@ -385,14 +385,14 @@ interface ToolArgsMap {
     /** 默认false；true跳过短期内存缓存重新读取公开网页 */
     refresh?: boolean;
   };
-  /** 当用户想查某部红果剧的数据时，按搜索或榜单给出的seriesId读取官方公开详情：简介、演员、集数、收藏与点赞源字段。仅返回请求的ID；url是官网详情页；watchPageUrl如有则为网页实际链接的官方播放页，并非视频文件或保证可播放的直链。不返回用户评论或下载视频。source整数可能经过平台处理，不承诺后台精度。 */
+  /** 当用户想查某部红果剧的数据时，按搜索或榜单给出的seriesId读取官方公开详情：简介、演员、集数、收藏与点赞源字段。仅返回请求的ID；url是官网详情页；watchPageUrl如有则为网页实际链接的官方播放页，并非视频文件或保证可播放的直链。accessibleEpisodeCount是红果网页公开能看的集数（页面给出时，否则为null），accessNote在它少于总集数时用一句话说明；不提供逐集时长。不返回用户评论或下载视频。source整数可能经过平台处理，不承诺后台精度。 */
   hongguo_detail: {
     /** 搜索或榜单返回的十进制字符串ID，不能转成JS数字 */
     seriesId: string;
     /** 默认false；true跳过短期内存缓存重新读取公开网页 */
     refresh?: boolean;
   };
-  /** 使用 jackotom/hongguo-drama 引擎下载红果短剧。抖音上有的完整短剧也用本工具下载：按剧名用 hongguo_search 取得 seriesId 后下载全集或指定集，不逐条下载抖音视频。quality 可选1080p、720p、auto；省略时按部署默认画质（现已为 auto，按来源兼容优先选源），明确指定固定画质时不可用就停止，不自动降级；auto沿来源兼容优先规则选源。回执分别记录requestedQuality和实际尺寸、画质；更高分辨率保留原样，不放大冒充高清。seriesIds 为十进制字符串；省略 episodes 下载全集，指定则仅下这些集。下载经过容器、尺寸、完整解码和SHA256校验。已验证文件及进度保留，重复同一请求及画质可续下。只读权限拒绝写入，工作区权限仅写工作区，完全权限可写显式外部绝对目录。遇到来源拒绝停止，不盲目重试；ByteVC2 通过内置组件转换为 H.264/AAC 后完整校验；缺少解码组件时停止。不返回媒体直链、签名、设备信息或解密密钥。部分完成不可称为全集。 */
+  /** 使用 jackotom/hongguo-drama 引擎下载红果短剧。抖音上有的完整短剧也用本工具下载：按剧名用 hongguo_search 取得 seriesId 后下载全集或指定集，不逐条下载抖音视频。quality 可选1080p、720p、auto；省略时按部署默认画质（现已为 auto，按来源兼容优先选源），明确指定固定画质时不可用就停止，不自动降级；auto沿来源兼容优先规则选源。回执分别记录requestedQuality和实际尺寸、画质；更高分辨率保留原样，不放大冒充高清。seriesIds 为十进制字符串；省略 episodes 下载全集，指定则仅下这些集。下载经过容器、尺寸、完整解码和SHA256校验。已验证文件及进度保留，重复同一请求及画质可续下。只读权限拒绝写入，工作区权限仅写工作区，完全权限可写显式外部绝对目录。遇到来源拒绝停止，不盲目重试；ByteVC2 通过内置组件转换为 H.264/AAC 后完整校验；缺少解码组件时停止。不返回媒体直链、签名、设备信息或解密密钥。部分完成不可称为全集。红果后面的集可能只给试看段，时长整齐地一样（例如都在 42 秒左右）就是信号；回执按集写实际时长，疑似试看段写在 previewNotice，转写、写稿前先告诉用户，由用户决定怎么办。 */
   hongguo_download: unknown;
   /** 通过 jackotom/hongguo-drama 开源引擎读取红果系列的真实分集目录。不返回签名地址或密钥；目录完整不表示视频已下载。 */
   hongguo_download_info: unknown;
@@ -1745,6 +1745,8 @@ interface ToolOutputMap {
         precisionStep: number | null;
       };
       episodeCount?: number | null;
+      accessibleEpisodeCount?: number | null;
+      accessNote?: string | null;
       episodeStatus?: string | null;
       heat?: {
         raw?: string | null;
@@ -1852,6 +1854,8 @@ interface ToolOutputMap {
       precisionStep: number | null;
     };
     episodeCount?: number | null;
+    accessibleEpisodeCount?: number | null;
+    accessNote?: string | null;
     episodeStatus?: string | null;
     heat?: {
       raw?: string | null;
@@ -1933,6 +1937,8 @@ interface ToolOutputMap {
         precisionStep: number | null;
       };
       episodeCount?: number | null;
+      accessibleEpisodeCount?: number | null;
+      accessNote?: string | null;
       episodeStatus?: string | null;
       heat?: {
         raw?: string | null;
@@ -2042,6 +2048,8 @@ interface ToolOutputMap {
         precisionStep: number | null;
       };
       episodeCount?: number | null;
+      accessibleEpisodeCount?: number | null;
+      accessNote?: string | null;
       episodeStatus?: string | null;
       heat?: {
         raw?: string | null;

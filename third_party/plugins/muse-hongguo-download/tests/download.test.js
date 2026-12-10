@@ -32,18 +32,22 @@ async function fixture(t, extra = {}) {
   const legacy = join(root, 'legacy'); await mkdir(legacy);
   await writeFile(join(legacy, 'config.json'), JSON.stringify({ api_host: 'api.example.org', base_query: { app: 'test-device' }, session_headers: extra.sessionHeaders ?? { cookie: 'SESSION_PRIVATE' } }));
   await writeFile(join(legacy, 'devices.json'), JSON.stringify(extra.devices ?? [{ query: { device: 'PRIVATE_DEVICE' }, user_agent: 'fixture' }]));
-  const batches = [], urls = [], signs = [];
+  const batches = [], urls = [], signs = [], pages = [];
   let media = extra.media ?? mp4;
   const request = async (value, kind, signal, options = {}) => {
     signal.throwIfAborted();
-    const url = new URL(value); urls.push({ value, kind, options });
+    const url = new URL(value);
+    // The public player page answers only the episode-openness read; it stays out of the source request log.
+    if (url.pathname.startsWith('/player/')) { pages.push(value); return extra.playerPage ? reply(Buffer.from(extra.playerPage(url))) : reply(Buffer.from('<html></html>'), 404); }
+    urls.push({ value, kind, options });
     if (kind === 'media') return typeof media === 'function' ? media(value, signal) : reply(media, 200, { 'content-length': String(media.length), 'content-type': 'video/mp4' });
     const body = options.body ? JSON.parse(options.body) : null;
     if (url.pathname.includes('multi_video_detail')) {
       const id = body.series_id;
       const count = extra.count ?? 7;
       return reply({ code: 0, data: { [id]: { video_data: { series_id: id, series_title: `标题${id}`, episode_cnt: extra.declaredCount ?? count,
-        video_list: Array.from({ length: count }, (_, index) => ({ vid_index: String(index + 1), vid: `${id}v${index + 1}`, title: `集${index + 1}` })) } } } });
+        video_list: Array.from({ length: count }, (_, index) => ({ vid_index: String(index + 1), vid: `${id}v${index + 1}`, title: `集${index + 1}`,
+          ...(extra.durations ? { duration: extra.durations[index] } : {}) })) } } } });
     }
     assert.equal(url.pathname, '/reading/bookapi/video_tab/multi_video_model/v1/');
     assert.equal(options.method, 'GET');
@@ -56,7 +60,7 @@ async function fixture(t, extra = {}) {
   const sign = async (url, payload, token) => { signs.push({ url, payload, token }); return reply({ 'x-signed': 'SIGNED_PRIVATE' }); };
   const client = new HongguoDownloadClient(config, { request, sign, source: new SourceCatalog(resolveConfig(config), { request, sign }), processMedia: extra.processMedia ?? fixtureProcessMedia });
   t.after(() => client.dispose());
-  return { root, legacy, config, client, request, sign, batches, urls, signs, setMedia(value) { media = value; } };
+  return { root, legacy, config, client, request, sign, batches, urls, signs, pages, setMedia(value) { media = value; } };
 }
 
 /** Failed calls retain only validated MP4s and a resumable journal, never unfinished transfers or a success receipt. */
@@ -973,6 +977,60 @@ test('a failed download names the episode that failed and the verified ranges, a
   assert.deepEqual(result.failedEpisodes, [{ seriesId: '101', episode: 1, code: 'http_error' }]);
   assert.equal(result.partial, false);
   assert.deepEqual(result.completedEpisodes.map(item => [item.seriesId, item.count, item.episodes]), [['101', 0, '']]);
+});
+
+/** A processor whose measured length follows the episode number in the fixture media URL. */
+const measured = lengths => async (media, { inputPath }) => ({ processedPath: inputPath,
+  durationSeconds: lengths[Number(new URL(media.url).pathname.split('v').at(-1)) - 1], fullDecodeChecked: true, validationLevel: 'ffprobe-full-decode-sha256' });
+
+test('equally long later episodes are named as probable previews in the receipt without stopping the download', async t => {
+  const f = await fixture(t, { durations: [96, 131, 88, 120, 115, 140, 100], processMedia: measured([96, 131, 88, 42.4, 42.38, 42.4, 42.39]) });
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, true); assert.equal(result.complete, true);
+  assert.match(result.previewNotice, /^「标题101」不知道红果网页公开到第几集。第 4–7 集（共 4 集）很可能只拿到每集开头一段，不是整集；其中 4 集都是约 42 秒。转写/u);
+  const [item] = result.items;
+  assert.equal(item.previewSuspectedEpisodeCount, 4); assert.equal(item.previewNotice, result.previewNotice);
+  assert.deepEqual(item.episodes.map(episode => [episode.index, episode.durationSeconds, episode.expectedDurationSeconds, episode.webAvailable, episode.previewSuspected]),
+    [[1, 96, 96, null, false], [2, 131, 131, null, false], [3, 88, 88, null, false], [4, 42.4, 120, null, true], [5, 42.38, 115, null, true],
+      [6, 42.4, 140, null, true], [7, 42.39, 100, null, true]]);
+  assert.equal(JSON.parse(await readFile(join(result.path, 'download-manifest.json'), 'utf8')).previewNotice, result.previewNotice);
+  const again = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(again.newlyDownloadedEpisodeCount, 0); assert.equal(again.previewNotice, result.previewNotice);
+  assert.deepEqual(again.items[0].episodes.map(episode => episode.expectedDurationSeconds), [96, 131, 88, 120, 115, 140, 100]);
+});
+
+test('a download reads the public episode count once and names the unopened episodes it got only openings of', async t => {
+  const vids = Array.from({ length: 7 }, (_, index) => `101v${index + 1}`);
+  const playerPage = url => `<script>window._ROUTER_DATA = ${JSON.stringify({ loaderData: { 'player_(series_id)/page': {
+    isSuccess: true, series_id: url.pathname.split('/')[2], vid: vids[0],
+    seriesDetail: { series_id: url.pathname.split('/')[2], series_name: '标题101', episode_cnt: 7, accessible_episode_cnt: 3, vid_list: vids } } } })}</script>`;
+  const f = await fixture(t, { playerPage, processMedia: measured([96, 131, 88, 42.4, 42.38, 42.4, 42.39]) });
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, true); assert.equal(f.pages.length, 1);
+  assert.equal(result.items[0].accessibleEpisodeCount, 3);
+  assert.deepEqual(result.items[0].episodes.map(episode => episode.webAvailable), [true, true, true, false, false, false, false]);
+  assert.match(result.previewNotice, /^「标题101」红果网页公开能看的是前 3 集。第 4–7 集（共 4 集）很可能只拿到每集开头一段，不是整集；其中 4 集都是约 42 秒。不知道这些集应有多长/u);
+  const failed = await fixture(t, { processMedia: measured([96, 131, 88, 42.4, 42.38, 42.4, 42.39]) });
+  const unknown = await failed.client.download({ seriesIds: ['101'] });
+  assert.equal(unknown.ok, true); assert.equal(failed.pages.length, 1);
+  assert.equal(unknown.items[0].accessibleEpisodeCount, null);
+  assert.match(unknown.previewNotice, /^「标题101」不知道红果网页公开到第几集。/u);
+});
+
+test('full episodes of varied length leave the receipt without a preview notice', async t => {
+  const f = await fixture(t, { processMedia: measured([96, 131, 88, 120, 115, 140, 100]) });
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, true); assert.equal(result.previewNotice, undefined);
+  assert.equal(result.items[0].previewNotice, null); assert.equal(result.items[0].previewSuspectedEpisodeCount, 0);
+});
+
+test('a failed download still names the probable previews among its verified episodes', async t => {
+  const f = await fixture(t, { processMedia: measured(Array(7).fill(42.4)) });
+  f.setMedia(value => value.includes('101v7') ? reply(Buffer.from('<html></html>'), 200, { 'content-type': 'text/html' })
+    : reply(mp4, 200, { 'content-length': String(mp4.length) }));
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, false); assert.equal(result.code, 'invalid_media');
+  assert.match(result.previewNotice, /^「标题101」不知道红果网页公开到第几集。第 1–[56] 集（共 [56] 集）很可能只拿到每集开头一段/u);
 });
 
 test('reads the Hongguo IDs a path\'s folder names carry and refuses another drama\'s folder', () => {

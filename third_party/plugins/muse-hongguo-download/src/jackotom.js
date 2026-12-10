@@ -85,8 +85,12 @@ export class JackotomSource {
       || rows.some((row, index) => !/^\d+$/.test(String(row.vid)) || Number(row.vid_index) !== index + 1 || row.locked)) {
       throw new DownloadError('invalid_catalog', '红果目录不完整、集号异常或包含未开放分集', { sourceStage: 'catalog', retryable: false });
     }
+    // Only the website catalog states which episodes the website opens; the openhongguo and App catalogs leave both null.
+    const open = Number(data.web_accessible_episodes);
     return { seriesId: id, title: String(data.series_title || id), source: 'jackotom/hongguo-drama', episodeCount: rows.length,
-      episodes: rows.map((row, index) => ({ index: index + 1, vid: String(row.vid), title: String(row.title || `第${index + 1}集`), durationSeconds: null })) };
+      accessibleEpisodeCount: data.web_accessible_episodes != null && Number.isSafeInteger(open) && open >= 0 && open <= rows.length ? open : null,
+      episodes: rows.map((row, index) => ({ index: index + 1, vid: String(row.vid), title: String(row.title || `第${index + 1}集`), durationSeconds: null,
+        webAvailable: typeof row.web_available === 'boolean' ? row.web_available : null })) };
   }
   /**
    * Resolve play info for each vid in order.
@@ -126,7 +130,8 @@ export class JackotomSource {
       result.set(vid, { url: info.url, expectedBytes: null, headers: { 'user-agent': info.userAgent || engine.UA,
         ...(info.referer ? { referer: info.referer } : {}) }, encryption: key ? { contentKey: key } : null,
         expectedWidth: Number(info.width) || null, expectedHeight: Number(info.height) || null,
-        expectedDuration: Number(info.duration) || null, quality: this.config.quality, codec: info.codec ?? null });
+        expectedDuration: Number(info.duration) || null, quality: this.config.quality, codec: info.codec ?? null,
+        ...(typeof info.source === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(info.source) ? { sourceRoute: info.source } : {}) });
     }
     return result;
   }
