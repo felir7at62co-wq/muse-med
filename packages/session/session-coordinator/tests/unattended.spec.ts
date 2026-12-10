@@ -102,6 +102,8 @@ describe('unattended Main Session', () => {
         checked.push([
           test.service.isUnattendedProduction(agent),
           test.service.isUnattendedProductionStep(agent, messages),
+          test.service.isUnattendedProductionStep(new Proxy(agent, {}), messages),
+          test.service.isUnattendedProductionStep(agent, [brief]),
           test.service.isUnattendedProductionStep(agent, messages.filter(message => message !== brief)),
           test.service.isUnattendedProductionStep(agent, messages.map(message => message === brief ? copied : message)),
           test.service.isUnattendedProductionStep(agent, [...messages, otherHuman]),
@@ -114,7 +116,7 @@ describe('unattended Main Session', () => {
     await test.main.whenIdle()
     const task = await test.service.dispatch(test.main, request)
     await waitTask(test, item => item.id === task.id && latest(item).status === 'completed')
-    expect(checked).toEqual([[false, true, false, false, false, false]])
+    expect(checked).toEqual([[false, true, false, false, false, false, false, false]])
   })
 
   it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
@@ -225,6 +227,29 @@ describe('unattended Main Session', () => {
     const done = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'completed')
     expect(latest(done).videoKey).toBe('pinned-720')
     expect(await receipts(test, task.id)).toContain('保留原选择 pinned-720')
+  })
+
+  it('retains the recorded video option when the earlier worker history lacks the assignment input', async () => {
+    const test = await fixture({ redispatchLimit: 0 })
+    const selection = { key: 'pinned-720', modelId: 'model', modelName: 'Model', platformId: 'platform', standardId: 1,
+      resolution: '720p', genTypes: [1], ratios: ['16:9'], maxDurationSeconds: null, revision: 1 }
+    test.main.session.append('jubian/video-selection', { selection })
+    const task = await test.service.dispatch(test.main, request)
+    const pending = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'needs-report')
+    const previous = latest(await test.service.stop(test.main.id, pending.id, 1))
+    expect(previous).toMatchObject({ status: 'stopped', videoKey: 'pinned-720' })
+    const worker = test.ctx.agents.get(previous.sessionId)
+    if (worker === undefined) throw new Error('Worker is not live')
+    worker.session.append('jubian/video-selection', { selection: { ...selection, key: 'different-choice', revision: 2 } })
+    const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+    const history = vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+      const result = await read(...args)
+      if (args[0] !== previous.sessionId) return result
+      return { ...result, events: result.events.filter(event => event.type !== 'user/message' || event.data.id !== previous.messageId) }
+    })
+    onTestFinished(() => { history.mockRestore() })
+    const revised = await test.service.dispatch(test.main, { ...request, key: 'same-project', taskId: task.id, expectedRevision: 1 })
+    expect(latest(revised)).toMatchObject({ revision: 2, videoKey: 'pinned-720' })
   })
 
   it.each([

@@ -50,7 +50,7 @@ export async function shortDramaProjectDirectory(workspace: string, message: Use
   previousDirectory?: string): Promise<string | undefined> {
   if (message.source.kind !== 'user' || 'principal' in message.source) return undefined
   const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').trim()
-  const first = text.split(/[。！？；;\n]/u)[0] ?? ''
+  const first = text.split(/[。！？；;\n]/u, 1)[0] as string
   if (!production.test(first.replace(introduction, '')) && !qualifiedProduction.test(first)) return undefined
   const synopsis = text.slice(0, 1200)
   const ids = new Set([...synopsis.matchAll(/剧变项目[\s编号ID：:#]*(\d+)(?!\d)/giu)].map(item => item[1]))

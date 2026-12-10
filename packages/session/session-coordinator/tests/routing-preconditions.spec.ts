@@ -290,6 +290,31 @@ describe('fresh worker delivery', () => {
     await main.whenIdle()
     const task = await test.service.dispatch(main, request)
     expect(latest(task)).toMatchObject({ unattendedProduction: true, cwd: await realpath(join(test.root, 'short-drama', '雪夜拾金')) })
+    await waitTask(test, main.id, reaches('needs-report'))
+    await test.service.stop(main.id, task.id, 1)
+    main.followup(humanInput('无人值守生成《另一个短剧》第11集'))
+    await main.whenIdle()
+    await expect(test.service.dispatch(main, { ...request, key: 'other-project', taskId: task.id, expectedRevision: 1 }))
+      .rejects.toThrow('本次要求对应另一个项目目录')
+    expect(test.service.list(main.id).map(latest)).toEqual([expect.objectContaining({ revision: 1, status: 'stopped' })])
+  })
+
+  it.each(['no folder', 'another folder'] as const)('uses a fresh project worker when the requested worker has %s', async (workerFolder) => {
+    const test = await fixture()
+    const folder = join(test.root, 'short-drama', '雪夜拾金')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+    const main = await test.makeAgent('default-routing-main', 'main-session', test.root)
+    const existing = await bareAgent(test, 'existing-worker', { agentPreset: 'short-drama',
+      ...(workerFolder === 'another folder' ? { cwd: test.root } : {}) })
+    const message = '无人值守生成《雪夜拾金》第11集'
+    main.followup(humanInput(message))
+    await main.whenIdle()
+    const task = await test.service.dispatch(main, { ...request, sessionId: existing.id })
+    expect(latest(task)).toMatchObject({ createSession: true, cwd: await realpath(folder) })
+    expect(latest(task).sessionId).not.toBe(existing.id)
+    expect(await workerText(test, task)).toContain(message)
+    expect((await test.ctx.sessionQuery.readSession(existing.id)).events).not.toContainEqual(expect.objectContaining({ type: 'user/message' }))
   })
 
   it('creates a fresh worker in the registered Workspace that owns its directory', async () => {

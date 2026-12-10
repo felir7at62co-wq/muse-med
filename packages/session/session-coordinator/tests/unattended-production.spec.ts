@@ -3,7 +3,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import { expect, it } from 'vitest'
-import { requestsUnattendedProduction } from '../src/unattended-production.ts'
+import { continuesUnattendedProduction, requestsUnattendedProduction } from '../src/unattended-production.ts'
 
 it.each([
   ['请从主会话派发一个无人值守制作任务，把《样例剧》第10集从定稿做到可交付。只做第10集，别重做前9集，不要开始第11集。', true],
@@ -38,5 +38,16 @@ it('ignores schedule and cross-owner messages even when the text is an explicit 
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'schedule' }, content }))).toBe(false)
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'user', rpcId, principal }, content }))).toBe(false)
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'reasoning', text: content[0].text }] })))
+    .toBe(false)
+})
+
+it('does not carry unattended mode into scheduled, cross-owner or multi-block continuations', () => {
+  const content = [{ type: 'text', text: '继续制作' }] as const
+  const principal = { kind: 'owner' } as const
+  const rpcId = brandString<SessionRequestId>('rpc-guest')
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content }))).toBe(true)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'schedule' }, content }))).toBe(false)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user', rpcId, principal }, content }))).toBe(false)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content: [...content, { type: 'text', text: '先只做预览' }] })))
     .toBe(false)
 })

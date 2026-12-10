@@ -274,6 +274,17 @@ it('reads live scope on old exact previews, still honours a later pause and neve
   expect(ask).not.toHaveBeenCalled()
 })
 
+it('shows the requested episode budget when inspecting an authorized preview without submitting it', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '按定稿剧本制作第9集，每集预算30元' })
+  const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(check.value).toMatchObject({
+    put_sent: false,
+    items: [{ episode: 9, status: 'covered', requested_episode_video_ceiling_cny: '30.00' }],
+  })
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
+})
+
 it('explains a compound single-shot repair against its frozen preview without granting payment or requesting confirmation', async () => {
   const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, humanRequest: '只做预览' })
   const ask = vi.fn()

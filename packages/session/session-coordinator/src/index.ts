@@ -713,13 +713,14 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       const sourceCwd = this.inputDirectory(mainLog.session.cwd ?? null, mainLog.events, source.seq)
       const previousAssignment = previous === undefined ? undefined : latest(previous)
-      const discovered = folder === undefined && request.cwd === undefined
-        && this.config.workerPreset === 'short-drama' && sourceCwd !== null
-        ? await shortDramaProjectDirectory(sourceCwd, source.data, previousAssignment?.cwd) : undefined
-      if (discovered !== undefined && previousAssignment !== undefined
-        && !await sameDirectory(discovered, previousAssignment.cwd)
-        && (sourceCwd === null || !await sameDirectory(sourceCwd, previousAssignment.cwd))) {
-        throw new ToolArgsError(['本次要求对应另一个项目目录。请继续原项目，或为新项目派发新的任务。'])
+      let discovered: string | undefined
+      if (folder === undefined && request.cwd === undefined && this.config.workerPreset === 'short-drama' && sourceCwd !== null) {
+        discovered = await shortDramaProjectDirectory(sourceCwd, source.data, previousAssignment?.cwd)
+        if (discovered !== undefined && previousAssignment !== undefined
+          && !await sameDirectory(discovered, previousAssignment.cwd)
+          && !await sameDirectory(sourceCwd, previousAssignment.cwd)) {
+          throw new ToolArgsError(['本次要求对应另一个项目目录。请继续原项目，或为新项目派发新的任务。'])
+        }
       }
       const wrongWorkerDirectory = discovered !== undefined && targetHeader !== undefined
         && (targetHeader.cwd === undefined || !await sameDirectory(discovered, targetHeader.cwd))

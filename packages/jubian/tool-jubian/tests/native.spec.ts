@@ -2805,6 +2805,15 @@ describe('submit_video_batch', () => {
     expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([[401, '16.00']])
   })
 
+  it('withholds the provider PUT if the operator lowers the episode ceiling after reservation', async () => {
+    const { provider, items } = await batch(1, [], [401])
+    const approved = vi.fn(async () => 1500).mockResolvedValueOnce(3000).mockResolvedValueOnce(3000)
+    const quoted = { ...items[0]!, estimated_cost_cny: '16.00', estimate_basis: 'Current fixture rate' }
+    await expect(submitVideoMethod(clientFor(provider), ledger, quoted, undefined, false, undefined,
+      undefined, undefined, approved)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
   it('keeps positively identified unlisted episodes on the ordinary project budget in the same batch', async () => {
     const { provider, items } = await batch(2, [], [401, 402])
     await episodeLimits({ '401': 10000 })

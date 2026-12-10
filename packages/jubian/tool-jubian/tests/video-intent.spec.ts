@@ -685,6 +685,40 @@ it('binds natural named and final-script requests to the original project and ex
   await expect(assertPaidVideoIntent(ctx, projection(other), operator, target, root)).rejects.toThrow('核实')
 })
 
+it('binds an explicitly named production to the workspace folder when the project has no title', async () => {
+  const project = join(await ledger(), '雪夜拾金'), root = await ledger()
+  await mkdir(project)
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+  const instruction = state('生成《雪夜拾金》的第11集', blank(project))
+  captureEpisodeContext(root, operator.id, instruction)
+  await expect(assertPaidVideoIntent(ctx, projection(instruction), operator,
+    { projectDir: project, scriptId: 7753, episode: 11 }, root)).resolves.toBeUndefined()
+})
+
+it.each([
+  ['每集候选成片归档后再做下一集', '归档本集候选成片'],
+  ['每集正式交付后再做下一集', '正式成片、草稿验证和呈现'],
+])('starts a sequential production with only the first episode authorized (%s)', async (clause, requiredEvidence) => {
+  const project = await ledger(), root = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+  const instruction = state(`做完这部剧第8至9集，每集预算30元，${clause}`, blank(project))
+  captureEpisodeContext(root, operator.id, instruction)
+  const target = { projectDir: project, scriptId: 7753, episode: 8 }
+  await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, target, root)).resolves.toBe(3000)
+  await expect(assertPaidVideoIntent(ctx, projection(instruction), operator, { ...target, episode: 9 }, root))
+    .rejects.toThrow(requiredEvidence)
+})
+
+it.each([
+  '启动无人值守制作任务',
+  '按默认交付标准',
+  '按定稿剧本制作第8集，每集预算0元',
+  '按定稿剧本制作第8集，每集预算9007199254740991元',
+  '按定稿剧本制作第8集，每集候选成片归档后再做下一集，每集正式交付后再做下一集',
+])('does not authorize spending from an incomplete or conflicting production instruction (%s)', (text) => {
+  expect(state(text).grant).toBeNull()
+})
+
 it('uses the requested HappyWan 480p for an exact natural episode range', async () => {
   const project = await ledger(), root = await ledger()
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))

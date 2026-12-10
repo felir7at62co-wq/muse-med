@@ -37,7 +37,8 @@ export function requestsUnattendedProduction(message: UserMessage): boolean {
   const action = invocation.exec(text)
   const clauses = text.split(/[。；;\n，,！？!?]/u)
   const direct = action !== null && unattendedTask.test(text.slice(action[0].length))
-  const first = clauses[0]?.trim() ?? ''
+  // Splitting on a separator that cannot match empty text always yields a first clause.
+  const first = (clauses[0] as string).trim()
   const second = clauses[1]?.trim() ?? ''
   const runClause = unattendedAction.test(first) ? first : scopedLead.test(first) ? second : ''
   const run = unattendedAction.exec(runClause)
