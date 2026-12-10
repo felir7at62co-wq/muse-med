@@ -113,7 +113,7 @@ export async function apply(ctx) {
     assert.equal(submitted.accepted_task_id, '429001'); assert.equal(submitted.budget.status, 'authorized')
     assert.match(submitted.next, /0 元\/条/)
     assert.equal(replayed.replayed, true); assert.equal(replayed.outcome, 'accepted')
-    assert.equal(replayed.accepted_task_id, null)
+    assert.equal(replayed.accepted_task_id, '429001')
     assert.match(refused, /Jubian spend is not covered by the authorization/)
     assert.match(refused, /授权上限 0\.00 CNY/)
     assert.equal(budget.source, 'project'); assert.equal(budget.limit_cents, 0)
