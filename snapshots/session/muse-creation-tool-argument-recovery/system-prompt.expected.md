@@ -414,7 +414,7 @@ interface ToolArgsMap {
   } & Record<string, JsonValue>;
   /** List your background jobs (running and finished) with their ids, kinds, and statuses. */
   job_list: Record<string, JsonValue>;
-  /** Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job. */
+  /** Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job. Output already shown when a command moved to the background, or in a completion notice that includes it, counts as a read and is not returned again. */
   job_output: {
     /** Job id returned by the tool that started the background work. */
     job_id: string;

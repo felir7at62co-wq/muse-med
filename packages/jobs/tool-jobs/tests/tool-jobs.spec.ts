@@ -1358,7 +1358,7 @@ describe('completion notice output', () => {
 
     expect(notice(boundedInject, 0).content[0].text).toBe(`background job ${fitsId} (bash: exact) finished [status: completed]. Output:\n日本語`)
     expect(Buffer.byteLength(notice(boundedInject, 0).content[0].text)).toBe(bound)
-    expect(notice(boundedInject, 1).content[0].text).toBe(`background job ${overId} (bash: exact) finished [status: completed]. Read its output with job_output.`)
+    expect(notice(boundedInject, 1).content[0].text).toBe(`background job ${overId} (bash: exact) finished [status: completed]. Read any new output with job_output.`)
     logged(bounded.ctx, boundedOwner, notice(boundedInject, 1))
     expect(text(await call(bounded.ctx, 'job_output', { job_id: overId }, boundedOwner))).toBe('日本語x\n[status: completed]')
   })
@@ -1374,7 +1374,7 @@ describe('completion notice output', () => {
     p.settle({ status: 'completed' })
     await tick()
 
-    expect(notice(inject).content[0].text).toBe(`background job ${id} (bash: exact) finished [status: completed]. Read its output with job_output.`)
+    expect(notice(inject).content[0].text).toBe(`background job ${id} (bash: exact) finished [status: completed]. Read any new output with job_output.`)
     logged(ctx, owner, notice(inject))
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe('日本語\n[status: completed]')
   })
@@ -1388,7 +1388,7 @@ describe('completion notice output', () => {
     p.settle({ status: 'completed', result: 'r'.repeat(5_000) })
     await tick()
 
-    expect(notice(inject).content[0].text).toBe(`background job ${id} (test-task: answer) finished [status: completed]. Read its output with job_output.`)
+    expect(notice(inject).content[0].text).toBe(`background job ${id} (test-task: answer) finished [status: completed]. Read any new output with job_output.`)
     // A logged pointer notice keeps the read: the model collects it through job_output.
     logged(ctx, owner, notice(inject))
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe(`${'r'.repeat(5_000)}\n[status: completed]`)
@@ -1405,7 +1405,7 @@ describe('completion notice output', () => {
     p.settle({ status: 'completed' })
     await tick()
 
-    expect(notice(inject).content[0].text).toBe(`background job ${id} (bash: quiet) finished [status: completed]. Read its output with job_output.`)
+    expect(notice(inject).content[0].text).toBe(`background job ${id} (bash: quiet) finished [status: completed]. Read any new output with job_output.`)
     expect(text(await call(ctx, 'job_output', { job_id: id }, owner))).toBe('kept in the registry\n[status: completed]')
   })
 
@@ -1418,7 +1418,7 @@ describe('completion notice output', () => {
     p.settle({ status: 'completed', result: `${'r'.repeat(499)}z` })
     await tick()
 
-    expect(notice(inject).content[0].text).toBe(`background job ${id} (test-task: capped) finished [status: completed]. Read its output with job_output.`)
+    expect(notice(inject).content[0].text).toBe(`background job ${id} (test-task: capped) finished [status: completed]. Read any new output with job_output.`)
     const read = text(await call(ctx, 'job_output', { job_id: id }, owner))
     expect(Buffer.byteLength(read)).toBeLessThanOrEqual(140)
     expect(read).toMatch(/r+z\n\[output truncated\]\n\[status: completed\]$/)

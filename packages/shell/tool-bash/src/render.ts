@@ -78,7 +78,7 @@ export function renderPromoted(promoted: { jobId: string; timeoutMs: number; out
   const body = promoted.output.length > 0
     ? promoted.output.endsWith('\n') ? promoted.output : `${promoted.output}\n`
     : ''
-  return `${body}[still running after ${promoted.timeoutMs}ms; moved to background job ${promoted.jobId}]`
+  return `${body}[still running after ${promoted.timeoutMs}ms; moved to background job ${promoted.jobId}; job_output returns only what it prints after this point]`
 }
 
 /**

@@ -4676,7 +4676,7 @@ Source: [`packages/jobs/tool-jobs/src/index.ts`](../packages/jobs/tool-jobs/src/
 
 ### `job_output`
 
-Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job.
+Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job. Output already shown when a command moved to the background, or in a completion notice that includes it, counts as a read and is not returned again.
 
 ```json
 {

@@ -168,7 +168,7 @@ function fitCompletionNotice(job: JobView): string {
   const prefix = `background job ${job.id}`
   const detail = noticeDetail(job)
   const action = '\nDone; job_output.'
-  const complete = `${prefix}${detail}. Read its output with job_output.`
+  const complete = `${prefix}${detail}. Read any new output with job_output.`
   const maxBytes = job.outputLimitBytes
   if (maxBytes === undefined || encoder.encode(complete).byteLength <= maxBytes) return complete
   const omitted = '\n[notice truncated]'
@@ -438,7 +438,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_output',
-    description: 'Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job.',
+    description: 'Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job. Output already shown when a command moved to the background, or in a completion notice that includes it, counts as a read and is not returned again.',
     // A timed-out wait returns job state rather than a TOOL_TIMEOUT error, so
     // this tool owns its deadline instead of using ToolDefinition.timeoutMs.
     parameters: {

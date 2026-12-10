@@ -231,8 +231,8 @@ describe('foreground commands as jobs', () => {
       vi.useRealTimers()
       const body = text(result)
       expect(body).toContain('early-output')
-      expect(body).toContain(`[still running after 250ms; moved to background job ${jobId}]`)
-      expect(body.endsWith(`moved to background job ${jobId}]`)).toBe(true)
+      expect(body).toContain(`[still running after 250ms; moved to background job ${jobId}; job_output returns only what it prints after this point]`)
+      expect(body.endsWith(`moved to background job ${jobId}; job_output returns only what it prints after this point]`)).toBe(true)
       expect(body.indexOf('early-output')).toBeLessThan(body.indexOf('[still running'))
 
       const jobs = ctx.jobs
@@ -501,11 +501,11 @@ describe('foreground commands as jobs', () => {
 describe('renderPromoted', () => {
   it('pins the promoted text with and without pre-promotion output', () => {
     expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 120_000, output: '' })).toBe(
-      '[still running after 120000ms; moved to background job bash-7]',
+      '[still running after 120000ms; moved to background job bash-7; job_output returns only what it prints after this point]',
     )
     // A partial line gains the separating newline exactly once.
     expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'partial' }))
-      .toContain('partial\n[still running after 250ms; moved to background job bash-7]')
+      .toContain('partial\n[still running after 250ms; moved to background job bash-7; job_output returns only what it prints after this point]')
     expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'line\n' }))
       .toContain('line\n[still running after 250ms')
   })

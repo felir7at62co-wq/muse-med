@@ -21,7 +21,7 @@ export function apply(ctx) {
     assert.deepEqual(requests.map(request => request.summary), [false, true, false], detail)
     assert.deepEqual(requests.map(request => request.maxTokens), [1000, 1800, 1000], detail)
     for (const request of requests) {
-      assert.ok(request.summary ? request.tokens >= 6945 : request.tokens < 6945, detail)
+      assert.ok(request.summary ? request.tokens >= 6983 : request.tokens < 6983, detail)
     }
     const events = stopping.session.snapshotEvents()
     const summaries = events.filter(event => event.type === 'compaction/summary')
