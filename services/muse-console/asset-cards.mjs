@@ -10,6 +10,7 @@
  * Who sees a card is the console's own scope rule (access.mjs): owner and administrators every card, a lead their own
  * and their members', a member their own.
  */
+import {PROMPT_MAX} from './asset-generate.mjs';
 import {transaction} from './state.mjs';
 import {canSee} from './access.mjs';
 
@@ -19,9 +20,9 @@ export const ASSET_CARD_BODY_MAX=512*1024;
 export const ASSET_KINDS=Object.freeze(['character','scene','prop','poster']);
 const VERSION_STATES=new Set(['making','done','failed']),JUBIAN_STATES=new Set(['syncing','done','failed','no-project']);
 const RATIOS=new Set(['1:1','2:3','3:2','3:4','4:3','9:16','16:9','21:9']);
-const ITEMS_MAX=200,VERSIONS_MAX=50,TEXT_MAX=100,REASON_MAX=300,PROMPT_MAX=4000,EPISODES_MAX=10_000;
+const ITEMS_MAX=200,VERSIONS_MAX=50,TEXT_MAX=100,REASON_MAX=300,EPISODES_MAX=10_000;
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/,REF=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const CONTROL=/[\u0000-\u001f\u007f]/,PROMPT_CONTROL=/[\u0000-\u0009\u000b-\u001f\u007f]/;
+const CONTROL=/[\u0000-\u001f\u007f]/,PROMPT_CONTROL=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 /**
  * Create the asset card table.
@@ -88,9 +89,11 @@ export function readAssetCard(body){
    return out;
   });
   const quote=fen(item.quote_fen,`${at}.quote_fen`);
-  if(item.prompt!==undefined&&(typeof item.prompt!=='string'||!item.prompt.trim()||item.prompt.length>PROMPT_MAX||PROMPT_CONTROL.test(item.prompt)))throw invalid(`${at}.prompt`);
+  // A prompt keeps its tabs and line breaks (a CR LF reads as a line break).
+  const prompt=typeof item.prompt==='string'?item.prompt.replace(/\r\n?/g,'\n').trim():item.prompt;
+  if(prompt!==undefined&&(typeof prompt!=='string'||!prompt||prompt.length>PROMPT_MAX||PROMPT_CONTROL.test(prompt)))throw invalid(`${at}.prompt`);
   return {id:item.id,category:item.category,name:text(item.name,`${at}.name`),...item.picked===undefined?{}:{picked:item.picked},...item.ratio===undefined?{}:{ratio:item.ratio},
-   ...quote===undefined?{}:{quote_fen:quote},...item.prompt===undefined?{}:{prompt:item.prompt.trim()},versions};
+   ...quote===undefined?{}:{quote_fen:quote},...prompt===undefined?{}:{prompt},versions};
  });
  return {project,...read===undefined?{}:{read:{done:read.done,of:read.of}},items};
 }

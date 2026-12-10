@@ -60,11 +60,13 @@ test('a card keeps only what a page shows, and a field that cannot be read is na
  bad({...card(),items:[{...card().items[3],ratio:'5:4'}]},'items[0].ratio');
  assert.equal(read.items[3].ratio,'16:9');
  // How far Muse has read the script, and the prompt it wrote for each asset.
- const told=readAssetCard(card({read:{done:12,of:60},items:[{...card().items[0],prompt:'  陈山，三十岁，猎户\n粗布短打  '}]}));
+ const told=readAssetCard(card({read:{done:12,of:60},items:[{...card().items[0],prompt:'  陈山，三十岁，猎户\r\n粗布短打\t腰挂猎刀  '}]}));
  assert.deepEqual(told.read,{done:12,of:60});
- assert.equal(told.items[0].prompt,'陈山，三十岁，猎户\n粗布短打');
+ assert.equal(told.items[0].prompt,'陈山，三十岁，猎户\n粗布短打\t腰挂猎刀','line breaks and tabs stay');
+ assert.equal(readAssetCard(card({items:[{...card().items[0],prompt:'x'.repeat(8000)}]})).items[0].prompt.length,8000,'a prompt as long as the gateway takes fits');
  for(const read of [{done:61,of:60},{done:-1,of:60},{done:0,of:0},{done:1}])bad(card({read}),'read');
- bad(card({items:[{...card().items[0],prompt:'x'.repeat(4001)}]}),'items[0].prompt');
+ bad(card({items:[{...card().items[0],prompt:'x'.repeat(8001)}]}),'items[0].prompt');
+ bad(card({items:[{...card().items[0],prompt:'a\u0000b'}]}),'items[0].prompt');
 });
 
 test('each account keeps its newest card of a drama, and each viewer sees the cards their scope sees',()=>{
