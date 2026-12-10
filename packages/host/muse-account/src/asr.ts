@@ -32,8 +32,29 @@ export interface MuseAsrServiceListing {
   readonly routes: { readonly subtitles: MuseAsrServiceVersion; readonly screenplay: MuseAsrServiceVersion }
 }
 
+/** Who submitted a job and when; a gateway without these fields reports none. */
+export interface MuseAsrTimeline {
+  /** ISO time the gateway sent the job to the recognition provider. */
+  readonly submitted_at?: string
+  /** ISO time the job ended; absent while it runs. */
+  readonly finished_at?: string
+  /** The Muse account that submitted the job, with the session label when the client sent one. */
+  readonly submitted_by?: { readonly account_id: string; readonly session?: string }
+}
+
+/** The daily limit a refused transcription ran into. */
+export interface MuseAsrQuota {
+  /** `account` is this account's own day; `service` is the day of the whole transcription service. */
+  readonly scope: 'account' | 'service'
+  readonly unit: 'jobs' | 'audio_seconds'
+  readonly used: number
+  readonly limit: number
+  /** Seconds until the limit opens again; a submission before then is refused too. */
+  readonly opens_in_seconds?: number
+}
+
 /** Bounded status returned by the account gateway, with optional safe routing metadata. */
-export type MuseAsrJob = MuseAsrMetadata & {
+export type MuseAsrJob = MuseAsrMetadata & MuseAsrTimeline & {
   readonly id: string
   readonly status: 'preparing' | 'processing' | 'submitting' | 'uncertain' | 'complete' | 'silent' | 'failed'
   readonly purpose?: MuseAsrPurpose
@@ -114,6 +135,49 @@ export function parseMuseAsrMetadata(row: Record<string, unknown>): MuseAsrMetad
     ...(diagnostic === undefined ? {} : { provider_diagnostic: diagnostic }),
     ...(instruction === undefined ? {} : { recovery: instruction }),
   }
+}
+
+const GATEWAY_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isLabel(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128
+}
+
+function isAmount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/**
+ * Keep the submitter and times of a gateway answer or stored receipt. They only inform, so a field that is
+ * absent or malformed is left out and never fails the transcription.
+ * @param row - Parsed JSON object.
+ * @returns The fields that are present and well formed.
+ */
+export function parseMuseAsrTimeline(row: Record<string, unknown>): MuseAsrTimeline {
+  const { submitted_at, finished_at, submitted_by } = row
+  const by = isRecord(submitted_by) ? submitted_by : undefined
+  return {
+    ...(typeof submitted_at === 'string' && GATEWAY_TIME.test(submitted_at) ? { submitted_at } : {}),
+    ...(typeof finished_at === 'string' && GATEWAY_TIME.test(finished_at) ? { finished_at } : {}),
+    ...(by !== undefined && isLabel(by.account_id)
+      ? { submitted_by: { account_id: by.account_id, ...(isLabel(by.session) ? { session: by.session } : {}) } }
+      : {}),
+  }
+}
+
+/** Read which daily limit a refusal names; undefined from a gateway that does not say. */
+function readQuota(detail: Record<string, unknown> | undefined): MuseAsrQuota | undefined {
+  const quota = detail?.quota
+  if (!isRecord(quota)) return undefined
+  const { scope, unit, used, limit } = quota
+  if ((scope !== 'account' && scope !== 'service') || (unit !== 'jobs' && unit !== 'audio_seconds')
+    || !isAmount(used) || !isAmount(limit)) return undefined
+  const opens = detail?.retry_after
+  return { scope, unit, used, limit, ...(isAmount(opens) && opens > 0 ? { opens_in_seconds: opens } : {}) }
 }
 
 function isMuseAsrService(value: unknown): value is MuseAsrServiceVersion {
@@ -204,7 +268,9 @@ function validSegments(value: unknown): boolean {
 export class MuseAsrError extends Error {
   constructor(readonly code: 'sign-in-required' | 'server-unavailable' | 'server-not-configured' | 'job-not-found' | 'request-rejected' | 'response-invalid'
     | 'server_draining' | 'queue_full' | 'upload_busy' | 'request_rate' | 'provider_rate' | 'daily_quota' | 'idempotency_conflict'
-    | 'quota_exhausted' | 'service_not_enabled' | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number) {
+    | 'quota_exhausted' | 'service_not_enabled' | 'upload-timeout' | 'query-timeout', readonly retryAfterSeconds?: number,
+  /** For `daily_quota`, the limit that is full. */
+  readonly quota?: MuseAsrQuota) {
     super(`MUSE cloud transcription: ${code}`)
   }
 }
@@ -228,7 +294,7 @@ async function rejection(response: Response, method: string | undefined): Promis
     return new MuseAsrError(detail?.error === 'ASR job not found' ? 'job-not-found' : 'server-not-configured')
   }
   if (status === 429 && (code === 'queue_full' || code === 'upload_busy' || code === 'request_rate' || code === 'provider_rate' || code === 'daily_quota')) {
-    return new MuseAsrError(code, retryAfterSeconds(response))
+    return new MuseAsrError(code, retryAfterSeconds(response), code === 'daily_quota' ? readQuota(detail) : undefined)
   }
   if (status === 503) {
     const retryAfter = retryAfterSeconds(response)
@@ -301,6 +367,7 @@ function readJob(job: Record<string, unknown>): MuseAsrJob {
     id: job.id, status: job.status as MuseAsrJob['status'],
     ...(job.purpose === undefined ? {} : { purpose: job.purpose }),
     ...parseMuseAsrMetadata(job),
+    ...parseMuseAsrTimeline(job),
     ...(accountInflight === undefined ? {} : { account_inflight: accountInflight }),
     ...(cost === undefined ? {} : { cost }),
     ...(job.retentionExpired === undefined ? {} : { retentionExpired: job.retentionExpired }),

@@ -9707,7 +9707,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAsrJob',
-    declaration: 'export type MuseAsrJob = MuseAsrMetadata & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n    readonly account_inflight?: number;\n    readonly cost?: MuseAsrCost;\n};',
+    declaration: 'export type MuseAsrJob = MuseAsrMetadata & MuseAsrTimeline & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n    readonly account_inflight?: number;\n    readonly cost?: MuseAsrCost;\n};',
   },
   {
     name: 'MuseAsrMetadata',
@@ -9728,6 +9728,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseAsrServiceVersion',
     declaration: 'export type MuseAsrServiceVersion = typeof MUSE_ASR_SERVICES[number];',
+  },
+  {
+    name: 'MuseAsrTimeline',
+    declaration: 'export interface MuseAsrTimeline {\n    readonly submitted_at?: string;\n    readonly finished_at?: string;\n    readonly submitted_by?: {\n        readonly account_id: string;\n        readonly session?: string;\n    };\n}',
   },
   {
     name: 'MuseBrowserLoginAttempt',

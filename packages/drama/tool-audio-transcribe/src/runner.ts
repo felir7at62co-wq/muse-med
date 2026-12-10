@@ -7,8 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
-  MUSE_ASR_SERVICES, MuseAsrError, parseMuseAsrCost, parseMuseAsrMetadata, type MuseAsrCost, type MuseAsrMetadata, type MuseAsrJob,
-  type MuseAsrPurpose, type MuseAsrSegment, type MuseAsrServiceListing, type MuseAsrServiceVersion, type MuseAccountStatus,
+  MUSE_ASR_SERVICES, MuseAsrError, parseMuseAsrCost, parseMuseAsrMetadata, parseMuseAsrTimeline, type MuseAsrCost, type MuseAsrMetadata,
+  type MuseAsrJob, type MuseAsrPurpose, type MuseAsrQuota, type MuseAsrSegment, type MuseAsrServiceListing, type MuseAsrServiceVersion,
+  type MuseAsrTimeline, type MuseAccountStatus,
 } from '@deepseek-ai/dsh-muse-account'
 
 /** Host-only account service methods consumed by the model tool. */
@@ -52,7 +53,7 @@ export interface AudioMediaOperations {
 }
 
 /** Agent-visible receipt path and local output state. */
-export interface AudioRunResult extends Omit<MuseAsrMetadata, 'error_code'> {
+export interface AudioRunResult extends Omit<MuseAsrMetadata, 'error_code'>, MuseAsrTimeline {
   readonly status: MuseAsrJob['status']
   readonly receipt: string
   readonly job_id: string
@@ -60,6 +61,8 @@ export interface AudioRunResult extends Omit<MuseAsrMetadata, 'error_code'> {
   readonly purpose?: MuseAsrPurpose
   readonly error_code?: MuseAsrError['code'] | NonNullable<MuseAsrMetadata['error_code']>
   readonly retry_after_seconds?: number
+  /** For `daily_quota`, the limit that is full and when it opens. */
+  readonly quota?: MuseAsrQuota
   readonly resume_status?: { readonly method: 'inspect' | 'status'; readonly project: string; readonly receipt: string }
   readonly polling_note?: string
   readonly progress?: { readonly completed_parts: number; readonly total_parts: number }
@@ -249,7 +252,7 @@ export async function readPublishedSegments(file: string, signal?: AbortSignal):
   return rows as MuseAsrSegment[]
 }
 
-interface AudioPart extends MuseAsrMetadata {
+interface AudioPart extends MuseAsrMetadata, MuseAsrTimeline {
   readonly id: string
   readonly mp3: string
   readonly sha256: string
@@ -266,7 +269,7 @@ interface AudioPart extends MuseAsrMetadata {
 /** The release a source goes ahead under, from the Host's transcription releases; undefined leaves the receipt unstamped. */
 export type ReleaseOf = (source: string) => string | undefined
 
-interface Receipt extends MuseAsrMetadata {
+interface Receipt extends MuseAsrMetadata, MuseAsrTimeline {
   readonly id: string
   readonly source: string
   readonly sourceSha256?: string
@@ -418,7 +421,7 @@ async function readReceipt(file: string): Promise<Receipt> {
     language: row.language as 'zh' | 'auto', ...purposeField(row.purpose),
     ...(row.service === undefined ? {} : { service: row.service as MuseAsrServiceVersion }), ...(cost === undefined ? {} : { cost }),
     sha256: row.sha256, mp3: row.mp3,
-    status: row.status as Receipt['status'], ...parseMuseAsrMetadata(row),
+    status: row.status as Receipt['status'], ...parseMuseAsrMetadata(row), ...parseMuseAsrTimeline(row),
     ...(row.audio_seconds === undefined ? {} : { audio_seconds: row.audio_seconds }),
     ...(row.segment_count === undefined ? {} : { segment_count: row.segment_count }) }
 }
@@ -434,13 +437,26 @@ function metadataFields(value: MuseAsrMetadata): MuseAsrMetadata {
 }
 
 function updatedReceipt(receipt: Receipt, job: MuseAsrJob): Receipt {
-  const { queued: _queued, error_code: _error, provider_diagnostic: _diagnostic, recovery: _recovery, cost: _cost, ...prior } = receipt
+  const {
+    queued: _queued, error_code: _error, provider_diagnostic: _diagnostic, recovery: _recovery,
+    cost: _cost, finished_at: _finished, ...prior
+  } = receipt
   return { ...prior, status: job.status, ...metadataFields(job), ...jobCost(job) }
 }
 
-/** The cost a gateway answer carries, in the form receipts and parts store it. */
-function jobCost(job: MuseAsrJob): { cost?: MuseAsrCost } {
-  return job.cost === undefined ? {} : { cost: job.cost }
+/** The cost, submitter and times a gateway answer carries, in the form receipts and parts store them. */
+function jobCost(job: MuseAsrJob): { cost?: MuseAsrCost } & MuseAsrTimeline {
+  return { ...(job.cost === undefined ? {} : { cost: job.cost }), ...timelineFields([job]) }
+}
+
+/** The submitter of these jobs, their earliest submission and, once every one has ended, their latest end. */
+function timelineFields(rows: readonly MuseAsrTimeline[]): MuseAsrTimeline {
+  const submitted = rows.flatMap(row => row.submitted_at ?? []).sort()[0]
+  const ends = rows.flatMap(row => row.finished_at ?? []).sort()
+  const finished = ends.length === rows.length ? ends.at(-1) : undefined
+  const by = rows.find(row => row.submitted_by !== undefined)?.submitted_by
+  return { ...(submitted === undefined ? {} : { submitted_at: submitted }), ...(finished === undefined ? {} : { finished_at: finished }),
+    ...(by === undefined ? {} : { submitted_by: by }) }
 }
 
 /**
@@ -471,9 +487,14 @@ function costField(costs: readonly (MuseAsrCost | undefined)[]): { cost?: AudioC
   return cost === undefined ? {} : { cost }
 }
 
-/** The stored costs of a receipt: one per part when split, else the receipt's own. */
-function receiptCostField(receipt: Receipt): { cost?: AudioCost } {
-  return costField(receipt.parts === undefined ? [receipt.cost] : receipt.parts.map(part => part.cost))
+/** The cost and timeline fields of a result, for its jobs or the rows a receipt stored. */
+function jobFacts(rows: readonly (MuseAsrTimeline & { readonly cost?: MuseAsrCost })[]): { cost?: AudioCost } & MuseAsrTimeline {
+  return { ...costField(rows.map(row => row.cost)), ...timelineFields(rows) }
+}
+
+/** What a receipt stored: one row per part when split, else the receipt itself. */
+function receiptFacts(receipt: Receipt): { cost?: AudioCost } & MuseAsrTimeline {
+  return jobFacts(receipt.parts ?? [receipt])
 }
 
 /**
@@ -565,9 +586,10 @@ function rejectedResult(project: string, file: string, receipt: Receipt, error: 
   return {
     status: timedOut || error.code === 'server-unavailable' || error.code === 'response-invalid' ? 'uncertain'
       : receipt.status === 'prepared' ? 'preparing' : receipt.status,
-    receipt: file, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), ...receiptCostField(receipt),
+    receipt: file, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), ...receiptFacts(receipt),
     error_code: error.code,
     ...(error.retryAfterSeconds === undefined ? {} : { retry_after_seconds: error.retryAfterSeconds }),
+    ...(error.quota === undefined ? {} : { quota: error.quota }),
     ...(resumable && receipt.recovery?.next_action !== 'inspect_receipt'
       ? { resume_status: { method: timedOut ? 'inspect' : 'status', project, receipt: file } as const } : {}),
   }
@@ -589,7 +611,7 @@ function unacceptedResult(project: string, file: string, receipt: Receipt, partI
 
 function storedResult(file: string, receipt: Receipt): AudioRunResult {
   return { status: receipt.status === 'prepared' ? 'uncertain' : receipt.status, receipt: file, job_id: receipt.id,
-    ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), ...receiptCostField(receipt),
+    ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), ...receiptFacts(receipt),
     remote_status_unknown: true }
 }
 
@@ -876,7 +898,7 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     await save(receiptPath, next, signal)
     return {
       result: { status: job.status, receipt: receiptPath, job_id: id, ...purposeField(receipt.purpose),
-        ...metadataFields(job), ...durationFields(next), ...costField([job.cost]), ...accountFields([job]) },
+        ...metadataFields(job), ...durationFields(next), ...jobFacts([job]), ...accountFields([job]) },
       refused: false,
     }
   } catch (error) {
@@ -1108,7 +1130,7 @@ async function finishReceipt(
   }
   const target = paths(project, receipt)
   if (receipt.status === 'complete' && await stat(target.txt).then(() => true, () => false)
-    && await stat(target.json).then(() => true, () => false)) return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), ...receiptCostField(receipt), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
+    && await stat(target.json).then(() => true, () => false)) return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt), ...durationFields(receipt), ...receiptFacts(receipt), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
   let job: MuseAsrJob
   let submitted = false
   try { job = await query(receipt.id) }
@@ -1146,14 +1168,14 @@ async function finishReceipt(
     await save(receiptFile, next, signal)
     signal?.throwIfAborted()
     await rm(receipt.mp3, { force: true })
-    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), ...durationFields(next), ...costField([job.cost]), ...accountFields([job]), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
+    return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(job), ...durationFields(next), ...jobFacts([job]), ...accountFields([job]), output_txt: target.txt, output_json: target.json, ...(await stat(target.srt).then(() => true, () => false) ? { output_srt: target.srt } : {}) }
   }
   const next = updatedReceipt(receipt, job)
   await save(receiptFile, next, signal)
   signal?.throwIfAborted()
   if (job.status === 'silent' || (job.status === 'failed' && !canResumeUpload(job)) || job.retentionExpired) await rm(receipt.mp3, { force: true })
   return { status: job.status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
-    ...metadataFields(job), ...durationFields(next), ...costField([job.cost]), ...accountFields([job]) }
+    ...metadataFields(job), ...durationFields(next), ...jobFacts([job]), ...accountFields([job]) }
 }
 
 
@@ -1202,7 +1224,7 @@ async function startParts(project: string, source: string, sourceSha256: string,
     const next = { ...receipt, status, ...metadataFields(combinedMetadata(submittedJobs)) }
     await save(receiptFile, next, signal)
     return { result: { status, receipt: receiptFile, job_id: id, purpose, ...combinedMetadata(submittedJobs),
-      ...durationFields(next), ...costField(submittedJobs.map(job => job.cost)) }, refused: false }
+      ...durationFields(next), ...jobFacts(submittedJobs) }, refused: false }
   } catch (error) {
     signal?.throwIfAborted()
     if (persisted && error instanceof MuseAsrError) {
@@ -1223,7 +1245,7 @@ async function finishParts(
     && await stat(target.txt).then(() => true, () => false) && await stat(target.srt).then(() => true, () => false)) {
     return { status: 'complete', receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose), ...metadataFields(receipt),
       progress: { completed_parts: parts.length, total_parts: parts.length }, ...partTimingFields(parts), ...durationFields(receipt),
-      ...receiptCostField(receipt),
+      ...receiptFacts(receipt),
       output_txt: target.txt, output_json: target.json, output_srt: target.srt }
   }
   let offset = 0
@@ -1300,7 +1322,10 @@ async function finishParts(
     await publish(project, receipt, segments, signal)
   }
   const updatedParts = results.map(({ part, job }) => {
-    const { queued: _queued, error_code: _error, provider_diagnostic: _diagnostic, recovery: _recovery, cost: _cost, ...prior } = part
+    const {
+      queued: _queued, error_code: _error, provider_diagnostic: _diagnostic, recovery: _recovery,
+      cost: _cost, finished_at: _finished, ...prior
+    } = part
     const duration = durations.get(part.id)
     return { ...prior, ...(duration === undefined ? {} : { verifiedDurationSeconds: duration }),
       ...metadataFields(job), ...jobCost(job), ...(job.retentionExpired ? { retentionExpired: true } : {}) }
@@ -1313,7 +1338,7 @@ async function finishParts(
       && (job.status !== 'failed' || !canResumeUpload(job)))) await rm(part.mp3, { force: true })
   }
   return { status, receipt: receiptFile, job_id: receipt.id, ...purposeField(receipt.purpose),
-    ...combinedMetadata(results.map(({ job }) => job)), ...costField(results.map(({ job }) => job.cost)), ...accountFields(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
+    ...combinedMetadata(results.map(({ job }) => job)), ...jobFacts(results.map(({ job }) => job)), ...accountFields(results.map(({ job }) => job)), progress: { completed_parts: results.filter(({ job }) => ['complete', 'silent'].includes(job.status)).length, total_parts: parts.length },
     ...durationFields(receipt),
     ...partTimingFields(updatedParts), ...(status === 'complete' ? { output_txt: target.txt, output_json: target.json, output_srt: target.srt } : {}) }
 }

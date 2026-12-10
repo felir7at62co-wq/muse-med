@@ -125,6 +125,19 @@ it('reports what a receipt costs: the quote at start, the charge when it ends, f
   expect(refreshed.items[0]).toMatchObject({ status: 'complete', cost: { fen: 2, state: 'charged' } })
 })
 
+it('keeps who submitted a job and when in the receipt, and reports them without querying again', async () => {
+  const f = await setup()
+  const started = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, f.media, 'screenplay')
+  expect(started).not.toHaveProperty('submitted_at')
+  const timeline = { submitted_at: '2027-02-01T10:00:00.000Z', finished_at: '2027-02-01T10:01:30.000Z',
+    submitted_by: { account_id: 'account-1' } }
+  f.settle(started.job_id, { status: 'complete', segments: [{ start: 0, end: 1, text: 'hi' }], ...timeline })
+  expect(await finishAudioTranscription(f.project, started.receipt, f.account)).toMatchObject(timeline)
+  expect(await receiptOf(started.receipt)).toMatchObject(timeline)
+  f.refuse.status = new MuseAsrError('server-unavailable')
+  expect(await finishAudioTranscription(f.project, started.receipt, f.account)).toMatchObject(timeline)
+})
+
 it('adds the costs of a split receipt and says so when only some parts were charged', async () => {
   const f = await setup(25)
   f.answers.cost = (_id, service) => cost('quoted', 3, RATES[service])

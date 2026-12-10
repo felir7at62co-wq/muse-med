@@ -135,6 +135,23 @@ it.each(['queue_full', 'upload_busy', 'request_rate', 'provider_rate', 'daily_qu
   await expect(setup.client.get(randomUUID())).rejects.not.toThrow('provider-secret')
 })
 
+it('says which daily limit is full and when it opens, without a Retry-After to wait out', async () => {
+  const quota = { scope: 'account', unit: 'jobs', used: 500, limit: 500 }
+  const setup = await fixture(async () => new Response(JSON.stringify({ error_code: 'daily_quota', retry_after: 3600, quota }), { status: 429 }))
+  await expect(setup.client.get(randomUUID())).rejects.toMatchObject({ code: 'daily_quota', retryAfterSeconds: undefined,
+    quota: { ...quota, opens_in_seconds: 3600 } })
+})
+
+it('keeps who submitted a job and when, and leaves out what a gateway does not send or sends malformed', async () => {
+  const id = randomUUID()
+  const timeline = { submitted_at: '2027-02-01T10:00:00.000Z', finished_at: '2027-02-01T10:01:30.000Z',
+    submitted_by: { account_id: 'account-1', session: 'agent:7' } }
+  const answers = [{ id, status: 'silent', ...timeline }, { id, status: 'processing', submitted_at: 'yesterday', submitted_by: { session: 'x' } }]
+  const setup = await fixture(async () => new Response(JSON.stringify(answers.shift())))
+  expect(await setup.client.get(id)).toEqual({ id, status: 'silent', ...timeline })
+  expect(await setup.client.get(id)).toEqual({ id, status: 'processing' })
+})
+
 it('names the money ledger\'s refusal and leaves another 402 a plain rejection', async () => {
   const refused = await fixture(async () => new Response(JSON.stringify({ error: '你的额度用完了', error_code: 'quota_exhausted', left_fen: 0 }), { status: 402 }))
   await expect(refused.client.submit(refused.file, randomUUID(), 'a'.repeat(64), 'zh', 'screenplay')).rejects.toMatchObject({ code: 'quota_exhausted' })

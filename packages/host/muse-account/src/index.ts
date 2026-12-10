@@ -66,10 +66,10 @@ import { connectorTokenMaskProjection } from '@deepseek-ai/dsh-muse-connector-to
 
 export { MuseAccountService } from './service.ts'
 export { MuseAccountController } from './account.ts'
-export { MUSE_ASR_SERVICES, MuseAsrClient, MuseAsrError, parseMuseAsrCost, parseMuseAsrMetadata, parseMuseAsrServiceListing } from './asr.ts'
+export { MUSE_ASR_SERVICES, MuseAsrClient, MuseAsrError, parseMuseAsrCost, parseMuseAsrMetadata, parseMuseAsrServiceListing, parseMuseAsrTimeline } from './asr.ts'
 export { MuseVoiceSlotsClient, MuseVoiceSlotError } from './voice-slots.ts'
 export type { MuseVoiceLeaseId, MuseVoiceSlotRequest, MuseVoiceSlotsOptions } from './voice-slots.ts'
-export type { MuseAsrCost, MuseAsrJob, MuseAsrSegment, MuseAsrPurpose, MuseAsrMetadata, MuseAsrServiceListing, MuseAsrServiceVersion } from './asr.ts'
+export type { MuseAsrCost, MuseAsrJob, MuseAsrSegment, MuseAsrPurpose, MuseAsrMetadata, MuseAsrServiceListing, MuseAsrServiceVersion, MuseAsrTimeline, MuseAsrQuota } from './asr.ts'
 export { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
 /** Host-only origin-bound credential reader; callers own the configured origin and private session-file path. */
 export { readMuseSession } from './session.ts'
