@@ -70,7 +70,7 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
-import {DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
+import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
