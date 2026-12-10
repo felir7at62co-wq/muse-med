@@ -70,7 +70,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .navg{flex:none;display:flex;flex-direction:column;gap:2px}
 .navg+.navg{margin-top:16px}
 .navpin,.navd{display:none}
-.nav a{display:flex;align-items:center;gap:10px;min-height:clamp(28px,calc((100vh - 200px) / 19),36px);min-height:clamp(28px,calc((100dvh - 200px) / 19),36px);padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
+.nav a{display:flex;align-items:center;gap:10px;min-height:clamp(28px,calc((100vh - 200px) / 18),36px);min-height:clamp(28px,calc((100dvh - 200px) / 18),36px);padding:0 10px;border-radius:10px;color:var(--ink2);text-decoration:none;font-weight:450;white-space:nowrap}
 .nav a:hover{background:var(--hover);color:var(--ink)}
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .nav a[aria-current=page] svg{color:var(--accent)}

@@ -1,12 +1,12 @@
 /**
- * Project pages (mockup projects.html, project.html, assets.html): the project list, one project (总览), the asset
- * library's 各剧 and one project's assets (资产). Pictures are signed links the gateway gave for this viewer; an output
- * the viewer may not open shows as an empty frame. No script: tabs are links and details open in place.
+ * One drama's 总览 (mockup project.html) and the asset library's 各剧 and 人物参考 (mockup assets.html). Pictures are signed
+ * links the gateway gave for this viewer; an output the viewer may not open shows as an empty frame. No script: tabs are
+ * links and details open in place.
  */
 import {escape,number,time,day,tint,initial,seg,icon,pager} from '../html.mjs';
 import {PROJECT_STAGES} from '../projects.mjs';
 import {characterImageUrl,CHARACTER_LABELS} from '../characters.mjs';
-import {assetCardHref} from './asset-cards.mjs';
+import {projectHead} from './project-head.mjs';
 
 /** Extra classes for these pages. */
 export const PROJECTS_CSS=`.pj{grid-template-columns:minmax(200px,1.6fr) 150px 120px minmax(120px,.8fr) 90px 100px;min-width:860px}
@@ -48,36 +48,10 @@ const FRAME='<rect x="2.5" y="3" width="11" height="10" rx="1.5"></rect><circle 
 // Generation money is kept in fen: always two decimals, ¥0.40 rather than ¥0.4000.
 const fen=value=>value===null||value===undefined?'—':'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const av=(id,nameOf,cls='')=>`<span class="av${cls?' '+cls:''}" style="background:${tint(id)}" aria-hidden="true">${escape(initial(nameOf(id)))}</span>`;
-const stageBar=stage=>{const steps=PROJECT_STAGES.slice(1);const at=Math.max(stage-1,0);return `<span class="stage" role="img" aria-label="${escape(PROJECT_STAGES[stage])}">${steps.map((_,index)=>`<i class="${stage===0?'':index<at?'done':index===at?'on':''}"></i>`).join('')}<b>${escape(PROJECT_STAGES[stage])}</b></span>`;};
-/** The link to one project's page; `view` `assets` opens its assets and `workbench` its 工作台. */
-export const projectHref=(base,name,view='')=>base+(view==='assets'?'/assets':view==='workbench'?'/workbench':'/project')+'?p='+encodeURIComponent(name);
+/** The link to one drama: its own address, or `view` `assets`, `workbench` or `overview` (总览). */
+export const projectHref=(base,name,view='')=>base+(view==='assets'?'/assets':view==='workbench'?'/workbench':'/project')+'?p='+encodeURIComponent(name)+(view==='overview'?'&view=overview':'');
 // One picture: the signed preview when the viewer may open it, otherwise an empty frame.
 const picture=(thumbs,ref,label)=>{const link=thumbs.get(ref);return link?`<img class="pic" src="${escape(link.url)}" alt="${escape(label)}" loading="lazy" referrerpolicy="no-referrer">`:`<span class="pic" role="img" aria-label="${escape(label)}">${icon(FRAME)}</span>`;};
-
-/**
- * The project list.
- * @param {{base:string,projects:object[],unassigned:object|null,stage:string,costWord:string,nameOf:(id:string)=>string,connected:boolean,tabs?:string}} data Projects from `listProjects`, the stage filter ('' or an index), the word for money the viewer sees, names, and the Muse/剧变 tabs when 剧变 is connected.
- * @returns {string} Page body.
- */
-export function projectsBody({base,projects,unassigned,stage,costWord,nameOf,connected,tabs=''}){
- const shown=projects.filter(project=>stage===''||project.stage===Number(stage));
- const lines=shown.map(project=>{
-  const script=project.script,total=script?.episodes_total||script?.episodes||0,done=project.episodes.length;
-  return `<div class="row pj hov"><span class="two"><b><a class="t" href="${escape(projectHref(base,project.name))}">${escape(project.name)}</a></b><span>${script?escape(`剧本 v${script.current_version} · ${number(script.episodes)}/${number(total||script.episodes)} 集`):escape(number(project.jobs)+' 次生成')}</span></span>
-${stageBar(project.stage)}
-<span class="stack">${project.members.slice(0,6).map(id=>av(id,nameOf)).join('')}</span>
-<span class="rbody"><span class="track"><i style="width:${total?Math.min(100,100*done/total).toFixed(1):done?100:0}%"></i></span><span class="note">${number(done)}${total?'/'+number(total):''} 集</span></span>
-<span class="tm">${escape(day(project.lastAt))}</span>
-<span class="num${project.fen||project.unpriced?'':' off'}">${project.fen||project.unpriced?(project.unpriced?'至少 ':'')+fen(project.fen):'—'}</span></div>`;
- });
- if(unassigned&&stage==='')lines.push(`<div class="row pj"><span class="two"><b class="note" style="font-weight:500">未归项目</b><span>${number(unassigned.members.length)} 人</span></span><span class="note">—</span><span class="stack">${unassigned.members.slice(0,6).map(id=>av(id,nameOf)).join('')}</span><span class="note">—</span><span class="tm">${escape(unassigned.lastAt?day(unassigned.lastAt):'—')}</span><span class="num off">${fen(unassigned.fen)}</span></div>`);
- const videos=projects.reduce((sum,project)=>sum+project.episodes.length,0),images=projects.reduce((sum,project)=>sum+project.counts.images,0);
- const money=projects.reduce((sum,project)=>sum+project.fen,0)+(unassigned?.fen??0);
- const link=value=>base+'/projects'+(value===''?'':'?stage='+value);
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1>${tabs}<span class="sp"></span>${seg([{label:'全部',on:stage==='',href:link('')},...PROJECT_STAGES.map((label,index)=>({label,on:stage===String(index),href:link(String(index))}))],'阶段')}</div>
-<div class="stats"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">已出片</span><span class="sv">${number(videos)} 集</span></div><div class="stat"><span class="sl">出图</span><span class="sv">${number(images)} 张</span></div><div class="stat"><span class="sl">${escape(costWord)}</span><span class="sv">${fen(money)}</span></div></div>
-<div class="card"><div class="tw"><div class="row pj th"><span>剧名</span><span>阶段</span><span>成员</span><span>出片</span><span>最近</span><span style="text-align:right">${escape(costWord)}</span></div>${lines.join('')||`<div class="row" style="grid-template-columns:1fr"><span class="note">${connected?'没有项目':'生成记录还没接上'}</span></div>`}</div></div>`;
-}
 
 const KIND_WORD={image:'图',video:'视频',upscale:'超分',erase:'擦字幕'};
 const RESULT={done:['ok','成功'],failed:['bad','失败'],canceled:['off','取消'],uncertain:['warn','不确定'],queued:['run','排队'],running:['run','进行中']};
@@ -89,7 +63,7 @@ const GROUPS=[['asset','资产'],['shot','镜头'],['poster','海报']];
  * @returns {string} Page body.
  */
 export function projectBody({base,project,kind,thumbs,fulls,costWord,nameOf,departmentOf,showAll,labels=new Map()}){
- const here=projectHref(base,project.name),script=project.script;
+ const here=projectHref(base,project.name,'overview'),script=project.script;
  const steps=PROJECT_STAGES.map((label,index)=>`<span class="${index<project.stage?'done':index===project.stage?'on':''}">${escape(label)}</span>`).join('<em>›</em>');
  const head=`<div class="top"><div>${script?`<span class="l1"><b style="font-weight:500"><a class="t" href="${escape(base+'/scripts/'+script.id)}">${escape(script.title)}</a></b><span class="tag">v${number(script.current_version)}</span></span>
 <span class="facts"><span><b>${number(script.episodes)}/${number(script.episodes_total||script.episodes)}</b> 集</span><span title="字数：只数汉字、字母和数字，不数标点和空白"><b>${script.words===null||script.words===undefined?'—':number(script.words)}</b> 字数（不含标点）</span><span title="全部字符：汉字、标点、数字、换行都算"><b>${number(script.chars)}</b> 字符数（含标点）</span><span><b>${script.cpm===null?'—':number(Math.round(script.cpm))}</b> 字符/分钟（含标点）</span>${script.parent?`<span>原剧本 <a class="t" href="${escape(base+'/scripts/'+script.parent.id)}"><b>${escape(script.parent.title)}</b></a></span>`:''}</span>`:'<span class="note">剧本库里没有同名的剧本</span>'}</div>
@@ -118,7 +92,7 @@ ${entry.refs.length?`<div class="strip">${entry.refs.map(ref=>{const full=fulls.
  const visible=project.spend,lead=visible[0]?.total||0,sum=visible.reduce((acc,row)=>({total:acc.total+row.total,image:acc.image+row.image,video:acc.video+row.video,unpriced:acc.unpriced+row.unpriced}),{total:0,image:0,video:0,unpriced:0});
  const spend=visible.length?`<div><p class="st">${escape(costWord)}</p><div class="stats"><div class="stat"><span class="sl">合计</span><span class="sv big">${(sum.unpriced?'至少 ':'')+fen(sum.total)}</span></div><div class="stat"><span class="sl">视频</span><span class="sv">${fen(sum.video)}</span></div><div class="stat"><span class="sl">图片</span><span class="sv">${fen(sum.image)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(visible.length)}</span></div></div>
 ${visible.length>1?`<div class="card" style="margin-top:12px"><div class="rows" style="padding:8px">${visible.map(row=>`<div class="line">${av(row.account,nameOf)}<span class="rbody">${`<span class="two"><b>${escape(nameOf(row.account))}</b><span>${escape(departmentOf(row.account))}</span></span>`}<span class="track"><i style="width:${lead?(100*row.total/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${fen(row.total)}</b><span>${[row.video?'视频 '+fen(row.video):'',row.image?'图 '+fen(row.image):''].filter(Boolean).join(' · ')}</span></span></div>`).join('')}</div></div>`:''}</div>`:'';
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:true,href:here},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:false,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}<span class="steps" role="img" aria-label="做到 ${escape(PROJECT_STAGES[project.stage])}">${steps}</span></div>
+ return `<style>${PROJECTS_CSS}</style>${projectHead({base,name:project.name})}<div><span class="steps" role="img" aria-label="做到 ${escape(PROJECT_STAGES[project.stage])}">${steps}</span></div>
 ${head}${pictures}<div id="episodes">${episodes}</div><div><p class="st">生成记录</p><div class="card"><div class="tw"><div class="row gr th"><span>时间</span><span>人</span><span>内容</span><span></span><span style="text-align:right">花费</span></div>${records||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有记录</span></div>'}</div></div></div>${spend}`;
 }
 
@@ -157,27 +131,4 @@ export function charactersBody({base,collection,page,size}){
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>资产库</h1>${assetTabs(base,'refs',true)}</div>
 <div class="bar">${seg(Object.entries(CHARACTER_LABELS).map(([id,label])=>({label,on:id===collection,href:link(id)})),'分类')}</div>
 <div class="card">${body}</div>`;
-}
-
-/**
- * One project's 资产: every asset picture; each opens in place with who made it, when, the model, the money and the prompt.
- * @param {{base:string,project:object,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,nameOf:(id:string)=>string,labels?:Map<string,string>,pick?:{csrf:string,back:string,inLibrary:Set<string>}|null,notice?:{text:string,bad:boolean}|null}} data Project from `projectDetail`, signed previews and files, names; with `pick`, each picture has a form that puts it into the asset library (`inLibrary`: the pictures already there), and `notice` says what the last form did.
- * @returns {string} Page body.
- */
-export function projectAssetsBody({base,project,thumbs,fulls,nameOf,labels=new Map(),pick=null,notice=null}){
- const hid=(name,value)=>`<input type="hidden" name="${name}" value="${escape(String(value))}">`;
- const pickForm=item=>{
-  if(!pick)return '';
-  if(pick.inLibrary.has('go:'+item.ref))return '<p class="note">已在资产库里</p>';
-  return `<form method="post" action="${escape(base+'/assets/add')}" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">${hid('csrf',pick.csrf)}${hid('project',project.name)}${hid('refs',item.ref)}${hid('caption',(labels.get(item.ref)??'').slice(0,120))}${hid('back',pick.back)}`
-   +'<input type="text" name="category" placeholder="分类（可空）" aria-label="分类" size="8"><input type="text" name="tags" placeholder="标签，空格隔开（可空）" aria-label="标签" size="18"><button class="btn" type="submit">加入资产库</button></form>';
- };
- const items=project.images.asset;
- const cards=items.map(item=>{const full=fulls.get(item.ref);return `<details class="ad"><summary class="tile">${picture(thumbs,item.ref,labels.get(item.ref)??(item.prompt||project.name))}<b>${escape(labels.get(item.ref)??(item.prompt||'—'))}</b><span class="by">${av(item.account,nameOf,'mini')}${escape(nameOf(item.account))} · ${escape(day(item.at))}</span></summary>
-<div class="adet">${full?`<a href="${escape(full.url)}" target="_blank" rel="noopener noreferrer"><img class="pic" src="${escape(full.url)}" alt="${escape(item.prompt||project.name)}" loading="lazy" referrerpolicy="no-referrer"></a>`:picture(thumbs,item.ref,item.prompt||project.name)}
-<div class="kv3"><span>谁出的</span><span>${escape(nameOf(item.account))}</span><span>时间</span><span>${escape(time(item.at))}</span><span>模型</span><span class="mono" style="color:var(--ink)">${escape(item.model)}</span>${item.fen!==null?`<span>花费</span><span>${fen(item.fen)}</span>`:''}${item.episode?`<span>集</span><span>第${number(item.episode)}集</span>`:''}<span>提示词</span><span class="pr2">${escape(item.prompt||'—')}</span></div>${pickForm(item)}</div></details>`;}).join('');
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>${escape(project.name)}</h1>${seg([{label:'总览',on:false,href:projectHref(base,project.name)},{label:'工作台',on:false,href:projectHref(base,project.name,'workbench')},{label:'资产',on:true,href:projectHref(base,project.name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,project.name)}],'项目')}</div>
-<div class="stats"><div class="stat"><span class="sl">资产图</span><span class="sv big">${number(items.length)}</span></div><div class="stat"><span class="sl">镜头</span><span class="sv">${number(project.images.shot.length)}</span></div><div class="stat"><span class="sl">海报</span><span class="sv">${number(project.images.poster.length)}</span></div><div class="stat"><span class="sl">人</span><span class="sv">${number(project.members.length)}</span></div></div>
-${notice?.text?`<p class="note" role="status"${notice.bad?' style="color:var(--danger)"':''}>${escape(notice.text)}</p>`:''}
-<div class="card"><div class="thumbs">${cards||'<p class="note" style="padding:4px 0">还没有资产图</p>'}</div></div>`;
 }

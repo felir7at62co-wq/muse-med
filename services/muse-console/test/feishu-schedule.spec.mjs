@@ -118,9 +118,8 @@ test('V2 navigation preserves native tasks and isolates the Feishu view',async t
  assert.equal(await text(await app.request(base+'/healthz',{role:null}),200,'health'), 'ok');
  const native=await text(await app.request(base+'/tasks'),200,'native tasks');
  assert.match(native,/Existing Native V2 Task/u);
- assert.ok(/href="\/console\/tasks\/feishu"/u.test(native),'manager native navigation links to Feishu tasks');
+ assert.doesNotMatch(native,/href="\/console\/tasks\/feishu"/u,'任务表 left the sidebar (owner 12-10); its pages open by address');
  const memberNative=await text(await app.request(base+'/tasks',{role:member}),200,'member native tasks');
- assert.match(memberNative,/href="\/console\/tasks"/u);
  assert.doesNotMatch(memberNative,/href="\/console\/tasks\/feishu"/u);
  await text(await app.request(feishuPath,{role:member}),403,'member Feishu tasks');
  await text(await app.request(feishuPath,{role:null}),401,'anonymous Feishu tasks');

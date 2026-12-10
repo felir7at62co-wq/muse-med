@@ -82,7 +82,9 @@ export const ROUTES={
  '/tasks/undo':{ability:'tasks.undo'},
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
+ '/projects/new':{ability:'projects.add'},
  '/project':{ability:'projects.detail'},
+ '/delivery':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
  '/assets/add':{ability:'assets.library.add'},
  '/assets/edit':{ability:'assets.library.edit'},
@@ -91,9 +93,9 @@ export const ROUTES={
  '/assets/undo':{ability:'assets.library.undo'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters','assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply',
   'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo']},
- '/asset-card':{never:'资产卡页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
- '/workbench':{never:'工作台是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
- '/workbench/clip':{never:'这是工作台播放片子的地址；Muse 用 video_project 拿片子。'},
+ '/asset-card':{never:'这部剧的资产页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
+ '/workbench':{never:'视频生成页是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
+ '/workbench/clip':{never:'这是视频生成页播放片子的地址；Muse 用 video_project 拿片子。'},
  '/computers':{ability:'computers.list'},
  '/live':{never:'这是网页实时更新的推送通道，只说哪类数据变了；Muse 要数据就直接读对应的能力。'},
  '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
@@ -444,7 +446,7 @@ export function abilitiesFor(reach){
   args:{},
   run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
-  summary:'项目表是新表，管理台里它的页面还没上线：本人说「任务表」时用 tasks.*，说「项目表」时用 projects.*。一部剧一项。`table` 是表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
+  summary:'管理台「项目」页上的剧，一部剧一项；本人说「项目」「项目表」时用 projects.*，说「任务表」时用 tasks.*。页面上只显示封面、剧名和进度，负责人、成员、日期这些在这里读、用 projects.edit 改。`table` 是项目表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
    +'外面几项是系统算的：出过图或片的人、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和做到哪一步。进度的可选值在 statuses。改表用 projects.edit。'
    +'项目归做出它第一条记录的人所在的部门：同部门的人、负责人和成员、组长能看，管理员看全部。金额单位是分。',
   args:{status:'只看某个进度，比如 审核中',group:'只看某个组，写组名',company:'只看某个公司，写公司名',q:'只看剧名里带这几个字的',stage:'只看系统算到某一步的：0 待排、1 剧本、2 资产、3 出片'},

@@ -165,9 +165,9 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.equal(response.status,200);
   assert.match(response.headers.get('content-security-policy'),/media-src 'self' https:/);
   const html=await response.text();
-  assert.match(html,/aria-label="项目"><a href="\/console\/project\?p=[^"]+">总览<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">工作台<\/a>/);
-  assert.match(html,/aria-label="工作台"><a [^>]+>资产<\/a><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a>/);
-  assert.match(html,/额度剩 <b>¥4,588.00<\/b> \/ ¥5,000.00/);
+  assert.match(html,/aria-label="项目"><a href="\/console\/assets\?p=[^"]+">资产<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">视频生成<\/a><a href="\/console\/delivery\?p=[^"]+">交付<\/a>/);
+  assert.match(html,/aria-label="视频生成"><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a><\/div>/);
+  assert.match(html,/额度剩 <b>¥4,588.00<\/b>/);
   assert.equal((html.match(/<article class="vc/g)??[]).length,4,'one card per shot');
   assert.match(html,/<span class="wref"><img src="https:\/\/tos.test\/go_two.png\?n=1"[^>]*>@沈知意<\/span>/,'assets in the prompt show their picture');
   assert.match(html,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
@@ -201,9 +201,12 @@ test('生成任务 lists every clip with its place, and a 剧变 clip that match
   assert.match(html,/<span class="wmiss">没对上镜头<\/span> · 分镜卡 13/);
   assert.match(html,/href="\/console\/jubian\/project\?id=42">剧变项目<\/a>/);
   assert.match(html,/id="tr-cl_0000000000000005"[\s\S]*?<span>剧变分镜卡 13<\/span>[\s\S]*?没对上：剧变同步，发起人未知[\s\S]*?剧变资产<\/b><span>没对上我们的资产<\/span>/);
-  const assets=await (await app.page('c',HREF+'&w=assets')).text();
-  assert.match(assets,/全部 2[\s\S]*角色 1[\s\S]*场景 1/);
-  assert.match(assets,/<b>沈知意<\/b><span class="wtag jb">剧变<\/span><span>2 版<\/span>/);
+  const moved=await app.page('c',HREF+'&w=assets');
+  assert.equal(moved.status,303,'the assets have a tab of their own');
+  assert.match(moved.headers.get('location'),/^\/console\/assets\?p=/);
+  const assets=await (await app.page('c',moved.headers.get('location'))).text();
+  assert.match(assets,/>角色 <small>1<\/small>[\s\S]*>场景 <small>1<\/small>/);
+  assert.match(assets,/<b>沈知意<\/b><span>用在 \d+ 镜<\/span>/,'an asset says how many shots use it');
  }finally{await app.close();}
 });
 
@@ -457,21 +460,24 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
 });
 
-test('the workbench 资产 tab fits a picture whole in its frame instead of cutting it (UX-036)',()=>{
- const html=workbenchBody({base:'/console',name:'剧 A',tab:'assets',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
-  cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0});
- assert.match(html,/\.was img,\.was \.wempty\{display:block;width:100%;aspect-ratio:3\/4;object-fit:contain;/);
- assert.doesNotMatch(html,/\.was img,\.was \.wempty\{[^}]*object-fit:cover/);
+test('出视频 says which shot goes without an asset picture, and still offers 确认',()=>{
+ const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:3,done:0,making:0,failed:0,seconds:15}]};
+ const shots=[shot(1),shot(2,{assets:[]}),shot(3,{assets:[{asset:'沈知意',version:2},{asset:'婚房',version:1}]})];
+ const assets=new Map([['沈知意',{name:'沈知意',picked:2,versions:[{n:2,state:'done',ref:'go_a'}]}],['婚房',{name:'婚房',versions:[]}]]);
+ const dialog=n=>workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips:[],assets,thumbs:new Map(),me:null,
+  confirm:{shot:S(n),seconds:5,job:{model:'m'},quote:{fen:100},requestId:'wb-1'},why:null,nameOf:id=>id,now:0});
+ assert.doesNotMatch(dialog(1),/class="wbare"/,'a shot whose assets all have a picture says nothing');
+ assert.match(dialog(2),/<p class="wbare">第 2 镜没挂资产图<\/p>/);
+ assert.match(dialog(3),/<p class="wbare">第 3 镜的「婚房」还没有图<\/p>/);
+ for(const n of [2,3])assert.match(dialog(n),/name="op" value="generate"/,'it only says so');
 });
 
-test('a drama without a workbench project says what its overview holds: videos made outside a project, or none',()=>{
- const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),fulls:new Map(),me:null,
-  cards:[],jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});
- const some=body(2);
- assert.match(some,/这部剧还没有工作台视频项目。总览里的 2 条视频是直接生成的/);assert.match(some,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览看视频<\/a>/);
+test('a drama without a video project says so, and links the videos made outside one when there are any',()=>{
+ const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,
+  jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});
+ assert.match(body(2),/这部剧还没有视频项目。直接生成的 2 条视频没有排进分集和镜头。 <a href="\/console\/project\?p=%E5%89%A7%20A&amp;view=overview">去看这些视频<\/a>/);
  for(const none of [body(0),body(undefined)]){
-  assert.match(none,/总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
-  assert.doesNotMatch(none,/总览里的视频是直接生成的|回总览看视频/,'nothing is promised on the overview when it has no video');
-  assert.match(none,/<a href="\/console\/project\?p=%E5%89%A7%20A">回总览<\/a>/);
+  assert.match(none,/这部剧还没有视频项目。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.doesNotMatch(none,/去看这些视频/,'nothing is promised when there is no video');
  }
 });

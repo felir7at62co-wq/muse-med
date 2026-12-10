@@ -75,8 +75,14 @@ import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categor
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
-import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
-import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
+import {listProjects,projectDetail,assetPreviews,projectCovers,scriptOfProject} from './projects.mjs';
+import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
+import {projectTableOf,projectsAt,addProject} from './project-data.mjs';
+import {stageOfRow,assetShelf,assetUses} from './project-view.mjs';
+import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
+import {projectHead,projectTabHref} from './pages/project-head.mjs';
+import {assetView,projectAssetsPage} from './pages/project-assets.mjs';
+import {projectDeliveryPage} from './pages/project-delivery.mjs';
 import {assetLibraryBody,assetNotice} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
 import {assetLibrarySchema,listRecords,recordLog,knownPointers} from './asset-library-store.mjs';
@@ -94,10 +100,9 @@ import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
-import {assetCardsSchema,assetCardsOf,assetLabels,ASSET_KINDS} from './asset-cards.mjs';
+import {assetCardsSchema,assetCardsOf,assetLabels} from './asset-cards.mjs';
 import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
 import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
-import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
 import {resolveFeishuProject,feishuProjectHref,renderFeishuProjectDelivery} from './feishu-v2-projects.mjs';
@@ -124,6 +129,7 @@ const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=c
 const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
+const DELIVERY=readFileSync(new URL('./assets/delivery.js',import.meta.url)),DELIVERY_VERSION=createHash('sha256').update(DELIVERY).digest('hex').slice(0,10);
 const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url)),TASK_TABLE_VERSION=createHash('sha256').update(TASK_TABLE).digest('hex').slice(0,10);
 const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
 const ASSET_RECORDS_PER_PAGE=60;
@@ -269,9 +275,9 @@ function navOf(ctx){
   // 储备栏 sits under 数据榜 (owner 12-09): its dramas are picked from that board.
   ...ctx.sources.data?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
   ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
-  item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
-  item('assets','/assets','资产库'),
+  // 项目 stands where 任务表 stood (owner 12-10); the task table's pages stay reachable by address.
   item('projects','/projects','项目'),
+  item('assets','/assets','资产库'),
   ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
   item('records','/records','生成记录'),
  ];
@@ -288,7 +294,7 @@ function navOf(ctx){
  return {
   groups:[{id:'work',items:work},{id:'people',items:people},{id:'manage',items:manage}],
   // 常看 (owner 12-02): the entries opened most on a phone, in that order; one a role lacks leaves four, never a stand-in.
-  pinned:['graph','scripts','tasks','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
+  pinned:['graph','scripts','projects','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
  };
 }
 
@@ -992,7 +998,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function workbenchPage(res,ctx,url){
   const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
   if(!name)throw status('not_found',404);
-  const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video',kind=ASSET_KINDS.includes(params.get('kind'))?params.get('kind'):'';
+  if(params.get('w')==='assets'){redirect(res,projectTabHref(base,name,'assets'));return;}
+  const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video';
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
@@ -1005,10 +1012,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
-  const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
-  // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
-  if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
+  const row=partial?null:projectRowOf(ctx,name);
+  const body=()=>workbenchBody({...data,base,stage:row?stageOfRow(row):null,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
+  if(partial){ownParts(res,url,body,{'content-security-policy':MEDIA_CSP});return;}
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 视频生成',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -1412,9 +1419,69 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   redirect(res,to('did',did));
  }
+ // ---- 项目 ----
+ // The viewer's row of one drama in the project table, or null when they do not see it.
+ const projectRowOf=(ctx,name)=>projectTableOf(ctx).rows.find(row=>row.name===name)??null;
+ // The viewer's own money for the head of a drama's pages, which show without it when the gateway cannot say.
+ async function ownMoney(ctx){
+  try{return await sources.videoProjects?.me(ctx.viewer.session)??null;}
+  catch(error){if(error?.name!=='SourceError')throw error;return null;}
+ }
+ // Live regions that hold forms are rendered for this viewer alone, past the shared fragment cache: each form carries the
+ // viewer's own form token.
+ function ownParts(res,url,render,headers){
+  const names=[...new Set((url.searchParams.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);
+  send(res,200,regionsOf(render(),names),'text/html; charset=utf-8',headers);
+ }
+ async function projectCardsPage(res,ctx,params){
+  const table=projectTableOf(ctx),db=ctx.records();
+  const place=projectsAt(table.rows,(params.get('at')??'').slice(0,80)),stage=/^[1-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
+  const covers=projectCovers(db,place.rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
+  picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,place,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
+   csrf:formToken(secret,ctx.viewer.session),notice:{exists:'已经有这部剧了',name:'剧名不对，没有新建'}[params.get('e')]??'',connected:table.connected,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});
+ }
+ async function projectNewPost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  try{redirect(res,projectTabHref(base,addProject(ctx,{name:form.get('name')??'',via:'web'}).name,'assets'));}
+  catch(error){
+   const why={project_exists:'exists',invalid_name:'name'}[error?.message];
+   if(!why)throw error;
+   redirect(res,projectCardsHref(base,{at:String(form.get('at')??'').slice(0,80),e:why}));
+  }
+ }
+ // A drama's 资产 tab, at /assets?p=, at /project?p= (the drama's own address, which Feishu records link to; `below` is
+ // their panel) and at /asset-card?p= (what Muse's asset cards open).
+ async function projectAssetsView(res,ctx,url,{below=''}={}){
+  const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
+  if(!name)throw status('not_found',404);
+  const partial=params.has('part'),row=projectRowOf(ctx,name),cards=assetCardsOf(state,{project:name,scope:ctx.scope});
+  // A card's own address opens before there is anything to list; the other two need a drama the viewer sees.
+  if(!row&&!cards.length&&url.pathname!==base+'/asset-card')throw status('not_found',404);
+  const found=row?projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)}):null;
+  const shelf=assetShelf({cards,viewer:ctx.me.id,pictures:found?.images.asset??[]});
+  const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
+  const [thumbs,fulls,uses,me]=await Promise.all([workbenchSign(ctx,view.thumbs,'thumb'),workbenchSign(ctx,view.fulls,'full'),
+   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx)]);
+  const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
+   pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??'')})+below;
+  if(partial){ownParts(res,url,body);return;}
+  picturePage(res,ctx,{active:'projects',title:name+' · 资产',body:body(),live:true});
+ }
+ async function projectDeliveryView(res,ctx,params){
+  const name=(params.get('p')??'').trim().slice(0,100),row=name?projectRowOf(ctx,name):null;
+  if(!row)throw status('not_found',404);
+  const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)});
+  const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:ctx.scope}),viewer:ctx.me.id,pictures:[]}).filter(item=>item.kind==='poster');
+  const posters=[...new Set([...carded.map(item=>item.versions.find(version=>version.n===item.picked)?.ref),...(found?.images.poster??[]).map(item=>item.ref)].filter(Boolean))];
+  const [thumbs,fulls,me]=await Promise.all([workbenchSign(ctx,posters,'thumb'),workbenchSign(ctx,posters,'full'),ownMoney(ctx)]);
+  const chosen=/^[0-7]$/.test(params.get('d')??'')?Number(params.get('d')):0;
+  picturePage(res,ctx,{active:'projects',title:name+' · 交付',script:base+'/assets/delivery.js?v='+DELIVERY_VERSION,
+   body:projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me})+projectDeliveryPage({base,name,chosen,posters,thumbs,fulls,script:scriptOfProject(state,name)})});
+ }
  async function handlePost(req,res,ctx,path){
   if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
+  if(path==='/projects/new'){await projectNewPost(req,res,ctx);return;}
   if(path==='/assets/add'||path==='/assets/edit'||path==='/assets/remove'||path==='/assets/restore'||path==='/assets/undo'){await assetsPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   // 选中, 放回, 进任务 and the rest of a drama's hold (owner 12-03). A plain form comes back to the page it was sent from
@@ -1596,6 +1663,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
    if(url.pathname===base+'/assets/task-table.js'&&req.method==='GET'){send(res,200,TASK_TABLE,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===TASK_TABLE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/delivery.js'&&req.method==='GET'){send(res,200,DELIVERY,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===DELIVERY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===ASSET_LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
@@ -1713,11 +1781,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'projects',title:'项目 · 剧变',body:body()});return;
    }
-   if(path==='/projects'){
-    const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-    const db=ctx.records(),data=listProjects(db,{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
-   }
+   if(path==='/projects'){await projectCardsPage(res,ctx,params);return;}
    if(path==='/jubian/project'){
     const id=JUBIAN_PROJECT_ID.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
     const body=()=>{const project=jubianProject(db,ctx.scope,id,{now:ctx.now});if(!project)throw status('not_found',404);return jubianProjectBody({base,project,now:ctx.now,nameOf:ctx.names.nameOf});};
@@ -1728,34 +1792,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/workbench/clip'){await clipMedia(res,ctx,params);return;}
    if(path==='/workbench'){await workbenchPage(res,ctx,url);return;}
-   if(path==='/project'||path==='/assets'&&params.has('p')){
-    const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    const project=found;
+   if(path==='/delivery'){await projectDeliveryView(res,ctx,params);return;}
+   if(path==='/asset-card'||path==='/assets'&&params.has('p')){await projectAssetsView(res,ctx,url);return;}
+   if(path==='/project'){
+    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const feishu=project?await feishuProjectPanel(ctx,'muse:'+project.name,csrf):'';
+    // `view=overview` is the one-page summary, kept for the videos made outside a video project.
+    if(params.get('view')!=='overview'){await projectAssetsView(res,ctx,url,{below:feishu});return;}
     if(!project)throw status('not_found',404);
-    if(path==='/assets'){
-     const refs=project.images.asset.map(item=>item.ref);
-     const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-     picturePage(res,ctx,{active:'assets',title:project.name+' · 资产',body:projectAssetsBody({base,project,thumbs,fulls,nameOf:ctx.names.nameOf,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope})),
-      pick:{csrf:formToken(secret,ctx.viewer.session),back:base+'/assets?p='+encodeURIComponent(project.name),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??'')})});return;
-    }
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const recordRefs=project.records.flatMap(row=>row.refs??[]);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
-    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})+
-     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
-   }
-   if(path==='/asset-card'){
-    // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
-    const project=(params.get('p')??'').trim().slice(0,100);
-    if(!project)throw status('not_found',404);
-    const cards=assetCardsOf(state,{project,scope:ctx.scope});
-    const refs=cards.flatMap(card=>card.items.flatMap(item=>{const made=item.versions.filter(v=>v.state==='done'&&v.ref);const shown=made.find(v=>v.n===item.picked)??made.at(-1);return shown?[shown.ref]:[];}));
-    const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
-    const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
-    if(params.has('part')){answerParts(res,ctx,url,body);return;}
-    picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})+feishu});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;

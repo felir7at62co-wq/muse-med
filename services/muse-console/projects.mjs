@@ -179,6 +179,24 @@ export function projectDetail(db,name,{scope,state=null,opens=null}){
 }
 
 /**
+ * Each drama's cover picture: its newest poster, else its newest asset picture.
+ * @param {import('node:sqlite').DatabaseSync} db Export database.
+ * @param {string[]} names Projects.
+ * @returns {Map<string,string>} Output ref by project; a project without either picture is absent.
+ */
+export function projectCovers(db,names){
+ const result=new Map();
+ if(!generationsConnected(db)||!names.length)return result;
+ const wanted=new Set(names);
+ for(const row of db.prepare("SELECT project,outputs_json FROM generations WHERE kind='image' AND purpose IN ('poster','asset') AND status='done' AND project IS NOT NULL ORDER BY purpose='poster' DESC,started_at DESC LIMIT ?").all(SCAN)){
+  if(!wanted.has(row.project)||result.has(row.project))continue;
+  const ref=outputsOf(row)[0]?.ref;
+  if(ref)result.set(row.project,ref);
+ }
+ return result;
+}
+
+/**
  * The newest asset pictures of some projects, for the asset library's project directory.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {string[]} names Projects.

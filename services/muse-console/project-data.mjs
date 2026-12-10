@@ -23,7 +23,8 @@ const NO_COMPANY='none';
  * @param {object} ctx Request context.
  * @returns {{connected:boolean,unassigned:object|null,statuses:{id:number,name:string,color:string}[],rows:object[]}} Rows
  * with their fields, `group` and `company` (`{id,name}` or null), `steps` (剧本, 资产, 出片, 交付 reached), `overdue`,
- * `lastAt`, `fen` (money the viewer may see) and `mayEdit`.
+ * `episodesMade` (episodes with a video) of `episodesPlanned` (集数, else the script's, else null), `lastAt`, `fen`
+ * (money the viewer may see) and `mayEdit`.
  */
 export function projectTableOf(ctx){
  const records=ctx.records(),origins=new Map(projectOrigins(records).map(item=>[item.name,item]));
@@ -42,6 +43,7 @@ export function projectTableOf(ctx){
    group:group===null?null:{id:group,name:place.groups.get(group)??ctx.names.nameOf(group)+'组'},
    company:person?placement.of(group??person).department:null,
    steps:[!!found?.script,!!found?.counts.assets,!!found?.counts.videos,delivered],overdue:!!row.due&&row.due<today&&!delivered,
+   episodesMade:found?.episodes.length??0,episodesPlanned:row.episodes??(found?.script?.episodes_total||found?.script?.episodes||null),
    lastAt:found?.lastAt??row.createdAt,hasRecords:!!found,fen:seen.get(row.name)?.fen??null,
    mayEdit:all||group!==null&&place.mine.has(group)||row.owner===me||row.members.some(item=>item.id===me)||creator===me});
  }

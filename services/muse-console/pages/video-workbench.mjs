@@ -1,9 +1,10 @@
 /**
- * The project 工作台 (video workbench, mockup `.artifacts/video-workbench/管理台工作台.html`): three tabs 资产 · 视频 · 生成任务.
+ * A drama's 视频生成 tab (video workbench, mockup `.artifacts/video-workbench/管理台工作台.html`): two views, 视频 · 生成任务.
  * 视频 lists one episode's shots as video cards of one fixed height, each in three fixed parts: the prompt with its assets
  * and line (left), the video with its versions (middle; every state, a failure's reason included, shows inside the video
  * box) and the parameters, asset previews and actions (right). 溯源 and the prompt editor open over the page, so nothing
- * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's; 资产 shows the drama's asset card items.
+ * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's. The confirmation of a video says when the
+ * shot goes without an asset picture; it does not hold the video back.
  *
  * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open by their
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
@@ -11,7 +12,7 @@
 import {escape,seg,number} from '../html.mjs';
 import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
-import {assetCardHref} from './asset-cards.mjs';
+import {projectHead} from './project-head.mjs';
 import {MAKING,versionsByShot,assetVersion} from '../video-workbench.mjs';
 
 /** Display names of the video models; an id not listed shows as it is. */
@@ -19,8 +20,8 @@ const MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'豆包视频 2.0'
 const KINDS=Object.freeze({character:'角色',scene:'场景',prop:'道具',poster:'海报'});
 const STATE_WORDS=Object.freeze({queued:'排队',running:'生成中',uncertain:'结果不明',done:'出了',failed:'没出来'});
 const STATE_CLASS=Object.freeze({queued:'s-run',running:'s-run',uncertain:'s-warn',done:'s-ok',failed:'s-bad'});
-/** Workbench tabs, in order. */
-export const WORKBENCH_TABS=Object.freeze(['assets','video','jobs']);
+/** The views of the tab, in order. */
+export const WORKBENCH_TABS=Object.freeze(['video','jobs']);
 
 const modelName=id=>MODEL_NAMES[id]??(typeof id==='string'&&id?id:'—');
 const fen=value=>Number.isFinite(value)?'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
@@ -34,47 +35,37 @@ const upper=value=>typeof value==='string'?value.toUpperCase():'—';
  * Address of a workbench view.
  * @param {string} base Console path prefix.
  * @param {string} name Drama title.
- * @param {{w?:string,ep?:number,kind?:string,confirm?:string,note?:string}} [view] Tab, episode number, asset kind, shot to confirm and the key of a refusal to show once.
+ * @param {{w?:string,ep?:number,confirm?:string,note?:string}} [view] View, episode number, shot to confirm and the key of a refusal to show once.
  * @returns {string} Page address.
  */
 export function workbenchHref(base,name,view={}){
  const params=new URLSearchParams({p:name});
  if(view.w&&view.w!=='video')params.set('w',view.w);
  if(Number.isSafeInteger(view.ep))params.set('ep',String(view.ep));
- for(const key of ['kind','confirm','note'])if(view[key])params.set(key,view[key]);
+ for(const key of ['confirm','note'])if(view[key])params.set(key,view[key]);
  return base+'/workbench?'+params;
 }
 
-/**
- * The project tabs with 工作台 on.
- * @param {string} base Console path prefix.
- * @param {string} name Drama title.
- * @returns {string} Tab bar HTML.
- */
-const projectTabs=(base,name)=>seg([{label:'总览',on:false,href:projectHref(base,name)},{label:'工作台',on:true,href:workbenchHref(base,name)},
- {label:'资产',on:false,href:projectHref(base,name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,name)}],'项目');
-
-// The workbench shows the gateway's video projects only; videos generated outside one show on the drama's overview, not here.
-const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有工作台视频项目。${videos>0?`总览里的 ${number(videos)} 条视频是直接生成的，没有排进分集和镜头。 <a href="${escape(projectHref(base,name))}">回总览看视频</a>`:`总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。 <a href="${escape(projectHref(base,name))}">回总览</a>`}</p>`;
+// The page shows the gateway's video projects only; videos generated outside one show on the drama's 总览, not here.
+const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有视频项目。${videos>0?`直接生成的 ${number(videos)} 条视频没有排进分集和镜头。 <a href="${escape(projectHref(base,name,'overview'))}">去看这些视频</a>`:'这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。'}</p>`;
 
 /**
- * The workbench page body.
- * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, kind, cards, jobs, error, nameOf, now}`:
- *  console path prefix, drama title, tab (`assets|video|jobs`), the viewer's form token and account, the video project
- *  (null when the drama has none), the shown episode with its shots, its clips with their trace, card items by asset name,
- *  signed picture links by result reference, the viewer's own money (`{left_fen,total_fen}` or null), the confirmation of
- *  one shot (`{shot, job, quote?, why?, requestId}` or null), a refusal to show, an unresolved submit with its original retry,
- *  whether a refusal permits a new confirmation, the asset kind filter, asset card items for the
- *  资产 tab, the 生成任务 rows (`{clips, places}`), a sentence when the gateway could not be read, names and the clock.
+ * The page body.
+ * @param {object} data `{base, name, tab, stage, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, jobs, error, nameOf, now}`:
+ *  console path prefix, drama title, view (`video|jobs`), the drama's step (`stageOfRow`, or null), the viewer's form token
+ *  and account, the video project (null when the drama has none), the shown episode with its shots, its clips with their
+ *  trace, card items by asset name, signed picture links by result reference, the viewer's own money
+ *  (`{left_fen,total_fen}` or null), the confirmation of one shot (`{shot, job, quote?, why?, requestId}` or null), a
+ *  refusal to show, an unresolved submit with its original retry, whether a refusal permits a new confirmation, the
+ *  生成任务 rows (`{clips, places}`), a sentence when the gateway could not be read, names and the clock.
  * @returns {string} Body HTML.
  */
 export function workbenchBody(data){
- const {base,name,tab,me}=data;
- const meter=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="wmeter">额度剩 <b>${fen(me.left_fen)}</b> / ${fen(me.total_fen)}<span class="wtrack"><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
- const tabs=seg([{label:'资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
-  {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'工作台');
- const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
- return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects">项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}<span class="sp"></span>${meter}</div>
+ const {base,name,tab,stage,me}=data;
+ const tabs=seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
+  {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成');
+ const main=data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
+ return `<style>${WORKBENCH_CSS}</style>${projectHead({base,name,tab:'video',stage,me})}<div class="wb">
 ${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
 }
 
@@ -200,7 +191,16 @@ function confirmVeil(data){
 <dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
  const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
   ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
- return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
+ const bare=bareNote(shot,index,data.assets);
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
+}
+
+// What the confirmation says when a shot goes without an asset picture: it names none, or an asset it names has none yet.
+function bareNote(shot,index,items){
+ const named=shot.assets??[];
+ if(!named.length)return `第 ${index+1} 镜没挂资产图`;
+ const without=[...new Set(named.filter(item=>!assetVersion(items.get(item.asset),item.version)?.ref).map(item=>item.asset))];
+ return without.length?`第 ${index+1} 镜的${without.map(asset=>`「${asset}」`).join('')}还没有图`:'';
 }
 
 function generateForm(data,{episode,shot,rev,requestId},label){
@@ -275,30 +275,10 @@ function jobsTab(data){
  return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wscroll"><table class="wtable"><thead><tr><th>时间</th><th>人</th><th>入口</th><th>集 · 镜</th><th>模型</th><th class="num">秒</th><th>状态</th><th class="num">花费</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${traces}</div>`;
 }
 
-// ---- 资产 ----
-
-function assetsTab({base,name,cards,thumbs,fulls,kind}){
- const items=cards;
- if(!items.length)return '<p class="wnote">还没有资产卡</p>';
- const counts=new Map();for(const item of items)counts.set(item.category,(counts.get(item.category)??0)+1);
- const shown=kind?items.filter(item=>item.category===kind):items;
- const kinds=seg([{label:`全部 ${items.length}`,on:!kind,href:workbenchHref(base,name,{w:'assets'})},...Object.entries(KINDS).filter(([key])=>counts.has(key)).map(([key,label])=>({label:`${label} ${counts.get(key)}`,on:kind===key,href:workbenchHref(base,name,{w:'assets',kind:key})}))],'资产类别');
- const tiles=shown.map(item=>{
-  const version=assetVersion(item,null),made=(item.versions??[]).filter(entry=>entry.state==='done').length;
-  const thumb=version?.ref?thumbs.get(version.ref):null,full=version?.ref?fulls.get(version.ref):null;
-  const face=thumb?`<img src="${escape(thumb.url)}" alt="${escape(item.name)}" loading="lazy" referrerpolicy="no-referrer">`:'<span class="wempty"></span>';
-  return `<div class="was">${full?`<a href="${escape(full.url)}" target="_blank" rel="noopener noreferrer">${face}</a>`:face}<div><b>${escape(item.name)}</b>${version?.jubian?'<span class="wtag jb">剧变</span>':''}<span>${made} 版</span></div></div>`;
- }).join('');
- return `<div class="wkinds">${kinds}</div><div class="wgrid" data-live-part="wb" data-live="assets" data-live-every="10">${tiles}</div>`;
-}
-
 /** Styles of the workbench page, inlined after the console's shared styles. */
 export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:rgba(122,77,216,.12);--veil:rgba(20,20,20,.28);--warn:#b46d00}
 @media (prefers-color-scheme:dark){.wb{--ink3:rgba(242,242,242,.4);--jb:#b598ff;--jbsoft:rgba(181,152,255,.16);--veil:rgba(0,0,0,.55);--warn:#f0b84a}}
-.wb .head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.wb .sp{flex:1}
-.wcrumb{color:var(--ink2);text-decoration:none}
-.wmeter{display:flex;align-items:center;gap:8px;color:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}.wmeter b{color:var(--ink);font-weight:600}
-.wtrack{width:90px;height:4px;border-radius:999px;background:var(--hover);overflow:hidden}.wtrack i{display:block;height:100%;background:var(--accent);border-radius:999px}
+.wb .sp{flex:1}
 .wbar{display:flex;align-items:center;gap:12px;margin:12px 0;min-height:36px;flex-wrap:wrap}
 .wsum{display:flex;gap:6px 14px;align-items:center;color:var(--ink2);font-size:12px;white-space:nowrap;flex-wrap:wrap}.wsum b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;margin:0 2px}
 .wdot{display:inline-block;width:7px;height:7px;border-radius:50%;vertical-align:1px;margin-right:5px}.wdot.ok{background:var(--green)}.wdot.run{background:var(--accent)}.wdot.bad{background:var(--danger)}
@@ -363,11 +343,6 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wtable th,.wtable td{text-align:left;padding:9px 12px;border-bottom:.5px solid var(--line);white-space:nowrap}
 .wtable th{font-weight:500;color:var(--ink2);font-size:12px;background:var(--hover)}.wtable tr:last-child td{border-bottom:0}
 .wtable .num{text-align:right;font-variant-numeric:tabular-nums}.wtable a{color:var(--accent);text-decoration:none}.wtable a.wjb{color:var(--jb)}
-.wkinds{margin:0 0 14px}
-.wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
-.was{border:.5px solid var(--rim);border-radius:12px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
-.was img,.was .wempty{display:block;width:100%;aspect-ratio:3/4;object-fit:contain;background:var(--hover)}
-.was div{display:flex;align-items:center;gap:6px;padding:8px 10px}.was b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.was div>span:last-child{color:var(--ink2);font-size:12px;margin-left:auto;white-space:nowrap}
 .wdr{position:fixed;top:0;right:0;bottom:0;width:400px;max-width:100vw;background:var(--card);border-left:.5px solid var(--rim);z-index:6;display:flex;flex-direction:column;transform:translateX(102%);visibility:hidden;transition:transform .28s cubic-bezier(.3,1.1,.5,1),visibility 0s .28s}
 .wdr:target{transform:none;visibility:visible;box-shadow:-20px 0 60px -20px rgba(0,0,0,.3);transition:transform .28s cubic-bezier(.3,1.1,.5,1)}
 .wdh{display:flex;align-items:center;gap:10px;padding:16px 18px 12px;border-bottom:.5px solid var(--line)}.wdh h3{margin:0;font-size:15px}.wdh span{color:var(--ink2);font-size:12px}
@@ -385,5 +360,6 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
+.wbare{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:12px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
 @media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px;height:auto}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;

@@ -1258,7 +1258,7 @@ test('a phone opens one 菜单 button into a drawer: 常看 first, then the grou
   for(const [who,path] of Object.entries(pages)){
    const html=await (await app.get(who,path)).text();
    const drawer=drawerOf(html);
-   assert.deepEqual(drawer.quick,['公司图','剧本库','任务表',...(who==='c'?[]:['额度管理']),'意见箱'],who+' opens on the entries read most');
+   assert.deepEqual(drawer.quick,['公司图','剧本库','项目',...(who==='c'?[]:['额度管理']),'意见箱'],who+' opens on the entries read most');
    assert.deepEqual(drawer.groups.map(group=>group.id),['work','people','manage'],who+': the rest keeps the three groups');
    for(const group of drawer.groups)assert.ok(group.items.length,who+': '+group.id+' holds what 常看 did not take');
    const panel=html.slice(html.indexOf('<div class="nav navd" id="console-drawer">'),html.indexOf('<div class="foot">'));
@@ -1325,19 +1325,28 @@ test('a project\'s pictures are named by their asset card, so a character is fou
   putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:'雨夜便利店',items:[
    {id:'character-lin',category:'character',name:'林小满',versions:[{n:1,state:'done',ref:ref(1)},{n:2,state:'done',ref:ref(3)}]},
    {id:'character-zhou',category:'character',name:'周远',versions:[{n:1,state:'done',ref:ref(2)}]}]}});
-  const page='/console/project?p='+encodeURIComponent('雨夜便利店');
-  for(const path of [page,'/console/assets?p='+encodeURIComponent('雨夜便利店')]){
-   const named=titles(await (await app.get('c',path)).text());
-   assert.deepEqual([...named].sort(),['周远','林小满 · v1','林小满 · v2'],path);
-   assert.match(await (await app.get('c',path)).text(),/\.thumbs:not\(\.tall\) \.pic\{object-fit:contain\}/,'a character sheet fits its frame whole (UX-036)');
+  const overview='/console/project?view=overview&p='+encodeURIComponent('雨夜便利店');
+  const summary=await (await app.get('c',overview)).text();
+  assert.deepEqual([...titles(summary)].sort(),['周远','林小满 · v1','林小满 · v2']);
+  assert.match(summary,/\.thumbs:not\(\.tall\) \.pic\{object-fit:contain\}/,'a character sheet fits its frame whole (UX-036)');
+  // The 资产 tab, at either address, has one card per asset, its versions inside.
+  const cards=html=>[...html.matchAll(/<span class="pa-m"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
+  for(const path of ['/console/project?p=','/console/assets?p='].map(path=>path+encodeURIComponent('雨夜便利店'))){
+   const html=await (await app.get('c',path)).text();
+   assert.deepEqual(cards(html).sort(),['周远','林小满'],path);
+   assert.match(html,/\.pa-face img,\.pa-big img\{[^}]*object-fit:contain\}/,'a character sheet fits its frame whole (UX-036)');
   }
   // Without a card the prompt still titles the picture.
   const bare=await serve({jobs,media});
-  try{assert.ok(titles(await (await bare.get('c',page)).text()).every(title=>title.startsWith('白底横版人物资产卡')));}finally{await bare.close();}
+  try{
+   assert.ok(titles(await (await bare.get('c',overview)).text()).every(title=>title.startsWith('白底横版人物资产卡')));
+   const loose=cards(await (await bare.get('c','/console/assets?p='+encodeURIComponent('雨夜便利店'))).text());
+   assert.equal(loose.length,3);assert.ok(loose.every(title=>title.startsWith('白底横版人物资产卡')));
+  }finally{await bare.close();}
  }finally{await app.close();}
 });
 
-test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and money shows only for the people one sees',async()=>{
+test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, its cards show no money, and 总览 shows money only for the people one sees',async()=>{
  const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
  const jobs=[
   {id:'j1',account:'u3',project:'人间烟火小厨娘',purpose:'asset',prompt:'白清枚 全身',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
@@ -1355,10 +1364,10 @@ test('projects come from the recorded project of each generation; a project belo
   for(const html of [own,member,lead])assert.ok(html.includes('人间烟火小厨娘'));
   assert.ok(other.includes('丁的剧')&&!other.includes('人间烟火小厨娘'),'丁 made pictures for 一组\'s project, but it belongs to 一组: working on it opens nothing (owner 11-28)');
   assert.ok(!member.includes('丁的剧'),'a member sees only the projects they worked on');
-  assert.ok(own.includes('未归项目')&&!member.includes('未归项目'),'what was made without a project is for administrators');
+  assert.ok(!own.includes('未归项目'),'a card is a drama: what was made without one is not listed');
   assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
-  assert.match(member,/我的花费/);assert.match(lead,/本组花费/);assert.match(own,/>花费</);
-  const page='/console/project?p='+encodeURIComponent('人间烟火小厨娘');
+  for(const html of [own,member,lead])assert.doesNotMatch(html,/花费|¥/,'a card is cover, name and progress');
+  const home='/console/project?p='+encodeURIComponent('人间烟火小厨娘'),page=home+'&view=overview';
   const mine=await (await app.get('c',page)).text();
   assert.match(mine,/<span class="steps"[^>]*aria-label="做到 出片"/,'a made video puts the project at 出片');
   assert.ok(mine.includes('https://tos.test/'+ref(1)+'?thumb'),'pictures are the gateway\'s signed links');
@@ -1374,7 +1383,10 @@ test('projects come from the recorded project of each generation; a project belo
   const response=await app.get('c',page);
   assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
   assert.doesNotMatch(response.headers.get('content-security-policy'),/media-src/,'only the download page may play media from elsewhere');
-  assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
+  for(const path of ['/console/project?p=','/console/project?view=overview&p=','/console/assets?p=','/console/delivery?p=','/console/workbench?w=assets&p=']){
+   const status=(await app.get('c',path+encodeURIComponent('丁的剧'))).status;
+   assert.equal(status,path.includes('workbench')?303:404,'a project of people one does not see is not shown: '+path);
+  }
   assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
   // The library is the store's, whatever the projects hold; the project directory is where projects are found, by what the viewer sees.
   assert.ok(!(await (await app.get('c','/console/assets')).text()).includes('人间烟火小厨娘'),'project pictures are not in the library until someone picks them in');
@@ -1387,11 +1399,51 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(assigned.includes('人间烟火小厨娘')&&assigned.includes('丁的剧'),'丁 is on its task now');
   assert.equal((await app.get('d',page)).status,200);
   const projectAssets=await (await app.get('c','/console/assets?p='+encodeURIComponent('人间烟火小厨娘'))).text();
-  assert.match(projectAssets,/<details class="ad">/);assert.match(projectAssets,/白清枚 全身/);assert.match(projectAssets,/gpt-image-2.6/);
+  assert.match(projectAssets,/<span class="pa-m"><b>白清枚 全身<\/b>/);
+  assert.match(projectAssets,/name="refs" value="go_[0-9]+_0"/,'the open picture can go into the asset library');
   assert.ok(asked.every(([cookie])=>['c','own','d','lead'].includes(cookie)),'links are asked for with the viewer\'s own session');
   assert.ok(asked.length>0&&asked.every(([,,,origin])=>origin===PUBLIC),'links are asked for with the site\'s public Origin, which the gateway needs on every POST');
   const down=await serve({jobs,media:{sign:async()=>{throw new SourceError('unreachable');}}});
-  try{const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');}finally{await down.close();}
+  try{
+   const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');
+   for(const path of [home,'/console/projects','/console/delivery?p='+encodeURIComponent('人间烟火小厨娘')])assert.equal((await down.get('c',path)).status,200,path);
+  }finally{await down.close();}
+ }finally{await app.close();}
+});
+
+test('项目: one card per drama, filtered by step; a new one is added by its name; 交付 has its eight labels',async()=>{
+ const ref=n=>`go_${String(n).padStart(24,'0')}_0`;
+ const jobs=[{id:'p1',account:'u3',project:'有海报的剧',purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
+  {id:'p2',account:'u3',project:'有海报的剧',purpose:'asset',prompt:'主角',fen:40,outputs:[{ref:ref(2),kind:'image'}],ago:8000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ const app=await serve({jobs,media});
+ try{
+  const html=async path=>(await app.get('c',path)).text();
+  const names=page=>[...page.matchAll(/<span class="pjcb"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
+  const added=await app.post('c','/console/projects/new',{name:'刚建的剧',at:''});
+  assert.equal(added.status,303);
+  assert.equal(added.headers.get('location'),'/console/assets?p='+encodeURIComponent('刚建的剧'),'a new drama opens on its 资产');
+  assert.match(await html(added.headers.get('location')),/还没有资产：在 Muse 里让它列出这部剧的资产/);
+  const all=await html('/console/projects');
+  assert.deepEqual(names(all).sort(),['刚建的剧','有海报的剧'].sort());
+  assert.ok(all.includes(`<a class="pjc" href="/console/assets?p=${encodeURIComponent('有海报的剧')}"><span class="pjcv"><img src="https://tos.test/${ref(1)}?thumb"`),'the poster is the cover');
+  assert.deepEqual(names(await html('/console/projects?stage=1')),['刚建的剧']);
+  assert.deepEqual(names(await html('/console/projects?stage=2')),['有海报的剧']);
+  for(const [name,why,words] of [['刚建的剧','exists','已经有这部剧了'],['  ','name','剧名不对，没有新建']]){
+   const refused=await app.post('c','/console/projects/new',{name,at:''});
+   assert.equal(refused.headers.get('location'),'/console/projects?e='+why);
+   assert.ok((await html(refused.headers.get('location'))).includes(words));
+  }
+  const delivery='/console/delivery?p='+encodeURIComponent('有海报的剧'),page=await html(delivery);
+  assert.deepEqual([...page.matchAll(/role="tab"[^>]*><i[^>]*><\/i>([^<]*)<\/a>/g)].map(match=>match[1]),
+   ['海报','资产截图','精彩片段','剧本 &amp; 简介','AI 工程文件','剪辑工程文件','协议','AI 制作视频']);
+  assert.match(page,/id="pdv-0" aria-labelledby="pdv-tab-0"><div class="pdv-posters">/);
+  assert.match(page,/齐了 1 样，共 8 样/);
+  assert.match(await html(delivery+'&d=6'),/id="pdv-6" aria-labelledby="pdv-tab-6"><p class="note">还没有<\/p>/);
+  const script=/<script src="(\/console\/assets\/delivery\.js\?v=[0-9a-f]{10})"/.exec(page)?.[1];
+  assert.ok(script,'the slider has its script');
+  assert.equal((await app.get('c',script)).status,200);
+  assert.equal((await app.get('d',delivery)).status,404,'a drama of people one does not see has no 交付');
  }finally{await app.close();}
 });
 
@@ -2152,13 +2204,12 @@ test('the task table offers the library\'s titles to every lead, the library bei
  }finally{await app.close();}
 });
 
-test('a project page shows its script to everyone who opens the project',async()=>{
+test('a drama links its script, on 交付 and on 总览, to everyone who opens the project',async()=>{
  const jobs=[{id:'k1',account:'u4',project:'丁的剧',purpose:'asset',prompt:'海报',fen:40,outputs:[{ref:'go_'+'7'.padStart(24,'0')+'_0',kind:'image'}],ago:5000}];
  const app=await serve({jobs});
  try{
   addVersion(app.state,{scriptKey:'folder:丁',meta:{title:'丁的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  assert.match(await (await app.get('d','/console/projects')).text(),/剧本 v1/);
-  assert.match(await (await app.get('d','/console/project?p='+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/);
+  for(const path of ['/console/delivery?d=3&p=','/console/project?view=overview&p='])assert.match(await (await app.get('d',path+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/,path);
  }finally{await app.close();}
 });
 
@@ -2540,13 +2591,13 @@ test('the download page is public, runs only its own scripts and stays out of se
  }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
 });
 
-test('the workbench of a drama with no video project promises nothing on the overview when the overview has no video',async()=>{
+test('视频生成 of a drama with no video project promises no video elsewhere when there is none',async()=>{
  const app=await serve({videoProjects:{projects:async()=>[],project:async()=>null,me:async()=>null}});
  try{
   const page=await (await app.get('c','/console/workbench?p='+encodeURIComponent('空剧'))).text();
   const note=/<p class="wnote"[^>]*>([^]*?)<\/p>/.exec(page)?.[1]??'(no wnote: '+(/<title>([^<]*)/.exec(page)?.[1]??'')+')';
-  assert.match(note,/这部剧还没有工作台视频项目。总览里也还没有出过视频。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
-  assert.doesNotMatch(note,/总览里的视频是直接生成的|回总览看视频/);
+  assert.match(note,/这部剧还没有视频项目。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.doesNotMatch(note,/去看这些视频/);
  }finally{await app.close();}
 });
 
@@ -2642,34 +2693,34 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   const own=sidebarGroups(html);
   assert.deepEqual(own.map(group=>group.id),['work','people','manage']);
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
    ['用量监控','用户管理','额度管理','放行记录'],
-   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09)');
+   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09) and 项目 where 任务表 was (12-10)');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
   assert.doesNotMatch(desktop,/<button|data-collapsed|aria-expanded/,'no group folds or has a title to click');
   for(const title of ['干活','找人找钱','>管理<'])assert.ok(!desktop.includes(title),'no group title: '+title);
   assert.doesNotMatch(desktop,/对照考试/,'对照考试 stays out of the sidebar until the owner decides');
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
-  assert.equal(links.length,19,'every entry stays');
-  assert.equal(new Set(links).size,19,'and only once');
+  assert.equal(links.length,18,'every entry stays');
+  assert.equal(new Set(links).size,18,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
-  // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 19 entries.
-  assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:clamp\(28px,calc\(\(100vh - 200px\) \/ 19\),36px\);min-height:clamp\(28px,calc\(\(100dvh - 200px\) \/ 19\),36px\)/);
+  // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 18 entries.
+  assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:clamp\(28px,calc\(\(100vh - 200px\) \/ 18\),36px\);min-height:clamp\(28px,calc\(\(100dvh - 200px\) \/ 18\),36px\)/);
   assert.match(html,/\.navg\+\.navg\{margin-top:16px\}/,'groups are set apart by space alone');
   const member=await (await app.get('c','/console/usage/person')).text();
   assert.deepEqual(sidebarGroups(member).map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
    ['我的用量','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']]);
   assert.doesNotMatch(member,/>额度管理<|>用户管理<|>服务器状态</,'a member has no quota, account or server page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','任务表','资产库','项目','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
    ['用量监控','额度管理','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
   const admin=sidebarGroups(await (await app.get('adm','/console/usage')).text());
-  assert.deepEqual(admin.map(group=>group.items.length),[9,4,6],'a full administrator sees what the owner sees');
+  assert.deepEqual(admin.map(group=>group.items.length),[8,4,6],'a full administrator sees what the owner sees');
  }finally{await app.close();}
 });
 
