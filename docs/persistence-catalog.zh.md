@@ -8544,7 +8544,7 @@ SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
 
 SHA-256: `416e1289fa7b4003a4c4c4d9090c2d0da4e5e03709f82f89ad1530ee61efd6b4`
 
-来源：[`packages/host/muse-account/src/asset-batch.ts:20`](../packages/host/muse-account/src/asset-batch.ts)
+来源：[`packages/host/muse-account/src/asset-batch.ts:18`](../packages/host/muse-account/src/asset-batch.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -8763,7 +8763,7 @@ SHA-256: `4291d218cb45fc75d9a5f12a0f5c43d406ea01665080ac22fbcfa5b3d065477f`
 
 SHA-256: `496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5`
 
-来源：[`packages/host/muse-account/src/video-tools.ts:54`](../packages/host/muse-account/src/video-tools.ts)
+来源：[`packages/host/muse-account/src/video-tools.ts:55`](../packages/host/muse-account/src/video-tools.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

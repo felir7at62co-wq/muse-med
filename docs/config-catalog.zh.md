@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:90`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:91`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3184,6 +3184,11 @@ export interface Config {
   readonly assetCardPortraitConcurrency: number
   /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
   readonly assetCardPortraitCheckMs: number
+  /**
+   * Times the agent may make an asset of an asset-card batch again without another spending question; the question that
+   * starts the batch names the most it can cost with these.
+   */
+  readonly assetRedoLimit: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
