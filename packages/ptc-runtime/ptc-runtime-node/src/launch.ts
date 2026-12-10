@@ -66,6 +66,6 @@ function scriptBootstrapArgs(
   const entry = mapped(fileURLToPath(new URL('./process.ts', import.meta.url)))
   const subprocess = dirname(fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-subprocess/package.json')))
   const helper = mapped(resolve(subprocess, 'src/control.ts'))
-  const source = `const {openInheritedControlChannel}=await import(${JSON.stringify(pathToFileURL(helper).href)});const {runNodeMain}=await import(${JSON.stringify(pathToFileURL(entry).href)});await runNodeMain(openInheritedControlChannel(),${maxMessageBytes},process);`
+  const source = `const {exitWhenParentExits,openInheritedControlChannel}=await import(${JSON.stringify(pathToFileURL(helper).href)});exitWhenParentExits();const {runNodeMain}=await import(${JSON.stringify(pathToFileURL(entry).href)});await runNodeMain(openInheritedControlChannel(),${maxMessageBytes},process);`
   return ['--input-type=module', '--eval', source]
 }
