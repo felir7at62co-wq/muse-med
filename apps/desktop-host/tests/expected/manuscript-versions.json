@@ -1,24 +1,16 @@
 {
   "results": [
     {
-      "id": "snapshot-original",
-      "action": "snapshot"
+      "id": "notes-original",
+      "action": "notes"
     },
     {
-      "id": "history-original",
-      "action": "history"
+      "id": "notes-return",
+      "action": "notes"
     },
     {
-      "id": "snapshot-return",
-      "action": "snapshot"
-    },
-    {
-      "id": "history-both",
-      "action": "history"
-    },
-    {
-      "id": "snapshot-unchanged",
-      "action": "snapshot"
+      "id": "notes-unchanged",
+      "action": "notes"
     }
   ],
   "versions": [

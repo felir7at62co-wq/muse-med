@@ -11,12 +11,11 @@ export const name = 'manuscript-versions-fixture'
 export const inject = ['llm', 'tools']
 const original = '第1集\n1-1 茶馆 日 内\n人物：林青\n林青：第三集不要动。\n'
 const changed = '第1集\n1-1 茶馆 日 内\n人物：林青\n林青：我只改开场。\n'
+// Each `notes` call keeps the exact original of the draft as it is now, and lists every original kept for it.
 const steps = [
-  { id: 'snapshot-original', action: 'snapshot' },
-  { id: 'history-original', action: 'history' },
-  { id: 'snapshot-return', action: 'snapshot' },
-  { id: 'history-both', action: 'history' },
-  { id: 'snapshot-unchanged', action: 'snapshot' },
+  { id: 'notes-original', action: 'notes' },
+  { id: 'notes-return', action: 'notes' },
+  { id: 'notes-unchanged', action: 'notes' },
 ]
 function* response(step) {
   if (!step) {
@@ -57,13 +56,14 @@ export async function apply(ctx) {
       const step = steps[state.results.length]
       assert.equal(result.toolCallId, step.id); assert.equal(result.isError, false)
       const value = JSON.parse(result.content.filter(c => c.type === 'text').map(c => c.text).join('\n'))
-      assert.equal(value.state, step.action === 'snapshot' ? 'snapshotted' : 'history')
-      assert.equal(value.versions.length, step.id === 'history-both' ? 2 : 1)
-      if (step.id === 'snapshot-original') {
-        assert.equal(await readFile(value.versions[0].snapshot_path, 'utf8'), original)
+      assert.equal(value.state, 'notes')
+      assert.equal(value.documents.length, step.id === 'notes-original' ? 1 : 2)
+      if (step.id === 'notes-original') {
+        assert.equal(await readFile(value.documents[0].snapshot_path, 'utf8'), original)
         await writeFile(join(state.parent.session.header.cwd, 'current.md'), changed)
       }
-      if (step.id === 'history-both') state.versions = value.versions
+      if (step.id === 'notes-return') state.versions = value.documents
+      if (step.id === 'notes-unchanged') assert.deepEqual(value.documents.map(row => row.snapshot_path), state.versions.map(row => row.snapshot_path))
       state.results.push({ id: step.id, action: step.action })
     }
     yield* next()
@@ -76,7 +76,7 @@ export async function apply(ctx) {
     const files = await readdir(join(agent.session.header.cwd, '.muse/manuscript-revisions/versions'))
     assert.equal(files.filter(path => path.endsWith('.md')).length, 2)
     await writeFile(join(agent.session.header.cwd, '_versions-probe.json'), JSON.stringify({
-      results: state.results, versions: state.versions.map(value => ({ file_sha256: value.file_sha256, original: basename(value.snapshot_path) })),
+      results: state.results, versions: state.versions.map(row => ({ file_sha256: row.file_sha256, original: basename(row.snapshot_path) })),
       originalRetained: true, returnedRetained: true, currentUnchanged: true, reusedBytes: true,
     }, null, 2) + '\n')
   })
