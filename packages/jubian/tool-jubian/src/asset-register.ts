@@ -187,7 +187,8 @@ async function reconcile(client: JubianClient, binding: AssetRegistrationReceipt
  * @param ledger - Account-scoped write ledger and private receipt owner.
  * @param args - Original project, image category, name, uploaded HTTPS URL and idempotency key.
  * @param limits - Resolved complete-inventory bounds.
- * @returns Independent write outcome and current readback status; ambiguous identities are never claimed.
+ * @returns Independent write outcome and current readback status; ambiguous identities are never claimed. When this
+ *   call's create request failed and the readback cannot confirm the asset, `write_error` states the category and message.
  */
 export async function registerImageAsset(client: JubianClient, ledger: JubianLedger, args: ImageAssetRegistrationArgs,
   limits: AssetRegistrationScanOptions): Promise<Record<string, unknown>> {
@@ -210,6 +211,7 @@ export async function registerImageAsset(client: JubianClient, ledger: JubianLed
   }
   if (receipt === null) return resultOf(replayOutcome(record), path, 'receipt_missing', null)
   let outcome = replayOutcome(record)
+  let failure: JubianError | undefined
   if (record === undefined) {
     const attempt = { dispatched: false }
     try {
@@ -220,8 +222,13 @@ export async function registerImageAsset(client: JubianClient, ledger: JubianLed
       }, undefined, { scriptId: binding.scriptId, verifyReplayBody: true })
     } catch (error) {
       if (!attempt.dispatched || !(error instanceof JubianError)) throw error
+      failure = error
       outcome = { ...replayOutcome(await ledger.find(binding.key)), replayed: false }
     }
   }
-  return await reconcile(client, binding, limits, path, receipt, outcome)
+  const result = await reconcile(client, binding, limits, path, receipt, outcome)
+  // The readback can still find the asset after a failed request. When it cannot, the caller needs the reason.
+  if (failure === undefined || result.verified_readback === true) return result
+  return { ...result, write_error: { code: failure.code, message: failure.message },
+    next: `登记请求出错，类别和说明在 write_error。${String(result.next)}` }
 }

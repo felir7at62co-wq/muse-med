@@ -428,6 +428,16 @@ function verifyClaim(record: { method: string; request_sha256: string; script_id
     fail('Idempotency key belongs to a different write')
   }
 }
+/** One failed save or readback as its item reports it: the category, and the message when a Jubian call raised it. */
+function failureOf(error: unknown, otherwise: string): Row {
+  return error instanceof JubianError ? { error: error.code, error_detail: error.message } : { error: otherwise }
+}
+/** The requested fields whose saved value differs from the edit, so a readback mismatch names what did not save. */
+function unsavedFields(board: Row, changes: object, after: Row): Row {
+  const saved = view(board)
+  const fields = Object.keys(changes).filter(key => String(saved[key]) !== String(after[key]))
+  return fields.length === 0 ? {} : { mismatched_fields: fields }
+}
 async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArgs, limits: ImageBatchOptions): Promise<Row> {
   const key = requireKey(args.idempotency_key)
   const scriptId = positiveInteger(need(args.script_id, 'script_id'))
@@ -439,22 +449,23 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
   if (prior !== undefined) {
     verifyClaim(prior, scriptId, `sha256:${key}`)
     const items: Row[] = []
-    for (const target of plan.targets) {
+    for (const [index, target] of plan.targets.entries()) {
       const recorded = await ledger.find(`${key}:${target.storyboard_id}`)
-      let status = 'not_attempted'; let verifiedReadback = false
+      let status = 'not_attempted'; let verifiedReadback = false; let mismatch: Row = {}
       if (recorded !== undefined) {
         verifyClaim(recorded, scriptId, target.request_hash)
         try {
-          verifiedReadback = stableSha256(comparable(await readBoard(client, scriptId, target.storyboard_id))) === target.expected_hash
+          const board = await readBoard(client, scriptId, target.storyboard_id)
+          verifiedReadback = stableSha256(comparable(board)) === target.expected_hash
           status = verifiedReadback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
+          if (!verifiedReadback) mismatch = unsavedFields(board, need(plan.edits[index]).changes, target.after)
         } catch (error) {
           status = 'unknown'
-          items.push({ storyboard_id: target.storyboard_id, status, verified_readback: false,
-            error: error instanceof JubianError ? error.code : 'READBACK_FAILED' })
+          items.push({ storyboard_id: target.storyboard_id, status, verified_readback: false, ...failureOf(error, 'READBACK_FAILED') })
           continue
         }
       }
-      items.push({ storyboard_id: target.storyboard_id, status, verified_readback: verifiedReadback })
+      items.push({ storyboard_id: target.storyboard_id, status, verified_readback: verifiedReadback, ...mismatch })
     }
     return { status: 'replayed', replayed: true, paid_requests: 0, items,
       next: '没有重复保存。unknown 先 get 对账；needs_reselect 先 select_assets；原计划不会继续发送。' }
@@ -493,9 +504,10 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
         const verified = await readBoard(client, scriptId, target.storyboard_id)
         item.verified_readback = stableSha256(comparable(verified)) === target.expected_hash
         item.status = item.verified_readback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
+        if (!item.verified_readback) Object.assign(item, unsavedFields(verified, edit.changes, target.after))
       } catch (error) {
         item.status = send.started ? 'unknown' : 'stale'; state.stopped = true
-        item.error = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'
+        Object.assign(item, failureOf(error, 'REQUEST_OR_READBACK_FAILED'))
       }
     }
   }

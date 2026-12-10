@@ -469,7 +469,8 @@ describe('storyboard editing in place', () => {
   it('never sends a claimed edit again after unknown transport result', async () => {
     const plan = await preview({ name: 'edited' })
     onPut = () => { throw new Error('timeout') }
-    expect(await apply(plan)).toMatchObject({ status: 'partial', items: [{ status: 'unknown' }] })
+    expect(await apply(plan)).toMatchObject({ status: 'partial', items: [{ status: 'unknown',
+      error: 'NETWORK_ERROR', error_detail: expect.stringContaining('Jubian request failed') }] })
     expect(await apply(plan)).toMatchObject({ replayed: true })
     expect(writes()).toHaveLength(1)
   })
@@ -480,6 +481,14 @@ describe('storyboard editing in place', () => {
     expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
       { status: 'readback_mismatch', verified_readback: false },
     ] })
+  })
+
+  it('names the requested field a provider did not save, also on replay', async () => {
+    const plan = await preview({ name: 'edited' })
+    onPut = (body) => { body.storyboardName = 'something else' }
+    const mismatch = { status: 'readback_mismatch', verified_readback: false, mismatched_fields: ['name'] }
+    expect(await apply(plan)).toMatchObject({ status: 'partial', items: [mismatch] })
+    expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [mismatch] })
   })
 
   it('accepts audit churn while verifying selected material identity and order', async () => {

@@ -28,7 +28,7 @@ interface Fixture {
 /** Serve the asset list from mutable state; every other request is the create itself. */
 async function fixture(created: Record<string, unknown> | null = {
   id: 900100, scriptId: 2708, name: MISFILED.name, assetType: 2, assetUrl: IMAGE_URL,
-}): Promise<Fixture> {
+}, createAnswer: Record<string, unknown> = { code: 200, data: { id: 900100 } }): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-jubian-register-'))
   roots.push(root)
   let assets: Record<string, unknown>[] = [MISFILED]
@@ -44,7 +44,7 @@ async function fixture(created: Record<string, unknown> | null = {
       calls.push({ method: String(init?.method), path,
         body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
       if (created !== null) assets = [...assets, created]
-      return new Response(JSON.stringify({ code: 200, data: { id: 900100 } }), { status: 200 })
+      return new Response(JSON.stringify(createAnswer), { status: 200 })
     } })
   return { client, ledger: new JubianLedger({ root: join(root, 'ledger') }), calls,
     publish: (row) => { assets = [...assets, row] } }
@@ -65,6 +65,14 @@ it('registers an existing image under the requested category without generating 
   expect(result.new_asset_ids).toEqual([900100])
   // The tool must not report the operation as verified-free; the capture calls that an inference.
   expect(String(result.next)).toContain('账单')
+})
+
+it('says why the create request failed when the asset cannot be read back', async () => {
+  const f = await fixture(null, { code: 500, msg: '图片宽高必须是 16 的倍数' })
+  const result = await assetMethod(f.client, f.ledger, { ...ARGS, asset_type: 2, idempotency_key: 'k1' })
+  expect(result).toMatchObject({ status: 'unconfirmed', verified_readback: false,
+    write_error: { code: 'CONTRACT_CHANGED', message: expect.stringContaining('16 的倍数') } })
+  expect(String(result.next)).toContain('write_error')
 })
 
 it('identifies the new asset by list diff, not by the create response body', async () => {

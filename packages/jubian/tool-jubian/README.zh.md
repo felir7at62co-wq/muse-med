@@ -413,6 +413,8 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 冻结预览所属项目的 `pipeline_state.json` 中，人工设为 `blocked` 的本集 `video_tasks` 记录会暂停新的付费视频提交。绑定的暂停记录在阶段元数据中保存剧变项目 `script_id` 和 `provider_episode_id`。Host 在登记新的任务观察前核对对应集，在预留费用前再次核对。状态文件无法读取，或命中的暂停记录缺少可核验的集 ID 时，新提交等待复核。免费准备、原键对账和媒体下载仍可进行。上游变更会保留暂停记录，等待操作者解除。
 
+`edit_apply` 逐张回报卡片。失败的卡带 `error`（类别），出错来自剧变调用时还带 `error_detail`（它的说明）；`readback_mismatch` 的卡在 `mismatched_fields` 里列出保存值和要改的值对不上的字段。
+
 配置 `promptRiskReview` 后，`edit_preview`、`edit_batch_preview` 和 `prepare_video` 在正常成功结果中返回 `prompt_risk_review`，扫描完整的拟写入或已保存提示词，包括否定清单、备注和引号内文字。每条命中包含 `storyboard_id`、`card_name`、`term`、以 UTF-16 计数的 `offset` 和保留完整 Unicode 字符的 `context`。`total_matches` 包含未展示的命中；共享 `maxMatches` 限制截断明细时，`truncated` 为真。报告不修改提示词、指纹、保存权限或提交权限。字面命中不等于内容违规，也不能确认原台词；Agent 须对照来源，首次保留原台词，仅在确认生成失败与该词有关后最小修改对应词语。修正后重新预览编辑、核对保存回读，再重新准备视频。没有命中不代表完整审核通过。Muse 在 Desktop Host 配置中提供词表，其他部署没有隐含词表。
 
 `prepare_video` 还会根据项目资产清单返回 `asset_reference_review`，提醒正文点名却漏加 `@` 的资产，以及只登记在其他集的已引用场景。缺少卡片集号时，请人工核对场景的适用集数。
@@ -423,7 +425,7 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 主体素材和视频任务列表可读取仅含一条记录的顶层数组，视频模型目录也支持同样格式。素材身份、分页完整性和生成安全校验仍然生效。
 
-图片 `register`（`asset_type=1|2|3`）将发送前的完整库存与原请求哈希保存到 `<ledgerRoot>/asset-registration-receipts/` 下的私有版本化回执。只有唯一新增资产的项目、类别、名称及上传 URL 全部匹配才确认；父记录缺少字段时，须由对应项目库存或材料记录补足证据。`created_asset_id` 在同 key 恢复时保留，重放的 `new_asset_ids` 为空。`verified_readback` 只核验登记，不代表已采用为制作参考图。歧义、缺失或身份变化保持未确认，不能据此再发 POST。回执目录须与账本一起保留；没有回执的旧 key 返回 `receipt_missing`。`assetRegistrationPageSize`（默认 1000，范围 1–1000）与 `assetRegistrationPageLimit`（默认 100，范围 1–100）限制完整扫描；扫描不完整时不认领资产身份。
+图片 `register`（`asset_type=1|2|3`）将发送前的完整库存与原请求哈希保存到 `<ledgerRoot>/asset-registration-receipts/` 下的私有版本化回执。只有唯一新增资产的项目、类别、名称及上传 URL 全部匹配才确认；父记录缺少字段时，须由对应项目库存或材料记录补足证据。`created_asset_id` 在同 key 恢复时保留，重放的 `new_asset_ids` 为空。`verified_readback` 只核验登记，不代表已采用为制作参考图。歧义、缺失或身份变化保持未确认，不能据此再发 POST。回执目录须与账本一起保留；没有回执的旧 key 返回 `receipt_missing`。`assetRegistrationPageSize`（默认 1000，范围 1–1000）与 `assetRegistrationPageLimit`（默认 100，范围 1–100）限制完整扫描；扫描不完整时不认领资产身份。本次调用的创建请求失败且回读无法确认资产时，`write_error` 写明类别和说明。
 
 图片 `publish` 与 `publish_batch` 把上传好的图片（`upload_reference` 返回的地址）变成分镜卡和出视频能直接用的版本，和剧变自己生成的图一样可用：绑图和提交视频都要求资产在用的版本带 `isUsed=1`、`Active` 的托管状态和托管编号，且图片地址与资产一致。素材或父资产带渠道编号时还需核对编号。不给 `parent_asset_id` 时按 `register` 的方式新建资产；给了就把这张图加为同项目同类别那个资产的新版本（`POST /aigc/material`，带该资产的托管组），重做人物脸参考图就是这样回到原角色下。同一个本地账本里，每个父资产和图片地址只接受一个发布 key。写入待确认时保留原 key。之后读取该资产的版本列表，直到剧变素材库审核把这一版标为 `Active` 或 `Failed`，再确认出演，并回读项目的版本列表和资产。每张图回答 `matchable`、`hosting`（审核、出演状态或渠道编号仍待核对，用原 key 继续查询）或带本包所写原因的 `refused`，并带上资产 ID、这一版的素材编号和托管编号。`publish_batch` 一次最多 `assetPublishBatchMaxItems`（默认 20）张，每张各自一个 key，同时处理 `assetPublishBatchConcurrency`（默认 3）张；每张一次最多等 `assetPublishWaitMs`（默认 120000）毫秒，每 `assetPublishPollMs`（默认 3000）毫秒读一次。不生成内容、不收费。
 
