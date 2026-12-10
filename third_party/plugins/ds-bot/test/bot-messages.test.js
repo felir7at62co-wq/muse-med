@@ -1844,3 +1844,21 @@ test('a settings change opens no turn of its own, so a request sent right after 
   await settled(() => callsOf(agents, 'a').length > 0)
   assert.match(textOf(callsOf(agents, 'a').at(-1)?.[1].content ?? []), /the opening, drafted/)
 })
+
+// A Bot polled its subagents every few seconds, each call re-reading its whole conversation.
+test('a Bot is told its subagents report by themselves, when it starts one and when it looks', async (t) => {
+  const h = await start(team())
+  t.after(h.stop)
+  const note = h.ctx.listeners.get('tools/post-execute').find(listener => listener.name === 'noteSubagentReports')
+  const added = async (name, value, sessionId = 'b') => {
+    const decision = await note({ name, agent: { id: sessionId }, arguments: {} }, { value, content: [], isError: false }, async () => ({ kind: 'accept' }))
+    return textOf(decision.additionalContexts?.[0]?.content ?? [])
+  }
+  const started = { kind: 'activation', name: 'agent-1' }
+  const root = { name: 'lead', status: 'running' }
+  assert.match(await added('subagent', started), /^agent-1 reports to you by itself when it finishes.*end your turn/)
+  assert.match(await added('list_agents', [root, { name: 'agent-1', status: 'running' }]), /Do not list them again to wait.*end your turn now/)
+  // Nothing left to wait for, or a Session outside the team: no note.
+  assert.equal(await added('list_agents', [root, { name: 'agent-1', status: 'inactive' }]), '')
+  assert.equal(await added('subagent', started, 'stranger'), '')
+})

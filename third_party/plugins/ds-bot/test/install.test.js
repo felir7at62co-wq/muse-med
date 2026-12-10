@@ -60,6 +60,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'effect ds-bot: identity section',
     'prompt bot-identity 640',
     'on agent/pre-step (prepend)',
+    'on tools/post-execute',
     'on tools/execute',
     'effect ds-bot: scoped team tools',
     'on tools/change',

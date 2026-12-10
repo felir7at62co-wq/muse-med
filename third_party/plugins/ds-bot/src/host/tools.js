@@ -1,7 +1,7 @@
 // Team tools: the roster, bot-to-bot messages, group chat settings and posts, and the
 // question and view cards. Group rounds and reading chats are in groups.js.
 import { randomUUID } from 'node:crypto'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { readAvatar } from './avatar.js'
 import { emptyShellOf } from './empty-shell.js'
@@ -243,6 +243,28 @@ export function install(rt) {
     return { bots: bot ? [bot] : members, rooms: [room] }
   }
 
+  // A Bot that had started subagents listed them every few seconds, each call re-reading its whole conversation, though
+  // each one reports by itself. It is told so where it decides: when it starts one, and when it looks.
+  ctx.on('tools/post-execute', async function noteSubagentReports(exec, result, next) {
+    const decision = await next()
+    if (decision.kind !== 'accept' || result.isError) return decision
+    const value = result.value
+    const started = exec.name.startsWith('subagent') && value?.kind === 'activation'
+    // The first row of list_agents is the caller itself, which is running while it asks.
+    const looking = exec.name === 'list_agents' && Array.isArray(value) && value.slice(1).some(entry => entry?.status === 'running')
+    if (!started && !looking) return decision
+    await rt.load()
+    if (!rt.isBotSession(exec.agent?.id)) return decision
+    const text = started
+      ? `${value.name} reports to you by itself when it finishes, even after you end your turn, so do not check on it. Start any other work now; when only waiting is left, end your turn.`
+      : 'Each running subagent reports to you by itself when it finishes, even after you end your turn. Do not list them again to wait: every check re-reads this whole conversation. If only waiting is left, end your turn now.'
+    const note = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'ds-bot-subagent-note', form: 'snapshot', sections: [{ name: 'ds-bot-subagent-note', text }] },
+    })
+    return { ...decision, additionalContexts: [...decision.additionalContexts ?? [], note] }
+  })
+
   // Feedback c1267d1c: about 50 subagent results piled up unread, each waiting for its own settlement notice.
   rt.teamTools.push(defineTool({
     name: 'read_subagent_results',
@@ -257,7 +279,7 @@ export function install(rt) {
       if (bot === undefined) return 'Only Bots on the team have subagent results to read.'
       const limit = Number.isSafeInteger(args.limit) ? Math.max(1, Math.min(100, args.limit)) : 50
       const { results, more } = rt.unreadSubResults?.(bot.id, { limit }) ?? { results: [], more: 0 }
-      if (results.length === 0) return 'No unread subagent results.'
+      if (results.length === 0) return 'No unread subagent results. A run still going reports to you by itself when it finishes, even after you end your turn, so there is no need to ask again.'
       const parts = results.map((result, at) => `### ${at + 1}. ${result.name}${result.incomplete ? ' — ended without a complete result' : ''} (${localTime(result.at)})\n${result.text}${result.whole ? '' : '\n[only the start of this result was kept]'}`)
       return `${results.length} subagent result(s), now marked read${more > 0 ? `; ${more} more remain, call again to read them` : ''}:\n\n${parts.join('\n\n')}`
     },
