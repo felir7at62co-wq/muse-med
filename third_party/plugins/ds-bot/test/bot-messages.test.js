@@ -1824,3 +1824,23 @@ test('a deferred later result follows a switched background openPart instead of 
   assert.equal(callsOf(agents, 'b-fg').length, 0)
   assert.ok(callsOf(agents, 's1').some(([, msg]) => textOf(msg?.content).includes('background reviewed')))
 })
+
+// A request sent right after a settings change used to join the turn the change opened, which owes nobody an answer.
+test('a settings change opens no turn of its own, so a request sent right after it is answered to its asker', async (t) => {
+  const h = await start(team())
+  t.after(h.stop)
+  const { agents, emit, tool } = h
+  const { userTurn, end } = turnTaker(agents, emit)
+  userTurn('a', 'rewrite Writer, then have it draft the opening')
+  await tool('update_bot', { bot: 'Writer', instructions: 'Write short lines' }, 'a')
+  await tool('message_bot', { to: 'Writer', message: 'draft the opening' }, 'a')
+  end('a', 'asked Writer')
+  await settled(() => callsOf(agents, 'b').length > 0)
+  // What reached Writer, in order: the first opens its turn and the rest join it, as DSH runs them.
+  emit('b', 'turn/start', { turn: 1 })
+  for (const [, message] of callsOf(agents, 'b')) emit('b', 'user/message', { content: message.content, source: message.source })
+  emit('b', 'assistant/message', assistantText('the opening, drafted'))
+  emit('b', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await settled(() => callsOf(agents, 'a').length > 0)
+  assert.match(textOf(callsOf(agents, 'a').at(-1)?.[1].content ?? []), /the opening, drafted/)
+})

@@ -102,32 +102,45 @@ test('every Bot sees the update_bot rule in its identity section', async (t) => 
   assert.match(ctx.sections.get('bot-identity').text({ agent: { id: 'm1' } }), /update_bot changes your own settings/)
 })
 
-test('an instructions change lands as a message in the Bot chat', async (t) => {
-  const { call, tool, sent, stop } = start()
+test('an instructions change goes with the next message the Bot chat reads', async (t) => {
+  const { ctx, call, tool, sent, stop } = start()
   t.after(stop)
+  const step = ctx.listeners.get('agent/pre-step').find(listener => /profileChanged/.test(String(listener)))
+  // What one step of a Session reads beyond the messages that reached it.
+  const added = async (sessionId, ...messages) => (await step(
+    { agent: { id: sessionId }, step: 1, signal: AbortSignal.timeout(60_000) },
+    async () => ({ messages }),
+  )).messages.slice(messages.length)
+  const typed = { role: 'user', content: [{ type: 'text', text: 'go on' }], source: { kind: 'user' } }
+
   assert.equal((await call('update-bot', { id: 'b2', instructions: 'Ship the fix' })).ok, true)
-  // The notice goes out as a follow-up; let the queued delivery run.
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(sent.length, 1)
-  assert.equal(sent[0].sessionId, 'b2')
-  const text = sent[0].message.content[0].text
-  assert.match(text, /profile was updated/)
-  assert.match(text, /Ship the fix/)
-  // A patch that changes nothing sends no message.
+  // A step that reads no message takes nothing with it.
+  assert.deepEqual(await added('b2'), [])
+  const [note, ...more] = await added('b2', typed)
+  assert.deepEqual(more, [])
+  assert.equal(note.source.kind, 'ds-bot-profile')
+  assert.match(note.content[0].text, /profile was updated/)
+  assert.match(note.content[0].text, /Ship the fix/)
+  // It is read once, and a patch that changes nothing adds nothing.
+  assert.deepEqual(await added('b2', typed), [])
   await call('update-bot', { id: 'b2', instructions: 'Ship the fix' })
   await call('update-bot', { id: 'b2', color: 'red' })
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(sent.length, 1)
+  assert.deepEqual(await added('b2', typed), [])
+  // Two changes before the next message arrive together.
+  await call('update-bot', { id: 'b2', role: '主笔' })
+  await call('update-bot', { id: 'b2', instructions: 'Ship twice' })
+  const [both] = await added('b2', typed)
+  assert.match(both.content[0].text, /Your role is now "主笔"[\s\S]*Ship twice/)
 
-  // A Bot editing itself in its own chat just got the tool result; no second
-  // turn queues for it. The same edit from a group Session still reaches it.
+  // A Bot editing itself in its own chat just got the tool result. The same
+  // edit from a group Session still reaches the Bot's own chat, not the group.
   assert.match(await tool('update_bot', { instructions: 'Own fix' }, 'b2'), /^Updated Writer\./)
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(sent.length, 1)
+  assert.deepEqual(await added('b2', typed), [])
   assert.match(await tool('update_bot', { instructions: 'From the group' }, 'g3'), /^Updated Coder\./)
-  await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(sent.length, 2)
-  assert.equal(sent[1].sessionId, 'b3')
+  assert.deepEqual(await added('g3', typed), [])
+  assert.match((await added('b3', typed))[0].content[0].text, /From the group/)
+  // No change opened a turn of its own.
+  assert.deepEqual(sent, [])
 })
 
 test('a Bot whose greeting is still held gets no notice before its model pick', async (t) => {

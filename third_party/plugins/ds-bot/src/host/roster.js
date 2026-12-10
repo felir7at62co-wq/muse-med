@@ -561,24 +561,17 @@ export function install(rt) {
       const twins = workDir === undefined ? [] : (await rt.dramaTwins?.(workDir) ?? []).slice(0, TWINS_SHOWN)
       bot.folderChange = { by: actorId ?? 'user', at: Date.now(), ...(folderBefore ? { from: folderBefore } : {}), ...(empty ? { empty: true } : {}), ...(twins.length > 0 ? { twins } : {}) }
     }
-    await rt.save()
     // The system prompt reads the live profile every turn, but a Session with
-    // several rounds behind it follows the old kickoff's pull until a message
-    // lands; notify the Bot's chat so the next turn honors the new profile.
-    const notes = []
-    if (bot.role !== roleBefore) notes.push(`Your role is now "${bot.role || '(none)'}"`)
-    if (bot.instructions !== instructionsBefore) notes.push(`Your instructions now read:\n${bot.instructions || '(none)'}`)
-    // A held greeting means the model pick is still open: the kickoff it later sends
-    // already reads the new profile, and a notice would start a turn before that.
-    // A Bot editing itself in its own chat just got the tool result in the turn
-    // that made the edit; a notice there would only buy it a second, unsolicited
-    // reply. The same edit made from a group Session reaches no own-chat turn, so
-    // the notice still goes out.
+    // several rounds behind it follows the old kickoff's pull until it is told,
+    // so the next message the Bot's chat reads brings the change (delivery.js).
+    // A held greeting means the model pick is still open: the kickoff it later
+    // sends already reads the new profile. A Bot editing itself in its own chat
+    // just got the tool result in the turn that made the edit; the same edit made
+    // from a group Session reaches no own-chat turn, so it is still told.
+    const changed = [...(bot.role !== roleBefore ? ['role'] : []), ...(bot.instructions !== instructionsBefore ? ['instructions'] : [])]
     const selfEditInChat = actorId === bot.id && fromSessionId === rt.chatOf(bot.id)
-    if (notes.length > 0 && bot.kickoff === undefined && !selfEditInChat) {
-      void rt.deliver({ toId: bot.id, text: notes.join('\n'), role: 'update' })
-        .catch(error => rt.warn('ds-bot: profile update for %s not delivered: %s', bot.name, error?.message ?? error))
-    }
+    if (changed.length > 0 && bot.kickoff === undefined && !selfEditInChat) bot.profileChanged = [...new Set([...(bot.profileChanged ?? []), ...changed])]
+    await rt.save()
     if (modelChanged) await rt.applyModel(bot, { force: true })
     if (engineChanged) void rt.followEngine(bot.id)
     if (moved) {

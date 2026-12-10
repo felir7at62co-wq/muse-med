@@ -1,11 +1,41 @@
 // Delivery: how one Bot, the user, or DS Bot itself puts a message into a Bot Session.
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { HISTORY_TIMEOUT_MS, LONG_HEAD, MESSAGE_INLINE_MAX, READ_LINE_MAX, SOURCE_KIND, TEXT_KEPT, TEXT_SHOW_MAX } from './constants.js'
+import { HISTORY_TIMEOUT_MS, LONG_HEAD, MESSAGE_INLINE_MAX, READ_LINE_MAX, REPLY_KIND, SOURCE_KIND, TEXT_KEPT, TEXT_SHOW_MAX } from './constants.js'
 import { headOf, textOf } from './text.js'
+
+// A profile note is context a step reads: it asks nothing, so it opens and claims no turn, and who asked the turn
+// (company.js) stays whoever sent the message it came with.
+const PROFILE_SOURCE = 'ds-bot-profile'
+// The sources of a message that gives a Bot something to read and answer.
+const MESSAGE_SOURCES = new Set(['user', 'schedule', REPLY_KIND, SOURCE_KIND])
 
 export function install(rt) {
   const { ctx, state } = rt
+
+  // A change to a Bot's role or instructions travels with the next message its chat reads (roster.js keeps which). In
+  // a turn of its own it would take in a request sent right after it: the Bot started the work in a turn that owes
+  // nobody an answer, and the results never reached the asker.
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+    const decision = await next()
+    await rt.load()
+    const bot = rt.botOf(rt.chatOwners.get(agent.id))
+    if (bot?.profileChanged === undefined || signal.aborted || decision.kind === 'reject') return decision
+    if (!decision.messages.some(message => MESSAGE_SOURCES.has(message.source?.kind) && message.source.silent !== true)) return decision
+    // The editor can be the user or a Bot, so the header names nobody.
+    const text = [
+      '[Your profile was updated — follow the latest version]',
+      ...(bot.profileChanged.includes('role') ? [`Your role is now "${bot.role || '(none)'}"`] : []),
+      ...(bot.profileChanged.includes('instructions') ? [`Your instructions now read:\n${bot.instructions || '(none)'}`] : []),
+    ].join('\n')
+    delete bot.profileChanged
+    void rt.save().catch(error => rt.warn('ds-bot: profile update for %s not saved as read: %s', bot.name, error?.message ?? error))
+    const note = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: PROFILE_SOURCE, form: 'snapshot', sections: [{ name: PROFILE_SOURCE, text }] },
+    })
+    return { ...decision, messages: [...decision.messages, note] }
+  })
 
   const resolveAgent = async (sessionId) => {
     const resolved = await ctx.sessionController.resolveAgent(sessionId)
@@ -35,9 +65,6 @@ export function install(rt) {
     if (role === 'report') return `[Group chat "${roomName}" · replies to your post${goesOn}]`
     if (role === 'kickoff') return '[Bot team setup]'
     if (role === 'continue') return '[Retry after a failed turn]'
-    // The editor can be the user or a Bot (its own tool call, or a Main Bot's):
-    // the header stays neutral about who changed the profile.
-    if (role === 'update') return '[Your profile was updated — follow the latest version]'
     if (role === 'secret') return '[Secret card]'
     if (role === 'notice') return `[Team notice from Muse · ${note}]`
     if (audience === 'user') return `[Message from ${fromName} · the user sees your reply here]`
