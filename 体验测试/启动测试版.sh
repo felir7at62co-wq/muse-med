@@ -207,9 +207,11 @@ prepare_tree() {
 
 build() {
   echo "===== $(when) main $sha 构建：$tree"
+  # pnpm install 不下载 Electron 本体；新检出要单独装一次，已装好时这一步马上返回。
   local -a build_command=(zsh -c '
     cd "$1" &&
     pnpm install --frozen-lockfile &&
+    ELECTRON_GET_USE_PROXY=1 pnpm --filter @deepseek-ai/dsh-desktop exec install-electron &&
     pnpm run build:artifacts &&
     pnpm --dir apps/desktop run build &&
     pnpm --dir third_party/plugins/toolchain run build --out "$2" &&

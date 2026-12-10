@@ -323,8 +323,9 @@ cat "$FIXTURE/targets"
         (self.bin / "muse-heavy").unlink()
         self.finish(self.launch(), True)
         output = self.tree / DATA / "community-plugins"
-        self.assertEqual(self.calls()[:6], [
+        self.assertEqual(self.calls()[:7], [
             "install --frozen-lockfile",
+            "--filter @deepseek-ai/dsh-desktop exec install-electron",
             "run build:artifacts",
             "--dir apps/desktop run build",
             f"--dir third_party/plugins/toolchain run build --out {output}",
