@@ -6,9 +6,11 @@
  * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory and `maxTotalBytes`
  * for all of them together), outside the
  * workspace so listings, git and change summaries never see it, including the content just before a tool
- * overwrites it. File-tool writes are journaled under the writing session. A change found while one
- * or more shell or code calls (`shellTools`) are running is journaled under those sessions; any other
- * change under no session. After each of its tool calls, a session whose earlier read or write of a
+ * overwrites it. File-tool writes are journaled under the writing session, from the moment the write is
+ * announced. A change to a file a command redirects into is journaled under that command's session, also when it
+ * is found within {@link SHELL_GRACE_MS} after the command returned; otherwise a change found while shell or code
+ * calls (`shellTools`) are running is journaled under those sessions. Any other change is journaled under no session.
+ * After each of its tool calls, a session whose earlier read or write of a
  * file no longer matches the file gets one line per such file, unless the change came from itself,
  * an ancestor or a descendant. When commands of several sessions were running at the change, the line
  * lists them and marks the reader's own; each notice ends with a reminder to reread before writing.
@@ -94,6 +96,15 @@ interface Known {
   writer: FileWriter
   at: number
 }
+
+/** One shell or code call: its session and the files its command writes by redirection. */
+interface ShellCall {
+  readonly session: string
+  readonly written: ReadonlySet<string>
+}
+
+/** How long after it returned a command still counts as the writer of a file it redirects into. */
+const SHELL_GRACE_MS = 60_000
 
 const SOURCE = { kind: 'muse-file-history' } as const
 
@@ -240,6 +251,29 @@ export function mentionedPaths(command: string, base: string): string[] {
 }
 
 /**
+ * The files a shell command writes by redirection (`>`, `>>`) or `tee`: where a command line names its own output.
+ * @param command - the shell command line.
+ * @param base - absolute directory the command runs in.
+ * @returns absolute paths, each once.
+ */
+export function writtenPaths(command: string, base: string): string[] {
+  const found = new Set<string>()
+  for (const match of command.matchAll(/(?:>{1,2}\s*|\btee\s+(?:(?:-a|--append)\s+)?)(?:"([^"]*)"|'([^']*)'|([^\s;|&<>()"']+))/gu)) {
+    const word = match[1] ?? match[2] ?? match[3] ?? ''
+    if (word === '' || word.startsWith('-') || word.startsWith('~') || /[$*?[\]`{}]|:\/\//u.test(word)) continue
+    found.add(isAbsolute(word) ? word : resolve(base, word))
+  }
+  return [...found]
+}
+
+/** Where a command's relative paths start: the directory a leading `cd <dir>` enters, else `base`. */
+function commandBase(command: string, base: string): string {
+  const match = /^\s*cd\s+(?:"([^"$`]+)"|'([^']+)'|([^\s;&|<>()"'$`*?~-][^\s;&|<>()"'$`*?]*))\s*(?:&&|;|\n)/u.exec(command)
+  const dir = match?.[1] ?? match?.[2] ?? match?.[3]
+  return dir === undefined ? base : resolve(base, dir)
+}
+
+/**
  * Mount file history.
  * @param ctx - plugin context.
  * @param config - validated configuration.
@@ -257,8 +291,12 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
   const sessions = new WeakMap<Session, SessionState>()
   const parents = new Map<string, string | undefined>()
   const known = new Map<string, Known>()
-  /** Running shell or code calls by call id, with their session ids. */
-  const shells = new Map<string, string>()
+  /** Running shell or code calls by call id. */
+  const shells = new Map<string, ShellCall>()
+  /** Calls that returned within the last {@link SHELL_GRACE_MS}, oldest first. */
+  const returned: (ShellCall & { readonly at: number })[] = []
+  /** Files a file tool announced it is writing and whose call has not finished, with the writing session. */
+  const toolWrites = new Map<string, { readonly session: string; readonly callId: string }>()
 
   /** The Bot a session belongs to, from the Host's `museCallLabels` service (DS Bot) when one is loaded. */
   function botNameOf(id: string): string | undefined {
@@ -325,14 +363,37 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     while (known.size > config.maxTrackedFiles) known.delete(known.keys().next().value as string)
   }
 
+  function recentlyReturned(now: number): readonly ShellCall[] {
+    while (returned[0] !== undefined && now - returned[0].at > SHELL_GRACE_MS) returned.shift()
+    return returned
+  }
+
+  function byShell(calls: readonly ShellCall[]): FileWriter {
+    return { kind: 'shell', sessions: [...new Set(calls.map(call => call.session))] }
+  }
+
+  /** Who changed a file this process already knew, taking the strongest evidence there is. */
+  async function writerOf(state: SessionState, path: string, signature: string | undefined): Promise<FileWriter> {
+    const writing = toolWrites.get(path)
+    if (writing !== undefined) return { kind: 'tool', session: writing.session }
+    const journaled = signature === undefined ? undefined : (await state.store.find(path, signature))?.writer
+    if (journaled?.kind === 'tool') return journaled
+    const running = [...shells.values()], recent = recentlyReturned(Date.now())
+    const redirected = [...running, ...recent].filter(call => call.written.has(path))
+    if (redirected.length > 0) return byShell(redirected)
+    // Another history on this directory (each preset mounts its own) may have seen this content with its writer.
+    if (journaled !== undefined && journaled.kind !== 'unknown') return journaled
+    return running.length > 0 ? byShell(running) : { kind: 'unknown' }
+  }
+
   /** Attribute the file's current content if it changed since last known, journal it and copy it. */
   async function reconcile(state: SessionState, path: string, signature: string | undefined): Promise<void> {
     const previous = known.get(path)
     if (previous !== undefined && previous.signature === signature) return
-    let writer: FileWriter = { kind: 'unknown' }
-    const running = [...new Set(shells.values())]
-    if (previous !== undefined && running.length > 0) writer = { kind: 'shell', sessions: running }
-    else if (signature !== undefined) writer = (await state.store.find(path, signature))?.writer ?? writer
+    // The first sighting only takes what an earlier record already says; no running command is charged with it.
+    const writer: FileWriter = previous !== undefined
+      ? await writerOf(state, path, signature)
+      : (signature === undefined ? undefined : (await state.store.find(path, signature))?.writer) ?? { kind: 'unknown' }
     const at = Date.now()
     remember(path, { signature, writer, at })
     // The first sighting of a file is a baseline, not a change.
@@ -350,6 +411,7 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     const signature = observation.kind === 'present' ? await fileSignature(path) : undefined
     const own = state.writing.delete(path)
     if (own) {
+      if (toolWrites.get(path)?.session === state.session.id) toolWrites.delete(path)
       const at = Date.now()
       remember(path, { signature, writer: { kind: 'tool', session: state.session.id }, at })
       if (signature !== undefined) await state.store.record({ at, path, signature, writer: { kind: 'tool', session: state.session.id } })
@@ -404,6 +466,8 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
       warn('copying a file before a tool write', error)
     }
     state.writing.add(path)
+    const callId = (actor as ToolExecution).callId
+    toolWrites.set(path, { session: state.session.id, callId })
   }
 
   // Delegate first so peers still decide the write, then copy before the provider writes.
@@ -452,14 +516,9 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
    * Treat the files a shell command names as touched by the session, so a later rewrite by another session is noticed
    * even if no file tool ever read them. Only their signature is kept; nothing is copied.
    */
-  async function touchMentioned(state: SessionState, exec: ToolExecution): Promise<void> {
-    const args: unknown = exec.arguments
-    const command: unknown = typeof args === 'object' && args !== null ? Reflect.get(args, 'command') : undefined
-    if (typeof command !== 'string') return
-    const workdir: unknown = Reflect.get(args as object, 'workdir')
-    const base = typeof workdir === 'string' && workdir !== '' ? resolve(state.cwd, workdir) : state.cwd
+  async function touchMentioned(state: SessionState, paths: Iterable<string>): Promise<void> {
     await state.store.run(async () => {
-      for (const path of mentionedPaths(command, base)) {
+      for (const path of paths) {
         const inside = relative(state.cwd, path)
         if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) continue
         const signature = await fileSignature(path)
@@ -470,12 +529,25 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     })
   }
 
+  /** The files a shell call's command names and the ones it writes; a call without a command line names none. */
+  function filesOf(state: SessionState | undefined, exec: ToolExecution): { named: readonly string[]; written: ReadonlySet<string> } {
+    const args: unknown = exec.arguments
+    const command: unknown = typeof args === 'object' && args !== null ? Reflect.get(args, 'command') : undefined
+    if (state === undefined || typeof command !== 'string') return { named: [], written: new Set() }
+    const workdir: unknown = Reflect.get(args as object, 'workdir')
+    const base = commandBase(command, typeof workdir === 'string' && workdir !== '' ? resolve(state.cwd, workdir) : state.cwd)
+    return { named: mentionedPaths(command, base), written: new Set(writtenPaths(command, base)) }
+  }
+
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.agent !== undefined && shellTools.has(exec.name)) {
       const state = stateOf(exec)
+      const files = filesOf(state, exec)
       // Before this call counts as running, so a change made earlier is not charged to it.
-      if (state !== undefined) await touchMentioned(state, exec).catch((error: unknown) => { warn('registering the files a command names', error) })
-      shells.set(exec.callId, exec.agent.session.id)
+      if (state !== undefined) {
+        await touchMentioned(state, files.named).catch((error: unknown) => { warn('registering the files a command names', error) })
+      }
+      shells.set(exec.callId, { session: exec.agent.session.id, written: files.written })
     }
     return next()
   })
@@ -492,8 +564,14 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     } catch (error) {
       warn('checking files for changes', error)
     } finally {
-      // A background command keeps running; its later writes are found under no session.
-      shells.delete(exec.callId)
+      // A command may leave something running; for a short while what it redirects into a file is still its.
+      const call = shells.get(exec.callId)
+      if (call !== undefined) {
+        shells.delete(exec.callId)
+        recentlyReturned(Date.now())
+        returned.push({ ...call, at: Date.now() })
+      }
+      for (const [path, write] of toolWrites) if (write.callId === exec.callId) toolWrites.delete(path)
     }
     const downstream = await next()
     if (notice === undefined) return downstream

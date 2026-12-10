@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -15,6 +15,7 @@ import { FileHistoryBudget, FileHistoryStore } from '../src/file-history-store.t
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const cleanup of cleanups.reverse()) await cleanup()
   cleanups.length = 0
 })
@@ -160,6 +161,80 @@ describe('file history notices', () => {
     const text = t.rawNotice(await t.run(editor, 'fake_read', { path: 'a.md' }))!
     expect(text.split('\n')).toHaveLength(3)
     expect(text.endsWith(`\n${REREAD_ADVICE}`)).toBe(true)
+  })
+
+  it('names the command that redirects into a file when the write is found after it returned, for a minute', async () => {
+    const t = await boot({}, { bots: { shell: '转写24' } })
+    const editor = t.session('editor'), shell = t.session('shell')
+    await t.run(editor, 'fake_write', { path: 'frames.md', text: 'F00001\n' })
+    await t.run(editor, 'fake_write', { path: 'late.md', text: 'a\n' })
+    // Both commands return before the file they redirect into changes.
+    await t.run(shell, 'bash', { path: 'side.md', text: 'x', command: 'cat >> frames.md' })
+    await writeFile(join(t.cwd, 'frames.md'), 'F00001\nF00002\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'other.md', text: 'x' })))
+      .toMatch(/^frames\.md：该文件已被 Bot 转写24（运行命令期间）于 /u)
+    await t.run(shell, 'bash', { path: 'side.md', text: 'y', command: 'echo b >> late.md' })
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    await writeFile(join(t.cwd, 'late.md'), 'b\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'other.md', text: 'z' })))
+      .toMatch(/^late\.md：该文件已被其他程序/u)
+  })
+
+  it('names only the command that redirects into the file when other commands are running too', async () => {
+    const t = await boot({}, { bots: { other: '审稿3', writer: '转写24' } })
+    const editor = t.session('editor'), other = t.session('other'), writer = t.session('writer')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let started!: () => void
+    const running = new Promise<void>((resolve) => { started = resolve })
+    t.ctx.effect(() => t.ctx.tools.register(defineContentToolFixture({
+      name: 'pwsh', description: 'Fixture held shell call',
+      parameters: { command: { type: 'string' } },
+      async execute() {
+        started()
+        await held
+        return [{ type: 'text', text: 'ran' }]
+      },
+    })))
+    await t.run(editor, 'fake_write', { path: 'ep/frames.md', text: 'F00001\n' })
+    const background = t.run(other, 'pwsh', { command: 'sleep 60' })
+    await running
+    await t.run(writer, 'bash', { path: 'ep/frames.md', text: 'F00001\nF00002\n', command: 'cd ep && echo F00002 >> frames.md' })
+    const next = await t.run(editor, 'fake_write', { path: 'other.md', text: 'x' })
+    release()
+    await background
+    expect(t.notice(next)).toMatch(/^ep\/frames\.md：该文件已被 Bot 转写24（运行命令期间）于 /u)
+  })
+
+  it('names a file tool\'s session for a write another call sees before the tool reports it', async () => {
+    const t = await boot({}, { bots: { slow: '审稿3' } })
+    const editor = t.session('editor'), slow = t.session('slow')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let wrote!: () => void
+    const written = new Promise<void>((resolve) => { wrote = resolve })
+    // A file tool whose write is on disk but not yet observed.
+    t.ctx.effect(() => t.ctx.tools.register(defineContentToolFixture({
+      name: 'slow_write', description: 'Fixture write observed late',
+      parameters: { path: { type: 'string' }, text: { type: 'string' } },
+      async execute(args: { path: string; text: string }, exec) {
+        const target = await t.ctx.fs.resolve(join(t.cwd, args.path))
+        const intent = await t.ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+        const outcome = await t.ctx.fs.writeText(target, args.text, intent, exec.signal)
+        wrote()
+        await held
+        t.ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+        return [{ type: 'text', text: 'written' }]
+      },
+    })))
+    await t.run(editor, 'fake_write', { path: 'cards.md', text: 'a\n' })
+    const pending = t.run(slow, 'slow_write', { path: 'cards.md', text: 'b\n' })
+    await written
+    const seen = await t.run(editor, 'fake_write', { path: 'other.md', text: 'x' })
+    release()
+    await pending
+    expect(t.notice(seen)).toMatch(/^cards\.md：该文件已被 Bot 审稿3 于 /u)
   })
 
   it('says another program when the file changed outside every call', async () => {
@@ -404,6 +479,15 @@ describe('file history store', () => {
   })
 })
 
+
+describe('the files a command writes', () => {
+  it('reads redirection and tee targets, and nothing a command only reads', () => {
+    expect(FileHistory.writtenPaths('cat <<EOF >> "frames/第60集.md"', '/w')).toEqual(['/w/frames/第60集.md'])
+    expect(FileHistory.writtenPaths('sort in.txt >out.txt 2>> log.txt; ls | tee -a list.txt', '/w'))
+      .toEqual(['/w/out.txt', '/w/log.txt', '/w/list.txt'])
+    expect(FileHistory.writtenPaths('cat notes.md 2>&1 && echo $X > "$HOME/x"', '/w')).toEqual([])
+  })
+})
 
 describe('the files a command names', () => {
   it('reads each word that can be a path, once, under the directory the command runs in', () => {
