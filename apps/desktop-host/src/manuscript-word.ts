@@ -3,7 +3,7 @@
  * as tracked changes an editor can accept or reject one by one in Word. No office program is involved.
  */
 import { diffArrays, diffChars } from 'diff'
-import { XMLBuilder, XMLParser } from 'fast-xml-parser'
+import { XMLParser } from 'fast-xml-parser'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 
 /** One tracked change as the Word file records it. */
@@ -38,16 +38,51 @@ const childrenOf = (node: XmlNode): XmlNode[] => {
   const value = node[tagOf(node)]
   return isNodeList(value) ? value : []
 }
+const textOf = (node: XmlNode): string => {
+  const value = node['#text']
+  return typeof value === 'string' ? value : ''
+}
 const attribute = (node: XmlNode, name: string): string | undefined => {
   const attributes = node[ATTRIBUTES]
   const value = isNode(attributes) ? attributes[`@_${name}`] : undefined
   return typeof value === 'string' ? value : undefined
 }
 
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+/** Resolve XML's own entities and numeric character references in one pass, so an escaped reference stays text. */
+function decode(value: string): string {
+  return value.replace(/&(#x[\da-fA-F]+|#\d+|[a-z]+);/gu, (match, name: string) => {
+    if (!name.startsWith('#')) return NAMED[name] ?? match
+    const code = name.startsWith('#x') ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match
+  })
+}
+
 function parse(xml: string): XmlNode[] {
   const parsed: unknown = new XMLParser({ preserveOrder: true, ignoreAttributes: false, parseTagValue: false,
-    parseAttributeValue: false, trimValues: false, processEntities: true }).parse(xml)
+    parseAttributeValue: false, trimValues: false, processEntities: false,
+    tagValueProcessor: (_name, value) => decode(value), attributeValueProcessor: (_name, value) => decode(value) }).parse(xml)
   return isNodeList(parsed) ? parsed : []
+}
+
+const XML_TEXT: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+const XML_QUOTED: Record<string, string> = { '"': '&quot;', '\t': '&#9;', '\n': '&#10;', '\r': '&#13;' }
+
+const escapeText = (text: string): string => text.replace(/[&<>]/gu, match => XML_TEXT[match] ?? match)
+
+/** Write parsed nodes back as XML. */
+function serialize(nodes: XmlNode[]): string {
+  return nodes.map((node) => {
+    const tag = tagOf(node)
+    if (tag === '#text') return escapeText(textOf(node))
+    const raw = node[ATTRIBUTES]
+    const attributes = isNode(raw) ? Object.entries(raw).map(([name, value]) => typeof value === 'string'
+      ? ` ${name.slice(2)}="${escapeText(value).replace(/["\t\n\r]/gu, match => XML_QUOTED[match] ?? match)}"` : '').join('') : ''
+    if (tag.startsWith('?')) return `<${tag}${attributes}?>`
+    const children = childrenOf(node)
+    return children.length ? `<${tag}${attributes}>${serialize(children)}</${tag}>` : `<${tag}${attributes}/>`
+  }).join('')
 }
 
 const SYMBOLS: Record<string, string> = { tab: '\t', noBreakHyphen: '‑', softHyphen: '­', br: '\n', cr: '\n' }
@@ -60,15 +95,21 @@ interface Paragraph {
   accepted: string
   original: string
   /** The paragraph break itself is a tracked change, so one side runs this paragraph into the next. */
-  mark?: 'insert' | 'delete'
+  mark?: 'insert' | 'delete' | 'gone'
 }
 
-function body(nodes: XmlNode[]): { paragraphs: Paragraph[]; revisions: WordRevision[] } {
+function body(nodes: XmlNode[], settled?: string): { paragraphs: Paragraph[]; revisions: WordRevision[] } {
   const paragraphs: Paragraph[] = [], revisions: WordRevision[] = []
   let paragraph: Paragraph = { accepted: '', original: '' }
   let open: XmlNode | undefined
   const add = (text: string, change: XmlNode | undefined): void => {
     const kind = change === undefined ? undefined : INSERTED.has(localName(tagOf(change))) ? 'insert' : 'delete'
+    if (change !== undefined && settled !== undefined && attribute(change, 'w:author') === settled) {
+      // A settled change is part of the text on both sides: its insertions stand and its deletions are gone.
+      if (kind === 'insert') { paragraph.accepted += text; paragraph.original += text }
+      open = undefined
+      return
+    }
     if (kind !== 'delete') paragraph.accepted += text
     if (kind !== 'insert') paragraph.original += text
     if (change === undefined || kind === undefined) { open = undefined; return }
@@ -80,7 +121,7 @@ function body(nodes: XmlNode[]): { paragraphs: Paragraph[]; revisions: WordRevis
   const walk = (list: XmlNode[], inText: boolean, change: XmlNode | undefined): void => {
     for (const node of list) {
       const tag = tagOf(node)
-      if (tag === '#text') { if (inText) add(String(node[tag]), change); continue }
+      if (tag === '#text') { if (inText) add(textOf(node), change); continue }
       const local = localName(tag), children = childrenOf(node), symbol = SYMBOLS[local]
       if (FORMER_FORMAT.has(local)) continue
       if (symbol !== undefined) { add(symbol, change); continue }
@@ -95,8 +136,9 @@ function body(nodes: XmlNode[]): { paragraphs: Paragraph[]; revisions: WordRevis
         const run = children.find(child => localName(tagOf(child)) === 'rPr')
         for (const mark of run ? childrenOf(run) : []) {
           const name = localName(tagOf(mark))
-          if (INSERTED.has(name)) paragraph.mark = 'insert'
-          else if (DELETED.has(name)) paragraph.mark = 'delete'
+          const known = settled !== undefined && attribute(mark, 'w:author') === settled
+          if (INSERTED.has(name) && !known) paragraph.mark = 'insert'
+          else if (DELETED.has(name)) paragraph.mark = known ? 'gone' : 'delete'
         }
         walk(children.filter(child => child !== run), false, change)
       } else {
@@ -114,7 +156,7 @@ function join(paragraphs: readonly Paragraph[], side: 'accepted' | 'original'): 
   let carried = ''
   for (const paragraph of paragraphs) {
     const text = carried + paragraph[side]
-    if (paragraph.mark === gone) carried = text
+    if (paragraph.mark === gone || paragraph.mark === 'gone') carried = text
     else { lines.push(text); carried = '' }
   }
   if (carried) lines.push(carried)
@@ -124,11 +166,41 @@ function join(paragraphs: readonly Paragraph[], side: 'accepted' | 'original'): 
 /**
  * Extract main-body paragraphs, table cells included, from `word/document.xml`.
  * @param xml - Well-formed part text; the caller has already rejected document types and entities.
+ * @param settled - Author whose tracked changes count as already agreed: they appear on both sides and are not listed.
  * @returns Accepted and original text with the tracked changes between them.
  */
-export function readWordBody(xml: string): WordBody {
-  const { paragraphs, revisions } = body(parse(xml))
+export function readWordBody(xml: string, settled?: string): WordBody {
+  const { paragraphs, revisions } = body(parse(xml), settled)
   return { text: join(paragraphs, 'accepted'), original: join(paragraphs, 'original'), revisions }
+}
+
+/**
+ * @param bytes - A Word document.
+ * @returns Its main-body part, empty when it has none.
+ */
+export function wordBodyXml(bytes: Uint8Array): string {
+  const part = unzipSync(bytes, { filter: entry => entry.name === BODY_PART })[BODY_PART]
+  return part === undefined ? '' : strFromU8(part)
+}
+
+/**
+ * @param lines - Paragraphs of plain text.
+ * @returns The smallest Word document holding them, for a draft that exists only as text.
+ */
+export function plainWordDocument(lines: readonly string[]): Uint8Array {
+  const paragraphs = lines.map(line => `<w:p><w:r><w:t xml:space="preserve">${escapeText(line)}</w:t></w:r></w:p>`).join('')
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  return zipSync({
+    '[Content_Types].xml': strToU8(`${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" '
+      + 'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8(`${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+      + 'Target="word/document.xml"/></Relationships>'),
+    [BODY_PART]: strToU8(`${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">`
+      + `<w:body>${paragraphs}</w:body></w:document>`),
+  })
 }
 
 interface Piece { format: XmlNode | undefined; text: string }
@@ -153,7 +225,7 @@ function pieces(paragraph: XmlNode): Piece[] | undefined {
     for (const part of childrenOf(child)) {
       const name = localName(tagOf(part))
       if (name === 'rPr') format = part
-      else if (name === 't') text += childrenOf(part).map(node => String(node['#text'] ?? '')).join('')
+      else if (name === 't') text += childrenOf(part).map(textOf).join('')
       else if (name === 'tab' || name === 'br' || name === 'cr') text += SYMBOLS[name] ?? ''
       else if (name !== 'lastRenderedPageBreak' && name !== '#text') return undefined
     }
@@ -311,7 +383,6 @@ export function markWordChanges(bytes: Uint8Array, earlier: readonly string[], a
     else { settle(); oldAt += group.value.length; newAt += group.value.length }
   }
   settle()
-  const builder = new XMLBuilder({ preserveOrder: true, ignoreAttributes: false, suppressEmptyNode: true, processEntities: true })
-  parts[BODY_PART] = strToU8(String(builder.build(tree)))
+  parts[BODY_PART] = strToU8(serialize(tree))
   return { bytes: zipSync(parts), changed }
 }

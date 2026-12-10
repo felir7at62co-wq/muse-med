@@ -70,6 +70,13 @@ it('reads a long draft full of escaped characters', () => {
   expect(readWordBody(document(lines.join(''))).text.split('\n')[2999]).toBe('甲："走" & <停>')
 })
 
+it('reads characters written as numbers, and writes them back readable', () => {
+  const numbered = docx(paragraph(run('甲：&#x4E2D;&#25991; &amp;#38; &apos;')))
+  expect(readWordBody(part(numbered)).text).toBe("甲：中文 &#38; '")
+  const marked = markWordChanges(numbered, [], 'Muse "审校" & <组>', '2026-12-09T12:00:00Z')
+  expect(readWordBody(part(marked.bytes))).toMatchObject({ text: "甲：中文 &#38; '", revisions: [{ author: 'Muse "审校" & <组>' }] })
+})
+
 it('keeps deletions at the start and end, and rewrites a line split across runs', () => {
   const before = ['开场白。', '甲：我们明天早上就出发。', '结束语。']
   const after = docx(paragraph(run('甲：我们', red), run('今晚就'), run('出发。')))

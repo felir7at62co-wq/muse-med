@@ -60,6 +60,7 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'jianying_draft_remove',
   'list_mcp_resource_templates',
   'list_mcp_resources',
+  'manuscript_history',
   'manuscript_revision',
   'source_recover',
   'muse_feedback_submit',

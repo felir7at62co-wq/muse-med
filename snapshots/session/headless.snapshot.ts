@@ -622,42 +622,17 @@ async function prepareHuanchangExpectedWorkspace(cwd: string, scenarioDir: strin
   return expectedRoot
 }
 
-function expandManuscriptDeliveryLedger(text: string, cwd: string, parentSession: string, owner: 'native' | 'ptc' | 'no-receipt' = 'native'): string {
-  const ledger = JSON.parse(text) as JsonObject
-  if (!Array.isArray(ledger.baselines)) throw new Error('manuscript delivery oracle requires baselines')
-  const files = new Set(owner === 'ptc' ? ['ptc-final.md'] : owner === 'no-receipt' ? ['final.md'] : ['final.md', 'partial.md', 'final.docx', 'unpresented.md'])
-  ledger.baselines = ledger.baselines.map((baseline: JsonObject) => {
-    if (typeof baseline.path !== 'string' || !baseline.path.startsWith('{{cwd}}/')) {
-      throw new Error('manuscript delivery expected path must start with {{cwd}}/')
-    }
-    const filename = baseline.path.slice('{{cwd}}/'.length)
-    if (!files.has(filename)) throw new Error('manuscript delivery expected filename is not owned')
-    if (baseline.session !== '{{session:1}}') throw new Error('manuscript delivery expected owner must be {{session:1}}')
-    return { ...baseline, path: join(cwd, filename), session: parentSession }
-  })
-  return `${JSON.stringify(ledger)}\n`
-}
-
-async function prepareManuscriptDeliveryExpectedWorkspace(cwd: string, scenarioDir: string, parentSession: string, owner: 'native' | 'ptc' | 'no-receipt'): Promise<string> {
-  const expectedRoot = join(cwd, '.snapshot-patches', 'expected-manuscript-delivery')
-  await cp(join(scenarioDir, 'workspace.expected'), expectedRoot, { recursive: true, verbatimSymlinks: true })
-  const file = join(expectedRoot, '.muse', 'manuscript-revisions', 'ledger.json')
-  await writeFile(file, expandManuscriptDeliveryLedger(await readFile(file, 'utf8'), await realpath(cwd), parentSession, owner))
-  return expectedRoot
-}
-
-async function prepareManuscriptVersionsExpectedWorkspace(cwd: string, scenarioDir: string, parentSession: string): Promise<string> {
-  const expectedRoot = join(cwd, '.snapshot-patches', 'expected-manuscript-versions')
-  await cp(join(scenarioDir, 'workspace.expected'), expectedRoot, { recursive: true })
-  const file = join(expectedRoot, '.muse', 'manuscript-revisions', 'versions', 'index.json')
-  const index = JSON.parse(await readFile(file, 'utf8')) as JsonObject
-  if (!Array.isArray(index.records)) throw Error('manuscript versions expected records are missing')
-  index.records = index.records.map((record: JsonObject) => {
-    if (record.source_path !== '{{cwd}}/current.md' || record.session_id !== '{{session:1}}') throw Error('manuscript versions expected owner or source is not declared')
-    return { ...record, source_path: join(cwd, 'current.md'), session_id: parentSession }
-  })
-  await writeFile(file, JSON.stringify(index) + '\n')
-  return expectedRoot
+/**
+ * The revision record carries times that differ on every run, so it is left out of the workspace comparison and the
+ * delivered files are checked by name here.
+ */
+async function verifyManuscriptDeliveries(cwd: string, files: readonly string[]): Promise<void> {
+  const index = JSON.parse(await readFile(join(cwd, '.muse', 'revisions', 'index.json'), 'utf8')) as {
+    manuscripts: { versions: { path: string; delivered?: string }[] }[]
+  }
+  const delivered = index.manuscripts.flatMap(manuscript => manuscript.versions)
+    .filter(version => version.delivered !== undefined).map(version => basename(version.path))
+  expect([...new Set(delivered)].sort()).toEqual([...files].sort())
 }
 
 async function prepareManuscriptNotesExpectedWorkspace(cwd: string, scenarioDir: string, parentSession: string,
@@ -2292,25 +2267,6 @@ describe('headless recorded-session snapshots', () => {
       .toThrow('expected paths must start with {{cwd}}/')
   })
 
-  it('manuscript delivery oracle expands only owned paths and the independently recorded parent identity', () => {
-    const cwd = join(tmpdir(), 'declared-manuscript-fixture-root')
-    const baseline = { path: '{{cwd}}/final.md', sha256: 'a'.repeat(64), text: 'Keep literal {{cwd}} and {{session:1}} in manuscript text.', session: '{{session:1}}' }
-    const ledger = { version: 1, baselines: [baseline], reviews: {} }
-    expect(JSON.parse(expandManuscriptDeliveryLedger(JSON.stringify(ledger), cwd, 'actual-parent'))).toEqual({
-      ...ledger, baselines: [{ ...baseline, path: join(cwd, 'final.md'), session: 'actual-parent' }],
-    })
-    expect(() => expandManuscriptDeliveryLedger(JSON.stringify({ ...ledger, baselines: [{ ...baseline, path: '{{cwd}}/other.md' }] }), cwd, 'actual-parent'))
-      .toThrow('filename is not owned')
-    expect(() => expandManuscriptDeliveryLedger(JSON.stringify({ ...ledger, baselines: [{ ...baseline, session: '{{session:2}}' }] }), cwd, 'actual-parent'))
-      .toThrow('owner must be {{session:1}}')
-    expect(() => expandManuscriptDeliveryLedger(JSON.stringify(ledger), cwd, 'actual-parent', 'ptc'))
-      .toThrow('filename is not owned')
-    const changedHash = { ...ledger, baselines: [{ ...baseline, sha256: 'b'.repeat(64) }] }
-    const actual = JSON.parse(expandManuscriptDeliveryLedger(JSON.stringify(ledger), cwd, 'actual-parent'))
-    const changedExpected = JSON.parse(expandManuscriptDeliveryLedger(JSON.stringify(changedHash), cwd, 'actual-parent'))
-    expect(() => expect(actual).toEqual(changedExpected)).toThrow()
-  })
-
   it('subtitle overlay workspace expected preserves the source oracle and detects changed business fields and extra files', async () => {
     const ownerDir = join(snapshotsRoot, 'drama-subtitle-overlay')
     const original = await captureExpectedWorkspaceSnapshot(join(ownerDir, 'workspace.expected'))
@@ -3882,11 +3838,6 @@ describe('headless recorded-session snapshots', () => {
             if (scenario.name === 'worktree') {
               await verifyWorktree(actualLogs[0]!.content, await realpath(cwd))
             }
-            if (scenario.name === 'muse-manuscript-versions') {
-              const parentId = actualLogs[0]?.header.id
-              if (typeof parentId !== 'string') throw Error('manuscript versions require the actual parent identity')
-              expectedWorkspaceRoot = await prepareManuscriptVersionsExpectedWorkspace(await realpath(cwd), scenario.dir, parentId)
-            }
             if (scenario.name === 'muse-manuscript-notes') {
               const parentId = actualLogs[0]?.header.id
               if (typeof parentId !== 'string') throw Error('manuscript notes require the actual parent identity')
@@ -3897,17 +3848,14 @@ describe('headless recorded-session snapshots', () => {
             if (['muse-manuscript-final-delivery', 'muse-manuscript-ptc-delivery', 'muse-manuscript-no-receipt',
               'muse-manuscript-revision-basis', 'muse-manuscript-ordinary-revision', 'muse-manuscript-edit-receipt',
               'muse-manuscript-video-source-binding'].includes(scenario.name)) {
-              const parentId = actualLogs[0]?.header.id
-              if (typeof parentId !== 'string') throw new Error('manuscript delivery requires the independent actual parent identity')
-              expectedWorkspaceRoot = await prepareManuscriptDeliveryExpectedWorkspace(cwd, scenario.dir, parentId,
-                scenario.name === 'muse-manuscript-ptc-delivery' ? 'ptc'
-                  : ['muse-manuscript-no-receipt', 'muse-manuscript-revision-basis',
-                    'muse-manuscript-ordinary-revision', 'muse-manuscript-edit-receipt',
-                    'muse-manuscript-video-source-binding'].includes(scenario.name) ? 'no-receipt' : 'native')
+              await verifyManuscriptDeliveries(await realpath(cwd), scenario.name === 'muse-manuscript-ptc-delivery' ? ['ptc-final.md']
+                : scenario.name === 'muse-manuscript-final-delivery' ? ['final.docx', 'final.md', 'partial.md', 'unpresented.md']
+                  : ['final.md'])
             }
             finalWorkspace = await captureWorkspaceSnapshot(cwd, {
               ignoredRootEntries: ignoredWorkspaceEntries,
             })
+            finalWorkspace = finalWorkspace.filter(entry => !entry.path.startsWith('.muse/revisions/'))
             if (expectedWorkspaceRoot !== undefined) {
               preparedExpectedWorkspace = await captureExpectedWorkspaceSnapshot(expectedWorkspaceRoot)
             }
