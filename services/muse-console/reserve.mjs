@@ -157,7 +157,8 @@ export function reserveRows({items=[],picks=[],drafts=[],edited=[]}){
  }
  for(const draft of drafts){
   const row=rowFor(draft.workId,draft.dramaTitle);
-  row.drafts.push(draft);row.category??=draft.category??null;
+  // A drama neither the station nor a pick describes takes its draft's 风格 as its 大类.
+  row.drafts.push(draft);row.category??=categoryId(draft.category);
   if(draft.kind==='shell')row.platforms.add('shell');
   else if(BOARD_PLATFORMS.includes(draft.platform))row.platforms.add(draft.platform);
  }
@@ -195,8 +196,6 @@ export function filterReserve(rows,{platform=null,category=null,state='all',q=''
  * @returns {ReturnType<typeof reserveRows>} Rows.
  */
 export function readReserve(ctx,station){
- // A drama neither the station nor a pick describes takes its draft's 风格 as its 大类.
- const style=new Map(ctx.state.prepare("SELECT script_id,value FROM script_tags WHERE kind='category'").all().map(row=>[row.script_id,categoryId(row.value)]));
- const drafts=(ctx.readsScripts?reserveScripts(ctx.state):[]).map(draft=>({...draft,category:style.get(draft.id)??null}));
+ const drafts=ctx.readsScripts?reserveScripts(ctx.state):[];
  return reserveRows({items:station.items,picks:listPicks(ctx.state),drafts,edited:ctx.readsScripts?editedScripts(ctx.state,drafts):[]});
 }
