@@ -6,6 +6,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,7 @@ class Run(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         root = Path(self.folder.name)
         self.ledger, self.generations, self.accounts, self.dest = root / 'credit.sqlite', root / 'generations.sqlite', root / 'accounts.json', root / 'out'
+        self.video_projects, self.console = root / 'video-projects.sqlite', root / 'console'
         db = sqlite3.connect(self.ledger)
         db.executescript('PRAGMA journal_mode=WAL; CREATE TABLE wallets(id); CREATE TABLE charges(key); CREATE TABLE transfers(seq);'
                          "INSERT INTO wallets VALUES(1); INSERT INTO charges VALUES('a'),('b');")
@@ -53,10 +55,34 @@ class Run(unittest.TestCase):
         other.commit()
         other.close()
         self.accounts.write_text(json.dumps({'version': 2, 'accounts': [{'id': str(n)} for n in range(20)]}))
+        projects = sqlite3.connect(self.video_projects)
+        projects.executescript("PRAGMA journal_mode=WAL; CREATE TABLE projects(id); INSERT INTO projects VALUES('p1'),('p2');")
+        projects.commit()
+        self.addCleanup(projects.close)
+        for folder in ('state', 'access', 'quota', 'exam-guard'):
+            (self.console / folder).mkdir(parents=True)
+        state = sqlite3.connect(self.console / 'state' / 'state.sqlite')
+        state.executescript("PRAGMA journal_mode=WAL; CREATE TABLE reviews(id); INSERT INTO reviews VALUES('r1');")
+        state.commit()
+        self.addCleanup(state.close)
+        self.console_files = {'state/organization.json': b'{"departments": []}', 'access/viewers.json': b'{"viewers": {}}',
+                              'access/exams.json': b'{"exams": []}', 'quota/blocked.json': b'{"blocked": []}',
+                              'exam-guard/fingerprints.json': b'{"fingerprints": []}'}
+        for name, raw in self.console_files.items():
+            (self.console / name).write_bytes(raw)
+        (self.console / 'access' / 'notes.txt').write_text('not a JSON file')
+
+    def argv(self):
+        return ['--ledger', str(self.ledger), '--generations', str(self.generations), '--video-projects', str(self.video_projects),
+                '--accounts', str(self.accounts), '--console-state', str(self.console / 'state' / 'state.sqlite'), '--console-root', str(self.console),
+                '--dest', str(self.dest), '--user', '', '--console-user', '', '--min-free-gb', '0']
 
     def args(self):
-        return daily_backup.parser().parse_args(['--ledger', str(self.ledger), '--generations', str(self.generations), '--accounts', str(self.accounts),
-                                                 '--dest', str(self.dest), '--user', '', '--min-free-gb', '0'])
+        return daily_backup.parser().parse_args(self.argv())
+
+    def packed_console_files(self, day):
+        with tarfile.open(self.dest / day / 'console-json.tar.gz', 'r:gz') as tar:
+            return {member.name: tar.extractfile(member).read() for member in tar.getmembers()}
 
     def run_day(self, day):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -65,15 +91,37 @@ class Run(unittest.TestCase):
     def test_a_run_leaves_checked_copies_that_restore(self):
         manifest = self.run_day('2027-02-01')
         made = self.dest / '2027-02-01'
-        self.assertEqual(sorted(p.name for p in made.iterdir()), ['accounts.json', 'credit.sqlite.zst', 'generations.sqlite.zst', 'manifest.json'])
+        self.assertEqual(sorted(p.name for p in made.iterdir()), ['accounts.json', 'console-json.tar.gz', 'console-state.sqlite.zst', 'credit.sqlite.zst',
+                                                                  'generations.sqlite.zst', 'manifest.json', 'video-projects.sqlite.zst'])
         self.assertEqual(manifest['files']['credit.sqlite.zst']['rows'], {'wallets': 1, 'charges': 2, 'transfers': 0})
+        self.assertEqual(manifest['files']['video-projects.sqlite.zst']['rows'], {'projects': 2})
         self.assertEqual(manifest['files']['accounts.json']['accounts'], 20)
-        restored = Path(self.folder.name) / 'restored.sqlite'
-        subprocess.run(['zstd', '-q', '-d', str(made / 'credit.sqlite.zst'), '-o', str(restored)], check=True)
-        check = sqlite3.connect(restored)
-        self.assertEqual(check.execute('SELECT count(*) FROM charges').fetchone()[0], 2)
-        check.close()
+        self.assertEqual(manifest['warnings'], [])
+        for packed, table, count in (('credit.sqlite.zst', 'charges', 2), ('console-state.sqlite.zst', 'reviews', 1), ('video-projects.sqlite.zst', 'projects', 2)):
+            restored = Path(self.folder.name) / ('restored-' + packed[:-4])
+            subprocess.run(['zstd', '-q', '-d', str(made / packed), '-o', str(restored)], check=True)
+            check = sqlite3.connect(restored)
+            self.assertEqual(check.execute(f'SELECT count(*) FROM {table}').fetchone()[0], count, packed)
+            check.close()
         self.assertEqual((made / 'accounts.json').read_bytes(), self.accounts.read_bytes())
+        self.assertEqual(self.packed_console_files('2027-02-01'), self.console_files)
+        self.assertEqual(sorted(manifest['files']['console-json.tar.gz']['files']), sorted(self.console_files))
+
+    def test_a_console_file_that_does_not_parse_is_packed_and_warned(self):
+        (self.console / 'quota' / 'blocked.json').write_bytes(b'{"blocked": [')
+        manifest = self.run_day('2027-02-01')
+        self.assertEqual(manifest['warnings'], ['console quota/blocked.json does not parse as JSON; packed as found'])
+        self.assertEqual(self.packed_console_files('2027-02-01')['quota/blocked.json'], b'{"blocked": [')
+        self.assertTrue((self.dest / '2027-02-01' / 'credit.sqlite.zst').is_file())
+
+    def test_a_missing_console_file_fails_and_leaves_nothing(self):
+        (self.console / 'quota' / 'blocked.json').unlink()
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            code = daily_backup.main(self.argv())
+        self.assertEqual(code, 1)
+        self.assertIn('blocked.json is missing', errors.getvalue())
+        self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_the_same_day_is_replaced(self):
         self.run_day('2027-02-01')
@@ -84,8 +132,7 @@ class Run(unittest.TestCase):
         self.accounts.write_text('{"accounts": [')
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
-            code = daily_backup.main(['--ledger', str(self.ledger), '--generations', str(self.generations), '--accounts', str(self.accounts),
-                                      '--dest', str(self.dest), '--user', '', '--min-free-gb', '0'])
+            code = daily_backup.main(self.argv())
         self.assertEqual(code, 1)
         self.assertIn('FAILED', errors.getvalue())
         self.assertEqual(list(self.dest.iterdir()), [])

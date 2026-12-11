@@ -1,6 +1,6 @@
-# The daily backup (daily_backup.py), started by muse-daily-backup.timer. It reads the gateway's files and never stops or writes them.
+# The daily backup (daily_backup.py), started by muse-daily-backup.timer. It reads the gateway's and the console's files and never stops or writes them.
 [Unit]
-Description=Muse daily backup of the credit ledger and account file
+Description=Muse daily backup of the credit ledger, generations, video projects, account file and console state
 
 [Service]
 Type=oneshot
