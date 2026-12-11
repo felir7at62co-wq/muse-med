@@ -1,11 +1,27 @@
-/** Shared task group headings and delivery labels for the console views. */
-import {daysBetween,mondayOf,weekName} from './tasks.mjs';
+/** The task table's groups, order and delivery labels. */
+import {daysBetween,mondayOf,weekName,STAGES} from './tasks.mjs';
 
-/** Task grouping choices in display order. */
-export const TASK_GROUPINGS=Object.freeze({week:'按开工周',sheet:'按原表',group:'按制作组'});
+/** Task grouping choices in display order (the 分组 menu). */
+export const TASK_GROUPINGS=Object.freeze({none:'不分组',stage:'按进度',week:'按开工周',group:'按组别',editor:'按编辑',sheet:'按原表'});
 
-/** Tasks open grouped by their recorded start week. */
-export const DEFAULT_TASK_GROUPING='week';
+/** The table opens as one list. */
+export const DEFAULT_TASK_GROUPING='none';
+
+/** Orders of the rows (the 排序 menu): the newest row first unless chosen otherwise. */
+export const TASK_SORTS=Object.freeze({new:'新加的在上',start:'按开工',due:'按交付',title:'按剧名'});
+
+/**
+ * The rows in a chosen order; rows without the date go last, then newest first.
+ * @param {object[]} rows Visible task page rows.
+ * @param {string} sort A `TASK_SORTS` key; anything else is 'new'.
+ * @returns {object[]} A sorted copy.
+ */
+export function sortTaskRows(rows,sort){
+ const newest=(a,b)=>b.task.id-a.task.id;
+ const by=field=>(a,b)=>{const x=civilDate(a.task[field]),y=civilDate(b.task[field]);return (x===null)-(y===null)||(x&&y?x.localeCompare(y):0)||newest(a,b);};
+ const order=sort==='start'||sort==='due'?by(sort):sort==='title'?(a,b)=>a.task.title.localeCompare(b.task.title,'zh-CN')||newest(a,b):newest;
+ return [...rows].sort(order);
+}
 
 function civilDate(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
@@ -14,34 +30,38 @@ function civilDate(value){
 }
 
 /**
- * Group the already visible task rows without changing their order inside a group.
+ * Group the already visible task rows without changing their order inside a group. 不分组 gives one section with no
+ * label.
  * @param {object[]} rows Visible task page rows.
- * @param {string} grouping Start week, source sheet or production group.
- * @param {object} [options] The source sheet tags and group names from the task page.
+ * @param {string} grouping A `TASK_GROUPINGS` key; anything else is the default.
+ * @param {object} [options] The source sheet tags, group names and account names from the task page.
  * @param {object} [options.tags] Task tags with the sheet set in display order.
  * @param {Map<string,string>} [options.groups] Production group names keyed by lead ID.
+ * @param {(id:string)=>string} [options.nameOf] Account names, for 按编辑.
  * @returns {{key:string|number,label:string,rows:object[]}[]} Sections, with unassigned tasks last.
  */
-export function groupTaskRows(rows,grouping,{tags,groups}={}){
+export function groupTaskRows(rows,grouping,{tags,groups,nameOf=id=>id}={}){
+ const mode=Object.hasOwn(TASK_GROUPINGS,grouping)?grouping:DEFAULT_TASK_GROUPING;
+ if(mode==='none')return [{key:'',label:'',rows:[...rows]}];
  const sections=new Map();
  const sheets=new Map((tags?.sets?.sheet??[]).map(tag=>[tag.id,tag.name]));
- const unassigned={week:'未填开工时间',sheet:'未分表',group:'未分组'};
- const mode=Object.hasOwn(TASK_GROUPINGS,grouping)?grouping:DEFAULT_TASK_GROUPING;
+ const unassigned={week:'未填开工时间',sheet:'未分表',group:'未分组',editor:'没有编辑'};
  for(const row of rows){
   const {task}=row;
   const start=mode==='week'?civilDate(task.start):null;
-  const key=(mode==='week'?start&&mondayOf(start):task[mode])??'';
+  const key=mode==='stage'?row.stage.i:(mode==='week'?start&&mondayOf(start):task[mode])??'';
   let section=sections.get(key);
   if(!section){
-   const label=!key?unassigned[mode]:mode==='week'?weekName(key)
-    :mode==='sheet'?sheets.get(key)??'未命名原表':groups?.get(key)??'未命名制作组';
+   const label=mode==='stage'?STAGES[key]:!key?unassigned[mode]:mode==='week'?weekName(key)
+    :mode==='sheet'?sheets.get(key)??'未命名原表':mode==='editor'?nameOf(key):groups?.get(key)??'未命名制作组';
    section={key,label,rows:[]};
    sections.set(key,section);
   }
   section.rows.push(row);
  }
- const ranking=new Map([...(mode==='sheet'?sheets.keys():groups?.keys()??[])].map((key,index)=>[key,index]));
+ const ranking=new Map([...(mode==='sheet'?sheets.keys():mode==='group'?groups?.keys()??[]:[])].map((key,index)=>[key,index]));
  return [...sections.values()].sort((a,b)=>{
+  if(mode==='stage')return a.key-b.key;
   const last=Number(a.key==='')-Number(b.key==='');
   if(last)return last;
   if(mode==='week')return String(a.key).localeCompare(String(b.key));

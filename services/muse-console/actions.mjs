@@ -508,7 +508,10 @@ export function saveTaskRow(ctx,{id,version,fields,newTags={},via='web'}){
   if(!rights.allGroups)changes.group=task.group;
   for(const set of Object.keys(TAG_SETS)){
    const name=(newTags[set]?.name??'').trim();
-   if(name&&rights.tags)changes[set]=String(addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id);
+   if(!name||!rights.tags)continue;
+   const made=addTag(ctx.state,{set,name,color:TAG_COLORS.includes(newTags[set].color)?newTags[set].color:'blue',actor:ctx.me.id,now:ctx.now}).id;
+   // 小说版权 takes several: a new one joins the row's list.
+   changes[set]=set==='rights'?[...[changes.rights??task.rights].flat().filter(item=>item!==''&&item!==null&&item!==undefined),String(made)]:String(made);
   }
   return saveTask(ctx.state,{id:task.id,version,actor:ctx.me.id,via,changes,now:ctx.now,checks});
  });

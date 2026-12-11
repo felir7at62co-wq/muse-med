@@ -636,6 +636,17 @@ export function claimKeyReader(db){
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
  return id=>rootKey(key=>chain.get(key),id);
 }
+/**
+ * The newest 改编 or 精修 of each drama (owner 12-11, the task table's 改剧本): for a script, the latest one made in its
+ * drama's chain, or null while there is none.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @returns {(id:number|null)=>{id:number,title:string,kind:string}|null} The draft by any script of the drama.
+ */
+export function latestDraftReader(db){
+ const keyOf=claimKeyReader(db),latest=new Map();
+ for(const row of db.prepare("SELECT id,title,kind FROM scripts WHERE kind IN ('adapt','refine') ORDER BY created_at,id").all()){const key=keyOf(row.id);if(key)latest.set(key,{id:row.id,title:row.title,kind:row.kind});}
+ return id=>{if(!id||!latest.size)return null;const key=keyOf(id);return key?latest.get(key)??null:null;};
+}
 const holdOf=row=>row?{account:row.account,at:row.claimed_at,group:row.group_lead??null,bot:row.bot??null}:null;
 const claimAt=(db,key)=>holdOf(key?db.prepare('SELECT account,claimed_at,group_lead,bot FROM script_claims WHERE drama=?').get(key):null);
 /**

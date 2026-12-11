@@ -68,10 +68,10 @@ import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
-import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
+import {candidatesSchema,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
 import {projectTableSchema,addStartedProject} from './project-table.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
-import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels,categoryId} from './categories.mjs';
+import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels} from './categories.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -94,9 +94,9 @@ import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHA
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading,reserveIds} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
-import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,walletsForPeople,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
-import {tasksBody} from './pages/tasks.mjs';
-import {TASK_GROUPINGS} from './task-presentation.mjs';
+import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
+import {tasksBody,taskRowHtml,cellChangeText} from './pages/tasks.mjs';
+import {TASK_GROUPINGS,TASK_SORTS,DEFAULT_TASK_GROUPING} from './task-presentation.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
@@ -127,9 +127,8 @@ const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRA
 const GRAPH_VERSION=createHash('sha256').update(GRAPH_JS).digest('hex').slice(0,10);
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
-// The shell's phone menu and the task table's timeline, addressed by content for the same reason.
+// The shell's phone menu, addressed by content for the same reason.
 const NAV=readFileSync(new URL('./assets/nav.js',import.meta.url)),NAV_VERSION=createHash('sha256').update(NAV).digest('hex').slice(0,10);
-const TIMELINE=readFileSync(new URL('./assets/timeline.js',import.meta.url)),TIMELINE_VERSION=createHash('sha256').update(TIMELINE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const DELIVERY=readFileSync(new URL('./assets/delivery.js',import.meta.url)),DELIVERY_VERSION=createHash('sha256').update(DELIVERY).digest('hex').slice(0,10);
@@ -315,7 +314,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  gateway=timing.gateway;
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
  const base=config.basePath;
- const navScript=base+'/assets/nav.js?v='+NAV_VERSION,timelineScript=base+'/assets/timeline.js?v='+TIMELINE_VERSION;
+ const navScript=base+'/assets/nav.js?v='+NAV_VERSION;
  const assetLibraryScript=base+'/assets/asset-library.js?v='+ASSET_LIBRARY_VERSION;
  const readCharacterLibrary=createCharacterLibraryReader(sources.characters);
  // The team's gallery as rows (the people references of the bucket and the manifest's own): where the first fill of the asset library comes from.
@@ -1095,23 +1094,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,audit,
   render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
  // ---- 任务表 ----
- // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
+ // The page state from a query: 分表, search, 筛选, 分组, 排序, the open row, the record column. Unknown values fall back
+ // to none; an older link's `view` opens the table.
  function taskState(ctx,params,{tags}){
   const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
-  const view=['table','board','people','candidates'].includes(params.get('view'))?params.get('view'):'timeline';
-  const grouping=Object.hasOwn(TASK_GROUPINGS,params.get('grouping'))?params.get('grouping'):null;
-  const week=params.get('timelineWeek')??'',date=new Date(week+'T00:00:00Z');
-  const timelineWeek=/^20\d{2}-\d{2}-\d{2}$/.test(week)&&Number.isFinite(date.getTime())&&date.getUTCDay()===1&&date.toISOString().slice(0,10)===week?week:null;
-  const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
+  const grouping=Object.hasOwn(TASK_GROUPINGS,params.get('grouping'))&&params.get('grouping')!==DEFAULT_TASK_GROUPING?params.get('grouping'):null;
+  const sort=Object.hasOwn(TASK_SORTS,params.get('sort'))&&params.get('sort')!=='new'?params.get('sort'):null;
+  const tagOf=(key,set)=>tags.sets[set].some(tag=>tag.id===number(key))?number(key):null;
+  const sheet=tagOf('sheet','sheet'),style=tagOf('style','style'),rights=tagOf('rights','rights');
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
   const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
   // 部门, 组 and 人 are the shared filter's (filters.mjs); links carry them like the page's own values.
   const filter=filterOf(ctx,params);
-  // 风格 of the candidate list (owner 12-07): the data board's 大类 by id or name, or `unset` for the rows with none.
-  const category=view==='candidates'?(params.get('category')==='unset'?'unset':categoryId(params.get('category')??'')):null;
-  return {view,sheet,filter,q,stage,alert,rail,rf,set,grouping,timelineWeek,category,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
-   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,grouping,timelineWeek,rail,rf:rail?rf:null,set:rail==='tags'?set:null,category}};
+  return {sheet,filter,q,stage,style,rights,alert,rail,rf,set,grouping,sort,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{sheet,...filter.query(),q,stage,style,rights,alert,grouping,sort,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
  }
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
@@ -1121,24 +1118,33 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;
  }
- async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
+ // Everything the task page shows, for the page and for the one row a cell edit sends back.
+ async function taskPageData(ctx,params,{form=null,notice=null}={}){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
   const st=taskState(ctx,params,{tags});
   if(form?.id&&form.id!=='new')st.open=form.id;
   if(form?.id==='new')st.new=true;
   const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts}).filter(row=>st.filter.coversTask(row.task));
   const tagCounts=new Map();
-  for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
+  for(const task of rows.map(row=>row.task))for(const id of [task.style,...task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
   // Script titles are part of the script library: a viewer the department gate keeps out of it gets none here.
   const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
-  const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
+  return {base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
-   quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined,category:st.category??undefined}):null,categories:categoryNames,category:st.category,
-   mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form,undo:goneNotice(ctx,rights,params.get('gone'))});
+   costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form,undo:goneNotice(ctx,rights,params.get('gone'))};
+ }
+ async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
+  const body=tasksBody(await taskPageData(ctx,params,{form,notice}));
   const taskTableScript=base+'/assets/task-table.js?v='+TASK_TABLE_VERSION;
-  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:st.view==='timeline'?[timelineScript,taskTableScript]:taskTableScript}));
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:taskTableScript}));
+ }
+ // A cell edit's answer (assets/task-table.js): the row as it is now, numbered as the page numbered it, and what to say.
+ async function taskRowReply(res,ctx,back,id,{code=200,toast=null,notice=null}={}){
+  const data=await taskPageData(ctx,backParams(back));
+  const row=data.rows.find(item=>item.task.id===id);
+  send(res,code,JSON.stringify({row:row?taskRowHtml(row,data,0):null,...toast?{toast}:{},...notice?{notice}:{}}),'application/json; charset=utf-8');
  }
  // What a deletion just did (`gone`, its batch), while the row is still deleted and the viewer may undo it.
  function goneNotice(ctx,rights,value){
@@ -1148,14 +1154,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const found=task.script?getScript(state,task.script):null,title=`《${task.title}》`;
   return {batch:Number(value),text:!found?`已删掉${title}。`:found.script.archived&&task.via==='upload'?`已删掉${title}和它的剧本。`:`已删掉${title}，剧本还在剧本库。`};
  }
+ // The fields a cell edit may change, and what a refused one says.
+ const CELL_FIELDS=['title','rename','novel','note','episodes','editor','gens','asset','group','week','start','due','style','rights','script','delivered'];
+ const CELL_REFUSALS={invalid_title:'剧名不能空着，没有存。',invalid_due:'交付不能早于开工，没有存。',invalid_episodes:'剧集要是 0 到 10000 的整数，没有存。',invalid_start:'开工日期不对，没有存。'};
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
  const backParams=back=>new URL(back,'http://console.invalid').searchParams;
  // The values of the assign form, as saveTask takes them.
  function taskFields(form){
   const fields={};
-  for(const key of ['title','rename','note','novel','project','editor','asset','group','week','start','due','script','episodes','style','rights','sheet'])if(form.has(key))fields[key]=form.get(key);
-  fields.gens=form.getAll('gens');fields.delivered=form.get('delivered')==='1';
+  for(const key of ['title','rename','note','novel','project','editor','asset','group','week','start','due','script','episodes','style','sheet'])if(form.has(key))fields[key]=form.get(key);
+  fields.gens=form.getAll('gens');fields.rights=form.getAll('rights');fields.delivered=form.get('delivered')==='1';
   return fields;
  }
  async function tasksPost(req,res,ctx,path){
@@ -1163,6 +1172,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const back=tasksBack(form.get('back'));
   const done=(anchor='')=>redirect(res,back+anchor);
+  // assets/task-table.js asks for JSON: the row as it is now and what to say, instead of the page again.
+  const json=(req.headers.accept??'').includes('application/json');
+  const answer=(code,body)=>send(res,code,JSON.stringify(body),'application/json; charset=utf-8');
   const rejectDisabled=error=>{
    if(error?.message!=='assignee_disabled')return false;
    send(res,409,messagePage({title:'没有改成',text:'要分派的人里有账号已停用。这次没有保存，请选择仍在使用的账号。',href:back,label:'返回任务表'}));
@@ -1170,11 +1182,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   };
   if(path==='/tasks/new'){
    const fields=Object.fromEntries(['title','group','script','episodes','style','sheet'].filter(key=>form.has(key)).map(key=>[key,form.get(key)]));
-   try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
-   catch(error){if(error?.status!==400)throw error;await tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
+   try{
+    const made=createTaskRow(ctx,{fields});
+    if(json){await taskRowReply(res,ctx,back,made.id,{toast:{text:`已新增《${getTask(state,made.id).title}》`,batches:[made.batch]}});return;}
+    redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);
+   }catch(error){
+    if(error?.status!==400)throw error;
+    if(json){answer(400,{notice:'剧名要写'});return;}
+    await tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});
+   }
    return;
   }
-  // 候选: a candidate becomes a task row (title, and the library base for a C-line one) and is marked started.
+  // 候选 (candidates.mjs) has no page since the owner archived it (12-11); Muse reads the list through tasks.candidates.
+  // A candidate becomes a task row (title, and the library base for a C-line one) and is marked started.
   if(path==='/tasks/candidates/start'){
    const day=String(form.get('day')??''),key=String(form.get('key')??'');
    const found=state.prepare('SELECT line,title,data_json FROM candidates WHERE day=? AND key=?').get(day,key);
@@ -1186,7 +1206,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     redirect(res,base+'/tasks#t'+made.id);
    }catch(error){
     if(error?.message!=='taken')throw error;
-    await tasksPage(res,ctx,new URLSearchParams({view:'candidates',day}),{notice:`《${found.title}》已经有人开工了。`,code:409});
+    await tasksPage(res,ctx,new URLSearchParams(),{notice:`《${found.title}》已经有人开工了。`,code:409});
    }
    return;
   }
@@ -1199,7 +1219,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    try{
     if(path==='/tasks/undo')undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});
     else restoreTaskEntry(ctx,{batch:Number(form.get('batch')),set:form.get('set')||null,task:form.get('task')});
-   }catch(error){if(!rejectDisabled(error))throw error;return;}
+   }catch(error){
+    if(json&&error?.message==='assignee_disabled'){answer(409,{notice:'要放回去的人里有账号已停用，没有撤销。'});return;}
+    if(!rejectDisabled(error))throw error;return;
+   }
+   // The toast's 撤销 gets back the row it undid (gone again when it undid the row's 新增).
+   if(json){const task=Number(form.get('task'));if(Number.isSafeInteger(task)&&task>0){await taskRowReply(res,ctx,back,task);return;}answer(200,{});return;}
    done();return;
   }
   const tag=/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/.exec(path);
@@ -1211,8 +1236,33 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
   if(!row)throw status('not_found',404);
   // A deletion comes back to the table saying what went with the row, and offers to undo it.
-  if(row[2]==='delete'){const gone=deleteTaskRow(ctx,{id:Number(row[1])}),to=new URL(back,'http://console.invalid');to.searchParams.set('gone',String(gone.batch));redirect(res,to.pathname+to.search);return;}
+  if(row[2]==='delete'){
+   const gone=deleteTaskRow(ctx,{id:Number(row[1])});
+   if(json){answer(200,{toast:{text:goneNotice(ctx,rightsOf(ctx,groupsOf(ctx)),String(gone.batch))?.text??'已删掉这一行。',batches:[gone.batch]}});return;}
+   const to=new URL(back,'http://console.invalid');to.searchParams.set('gone',String(gone.batch));redirect(res,to.pathname+to.search);return;
+  }
   if(row[2]==='again'){const made=againTaskRow(ctx,{id:Number(row[1]),style:form.get('style')??''});done('#t'+made.id);return;}
+  // One cell (assets/task-table.js): the field, its value (several for 生成 and 小说版权) and the version the page showed.
+  const cell=form.get('cell');
+  if(cell!==null){
+   if(!CELL_FIELDS.includes(cell))throw status('invalid',400);
+   const id=Number(row[1]),value=['gens','rights'].includes(cell)?form.getAll('value'):form.get('value')??'';
+   try{
+    const saved=saveTaskRow(ctx,{id,version:Number(form.get('version')),fields:{[cell]:value}});
+    const task=getTask(state,id),script=cell==='script'&&task.script?state.prepare('SELECT id,title FROM scripts WHERE id=?').get(task.script):null;
+    const toast=saved.batch?{text:cellChangeText(task,cell,{nameOf:ctx.names.nameOf,tags:tagsOf(state),groups:groupsOf(ctx).groups,scriptsById:new Map(script?[[script.id,script]]:[])}),batches:[saved.batch]}:null;
+    await taskRowReply(res,ctx,back,id,{toast});
+   }catch(error){
+    if(error?.status===409&&error.message==='version_changed'){
+     const last=state.prepare('SELECT actor FROM task_log WHERE task_id=? AND actor IS NOT NULL ORDER BY seq DESC LIMIT 1').get(id)?.actor;
+     await taskRowReply(res,ctx,back,id,{code:409,notice:`刚被${last?ctx.names.nameOf(last):'别人'}改过，这是现在的样子，这一格没有存。`});return;
+    }
+    if(error?.message==='assignee_disabled'){await taskRowReply(res,ctx,back,id,{code:409,notice:'这个人的账号已停用，没有存。'});return;}
+    if(error?.status!==400)throw error;
+    await taskRowReply(res,ctx,back,id,{code:400,notice:CELL_REFUSALS[error.message]??'这一格填得不对，没有存。'});
+   }
+   return;
+  }
   const editDate=form.get('editDate');
   if(editDate!==null&&(!['start','due'].includes(editDate)||!form.has('dateValue')))throw status('invalid',400);
   const fields=editDate?{[editDate]:form.get('dateValue')}:taskFields(form),id=Number(row[1]);
@@ -1230,7 +1280,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // Form text back into the shapes the assign window shows.
  const formValues=fields=>({...fields,episodes:fields.episodes===''||fields.episodes===undefined?null:Number(fields.episodes),script:fields.script?Number(fields.script):null,
-  style:fields.style?Number(fields.style):null,rights:fields.rights?Number(fields.rights):null,sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
+  style:fields.style?Number(fields.style):null,rights:(fields.rights??[]).map(Number),sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
 
  // The data station's figures for a script's drama, read with the viewer's sign-in at most once a day per script: its
  // rank and heat, the platform page and 题材. A slow station does not hold the page: after 3 seconds the page is shown
@@ -1755,7 +1805,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
-   if(url.pathname===base+'/assets/timeline.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===TIMELINE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(TIMELINE);return;}
    if(url.pathname===base+'/assets/task-table.js'&&req.method==='GET'){send(res,200,TASK_TABLE,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===TASK_TABLE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname===base+'/assets/delivery.js'&&req.method==='GET'){send(res,200,DELIVERY,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===DELIVERY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}

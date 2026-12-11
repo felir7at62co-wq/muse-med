@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {reserveScripts,restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
+import {reserveScripts,restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,versionsAfterFinal,statusNote,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader,latestDraftReader,splitEpisodes,sourceClassOf} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {planReserve} from './reserve-plan.mjs';
 import {syncFolders} from './cycle.mjs';
@@ -752,5 +752,25 @@ test('an edited transcription shows in the library although the drama\'s unedite
   const transcription=add('folder:同一部','transcribe','folder',2,'转写');
   add('folder:同一部','transcribe','web',3,'改过的转写');
   assert.deepEqual(listScripts(db,{shelf:'library'}).rows.map(row=>row.id),[transcription]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a task row\'s 改剧本 is the newest adapted or refined draft of its own drama, and nothing for a drama with none',()=>{
+ const {dir,db}=store();
+ try{
+  const ep=[{order:1,title:'',content:'一'}],madeFrom=(id,parent)=>{db.prepare('UPDATE scripts SET parent_id=? WHERE id=?').run(parent,id);return id;};
+  const original=addVersion(db,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:ep,submittedAt:1,source:'folder'}).id;
+  const other=addVersion(db,{scriptKey:'folder:别的剧',meta:{title:'别的剧',status:'checking',kind:'transcribe'},episodes:ep,submittedAt:1,source:'folder'}).id;
+  assert.equal(latestDraftReader(db)(original),null,'no draft yet');
+  const adapt=addVersion(db,{scriptKey:'web:盛夏-改编',meta:{title:'盛夏·改编',status:'checking',kind:'adapt'},episodes:ep,submittedAt:2,source:'web'}).id;
+  madeFrom(adapt,original);
+  assert.deepEqual(latestDraftReader(db)(original),{id:adapt,title:'盛夏·改编',kind:'adapt'});
+  const refine=addVersion(db,{scriptKey:'web:盛夏-精修',meta:{title:'盛夏·精修',status:'checking',kind:'refine'},episodes:ep,submittedAt:3,source:'web'}).id;
+  madeFrom(refine,adapt);
+  const draftOf=latestDraftReader(db);
+  assert.deepEqual(draftOf(original),{id:refine,title:'盛夏·精修',kind:'refine'},'the newest one');
+  assert.deepEqual(draftOf(adapt),draftOf(original),'the same for any script of the drama');
+  assert.equal(draftOf(other),null,'another drama has its own');
+  assert.equal(draftOf(null),null);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

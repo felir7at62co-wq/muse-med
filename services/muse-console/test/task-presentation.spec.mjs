@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {DEFAULT_TASK_GROUPING,groupTaskRows,TASK_GROUPINGS,taskDueState} from '../task-presentation.mjs';
+import {DEFAULT_TASK_GROUPING,groupTaskRows,sortTaskRows,TASK_GROUPINGS,TASK_SORTS,taskDueState} from '../task-presentation.mjs';
 
 const row=(id,fields={},stage=2)=>({task:{id,...fields},stage:{i:stage}});
 
@@ -12,15 +12,40 @@ test('opening week follows the actual start date across year boundaries and leav
   row(4,{start:'2026-12-30'}),
   row(5,{start:'2026-02-31'}),
  ];
- assert.equal(DEFAULT_TASK_GROUPING,'week');
- assert.deepEqual(TASK_GROUPINGS,{week:'按开工周',sheet:'按原表',group:'按制作组'});
  assert.deepEqual(groupTaskRows(rows,'week').map(group=>[group.key,group.label,group.rows.map(item=>item.task.id)]),[
   ['2026-12-28','12月第五周',[2,4]],
   ['2027-01-04','1月第一周',[1]],
   ['','未填开工时间',[3,5]],
  ]);
- assert.deepEqual(groupTaskRows(rows,'other'),groupTaskRows(rows,'week'));
  assert.deepEqual(rows.map(item=>item.task.id),[1,2,3,4,5]);
+});
+
+test('the table is one unlabeled section until a grouping is picked, and groups by stage or editor on request',()=>{
+ assert.equal(DEFAULT_TASK_GROUPING,'none');
+ assert.deepEqual(TASK_GROUPINGS,{none:'不分组',stage:'按进度',week:'按开工周',group:'按组别',editor:'按编辑',sheet:'按原表'});
+ const rows=[row(1,{editor:'b'},3),row(2,{},0),row(3,{editor:'a'},3),row(4,{editor:'b'},1)];
+ const sections=grouping=>groupTaskRows(rows,grouping,{nameOf:id=>({a:'阿秋',b:'白露'})[id]})
+  .map(group=>[group.key,group.label,group.rows.map(item=>item.task.id)]);
+ assert.deepEqual(sections('none'),[['','',[1,2,3,4]]]);
+ assert.deepEqual(sections('other'),sections('none'));
+ assert.deepEqual(sections('stage'),[[0,'待排',[2]],[1,'剧本',[4]],[3,'出片',[1,3]]]);
+ assert.deepEqual(sections('editor'),[['a','阿秋',[3]],['b','白露',[1,4]],['','没有编辑',[2]]]);
+});
+
+test('rows sort newest first by default, or by start, delivery or title with undated rows last',()=>{
+ assert.deepEqual(Object.keys(TASK_SORTS),['new','start','due','title']);
+ const rows=[
+  row(1,{title:'白',start:'2026-12-09',due:'2026-12-20'}),
+  row(2,{title:'安',due:'2026-12-12'}),
+  row(3,{title:'陈',start:'2026-12-01',due:'2026-02-31'}),
+ ];
+ const ids=sort=>sortTaskRows(rows,sort).map(item=>item.task.id);
+ assert.deepEqual(ids('new'),[3,2,1]);
+ assert.deepEqual(ids('other'),[3,2,1]);
+ assert.deepEqual(ids('start'),[3,1,2]);
+ assert.deepEqual(ids('due'),[2,1,3]);
+ assert.deepEqual(ids('title'),[2,1,3]);
+ assert.deepEqual(rows.map(item=>item.task.id),[1,2,3]);
 });
 
 test('origin sheets and production groups use IDs and configured order even when labels match',()=>{

@@ -6,7 +6,7 @@ const row = {
  task:{
   id:91,title:'ＡＢＣ 试拍',rename:'次版片名',note:'补拍三场',novel:'原作小说',project:'关联项目',
   episodes:48,editor:'a',gens:['b','c'],asset:'d',group:'lead',week:'2026-12-07',
-  start:'2026-12-09',due:'2026-12-18',style:10,rights:20,sheet:30,script:40,delivered:false,
+  start:'2026-12-09',due:'2026-12-18',style:10,rights:[20],sheet:30,script:40,delivered:false,
  },
  stage:{i:2},
 };
@@ -29,7 +29,7 @@ test('search matches native values and their displayed names',()=>{
 });
 
 test('uses the specified tag set and prefers the script exposed by the current row',()=>{
- const mismatched = {...row,task:{...row.task,style:20,rights:null}};
+ const mismatched = {...row,task:{...row.task,style:20,rights:[10]}};
  assert.equal(taskSearchMatch(mismatched,'原著授权',context),false);
  const supplied = {...row,facts:{script:{title:'当前关联剧本'}}};
  assert.equal(taskSearchMatch(supplied,'当前关联剧本',context),true);

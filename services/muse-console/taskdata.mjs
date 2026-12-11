@@ -9,12 +9,11 @@
  * - Leads, the owner and administrators add rows and change tags. Undo and restore: the owner and administrators any
  *   entry, a lead the entries of their group's rows and of tags; members only read.
  */
-import {manages,canSee,sharesDepartment} from './access.mjs';
-import {walletState} from './quota-people.mjs';
+import {manages,sharesDepartment} from './access.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
 import {projectRows} from './project-table.mjs';
-import {stateOf,claimKeyOf,claimKeyReader,OFFICIAL_KINDS} from './scripts.mjs';
+import {stateOf,claimKeyOf,claimKeyReader,latestDraftReader,OFFICIAL_KINDS} from './scripts.mjs';
 import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask,todayOf} from './tasks.mjs';
 
 /**
@@ -174,20 +173,22 @@ export function projectOpener(ctx){
 /**
  * The facts a row's stage and cells come from: its project (by the project name, else the title) as the system sees
  * it, the same project as the viewer may see it, whether a project of that name is made at all (in the records or the
- * project table) and whether the viewer opens it (行上的「打开项目」, else 「创建项目」 when none is made), and its script.
+ * project table) and whether the viewer opens it (项目 cell: 打开, else 建项目 when none is made), its script and the newest
+ * 改编 or 精修 of the script's drama (改剧本).
  * @param {object} ctx Request context.
- * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,projectMade:boolean,projectOpen:boolean,assets:number,fen:number|null,script:{id:number,title:string,kind:string,state:string,status:string,episodes:number,episodes_total:number|null}|null}} Facts of one row.
+ * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,projectMade:boolean,projectOpen:boolean,assets:number,fen:number|null,script:{id:number,title:string,kind:string,state:string,status:string,episodes:number,episodes_total:number|null}|null,draft:{id:number,title:string,kind:string}|null}} Facts of one row.
  */
 export function factsReader(ctx){
  const opens=projectOpener(ctx),db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
  const made=new Map(projectRows(ctx.state).map(row=>[row.name,row]));
  const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,kind:row.kind,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
+ const draftOf=latestDraftReader(ctx.state);
  return task=>{
   const projectName=task.project||task.title,project=byName.get(projectName),visible=seen.get(projectName),row=made.get(projectName);
   return {projectName,project:project?{videoEpisodes:project.episodes.length,assets:project.counts.assets}:null,projectSeen:!!visible,
    projectMade:!!project||!!row,projectOpen:!!visible||!!row&&opens({name:projectName,creator:row.createdBy}),assets:visible?.counts.assets??0,
-   fen:visible&&(visible.fen||visible.unpriced)?visible.fen:null,script:task.script?scripts.get(task.script)??null:null};
+   fen:visible&&(visible.fen||visible.unpriced)?visible.fen:null,script:task.script?scripts.get(task.script)??null:null,draft:draftOf(task.script)};
  };
 }
 
@@ -270,24 +271,6 @@ export function visibleLog(ctx,{rights,rf,peek}){
    return item;
   });
  return {entries,tasksById};
-}
-
-/** * Each person's 额度 for the 人手 view, for the people the viewer may see. A person the wallets do not list is left out:
- * the page then claims nothing about them.
- * @param {object} ctx Request context.
- * @param {{mode?:string,items?:object[]}|null} wallets The gateway's `/api/muse/credit/wallets` answer, or null when it did not answer.
- * @returns {{mode:string|null,people:Map<string,{left:number,received:number,state:string}>}|null} Wallets by person, or null when unknown.
- */
-export function walletsForPeople(ctx,wallets){
- if(!wallets)return null;
- const people=new Map();
- for(const item of wallets.items??[]){
-  const account=item.id.slice(2);
-  if(!item.id.startsWith('p:')||!canSee(ctx.scope,account))continue;
-  const wallet={left:item.left_fen??0,received:item.received_fen??0};
-  people.set(account,{...wallet,state:walletState(wallet)});
- }
- return {mode:wallets.mode??null,people};
 }
 
 export {tagsOf};

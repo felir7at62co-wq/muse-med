@@ -14,7 +14,8 @@ test('a new table starts with the mockup\'s tags; tag names are unique per set h
  const db=fresh();
  assert.deepEqual(tagsOf(db).sets.sheet.map(item=>item.name),['仿真人','IP剧','推文','技术测试']);
  assert.deepEqual(tagsOf(db).sets.style.map(item=>item.name),['真人','3D 漫','2D 国风','推文']);
- tasksSchema(db);assert.equal(tagsOf(db).sets.rights.length,4,'the starting tags are added once');
+ assert.deepEqual(tagsOf(db).sets.rights.map(item=>item.name),['女频','男频','爆款迭代','不上抖端','自家剧','待确认版权']);
+ tasksSchema(db);assert.equal(tagsOf(db).sets.rights.length,6,'the starting tags are added once');
  assert.throws(()=>addTag(db,{set:'style',name:' ３d  漫 ',color:'blue',actor:'u0',now:1}),{status:409});
  assert.throws(()=>addTag(db,{set:'style',name:'x',color:'violet',actor:'u0',now:1}),{status:400},'only the eight colours');
  assert.equal(weekName('2026-11-16'),'11月第三周');assert.equal(weekName('2026-11-23'),'11月第四周');assert.equal(weekName('2026-11-30'),'12月第一周');
@@ -26,11 +27,11 @@ test('a new table starts with the mockup\'s tags; tag names are unique per set h
 test('a tag set is one of the three the page names, not an inherited object key',()=>{
  const db=fresh();
  for(const set of ['constructor','__proto__','toString','hasOwnProperty'])assert.throws(()=>addTag(db,{set,name:'x',color:'blue',actor:'u0',now:1}),{status:400},set);
- assert.equal(db.prepare('SELECT count(*) n FROM task_tags').get().n,12,'nothing was written');
+ assert.equal(db.prepare('SELECT count(*) n FROM task_tags').get().n,14,'nothing was written');
  // A row written under an older build still names no set: it must not take the whole table down.
  db.prepare("INSERT INTO task_tags(set_name,name,color,position) VALUES('constructor','stale','blue',0)").run();
  assert.equal(tagsOf(db).sets.sheet.length,4);
- assert.equal(tagsOf(db).byId.size,13);
+ assert.equal(tagsOf(db).byId.size,15);
 });
 
 test('a save is one batch of the fields that changed; a save against another version is refused',()=>{
@@ -83,21 +84,61 @@ test('a deleted row comes back with an undo, and an undo can itself be undone',(
 });
 
 test('a deleted tag moves its rows; undoing the delete brings the tag back and only the rows still where they were moved',()=>{
- const db=fresh(),pending=tag(db,'rights','待确认版权').id,hot=tag(db,'rights','爆款迭代').id;
- const one=createTask(db,{actor:'u2',fields:{title:'甲',rights:pending},now:1}).id,two=createTask(db,{actor:'u2',fields:{title:'乙',rights:pending},now:1}).id;
- const drop=dropTag(db,{id:pending,to:hot,actor:'u0',now:2});
- assert.deepEqual(drop.moved,[one,two]);assert.equal(getTask(db,one).rights,hot);
- assert.equal(tagsOf(db).sets.rights.some(item=>item.id===pending),false);
- saveTask(db,{id:two,version:getTask(db,two).version,actor:'u2',changes:{rights:''},now:3});
+ const db=fresh(),cartoon=tag(db,'style','3D 漫').id,real=tag(db,'style','真人').id;
+ const one=createTask(db,{actor:'u2',fields:{title:'甲',style:cartoon},now:1}).id,two=createTask(db,{actor:'u2',fields:{title:'乙',style:cartoon},now:1}).id;
+ const drop=dropTag(db,{id:cartoon,to:real,actor:'u0',now:2});
+ assert.deepEqual(drop.moved,[one,two]);assert.equal(getTask(db,one).style,real);
+ assert.equal(tagsOf(db).sets.style.some(item=>item.id===cartoon),false);
+ saveTask(db,{id:two,version:getTask(db,two).version,actor:'u2',changes:{style:''},now:3});
  undoBatches(db,{batches:[drop.batch],actor:'u0',now:4});
- assert.equal(getTask(db,one).rights,pending,'still on 爆款迭代: comes back');
- assert.equal(getTask(db,two).rights,null,'changed by someone since: left alone');
- assert.equal(tagsOf(db).sets.rights.map(item=>item.name).join(),'爆款迭代,不上抖端,自家剧,待确认版权','back in its place');
+ assert.equal(getTask(db,one).style,cartoon,'still on 真人: comes back');
+ assert.equal(getTask(db,two).style,null,'changed by someone since: left alone');
+ assert.equal(tagsOf(db).sets.style.map(item=>item.name).join(),'真人,3D 漫,2D 国风,推文','back in its place');
  // Rename, colour and order, then undo each.
- const rename=renameTag(db,{id:hot,name:'爆款',actor:'u0',now:5}),color=colorTag(db,{id:hot,color:'orange',actor:'u0',now:6}),move=moveTag(db,{id:hot,to:3,actor:'u0',now:7});
- assert.deepEqual(tagsOf(db).sets.rights.map(item=>item.name),['不上抖端','自家剧','待确认版权','爆款']);
+ const rename=renameTag(db,{id:real,name:'实拍',actor:'u0',now:5}),color=colorTag(db,{id:real,color:'orange',actor:'u0',now:6}),move=moveTag(db,{id:real,to:3,actor:'u0',now:7});
+ assert.deepEqual(tagsOf(db).sets.style.map(item=>item.name),['3D 漫','2D 国风','推文','实拍']);
  for(const batch of [move.batch,color.batch,rename.batch])undoBatches(db,{batches:[batch],actor:'u0',now:8});
- assert.deepEqual(tagsOf(db).sets.rights.map(item=>item.name+':'+item.color),['爆款迭代:gray','不上抖端:red','自家剧:blue','待确认版权:orange']);
+ assert.deepEqual(tagsOf(db).sets.style.map(item=>item.name+':'+item.color),['真人:gray','3D 漫:teal','2D 国风:olive','推文:rose']);
+});
+
+test('小说版权 holds several tags as a set; deleting one takes it out of each list, and undoing puts each list back as it was',()=>{
+ const db=fresh(),female=tag(db,'rights','女频').id,hot=tag(db,'rights','爆款迭代').id,pending=tag(db,'rights','待确认版权').id;
+ const one=createTask(db,{actor:'u2',fields:{title:'甲',rights:[female,pending]},now:1}).id,two=createTask(db,{actor:'u2',fields:{title:'乙',rights:[pending,hot]},now:1}).id;
+ assert.deepEqual(getTask(db,one).rights,[female,pending]);
+ assert.throws(()=>cleanValue(db,'rights',[female,tag(db,'style','真人').id]),{status:400},'only 小说版权 tags');
+ assert.deepEqual(saveTask(db,{id:one,version:1,actor:'u2',changes:{rights:[pending,female]},now:2}).changed,[],'the same tags in another order are no change');
+ const drop=dropTag(db,{id:pending,to:hot,actor:'u0',now:3});
+ assert.deepEqual(drop.moved,[one,two]);
+ assert.deepEqual(getTask(db,one).rights,[female,hot]);assert.deepEqual(getTask(db,two).rights,[hot],'never the same tag twice');
+ saveTask(db,{id:one,version:getTask(db,one).version,actor:'u2',changes:{rights:[female]},now:4});
+ undoBatches(db,{batches:[drop.batch],actor:'u0',now:5});
+ assert.deepEqual(getTask(db,two).rights,[pending,hot],'the list as it stood');
+ assert.deepEqual(getTask(db,one).rights,[female],'changed by someone since: left alone');
+ // Undoing a save puts the list back.
+ const save=saveTask(db,{id:two,version:getTask(db,two).version,actor:'u2',changes:{rights:[]},now:6});
+ undoBatches(db,{batches:[save.batch],actor:'u2',now:7});
+ assert.deepEqual(getTask(db,two).rights,[pending,hot]);
+ // A tag added and then undone leaves the lists.
+ const made=addTag(db,{set:'rights',name:'自家起量',color:'green',actor:'u0',now:8});
+ saveTask(db,{id:two,version:getTask(db,two).version,actor:'u2',changes:{rights:[pending,made.id]},now:9});
+ undoBatches(db,{batches:[made.batch],actor:'u0',now:10});
+ assert.deepEqual(getTask(db,two).rights,[pending]);
+});
+
+test('a table from before 12-11 keeps each row\'s one 小说版权 in its list and gains 女频 and 男频 once',()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE task_tags(id INTEGER PRIMARY KEY,set_name TEXT NOT NULL,name TEXT NOT NULL,color TEXT NOT NULL,position INTEGER NOT NULL,deleted_at INTEGER,version INTEGER NOT NULL DEFAULT 1);
+  CREATE TABLE tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL DEFAULT '',rename TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',novel TEXT NOT NULL DEFAULT '',episodes INTEGER,
+   editor TEXT,gens_json TEXT NOT NULL DEFAULT '[]',asset TEXT,group_lead TEXT,week TEXT,start TEXT,due TEXT,style_tag INTEGER,rights_tag INTEGER,sheet_tag INTEGER,script_id INTEGER,project TEXT NOT NULL DEFAULT '',
+   delivered INTEGER NOT NULL DEFAULT 0,stage INTEGER,created_at INTEGER NOT NULL,created_by TEXT,via TEXT NOT NULL DEFAULT 'web',deleted_at INTEGER,version INTEGER NOT NULL DEFAULT 1);
+  INSERT INTO task_tags(id,set_name,name,color,position) VALUES(1,'rights','爆款迭代','gray',0),(2,'rights','不上抖端','red',1);
+  INSERT INTO tasks(id,title,rights_tag,created_at) VALUES(1,'甲',2,1),(2,'乙',NULL,1);`);
+ tasksSchema(db);
+ assert.deepEqual(getTask(db,1).rights,[2]);assert.deepEqual(getTask(db,2).rights,[]);
+ assert.deepEqual(tagsOf(db).sets.rights.map(item=>item.name),['女频','男频','爆款迭代','不上抖端']);
+ dropTag(db,{id:tag(db,'rights','女频').id,actor:'u0',now:2});
+ tasksSchema(db);
+ assert.deepEqual(tagsOf(db).sets.rights.map(item=>item.name),['男频','爆款迭代','不上抖端'],'a deleted one stays deleted');
 });
 
 test('a row put back as it was at a log entry, and that restore undone, returns to before the restore',()=>{

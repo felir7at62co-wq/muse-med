@@ -143,15 +143,17 @@ test('任务表 narrows rows by group or person and keeps its own filters',async
  const app=await serve();
  try{
   const titles=html=>['甲组的剧','丙组的剧','没分组的剧'].filter(title=>html.replaceAll(/<\/?mark>/g,'').includes(title));
-  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table')),['甲组的剧','丙组的剧','没分组的剧']);
-  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&dept=p2')),['丙组的剧','没分组的剧'],'a row by its group, else by its crew');
-  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&group=uA')),['甲组的剧'],'the older group link names the lead');
-  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&person=uE')),['没分组的剧'],'a person by the rows they work on');
-  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table&dept=p2&q=丙')),['丙组的剧'],'the search still applies');
-  const html=await app.page('u0','/console/tasks?view=table&dept=p2');
-  assert.match(html,/<input type="hidden" name="view" value="table">/,'筛选 keeps the view');
-  assert.match(html,/<form class="sf"[^>]*>[^]*?<input type="hidden" name="dept" value="p2">[^]*?<input type="search"/,'the search keeps the filter');
-  assert.match(html,/href="\/console\/tasks\?view=board&amp;dept=p2"/,'view links keep the filter');
+  assert.deepEqual(titles(await app.page('u0','/console/tasks')),['甲组的剧','丙组的剧','没分组的剧']);
+  assert.deepEqual(titles(await app.page('u0','/console/tasks?view=table')),['甲组的剧','丙组的剧','没分组的剧'],'an older view link still opens the table');
+  assert.deepEqual(titles(await app.page('u0','/console/tasks?dept=p2')),['丙组的剧','没分组的剧'],'a row by its group, else by its crew');
+  assert.deepEqual(titles(await app.page('u0','/console/tasks?group=uA')),['甲组的剧'],'the older group link names the lead');
+  assert.deepEqual(titles(await app.page('u0','/console/tasks?person=uE')),['没分组的剧'],'a person by the rows they work on');
+  assert.deepEqual(titles(await app.page('u0','/console/tasks?dept=p2&q=丙')),['丙组的剧'],'the search still applies');
+  const html=await app.page('u0','/console/tasks?dept=p2&grouping=stage');
+  assert.match(html,/<div class="tt-pop tt-filter"><form [^>]*><input type="hidden" name="grouping" value="stage">[^]*?<select name="dept" aria-label="部门">[^]*?<option value="p2" selected>/,'筛选 keeps the grouping and shows the filter');
+  assert.match(html,/<form class="tt-q"[^>]*>[^]*?<input type="hidden" name="dept" value="p2">[^]*?<input type="search"/,'the search keeps the filter');
+  assert.match(html,/<a class="po" href="\/console\/tasks\?dept=p2"[^>]*><span class="ck"><\/span>不分组<\/a>/,'分组 links keep the filter');
+  assert.match(html,/<span>筛选 1<\/span>/,'筛选 counts what is set');
   assert.doesNotMatch(html,/aria-label="时间"/,'the task table has no time range');
   const json=await app.api('u0','tasks?group=lead:uC');
   assert.deepEqual(json.rows.map(row=>row.title),['丙组的剧']);assert.equal(json.filter.group,'lead:uC');

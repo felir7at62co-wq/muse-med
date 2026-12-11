@@ -1,6 +1,7 @@
 /**
  * The task table (任务表, mockup 第九版 tasks.html): one row per drama and visual style, three sets of tags people
- * define (分表, 风格, 小说版权), and an append-only change log with undo and restore (plan: 任务表-标签和历史-一页.md).
+ * define (分表, 风格, 小说版权; a row has one 分表 and one 风格, and any number of 小说版权 as Feishu's multi-select,
+ * owner 12-11), and an append-only change log with undo and restore (plan: 任务表-标签和历史-一页.md).
  *
  * Every change runs in one transaction that first appends to `task_log` and then changes `tasks` or `task_tags`, so
  * the log replayed from empty gives the current tables. The log is never changed or deleted: an undo or a restore is a
@@ -21,14 +22,20 @@ export const TAG_COLORS=['gray','blue','teal','green','olive','orange','red','ro
 /** Stages, computed: 待排, 剧本, 资产, 出片, 交付. */
 export const STAGES=['待排','剧本','资产','出片','交付'];
 /** Editable fields and their names in the log. */
-export const FIELDS={title:'剧名',rename:'改名',note:'备注',novel:'原小说',episodes:'剧集',editor:'编辑',gens:'生成',asset:'资产师',group:'组别',week:'制作周',start:'开工',due:'交付日',
+export const FIELDS={title:'剧名',rename:'审核改名',note:'备注',novel:'原剧参考',episodes:'剧集',editor:'编辑',gens:'生成',asset:'资产师',group:'组别',week:'制作周',start:'开工',due:'交付日',
  style:'风格',rights:'小说版权',sheet:'分表',script:'剧本',project:'项目',delivered:'交付'};
 // The tags a new table starts with, from the mockup; people change them afterwards.
 const SEED_TAGS={sheet:[['仿真人','gray'],['IP剧','blue'],['推文','rose'],['技术测试','olive']],style:[['真人','gray'],['3D 漫','teal'],['2D 国风','olive'],['推文','rose']],
- rights:[['爆款迭代','gray'],['不上抖端','red'],['自家剧','blue'],['待确认版权','orange']]};
+ rights:[['女频','rose'],['男频','teal'],['爆款迭代','gray'],['不上抖端','red'],['自家剧','blue'],['待确认版权','orange']]};
+// 小说版权 tags the Feishu sheet uses that a table made before 12-11 lacks; added once, so a tag someone deletes stays deleted.
+const LATER_TAGS={rights:[['女频','rose'],['男频','teal']]};
 const COLUMNS={title:'title',rename:'rename',note:'note',novel:'novel',episodes:'episodes',editor:'editor',gens:'gens_json',asset:'asset',group:'group_lead',week:'week',start:'start',due:'due',
- style:'style_tag',rights:'rights_tag',sheet:'sheet_tag',script:'script_id',project:'project',delivered:'delivered'};
+ style:'style_tag',rights:'rights_json',sheet:'sheet_tag',script:'script_id',project:'project',delivered:'delivered'};
 const TEXT_MAX={title:200,rename:200,note:500,novel:200,project:100};
+/** Fields that hold a list compared as a set: 生成 (people) and 小说版权 (tags). */
+const LIST_FIELDS=new Set(['gens','rights']);
+// A list field's value; a 小说版权 logged before it took several tags is one id or null.
+const listOf=value=>Array.isArray(value)?value:value===null||value===undefined||value===''?[]:[value];
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 const DAY_MS=86_400_000;
 
@@ -40,16 +47,27 @@ const DAY_MS=86_400_000;
 export function tasksSchema(db){
  db.exec(`CREATE TABLE IF NOT EXISTS task_tags(id INTEGER PRIMARY KEY,set_name TEXT NOT NULL,name TEXT NOT NULL,color TEXT NOT NULL,position INTEGER NOT NULL,deleted_at INTEGER,version INTEGER NOT NULL DEFAULT 1);
   CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL DEFAULT '',rename TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',novel TEXT NOT NULL DEFAULT '',episodes INTEGER,
-   editor TEXT,gens_json TEXT NOT NULL DEFAULT '[]',asset TEXT,group_lead TEXT,week TEXT,start TEXT,due TEXT,style_tag INTEGER,rights_tag INTEGER,sheet_tag INTEGER,script_id INTEGER,project TEXT NOT NULL DEFAULT '',
+   editor TEXT,gens_json TEXT NOT NULL DEFAULT '[]',asset TEXT,group_lead TEXT,week TEXT,start TEXT,due TEXT,style_tag INTEGER,rights_tag INTEGER,rights_json TEXT NOT NULL DEFAULT '[]',sheet_tag INTEGER,script_id INTEGER,project TEXT NOT NULL DEFAULT '',
    delivered INTEGER NOT NULL DEFAULT 0,stage INTEGER,created_at INTEGER NOT NULL,created_by TEXT,via TEXT NOT NULL DEFAULT 'web',deleted_at INTEGER,version INTEGER NOT NULL DEFAULT 1);
   CREATE TABLE IF NOT EXISTS task_log(seq INTEGER PRIMARY KEY AUTOINCREMENT,batch INTEGER NOT NULL,at INTEGER NOT NULL,actor TEXT,via TEXT NOT NULL,task_id INTEGER,tag_set TEXT,kind TEXT NOT NULL,
    field TEXT,before_json TEXT,after_json TEXT,note TEXT,refs_json TEXT);
   CREATE INDEX IF NOT EXISTS task_log_batch ON task_log(batch);
   CREATE INDEX IF NOT EXISTS task_log_task ON task_log(task_id,seq);
   CREATE TABLE IF NOT EXISTS task_groups(lead TEXT PRIMARY KEY,name TEXT NOT NULL,set_by TEXT,set_at INTEGER);`);
+ // A table from before 12-11 kept one 小说版权 in rights_tag; the column stays, read no more.
+ if(!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get('tasks','rights_json')){
+  db.exec("ALTER TABLE tasks ADD COLUMN rights_json TEXT NOT NULL DEFAULT '[]'");
+  db.exec("UPDATE tasks SET rights_json='['||rights_tag||']' WHERE rights_tag IS NOT NULL");
+ }
+ const insert=db.prepare('INSERT INTO task_tags(set_name,name,color,position) VALUES(?,?,?,?)');
  if(!db.prepare('SELECT 1 FROM task_tags LIMIT 1').get()){
-  const insert=db.prepare('INSERT INTO task_tags(set_name,name,color,position) VALUES(?,?,?,?)');
   for(const [set,tags] of Object.entries(SEED_TAGS))tags.forEach(([name,color],index)=>insert.run(set,name,color,index));
+ }else{
+  for(const [set,tags] of Object.entries(LATER_TAGS))tags.forEach(([name,color],index)=>{
+   if(db.prepare('SELECT 1 FROM task_tags WHERE set_name=? AND name=?').get(set,name))return;
+   db.prepare('UPDATE task_tags SET position=position+1 WHERE set_name=? AND position>=?').run(set,index);
+   insert.run(set,name,color,index);
+  });
  }
 }
 
@@ -66,13 +84,13 @@ const isDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&
  */
 function taskOf(row){
  return {id:row.id,title:row.title,rename:row.rename,note:row.note,novel:row.novel,episodes:row.episodes,editor:row.editor,gens:parse(row.gens_json)??[],asset:row.asset,group:row.group_lead,
-  week:row.week,start:row.start,due:row.due,style:row.style_tag,rights:row.rights_tag,sheet:row.sheet_tag,script:row.script_id,project:row.project,delivered:!!row.delivered,stage:row.stage,
+  week:row.week,start:row.start,due:row.due,style:row.style_tag,rights:listOf(parse(row.rights_json)),sheet:row.sheet_tag,script:row.script_id,project:row.project,delivered:!!row.delivered,stage:row.stage,
   createdAt:row.created_at,createdBy:row.created_by,via:row.via,deletedAt:row.deleted_at,version:row.version};
 }
-const valueOf=(task,field)=>field==='gens'?[...task.gens]:task[field]??(field==='delivered'?false:TEXT_MAX[field]?'':null);
-/** Whether two values of a field are the same; 生成 is compared as a set. */
-const same=(field,a,b)=>field==='gens'?[...(a??[])].sort().join('|')===[...(b??[])].sort().join('|'):JSON.stringify(a??null)===JSON.stringify(b??null);
-const stored=(field,value)=>field==='gens'?JSON.stringify(value):field==='delivered'?(value?1:0):value;
+const valueOf=(task,field)=>LIST_FIELDS.has(field)?[...task[field]]:task[field]??(field==='delivered'?false:TEXT_MAX[field]?'':null);
+/** Whether two values of a field are the same; 生成 and 小说版权 are compared as sets. */
+const same=(field,a,b)=>LIST_FIELDS.has(field)?listOf(a).map(String).sort().join('|')===listOf(b).map(String).sort().join('|'):JSON.stringify(a??null)===JSON.stringify(b??null);
+const stored=(field,value)=>LIST_FIELDS.has(field)?JSON.stringify(listOf(value)):field==='delivered'?(value?1:0):value;
 function checkAssignees(field,before,after,isDisabled){
  if(!isDisabled)return;
  const added=field==='gens'?(after??[]).filter(id=>!(before??[]).includes(id)):field==='editor'||field==='asset'?[after]:[];
@@ -96,9 +114,11 @@ export function cleanValue(db,field,value,{isPerson=()=>true,isLead=()=>true}={}
  if(field==='gens'){const list=[...new Set((Array.isArray(value)?value:[value]).filter(item=>item!==''&&item!==null&&item!==undefined).map(String))];if(list.length>20||list.some(id=>!ACCOUNT.test(id)||!isPerson(id)))bad();return list;}
  if(field==='week'){if(!value)return null;if(!isDate(value)||new Date(value+'T00:00:00Z').getUTCDay()!==1)bad();return value;}
  if(field==='start'||field==='due'){if(!value)return null;if(!isDate(value)||value<'2020-01-01'||value>'2100-12-31')bad();return value;}
- if(field==='style'||field==='rights'||field==='sheet'){
+ const liveTag=id=>Number.isSafeInteger(id)&&!!db.prepare('SELECT 1 FROM task_tags WHERE id=? AND set_name=? AND deleted_at IS NULL').get(id,field);
+ if(field==='rights'){const list=[...new Set((Array.isArray(value)?value:[value]).filter(item=>item!==''&&item!==null&&item!==undefined).map(Number))];if(list.length>20||!list.every(liveTag))bad();return list;}
+ if(field==='style'||field==='sheet'){
   if(value===''||value===null||value===undefined)return null;const id=Number(value);
-  if(!Number.isSafeInteger(id)||!db.prepare('SELECT 1 FROM task_tags WHERE id=? AND set_name=? AND deleted_at IS NULL').get(id,field))bad();return id;
+  if(!liveTag(id))bad();return id;
  }
  if(field==='script'){if(value===''||value===null||value===undefined)return null;const id=Number(value);if(!Number.isSafeInteger(id)||!db.prepare('SELECT 1 FROM scripts WHERE id=?').get(id))bad();return id;}
  if(field==='delivered')return value===true||value==='1'||value==='on';
@@ -255,6 +275,9 @@ export function unassignTasksOf(db,{account,now,actor}){
 }
 
 const liveTag=(db,id)=>db.prepare('SELECT * FROM task_tags WHERE id=?').get(id)??null;
+// The 小说版权 lists that hold a tag, deleted rows too, by row.
+const listsWith=(db,id)=>Object.fromEntries(db.prepare("SELECT id,rights_json v FROM tasks WHERE EXISTS(SELECT 1 FROM json_each(tasks.rights_json) WHERE value=?) ORDER BY id").all(id).map(row=>[row.id,listOf(parse(row.v))]));
+const setList=(db,id,list)=>db.prepare('UPDATE tasks SET rights_json=? WHERE id=?').run(JSON.stringify([...new Set(list.filter(item=>item!==null&&item!==undefined))]),id);
 function tagNameFree(db,set,name,except=null){
  const key=tagKey(name);
  return !db.prepare('SELECT name,id FROM task_tags WHERE set_name=? AND deleted_at IS NULL').all(set).some(row=>row.id!==except&&tagKey(row.name)===key);
@@ -349,7 +372,17 @@ export function dropTag(db,{id,to=null,actor,now}){
   const tag=liveTag(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
   const target=to===null||to===undefined||to===''?null:Number(to);
   if(target!==null&&(target===id||!db.prepare('SELECT 1 FROM task_tags WHERE id=? AND set_name=? AND deleted_at IS NULL').get(target,tag.set_name)))throw fail('invalid_tag',400);
-  const column=COLUMNS[tag.set_name],moved=db.prepare(`SELECT id FROM tasks WHERE ${column}=? ORDER BY id`).all(id).map(row=>row.id),batch=nextBatch(db);
+  const column=COLUMNS[tag.set_name],batch=nextBatch(db);
+  if(tag.set_name==='rights'){
+   // A row's list loses the tag, or has the other in its place; `was` keeps each list as it stood, for an undo.
+   const was=listsWith(db,id),moved=Object.keys(was).map(Number);
+   writeLog(db,{batch,at:now,actor,via:'web',set:tag.set_name,kind:'tag-',before:{id,name:tag.name,color:tag.color,position:tag.position},after:{to:target,moved,was}});
+   db.prepare('UPDATE task_tags SET deleted_at=?,version=version+1 WHERE id=?').run(now,id);
+   for(const [row,list] of Object.entries(was))setList(db,Number(row),list.map(item=>item===id?target:item));
+   setOrder(db,tag.set_name,order(db,tag.set_name));
+   return {batch,moved};
+  }
+  const moved=db.prepare(`SELECT id FROM tasks WHERE ${column}=? ORDER BY id`).all(id).map(row=>row.id);
   writeLog(db,{batch,at:now,actor,via:'web',set:tag.set_name,kind:'tag-',before:{id,name:tag.name,color:tag.color,position:tag.position},after:{to:target,moved}});
   db.prepare('UPDATE task_tags SET deleted_at=?,version=version+1 WHERE id=?').run(now,id);
   if(moved.length)db.prepare(`UPDATE tasks SET ${column}=? WHERE ${column}=?`).run(target,id);
@@ -434,9 +467,11 @@ function revert(db,change,now,isDisabled){
    return {kind:'new',task:task.id,after:{back:true}};
   }
   case 'tag+':{
-   const tag=tagRow(db,change.after.id),column=COLUMNS[change.tag_set],moved=db.prepare(`SELECT id FROM tasks WHERE ${column}=? ORDER BY id`).all(tag.id).map(row=>row.id);
+   const tag=tagRow(db,change.after.id),column=COLUMNS[change.tag_set];
+   let moved;
+   if(change.tag_set==='rights'){const was=listsWith(db,tag.id);moved=Object.keys(was).map(Number);for(const [row,list] of Object.entries(was))setList(db,Number(row),list.filter(item=>item!==tag.id));}
+   else{moved=db.prepare(`SELECT id FROM tasks WHERE ${column}=? ORDER BY id`).all(tag.id).map(row=>row.id);if(moved.length)db.prepare(`UPDATE tasks SET ${column}=NULL WHERE ${column}=?`).run(tag.id);}
    db.prepare('UPDATE task_tags SET deleted_at=?,version=version+1 WHERE id=?').run(now,tag.id);
-   if(moved.length)db.prepare(`UPDATE tasks SET ${column}=NULL WHERE ${column}=?`).run(tag.id);
    setOrder(db,change.tag_set,order(db,change.tag_set));
    return {kind:'tag-',set:change.tag_set,before:{id:tag.id,name:tag.name,color:tag.color,position:tag.position},after:{to:null,moved}};
   }
@@ -445,7 +480,13 @@ function revert(db,change,now,isDisabled){
    if(!tagNameFree(db,change.tag_set,tag.name))return null;
    db.prepare('UPDATE task_tags SET deleted_at=NULL,version=version+1 WHERE id=?').run(tag.id);
    const ids=order(db,change.tag_set).filter(id=>id!==tag.id);ids.splice(Math.min(change.before.position??ids.length,ids.length),0,tag.id);setOrder(db,change.tag_set,ids);
-   // Only the rows still on the tag they were moved to come back.
+   // Only the rows still on the tag they were moved to come back; a 小说版权 list gets back the list it had.
+   if(change.tag_set==='rights'){
+    const to=change.after.to??null,was=change.after.was??{};
+    const back=(change.after.moved??[]).filter(id=>{const row=db.prepare('SELECT rights_json v FROM tasks WHERE id=?').get(id);const list=row?listOf(parse(row.v)):null;return list&&!list.includes(tag.id)&&(to===null||list.includes(to));});
+    for(const id of back){const list=listOf(parse(db.prepare('SELECT rights_json v FROM tasks WHERE id=?').get(id).v));setList(db,id,was[id]??[...list.filter(item=>item!==to),tag.id]);}
+    return {kind:'tag+',set:change.tag_set,after:{id:tag.id,name:tag.name,color:tag.color,position:ids.indexOf(tag.id),back}};
+   }
    const back=(change.after.moved??[]).filter(id=>{const row=db.prepare(`SELECT ${column} v,deleted_at FROM tasks WHERE id=?`).get(id);return row&&(row.v??null)===(change.after.to??null);});
    for(const id of back)db.prepare(`UPDATE tasks SET ${column}=? WHERE id=?`).run(tag.id,id);
    return {kind:'tag+',set:change.tag_set,after:{id:tag.id,name:tag.name,color:tag.color,position:ids.indexOf(tag.id),back}};

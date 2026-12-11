@@ -24,8 +24,8 @@ export function taskSearchMatch(row, query, {tags, groups, nameOf, scriptsById} 
  const needle = textQuery(query);
  if(!needle)return true;
  const {task, facts, stage} = row;
- const tagName = field => {
-  const tag = tags?.byId?.get(task[field]);
+ const tagName = (field, id = task[field]) => {
+  const tag = tags?.byId?.get(id);
   return tag && (!tag.set || tag.set === field) ? tag.name : null;
  };
  const people = [task.editor, ...(task.gens ?? []), task.asset]
@@ -36,7 +36,7 @@ export function taskSearchMatch(row, query, {tags, groups, nameOf, scriptsById} 
  const values = [
   task.title, task.rename, task.note, task.novel, task.project, task.episodes,
   task.id ? '#'+task.id : null, group, ...people,
-  tagName('sheet'), tagName('style'), tagName('rights'), script?.title,
+  tagName('sheet'), tagName('style'), ...[task.rights ?? []].flat().map(id => tagName('rights', id)), script?.title,
   ...datesOf(task.week), ...datesOf(task.start), ...datesOf(task.due),
   task.week ? weekName(task.week) : null, STAGES[stage?.i ?? task.stage],
   task.delivered ? '已交付' : '未交付',

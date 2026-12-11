@@ -1017,7 +1017,7 @@ add({name:'tasks.candidates.build',kind:'change',title:'任务表：重拼候选
 
 add({name:'tasks.create',kind:'change',title:'任务表：新建一行',asker:'owner',card:false,
  summary:'新建一行任务。字段同页面的表单：剧名、原小说、集数、编辑、生成、资产师、组、制作周、开工、交付日、风格、版权、分表、剧本、项目。'+DIRECT,
- args:{fields:'要填的字段，键是字段名（title、novel、episodes、editor、gens、asset、group、week、start、due、style、rights、sheet、script、project），值是写的字'},
+ args:{fields:'要填的字段，键是字段名（title、novel、episodes、editor、gens、asset、group、week、start、due、style、rights、sheet、script、project），值是写的字；gens 和 rights 可以给几个（列表）'},
  plan:async(ctx,args)=>{
   const fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
   if(typeof fields.title!=='string'||!fields.title.trim())throw fail('invalid');
