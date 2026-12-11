@@ -40,6 +40,8 @@ This directory and `../../integrations/localminidrama` started from the source o
 
 Self-registration: `MUSE_SELF_REGISTRATION=closed` makes the `/register` page and form answer 403, so nobody can create a password account on their own (production since 2026-12-01). The login page hides the registration link. Feishu login, which creates an account on a member's first sign-in, and password login for existing accounts are unchanged. Unset or `open` keeps registration.
 
+Password form next to Feishu: with Feishu login configured, the login and register pages show only the Feishu button. `MUSE_FEISHU_KEEP_PASSWORD_LOGIN=on` also shows the username and password form there, so test accounts on the development site still sign in with a password (only the development site sets it). Password login and registration then follow their usual rules: `MUSE_SELF_REGISTRATION` and the development site's administrator-only rule still apply. Unset or `off` keeps the Feishu button alone; the gateway refuses to start with `on` together with `MUSE_FEISHU_ONLY_LOGIN=true`.
+
 Switches that need no secret, configuration file or server change are on by default. The others stay off until an operator configures them; the owner keeps the Flash split and the open catalog off:
 
 | Setting | Absent | Change |

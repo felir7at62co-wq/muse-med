@@ -16,7 +16,7 @@ const organizationProfile={name:'企业编剧',open_id:'ou_member',union_id:'on_
 const json=value=>new Response(JSON.stringify(value),{headers:{'content-type':'application/json'}});
 const cookieFrom=(response,name='__Host-muse')=>response.headers.getSetCookie().find(value=>value.startsWith(name+'='))?.split(';')[0];
 
-async function fixture(t,{enabled=true,appType='custom',tokenEndpointVersion,environment='production',publicOrigin=origin,fetchImpl}={}){
+async function fixture(t,{enabled=true,appType='custom',tokenEndpointVersion,environment='production',publicOrigin=origin,fetchImpl,keepPasswordLogin}={}){
  const root=await mkdtemp(join(tmpdir(),'muse-feishu-gateway-')),store=await openStore(join(root,'accounts.json'));
  const administrator=await store.create('ylk','fixture-password',{admin:true}),sessionStore=createMemorySessionStore();
  let time=Date.now();const now=()=>time,calls=[],codes=new Map(),tokens=new Map();
@@ -30,7 +30,7 @@ async function fixture(t,{enabled=true,appType='custom',tokenEndpointVersion,env
   assert.equal(url,'https://open.feishu.cn/open-apis/authen/v1/user_info');assert.equal(request.method,'GET');
   const profile=tokens.get(request.headers.authorization.slice('Bearer '.length));assert.ok(profile);return json({code:0,data:profile});
  };
- const server=createAccountServer({store,workspaceMode:'desktop',publicOrigin,sessionStore,now,devOnlyAdmin:false,environment,feishuLoginOptions:enabled?{config:{...config,appType,tokenEndpointVersion,redirectUri:publicOrigin+'/auth/feishu/callback'},fetchImpl:supplier}:{}});
+ const server=createAccountServer({store,workspaceMode:'desktop',publicOrigin,sessionStore,now,devOnlyAdmin:false,environment,keepPasswordLogin,feishuLoginOptions:enabled?{config:{...config,appType,tokenEndpointVersion,redirectUri:publicOrigin+'/auth/feishu/callback'},fetchImpl:supplier}:{}});
  const shutdown=installGatewayShutdown({accountServer:server,signals:new EventEmitter()});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base='http://127.0.0.1:'+server.address().port;
@@ -61,6 +61,21 @@ test('an unconfigured gateway keeps password login and omits Feishu actions',asy
  assert.match(markup,/飞书登录暂未启用/);assert.ok(!markup.includes('action="/auth/feishu/bind"'));
  const absent=await f.request('/auth/feishu/start');assert.equal(absent.status,303);assert.equal(absent.headers.get('location'),'/login');assert.equal(f.calls.length,0);
  const start=await f.request('/api/desktop-login/start',{method:'POST',body:new URLSearchParams({provider:'feishu'})}),attempt=await start.json();assert.equal(attempt.authorizeUrl,origin+'/desktop-login?attempt='+attempt.id);
+});
+
+test('MUSE_FEISHU_KEEP_PASSWORD_LOGIN=on keeps the password form next to Feishu login, and password login and registration work',async t=>{
+ const {resolveKeepPasswordLogin}=await import('./auth-policy.mjs');
+ assert.equal(resolveKeepPasswordLogin(undefined),false);assert.equal(resolveKeepPasswordLogin('off'),false);assert.equal(resolveKeepPasswordLogin('on'),true);
+ assert.throws(()=>resolveKeepPasswordLogin('true'),/MUSE_FEISHU_KEEP_PASSWORD_LOGIN must be on or off/);
+ const f=await fixture(t,{keepPasswordLogin:true}),entry=await f.request('/login'),markup=await entry.text();
+ assert.equal(entry.status,200);assert.match(markup,/使用飞书登录/);assert.match(markup,/<form action="\/login" method="post">/);assert.match(markup,/name="username"/);assert.match(markup,/name="password"/);assert.match(markup,/免费注册个人工作间/);
+ const register=await f.request('/register'),registerMarkup=await register.text();
+ assert.equal(register.status,200);assert.match(registerMarkup,/使用飞书登录/);assert.match(registerMarkup,/<form action="\/register" method="post">/);assert.match(registerMarkup,/注册并进入工作间/);
+ assert.equal((await f.identity(await f.passwordLogin())).username,'ylk');
+ const created=await f.request('/register',{method:'POST',body:new URLSearchParams({username:'qa-tester',password:'fixture-password'})});
+ assert.equal(created.status,303);assert.equal((await f.identity(cookieFrom(created))).username,'qa-tester');
+ const consent=await desktopConsent(f);assert.match(consent.markup,/使用飞书授权并登录此设备/);assert.match(consent.markup,/name="password"/);
+ assert.throws(()=>createAccountServer({store:f.store,publicOrigin:origin,sessionStore:createMemorySessionStore(),feishuOnlyLogin:true,keepPasswordLogin:true,feishuLoginOptions:{config}}),/Feishu-only login refuses the password form/);
 });
 
 test('a Feishu-enabled gateway retains the original approval URL for clients that do not request Feishu entry',async t=>{

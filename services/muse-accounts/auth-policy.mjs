@@ -14,6 +14,19 @@ export function resolveFeishuOnlyLogin(value,feishuEnabled){
 }
 
 /**
+ * Resolve whether the login and register pages keep the password form next to the Feishu login button (development site, 2026-12-12).
+ * Without Feishu login the form shows anyway.
+ * @param {string|undefined} value MUSE_FEISHU_KEEP_PASSWORD_LOGIN: omitted or `off` shows the Feishu button alone, `on` shows both.
+ * @returns {boolean} Whether the password form stays when Feishu login is configured.
+ * @throws {Error} Any other value.
+ */
+export function resolveKeepPasswordLogin(value){
+ if(value===undefined||value==='off')return false;
+ if(value==='on')return true;
+ throw Error('MUSE_FEISHU_KEEP_PASSWORD_LOGIN must be on or off');
+}
+
+/**
  * Resolve whether anyone may create a password account through `/register` (owner 2026-12-01: closed in production).
  * @param {string|undefined} value MUSE_SELF_REGISTRATION: omitted or `open` keeps registration, `closed` refuses it.
  * @returns {boolean} Whether `/register` creates accounts.
