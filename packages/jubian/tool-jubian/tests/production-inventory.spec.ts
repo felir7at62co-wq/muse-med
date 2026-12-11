@@ -116,7 +116,7 @@ it('recovers missing voice URLs only from active matching native details and pre
   expect(result.at(-2)).toMatchObject({ asset_id: 23, usable: false })
   expect(result.at(-1)).toMatchObject({ asset_id: 24, url: 'https://example.test/alternate.wav', usable: true })
   expect(paths).toEqual(['/aigc/asset/list', '/aigc/material/list',
-    ...[11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22].map(id => '/aigc/asset/' + id)])
+    ...[11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22].map(id => `/aigc/asset/${id}`)])
 })
 
 it('propagates an internal detail lookup failure instead of treating the voice as missing', async () => {
