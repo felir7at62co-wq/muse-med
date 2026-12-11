@@ -39,7 +39,7 @@ describe('the load report', () => {
     expect(lines[0]).toMatch(/^session-controller load, last 60 s: event loop delay p99 \d+\.\d ms, max \d+\.\d ms; /u)
     expect(lines[0]).toContain('Agents disposed for idleness 3; session/list calls 5;')
     expect(lines[0]).toMatch(
-      /JSON walks 2 taking \d+\.\d ms; GC \d+ pauses, longest \d+\.\d ms, major \d+\.\d ms; event loop busy \d+\.\d%$/u,
+      /JSON walks 2 taking \d+\.\d ms; GC \d+ pauses, longest \d+\.\d ms, major \d+\.\d ms; heap \d+ of \d+ MB; event loop busy \d+\.\d%$/u,
     )
 
     vi.advanceTimersByTime(60_000)

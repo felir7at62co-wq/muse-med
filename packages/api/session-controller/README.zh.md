@@ -119,7 +119,7 @@ Host 消费方可用 `selectModelIfCurrent(request, expected)` 替换已观察�
 | `listWorkSliceMs` | `16` | 列表工作时间片，单位为毫秒，取正整数；在完整条目之间检查 |
 | `idleAgentTtlMs` | `1800000` | 空闲 Web Agent 在最后一次使用后保持驻留的毫秒数，取整数；`0` 表示不因空闲而释放 |
 | `idleSweepIntervalMs` | `60000` | 两次空闲 Agent 清理之间的毫秒数，取正整数 |
-| `loadReportIntervalMs` | `60000` | 两条负载报告日志之间的毫秒数：事件循环延迟（99 分位和最大值）、因空闲回收的 Agent 数、`session/list` 调用次数、无损 JSON 遍历次数及耗时，以及垃圾回收（次数、最长一次、主回收合计毫秒）和事件循环这段时间的忙碌占比；`0` 不记录 |
+| `loadReportIntervalMs` | `60000` | 两条负载报告日志之间的毫秒数：事件循环延迟（99 分位和最大值）、因空闲回收的 Agent 数、`session/list` 调用次数、无损 JSON 遍历次数及耗时，以及垃圾回收（次数、最长一次、主回收合计毫秒）、V8 堆当前用量和上限（MB），和事件循环这段时间的忙碌占比；`0` 不记录 |
 | `maxIdleEvictionsPerSweep` | `8` | 一次清理因空闲最多回收的 Agent 个数，取正整数；其余的等下一次清理，最久没用的先回收。超过 `maxResidentAgents` 的 Agent 不受此限 |
 | `maxResidentAgents` | 不限 | 保持驻留的 Web Agent 数量上限，取正整数；超出时按最久未使用的顺序释放空闲 Agent |
 

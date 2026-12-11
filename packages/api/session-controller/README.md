@@ -119,7 +119,7 @@ A successful `selectModel` response acknowledges the recorded Session selection 
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
 | `idleAgentTtlMs` | `1800000` | Integral milliseconds an idle Web Agent stays resident after its last use; `0` disposes none for idleness |
 | `idleSweepIntervalMs` | `60000` | Positive integral milliseconds between idle Agent sweeps |
-| `loadReportIntervalMs` | `60000` | Integral milliseconds between one-line load reports in the log: event loop delay (99th percentile and maximum), Agents disposed for idleness, `session/list` calls, lossless JSON walks with their time, then garbage collections (count, longest one, milliseconds in major ones) and the share of the interval the event loop was busy; `0` logs none |
+| `loadReportIntervalMs` | `60000` | Integral milliseconds between one-line load reports in the log: event loop delay (99th percentile and maximum), Agents disposed for idleness, `session/list` calls, lossless JSON walks with their time, then garbage collections (count, longest one, milliseconds in major ones), the V8 heap in use with its limit in MB, and the share of the interval the event loop was busy; `0` logs none |
 | `maxIdleEvictionsPerSweep` | `8` | Positive integral count of Agents one sweep disposes for idleness; the rest wait for the next sweep, oldest first. Agents above `maxResidentAgents` are disposed regardless |
 | `maxResidentAgents` | unbounded | Positive integral count of Web Agents kept resident; idle ones above it are disposed least recently used first |
 

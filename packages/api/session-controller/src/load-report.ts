@@ -1,6 +1,7 @@
 /** One line a minute on how loaded the Host's main thread is, for the next time it stalls. */
 
 import { PerformanceObserver, constants, monitorEventLoopDelay, performance } from 'node:perf_hooks'
+import { getHeapStatistics } from 'node:v8'
 import type { Context } from '@deepseek-ai/cordis'
 import { takeJsonWalkStats } from '@deepseek-ai/dsh-util-values'
 
@@ -58,7 +59,8 @@ const milliseconds = (nanoseconds: number): number => Number.isFinite(nanosecond
 /**
  * Log, every `intervalMs`, the event loop delay (99th percentile and maximum), the Agents disposed for idleness, the
  * `session/list` calls, the lossless JSON walks with the time they took, then the garbage collections (count, longest one,
- * milliseconds in major ones) and the share of the interval the event loop was busy. The counters are plain integers, read
+ * milliseconds in major ones), the V8 heap in use with its limit, and the share of the interval the event loop was busy.
+ * The heap figures show how close the process runs to its limit. The counters are plain integers, read
  * and reset once per report; the delay histogram samples every 20 ms.
  * @param ctx - controller context; its fiber owns the timer and the histogram.
  * @param intervalMs - milliseconds between reports; `0` reports nothing.
@@ -87,10 +89,14 @@ export function mountLoadReport(ctx: Context, intervalMs: number, take: () => Lo
       const p99 = milliseconds(delay.percentile(99))
       const max = milliseconds(delay.max)
       delay.reset()
+      const heap = getHeapStatistics()
+      const heapMb = (bytes: number): number => Math.round(bytes / 2 ** 20)
       ctx.logger.info(`session-controller load, last ${Math.round(intervalMs / 1000)} s: event loop delay p99 ${p99.toFixed(1)} ms, `
         + `max ${max.toFixed(1)} ms; Agents disposed for idleness ${counts.evictions}; session/list calls ${counts.listCalls}; `
         + `JSON walks ${walks.calls} taking ${walks.milliseconds.toFixed(1)} ms; GC ${collected.pauses} pauses, longest `
-        + `${collected.longestMs.toFixed(1)} ms, major ${collected.majorMs.toFixed(1)} ms; event loop busy ${(100 * (Number.isFinite(busy) ? busy : 0)).toFixed(1)}%`)
+        + `${collected.longestMs.toFixed(1)} ms, major ${collected.majorMs.toFixed(1)} ms; `
+        + `heap ${heapMb(heap.used_heap_size)} of ${heapMb(heap.heap_size_limit)} MB; `
+        + `event loop busy ${(100 * (Number.isFinite(busy) ? busy : 0)).toFixed(1)}%`)
     }, intervalMs)
     timer.unref()
     return () => {
