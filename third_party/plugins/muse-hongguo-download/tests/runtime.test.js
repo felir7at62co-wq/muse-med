@@ -323,9 +323,9 @@ test('open-engine encrypted media uses FFmpeg without Python and validates the r
   assert.equal(f.calls[0].argv[0], f.settings.ffmpegExecutable);
   assert.equal(f.resolutions.length, 2);
   assert.equal(JSON.stringify(result).includes(key), false);
-  for (const media of [{ quality: '1080p' }, { expectedWidth: 1920, expectedHeight: 1080 }, { expectedDuration: 30 }]) {
+  for (const [media, code] of [[{ quality: '1080p' }, 'invalid_media'], [{ expectedWidth: 1920, expectedHeight: 1080 }, 'invalid_media'], [{ expectedDuration: 30 }, 'shorter_than_stated']]) {
     const mismatch = fixture([{ stdout: probe() }]);
-    await assert.rejects(mismatch.process({ encryption: null, ...media }, paths()), { code: 'invalid_media' });
+    await assert.rejects(mismatch.process({ encryption: null, ...media }, paths()), { code });
     assert.equal(mismatch.calls.length, 1);
   }
 });
@@ -503,6 +503,7 @@ test('ByteVC2 requires source duration and dimensions and refuses shortened conv
     if (conversion) handle.done = writeFile(local.outputPath, 'converted H264 video').then(() => ({ exitCode: 0, signal: null }));
     return handle;
   };
-  await assert.rejects(f.process({ ...byteMedia, expectedDuration: 50, encryption: null }, local), { code: 'invalid_media' });
+  await assert.rejects(f.process({ ...byteMedia, expectedDuration: 50, encryption: null }, local),
+    error => error.code === 'shorter_than_stated' && error.expectedDurationSeconds === 50 && error.durationSeconds < 49 && /可能没下全；没有交付/.test(error.message));
   await assert.rejects(readFile(local.outputPath), { code: 'ENOENT' });
 });

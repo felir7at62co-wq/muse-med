@@ -1,4 +1,4 @@
-/** Hongguo tools belong to each creative preset, with no global or minimal contribution. */
+/** Hongguo tools belong to each creative preset, with no global or minimal contribution; the App search service stays in their group. */
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -14,6 +14,12 @@ interface PresetRow {
   readonly config?: Hongguo.HongguoConfig
 }
 
+interface PresetGroup {
+  readonly id?: string
+  readonly isolate?: Readonly<Record<string, boolean>>
+  readonly config?: readonly PresetRow[]
+}
+
 it('activates four Hongguo tools in every creative preset and leaves minimal unchanged', async () => {
   const ctx = new Context()
   try {
@@ -22,10 +28,15 @@ it('activates four Hongguo tools in every creative preset and leaves minimal unc
     for (const preset of ['standard', 'ptc', 'cordis', 'short-drama', 'short-drama-v2', 'creation', 'minimal']) {
       const rows = parseYaml(readFileSync(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8'), {
         customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => ({ __jsExpr: value }) }],
-      }) as PresetRow[]
-      const row = rows.find(candidate => candidate.id === 'muse-hongguo-search')
-      if (preset === 'minimal') expect(row).toBeUndefined()
-      else expect(row?.name, preset).toBe('muse-hongguo-search')
+      }) as PresetGroup[]
+      const group = rows.find(candidate => candidate.id === 'hongguo')
+      const row = group?.config?.find(candidate => candidate.id === 'muse-hongguo-search')
+      if (preset === 'minimal') expect(group).toBeUndefined()
+      else {
+        expect(row?.name, preset).toBe('muse-hongguo-search')
+        expect(group?.isolate, preset).toEqual({ hongguoAppSearch: true })
+        expect(group?.config?.map(candidate => candidate.id), preset).toEqual(['muse-hongguo-search', 'muse-hongguo-download'])
+      }
       const key = {}
       const scope = createScope(ctx, key)
       try {

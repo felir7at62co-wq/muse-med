@@ -1033,6 +1033,36 @@ test('a failed download still names the probable previews among its verified epi
   assert.match(result.previewNotice, /^「标题101」第 1–[56] 集（共 [56] 集）实际下到的比红果标的时长短很多/u);
 });
 
+/** Give each media option the length Hongguo states for its episode, as the open engine does. */
+function stating(f, stated) {
+  const source = f.client.source.videoUrls.bind(f.client.source);
+  f.client.source.videoUrls = async (...args) => {
+    const urls = await source(...args);
+    for (const [vid, media] of urls) media.expectedDuration = stated[Number(vid.split('v').at(-1)) - 1];
+    return urls;
+  };
+}
+
+test('the length Hongguo states for the media is recorded per episode when the catalog states none', async t => {
+  const f = await fixture(t, { count: 2, processMedia: measured([54.05, 48.8]) });
+  stating(f, [54, 49]);
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.items[0].episodes.map(episode => [episode.durationSeconds, episode.expectedDurationSeconds, episode.previewSuspected]), [[54.05, 54, false], [48.8, 49, false]]);
+  assert.equal(result.previewNotice, undefined);
+});
+
+test('an episode shorter than Hongguo states is not delivered and the failure names both lengths', async t => {
+  const f = await fixture(t, { count: 1 });
+  stating(f, [64]);
+  f.client.processMedia = async () => { throw Object.assign(new DownloadError('shorter_than_stated', '视频比红果标的时长短'), { expectedDurationSeconds: 64, durationSeconds: 41.24 }); };
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.deepEqual([result.ok, result.code, result.retryable, result.completedEpisodes[0].count], [false, 'shorter_than_stated', false, 0]);
+  assert.equal(result.message, '「标题101」第 1 集红果标 64 秒，实际只拿到 41.2 秒，比标的短，可能没下全，这一集没有交付；未完成文件已清理，已下好的集照常保留。');
+  assert.deepEqual(result.failedEpisodes, [{ seriesId: '101', episode: 1, code: 'shorter_than_stated', expectedDurationSeconds: 64, durationSeconds: 41.24 }]);
+  assert.equal(result.previewNotice, undefined);
+});
+
 test('reads the Hongguo IDs a path\'s folder names carry and refuses another drama\'s folder', () => {
   const right = '7700468605485337662', wrong = '7700468605485337663';
   assert.deepEqual(folderSeriesIds(`/work/剧名-hongguo-${wrong}/原片`), [wrong]);

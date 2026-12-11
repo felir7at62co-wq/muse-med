@@ -278,7 +278,10 @@ export function createMediaProcessor(subprocess, config, dependencies = {}) {
       if (bytevc2 && (video.codec_name !== 'h264' || JSON.parse(probeText).streams.some(stream => stream.codec_type === 'audio' && stream.codec_name !== 'aac'))) throw failure('convert');
       if (media.expectedWidth && media.expectedHeight && (video.width !== media.expectedWidth || video.height !== media.expectedHeight)) throw failure('probe');
       if (media.quality !== undefined && media.quality !== 'auto' && Math.min(video.width, video.height) < (media.quality === '1080p' ? 1080 : 720)) throw failure('probe');
-      if (media.expectedDuration && durationSeconds < media.expectedDuration - Math.max(1, media.expectedDuration * .01)) throw failure('probe');
+      if (media.expectedDuration && durationSeconds < media.expectedDuration - Math.max(1, media.expectedDuration * .01)) {
+        throw Object.assign(new DownloadError('shorter_than_stated', '视频比红果标的时长短，可能没下全；没有交付，未完成文件已清理', { sourceStage: 'probe', retryable: false }),
+          { expectedDurationSeconds: media.expectedDuration, durationSeconds });
+      }
       const decoded = await run([executables.ffmpegExecutable, '-v', 'error', '-xerror', '-err_detect', 'explode',
         '-protocol_whitelist', 'file,pipe', '-i', processedPath, '-map', '0:v?', '-map', '0:a?', '-f', 'null', '-'], 'ignore', 'decode');
       if (decoded.trim()) throw failure('decode');

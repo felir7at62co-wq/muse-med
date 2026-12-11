@@ -295,24 +295,30 @@
     ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
     ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
 
-# Public Hongguo metadata tools register only inside this creative preset.
-- id: muse-hongguo-search
-  name: muse-hongguo-search
-
 - id: muse-qimao-data
   name: muse-qimao-data
 
 - id: muse-source-research
   name: muse-source-research
 
-# Download tools resolve media output inside the active conversation workspace.
-- id: muse-hongguo-download
-  name: muse-hongguo-download
+# Public Hongguo metadata tools register only inside this creative preset, and download tools resolve media output
+# inside the active conversation workspace. hongguo_search answers from the download engine's Hongguo App search,
+# which stays inside this group.
+- id: hongguo
+  name: cordis:group
+  group: true
+  isolate:
+    hongguoAppSearch: true
   config:
-    quality: auto
-    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
-    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
-    bytevc2Executable: !!js process.env.MUSE_HONGGUO_BYTEVC2_PATH || ''
+    - id: muse-hongguo-search
+      name: muse-hongguo-search
+    - id: muse-hongguo-download
+      name: muse-hongguo-download
+      config:
+        quality: auto
+        ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
+        ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
+        bytevc2Executable: !!js process.env.MUSE_HONGGUO_BYTEVC2_PATH || ''
 
 - id: muse-reverse-tools
   name: muse-reverse-tools

@@ -225,7 +225,11 @@ export class HongguoMerger {
       let facts;
       try { facts = await validate({ expectedDuration, expectedWidth: width, expectedHeight: height }, { inputPath: merged,
         outputPath: join(stage, 'unused.part'), workspace: stage, signal }); }
-      catch (error) { if (error.code === 'cleanup_unconfirmed') throw retain(); throw error; }
+      catch (error) {
+        if (error.code === 'cleanup_unconfirmed') throw retain();
+        if (error.code === 'shorter_than_stated') fail('merge_duration', '合并时长与所选分集不一致；没有发布截断或重复结果');
+        throw error;
+      }
       const durationTolerance = Math.min(config.mergeDurationToleranceMs / 1000, Math.max(2 / config.mergeFrameRate, expectedDuration * .01));
       if (Math.abs(facts.durationSeconds - expectedDuration) > durationTolerance) fail('merge_duration', '合并时长与所选分集不一致；没有发布截断或重复结果');
       if (actualMode === 'compatible' && facts.videoCodec !== 'h264') fail('merge_failed', '兼容合并结果不是 H.264');

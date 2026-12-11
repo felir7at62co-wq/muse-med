@@ -429,11 +429,13 @@ export class HongguoDownloadClient {
               let saved;
               try { saved = await this.saveEpisode(media, path, workerSignal, checkpoint.directory, refresh); }
               catch (error) {
-                if (!workerSignal.aborted) failedEpisodes.push({ seriesId: catalog.seriesId, episode: episode.index, code: error.code ?? 'operation_failed' });
-                throw error;
+                const short = error.code === 'shorter_than_stated';
+                if (!workerSignal.aborted) failedEpisodes.push({ seriesId: catalog.seriesId, episode: episode.index, code: error.code ?? 'operation_failed',
+                  ...(short ? { expectedDurationSeconds: error.expectedDurationSeconds, durationSeconds: error.durationSeconds } : {}) });
+                throw short ? shorterThanStated(catalog, episode, error) : error;
               }
               state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid,
-                episode: { index: episode.index, title: episode.title, path, ...saved, ...catalogFacts(catalog, episode) } }); downloaded++;
+                episode: { index: episode.index, title: episode.title, path, ...saved, ...catalogFacts(catalog, episode, undefined, media) } }); downloaded++;
               await persist();
               await observer.onProgress?.(progress());
             };
@@ -564,12 +566,27 @@ export function completedRanges(plans, completed) {
  * @param catalog - The series catalog of this request.
  * @param episode - The catalog episode.
  * @param record - An earlier verified record of the episode, when it is reused.
+ * @param media - The media option a fresh download used; the length Hongguo states for it stands in when the catalog has none.
  * @returns The catalog duration in seconds and whether the Hongguo website opens the episode, each null when unknown.
  */
-function catalogFacts(catalog, episode, record = {}) {
+function catalogFacts(catalog, episode, record = {}, media = {}) {
   return catalog.fromReceipt
     ? { expectedDurationSeconds: record.expectedDurationSeconds ?? null, webAvailable: record.webAvailable ?? episode.webAvailable ?? null }
-    : { expectedDurationSeconds: episode.durationSeconds ?? null, webAvailable: episode.webAvailable ?? null };
+    : { expectedDurationSeconds: episode.durationSeconds ?? media.expectedDuration ?? null, webAvailable: episode.webAvailable ?? null };
+}
+
+/**
+ * The failure of an episode that came out shorter than Hongguo states, naming the episode and both lengths for the user.
+ * @param catalog - The series catalog.
+ * @param episode - The catalog episode.
+ * @param error - The media check's `shorter_than_stated` failure, carrying both lengths.
+ * @returns A non-retryable error saying that the episode was not delivered.
+ */
+function shorterThanStated(catalog, episode, error) {
+  const seconds = value => Math.round(value * 10) / 10;
+  return new DownloadError('shorter_than_stated', `「${catalog.title}」第 ${episode.index} 集红果标 ${seconds(error.expectedDurationSeconds)} 秒，`
+    + `实际只拿到 ${seconds(error.durationSeconds)} 秒，比标的短，可能没下全，这一集没有交付；未完成文件已清理，已下好的集照常保留。`,
+    { sourceStage: 'probe', retryable: false });
 }
 
 /**
