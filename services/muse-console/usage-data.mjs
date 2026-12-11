@@ -74,7 +74,14 @@ function addCharge(map,key,charge){
 }
 
 /** Summary rows as figures; `extra` carries what the charges say about the same key. */
-const figures=(rows,extra,{partial=false}={})=>(rows??[]).map(row=>{
+/**
+ * Ledger summary rows as the pages show them.
+ * @param {object[]|undefined} rows Rows of `/summary`.
+ * @param {Map<string,object>} [extra] What the charges themselves added up to, by the same key.
+ * @param {{partial?:boolean}} [options] Whether `extra` covers only part of the window.
+ * @returns {{key:string,calls:number,fen:number,held:number,estimated:boolean,unpriced:boolean,someUnpriced:boolean,units:{kind:string,value:number,partial:boolean}[]}[]} Figures.
+ */
+export const figures=(rows,extra,{partial=false}={})=>(rows??[]).map(row=>{
  const more=extra?.get(row.key),unpriced=row.unpriced??more?.unpriced??0,priced=row.priced??more?.priced??0;
  const units=Number.isFinite(row.units)&&UNITS[row.key]?[{kind:row.key,value:row.units,partial:false}]
   :more?[...more.units].map(([kind,value])=>({kind,value,partial})):[];
@@ -98,11 +105,21 @@ function usageRows(items,rows){
   return sum?{...row,wallet:{...row.wallet,spent:sum.spent/10_000,held:sum.held/10_000}}:row;
  });
 }
-// Every service of the ledger gets a row (owner 12-04: 转高清 is a service of its own); one without charges in the window
-// is `idle`. A window with no charges at all keeps no rows, so the page says there is nothing.
-const allServices=list=>list.length?[...list,...SERVICES.filter(([id])=>!list.some(item=>item.key===id))
+/**
+ * Every service of the ledger gets a row (owner 12-04: 转高清 is a service of its own); one without charges in the window
+ * is `idle`. A window with no charges at all keeps no rows, so the page says there is nothing.
+ * @param {object[]} list `figures` of the services that have charges.
+ * @returns {object[]} The same rows followed by an idle row for each service without any.
+ */
+export const allServices=list=>list.length?[...list,...SERVICES.filter(([id])=>!list.some(item=>item.key===id))
  .map(([id])=>({key:id,calls:0,fen:0,held:0,estimated:false,unpriced:false,someUnpriced:false,units:[],idle:true}))]:list;
-const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id===kind);return i<0?99:i;};return at(a.key)-at(b.key)||b.fen-a.fen;};
+/**
+ * The order the pages list services in; a kind they do not know comes last, most money first.
+ * @param {{key:string,fen:number}} a One service row.
+ * @param {{key:string,fen:number}} b Another.
+ * @returns {number} Sort order.
+ */
+export const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id===kind);return i<0?99:i;};return at(a.key)-at(b.key)||b.fen-a.fen;};
 
 /**
  * Everything one 用量 page shows.

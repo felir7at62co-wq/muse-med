@@ -201,13 +201,13 @@ test('a reopened stream first hears what changed since its last event, and the c
 test('a page region alone is the same markup as in the full page, and the live script is allowed and served',async()=>{
  const app=await serve();
  try{
-  const full=await app.get('own','/console/records?range=today');
+  const full=await app.get('own','/console/records?kind=language&range=today');
   assert.match(full.headers.get('content-security-policy'),/script-src 'self'/);assert.match(full.headers.get('content-security-policy'),/connect-src 'self'/);
   const html=await full.text(),src=/<script src="([^"]+live\.js\?v=[0-9a-f]+)" defer>/.exec(html)?.[1];
   assert.ok(src,'the page loads the live script');
   const script=await app.get(null,src);
   assert.equal(script.status,200);assert.match(script.headers.get('cache-control'),/immutable/);assert.match(await script.text(),/EventSource/);
-  for(const [path,parts] of [['/console/records?range=today',['stats','rows','at']],['/console/admin',['month','stats','tree']]]){
+  for(const [path,parts] of [['/console/records?kind=language&range=today',['stats','rows','at']],['/console/admin',['month','stats','tree']]]){
    const page=await (await app.get('own',path)).text();
    for(const part of parts){
     const alone=await (await app.get('own',path+(path.includes('?')?'&':'?')+'part='+part)).text();

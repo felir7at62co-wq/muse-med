@@ -376,7 +376,7 @@ test('生成记录 switches between 语言, 图片 and 视频, each seeing the s
  const app=await serve({jobs});
  try{
   const page=async(who,path)=>(await app.get(who,'/console/records'+path)).text();
-  const language=await page('own','?range=today');
+  const language=await page('own','?kind=language&range=today');
   assert.match(language,/aria-label="种类"/);assert.match(language,/=cmd/);assert.doesNotMatch(language,/class="row rec job"/,'language is unchanged');
   const images=await page('own','?kind=image&range=today');
   assert.match(images,/<a href="[^"]*kind=image[^"]*" aria-current="page">图片<\/a>/);
@@ -464,9 +464,9 @@ test('members see only their own usage and records, and none of the management p
   assert.equal((await app.get('c','/console/server')).status,403);
   const ownLedger=await app.get('c','/console/quota');
   assert.equal(ownLedger.status,303);assert.equal(ownLedger.headers.get('location'),'/console/usage/person','a member lands on their own 用量');
-  const records=await (await app.get('c','/console/records?range=today')).text();
+  const records=await (await app.get('c','/console/records?kind=language&range=today')).text();
   assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);assert.doesNotMatch(records,/=cmd/);
-  assert.match(await (await app.get('own','/console/records?range=today')).text(),/=cmd/);
+  assert.match(await (await app.get('own','/console/records?kind=language&range=today')).text(),/=cmd/);
   const csv=await (await app.get('c','/console/records.csv?range=today&account=u4')).text();
   assert.equal(csv.trim().split('\n').length,1);
  }finally{await app.close();}
@@ -1057,7 +1057,7 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
   assert.match(html,/<div class="nav" id="console-nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
   // 用量 lists the ledger's 部门 → 组 → 人 (owner 11-29), so the department line under each name is on 生成记录.
-  const records=await (await app.get('own','/console/records?range=today')).text();
+  const records=await (await app.get('own','/console/records?kind=language&range=today')).text();
   assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
  }finally{await app.close();}
 });
@@ -2798,6 +2798,52 @@ test('a downloaded script gives each episode one heading, and the download says 
  }finally{await app.close();}
 });
 
+test('生成记录 opens on one row per person with the services they used, and a person\'s calls show what they made',async()=>{
+ const ref='go_'+'a'.repeat(24)+'_0';
+ const media={sign:async(session,refs,size)=>new Map(refs.map(item=>[item,{url:`https://files.example/${size}/${item}`,kind:'image'}]))};
+ const app=await serve({media,jobs:[{id:'i1',account:'u3',ago:3_600_000,outputs:[{ref,kind:'image'}]}]});
+ try{
+  const everyone=await app.get('own','/console/records?range=7d');
+  assert.match(everyone.headers.get('content-security-policy'),/img-src 'self' https:/);
+  const list=await everyone.text();
+  assert.match(list,/<a class="row rp-p" href="\/console\/records\?range=7d&amp;person=u3">[^]*?&lt;丙&gt;[^]*?语言模型 9 次[^]*?¥700\.00/);
+  assert.match(list,/href="\/console\/records\?range=7d&amp;person=u4"/);
+  const calls=await (await app.get('own','/console/records?range=7d&person=u3')).text();
+  assert.match(calls,/← 生成记录/);
+  assert.match(calls,/<a class="btn" href="\/console\/usage\/person\?id=u3&amp;range=7d">用量<\/a>/);
+  assert.doesNotMatch(calls,/>成功</,'a call that worked says nothing');
+  assert.match(calls,/class="line idle"[^]*?去字幕/,'a service nobody used keeps its row, as on 用量');
+  assert.ok(calls.indexOf('语言模型')<calls.indexOf('生图')&&calls.indexOf('生图')<calls.indexOf('视频'),'the services stand in the usage pages\' order');
+  assert.match(calls,/<span>exa<\/span>[^]*?未定价/,'a service without pictures comes from the ledger');
+  assert.match(calls,new RegExp(`<a class="rp-shot" href="https://files.example/full/${ref}" target="_blank"[^>]*><img src="https://files.example/thumb/${ref}"`));
+  assert.doesNotMatch(calls,/<span>seedance/,'image and video calls come from the job copy, so the ledger\'s are not listed twice');
+  const images=await (await app.get('own','/console/records?range=7d&person=u3&service=image')).text();
+  assert.match(images,/<span>gpt-image-2\.6/);assert.doesNotMatch(images,/<span>exa|<span>deepseek-v4/);
+  const mine=await (await app.get('c','/console/records?range=7d')).text();
+  assert.match(mine,/<h1>&lt;丙&gt;<\/h1>/,'someone who only sees themself lands on their own calls');
+  assert.doesNotMatch(mine,/← 生成记录|person=u4/);
+  assert.doesNotMatch(await (await app.get('c','/console/records?range=7d&person=u4')).text(),/>丁</);
+ }finally{await app.close();}
+});
+
+test('生成记录 keeps what service accounts used, as one 系统 row that opens nothing',async()=>{
+ const fake=createFakeLedger(),row=(key,calls,fen)=>({key,calls,fen,micros:fen*10_000,held_fen:0,estimated:0,priced:calls,unpriced:0});
+ const ledger={...fake,credit:async(session,path,options)=>{
+  const url=new URL(path,'http://ledger'),by=url.searchParams.get('by'),who=url.searchParams.get('who');
+  if(by==='kind'&&who?.startsWith('svc-'))return {status:200,body:{by,rows:[row('embedding',5,300)]}};
+  const answer=await fake.credit(session,path,options);
+  if(by!=='account')return answer;
+  return {...answer,body:{...answer.body,rows:[...answer.body.rows,row('svc-kb-embedding',5,300),row('svc-other',5,300)]}};
+ }};
+ const app=await serve({ledger});
+ try{
+  const list=await (await app.get('own','/console/records?range=7d')).text();
+  assert.match(list,/<div class="row rp-p"><span class="who">[^]*?<b>系统<\/b>[^]*?10 次[^]*?¥6\.00/);
+  assert.doesNotMatch(list,/账号 svc|person=svc|person=system/);
+  assert.doesNotMatch(await (await app.get('c','/console/records?range=7d')).text(),/系统<\/b>/);
+ }finally{await app.close();}
+});
+
 test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
  const app=await serve();
  try{
@@ -3373,7 +3419,7 @@ test('empty lists say what is missing and offer the next step',async()=>{
   assert.match(calls,/当前筛选下没有连接器记录/);
   assert.match(calls,/href="\/console\/connectors\/calls"[^>]*>清除筛选/);
 
-  const records=await (await app.get('c','/console/records?range=today&model=nothing')).text();
+  const records=await (await app.get('c','/console/records?kind=language&range=today&model=nothing')).text();
   assert.match(records,/当前筛选下没有生成记录/);
   assert.match(records,/href="[^"]*\/console\/records[^"]*"[^>]*>清除筛选/);
  }finally{await app.close();}
@@ -3559,7 +3605,7 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
   assert.match(feedback,/<div class="card fd"[^]*?&lt;丙&gt;[^<]*<span class="tag">已停用<\/span>/,'the detail');
 
   // 生成记录: the who column carries the mark; the tokens still show, and a live account has none.
-  const records=await (await app.get('own','/console/records?range=today')).text();
+  const records=await (await app.get('own','/console/records?kind=language&range=today')).text();
   const recordRows=records.split('<div class="row rec').slice(1);
   const recordOf=name=>recordRows.find(row=>row.includes(name));
   assert.match(recordOf('&lt;丙&gt;'),/&lt;丙&gt;[^]*?<span class="tag">已停用<\/span>/);

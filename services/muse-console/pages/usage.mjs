@@ -85,16 +85,25 @@ const ledgerFen=value=>value===null||value===undefined?'—':yuanCents(value/100
 const KIND_COLOR={chat:'var(--k-language)',image:'var(--k-image)',video:'var(--k-video)'};
 const unitNumber=(kind,value)=>{const unit=UNITS[kind],shown=unit?.per?Math.round(value/unit.per*10)/10:Math.round(value);return kind==='chat'?tokenText(shown):number(shown);};
 
-/** The figure next to the money: tokens for chat (the console's own request records), the unit of the service where the ledger charges were read, else calls. */
-function usedText(item,{kind=null,tokens=null}={}){
+/**
+ * The figure next to the money: tokens for chat (the console's own request records), the unit of the service where the ledger charges were read, else calls.
+ * @param {{key:string,calls:number,units:{kind:string,value:number,partial:boolean}[]}} item Figures of a row.
+ * @param {{kind?:string|null,tokens?:{total:number,models:Map<string,number>}|null}} [options] `kind` is `model` for a row of the model card, `tokens` the chat tokens of the window.
+ * @returns {string} Text, not escaped.
+ */
+export function usedText(item,{kind=null,tokens=null}={}){
  const id=kind??item.key;
  if(id==='chat'&&tokens?.total)return tokenText(tokens.total)+' tokens';
  if(kind==='model'&&tokens?.models?.has(item.key))return tokenText(tokens.models.get(item.key))+' tokens';
  const parts=item.units.filter(unit=>UNITS[unit.kind]&&unit.value>0).map(unit=>(unit.partial?'至少 ':'')+unitNumber(unit.kind,unit.value)+' '+UNITS[unit.kind].word);
  return parts.length?parts.join(' · '):number(item.calls)+' 次';
 }
-/** The money: 未定价 when nothing was priced, 估 only on an estimate, 占 for money held for calls still running. */
-function moneyText(item){
+/**
+ * The money: 未定价 when nothing was priced, 估 only on an estimate, 占 for money held for calls still running.
+ * @param {{fen?:number|null,held?:number|null,estimated?:boolean,unpriced?:boolean,someUnpriced?:boolean}} item Figures of a row.
+ * @returns {string} HTML.
+ */
+export function moneyText(item){
  if(item.unpriced)return '未定价';
  const base=ledgerFen(item.fen)+(item.estimated?' <small class="est">估</small>':'');
  return base+(item.held?` <small class="est">占 ${escape(ledgerFen(item.held))}</small>`:'')+(item.someUnpriced?' <small class="est">含未定价</small>':'');
@@ -114,6 +123,8 @@ const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
 const noData='<p class="note" style="padding:10px 16px">没有记录</p>';
 // ---- One person ----
 const colorOf=kind=>KIND_COLOR[kind]??'var(--k-other)';
+/** The colour a paid service has on every page. @param {string} kind Ledger charge kind. @returns {string} CSS colour. */
+export const serviceColor=colorOf;
 // The services the day chart tells apart, in this order; the rest share one grey series.
 const DAY_SERIES=[{id:'chat',label:'语言模型',color:colorOf('chat')},{id:'image',label:'生图',color:colorOf('image')},{id:'video',label:'视频',color:colorOf('video')},{id:'other',label:'其他',color:colorOf('other')}];
 const chartCard=(title,series,kinds,format,keys=[])=>`<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>${title}</b><span class="sp"></span>${keys.map(kind=>`<span class="leg"><span class="sw" style="background:${kind.color}"></span>${kind.label}</span>`).join('')}</div>${stackedChart(series,{kinds,format})}</div>`;
@@ -129,9 +140,15 @@ function personCharts(daily){
  return (spent.length?chartCard('每天花费',money,spent,ledgerFen,spent):'')
   +(tokens.some(item=>item.tokens>0)?chartCard('每天聊天 tokens',tokens,[{id:'tokens',label:'tokens',color:colorOf('chat')}],value=>value?tokenText(value):'0'):'');
 }
-// One breakdown as a card of rows: the name and how much was used, a bar against the largest amount, and the money; a
-// service with nothing in the range stays in its place, faded.
-function breakdownCard(title,list,{color,used,label=item=>escape(item.key??'—')}){
+/**
+ * One breakdown as a card of rows: the name and how much was used, a bar against the largest amount, and the money; a
+ * service with nothing in the range stays in its place, faded.
+ * @param {string} title Card heading.
+ * @param {Array<{key:string,fen:number,idle?:boolean}>} list Rows, the first 30 shown.
+ * @param {{color:(item:object)=>string,used:(item:object)=>string,label?:(item:object)=>string}} how Each row's bar colour, how much it used, and its name as HTML.
+ * @returns {string} HTML, empty without rows.
+ */
+export function breakdownCard(title,list,{color,used,label=item=>escape(item.key??'—')}){
  if(!list.length)return '';
  const shown=list.slice(0,30),lead=Math.max(...shown.map(item=>item.fen||0),0);
  const line=item=>item.idle?`<div class="line idle"><span class="rbody"><span class="rline"><b>${label(item)}</b></span><span class="sb"></span></span><span class="rnum"><b>—</b></span></div>`

@@ -174,12 +174,12 @@ test('生成记录 · 语言 shows the chat money of exactly the filtered people
  const app=await serve({credit});
  const cell=html=>/<div class="stat"><span class="sl">聊天 · 花费[^]*?<\/div>/.exec(html)?.[0]??'';
  try{
-  const everyone=await app.page('u0','/console/records?range=today');
+  const everyone=await app.page('u0','/console/records?kind=language&range=today');
   assert.match(everyone,/class="stats s5"/);
   assert.match(cell(everyone),/¥1,234\.50/);assert.match(cell(everyone),/钱以账本为准/);assert.doesNotMatch(cell(everyone),/冻结中|未定价/);
   assert.deepEqual(calls.map(path=>new URL(path,'http://gateway').searchParams.get('who')),['all'],'no filter: one read of everyone the viewer may see');
   calls.length=0;
-  const dept=await app.page('u0','/console/records?range=today&dept=p1');
+  const dept=await app.page('u0','/console/records?kind=language&range=today&dept=p1');
   assert.deepEqual(calls.map(path=>new URL(path,'http://gateway').searchParams.get('who')).sort(),['uA','uB'],'a 部门 reads its own people, never the gateway\'s dept:');
   assert.match(cell(dept),/¥3\.01/,'chat only, the image money left out, rounded once');assert.match(cell(dept),/冻结中 ¥0\.50/);assert.match(cell(dept),/2 次未定价/);
   assert.deepEqual((await app.api('u0','records?range=today&dept=p1')).spend,{chatFen:301,heldFen:50,unpriced:2,error:null});
@@ -189,7 +189,7 @@ test('生成记录 · 语言 shows the chat money of exactly the filtered people
   await app.page('u0','/console/records?range=today&kind=image');
   assert.deepEqual(calls,[],'图片 and 视频 carry their own money');
   assert.ok(!('spend' in await app.api('u0','records?range=today&kind=image')));
-  const refused=cell(await app.page('u0','/console/records?range=today&person=uC'));
+  const refused=cell(await app.page('u0','/console/records?kind=language&range=today&person=uC'));
   assert.match(refused,/<span class="sv">—<\/span>/);assert.match(refused,/账本不让看这个人/);assert.doesNotMatch(refused,/¥/,'a refused read is not ¥0');
   down=true;
   // A window not read in the last 30 seconds asks the ledger again (timing.mjs reuses one that was).
@@ -208,7 +208,7 @@ test('生成记录 filters every kind by the shared bar, shows the short 部门 
    assert.match(html,/<select name="provider" aria-label="线路">/,'线路 stays next to the shared bar');
    assert.match(html,/<input type="hidden" name="kind" value="[a-z]+">/);
   }
-  const language=await app.page('u0','/console/records?range=today&dept=p1');
+  const language=await app.page('u0','/console/records?kind=language&range=today&dept=p1');
   assert.match(language,/chat-uA/);assert.match(language,/chat-uB/);assert.doesNotMatch(language,/chat-uC|chat-uE/);
   assert.match(language,/<b class="nm">乙<\/b><span title="企业（根部门） \/ 一部 \/ 编剧组">一部 · 甲组<\/span>/);
   const images=await app.page('u0','/console/records?range=today&kind=image&group=g3');
@@ -217,10 +217,10 @@ test('生成记录 filters every kind by the shared bar, shows the short 部门 
   assert.match(combined,/提示-uD/);assert.doesNotMatch(combined,/提示-uC/);
   assert.doesNotMatch(await app.page('u0','/console/records?range=7d&kind=image&dept=p2&model=img-uA'),/class="row rec job"/,'the page\'s own and the shared filter combine');
   // Older links: department and account.
-  assert.match(await app.page('u0','/console/records?range=today&account=uC'),/chat-uC/);
-  assert.doesNotMatch(await app.page('u0','/console/records?range=today&account=uC'),/chat-uD/);
-  assert.doesNotMatch(await app.page('u0','/console/records?range=today&department=p2'),/chat-uA/);
-  assert.match(await app.page('u0','/console/records?range=month'),/aria-current="page">本月<\/a>/,'records take the usage ranges too');
+  assert.match(await app.page('u0','/console/records?kind=language&range=today&account=uC'),/chat-uC/);
+  assert.doesNotMatch(await app.page('u0','/console/records?kind=language&range=today&account=uC'),/chat-uD/);
+  assert.doesNotMatch(await app.page('u0','/console/records?kind=language&range=today&department=p2'),/chat-uA/);
+  assert.match(await app.page('u0','/console/records?kind=language&range=month'),/aria-current="page">本月<\/a>/,'records take the usage ranges too');
   // The switch and the paging links keep the filter; the rows fragment honours it.
   assert.match(language,/href="[^"]*kind=image[^"]*dept=p1[^"]*"|href="[^"]*dept=p1[^"]*kind=image[^"]*"/);
   const rows=await app.page('u0','/console/records?range=today&dept=p1&part=rows');

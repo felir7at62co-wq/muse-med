@@ -34,6 +34,8 @@ import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders} from './cycle.
 import {recordsData,recordsSpend,callsData,routeHealth,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {walletState} from './quota-people.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
+import {peopleRecords} from './records-people.mjs';
+import {recordsPeopleBody,RECORDS_PEOPLE_CSS} from './pages/records-people.mjs';
 import {CREDIT_CSS} from './pages/credit.mjs';
 import {QUOTA_CSS} from './pages/quota.mjs';
 import {createQuotaRoutes} from './quota-routes.mjs';
@@ -115,7 +117,7 @@ import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scr
 const SIGN_IN_TEXT=Object.freeze({feishu:'用飞书登录主站后再打开管理台。',password:'用账号和密码登录后再打开管理台。'});
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+CREDIT_CSS+QUOTA_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
+const CSS=USAGE_CSS+CREDIT_CSS+QUOTA_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS+RECORDS_PEOPLE_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -336,7 +338,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    return url.pathname+url.search;
   }catch{return null;}
  };
- const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}));
+ const page=(res,ctx,{active,title,body,code=200,headers})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),undefined,headers);
 
  const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
 
@@ -951,6 +953,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{for(let at=0;at<unique.length;at+=120)for(const [ref,link] of await sources.media.sign(ctx.viewer.session,unique.slice(at,at+120),size,{origin:config.publicOrigin}))links.set(ref,link);}
   catch(error){if(error?.name!=='SourceError')throw error;console.error(JSON.stringify({level:'warn',code:'media_links_unavailable',reason:error.code}));}
   return links;
+ }
+ // 生成记录 by person; what the shown image and video calls made is signed for the viewer, small and whole.
+ async function recordsByPerson(res,ctx,params){
+  const data=await peopleRecords(ctx,params),refs=data.calls.flatMap(call=>call.outputs.map(output=>output.ref));
+  const [small,files]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
+  const links={action:base+'/records',href:changes=>base+'/records?'+new URLSearchParams(data.filter.query(changes))};
+  // The range sits beside the title as on 用量; the people selects get their own row, where choosing 人 again clears them.
+  const times=filterBar({...data.filter,single:true},links),bar=filterBar({...data.filter,range:null,active:false},{...links,keep:[['range',data.range]]});
+  page(res,ctx,{active:'records',title:'生成记录',headers:{'content-security-policy':MEDIA_CSP},
+   body:recordsPeopleBody({base,data,times,bar,nameOf:ctx.names.nameOf,placeOf:data.filter.placeOf,departmentOf:ctx.names.departmentOf,disabledOf:ctx.names.isDisabled,shots:{small,files},single:data.filter.single})});
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // The records of the asset library as the gallery shows them: a bucket pointer is an address of its own, a gateway output
@@ -1890,6 +1902,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id),disabled:ctx.names.isDisabled(id)};
     page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),quotaHref:ctx.scope.role==='member'?null:base+'/quota?who='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage?'+new URLSearchParams({range:figures.range,...figures.data.retired?{state:'disabled'}:{}})})});return;
    }
+   // 生成记录 opens by person (owner 12-11); `kind` opens the request and job tables, and `part` is one of their live regions.
+   if(path==='/records'&&!params.has('kind')&&!params.has('part')){await recordsByPerson(res,ctx,params);return;}
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
      const data=recordsData(ctx,params,{limit:10_000});
