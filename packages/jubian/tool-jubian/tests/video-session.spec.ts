@@ -107,6 +107,28 @@ it('samples each new child from the latest parent choice without changing existi
   expect(f.requests.every(request => request.method === 'GET')).toBe(true)
 })
 
+it('tells the parent how many live children keep another video choice after it switches', async () => {
+  const f = await fixture(defaults)
+  const options = await f.service.catalogue()
+  const first = options.find(option => option.maxDurationSeconds === 15)!
+  const second = options.find(option => option.maxDurationSeconds === 30)!
+  const injected = (): string => f.inject.mock.calls.flatMap(([message]) => message.content)
+    .flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+  await f.service.select(f.agent, first.key, 0)
+  expect(injected()).not.toContain('子代理')
+  const create = async (id: string) => (await f.ctx.agents.create({ sessionId: SessionId(id), agentOptions: { provider: 'mock', model: 'mock' },
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id } })).agent
+  const older = [await create('video-child-a'), await create('video-child-b')]
+  f.inject.mockClear()
+  await f.service.select(f.agent, second.key, 1)
+  expect(injected()).toContain('已派出的 2 个子代理仍按派出时的视频设置运行，不会改用这次的选择')
+  for (const child of older) expect(f.service.selectionFor(child.session)).toEqual({ ...first, revision: 1 })
+  await create('video-child-c')
+  f.inject.mockClear()
+  await f.service.select(f.agent, first.key, 2)
+  expect(injected()).toContain('已派出的 1 个子代理仍按派出时的视频设置运行')
+})
+
 it('keeps forked and child-owned choices and uses the configured default when the parent has no choice', async () => {
   const f = await fixture(defaults)
   const options = await f.service.catalogue()

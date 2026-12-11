@@ -211,9 +211,21 @@ export class JubianVideoSelection extends TypertRemoteService {
       }
     }
     if (reviewFailed) context.push('视频模型选择已保存；自动检查暂不可用，请重新运行 drama_shot 核对现有视频包。检查未完成不表示视频包已通过。')
+    const keeping = this.childrenOnOtherChoice(agent, selection)
+    if (keeping > 0) context.push(`已派出的 ${keeping} 个子代理仍按派出时的视频设置运行，不会改用这次的选择；要用新模型，等它们结束后重新派出，并告诉用户这一点。`)
     agent.inject(createUserMessage({ content: [{ type: 'text', text: context.join('\n') }],
       source: { kind: 'jubian-video-selection' } }))
     return selection
+  }
+  /**
+   * Count live child conversations of a parent whose recorded video choice is not the parent's new one.
+   * @param parent - Conversation whose choice just changed.
+   * @param selection - The parent's new choice.
+   * @returns How many live children keep another choice or none.
+   */
+  private childrenOnOtherChoice(parent: Agent, selection: SessionVideoSelection): number {
+    return this.ctx.agents.list().filter(child => child.session.header.origin === 'subagent'
+      && child.session.header.parentSession === parent.id && this.selectionFor(child.session)?.key !== selection.key).length
   }
   /**
    * Follow committed changes without polling or waking the dialogue model.
