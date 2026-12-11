@@ -1,5 +1,5 @@
 /** Complete acquisition rejects changing, foreign or duplicate project inventory. */
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { productionRows, readProductionLibrary } from '../src/production.ts'
 
@@ -75,4 +75,62 @@ it('marks unsupported kinds, absent subjects and unsafe image addresses without 
   const result = await readProductionLibrary(client, 4908, 100, 2, new AbortController().signal)
   expect(result).toHaveLength(5)
   expect(result.every(row => !row.usable && row.url === null)).toBe(true)
+})
+
+it('recovers missing voice URLs only from active matching native details and preserves other inventory', async () => {
+  const address = 'https://example.test/adult.wav'
+  const named = { assetType: 4, assetName: 'previously-uploaded-voice', delFlag: '0', scriptId: 4908 }
+  const rows = [
+    ...[11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22].map(id => ({ ...named, id })),
+    { ...named, id: 18, delFlag: '1' },
+    { ...named, id: 23, assetUrl: address, deleted: true },
+    { ...named, id: 24, assetUrl: 'https://example.test/alternate.wav' },
+  ]
+  const details = new Map<number, unknown>([
+    [11, { ...named, id: 11, url: address }],
+    [12, null],
+    [13, { ...named, id: 13, url: address, delFlag: '1' }],
+    [14, { ...named, id: 14, url: address, scriptId: 1234 }],
+    [15, { ...named, id: 15, url: address, assetName: 'different-current-name' }],
+    [16, { ...named, id: 16, url: address, deleted: true }],
+    [19, { ...named, id: 19, url: address, delFlag: null }],
+    [20, { ...named, id: 201, url: address }],
+    [21, { ...named, id: 21, url: address, assetType: 1 }],
+    [22, { ...named, id: 22, url: 'http://example.test/insecure.wav' }],
+  ])
+  const paths: string[] = []
+  const client = new JubianClient({ baseUrl: 'https://inventory.invalid', credential: async () => 'offline', fetch: async (input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+    paths.push(path)
+    const id = Number(path.split('/').at(-1))
+    if (id === 17) throw new Error('Unavailable asset detail')
+    const data = path === '/aigc/asset/list' ? { total: rows.length, rows }
+      : path === '/aigc/material/list' ? { total: 0, rows: [] } : details.get(id)
+    return new Response(JSON.stringify({ code: 200, data }))
+  } })
+  const result = await readProductionLibrary(client, 4908, 100, 2, new AbortController().signal)
+  expect(result).toHaveLength(rows.length)
+  expect(result[0]).toMatchObject({ asset_id: 11, kind: 'voice', url: address, usable: true })
+  expect(result[0]).not.toHaveProperty('character_id')
+  expect(result.slice(1, -2).every(entry => !entry.usable && entry.url === null)).toBe(true)
+  expect(result.at(-2)).toMatchObject({ asset_id: 23, usable: false })
+  expect(result.at(-1)).toMatchObject({ asset_id: 24, url: 'https://example.test/alternate.wav', usable: true })
+  expect(paths).toEqual(['/aigc/asset/list', '/aigc/material/list',
+    ...[11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22].map(id => `/aigc/asset/${id}`)])
+})
+
+it('propagates an internal detail lookup failure instead of treating the voice as missing', async () => {
+  const client = new JubianClient({ baseUrl: 'https://inventory.invalid', credential: async () => 'offline', fetch: async (input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+    const data = path === '/aigc/asset/list'
+      ? { total: 1, rows: [{ id: 11, scriptId: 4908, assetType: 4, assetName: 'voice', delFlag: '0' }] }
+      : { total: 0, rows: [] }
+    return new Response(JSON.stringify({ code: 200, data }))
+  } })
+  const request = client.request.bind(client)
+  const bug = new Error('Internal defect in asset lookup')
+  vi.spyOn(client, 'request').mockImplementation(options => options.path === '/aigc/asset/11'
+    ? Promise.reject(bug)
+    : request(options))
+  await expect(readProductionLibrary(client, 4908, 100, 2, new AbortController().signal)).rejects.toBe(bug)
 })

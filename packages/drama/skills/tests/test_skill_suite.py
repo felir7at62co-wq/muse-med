@@ -21,6 +21,7 @@ EXPECTED = {
     "shot-script-creator-16-9-3d", "shot-script-creator-9-16",
     "tweet-drama-asset-vision-check",
     "tweet-drama-background-render", "tweet-drama-core", "tweet-drama-delivery",
+    "tweet-drama-delivery-standards",
     "tweet-drama-draft-build", "tweet-drama-key-manager",
     "tweet-drama-project-bible", "tweet-drama-project-inspect", "tweet-drama-script-convert",
     "tweet-drama-script-split", "tweet-drama-shot-asset-match",

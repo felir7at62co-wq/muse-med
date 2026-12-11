@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -8,9 +8,9 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentRegistry, { agentEvents, assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import Llm from '@deepseek-ai/dsh-llm'
+import Llm, { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -28,9 +28,17 @@ import NativePreset from '../../desktop-host/src/native-preset.ts'
 import * as CreationSkills from '../../desktop-host/src/creation-skills.ts'
 import { prepareDesktopSmokeSkills } from '../scripts/smoke-runtime.ts'
 import { desktopSkillDirectories } from '../../desktop-host/src/bundled-skills.ts'
+import { installUnattendedDeliveryStandards } from '../../desktop-host/src/unattended-delivery-standards.ts'
 
 const preset = fileURLToPath(new URL('../../desktop-host/presets/short-drama/agent.cordis.yml', import.meta.url))
 const patch = fileURLToPath(new URL('../../desktop-host/config/desktop.cordis.patch.yml', import.meta.url))
+const deliveryStandards = 'tweet-drama-delivery-standards'
+
+function proposeStep(ctx: Context, agent: Agent, messages: UserMessage[]) {
+  return agentEvents(ctx, agent).waterfall('agent/pre-step', {
+    modelSelection: { provider: 'mock', model: 'mock' }, messages, turn: 1, step: 1, signal: new AbortController().signal,
+  }, async () => ({ kind: 'enter' as const, messages }))
+}
 
 it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 'context-expression', 'context-config-expression'])('an actual Agent retains %s custom roots without shared environment roots shadowing them', async (mode) => {
   const root = await mkdtemp(join(tmpdir(), 'muse-skill-isolation-'))
@@ -47,6 +55,9 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
     const custom = join(root, 'custom')
     ctx.provide('dirs', [custom])
     await mkdir(product, { recursive: true })
+    const standardFile = join(bundled, deliveryStandards, 'SKILL.md')
+    await mkdir(join(bundled, deliveryStandards), { recursive: true })
+    await copyFile(new URL('../../../packages/drama/skills/skills/tweet-drama-delivery-standards/SKILL.md', import.meta.url), standardFile)
     for (const [directory, name] of [[user, 'user-creative'], [custom, 'custom-creative'],
       [join(workspace, '.muse/skills'), 'project-muse'], [join(workspace, '.dsh/skills'), 'project-dsh'],
       [join(workspace, '.agents/skills'), 'project-agents']] as const) {
@@ -129,8 +140,16 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+    let activeUnattended: Agent | undefined
+    let reservedStep: { agent: Agent; input: UserMessage } | undefined
+    ctx.provide('sessionCoordinator', {
+      isUnattendedProduction: (agent: Agent) => agent === activeUnattended,
+      isUnattendedProductionStep: (agent: Agent, messages: readonly UserMessage[]) => reservedStep?.agent === agent
+        && messages.includes(reservedStep.input),
+    } as never)
+    installUnattendedDeliveryStandards(ctx)
     const expectedNames = ['custom-creative', 'project-agents', 'project-dsh', 'project-muse', 'shared-skill', 'user-creative',
-      ...layout.selected.map(skill => skill.name)].sort()
+      deliveryStandards, ...layout.selected.map(skill => skill.name)].sort()
     for (const id of ['product-skills', 'creation-skills']) {
       const handle = await ctx.agents.create({ sessionId: SessionId('product-skill-scope-' + id), meta: { cwd: workspace, agentPreset: id },
         setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, id) } })
@@ -140,6 +159,35 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
         const options = { scope: scopeOf(handle.agent.ctx), cwd: workspace }
         expect((await registry.list(options)).map(skill => skill.name)).toEqual(id === 'creation-skills'
           ? expectedNames.filter(name => name !== 'shared-skill') : expectedNames)
+        const standards = await registry.get(deliveryStandards, options)
+        expect(standards).toMatchObject({ source: 'bundled', invocation: { userInvocable: true, modelInvocable: false } })
+        const currentPrompt = () => ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+        expect((await currentPrompt()).sections.some(section => section.name === deliveryStandards)).toBe(false)
+        const human = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+        const injected = async (messages: UserMessage[]) => {
+          const decision = await proposeStep(ctx, handle.agent, messages)
+          return decision.kind === 'enter' ? decision.messages.filter(message =>
+            message.source.kind === 'skill-invocation' && message.source.name === deliveryStandards) : []
+        }
+        for (const text of ['做第44集，用项目原字体', '检查字幕和交付第44集', '我想问问“按无人自动化交付标准检查第44集”是什么意思']) {
+          expect(await injected([human(text)])).toHaveLength(0)
+        }
+        const ordinaryOptIn = await injected([human('请按无人自动化交付标准检查第44集，沿用我的项目字体')])
+        const manualOptIn = await injected([human('/' + deliveryStandards + ' 检查第44集')])
+        expect(ordinaryOptIn).toHaveLength(1)
+        expect(manualOptIn).toHaveLength(1)
+        expect(ordinaryOptIn[0]?.content).toEqual(manualOptIn[0]?.content)
+        expect(await injected([human('按无人自动化交付标准验收第44集'), human('先暂停')])).toHaveLength(0)
+        const firstRequest = human('无人值守制作第44集')
+        expect(await injected([firstRequest])).toHaveLength(0)
+        reservedStep = { agent: handle.agent, input: firstRequest }
+        expect(await injected([firstRequest])).toHaveLength(1)
+        reservedStep = undefined
+        activeUnattended = handle.agent
+        const active = (await currentPrompt()).sections.find(section => section.name === deliveryStandards)
+        expect(active?.text).toContain(standards?.content)
+        activeUnattended = undefined
+        expect((await currentPrompt()).sections.some(section => section.name === deliveryStandards)).toBe(false)
         if (id === 'creation-skills') expect(await registry.get('shared-skill', options)).toBeUndefined()
         else {
           const loaded = await registry.get('shared-skill', options)

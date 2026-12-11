@@ -90,6 +90,35 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
+  it('recognizes the exact trusted first-step inputs before the worker logs them', async () => {
+    const test = await fixture({ unattended: false }, reporting('completed', '已处理'))
+    const checked: boolean[][] = []
+    test.ctx.on('agent/pre-step', ({ agent, messages }, next) => {
+      const brief = messages.find(message => message.source.kind === 'muse-coordination'
+        && message.source.form === 'relay' && message.source.purpose === 'assignment')
+      if (brief?.source.kind === 'muse-coordination' && brief.source.form === 'relay' && brief.source.purpose === 'assignment') {
+        const copied = { ...brief, source: { ...brief.source, revision: brief.source.revision + 1 } }
+        const otherHuman = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '无人值守生成第11集' }] })
+        checked.push([
+          test.service.isUnattendedProduction(agent),
+          test.service.isUnattendedProductionStep(agent, messages),
+          test.service.isUnattendedProductionStep(new Proxy(agent, {}), messages),
+          test.service.isUnattendedProductionStep(agent, [brief]),
+          test.service.isUnattendedProductionStep(agent, messages.filter(message => message !== brief)),
+          test.service.isUnattendedProductionStep(agent, messages.map(message => message === brief ? copied : message)),
+          test.service.isUnattendedProductionStep(agent, [...messages, otherHuman]),
+          test.service.isUnattendedProductionStep(test.main, messages),
+        ])
+      }
+      return next()
+    })
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '无人值守生成第11集' }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, request)
+    await waitTask(test, item => item.id === task.id && latest(item).status === 'completed')
+    expect(checked).toEqual([[false, true, false, false, false, false, false, false]])
+  })
+
   it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
     const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
     const worker = await test.makeAgent('busy-production-worker')
@@ -198,6 +227,29 @@ describe('unattended Main Session', () => {
     const done = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'completed')
     expect(latest(done).videoKey).toBe('pinned-720')
     expect(await receipts(test, task.id)).toContain('保留原选择 pinned-720')
+  })
+
+  it('retains the recorded video option when the earlier worker history lacks the assignment input', async () => {
+    const test = await fixture({ redispatchLimit: 0 })
+    const selection = { key: 'pinned-720', modelId: 'model', modelName: 'Model', platformId: 'platform', standardId: 1,
+      resolution: '720p', genTypes: [1], ratios: ['16:9'], maxDurationSeconds: null, revision: 1 }
+    test.main.session.append('jubian/video-selection', { selection })
+    const task = await test.service.dispatch(test.main, request)
+    const pending = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'needs-report')
+    const previous = latest(await test.service.stop(test.main.id, pending.id, 1))
+    expect(previous).toMatchObject({ status: 'stopped', videoKey: 'pinned-720' })
+    const worker = test.ctx.agents.get(previous.sessionId)
+    if (worker === undefined) throw new Error('Worker is not live')
+    worker.session.append('jubian/video-selection', { selection: { ...selection, key: 'different-choice', revision: 2 } })
+    const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+    const history = vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+      const result = await read(...args)
+      if (args[0] !== previous.sessionId) return result
+      return { ...result, events: result.events.filter(event => event.type !== 'user/message' || event.data.id !== previous.messageId) }
+    })
+    onTestFinished(() => { history.mockRestore() })
+    const revised = await test.service.dispatch(test.main, { ...request, key: 'same-project', taskId: task.id, expectedRevision: 1 })
+    expect(latest(revised)).toMatchObject({ revision: 2, videoKey: 'pinned-720' })
   })
 
   it.each([

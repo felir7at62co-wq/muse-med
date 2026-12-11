@@ -608,6 +608,13 @@ export function apply(ctx) {
         }
       }
     }
+    const standardsName = 'tweet-drama-delivery-standards'
+    const standards = skills.find(skill => skill.name === standardsName)
+    const standardsFile = join(bundled, standardsName, 'SKILL.md')
+    if (!standards?.path || standards.invocation.modelInvocable || !standards.invocation.userInvocable
+      || !existsSync(standardsFile) || realpathSync.native(standards.path) !== realpathSync.native(standardsFile)) {
+      throw new Error('desktop runtime: unattended delivery standards must load from the bundled resource through user opt-in')
+    }
     }
   } catch (error) {
     checkpoint('failure', id, index, phase)

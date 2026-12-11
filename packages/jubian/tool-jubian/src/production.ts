@@ -1,10 +1,11 @@
 /** Free production-plan publication through the existing storyboard write ledger. */
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
-import { JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { readStoryboard, readVoiceSlot, referenceVideoModeCorrection,
   stableSha256, storyboardMaterials, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
 import { storyboardMethod } from './methods.ts'
 import { corroborateAudioMetadata } from './audio-readback.ts'
+import { getAudioAsset } from './audio-asset-read.ts'
 import { productionRows } from './project-inventory.ts'
 export { productionRows } from './project-inventory.ts'
 
@@ -41,23 +42,44 @@ export async function readProductionLibrary(client: JubianClient, scriptId: numb
   pageLimit: number, signal: AbortSignal): Promise<ProductionLibraryEntry[]> {
   const assets = await productionRows(client, scriptId, 'asset', pageSize, pageLimit, signal)
   const materials = await productionRows(client, scriptId, 'material', pageSize, pageLimit, signal)
-  return assets.flatMap((row): ProductionLibraryEntry[] => {
+  const library: ProductionLibraryEntry[] = []
+  for (const row of assets) {
     const kind = Number(row.assetType) === 1 ? 'character' : Number(row.assetType) === 2 ? 'scene' : Number(row.assetType) === 3 ? 'prop'
       : Number(row.assetType) === 4 ? 'voice' : null
-    if (kind === null || typeof row.assetName !== 'string') return []
-    const active = String(row.delFlag) === '0'
-    const selected = materials.filter(item => Number(item.assetId) === Number(row.id) && Number(item.isUsed) === 1
+    if (kind === null || typeof row.assetName !== 'string') continue
+    const assetId = Number(row.id)
+    const voiceDeletionUnclear = kind === 'voice' && row.deleted !== undefined
+      && row.deleted !== 0 && row.deleted !== '0' && row.deleted !== false
+    let active = String(row.delFlag) === '0' && !voiceDeletionUnclear
+    const selected = materials.filter(item => Number(item.assetId) === assetId && Number(item.isUsed) === 1
       && String(item.hsAssetStatus).trim().toLowerCase() === 'active')
     const material = selected.length === 1 ? selected[0] : undefined
-    const address = url(kind === 'voice' ? row.assetUrl : material?.assetUrl)
+    let address = url(kind === 'voice' ? row.assetUrl : material?.assetUrl)
+    const missingVoiceAddress = row.assetUrl == null || typeof row.assetUrl === 'string' && !row.assetUrl.trim()
+    const possiblyActive = (active || row.delFlag == null) && !voiceDeletionUnclear
+    if (kind === 'voice' && missingVoiceAddress && possiblyActive) {
+      // The mixed asset list omits the source for some audio parents. The exact native detail
+      // must corroborate the project, category, ID, name and active state before supplying a URL.
+      signal.throwIfAborted()
+      const detail = await getAudioAsset(client, scriptId, assetId, signal).catch((error: unknown) => {
+        if (!(error instanceof JubianError)) throw error
+        return null
+      })
+      signal.throwIfAborted()
+      if (detail?.liveness === 'active' && detail.name === row.assetName) {
+        address = url(detail.url)
+        active = true
+      }
+    }
     const subjectId = material === undefined ? null : trustedSubjectId(material.hsAssetId)
     const materialId = subjectId === null ? null : String(subjectId)
     const voice = kind === 'voice' ? readVoiceSlot(row.assetName, scriptId) : undefined
-    return [{ asset_id: Number(row.id), name: row.assetName, kind, url: address, material_id: materialId,
+    library.push({ asset_id: assetId, name: row.assetName, kind, url: address, material_id: materialId,
       usable: active && address !== null && (kind === 'voice' || materialId !== null),
       ...(voice === undefined ? {} : { character_id: voice.character_id, voice_period_id: voice.voice_period_id }),
-    }]
-  })
+    })
+  }
+  return library
 }
 
 /** One free card write; the caller supplies a complete reviewed package. */

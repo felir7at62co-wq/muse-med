@@ -103,10 +103,12 @@ export function readAudioAsset(data: unknown, scriptId: number, assetId?: number
  * @param client - Authenticated provider transport.
  * @param scriptId - Project that must own the asset.
  * @param assetId - Exact audio parent identity.
+ * @param signal - Optional foreground cancellation.
  * @returns The validated audio asset, or null when the provider states it is absent.
  */
-export async function getAudioAsset(client: JubianClient, scriptId: number, assetId: number): Promise<AudioAsset | null> {
-  const { data } = await client.request({ method: 'GET', path: `/aigc/asset/${assetId}` })
+export async function getAudioAsset(client: JubianClient, scriptId: number, assetId: number,
+  signal?: AbortSignal): Promise<AudioAsset | null> {
+  const { data } = await client.request({ method: 'GET', path: `/aigc/asset/${assetId}`, ...(signal === undefined ? {} : { signal }) })
   return data === null ? null : readAudioAsset(data, scriptId, assetId)
 }
 
