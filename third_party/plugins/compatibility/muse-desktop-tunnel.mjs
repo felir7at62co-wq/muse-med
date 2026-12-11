@@ -23,9 +23,6 @@ function responseHeaders(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !forbiddenHeaders.has(name.toLowerCase()) && name.toLowerCase() !== 'set-cookie'))
 }
 
-/** Rejection reasons a later attempt can still overcome: the login may be renewed on the relay, a replaced or full computer cannot. */
-const RETRYABLE_REJECTIONS = new Set(['login-invalid', 'http-401', 'http-403'])
-
 /**
  * Delay before reconnect attempt `failures` (1-based): the cap doubles from `min` up to `max`, and the delay is 50–100% of the cap.
  * @param {number} failures Consecutive attempts that did not end in a ready tunnel, including this one.
@@ -109,9 +106,12 @@ class MuseTunnelClient extends CustomTunnelClient {
     } else if (this.connected) this.ws?.terminate()
   }
 
-  /** A rejection that the relay may lift on its own gets one more attempt after a while; the others stop for good. */
-  _scheduleRejectedRetry(reason) {
-    if (!RETRYABLE_REJECTIONS.has(reason) || this.rejectedTimer || this.signal.aborted || this.disconnecting) return
+  /**
+   * Every rejection gets one more attempt after `rejectedRetryMs`: a renewed login, a freed computer slot or the end of the connection
+   * that replaced this one can each let it through, and an attempt that is rejected again waits once more.
+   */
+  _scheduleRejectedRetry() {
+    if (this.rejectedTimer || this.signal.aborted || this.disconnecting) return
     this.rejectedTimer = setTimeout(() => {
       this.rejectedTimer = null
       this.authenticationRejected = false
@@ -177,7 +177,7 @@ class MuseTunnelClient extends CustomTunnelClient {
         if (message.type === 'rejected') {
           this.authenticationRejected = true
           this.reportState('rejected')
-          this._scheduleRejectedRetry(message.reason)
+          this._scheduleRejectedRetry()
           ws.close(1008, 'Muse authorization rejected')
           return
         }
@@ -187,7 +187,7 @@ class MuseTunnelClient extends CustomTunnelClient {
       ws.on('unexpected-response', (_request, response) => {
         response.resume()
         // 401 and 403 refuse the saved login or its origin, so the same request cannot succeed; 429 and 5xx keep the backoff.
-        if (response.statusCode === 401 || response.statusCode === 403) { this.authenticationRejected = true; this.reportState('rejected'); this._scheduleRejectedRetry(`http-${response.statusCode}`) }
+        if (response.statusCode === 401 || response.statusCode === 403) { this.authenticationRejected = true; this.reportState('rejected'); this._scheduleRejectedRetry() }
         reject(new Error(`Desktop tunnel refused: HTTP ${response.statusCode}`))
         // With this listener installed, ws no longer aborts the handshake itself.
         ws.terminate()

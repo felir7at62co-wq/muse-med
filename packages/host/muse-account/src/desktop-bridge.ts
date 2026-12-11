@@ -30,7 +30,7 @@ export interface MuseDesktopTunnelOptions {
   readonly reconnectMinIntervalMs: number
   /** Silence from the relay, which pings every 15 seconds, after which the connection counts as dead and is replaced. */
   readonly deadAfterMs: number
-  /** Wait before one more attempt after a login rejection the relay may lift; other rejections stop reconnection for good. */
+  /** Wait before one more attempt after any rejection; an attempt rejected again waits once more. */
   readonly rejectedRetryMs: number
   readonly onState: (state: MuseDesktopConnectionState) => void
 }

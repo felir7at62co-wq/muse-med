@@ -421,8 +421,8 @@ test('reconnects at once after the computer slept or joined another network', { 
   await afterMove
 })
 
-test('tries again after a login rejection the relay may lift, and not after a replaced computer', { timeout: 5000 }, async t => {
-  for (const [reason, retried] of [['login-invalid', true], ['device-replaced', false]]) {
+test('tries again after every rejection once the rejected wait has passed', { timeout: 5000 }, async t => {
+  for (const [reason, retried] of [['login-invalid', true], ['device-replaced', true], ['device-not-allowed', true]]) {
     const states = []
     const f = await fixture(t, (_req, res) => res.end(), { reconnectMaxIntervalMs: 5, rejectedRetryMs: 30, onState: state => states.push(state) })
     let attempts = 0
