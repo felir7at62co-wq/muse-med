@@ -1363,6 +1363,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    return found&&!found.gone?{key:found.key,kind:found.kind}:undefined;
   },
   /**
+   * The video models a video submit accepts, with the durations, resolutions and ratios each makes, as the submit checks them.
+   * @returns {Array<{id:string, durations:number[], resolutions:string[], ratios:string[]}>} Models in table order.
+   */
+  videoModels(){return [...models.video.models.values()].map(entry=>({id:entry.id,durations:[...entry.durations],resolutions:[...entry.resolutions],ratios:[...entry.ratios]}));},
+  /**
    * Sign a stored output of a completed video job for a reader who has project access.
    * @param {{key:string, jobId:string, account:string}} target The clip's recorded storage key, generation job and account.
    * @returns {{url:string, expires_at:number}|undefined} The link, or undefined for any other key or without storage.

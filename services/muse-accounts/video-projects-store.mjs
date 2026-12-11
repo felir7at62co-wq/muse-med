@@ -14,7 +14,7 @@ import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 
-const SCHEMA_VERSION=3;
+const SCHEMA_VERSION=4;
 /** Clip states. `uncertain` means a paid request may have reached the provider without a definite answer. */
 export const CLIP_STATES=Object.freeze(['queued','running','done','failed','uncertain']);
 /** Clip entrances: our gateway relay or the 剧变 platform. */
@@ -98,6 +98,49 @@ function membersOf(value,owner){
  return out;
 }
 const fenOf=(value,name)=>{if(value===undefined||value===null)return null;if(!Number.isSafeInteger(value)||value<0)throw refuse('invalid',`${name} 要是非负整数（分）`);return value;};
+/** A project's planned episode count; null when unset. */
+const episodeCountOf=value=>{if(value===undefined||value===null)return null;if(!Number.isSafeInteger(value)||value<1||value>LIMITS.episodes)throw refuse('invalid',`集数要是 1–${LIMITS.episodes} 的整数`);return value;};
+/** Durations as text: `4–15 秒的整数` for a run of whole seconds, else the list. */
+const durationsText=list=>list.length>1&&list.every((value,index)=>index===0||value===list[index-1]+1)?`${list[0]}–${list.at(-1)} 秒的整数`:`${list.join('、')} 秒`;
+const DEFAULT_CHECKS=Object.freeze([
+ {field:'seconds',offer:'durations',name:'时长',show:value=>`${value} 秒`,list:durationsText},
+ {field:'resolution',offer:'resolutions',name:'清晰度',show:String,list:values=>values.join('、')},
+ {field:'ratio',offer:'ratios',name:'比例',show:String,list:values=>values.join('、')},
+]);
+
+/**
+ * Check a project's default generation parameters against the video models the generation relay accepts (owner 12-11: a value
+ * no model can make is refused, never stored or changed). `seconds` is whole seconds. With `model`, the seconds, resolution and
+ * ratio must be ones that model makes; without it, ones every video model makes. Without models (generation off) only the
+ * general parameter checks apply.
+ * @param {unknown} defaults Requested defaults.
+ * @param {Array<{id:string, durations:number[], resolutions:string[], ratios:string[]}>|undefined} models Video models, as gen-relay `videoModels()` lists them.
+ * @returns {object} The defaults as the store saves them.
+ * @throws {VideoProjectError} `invalid`, with `field` and, for a value the models do not offer, `allowed`.
+ */
+export function checkVideoDefaults(defaults,models){
+ const params=paramsOf(defaults);
+ if(params.seconds!==undefined&&!Number.isInteger(params.seconds))throw refuse('invalid','默认时长要是整数秒',400,{field:'seconds'});
+ if(!models?.length)return params;
+ let offer,who;
+ if(params.model===undefined){
+  const common=key=>models.map(entry=>entry[key]).reduce((left,right)=>left.filter(value=>right.includes(value)));
+  offer={durations:common('durations'),resolutions:common('resolutions'),ratios:common('ratios')};
+ }else{
+  offer=models.find(entry=>entry.id===params.model);
+  const ids=models.map(entry=>entry.id);
+  if(!offer)throw refuse('invalid',`默认模型 ${params.model} 不是视频模型；可选：${ids.join('、')}`,400,{field:'model',allowed:ids});
+  who=`模型 ${offer.id}`;
+ }
+ for(const check of DEFAULT_CHECKS){
+  const value=params[check.field],allowed=offer[check.offer];
+  if(value===undefined||allowed.includes(value))continue;
+  const shown=check.show(value),gap=/[!-~]$/.test(shown)?' ':'';
+  const reason=who?`${who} 出不了 ${shown}；可选${check.name}：${check.list(allowed)}`:`默认${check.name} ${shown}${gap}不是每个视频模型都能出；都能出的${check.name}：${check.list(allowed)}`;
+  throw refuse('invalid',reason,400,{field:check.field,allowed});
+ }
+ return params;
+}
 
 /**
  * Open the video project database, creating its private directory (0700) and file (0600) when missing.
@@ -185,6 +228,12 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
     PRAGMA user_version=3;COMMIT;`);}
    catch(error){db.exec('ROLLBACK');throw error;}
   }
+  // Version 4 adds a project's planned episode count (owner 12-11); existing projects have none.
+  if(version<=3){
+   db.exec('BEGIN IMMEDIATE;');
+   try{db.exec('ALTER TABLE projects ADD COLUMN episode_count INTEGER;PRAGMA user_version=4;COMMIT;');}
+   catch(error){db.exec('ROLLBACK');throw error;}
+  }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
 
@@ -193,8 +242,8 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
  const run=(sql,...args)=>db.prepare(sql).run(...args);
  function tx(work,{readOnly=false}={}){db.exec(readOnly?'BEGIN':'BEGIN IMMEDIATE');try{const out=work();db.exec('COMMIT');return out;}catch(error){db.exec('ROLLBACK');throw error;}}
 
- const projectView=row=>row&&{id:row.id,owner:row.owner,name:row.name,ratio:row.ratio,style:row.style,defaults:parse(row.defaults_json,{}),jubian_script_id:row.jubian_script_id,
-  members:parse(row.members_json,[]),rev:row.rev,created_at:row.created_at,updated_at:row.updated_at};
+ const projectView=row=>row&&{id:row.id,owner:row.owner,name:row.name,ratio:row.ratio,style:row.style,defaults:parse(row.defaults_json,{}),episode_count:row.episode_count,
+  jubian_script_id:row.jubian_script_id,members:parse(row.members_json,[]),rev:row.rev,created_at:row.created_at,updated_at:row.updated_at};
  const episodeView=row=>row&&{id:row.id,project_id:row.project_id,number:row.number,title:row.title,script:row.script,shot_order:parse(row.shot_order_json,[]),rev:row.rev,
   created_at:row.created_at,updated_at:row.updated_at};
  const shotView=row=>row&&{id:row.id,project_id:row.project_id,episode_id:row.episode_id,seconds:row.seconds,prompt:row.prompt,line:row.line,assets:parse(row.assets_json,[]),
@@ -312,28 +361,30 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   },
   /** Raw project row for access checks. */
   projectRow:liveProject,
-  createProject({owner,name,ratio,style,defaults,jubian_script_id,members}){
+  createProject({owner,name,ratio,style,defaults,episode_count,jubian_script_id,members}){
    if(typeof owner!=='string'||!ACCOUNT.test(owner))throw refuse('invalid','账号不对');
    const clean=text(name,'项目名',LIMITS.name,true),time=now();
    const taken=one('SELECT id FROM projects WHERE owner=? AND name=? AND deleted_at IS NULL',owner,clean);
    if(taken)throw refuse('name_taken','你已经有一个同名项目',409,{id:taken.id});
    if(jubian_script_id!==undefined&&jubian_script_id!==null&&(!Number.isSafeInteger(jubian_script_id)||jubian_script_id<1))throw refuse('invalid','剧变项目编号不对');
    const id=newId('pj');
-   run('INSERT INTO projects(id,owner,name,ratio,style,defaults_json,jubian_script_id,members_json,rev,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?)',
-    id,owner,clean,text(ratio,'比例',10),text(style,'风格',LIMITS.style),JSON.stringify(paramsOf(defaults)),jubian_script_id??null,JSON.stringify(membersOf(members,owner)),time,time);
+   run('INSERT INTO projects(id,owner,name,ratio,style,defaults_json,episode_count,jubian_script_id,members_json,rev,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)',
+    id,owner,clean,text(ratio,'比例',10),text(style,'风格',LIMITS.style),JSON.stringify(paramsOf(defaults)),episodeCountOf(episode_count),jubian_script_id??null,
+    JSON.stringify(membersOf(members,owner)),time,time);
    return projectView(one('SELECT * FROM projects WHERE id=?',id));
   },
   updateProject(id,rev,fields){
    const row=liveProject(id);checkRev(row,rev,projectView);
-   const next={name:row.name,ratio:row.ratio,style:row.style,defaults_json:row.defaults_json,jubian_script_id:row.jubian_script_id,members_json:row.members_json};
+   const next={name:row.name,ratio:row.ratio,style:row.style,defaults_json:row.defaults_json,episode_count:row.episode_count,jubian_script_id:row.jubian_script_id,members_json:row.members_json};
    if('name' in fields){next.name=text(fields.name,'项目名',LIMITS.name,true);const taken=one('SELECT id FROM projects WHERE owner=? AND name=? AND deleted_at IS NULL AND id<>?',row.owner,next.name,id);if(taken)throw refuse('name_taken','你已经有一个同名项目',409,{id:taken.id});}
    if('ratio' in fields)next.ratio=text(fields.ratio,'比例',10);
    if('style' in fields)next.style=text(fields.style,'风格',LIMITS.style);
    if('defaults' in fields)next.defaults_json=JSON.stringify(paramsOf(fields.defaults));
+   if('episode_count' in fields)next.episode_count=episodeCountOf(fields.episode_count);
    if('jubian_script_id' in fields){const value=fields.jubian_script_id;if(value!==null&&(!Number.isSafeInteger(value)||value<1))throw refuse('invalid','剧变项目编号不对');next.jubian_script_id=value;}
    if('members' in fields)next.members_json=JSON.stringify(membersOf(fields.members,row.owner));
-   run('UPDATE projects SET name=?,ratio=?,style=?,defaults_json=?,jubian_script_id=?,members_json=?,rev=rev+1,updated_at=? WHERE id=?',
-    next.name,next.ratio,next.style,next.defaults_json,next.jubian_script_id,next.members_json,now(),id);
+   run('UPDATE projects SET name=?,ratio=?,style=?,defaults_json=?,episode_count=?,jubian_script_id=?,members_json=?,rev=rev+1,updated_at=? WHERE id=?',
+    next.name,next.ratio,next.style,next.defaults_json,next.episode_count,next.jubian_script_id,next.members_json,now(),id);
    return projectView(one('SELECT * FROM projects WHERE id=?',id));
   },
   deleteProject(id,rev){

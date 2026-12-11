@@ -787,7 +787,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
- if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput});
+ if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput,videoModels:genRelay?.videoModels()});
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});

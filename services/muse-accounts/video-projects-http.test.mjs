@@ -68,12 +68,12 @@ test('episode shot pages cover a large episode in order and reject stale or fore
 });
 
 /** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
-async function start(t,{sees=[],jubianLink}={}){
+async function start(t,{sees=[],jubianLink,videoModels}={}){
  let clock=Date.now();
  const store=createVideoProjectStore(new DatabaseSync(':memory:'),{now:()=>++clock});
  const signed=[];
  const routes=createVideoProjectsHttp({store,viewers:{async canSee(viewer,owner){return viewer===owner||sees.some(([a,b])=>a===viewer&&b===owner);}},
-  presign:target=>{signed.push(target);return {url:'https://tos.test/'+target.key+'?sig=1',expires_at:99};},jubianLink});
+  presign:target=>{signed.push(target);return {url:'https://tos.test/'+target.key+'?sig=1',expires_at:99};},jubianLink,videoModels});
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await routes.handle(req,res,{path,session:{id:req.headers['x-test-account']}})){res.writeHead(418);res.end();}
@@ -175,4 +175,20 @@ test('the project list is filtered before it is cut, so an old project the viewe
  assert.deepEqual(listed,[old.id,shared.id].toSorted());
  assert.equal((await call('bob','GET','projects?limit=1')).body.projects.length,1);
  assert.equal((await call('zed','GET','projects?limit=3')).body.projects.length,3);
+});
+
+test('project defaults the video models cannot make are refused with the allowed values; the episode count round-trips',async t=>{
+ const durations=[4,5,6,7,8,9,10,11,12,13,14,15],ratios=['9:16','16:9'];
+ const {call}=await start(t,{videoModels:[{id:'full',durations,ratios,resolutions:['480p','720p','1080p']},{id:'fast',durations,ratios,resolutions:['480p','720p']}]});
+ const short=await call('amy','POST','projects',{name:'剧',defaults:{seconds:3}});
+ assert.equal(short.status,400);
+ assert.deepEqual(short.body,{code:'invalid',reason:'默认时长 3 秒不是每个视频模型都能出；都能出的时长：4–15 秒的整数',field:'seconds',allowed:durations});
+ const project=await call('amy','POST','projects',{name:'剧',episode_count:60,defaults:{model:'full',seconds:5,resolution:'1080p',ratio:'9:16'}});
+ assert.equal(project.status,201);assert.equal(project.body.episode_count,60);
+ const fast=await call('amy','PATCH','projects/'+project.body.id,{rev:1,defaults:{model:'fast',seconds:5,resolution:'1080p',ratio:'9:16'}});
+ assert.equal(fast.status,400);assert.equal(fast.body.reason,'模型 fast 出不了 1080p；可选清晰度：480p、720p');
+ const kept=await call('amy','GET','projects/'+project.body.id);
+ assert.equal(kept.body.rev,1);assert.equal(kept.body.defaults.resolution,'1080p','a refused write stores nothing');
+ const cleared=await call('amy','PATCH','projects/'+project.body.id,{rev:1,episode_count:null,defaults:{model:'fast',seconds:5,resolution:'720p',ratio:'9:16'}});
+ assert.equal(cleared.status,200);assert.equal(cleared.body.episode_count,null);assert.equal(cleared.body.defaults.model,'fast');
 });

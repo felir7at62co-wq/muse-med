@@ -1333,3 +1333,16 @@ test('image limits come from the environment',()=>{
  assert.deepEqual([set.imageTotal,set.imagePerAccount],[30,5]);
  assert.throws(()=>resolveGenConfig({MUSE_GEN_IMAGE_PER_ACCOUNT:'0'},{accountFile:'/x/accounts.json'}),/MUSE_GEN_IMAGE_PER_ACCOUNT/);
 });
+
+test('videoModels lists every video model with the durations, resolutions and ratios a video submit accepts',async t=>{
+ const s=await setup(t);
+ const listed=s.relay.videoModels();
+ assert.deepEqual(listed.map(entry=>entry.id),DEFAULT_GEN_MODELS.video.models.map(entry=>entry.id));
+ for(const entry of listed){
+  const table=DEFAULT_GEN_MODELS.video.models.find(item=>item.id===entry.id);
+  assert.deepEqual(entry,{id:table.id,durations:[...table.durations],resolutions:[...table.resolutions],ratios:[...table.ratios]});
+  assert.ok(Math.min(...entry.durations)>=4,'no video model makes under 4 seconds');
+ }
+ listed[0].durations.push(99);
+ assert.ok(!s.relay.videoModels()[0].durations.includes(99),'callers get copies');
+});

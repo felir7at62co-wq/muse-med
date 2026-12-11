@@ -4,8 +4,9 @@
  * Reading a project needs its owner, a member, or someone the viewer list lets see the owner's work (gen-access.mjs `canSee`);
  * changing it needs the owner or a member; deleting it needs the owner. Our clips are written by the generation relay when a
  * video job names a `clip`; this module writes only 剧变-entrance clips, which Muse records from the frozen submission it sent.
+ * A project's `defaults` must be values the video models offer (`checkVideoDefaults`).
  */
-import {VideoProjectError} from './video-projects-store.mjs';
+import {VideoProjectError,checkVideoDefaults} from './video-projects-store.mjs';
 
 const PREFIX='/api/muse/video-projects/';
 const MAX_BODY=1024*1024;
@@ -28,11 +29,14 @@ const revOf=(body,params)=>{const rev=body.rev??(params.has('rev')?Number(params
 /**
  * Video project routes.
  * @param {{store:object, viewers?:{canSee(viewer:string, owner:string):Promise<boolean>}, presign?:(clip:{key:string, jobId:string, account:string})=>{url:string,expires_at:number}|undefined,
- *  jubianLink?:(clip:object)=>{url:string,expires_at:number}|undefined}} options The store from video-projects-store.mjs, the viewer list, a TOS link
- *  signer for our clips (given the key, job and account), and a reader of a 剧变 clip's current video link (from the gateway's 剧变 copy) that answers undefined when it has none.
+ *  jubianLink?:(clip:object)=>{url:string,expires_at:number}|undefined, videoModels?:Array<{id:string, durations:number[], resolutions:string[], ratios:string[]}>}} options
+ *  The store from video-projects-store.mjs, the viewer list, a TOS link signer for our clips (given the key, job and account), a reader of a 剧变 clip's
+ *  current video link (from the gateway's 剧变 copy) that answers undefined when it has none, and the generation relay's video models (`videoModels()`),
+ *  absent when generation is off.
  * @returns {{handle(req:object,res:object,context:{path:string,session:{id:string}}):Promise<boolean>}} Handler; false for paths it does not own.
  */
-export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
+export function createVideoProjectsHttp({store,viewers,presign,jubianLink,videoModels}){
+ const checked=fields=>'defaults' in fields?{...fields,defaults:checkVideoDefaults(fields.defaults,videoModels)}:fields;
  async function readable(projectId,viewer){
   const project=store.projectRow(projectId);
   if(!store.mayWrite(project,viewer)&&!await viewers?.canSee(viewer,project.owner))throw refuse('not_found','没有这个项目',404);
@@ -56,11 +60,11 @@ export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
     if(viewers)for(const owner of store.projectOwners())if(owner!==viewer&&await viewers.canSee(viewer,owner))owners.push(owner);
     return reply(res,200,{projects:store.listProjects({viewer,owners,limit:Number(params.get('limit')??500)})});
    }
-   if(method==='POST'){const body=only(await readJson(req),['name','ratio','style','defaults','jubian_script_id','members']);return reply(res,201,store.createProject({...body,owner:viewer}));}
+   if(method==='POST'){const body=only(await readJson(req),['name','ratio','style','defaults','episode_count','jubian_script_id','members']);return reply(res,201,store.createProject({...checked(body),owner:viewer}));}
   }
   if(kind==='projects'&&id&&!action){
    if(method==='GET'){await readable(id,viewer);return reply(res,200,store.getProject(id));}
-   if(method==='PATCH'){const body=only(await readJson(req),['rev','name','ratio','style','defaults','jubian_script_id','members']);writable(id,viewer);const {rev,...fields}=body;return reply(res,200,store.updateProject(id,revOf({rev},params),fields));}
+   if(method==='PATCH'){const body=only(await readJson(req),['rev','name','ratio','style','defaults','episode_count','jubian_script_id','members']);writable(id,viewer);const {rev,...fields}=body;return reply(res,200,store.updateProject(id,revOf({rev},params),checked(fields)));}
    if(method==='DELETE'){const row=store.projectRow(id);if(row.owner!==viewer)throw refuse('forbidden','只有项目的主人能删项目',403);return reply(res,200,store.deleteProject(id,revOf(await readJson(req),params)));}
   }
   if(kind==='episodes'&&!id&&method==='POST'){const body=only(await readJson(req),['project_id','number','title','script']);writable(body.project_id,viewer);return reply(res,201,store.createEpisode(body));}

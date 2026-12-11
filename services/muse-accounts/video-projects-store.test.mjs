@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdtemp,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createVideoProjectStore,openVideoProjectStore,VideoProjectError} from './video-projects-store.mjs';
+import {checkVideoDefaults,createVideoProjectStore,openVideoProjectStore,VideoProjectError} from './video-projects-store.mjs';
 
 function fresh(){let clock=1_000;const store=createVideoProjectStore(new DatabaseSync(':memory:'),{now:()=>clock++});return store;}
 const refused=(fn,code)=>assert.throws(fn,error=>error instanceof VideoProjectError&&error.code===code);
@@ -149,7 +149,7 @@ test('a task started on the 剧变 website is recorded once as an unmatched clip
  assert.equal(typeof summary.updated_at,'number');
 });
 
-test('a version-1 file moves to version 3 without inventing source durations for its clips',()=>{
+test('a version-1 file moves to the newest version without inventing source durations or episode counts',()=>{
  const db=new DatabaseSync(':memory:');
  db.exec(`CREATE TABLE projects(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,ratio TEXT,style TEXT,defaults_json TEXT NOT NULL DEFAULT '{}',
    jubian_script_id INTEGER,members_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
@@ -178,8 +178,9 @@ test('a version-1 file moves to version 3 without inventing source durations for
    ('cl_000000000000000c','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','ours','amy','muse',NULL,'queued',3,3);
   PRAGMA user_version=1;`);
  const store=createVideoProjectStore(db);
- assert.equal(db.prepare('PRAGMA user_version').get().user_version,3);
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,4);
  assert.equal(db.prepare('SELECT shot_seconds_json FROM clips').get().shot_seconds_json,null);
+ assert.equal(store.getProject('pj_0123456789abcdef').episode_count,null);
  assert.equal(store.listClips({project_id:'pj_0123456789abcdef'}).length,3);
  assert.equal(store.clipByJubianTask(9001).id,'cl_000000000000000a','a task recorded twice keeps its first clip');
  const web=store.insertClip({entrance:'jubian',via:'jubian_web',account:'amy',project_id:'pj_0123456789abcdef',jubian:{task_id:9002}});
@@ -194,6 +195,44 @@ test('a new file is made at the newest version',async()=>{
   const store=await openVideoProjectStore(join(dir,'video-projects.sqlite'));
   store.close();
   const db=new DatabaseSync(join(dir,'video-projects.sqlite'));
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,3);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,4);db.close();
  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a project keeps a planned episode count; null clears it',()=>{
+ const store=fresh();
+ assert.equal(store.createProject({owner:'amy',name:'无集数'}).episode_count,null);
+ const project=store.createProject({owner:'amy',name:'六十集',episode_count:60});
+ assert.equal(project.episode_count,60);
+ assert.equal(store.updateProject(project.id,1,{style:'古风'}).episode_count,60,'a write without the field keeps it');
+ assert.equal(store.updateProject(project.id,2,{episode_count:80}).episode_count,80);
+ assert.equal(store.updateProject(project.id,3,{episode_count:null}).episode_count,null);
+ for(const bad of [0,2.5,2001,'60'])refused(()=>store.createProject({owner:'amy',name:'坏的',episode_count:bad}),'invalid');
+ assert.equal(store.listProjects({viewer:'amy'}).find(item=>item.id===project.id).episode_count,null);
+});
+
+const SEEDANCE={durations:[4,5,6,7,8,9,10,11,12,13,14,15],ratios:['9:16','16:9','4:3','3:4','1:1','21:9']};
+const MODELS=[{id:'full',...SEEDANCE,resolutions:['480p','720p','1080p']},{id:'fast',...SEEDANCE,resolutions:['480p','720p']}];
+const refusal=(fn,field)=>{let caught;assert.throws(fn,error=>{caught=error;return error instanceof VideoProjectError&&error.code==='invalid'&&error.extra.field===field;});return caught;};
+
+test('project defaults are values the named video model makes, or every video model makes when none is named',()=>{
+ assert.deepEqual(checkVideoDefaults({model:'fast',seconds:4,resolution:'720p',ratio:'9:16'},MODELS),{model:'fast',seconds:4,resolution:'720p',ratio:'9:16'});
+ assert.deepEqual(checkVideoDefaults({seconds:15,resolution:'480p'},MODELS),{seconds:15,resolution:'480p'});
+ assert.deepEqual(checkVideoDefaults({},MODELS),{});
+ const short=refusal(()=>checkVideoDefaults({model:'full',seconds:3},MODELS),'seconds');
+ assert.equal(short.reason,'模型 full 出不了 3 秒；可选时长：4–15 秒的整数');
+ assert.deepEqual(short.extra.allowed,SEEDANCE.durations);
+ assert.equal(refusal(()=>checkVideoDefaults({seconds:3},MODELS),'seconds').reason,'默认时长 3 秒不是每个视频模型都能出；都能出的时长：4–15 秒的整数');
+ assert.equal(refusal(()=>checkVideoDefaults({seconds:4.5},MODELS),'seconds').reason,'默认时长要是整数秒');
+ refusal(()=>checkVideoDefaults({seconds:20},MODELS),'seconds');
+ const sharp=refusal(()=>checkVideoDefaults({model:'fast',resolution:'1080p'},MODELS),'resolution');
+ assert.equal(sharp.reason,'模型 fast 出不了 1080p；可选清晰度：480p、720p');
+ assert.deepEqual(refusal(()=>checkVideoDefaults({resolution:'1080p'},MODELS),'resolution').extra.allowed,['480p','720p'],'not every model makes 1080p');
+ assert.deepEqual(checkVideoDefaults({model:'full',resolution:'1080p'},MODELS),{model:'full',resolution:'1080p'});
+ refusal(()=>checkVideoDefaults({ratio:'2:1'},MODELS),'ratio');
+ const unknown=refusal(()=>checkVideoDefaults({model:'gpt-image-2'},MODELS),'model');
+ assert.deepEqual(unknown.extra.allowed,['full','fast']);
+ assert.deepEqual(checkVideoDefaults({seconds:3},undefined),{seconds:3},'without models only the general checks apply');
+ assert.throws(()=>checkVideoDefaults({seconds:3.5},undefined),error=>error.extra.field==='seconds');
+ assert.throws(()=>checkVideoDefaults({modle:'full'},MODELS),error=>error.code==='invalid');
 });
