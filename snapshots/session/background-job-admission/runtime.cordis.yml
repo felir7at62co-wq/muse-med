@@ -1,0 +1,3 @@
+- insert:
+    - id: background-job-admission-fixture
+      name: './fixture.mjs'
