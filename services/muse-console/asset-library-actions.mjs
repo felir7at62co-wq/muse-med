@@ -11,7 +11,7 @@
 import {manages} from './access.mjs';
 import {projectDetail} from './projects.mjs';
 import {projectOpener} from './taskdata.mjs';
-import {addRecord,editRecord,getRecord,undoChange,cleanTags} from './asset-library-store.mjs';
+import {addRecord,editRecord,getRecord,undoChange,cleanTags,CATEGORIES} from './asset-library-store.mjs';
 
 /** Most pictures one pick puts into one record. */
 export const PICK_MAX=12;
@@ -47,6 +47,18 @@ const text=(value,field)=>{
 };
 
 /**
+ * Refuse a pick that is not described: what goes into the library has a caption, a category and at least one tag, so a word search finds it again.
+ * @param {{caption?:unknown,category?:unknown,tags?:unknown}} args The pick.
+ * @returns {void}
+ * @throws {Error} `invalid` with `reason` `caption_required`, `category_required` or `tags_required`.
+ */
+export function requireDescribed(args){
+ if(typeof args.caption!=='string'||!args.caption.trim())throw fail('invalid',400,'caption_required');
+ if(!args.category)throw fail('invalid',400,'category_required');
+ if(!cleanTags(args.tags).length)throw fail('invalid',400,'tags_required');
+}
+
+/**
  * Check a pick of project pictures: the project is one the viewer opens and every picture is one of its images (not a video).
  * @param {object} ctx Console context of the viewer, with `records`.
  * @param {{project?:unknown,refs?:unknown,caption?:unknown,category?:unknown,tags?:unknown}} args The pick.
@@ -62,6 +74,7 @@ export function planPick(ctx,args){
  const labels=new Map(Object.values(project.images).flat().filter(item=>!item.video).map(item=>[item.ref,item.prompt??'']));
  if(refs.some(ref=>!labels.has(ref)))throw fail('invalid',400,'ref_not_in_project');
  text(args.caption,'caption');text(args.category,'category');
+ if(args.category&&!CATEGORIES.includes(args.category))throw fail('invalid',400,'category');
  return {id:'pick:'+refs[0],project:project.name,images:[...new Set(refs)].map(ref=>({pointer:'go:'+ref,label:labels.get(ref).slice(0,40)})),
   caption:args.caption??'',category:args.category||null,tags:cleanTags(args.tags)};
 }
@@ -92,7 +105,11 @@ export function planEdit(ctx,args){
  if(!mayEdit(ctx,record))throw fail('forbidden',403);
  const fields={};
  if(args.caption!==undefined)fields.caption=text(args.caption,'caption');
- if(args.category!==undefined)fields.category=text(args.category,'category');
+ if(args.category!==undefined){
+  fields.category=text(args.category,'category');
+  // A record that came in under another name keeps it until somebody files it under one of the categories.
+  if(fields.category&&fields.category!==record.category&&!CATEGORIES.includes(fields.category))throw fail('invalid',400,'category');
+ }
  if(args.tags!==undefined)fields.tags=cleanTags(args.tags);
  if(args.addTags!==undefined||args.removeTags!==undefined){
   const drop=new Set(cleanTags(args.removeTags));

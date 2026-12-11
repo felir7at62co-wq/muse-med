@@ -32,7 +32,7 @@ import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSugge
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
-import {listRecords,getRecord,recordLog,knownPointers} from './asset-library-store.mjs';
+import {listRecords,getRecord,recordLog,knownPointers,CATEGORIES} from './asset-library-store.mjs';
 import * as libraryActions from './asset-library-actions.mjs';
 import {planImport,applyImport,IMPORT_NOTE} from './asset-library-import.mjs';
 import {MUSE} from './who.mjs';
@@ -778,31 +778,43 @@ add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、受众�
 // written as the owner's decision after the person says yes on a card.
 const CATEGORY_NAMES=Object.fromEntries(Object.entries(CHOICES.category));
 // The asset library: the curated gallery of good-looking reference images everyone signed in sees (owner 12-08).
-const libraryImage=image=>({role:image.role,label:image.label,pointer:image.pointer,...image.pointer.startsWith('tos:')?{url:characterImageUrl(image.pointer.slice(4))}:{}});
-const libraryItem=({record,images})=>({id:record.id,caption:record.caption,category:record.category,tags:record.tags,standard:record.standard,source:record.source,
- revision:record.revision,addedAt:record.addedAt,images:images.map(libraryImage)});
+// A picture in the public bucket has an address of its own; one made in a project has the link the gateway signed for the viewer, when asked.
+const libraryImage=(image,links)=>{
+ const url=image.pointer.startsWith('tos:')?characterImageUrl(image.pointer.slice(4)):links?.get(image.pointer.slice(3))?.url;
+ return {role:image.role,label:image.label,pointer:image.pointer,...url?{url}:{}};
+};
+const libraryItem=({record,images},links)=>({id:record.id,caption:record.caption,category:record.category,tags:record.tags,standard:record.standard,source:record.source,
+ revision:record.revision,addedAt:record.addedAt,images:images.map(image=>libraryImage(image,links))});
+const generatedLinks=async(ctx,images)=>{
+ const refs=images.filter(image=>image.pointer.startsWith('go:')).map(image=>image.pointer.slice(3)),media=reach.sources?.media;
+ if(!refs.length||!media)return null;
+ try{return await media.sign(ctx.viewer.session,refs,'full',{origin:ctx.config.publicOrigin});}
+ catch(error){if(error?.name!=='SourceError')throw error;return null;}
+};
 const LIBRARY_PAGE=20,LIBRARY_MAX=50;
 add({name:'assets.library.list',kind:'read',title:'资产库：找图',asker:'account',
  summary:'资产库里挑进来的好看的图，所有登录的人看到的是同一份（和网页的资产库一致）：一条记录是一个主体（人物、场景、道具、项目里挑的图），有说明、分类、标签和它的几张图。'
-  +'`standard`：true 是组员挑的好看的图，做图和选图以它为准。`q` 搜说明、分类、标签、来源、图名和编号里的词（空格隔开多个词都要有）；这是按字找，不是按意思找。'
-  +'`counts` 是搜出来的各分类各有几条（`category` 为 null 的是还没分类）。图：`tos:` 开头的是公共图库里的图，直接给了 `url`；`go:` 开头的是项目里做出来的图，只给编号，链接由网关签。只读。',
- args:{q:'要找的词，可空',category:'分类名；写 unset 只看还没分类的',tag:'一个标签',standard:'true 只看标准图',project:'来自哪个项目（项目名）',
+  +'`standard`：true 是组员挑的好看的图，做图和选图以它为准。`q` 搜说明、分类、标签、来源、图名和编号里的字，是按字找，不是按意思找：把要找的拆成几个短词、空格隔开（如「雨夜 伞 女人」，最多 6 个），命中任一个就返回，命中多的排在前面，每条的 `matched` 是它命中了哪几个词。搜不到就换个说法，或者只填 `category` 看整类。'
+  +'`counts` 是搜出来的各分类各有几条（`category` 为 null 的是还没分类）。'
+  +'缺说明、分类或标签的记录别人找不到：用 `incomplete: true` 列出来，用 assets.library.read 拿到图的 `url` 看过，再用 assets.library.edit 一条一条补上。分类还是旧名字（女频、男频、萌宝）的也在里面，改分类时把旧名字用 `addTags` 加进标签，别丢。'
+  +'图：`tos:` 开头的是公共图库里的图，直接给了 `url`；`go:` 开头的是项目里做出来的图，列表只给编号，assets.library.read 才给 `url`。只读。',
+ args:{q:'要找的几个短词，空格隔开，可空',category:`分类：${CATEGORIES.join('、')}；写 unset 只看还没分类的`,tag:'一个标签',standard:'true 只看标准图',incomplete:'true 只看缺说明、分类或标签的',project:'来自哪个项目（项目名）',
   source:'reference（导入的参考）、project（项目里挑的）、upload、agent、import',removed:'true 只看被移除的（assets.library.restore 能放回来）',from:'从第几条开始，默认 0',limit:`一次几条，1–${LIBRARY_MAX}，默认 ${LIBRARY_PAGE}`},
  run:async(ctx,args)=>{
   const text=value=>typeof value==='string'?value.trim().slice(0,100):'';
   const whole=(value,low,high,fallback)=>Number.isSafeInteger(value)&&value>=low&&value<=high?value:fallback;
   const from=whole(args.from,0,1_000_000,0),limit=whole(args.limit,1,LIBRARY_MAX,LIBRARY_PAGE);
-  const found=listRecords(ctx.state,{q:text(args.q),category:text(args.category)||undefined,tag:text(args.tag)||undefined,standard:args.standard===true||args.standard==='true'?true:undefined,
+  const found=listRecords(ctx.state,{q:text(args.q),any:true,category:text(args.category)||undefined,tag:text(args.tag)||undefined,standard:args.standard===true||args.standard==='true'?true:undefined,incomplete:args.incomplete===true||args.incomplete==='true',
    project:text(args.project)||undefined,source:text(args.source)||undefined,status:args.removed===true||args.removed==='true'?'removed':'active',offset:from,limit});
-  return {total:found.total,from,counts:found.counts,items:found.rows.map(libraryItem),next:from+limit<found.total?from+limit:null};
+  return {total:found.total,from,counts:found.counts,items:found.rows.map(row=>({...libraryItem(row),...row.matched?{matched:row.matched}:{}})),next:from+limit<found.total?from+limit:null};
  }});
 add({name:'assets.library.read',kind:'read',title:'资产库：一条',asker:'account',
- summary:'资产库里一条记录：说明、分类、标签、是不是标准图、来源、所有图，和最近的改动记录（谁在什么时候、通过网页还是 Muse、改了什么）。`revision` 是它现在的版本。只读。',
+ summary:'资产库里一条记录：说明、分类、标签、是不是标准图、来源、所有图（带能打开看的 `url`），和最近的改动记录（谁在什么时候、通过网页还是 Muse、改了什么）。`revision` 是它现在的版本。只读。',
  args:{id:'记录编号（assets.library.list 给的 id）'},
  run:async(ctx,args)=>{
   const found=typeof args.id==='string'?getRecord(ctx.state,args.id.slice(0,200)):null;
   if(found===null)throw fail('not_found');
-  return {...libraryItem(found),removed:found.record.status==='removed',log:recordLog(ctx.state,found.record.id,10).map(line=>({seq:line.seq,at:line.at,who:line.actor?ctx.names.nameOf(line.actor):null,bot:line.bot,via:line.via,action:line.action,before:line.before,after:line.after}))};
+  return {...libraryItem(found,await generatedLinks(ctx,found.images)),removed:found.record.status==='removed',log:recordLog(ctx.state,found.record.id,10).map(line=>({seq:line.seq,at:line.at,who:line.actor?ctx.names.nameOf(line.actor):null,bot:line.bot,via:line.via,action:line.action,before:line.before,after:line.after}))};
  }});
 const libraryImportOf=async ctx=>{
  if(!manages(ctx.scope))throw fail('forbidden');
@@ -843,14 +855,15 @@ add({name:'assets.library.import.apply',kind:'change',title:'资产库：把组�
 // The rules are asset-library-actions.mjs's, shared with the page's own forms.
 add({name:'assets.library.add',kind:'change',title:'资产库：挑一张图进来',asker:'account',card:false,
  summary:'把一个项目里做出来的图挑进资产库（项目里的图不会自己进库，要有人挑）。`project` 是项目名，`refs` 是这个项目里图的编号（assets.project 或 projects.detail 给的 ref），一次最多 '+libraryActions.PICK_MAX+' 张，同一条记录放几张一起的图；'
-  +'`caption` 说明这是什么（人物、场景、道具…），`category` 分类，`tags` 标签。只能挑这个账号在项目页上打开得到的项目里的图；视频不收。挑进来的不是标准图（标准图只有管理员能标）。已经在库里的图不会重复。'+DIRECT,
- args:{project:'项目名，和资产页上的写法一字不差',refs:`这个项目里图的编号，1–${libraryActions.PICK_MAX} 个`,caption:'说明，可空',category:'分类，可空',tags:'标签列表，可空'},
- plan:async(ctx,args)=>{const plan=libraryActions.planPick(ctx,args);return {do:'assets.library.add',...plan,card:`把「${plan.project}」的 ${plan.images.length} 张图挑进资产库`};},
+  +`\`caption\`、\`category\`、\`tags\` 三样都要写，之后靠它们找到这张图：\`caption\` 用一两句话写清画面里是什么（谁、什么样子、在哪、什么风格），\`category\` 填 ${CATEGORIES.join('、')} 之一，\`tags\` 至少一个。`
+  +'只能挑这个账号在项目页上打开得到的项目里的图；视频不收。挑进来的不是标准图（标准图只有管理员能标）。已经在库里的图不会重复。'+DIRECT,
+ args:{project:'项目名，和资产页上的写法一字不差',refs:`这个项目里图的编号，1–${libraryActions.PICK_MAX} 个`,caption:'说明：画面里是什么，必填',category:`${CATEGORIES.join('、')} 之一，必填`,tags:'标签列表，至少一个'},
+ plan:async(ctx,args)=>{const plan=libraryActions.planPick(ctx,args);libraryActions.requireDescribed(args);return {do:'assets.library.add',...plan,card:`把「${plan.project}」的 ${plan.images.length} 张图挑进资产库`};},
  commit:async(ctx,plan)=>libraryActions.pick(ctx,plan,'muse')});
 add({name:'assets.library.edit',kind:'change',title:'资产库：改说明、分类、标签',asker:'account',card:false,
- summary:'改资产库里一条记录：`caption` 说明、`category` 分类（写空字符串清掉）、`tags` 整个换成这个列表，或者用 `addTags` / `removeTags` 加减几个。`standard` 标成或取消标准图，只有管理员能做；'
+ summary:'改资产库里一条记录：`caption` 说明、`category` 分类（'+CATEGORIES.join('、')+' 之一，写空字符串清掉）、`tags` 整个换成这个列表，或者用 `addTags` / `removeTags` 加减几个。`standard` 标成或取消标准图，只有管理员能做；'
   +'标准图只有管理员能改，其余的谁都能改。`revision` 填读到的版本更稳：这条在你读过之后被别人改了就会拒绝，不会盖掉。改完说一句改了什么，`assets.library.undo` 能撤回。'+DIRECT,
- args:{id:'记录编号（assets.library.list 给的 id）',caption:'新的说明',category:'新的分类，空字符串清掉',tags:'整个换成的标签列表',addTags:'要加的标签',removeTags:'要去掉的标签',standard:'true 标成标准图，false 取消（只有管理员）',revision:'读到的版本，可空'},
+ args:{id:'记录编号（assets.library.list 给的 id）',caption:'新的说明',category:`新的分类：${CATEGORIES.join('、')} 之一；空字符串清掉`,tags:'整个换成的标签列表',addTags:'要加的标签',removeTags:'要去掉的标签',standard:'true 标成标准图，false 取消（只有管理员）',revision:'读到的版本，可空'},
  plan:async(ctx,args)=>{const plan=libraryActions.planEdit(ctx,args);return {do:'assets.library.edit',...plan,card:`改资产库里的「${plan.title}」`};},
  commit:async(ctx,plan)=>libraryActions.edit(ctx,plan,'muse')});
 add({name:'assets.library.remove',kind:'change',title:'资产库：移除一条',asker:'account',card:false,

@@ -10,6 +10,8 @@
  */
 import {transaction} from './state.mjs';
 
+/** The categories a person or the Agent files a record under (owner 12-11), listed here and nowhere else. An import may keep another name. */
+export const CATEGORIES=Object.freeze(['角色','场景','道具','其他']);
 /** Where an image can be read from; the part after the colon is the key. */
 export const POINTER_KINDS=Object.freeze(['tos','go','kb']);
 const POINTER=/^(?:tos|go|kb):[^\s\u0000-\u001f]{1,400}$/;
@@ -172,20 +174,27 @@ export function generatedPictures(db,{limit=40}={}){
 }
 
 const like=value=>'%'+String(value).replace(/[\\%_]/g,'\\$&')+'%';
+// One word against everything written about a record; the pattern is bound six times.
+const WORD_HIT="(r.caption LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.tags_json LIKE ? ESCAPE '\\' OR r.source_json LIKE ? ESCAPE '\\' OR r.id LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM asset_images i WHERE i.record_id=r.id AND i.label LIKE ? ESCAPE '\\'))";
+const hitParams=word=>Array(6).fill(like(word));
 
 /**
- * List records in the order they came in, filtered. A word in `q` must appear in the caption, category, a tag, the source, an
- * image label or the id.
+ * List records, filtered. Each word of `q` (spaces apart, six at most) is looked for in the caption, category, a tag, the
+ * source, an image label and the id. Records must hold every word and come in the order they came in; with `any` one word is
+ * enough, those holding more come first, and each row says which in `matched`.
  * @param {import('node:sqlite').DatabaseSync} db Database with `assetLibrarySchema`.
- * @param {{q?:string,category?:string,tag?:string,standard?:boolean,source?:string,project?:string,status?:'active'|'removed'|'all',offset?:number,limit?:number}} [options] Filters and the window; `category: 'unset'` keeps the records with none.
- * @returns {{rows:{record:object,images:object[]}[],total:number,counts:{category:string|null,count:number}[]}} The window, how many match, and the matches per category.
+ * @param {{q?:string,any?:boolean,category?:string,tag?:string,standard?:boolean,source?:string,project?:string,incomplete?:boolean,status?:'active'|'removed'|'all',offset?:number,limit?:number}} [options] Filters and the window; `category: 'unset'` keeps the records with none, `incomplete` those missing a caption, one of {@link CATEGORIES} or a tag.
+ * @returns {{rows:{record:object,images:object[],matched?:string[]}[],total:number,counts:{category:string|null,count:number}[]}} The window, how many match, and the matches per category.
  */
-export function listRecords(db,{q='',category,tag,standard,source,project,status='active',offset=0,limit=60}={}){
+export function listRecords(db,{q='',any=false,category,tag,standard,source,project,incomplete,status='active',offset=0,limit=60}={}){
  const clauses=[],params=[];
  if(status!=='all'){clauses.push('r.status=?');params.push(status==='removed'?'removed':'active');}
- for(const word of String(q).split(/\s+/).filter(Boolean).slice(0,6)){
-  clauses.push("(r.caption LIKE ? ESCAPE '\\' OR r.category LIKE ? ESCAPE '\\' OR r.tags_json LIKE ? ESCAPE '\\' OR r.source_json LIKE ? ESCAPE '\\' OR r.id LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM asset_images i WHERE i.record_id=r.id AND i.label LIKE ? ESCAPE '\\'))");
-  params.push(...Array(6).fill(like(word)));
+ const words=[...new Set(String(q).split(/\s+/).filter(Boolean))].slice(0,6),ranked=any===true&&words.length>0;
+ if(ranked){clauses.push('('+words.map(()=>WORD_HIT).join(' OR ')+')');params.push(...words.flatMap(hitParams));}
+ else for(const word of words){clauses.push(WORD_HIT);params.push(...hitParams(word));}
+ if(incomplete===true){
+  clauses.push(`(r.caption='' OR r.category IS NULL OR r.category NOT IN (${CATEGORIES.map(()=>'?').join(',')}) OR r.tags_json='[]')`);
+  params.push(...CATEGORIES);
  }
  const base=[...clauses],baseParams=[...params];
  if(category==='unset')clauses.push('r.category IS NULL');
@@ -197,9 +206,11 @@ export function listRecords(db,{q='',category,tag,standard,source,project,status
  const where=clauses.length?' WHERE '+clauses.join(' AND '):'';
  const total=Number(db.prepare('SELECT COUNT(*) n FROM asset_records r'+where).get(...params).n);
  const size=Math.min(Math.max(Math.floor(Number(limit))||60,1),500),from=Math.max(Math.floor(Number(offset))||0,0);
- const found=db.prepare('SELECT r.* FROM asset_records r'+where+' ORDER BY r.n LIMIT ? OFFSET ?').all(...params,size,from);
+ const hits=words.map((_,index)=>'hit'+index);
+ const found=db.prepare('SELECT r.*'+(ranked?hits.map(name=>`,CASE WHEN ${WORD_HIT} THEN 1 ELSE 0 END ${name}`).join(''):'')+' FROM asset_records r'+where+' ORDER BY '+(ranked?hits.join('+')+' DESC,':'')+'r.n LIMIT ? OFFSET ?')
+  .all(...ranked?words.flatMap(hitParams):[],...params,size,from);
  const imagesOf=db.prepare('SELECT * FROM asset_images WHERE record_id=? ORDER BY idx');
- const rows=found.map(row=>({record:recordOf(row),images:imagesOf.all(row.id).map(imageOf)}));
+ const rows=found.map(row=>({record:recordOf(row),images:imagesOf.all(row.id).map(imageOf),...ranked?{matched:words.filter((_,index)=>row[hits[index]]===1)}:{}}));
  const counted=db.prepare('SELECT r.category category,COUNT(*) count FROM asset_records r'+(base.length?' WHERE '+base.join(' AND '):'')+' GROUP BY r.category ORDER BY MIN(r.n)').all(...baseParams)
   .map(row=>({category:row.category,count:Number(row.count)}));
  return {rows,total,counts:counted};

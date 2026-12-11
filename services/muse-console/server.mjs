@@ -1469,7 +1469,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   let did;
   try{
    if(path==='/assets/add'){
-    const plan=libraryActions.planPick(ctx,{project:words(form.get('project')),refs:form.getAll('refs'),caption:words(form.get('caption')),category:words(form.get('category')),tags:tagsOf(form.get('tags'))});
+    const args={project:words(form.get('project')),refs:form.getAll('refs'),caption:words(form.get('caption')),category:words(form.get('category')),tags:tagsOf(form.get('tags'))};
+    const plan=libraryActions.planPick(ctx,args);libraryActions.requireDescribed(args);
     did=libraryActions.pick(ctx,plan,'web').created?'added':'same';
    }else if(path==='/assets/edit'){
     const args={id:words(form.get('id')),revision:Number(form.get('revision')),caption:words(form.get('caption')),category:words(form.get('category')),tags:tagsOf(form.get('tags'))};
@@ -1483,7 +1484,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
   }catch(error){
    const code=typeof error?.code==='string'?error.code:'';
-   const why=ASSET_WORDS.includes(code)?code:/^invalid|^no_image$|^not_undoable$/.test(code)?'invalid':null;
+   const why=String(error?.reason??'').endsWith('_required')?'undescribed':ASSET_WORDS.includes(code)?code:/^invalid|^no_image$|^not_undoable$/.test(code)?'invalid':null;
    if(why===null)throw error;
    redirect(res,to('e',why));return;
   }

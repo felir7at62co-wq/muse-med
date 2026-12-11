@@ -36,6 +36,29 @@ test('what cannot be kept is refused before anything is written',()=>{
  assert.deepEqual(cleanTags([' 古装 ','','古装','都市']),['古装','都市']);
 });
 
+test('incomplete lists the records missing a caption, one of the categories or a tag',()=>{
+ const db=fresh();
+ add(db,'ref:whole',{caption:'林小满',category:'角色',tags:['古装']});
+ add(db,'ref:silent',{category:'角色',tags:['古装']});
+ add(db,'ref:elsewhere',{caption:'苏晚',category:'女频',tags:['古装']});
+ add(db,'ref:untagged',{caption:'客厅',category:'场景'});
+ assert.deepEqual(listRecords(db,{incomplete:true}).rows.map(row=>row.record.id),['ref:silent','ref:elsewhere','ref:untagged']);
+});
+
+test('with any, one word is enough, records holding more come first and each says which',()=>{
+ const db=fresh();
+ add(db,'ref:rain',{caption:'雨夜的街'});
+ add(db,'ref:woman',{caption:'撑伞的女人',tags:['雨夜']});
+ add(db,'ref:room',{caption:'客厅',category:'场景'});
+ const found=listRecords(db,{q:'雨夜 伞 女人',any:true});
+ assert.deepEqual(found.rows.map(row=>[row.record.id,row.matched]),[['ref:woman',['雨夜','伞','女人']],['ref:rain',['雨夜']]]);
+ assert.equal(found.total,2);
+ assert.deepEqual(listRecords(db,{q:'雨夜 伞 女人'}).rows.map(row=>row.record.id),['ref:woman'],'without it every word has to match');
+ assert.deepEqual(listRecords(db,{q:'雨夜 场景',any:true}).rows.map(row=>row.record.id),['ref:rain','ref:woman','ref:room'],'equal hits keep the order they came in');
+ assert.deepEqual(listRecords(db,{q:'伞 伞',any:true,limit:1}).rows.map(row=>row.matched),[['伞']]);
+ assert.deepEqual(listRecords(db,{any:true}).total,3,'no words, nothing to rank');
+});
+
 test('the list filters by word, category, tag, standard, source and project, counts per category, and pages',()=>{
  const db=fresh();
  add(db,'ref:a',{caption:'古装女主',category:'女频',tags:['古装'],standard:true,source:{kind:'reference'}});

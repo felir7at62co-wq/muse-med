@@ -7,6 +7,7 @@
  * No script of its own: tabs, assets, versions and the view are links, and the reference picker is a popover of checkboxes.
  */
 import {escape,number,seg} from '../html.mjs';
+import {categorySelect} from './asset-library.mjs';
 import {SHELF_KINDS} from '../project-view.mjs';
 import {ASSET_RATIOS,KIND_RATIO,PROMPT_MAX} from '../asset-generate.mjs';
 
@@ -127,7 +128,7 @@ function libraryForm(base,name,item,version,pick){
  if(!pick||version?.state!=='done'||!version.ref)return '';
  if(pick.inLibrary.has('go:'+version.ref))return '<span class="pa-in">已在资产库里</span>';
  const hidden=(field,value)=>`<input type="hidden" name="${field}" value="${escape(value)}">`;
- return `<details class="pa-lib"><summary>加入资产库</summary><form method="post" action="${escape(base)}/assets/add">${hidden('csrf',pick.csrf)}${hidden('project',name)}${hidden('refs',version.ref)}${hidden('caption',item.name.slice(0,120))}${hidden('back',pick.back)}<input type="text" name="category" placeholder="分类（可空）" aria-label="分类"><input type="text" name="tags" placeholder="标签，空格隔开（可空）" aria-label="标签"><button class="btn" type="submit">加入</button></form></details>`;
+ return `<details class="pa-lib"><summary>加入资产库</summary><form method="post" action="${escape(base)}/assets/add">${hidden('csrf',pick.csrf)}${hidden('project',name)}${hidden('refs',version.ref)}${hidden('caption',item.name.slice(0,120))}${hidden('back',pick.back)}${categorySelect(undefined,{required:true})}<input type="text" name="tags" placeholder="标签，空格隔开" aria-label="标签" required><button class="btn" type="submit">加入</button></form></details>`;
 }
 
 // The next picture of a named asset: 画幅 above the prompt, then the reference pictures, then the button with the price.
@@ -185,7 +186,7 @@ export const PROJECT_ASSETS_CSS=`.seg small{margin-left:5px;font-size:inherit;op
 .pa-v.view>span{border-color:var(--ink2)}.pa-v.on{color:var(--accent);font-weight:600}.pa-v.on>span{border-color:var(--accent)}
 .pa-why{margin:0;font-size:12px;line-height:18px;color:var(--danger)}
 .pa-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:22px;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}.pa-in{font-size:12px}
-.pa-lib>summary{list-style:none;cursor:pointer;font-size:12px;color:var(--accent)}.pa-lib>summary::-webkit-details-marker{display:none}.pa-lib[open]{flex-basis:100%;order:3}.pa-lib form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pa-lib input[type=text]{flex:1;min-width:120px;height:32px;padding:0 10px;border:.5px solid var(--line2);border-radius:9px;background:var(--main);color:var(--ink);font:inherit}
+.pa-lib>summary{list-style:none;cursor:pointer;font-size:12px;color:var(--accent)}.pa-lib>summary::-webkit-details-marker{display:none}.pa-lib[open]{flex-basis:100%;order:3}.pa-lib form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pa-lib input[type=text],.pa-lib select{flex:1;min-width:120px;height:32px;padding:0 10px;border:.5px solid var(--line2);border-radius:9px;background:var(--main);color:var(--ink);font:inherit}
 .pa-gen{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:.5px solid var(--rim)}.pa-gf{display:flex;flex-direction:column;gap:8px}
 .pa-go .btn:disabled,.pa-use:disabled{opacity:.5;cursor:default}.pa-use{height:24px;padding:0 10px;border:0;border-radius:999px;background:var(--hover);color:var(--ink2);font:inherit;font-size:12px}
 .pa-fl{width:38px;flex:none;font-size:12px;color:var(--ink2)}

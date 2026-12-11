@@ -612,24 +612,36 @@ test('assets.library writes ask no card: a member picks a project picture in and
   await refused(member.get('assets.library.add').plan(u4,{project:'proj-a',refs:[ref]}),'not_found');
   await refused(member.get('assets.library.add').plan(u3,{project:'proj-a',refs:[other]}),'invalid','ref_not_in_project');
   await refused(member.get('assets.library.add').plan(u3,{project:'proj-a',refs:[]}),'invalid','refs');
-  const added=await run(member,u3,'add',{project:'proj-a',refs:[ref],caption:'林小满',category:'女频',tags:['古风']});
+  // What Muse adds is described, or it could not be found again.
+  const described={project:'proj-a',refs:[ref],caption:'林小满',category:'角色',tags:['古风']};
+  await refused(member.get('assets.library.add').plan(u3,{...described,caption:' '}),'invalid','caption_required');
+  await refused(member.get('assets.library.add').plan(u3,{...described,category:undefined}),'invalid','category_required');
+  await refused(member.get('assets.library.add').plan(u3,{...described,category:'女频'}),'invalid','category');
+  await refused(member.get('assets.library.add').plan(u3,{...described,tags:[]}),'invalid','tags_required');
+  const added=await run(member,u3,'add',described);
   assert.deepEqual(added,{id:'pick:'+ref,created:true,added:1,skipped:0});
-  assert.deepEqual(await run(member,u3,'add',{project:'proj-a',refs:[ref]}),{id:'pick:'+ref,created:false,added:0,skipped:1});
+  assert.deepEqual(await run(member,u3,'add',described),{id:'pick:'+ref,created:false,added:0,skipped:1});
   const id=added.id,list=args=>member.get('assets.library.list').run(u4,args);
   const [item]=(await list({})).items;
   assert.deepEqual([item.id,item.standard,item.source,item.images.map(image=>image.pointer)],[id,false,{kind:'project',project:'proj-a',who:'u3'},['go:'+ref]]);
   assert.equal(item.images[0].url,undefined,'a project output is only an id; the gateway signs the link');
+  assert.deepEqual((await list({incomplete:true})).items,[]);
+  assert.deepEqual((await list({q:'林小满 没有这个词'})).items.map(row=>row.matched),[['林小满']],'one word that hits is enough, and the answer says which');
+  // Reading one record gives Muse a link to look at the picture.
+  const signing=abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{media:{sign:async(session,refs)=>new Map(refs.map(key=>[key,{url:'https://signed.example/'+key}]))}}});
+  assert.equal((await signing.get('assets.library.read').run(u4,{id})).images[0].url,'https://signed.example/'+ref);
   // Anyone edits a record that is not standard; the version it was read at protects a change someone else made since.
   const edit=await run(member,u4,'edit',{id,addTags:['新标签'],removeTags:['古风'],caption:'林小满 定妆'});
   assert.deepEqual([edit.changed,edit.revision],[true,2]);
   assert.deepEqual((await member.get('assets.library.read').run(u4,{id})).tags,['新标签']);
   const stale=member.get('assets.library.edit');
-  const planned=await stale.plan(u3,{id,revision:1,category:'男频'});
+  await refused(stale.plan(u3,{id,category:'男频'}),'invalid','category');
+  const planned=await stale.plan(u3,{id,revision:1,category:'场景'});
   await refused(stale.commit(u3,planned),'conflict');
   await refused(member.get('assets.library.edit').plan(u3,{id,standard:true}),'forbidden');
   await refused(member.get('assets.library.edit').plan(u3,{id}),'invalid','nothing_to_change');
   assert.deepEqual((await run(admin,owner,'edit',{id,standard:true})).changed,true);
-  await refused(member.get('assets.library.edit').plan(u3,{id,category:'男频'}),'forbidden');
+  await refused(member.get('assets.library.edit').plan(u3,{id,category:'场景'}),'forbidden');
   await refused(member.get('assets.library.remove').plan(u3,{id}),'forbidden');
   assert.deepEqual((await list({standard:true})).items.map(row=>row.id),[id]);
   // The log names who and how; undo takes a change back for its author or an administrator, and is refused once a later change touched the same fields.

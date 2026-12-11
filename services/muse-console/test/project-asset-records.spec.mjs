@@ -103,7 +103,14 @@ test('a person who opens a project picks its pictures into the library from the 
  assert.match(page,/action="\/console\/assets\/add"/u);
  assert.match(page,/name="refs" value="go_4{24}_1"/u);
  assert.match(page,/加入资产库/u);
- const fields={project:'可见项目',refs:ref(1),caption:'林小满',category:'女频',tags:'古风 主角',back:'/console'+project};
+ assert.match(page,/<select name="category"[^>]*><option value="">分类<\/option><option value="角色">/u,'the category is picked from the list');
+ const fields={project:'可见项目',refs:ref(1),caption:'林小满',category:'角色',tags:'古风 主角',back:'/console'+project};
+ assert.match(page,/<select name="category"[^>]* required>/u);
+ assert.match(page,/<input type="text" name="tags"[^>]* required>/u);
+ for(const missing of [{category:''},{tags:' '}]){
+  const bare=await post({...fields,...missing});
+  assert.equal(bare.headers.get('location'),'/console'+project+'&e=undescribed','nothing goes in without a category and a tag');
+ }
  const picked=await post(fields);
  assert.equal(picked.status,303);
  assert.equal(picked.headers.get('location'),'/console'+project+'&did=added');

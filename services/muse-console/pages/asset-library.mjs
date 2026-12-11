@@ -1,10 +1,11 @@
 /** Grouped image gallery for character references and project assets. */
 import {assetLibraryGroups} from '../asset-library-groups.mjs';
+import {CATEGORIES} from '../asset-library-store.mjs';
 import {escape, icon, number} from '../html.mjs';
 
 const hid = (name, value) => `<input type="hidden" name="${name}" value="${escape(String(value))}">`;
 const DID = {added: '已加进资产库', same: '这些图已经在资产库里了', edited: '已保存', unchanged: '没有改动', removed: '已移走，在「已移除」里能放回来', restored: '已放回资产库', undone: '已撤回'};
-const WHY = {forbidden: '你没有权限改这一条（标准图只有管理员能改）', conflict: '这一条已经被别人改过了，刷新后再改', not_found: '找不到这一条', invalid: '填的内容不对', superseded: '之后又改过同样的地方，不能撤回', undone: '这次改动已经撤回过了'};
+const WHY = {undescribed: '分类和标签都要填', forbidden: '你没有权限改这一条（标准图只有管理员能改）', conflict: '这一条已经被别人改过了，刷新后再改', not_found: '找不到这一条', invalid: '填的内容不对', superseded: '之后又改过同样的地方，不能撤回', undone: '这次改动已经撤回过了'};
 
 const searchIcon = '<circle cx="6.6" cy="6.6" r="4.3"/><path d="m10 10 3.3 3.3"/>';
 const css = `
@@ -26,7 +27,7 @@ const css = `
 .asset-categories a[aria-current=page]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
 .asset-categories small{font-size:11px;color:var(--ink2);font-weight:400}
 .asset-edit{margin-top:6px;font-size:12px}.asset-edit summary{cursor:pointer;color:var(--ink2);width:max-content}.asset-edit form{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
-.asset-edit input[type=text]{height:30px;min-width:0;padding:0 8px;border:.5px solid var(--line2);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}.asset-edit label{display:inline-flex;align-items:center;gap:4px;color:var(--ink2)}
+.asset-edit input[type=text],.asset-edit select{height:30px;min-width:0;padding:0 8px;border:.5px solid var(--line2);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}.asset-edit label{display:inline-flex;align-items:center;gap:4px;color:var(--ink2)}
 .asset-edit .asset-last{display:flex;gap:8px;align-items:center;margin-top:6px;color:var(--ink2)}.asset-edit .asset-last form{margin:0}
 .asset-note{margin:0 0 8px;padding:8px 12px;border-radius:10px;background:var(--soft);color:var(--ink)}.asset-note.bad{background:rgba(214,31,51,.1)}
 .asset-badge{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:11px;line-height:18px;font-weight:600;vertical-align:1px}
@@ -92,13 +93,24 @@ function imageGroup(images, column, text = '') {
   return `<div data-column="${column}"${notes ? ' class="asset-notes"' : ''}>${notes ? '<span>备注</span>' : ''}<div class="asset-media">${tiles}</div></div>`;
 }
 
+/**
+ * The category field of a record's form: one of the library's categories, or none.
+ * @param {string|null} [current] The record's category; a name from outside the list stays offered so saving keeps it.
+ * @param {{required?:boolean}} [options] Whether the form may not be sent without one.
+ * @returns {string} A `<select name="category">`.
+ */
+export function categorySelect(current, {required = false} = {}) {
+  const names = current && !CATEGORIES.includes(current) ? [...CATEGORIES, current] : CATEGORIES;
+  return `<select name="category" aria-label="分类"${required ? ' required' : ''}><option value="">分类</option>${names.map(name => `<option value="${escape(name)}"${name === current ? ' selected' : ''}>${escape(name)}</option>`).join('')}</select>`;
+}
+
 function editor(row, base, edit) {
   if (!edit || !row.mayEdit && !row.mayRemove) return '';
   const common = hid('csrf', edit.csrf) + hid('id', row.id) + hid('revision', row.revision) + hid('back', edit.back);
   const post = (path, body) => `<form method="post" action="${escape(base + path)}">${common}${body}</form>`;
   if (row.removed) return `<div class="asset-edit">${row.mayRemove ? post('/assets/restore', '<button class="btn" type="submit">放回资产库</button>') : ''}</div>`;
   const last = row.last && row.last.seq ? `<div class="asset-last"><span>最近：${escape(row.last.action)}${row.last.who ? ' · ' + escape(row.last.who) : ''}</span>${row.last.undoable ? `<form method="post" action="${escape(base + '/assets/undo')}">${hid('csrf', edit.csrf)}${hid('seq', row.last.seq)}${hid('back', edit.back)}<button class="btn" type="submit">撤回</button></form>` : ''}</div>` : '';
-  const words = row.mayEdit ? post('/assets/edit', `<input type="text" name="caption" value="${escape(row.text)}" placeholder="说明" aria-label="说明" size="24"><input type="text" name="category" value="${escape(row.category ?? '')}" placeholder="分类" aria-label="分类" size="8"><input type="text" name="tags" value="${escape(row.tags.join(' '))}" placeholder="标签，空格隔开" aria-label="标签" size="20">${edit.admin ? `${hid('standard_set', 1)}<label><input type="checkbox" name="standard" value="1"${row.standard ? ' checked' : ''}>标准图</label>` : ''}<button class="btn" type="submit">保存</button>`) : '';
+  const words = row.mayEdit ? post('/assets/edit', `<input type="text" name="caption" value="${escape(row.text)}" placeholder="说明" aria-label="说明" size="24">${categorySelect(row.category)}<input type="text" name="tags" value="${escape(row.tags.join(' '))}" placeholder="标签，空格隔开" aria-label="标签" size="20">${edit.admin ? `${hid('standard_set', 1)}<label><input type="checkbox" name="standard" value="1"${row.standard ? ' checked' : ''}>标准图</label>` : ''}<button class="btn" type="submit">保存</button>`) : '';
   const gone = row.mayRemove ? post('/assets/remove', '<button class="btn" type="submit">移走</button>') : '';
   return `<details class="asset-edit"><summary>编辑</summary>${words}${gone}${last}</details>`;
 }
