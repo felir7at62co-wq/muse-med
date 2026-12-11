@@ -228,8 +228,10 @@ it.each(['submit_video', 'generate'])('refuses an old %s frozen preview after a 
   await writeFile(path, JSON.stringify({ payload: { modelConfig: JSON.stringify({ ...first }) } }))
   const second = options.find(option => option.key !== first.key)!
   await f.service.select(f.agent, second.key, 1)
-  await expect(f.service.reconcile(f.agent, { method, preview_path: path, idempotency_key: 'unsubmitted' }))
-    .rejects.toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+  const refusal = f.service.reconcile(f.agent, { method, preview_path: path, idempotency_key: 'unsubmitted' })
+  await expect(refusal).rejects.toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+  await expect(refusal).rejects.toThrow(`这份视频预览按 ${first.modelId} ${first.resolution} 准备，`
+    + `本会话当前的视频模型是 ${second.modelName}（${second.modelId}）${second.resolution}；`)
   expect(f.requests.every(request => request.method === 'GET')).toBe(true)
 })
 

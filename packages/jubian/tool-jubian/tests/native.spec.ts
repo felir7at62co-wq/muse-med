@@ -734,6 +734,23 @@ describe('prepare_video', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it.each(['single', 'batch'])('names the card, the changed fields and the recovery when a %s preview is stale', async (mode) => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: structuredClone(STORYBOARD) }
+    const directory = await project()
+    const preview = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory })
+    provider.storyboard.modelConfig = JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT}\n镜头末尾停两秒。` })
+    const item = { preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) }
+    const submit = mode === 'single'
+      ? submitVideoMethod(clientFor(provider), ledger, { ...item, project_dir: directory })
+      : submitVideoBatchMethod(clientFor(provider), ledger, { items: [item] }, { concurrency: 2, maxItems: 10 })
+    const detail: unknown = expect.stringMatching(new RegExp('^stale video preview for storyboard 916953: .*'
+      + '\\(changed: modelConfig\\.prompt\\); paid_request_sent=false\\. .*'
+      + 'Run prepare_video for this card again in the submitting conversation', 'u'))
+    await expect(submit).rejects.toMatchObject({ code: 'CONTRACT_CHANGED', detail })
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
   it('returns the generation check reminder without any provider write', async () => {
     const provider: FakeProvider = { calls: [], storyboard: structuredClone(STORYBOARD), tasks: [], subtasks: {} }
     const result = await prepareVideoMethod(clientFor(provider), ledger,

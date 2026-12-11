@@ -484,6 +484,54 @@ Promise<NativeVideoPreview> {
   }
 }
 
+/**
+ * The refusal for a prepared preview whose card now builds a different submission.
+ * @param prepared - The preview being submitted.
+ * @param live - The preview rebuilt from the card, its materials and the model catalogue as they read now.
+ * @returns A `CONTRACT_CHANGED` error that names the card, the changed fields and the recovery.
+ */
+function stalePreview(prepared: NativeVideoPreview, live: NativeVideoPreview): JubianError {
+  const fields = changedFields(object(submissionSemantics(prepared.payload)), object(submissionSemantics(live.payload)))
+  return new JubianError('CONTRACT_CHANGED', `stale video preview for storyboard ${prepared.storyboardId}: `
+    + `the card now builds a different submission than prepare_video recorded at ${prepared.createdAt}`
+    + ` (changed: ${fields.length > 0 ? fields.join(', ') : 'payload'}); paid_request_sent=false. `
+    + 'A preview is not tied to a conversation; it goes stale when the card prompt or settings, its bound materials '
+    + 'or the model catalogue change after prepare_video. Run prepare_video for this card again in the submitting conversation, '
+    + 'check the new preview and price, then submit with the new preview_path and idempotency_key; retrying the old preview fails the same way.')
+}
+
+/**
+ * Name the top-level submission fields that differ, and the `modelConfig` keys one level down.
+ * @param before - The prepared submission semantics.
+ * @param after - The live submission semantics.
+ * @param prefix - Parent field name for nested keys.
+ * @returns Sorted dotted field names.
+ */
+function changedFields(before: Record<string, unknown>, after: Record<string, unknown>, prefix = ''): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort().flatMap((key) => {
+    if (stableJson(before[key]) === stableJson(after[key])) return []
+    const nested = prefix === '' && key === 'modelConfig' ? [configObject(before[key]), configObject(after[key])] : []
+    return nested[0] && nested[1] ? changedFields(nested[0], nested[1], `${key}.`) : [`${prefix}${key}`]
+  })
+}
+
+/**
+ * Read a `modelConfig` value, which the provider stores as a JSON string, as an object.
+ * @param value - The stored value.
+ * @returns The object, or undefined when the value is not a JSON object.
+ */
+function configObject(value: unknown): Record<string, unknown> | undefined {
+  let parsed = value
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value) } catch (error) {
+      // An unparseable config is reported as the whole `modelConfig` field.
+      void error
+      return undefined
+    }
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined
+}
+
 /** Whether one task record names this storyboard in its own `storyboardId` field. */
 function statesStoryboard(record: Record<string, unknown>, storyboardId: number): boolean {
   return wireText(taskSemanticFields(record).storyboardId) === String(storyboardId)
@@ -1223,7 +1271,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   const canonicalPreview = await realpath(previewPath)
   const live = await livePreview(client, preview.storyboardId, preview.createdAt)
   await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
-  if (live.idempotencyKey !== preview.idempotencyKey) throw new JubianError('CONTRACT_CHANGED')
+  if (live.idempotencyKey !== preview.idempotencyKey) throw stalePreview(preview, live)
 
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
@@ -1661,9 +1709,7 @@ Promise<VideoBatchReport> {
   await Promise.all(items.map(item => limitedRead(async () => {
     const live = await livePreview(client, item.preview.storyboardId, item.preview.createdAt)
     await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
-    if (live.idempotencyKey !== item.preview.idempotencyKey) {
-      throw new JubianError('CONTRACT_CHANGED', 'A video preview is stale')
-    }
+    if (live.idempotencyKey !== item.preview.idempotencyKey) throw stalePreview(item.preview, live)
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
