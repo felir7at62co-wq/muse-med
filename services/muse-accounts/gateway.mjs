@@ -43,6 +43,7 @@ import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {openAgentAccessStore} from './agent-access.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
+import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
 import {verifyPersonalRoot} from './kb-personal.mjs';
 import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
@@ -161,6 +162,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   const kbEndpoint=kb?.vaultRoot&&typeof kb.secret==='string'&&kb.secret.length>=32?createKbMcp({vaultRoot:kb.vaultRoot,personalRoot:kb.personalRoot,accounts:store,secret:kb.secret,documentGrants:kb.documentGrants,portfolioReaders:kb.portfolioReaders,authorize:authorizeKbToken,embedder:kb.embedder,vectors:kb.vectors,semanticWeight:kb.semanticWeight,semanticFloor:kb.semanticFloor,onWarn:message=>console.error('[muse-kb]',message)}):null;
  // The generation MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
  let genMcp=null,agentOAuth=null;
+ // What a signed-in person asks about their own connected agents (agent-connections.mjs): there only while the door is.
+ let agentConnections=null;
  async function maintenance(){if(!maintenanceFile)return false;try{await access(maintenanceFile);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
  function workspaceMutation(path){return /^\/api\/workspace[./](create|delete|rename|update|change|insertBefore)(?:\/|$)/.test(decodeURIComponent(path));}
  const validWebSearchSession=s=>{const current=sessionStore.get(s.token),account=current&&store.get(current.id);return !!current&&current.id===s.id&&current.expiry>now()&&!!account&&!account.disabled&&account.revision===current.revision;};
@@ -318,6 +321,10 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!creditHttp){reply(res,503,JSON.stringify({code:'credit_not_configured',reason:'额度服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
    if(req.method==='POST'&&!rate(req,'credit-transfer:'+s.id,60)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
    await creditHttp.handle(req,res,{path,session:s});return;
+  }
+  if(!mount&&(path===CONNECTIONS_PATH||path.startsWith(CONNECTIONS_PATH+'/'))){
+   if(!agentConnections){reply(res,503,JSON.stringify({code:'mcp_not_configured',reason:'这个环境还没有开 MCP 的门'}),{'content-type':'application/json; charset=utf-8'});return;}
+   agentConnections.handle(req,res,{path,session:s});return;
   }
   if(!mount&&path.startsWith('/api/muse/video-projects/')){
    if(!videoProjectsHttp){reply(res,503,JSON.stringify({code:'video_projects_not_configured',reason:'视频项目服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
@@ -637,6 +644,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(!genRelay?.read)return {door:false};
   agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,session,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   genMcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,now,onWarn:message=>console.error('[muse-mcp]',message)});
+  agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};
  };
  server.stopAdmission=()=>{admissionStopped=true;genRelay?.stopAdmission();};server.closeFeishuLogin=()=>feishuLogin.close();server.closeWebSearch=()=>webSearch.close();server.closeFeishuOrganization=()=>feishuOrgSync?.close();server.closeNativeJubian=()=>nativeJubianHttp.close();return server;

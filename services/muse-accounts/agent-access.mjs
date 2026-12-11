@@ -49,7 +49,7 @@ export function mayConnectAgents(account){
  * Connection operations over an opened database.
  * @param {import('node:sqlite').DatabaseSync} db Database; the schema is created when missing.
  * @param {{now?:()=>number, random?:(bytes:number)=>Buffer, mayConnect?:(account:object)=>boolean}} [options] Clock in ms, random source, and the rule of who may connect.
- * @returns {object} `registerClient`, `client`, `touchClient`, `connect`, `renew`, `verify`, `revokeCredential`, `end`, `list`, `disconnect`, `prune`, `close`.
+ * @returns {object} `registerClient`, `client`, `touchClient`, `connect`, `renew`, `verify`, `revokeCredential`, `end`, `list`, `live`, `owned`, `disconnect`, `prune`, `close`.
  * @throws {Error} A schema newer than this gateway.
  */
 export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayConnect=mayConnectAgents}={}){
@@ -75,6 +75,8 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
   grant:db.prepare('SELECT id,account_id,revision,client_id,scope,created_at,last_used_at,expires_at,revoked_at FROM agent_grants WHERE id=?'),
   live:db.prepare('SELECT id FROM agent_grants WHERE account_id=? AND revision=? AND revoked_at IS NULL AND expires_at>? ORDER BY COALESCE(last_used_at,created_at) DESC,id DESC'),
   byAccount:db.prepare('SELECT g.id,g.revision,g.scope,g.created_at,g.last_used_at,g.expires_at,g.revoked_at,c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.account_id=? ORDER BY g.created_at DESC,g.id DESC LIMIT ?'),
+  shown:db.prepare('SELECT g.id,g.created_at,g.last_used_at,c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.account_id=? AND g.revision=? AND g.revoked_at IS NULL AND g.expires_at>? ORDER BY COALESCE(g.last_used_at,g.created_at) DESC,g.id DESC LIMIT ?'),
+  nameOf:db.prepare('SELECT c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.id=? AND g.account_id=?'),
   useGrant:db.prepare('UPDATE agent_grants SET last_used_at=? WHERE id=?'),
   extendGrant:db.prepare('UPDATE agent_grants SET last_used_at=?,expires_at=? WHERE id=?'),
   endGrant:db.prepare('UPDATE agent_grants SET revoked_at=? WHERE id=? AND revoked_at IS NULL'),
@@ -86,10 +88,11 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
   dropCredentials:db.prepare('DELETE FROM agent_credentials WHERE expires_at<=? OR grant_id NOT IN (SELECT id FROM agent_grants WHERE revoked_at IS NULL)'),
  };
  let prunedAt=0;
+ const NO_NAME='（登记已过期的智能体）';
  const secret=prefix=>prefix+random(32).toString('base64url');
  const clientView=row=>row&&{id:row.id,name:row.name,redirectUris:JSON.parse(row.redirect_uris),created_at:row.created_at,last_used_at:row.last_used_at??null};
  const stateOf=(row,revision,at)=>row.revoked_at!==null?'disconnected':row.revision!==revision?'ended':row.expires_at<=at?'expired':'connected';
- const view=(row,revision,at)=>({id:row.id,agent:row.client_name??'（登记已过期的智能体）',scope:row.scope,state:stateOf(row,revision,at),created_at:row.created_at,last_used_at:row.last_used_at??null,revoked_at:row.revoked_at??null});
+ const view=(row,revision,at)=>({id:row.id,agent:row.client_name??NO_NAME,scope:row.scope,state:stateOf(row,revision,at),created_at:row.created_at,last_used_at:row.last_used_at??null,revoked_at:row.revoked_at??null});
  function end(grantId){const changed=q.endGrant.run(now(),grantId).changes>0;q.dropOf.run(grantId);return changed;}
  /** Issue the next credential pair of a connection. */
  function pair(grantId,scope,at){
@@ -190,6 +193,27 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
    * @returns {{id:string, agent:string, scope:string, state:string, created_at:number, last_used_at:number|null, revoked_at:number|null}[]} Connections.
    */
   list(account){const at=now();return q.byAccount.all(account.id,LIST_MAX).map(row=>view(row,account.revision,at));},
+  /**
+   * The connections a person can still use, for the person to look at: most recently used first (a connection never used
+   * counts from when it was made), never with a credential. Connections ended by the person, by the agent, by ending
+   * every sign-in of the account, or by 30 unused days are left out, and an account that may not connect agents has none.
+   * @param {{id:string, revision:number}} account The person's account.
+   * @returns {{id:string, agent:string, connected_at:number, last_used_at:number|null}[]} Live connections; `agent` is the name the agent registered with, text from outside.
+   */
+  live(account){
+   if(!mayConnect(account))return [];
+   return q.shown.all(account.id,account.revision,now(),MAX_CONNECTIONS).map(row=>({id:row.id,agent:row.client_name??NO_NAME,connected_at:row.created_at,last_used_at:row.last_used_at??null}));
+  },
+  /**
+   * One of the account's own connections by id, live or ended, as long as the store still keeps it.
+   * @param {{id:string}} account The person's account.
+   * @param {unknown} grantId Connection id.
+   * @returns {{id:string, agent:string}|null} The connection and its agent's name, or null for an unknown id or another account's connection.
+   */
+  owned(account,grantId){
+   const row=typeof grantId==='string'&&GRANT_ID.test(grantId)?q.nameOf.get(grantId,account.id):undefined;
+   return row?{id:grantId,agent:row.client_name??NO_NAME}:null;
+  },
   /**
    * End one of the account's own connections.
    * @param {{id:string}} account The person's account.

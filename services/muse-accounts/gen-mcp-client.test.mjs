@@ -23,7 +23,7 @@ const QUOTA={period:'month',month:'2026-12',limit_fen:50000,used_fen:1234,left_f
 const callback='http://127.0.0.1:43110/callback';
 const unescape=s=>s.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'");
 
-async function start(t){
+async function start(t,{door=true}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-gen-mcp-client-'));
  const store=await openStore(join(dir,'accounts.json')),requests=[],clock={ms:Date.now()};
  const genRelay={stopAdmission(){},async handle(){throw Error('the HTTP routes are not used here');},
@@ -36,7 +36,7 @@ async function start(t){
  const server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},publicOrigin:origin,environment:'development',httpServer,genRelay,
   feishuLoginOptions:{config:{appId:'cli_fixture',appSecret:'fixture-server-secret-only',appType:'custom',redirectUri:origin+'/auth/feishu/callback',organizationSync:false},fetchImpl:feishu}});
  const access=createAgentAccessStore(new DatabaseSync(':memory:'),{now:()=>clock.ms});
- assert.deepEqual(server.openAgentDoor({access}),{door:true});
+ if(door)assert.deepEqual(server.openAgentDoor({access}),{door:true});
  // What each request to the door carried, to see which revision the client spoke and whether it was let in.
  server.prependListener('request',(req,res)=>{if(req.url==='/api/muse/mcp'){const entry={method:req.method,version:req.headers['mcp-protocol-version'],rpc:req.headers['mcp-method'],session:req.headers['mcp-session-id']};requests.push(entry);res.once('finish',()=>{entry.status=res.statusCode;});}});
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await server.closeFeishuLogin();await rm(dir,{recursive:true,force:true});});
@@ -187,4 +187,41 @@ test('a refused agent stays out, and an ended connection stops at once and needs
  await s.store.signOutEverywhere(account.id,{actorId:account.id});
  await assert.rejects(connected.client.listTools());
  assert.deepEqual(s.access.list(s.store.get(account.id)).map(entry=>entry.state).sort(),['disconnected','ended']);
+});
+
+test('the person sees their connected agents and disconnects one, which is refused at its next request',{skip},async t=>{
+ const s=await start(t),person=s.browser(),who=s.agent('Claude Code'),other=s.agent('Codex');
+ const {client}=await s.signIn(who,person),second=await s.signIn(other,person);
+ await client.listTools();await second.client.listTools();
+ // The console's page asks with the person's cookie; the person's browser stands in for it here.
+ const seen=async()=>{const answer=await person.visit('/api/muse/agent-connections');return {status:answer.status,body:JSON.parse(answer.text)};};
+ const listed=await seen();
+ assert.equal(listed.status,200);assert.equal(listed.body.mcp_url,s.origin+'/api/muse/mcp');
+ assert.deepEqual(listed.body.items.map(item=>item.agent).sort(),['Claude Code','Codex']);
+ assert.ok(listed.body.items.every(item=>/^[0-9a-f]{12}$/.test(item.id)&&Object.keys(item).join()==='id,agent,connected_at,last_used_at'&&typeof item.last_used_at==='number'));
+ for(const kept of [who.kept.tokens,other.kept.tokens])assert.ok(!JSON.stringify(listed.body).includes(kept.access_token.slice(4))&&!JSON.stringify(listed.body).includes(kept.refresh_token.slice(4)));
+ const target=listed.body.items.find(item=>item.agent==='Claude Code'),path='/api/muse/agent-connections/'+target.id+'/disconnect';
+ const cookie=[...person.jar].map(([name,value])=>name+'='+value).join('; ');
+ assert.equal((await fetch(s.origin+path,{method:'POST',headers:{cookie}})).status,403,'a POST that does not come from the site\'s own page');
+ const ended=await person.visit(path,{method:'POST'});
+ assert.equal(ended.status,200);assert.deepEqual(JSON.parse(ended.text),{id:target.id,agent:'Claude Code'});
+ await assert.rejects(client.callTool({name:'account_balance',arguments:{}}),'the disconnected agent is refused');
+ assert.equal(who.kept.asked.length,1,'and asks for the browser again');
+ assert.equal((await second.client.callTool({name:'account_balance',arguments:{}})).isError,undefined,'the other agent goes on');
+ assert.deepEqual((await seen()).body.items.map(item=>item.agent),['Codex']);
+ // Only a person's own sign-in is answered: nothing at all, an agent's credential, and a desktop-style bearer sign-in are not.
+ assert.equal((await fetch(s.origin+'/api/muse/agent-connections')).status,401);
+ assert.equal((await fetch(s.origin+'/api/muse/agent-connections',{headers:{authorization:'Bearer '+other.kept.tokens.access_token}})).status,401,'an agent\'s credential is not a sign-in');
+ const asDesktop=await fetch(s.origin+'/api/muse/agent-connections',{headers:{authorization:'Bearer '+cookie.slice(cookie.indexOf('=')+1)}});
+ assert.equal(asDesktop.status,403);assert.equal((await asDesktop.json()).code,'browser_only');
+});
+
+test('where the door is not open, the connections card has nothing to ask',{skip},async t=>{
+ const s=await start(t,{door:false}),person=s.browser();
+ const leave=await person.visit('/auth/feishu/start');
+ assert.equal(leave.status,303);
+ await person.visit('/auth/feishu/callback?code=fixture-code&state='+new URL(leave.location).searchParams.get('state'));
+ const answer=await person.visit('/api/muse/agent-connections');
+ assert.equal(answer.status,503);assert.equal(JSON.parse(answer.text).code,'mcp_not_configured');
+ assert.equal((await fetch(s.origin+'/api/muse/agent-connections')).status,401,'still nothing without a sign-in');
 });
