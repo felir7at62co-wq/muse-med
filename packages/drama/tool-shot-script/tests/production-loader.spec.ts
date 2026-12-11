@@ -801,6 +801,40 @@ it('reuses the adopted shared voice for both appearances and binds real audio wi
   expect(f.calls.some(call => call.method === 'POST' && /asset|video/u.test(call.path))).toBe(false)
 })
 
+it('binds an adopted untagged voice by exact native detail when the mixed inventory omits its media URL', async () => {
+  const f = await fixture()
+  const adultUrl = 'https://cdn.example.test/adult.wav'
+  const alternateUrl = 'https://cdn.example.test/older-sample.wav'
+  f.assets.push({ id: 401, scriptId: 4908, assetType: 4, assetName: 'previously-uploaded-2.66s',
+    assetUrl: adultUrl, delFlag: '0' },
+  { id: 402, scriptId: 4908, assetType: 4, assetName: '全剧｜音频｜苏晚',
+    assetUrl: alternateUrl, delFlag: '0' })
+  f.respond((path, data) => path === '/aigc/asset/list' ? { total: f.assets.length,
+    rows: f.assets.map(({ assetUrl, ...row }) => row.assetType === 4 ? row : { ...row, assetUrl }) } : data)
+  await writeFile(join(f.root, 'project_config.json'), JSON.stringify({ jubian_script_id: 4908,
+    project_bible: { characters: [{ character_id: 'su-wan', name: '苏晚', voice_profiles: [
+      { voice_period_id: 'adult', reference_audio_asset_id: 401, reference_audio: adultUrl,
+        reference_audio_sha256: 'a'.repeat(64), reference_audio_duration_seconds: 2.66 },
+      { voice_period_id: 'adult_v2', reference_audio_asset_id: 402, reference_audio: alternateUrl,
+        reference_audio_sha256: 'b'.repeat(64), reference_audio_duration_seconds: 1.8 },
+    ] }] } }))
+  const matchesOf = async (plan: Record<string, unknown>) => {
+    const result = await f.call({ method: 'read', plan_path: plan.plan_path, section: 'matches', limit: 100 })
+    return (result.rows as { kind: string; selected_asset_id: number | null }[]).filter(row => row.kind === 'voice')
+  }
+  const implicit = await f.preview()
+  expect((await matchesOf(implicit)).map(row => row.selected_asset_id)).toEqual([null, null])
+  const preview = await f.call({ method: 'update', plan_path: implicit.plan_path, requirements: [1, 2].map(shot => ({
+    shot, kind: 'voice', name: '苏晚', character_id: 'su-wan', voice_period_id: 'adult',
+  })) })
+  expect((await matchesOf(preview)).map(row => row.selected_asset_id)).toEqual([401, 401])
+  expect(await f.call({ method: 'apply', plan_path: preview.plan_path })).toMatchObject({ saved: 1, paid_requests: 0 })
+  const audio = (f.cards.values().next().value!.storyboardMaterialList as Record<string, unknown>[])
+    .filter(row => row.materialType === 'audio')
+  expect(audio).toEqual([expect.objectContaining({ materialKey: 'voice_401', materialUrl: adultUrl, audioDuration: 2.66 })])
+  expect(f.calls.some(call => call.method === 'POST' && /asset|video/u.test(call.path))).toBe(false)
+})
+
 it('rechecks under a newly selected model and keeps source and per-shot choices', async () => {
   const f = await fixture(), report = await f.preview(), agent = f.agent
   const short = (await f.service.catalogue()).find(option => option.maxDurationSeconds === 15)!
