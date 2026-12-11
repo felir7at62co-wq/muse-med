@@ -10,7 +10,8 @@ import type {} from '@deepseek-ai/dsh-session-coordinator'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
-  isTaskUnattended, LISTENING_PENDING, unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
+  isTaskUnattended, LISTENING_PENDING, parseSubtitleVisual, parseTimelineDelivery, resolveDeliveryPolicy, selectedFaceMatches,
+  unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
@@ -30,14 +31,13 @@ const candidate = z.object({ version: z.literal(1), status: z.literal('candidate
     pending: z.array(z.string().min(1)).min(1).optional() }) })
 const fileDigest = z.object({ path: absolute, sha256: hash.nullable() })
 const videoDigest = z.object({ shot: z.number().int().positive(), sha256: hash })
-const preparedTimeline = z.object({ delivery: z.object({
+const preparedTimeline = z.object({ delivery: z.looseObject({
   width: z.number().int().positive(), height: z.number().int().positive(), fps: z.number().positive(),
 }), clips: z.array(z.object({ shot: z.number().int().positive(),
   start_us: z.number().int().nonnegative(), duration_us: z.number().int().positive() })).min(1) })
-const PRODUCT_FONT = 'Zhuque Fangsong (technical preview)'
-const productVisual = z.object({ schema_version: z.literal(1), reference_width: z.literal(480), reference_height: z.literal(854),
-  font_size_px: z.literal(46), outline_px: z.literal(1.25), center_y_ratio: z.literal(0.736747073), max_width_ratio: z.literal(0.9),
-  font_family: z.literal(PRODUCT_FONT) })
+const PRODUCT_VISUAL = { schema_version: 1, reference_width: 480, reference_height: 854, font_size_px: 46,
+  outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9 } as const
+const DEFAULT_SUBTITLE_FONT = 'Zhuque Fangsong (technical preview)'
 const DISPLAY_CHECKS = ['subtitle_display_text', 'subtitle_display_width', 'subtitle_display_font']
 const visualVerification = z.object({ version: z.literal(1), subtitle_sha256: hash,
   report_path: absolute, report_sha256: hash, requested_font: z.string(),
@@ -112,7 +112,7 @@ async function boundJson(path: string, expected: string, signal: AbortSignal): P
   return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''))
 }
 
-async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal: AbortSignal): Promise<z.infer<typeof preparedTimeline>> {
+async function checkProductEvidence(project: string, source: z.infer<typeof renderRecord>, signal: AbortSignal) {
   const render = source.delivery_inputs, visual = render.subtitle_visual_verification
   if (render.source_qa_sha256 === undefined || !source.inputs.includes(render.source_qa_sha256)) {
     throw Error('short_drama_delivery_evidence: 正式短剧缺少当前选源检查证据。请按当前 Muse 配置重新 prepare、render 和 stage_delivery；旧候选或关闭项目检查不能代替。')
@@ -125,11 +125,11 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
     throw Error('short_drama_delivery_evidence: 渲染选源与已绑定时间线的镜头数量或顺序不符。')
   }
   const portrait = timeline.delivery.height > timeline.delivery.width
-  if (visual === undefined && !portrait) return timeline
-  if (visual === undefined || (portrait && visual.requested_font !== PRODUCT_FONT) || visual.subtitle_sha256 !== render.subtitle_sha256
+  if (visual === undefined && !portrait) return { timeline }
+  if (visual === undefined || visual.subtitle_sha256 !== render.subtitle_sha256
     || visual.delivery === undefined || visual.delivery.width !== timeline.delivery.width
     || visual.delivery.height !== timeline.delivery.height
-    || visual.delivery.fps !== timeline.delivery.fps || (portrait && !productVisual.safeParse(visual.visual).success)
+    || visual.delivery.fps !== timeline.delivery.fps
     || DISPLAY_CHECKS.some(id => !visual.checks.some(check => check.id === id && check.ok))
     || visual.checks.some(check => DISPLAY_CHECKS.includes(check.id) && !check.ok)
     || !source.input_files.some(file => samePath(file.path, visual.report_path) && file.sha256 === visual.report_sha256)) {
@@ -142,16 +142,27 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
     .parse(await boundJson(visual.report_path, visual.report_sha256, signal))
   if (report.delivery_size.width !== timeline.delivery.width || report.delivery_size.height !== timeline.delivery.height
     || report.requested_font !== visual.requested_font) throw Error('short_drama_delivery_evidence: 字幕实测画布或字体与本集时间线及渲染记录不符。')
-  if (!portrait) return timeline
-  const knownFace = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === 'zhuquefangsongregular'
-  if (report.entries.some(entry => entry.selected_fonts.some(name => !knownFace(name))
+  if (!portrait) return { timeline }
+  const delivery = parseTimelineDelivery(timeline.delivery, timelineFile.path)
+  const effective = (await resolveDeliveryPolicy(project, delivery, PRODUCT_VISUAL)).delivery
+  const expected = effective.subtitle_visual
+  if (expected?.schema_version !== 1) {
+    throw Error('short_drama_delivery_evidence: 本集缺少可核验的共享字幕样式，请保留现有字体并补齐同版样式后重新准备。')
+  }
+  const expectedFamily = expected.font_family ?? (process.env.MUSE_SUBTITLE_FONT_FAMILY || DEFAULT_SUBTITLE_FONT)
+  const measured = parseSubtitleVisual(visual.visual, '渲染字幕视觉回执')
+  if (report.requested_font !== expectedFamily
+    || JSON.stringify(measured) !== JSON.stringify({ ...expected, font_family: expectedFamily })) {
+    throw Error('short_drama_delivery_evidence: 已验证字幕样式与当前集时间线和项目设置不符，请重新准备及渲染。')
+  }
+  if (report.entries.some(entry => entry.selected_fonts.some(name => !selectedFaceMatches(expectedFamily, name))
     || entry.fontselect_trace.some((line) => {
       const face = /\s->\s.+,\s*\d+,\s*([^,]+)$/u.exec(line)?.[1]?.trim()
-      return face === undefined || !knownFace(face)
+      return face === undefined || !selectedFaceMatches(expectedFamily, face)
     }))) {
-    throw Error('short_drama_delivery_font: 正式字幕未实测采用产品朱雀字族，请修复实际字体后重新渲染归档。')
+    throw Error('short_drama_delivery_font: 正式字幕未实测采用本集请求的字族，请修复实际字体后重新渲染归档。')
   }
-  return timeline
+  return { timeline, expectedFamily }
 }
 
 /** Identify only conventional final outputs of a project with a short-drama binding. */
@@ -265,7 +276,7 @@ export async function validateShortDramaDelivery(
     }
     const sourcePath = `${receipt.working_output}.source-record.json`
     const source = renderRecord.parse(await boundJson(sourcePath, receipt.render_source_sha256, signal))
-    const timeline = await checkProductEvidence(source, signal)
+    const { timeline, expectedFamily } = await checkProductEvidence(project, source, signal)
     if (source.episode !== receipt.episode || !samePath(source.output.path, receipt.working_output)
       || source.output.sha256 !== receipt.sha256) throw Error('short_drama_delivery_changed: 成片与本集渲染回执不符。')
     const render = source.delivery_inputs
@@ -326,7 +337,7 @@ export async function validateShortDramaDelivery(
       }
     }
     let fontFiles: readonly z.infer<typeof fileDigest>[] = []
-    if (timeline.delivery.height > timeline.delivery.width) {
+    if (expectedFamily !== undefined) {
       const snapshot = receipt.draft_font, native = draft.files.find(row => row.path === 'draft_content.json')
       const subtitle = source.input_files.find(row => row.sha256 === render.subtitle_sha256 && extname(row.path).toLowerCase() === '.srt')
       if (fontsDir === undefined || snapshot === undefined || native?.sha256 !== snapshot.snapshot_sha256
@@ -338,7 +349,7 @@ export async function validateShortDramaDelivery(
         throw Error('short_drama_delivery_changed: 字幕输入已变化，请重新 prepare、render 和生成同集草稿。')
       }
       fontFiles = await verifyDraftSubtitleFont({ draft: receipt.draft, source: rawDraft, fontsDir,
-        expectedFamily: PRODUCT_FONT, contentPath: snapshot.snapshot_path,
+        expectedFamily, contentPath: snapshot.snapshot_path,
         subtitleCount: parseSrtDocument(subtitleBytes.toString('utf8'), subtitle.path).length,
         read: async (path) => {
           signal.throwIfAborted()

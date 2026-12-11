@@ -19,7 +19,7 @@
  * detection: a partial list would make "no task appeared" an unsafe conclusion,
  * and that conclusion is what authorizes a paid PUT.
  */
-import { sameVideoProjectDirectory, type VideoPaymentTarget } from './video-intent.ts'
+import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPaymentTarget } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
@@ -168,8 +168,11 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   if (path !== suppliedPath && !sameVideoProjectDirectory(projectDir, projectRootOfPreview(suppliedPath))) {
     throw new JubianError('INVALID_ARGUMENT', '预览所在的实际项目与提交路径指向的项目不同。')
   }
+  const config = typeof preview.payload.modelConfig === 'string' ? object(JSON.parse(preview.payload.modelConfig)) : {}
+  const model = typeof config.modelId === 'string' && typeof config.resolution === 'string'
+    ? { modelId: config.modelId, resolution: config.resolution } : undefined
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
-    storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName) }
+    storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName), ...(model ? { model } : {}) }
 }
 
 /** Read one paged envelope, refusing a page whose rows cannot be listed. */
@@ -1129,20 +1132,33 @@ interface EpisodeVideoClaim {
   episodeId: number | null
   amount: string | undefined
   unit: string | undefined
+  requestedLimit?: number | void
+}
+
+function assertUnchangedEpisodeCeiling(reserved: number | void, current: number | void): void {
+  if (typeof current === 'number' && (typeof reserved !== 'number' || current < reserved)) {
+    throw new JubianError('BUDGET_EXCEEDED', '本集的制作额度在提交前收紧。没有发送新请求，请使用原键核对后按当前额度处理。')
+  }
 }
 
 // Inside the shared ledger writer lock for both native submission paths.
 async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
   claims: readonly EpisodeVideoClaim[], signal?: AbortSignal): Promise<ReadonlySet<number>> {
   const limits = (await readEpisodeVideoLimits(ledger))?.[String(scriptId)]
+  const budgeted = new Map<number, number>()
   const newReservations = new Map<number, number>()
-  if (!limits || !Object.keys(limits).length) return new Set()
+  if ((!limits || !Object.keys(limits).length) && !claims.some(claim => typeof claim.requestedLimit === 'number')) return new Set()
 
-  for (const { episodeId, amount, unit } of claims) {
+  for (const { episodeId, requestedLimit } of claims) {
     if (episodeId === null) {
       throw new JubianError('BUDGET_EXCEEDED', '新视频的剧变分集归属未核实。保留预览，先回读原分镜。')
     }
-    if (limits[String(episodeId)] === undefined) continue
+    const configured = limits?.[String(episodeId)]
+    const ceiling = typeof requestedLimit === 'number' ? Math.min(requestedLimit, configured ?? Infinity) : configured
+    if (ceiling !== undefined) budgeted.set(episodeId, Math.min(ceiling, budgeted.get(episodeId) ?? Infinity))
+  }
+  for (const { episodeId, amount, unit } of claims) {
+    if (episodeId === null || !budgeted.has(episodeId)) continue
     const cents = unit === 'CNY' ? centsOf(amount) : null
     if (cents === null) throw new JubianError('BUDGET_EXCEEDED', '缺少本集的有效人民币报价。保留预览，先核对当前价格。')
     newReservations.set(episodeId, (newReservations.get(episodeId) ?? 0) + cents)
@@ -1152,7 +1168,7 @@ async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, 
   const existing = await readEpisodeVideoReservations(ledger, scriptId, newReservations.keys(),
     recordedBudgetEpisode(directory, signal), signal)
   for (const [episodeId, amount] of newReservations) {
-    const limit = need(limits[String(episodeId)])
+    const limit = need(budgeted.get(episodeId))
     const total = amount + need(existing.get(episodeId))
     if (!Number.isSafeInteger(total) || total > limit) {
       throw new JubianError('BUDGET_EXCEEDED',
@@ -1208,7 +1224,7 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
-warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>): Promise<Record<string, unknown>> {
+warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1290,10 +1306,11 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
     reconciliationFailed: false, sent: false, appearedIds: [] as string[],
     claim: { status: 'none' } as NativeClaim }
   let voiceSampleSlots: string[] = []
+  let requestedLimit: number | void
   const result = await writeUnderLedger(client, ledger, key, 'storyboard_native_submit', () => preview.payload,
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
-      if (target) await assertIntent?.(target)
+      if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
       await beforeSend?.(key)
       state.sent = true
       try {
@@ -1331,11 +1348,11 @@ warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<v
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
         const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
-        if (target) await assertIntent?.(target)
+        requestedLimit = target ? await assertIntent?.(target) : undefined
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
         const episodeId = nativeEpisodeScope(live.payload).episodeId
         const budgeted = await checkNativeEpisodeBudget(ledger, live.scriptId, projectRootOfPreview(canonicalPreview),
-          [{ episodeId, amount: intent.quotedAmount, unit: intent.quoteUnit }], signal)
+          [{ episodeId, amount: intent.quotedAmount, unit: intent.quoteUnit, requestedLimit }], signal)
         voiceSampleSlots = voicePlan.samples.get(key) ?? []
         return { voiceSampleSlots,
           ...(episodeId !== null && budgeted.has(episodeId) ? { videoEpisodeId: episodeId } : {}) }
@@ -1526,7 +1543,7 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>,
-  assertIntent?: (target: VideoPaymentTarget) => Promise<void>): Promise<Map<string, VoiceWait>> {
+  assertIntent?: AssertVideoPaymentIntent): Promise<Map<string, VoiceWait>> {
   const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
     if (await ledger.find(key) !== undefined) return
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
@@ -1567,7 +1584,7 @@ function readLimiter(concurrency: number): <T>(operation: () => Promise<T>) => P
 }
 
 async function submitReservedVideo(client: JubianClient, ledger: JubianLedger, item: FrozenBatchItem,
-  beforeSend?: (key: string) => Promise<void>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>):
+  reservedLimit: number | void, beforeSend?: (key: string) => Promise<void>, assertIntent?: AssertVideoPaymentIntent):
 Promise<{ response_sha256: string | null
   put_sent: boolean
   outcome: 'accepted' | 'unknown'
@@ -1577,7 +1594,7 @@ Promise<{ response_sha256: string | null
   let errorDetail: { code: string; message: string } | null = null
   let putSent = false
   try {
-    await assertIntent?.(paymentTarget(item.preview_path, item.preview))
+    assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
     await beforeSend?.(item.idempotency_key)
     putSent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
@@ -1720,7 +1737,7 @@ export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, 
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: (target: VideoPaymentTarget) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const items = await readVideoBatchPreviews(args.items, options.maxItems)
@@ -1773,6 +1790,7 @@ Promise<VideoBatchReport> {
       item.preview.storyboardId)).map(taskIdOf).filter((id): id is string => id !== null)
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
+  const requestedLimits = new Map<string, number | void>()
   const reservation = await ledger.beginManyChecked(keys, async () => {
     const voicePlan = await voiceDispatchPlan(ledger, items)
     if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
@@ -1792,10 +1810,12 @@ Promise<VideoBatchReport> {
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
     for (const item of items) {
-      await assertIntent?.(paymentTarget(item.preview_path, item.preview))
+      requestedLimits.set(item.idempotency_key, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
       assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     }
-    const episodeClaims = liveEpisodeIds.map((episodeId, index) => ({ episodeId, ...need(budgets[index]) }))
+    const episodeClaims = liveEpisodeIds.map((episodeId, index) => ({
+      episodeId, ...need(budgets[index]), requestedLimit: requestedLimits.get(need(items[index]).idempotency_key),
+    }))
     const budgeted = await checkNativeEpisodeBudget(ledger, first.preview.scriptId,
       projectRootOfPreview(first.preview_path), episodeClaims)
     budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
@@ -1833,7 +1853,7 @@ Promise<VideoBatchReport> {
       const index = nextIndex++
       const item = items[index]
       if (item === undefined) break
-      sent[index] = await submitReservedVideo(client, ledger, item, beforeSend, assertIntent)
+      sent[index] = await submitReservedVideo(client, ledger, item, requestedLimits.get(item.idempotency_key), beforeSend, assertIntent)
       earlyReads[index] = limitedRead(() => batchReadback(client, item, warnings))
     }
   }))

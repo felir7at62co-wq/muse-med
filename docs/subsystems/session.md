@@ -1332,6 +1332,14 @@ report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: Wor
  * @returns Whether this task still owns the original request and the current work.
  */
 isUnattendedProduction(agent: Agent): boolean
+
+/**
+ * Recognize the first model step of a leased production assignment before the Agent logs its claimed inputs.
+ * @param agent - Live execution Agent about to enter a model step.
+ * @param messages - Original messages claimed by the Host for this step.
+ * @returns Whether the step claims the exact current assignment and its owner input.
+ */
+isUnattendedProductionStep(agent: Agent, messages: readonly UserMessage[]): boolean
 ```
 
 Types: [Agent](core.md) · [ImageAttachmentRef](attachment.md) · [SessionId](core.md) · [ToolCallId](core.md)

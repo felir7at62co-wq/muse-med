@@ -192,7 +192,7 @@ async function host(options: {
 }
 
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
-  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集' })
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '照定稿把第9集做完，交付成片和同版剪映草稿' })
   const root = await mkdtemp(join(tmpdir(), 'muse-scope-alias-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const alias = join(root, 'workspace')
@@ -251,8 +251,9 @@ it('reads live scope on old exact previews, still honours a later pause and neve
     await f.agent.whenIdle()
   }
   const read = (args: Record<string, unknown>, owned = true) => f.invoke({ method: 'check_video_scope', ...args }, owned)
-  await say('生成第十集')
+  await say('把第十集做完')
   await prepare(110, 'generate', 'covered')
+  await say('那你提交啊')
   const count = f.requests.length
   const contents = await readdir(f.ledger.root, { recursive: true })
   expect((await read({ video_previews: [current, other] })).value).toMatchObject({ put_sent: false, items: [
@@ -271,6 +272,17 @@ it('reads live scope on old exact previews, still honours a later pause and neve
   expect(await f.store.listAll()).toHaveLength(0)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('shows the requested episode budget when inspecting an authorized preview without submitting it', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '按定稿剧本制作第9集，每集预算30元' })
+  const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(check.value).toMatchObject({
+    put_sent: false,
+    items: [{ episode: 9, status: 'covered', requested_episode_video_ceiling_cny: '30.00' }],
+  })
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
 })
 
 it('explains a compound single-shot repair against its frozen preview without granting payment or requesting confirmation', async () => {

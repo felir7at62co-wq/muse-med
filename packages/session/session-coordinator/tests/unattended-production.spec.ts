@@ -3,12 +3,17 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import { expect, it } from 'vitest'
-import { requestsUnattendedProduction } from '../src/unattended-production.ts'
+import { continuesUnattendedProduction, requestsUnattendedProduction } from '../src/unattended-production.ts'
 
 it.each([
   ['请从主会话派发一个无人值守制作任务，把《样例剧》第10集从定稿做到可交付。只做第10集，别重做前9集，不要开始第11集。', true],
   ['请启动一次无人值守制作。使用原预览，查原订单。', true],
   ['帮我做一项无人值守制作任务', true],
+  ['无人值守生成第11集', true],
+  ['无人值守生成《雪夜拾金》第11集', true],
+  ['用 HappyWan 480p 无人值守生成第45至46集。', true],
+  ['按默认交付标准，用 HappyWan 480p 无人值守做完这部剧第44～46集，每集预算30元，无需转高清。', true],
+  ['按剧本从第44集做到第46集，用 HappyWan 480p 无人值守制作，单集预算30元，交付成片和草稿。', true],
   ['请手动制作第10集，遇到问题先问我。', false],
   ['请解释“派发一个无人值守制作任务”是什么意思。', false],
   ['“请派发无人值守制作任务”，这是同事的建议。', false],
@@ -16,6 +21,11 @@ it.each([
   ['请派发无人值守制作任务，但不要真的开始。', false],
   ['请派发无人值守制作任务，先只做预览。', false],
   ['请派发无人值守制作任务？', false],
+  ['生成第11集', false],
+  ['无人值守生成第11集，但只做预览。', false],
+  ['无人值守生成第11集，不过先不要提交订单。', false],
+  ['用 HappyWan 480p 无人值守生成第11集？', false],
+  ['“无人值守生成第11集”，请解释这个例子。', false],
 ] as const)('checks the exact human scope: %s', (text, expected) => {
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })))
     .toBe(expected)
@@ -28,5 +38,16 @@ it('ignores schedule and cross-owner messages even when the text is an explicit 
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'schedule' }, content }))).toBe(false)
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'user', rpcId, principal }, content }))).toBe(false)
   expect(requestsUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'reasoning', text: content[0].text }] })))
+    .toBe(false)
+})
+
+it('does not carry unattended mode into scheduled, cross-owner or multi-block continuations', () => {
+  const content = [{ type: 'text', text: '继续制作' }] as const
+  const principal = { kind: 'owner' } as const
+  const rpcId = brandString<SessionRequestId>('rpc-guest')
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content }))).toBe(true)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'schedule' }, content }))).toBe(false)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user', rpcId, principal }, content }))).toBe(false)
+  expect(continuesUnattendedProduction(createUserMessage({ source: { kind: 'user' }, content: [...content, { type: 'text', text: '先只做预览' }] })))
     .toBe(false)
 })

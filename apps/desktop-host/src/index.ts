@@ -30,6 +30,7 @@ import { attentionSoundForEvent } from './attention-sound.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { desktopDownloadEnvironment } from './download-runtime.ts'
 import { installDesktopDouyinBrowser } from './douyin-browser.ts'
+import { installUnattendedDeliveryStandards } from './unattended-delivery-standards.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
 import { workspaceStorageLayer } from './workspace-storage-composition.ts'
 import { generationLoopLayer } from './generation-loop-composition.ts'
@@ -254,6 +255,7 @@ async function main(): Promise<void> {
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
   installDesktopDouyinBrowser(ctx)
+  installUnattendedDeliveryStandards(ctx)
   ctx.on('session/event', (session, event) => {
     const kind = attentionSoundForEvent(session.header, event)
     if (kind !== undefined && process.connected) process.send?.({ type: 'attention-sound', kind })
@@ -271,8 +273,8 @@ async function main(): Promise<void> {
   await ctx.plugin(desktopOffice, {
     source: primarySource,
     docxReviewMode: 'advisory',
-    ...(forceDraftSubtitleVisual && productSubtitleVisual !== undefined ? { jianyingDraft: {
-      enforceSubtitleVisual: true,
+    ...(productSubtitleVisual !== undefined ? { jianyingDraft: {
+      enforceSubtitleVisual: forceDraftSubtitleVisual,
       defaultSubtitleVisual: JSON.parse(productSubtitleVisual) as NonNullable<NonNullable<desktopOffice.Config['jianyingDraft']>['defaultSubtitleVisual']>,
       ...(process.env.MUSE_FONTS_DIR === undefined ? {} : { fontsDir: process.env.MUSE_FONTS_DIR }),
       ...(process.env.MUSE_SUBTITLE_FONT_FAMILY === undefined ? {} : { subtitleFontFamily: process.env.MUSE_SUBTITLE_FONT_FAMILY }),

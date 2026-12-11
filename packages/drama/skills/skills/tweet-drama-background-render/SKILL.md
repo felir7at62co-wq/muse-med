@@ -90,18 +90,18 @@ Python 入口从项目字段或时间线快照读取明确媒介；两者都存�
 
 SD2.5（Seedance 2.5）默认使用通过内容审核的原片合成，不自动调用或等待付费转高清。needs_upscale 只是分辨率差异提示，不是原片禁用或必须购买后处理的判定；其他模型也不得仅凭该字段自动付费。仅在用户明确要求或项目已有明确高清授权时执行。用户确认的普通导出尺寸可以通过常规缩放实现，但要如实区分源分辨率、导出尺寸与高清增强，不冒称提升了原生细节。此规则优先于旧工具的强制高清提示，内容及音画 QA 不省略。
 
-保留项目已确认的画幅、帧率和混音交付规格；Muse 短剧产品的竖版新直出正文字幕使用统一视觉，旧项目或时间线样式不覆盖，非产品部署维持各自配置。生成分辨率来自当前分镜，交付分辨率单独验收。使用 `scripts/render_episode.py` 或当前渲染工具前读取参数/schema；缺少所需能力先报告，不凭默认值宣称满足。最终输出须经 QA，渲染成功不等于验收完成。出片走 `drama_render` 的 `subtitles` → `prepare` → `render`：字幕样式、按媒介选择的水印与片尾字节都由工具校验，手写 ffmpeg 一律不继承这些校验，只有工具确实缺能力时才手工拼，拼完必须逐条复刻本节固定样式并照本节做目视复核。
+保留项目已确认的画幅、帧率、字幕视觉和混音规格。以本轮明确要求准备成片时间线，缺少字幕样式时使用当前部署默认。生成分辨率来自当前分镜，交付分辨率单独验收。使用 `scripts/render_episode.py` 或当前渲染工具前读取参数/schema；缺少所需能力先报告，不凭默认值宣称满足。最终输出须经 QA，渲染成功不等于验收完成。出片走 `drama_render` 的 `subtitles` → `prepare` → `render`：字幕样式、按媒介选择的水印与片尾字节都由工具校验，手写 ffmpeg 一律不继承这些校验，只有工具确实缺能力时才手工拼，完成后按实际选定的项目样式和下文核对成片。
 
 将已确认的宽高和帧率写入 `project_config.json` 的 `project_bible.delivery: {width, height, fps}`，不是根级 `delivery`；prepare 读取前者，缺失时沿用旧默认。prepare 可同时提供 `bgm` 纯配乐轨和 `bgm_plan` 分段计划，在 `render_preview` 核对最终 width/height/fps、字幕文件与字族、ASS 设计字号/边距及名义输出像素、原声和 BGM 绝对路径与增益；render 返回并记录实际使用值。prepare 可选计划缺失、不可读或校验失败只作提示并保留准备成果，render 仍在编码前严格校验传入计划；空 `bgm_plan` 不证明没混入音乐，不能据此诊断漏配乐。不得把含对白的混音审查件当独立 BGM 再叠一次。SRT 不携带审查视频的字体样式，不能因用了同一 SRT 就宣称复现已认可字幕观感；普通样式差异先提示、抽帧核对，不新增批准或要求提示清零。
 
-`drama_render` 支持在同一 `project_bible.delivery` 保存旧 `subtitle: {font_family?, font_size_px?, margin_bottom_px?}` 和 `audio: {master_gain?, bgm_gain?}`。Muse 短剧产品竖版输出强制使用统一正文字幕视觉，不继承旧字幕节；其他部署仍按时间线、项目、部署默认的顺序读取字幕。音频节（包括 `{}`）依旧按原优先级选择，增益接受 0–8 线性数值，零为静音，实际 BGM 增益受部署上限约束。剪映草稿读取同一显式音频节，Muse 原生 BGM 增益同样封顶 1；未配置时草稿仍为 1/1，正式成片为 1.45/0.24，要求一致时显式指定两项。Python `render_episode.py` 在产品环境同样使用统一字幕视觉，但仍不读取项目音频设置，不用它冒充当前自动配乐能力已验证。
+`drama_render` 支持在同一 `project_bible.delivery` 保存旧 `subtitle: {font_family?, font_size_px?, margin_bottom_px?}` 和 `audio: {master_gain?, bgm_gain?}`。时间线、项目和部署默认依次提供字幕配置。用户明确改动样式后，先重新准备时间线，使快照与本次交付一致。音频节（包括 `{}`）依旧按原优先级选择，增益接受 0–8 线性数值，零为静音，实际 BGM 增益受部署上限约束。剪映草稿读取同一显式音频节，Muse 原生 BGM 增益同样封顶 1；未配置时草稿仍为 1/1，正式成片为 1.45/0.24，要求一致时显式指定两项。Python `render_episode.py` 读取对应的字幕配置，其混音仍使用自身参数。自动配乐和同版归档走原生工具。
 
 当前 `drama_project.changes.delivery` 接受画幅、独立草稿样式和下面的共享视觉配置；旧 `subtitle`/`audio` 字段仍不通过该 API 写入。需要旧两节时，先读取现有 `project_config.json`，用文件编辑工具仅增量加入，保留 `schema_version`、`revision`、`history`、预算、远端绑定及其它已有字段；不得拿局部示例整份覆盖项目配置。随后重新 prepare 并核对预览。正常项目更新会保留已保存的节。
 
 字幕外观和混音响度以同一份 `drama_render` 正式候选为审查对象，审查与交付使用相同的 delivery、字体和增益。`ffmpeg_subtitle` 加 SRT 的临时预览只证明文字与时间，不能据此宣称正式样式或混音已验收。最终交付沿用用户实际试听观看的同一候选；修改样式、delivery 或增益时另存新候选重新听看，不覆盖旧批准文件。抽帧、离线信号分析和工具技术检查不能代替实际听看；这些是流程提示，不新增硬门禁或批准步骤。
 
 - **输出** 宽高与帧率以项目已确认值和 prepare 的 `render_preview.delivery` 为准；1440×2560 @60fps 只是旧项目缺字段时的默认，不得覆盖已认可的其他交付规格。h264，目标码率 `24M`、上限 `30M`、bufsize `48M`，现有工具检查码率下限 4.6 Mbps，交付前读取其实测结果。优先 `h264_nvenc`（`p5 -cq 19`）；探测失败自动回退 `libx264`，并把回退原因写进渲染日志。
-- **正文字幕** 使用 `prepare` 的实际 `render_preview`；Muse 短剧产品的竖版新输出强制使用朱雀仿宋的统一视觉配置，旧项目及时间线的正文字幕样式不覆盖，名义字号不等于白字像素高度。白字黑边、水平居中、单行无普通标点；长句按真实发声时间切分并测量实际宽度。使用 `drama_render` 的 ASS 和滤镜，避免自己复制另一渲染器的参数；帧率滤镜须放在字幕滤镜之后。剪映使用单独的编辑器单位，不能直接复用 ASS 字号或描边值。
+- **正文字幕** 使用 `prepare` 的实际 `render_preview`；按项目样式核对所用字体、位置、单行可读性和可用宽度。按无人自动化交付标准处理且竖版未指定样式时，使用随包真实朱雀仿宋及白字黑边单行。长句按真实发声时间切分并测量实际宽度。使用 `drama_render` 的 ASS 和滤镜，避免自己复制另一渲染器的参数；帧率滤镜须放在字幕滤镜之后。剪映使用单独的编辑器单位，不能直接复用 ASS 字号或描边值。
 - **仿真人及旧项目水印**：草稿与成片仅在右下角全程显示一次「内容由AI生成」，纯白无描边，不加右上提示。成片由 ASS 的 `Watermark` 事件携带，不再叠 `drawtext` 或第二条水印；草稿使用独立可编辑文本轨，不进入发声字幕 SRT。QA 放大右下角确认只有一条。3D 动画两条路径均不添加此标识。
 - **音频** 先读剧本、实际采用视频与 `project_bible.bgm_feedback`，结合情节推进、人物关系和对白真实含义选择音乐；用词、曲名和情绪距离不能代替剧情理解。相接段落用上一实选曲的 `previous_track_id` 比较候选，核对整条序列；相邻两集尽量不重复同曲，读取本项目 N−1 及已制作 N+1 集的实际用曲，传 `adjacent_episode_track_ids` 优先选择合适替代曲；R7 提醒跨集重复，剧情确需延续时保留并记录理由。同一情绪发展可沿用一曲，确有剧情转折才合理改变音乐。按[剧情选曲与切点](references/story-bgm-selection.md)记录真实片段、标签、对白含义和过渡依据，再预览合成。Muse 自动配乐每段源曲增益封顶 −10 dB，后续正式混音和原生草稿 BGM 增益封顶 1；核对摘要绑定的合成记录及最终总增益，不把旧音乐床当成已满足新衰减要求。保留对白、已有原声和用户认可的选择；主音频旧默认 `1.45`、BGM 后续旧默认 `0.24` 及限幅算法仍适用。可以只用一首，也可以不额外添加 BGM；可按剧情留白。没有实际剧情或音乐作用的变化需要时，整集沿用一首合适的曲子；场景数、镜头数和分析段落数都不决定曲目数量；曲数、复用、边界和衔接 `policy_findings` 均是复核建议，不要求清零或新增门禁。实际试听与参数检查分别记录，不冒称听过。
 - **仿真人及旧项目片尾 2 秒** 从最后一镜 MP4 的真实尾部抽最后一帧定格；`framemd5` 与顺序解码尾帧不同时按帧号重抽，仍不同时停止，不能用分镜图代替。片尾素材使用随包 `assets/ending_effect.mp4`（904502 字节，SHA-256 `49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010`）和 `assets/ending_audio.mp3`（83432 字节，SHA-256 `d1649e9c9231283a93ee3d28816c741ac3d389528654fca5ac69d75139943c0f`），音频保持原速并仅取前两秒；3D 动画不添加片尾。
@@ -112,9 +112,9 @@ SD2.5（Seedance 2.5）默认使用通过内容审核的原片合成，不自动
 
 ## 共享字幕视觉配置
 
-共享 `delivery.subtitle_visual` 包含 `schema_version: 1`、参考画布 `reference_width/reference_height`、参考像素 `font_size_px/outline_px`、从上往下的文字框中心 `center_y_ratio`（0–1）和单行可用宽度 `max_width_ratio`（大于 0 且不大于 1），可选 `font_family` 仅请求已存在字体，不证明两边实际采用同一字族。名义字号不是实测字高，也不是剪映 UI 字号；不能直接复制两套渲染数值。Muse 短剧产品强制统一竖版新输出的正文视觉，旧项目与时间线字幕样式不会覆盖；非产品部署仍按自己的配置或旧默认解析。该策略不改项目文件与已生成成片，水印独立；草稿字幕仍可编辑。
+共享 `delivery.subtitle_visual` 包含 `schema_version: 1`、参考画布 `reference_width/reference_height`、参考像素 `font_size_px/outline_px`、从上往下的文字框中心 `center_y_ratio`（0–1）和单行可用宽度 `max_width_ratio`（大于 0 且不大于 1），可选 `font_family` 仅请求已存在字体，不证明两边实际采用同一字族。名义字号不是实测字高，也不是剪映 UI 字号；不能直接复制两套渲染数值。两套输出可复用本次准备的共享字幕视觉，配置仍以项目与当前时间线为准。水印独立，草稿字幕仍可编辑。
 
-剪映字号、描边和位置使用编辑器 UI 单位，不把成片名义像素再按草稿画布高度累乘。Muse 产品竖版新草稿使用统一配置及公共 `center_y_ratio` 适配，忽略旧 `draft_style.subtitle`，字幕仍可编辑；其他模式继续读取项目的独立剪映配置。实际字族与两套渲染器的像素对齐必须在剪映预览核对，不新增用户弹窗。Windows 原声草稿不能仅凭写入最大行宽宣称禁止自动折行或不会裁边，须检查实际画幅预览。
+剪映字号、描边和位置使用编辑器 UI 单位，不把成片名义像素再按草稿画布高度累乘。存在共享配置时，剪映可按公共 `center_y_ratio` 适配，同时遵循项目的编辑器样式设置。实际字族与两套渲染器的像素对齐必须在剪映预览核对，不新增用户弹窗。Windows 原声草稿不能仅凭写入最大行宽宣称禁止自动折行或不会裁边，须检查实际画幅预览。
 
 先用 `drama_render method=subtitle_layout`，传实际 timeline 和最终 `subtitle_srt`，获取 libass 真实 PNG、字形宽度、可用宽度和字体解析日志路径。正式 render 在显式新视觉模式下也测量并记录。描边余量明确为估算，不等于实测黑边；FFmpeg 能容纳不代表剪映一定相同。超宽、字体解析不足或探针失败只提示，不阻断整集，不偷偷缩小单条字幕。按真实字词时间作语义切分后再次预览；没有可靠切点就保留候选并说明，不用字符数均分时间。分别抽查短句、最长句、靠近切镜的字幕，并在剪映打开、播放、关闭、重开检查文字、位置、折行和可编辑性；效果示意不能替代真实渲染。
 
@@ -142,7 +142,7 @@ BGM 授权信息交接：`match/download` 的 `intended_use` 与计划中本集�
 
 ## 本地依赖与入口
 
-本包包含维护源码和片尾这两份素材（本技能目录下的 `assets/ending_effect.mp4`、`assets/ending_audio.mp3`），不包含 BGM、字体或 FFmpeg 二进制。安装 FFmpeg/ffprobe（需字幕滤镜和所选编码器）；路径读取 `DSH_FFMPEG_PATH` / `DSH_FFPROBE_PATH`，兼容 `FFMPEG_PATH` / `FFPROBE_PATH`，否则使用 PATH。Windows 与 macOS 产品媒体运行时均准备锁定的随包字体，具体安装包仍需验证；macOS 源码准备与模拟测试不能代替实际 Mac 安装及渲染验收。正式直出正文请求 `Zhuque Fangsong (technical preview)`，水印仍请求 OFL 授权的 Noto Sans CJK SC。Python 通过 `MUSE_FONTS_DIR`、`MUSE_SUBTITLE_FONT_FAMILY` 与 `MUSE_WATERMARK_FONT_FAMILY` 使用包内字体；产品环境的 `MUSE_FORCE_SUBTITLE_VISUAL=1` 与 `MUSE_DEFAULT_SUBTITLE_VISUAL` 共同对竖版启用统一视觉，不继承旧项目或时间线字幕样式，`MUSE_NORMALIZE_SUBTITLE_TEXT` 处理普通对白标点。正式 `drama_render` 由产品配置传入相同视觉意图。Python 不做字形宽度测量或词级断句，必须复用主流程按真实发声时间准备并核对过的 SRT；宽句不能因关闭折行就被视作安全。旧 `MUSE_FONT_FAMILY` 在对应专用变量缺失时仍作为两者的兼容回退。非产品部署没有随包字体，字族回落为系统发现的 SimHei（正文）与 Microsoft YaHei（水印），或用 `DSH_FONTS_DIR` 指定已授权目录，需自行确认字体可用且已获授权；字体名称与实际 FFmpeg 命中须分别核对。脚本仅依赖 Python 标准库和相邻 `tweet-drama-core/scripts/video_bans.py`，建议 Python 3.11+，运行时用 `python -B`。
+本包包含维护源码和片尾这两份素材（本技能目录下的 `assets/ending_effect.mp4`、`assets/ending_audio.mp3`），不包含 BGM、字体或 FFmpeg 二进制。安装 FFmpeg/ffprobe（需字幕滤镜和所选编码器）；路径读取 `DSH_FFMPEG_PATH` / `DSH_FFPROBE_PATH`，兼容 `FFMPEG_PATH` / `FFPROBE_PATH`，否则使用 PATH。Windows 与 macOS 产品媒体运行时均准备锁定的随包字体，具体安装包仍需验证；macOS 源码准备与模拟测试不能代替实际 Mac 安装及渲染验收。随包朱雀仿宋的内部字族名为 `Zhuque Fangsong (technical preview)`。水印仍请求 OFL 授权的 Noto Sans CJK SC。Python 通过 `MUSE_FONTS_DIR`、`MUSE_SUBTITLE_FONT_FAMILY` 与 `MUSE_WATERMARK_FONT_FAMILY` 使用包内字体；`MUSE_DEFAULT_SUBTITLE_VISUAL` 提供竖版默认视觉，项目或时间线中的字幕配置优先。部署显式开启 `MUSE_FORCE_SUBTITLE_VISUAL=1` 时才强制使用部署视觉。`MUSE_NORMALIZE_SUBTITLE_TEXT` 处理普通对白标点。Python 不做字形宽度测量或词级断句，必须复用主流程按真实发声时间准备并核对过的 SRT；宽句不能因关闭折行就被视作安全。旧 `MUSE_FONT_FAMILY` 在对应专用变量缺失时仍作为两者的兼容回退。非产品部署没有随包字体，字族回落为系统发现的 SimHei（正文）与 Microsoft YaHei（水印），或用 `DSH_FONTS_DIR` 指定已授权目录，需自行确认字体可用且已获授权；字体名称与实际 FFmpeg 命中须分别核对。脚本仅依赖 Python 标准库和相邻 `tweet-drama-core/scripts/video_bans.py`，建议 Python 3.11+，运行时用 `python -B`。
 
 单集入口 `scripts/render_episode.py` 的旧调用仍需显式提供 `--bgm`（本集实际选择并试听的配乐音轨，不限定曲数）；无后加配乐或项目级混音使用当前 `drama_render` schema 支持的显式方案，不以静音文件假装已经选曲。仿真人及旧项目还必须提供 `--ending-audio` 和 `--ending-effect`，指向本技能 `assets/` 下的两份素材，缺失或字节不符都明确失败。3D 动画无需片尾参数，即使传入也不读取。批量入口 `scripts/render_batch.py` 使用 `--bgm-dir` 中逐集的 `NN.mp3`，每集独立执行同一媒介策略。选曲情绪与使用授权由项目分段记录和试听核验，脚本不从已混音文件推断曲目。生成规格服从当前模型目录与分镜，脚本按时间线 `delivery` 快照输出并校验尺寸和帧率，缺少快照时保留上面的旧版默认。
 

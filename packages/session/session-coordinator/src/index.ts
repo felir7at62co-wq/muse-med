@@ -29,7 +29,8 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
-import { requestsUnattendedProduction } from './unattended-production.ts'
+import { continuesUnattendedProduction, requestsUnattendedProduction } from './unattended-production.ts'
+import { shortDramaProjectDirectory } from './project-directory.ts'
 import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
@@ -692,7 +693,8 @@ export class SessionCoordinator extends TypertRemoteService {
         return this.deliver(existing.task)
       }
       this.requireNotes(request)
-      const source = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => this.dispatchSource(event))
+      const mainLog = await this.ctx.sessionQuery.readSession(main.id)
+      const source = mainLog.events.findLast(event => this.dispatchSource(event))
       if (source?.type !== 'user/message') throw new Error('A human request is required before dispatch')
       const previous = request.taskId === undefined ? undefined : this.owned(main.id, request.taskId)
       if (previous !== undefined && latest(previous).revision !== request.expectedRevision) throw new Error('Task revision changed; read tasks again')
@@ -705,13 +707,26 @@ export class SessionCoordinator extends TypertRemoteService {
       const targetHeader = request.sessionId === undefined ? undefined
         : await this.requireReusable(request.sessionId, main.id, 'Target is busy; create a fresh Session instead', this.config.unattended)
       const archived = request.sessionId !== undefined && this.ctx.workspaceRegistry.archivedSessionIds.includes(request.sessionId)
-      const target = request.sessionId !== undefined && !archived ? request.sessionId : SessionId(`session-${randomUUID()}`)
-      const createSession = request.sessionId === undefined || archived
       if (folder !== undefined && targetHeader !== undefined
         && (targetHeader.cwd === undefined || !await sameDirectory(targetHeader.cwd, folder))) {
         throw new ToolArgsError(['Each task works in its own folder; reuse only a worker of this task, or omit session_id'])
       }
-      const cwd = targetHeader?.cwd ?? folder ?? request.cwd ?? main.session.header.cwd
+      const sourceCwd = this.inputDirectory(mainLog.session.cwd ?? null, mainLog.events, source.seq)
+      const previousAssignment = previous === undefined ? undefined : latest(previous)
+      let discovered: string | undefined
+      if (folder === undefined && request.cwd === undefined && this.config.workerPreset === 'short-drama' && sourceCwd !== null) {
+        discovered = await shortDramaProjectDirectory(sourceCwd, source.data, previousAssignment?.cwd)
+        if (discovered !== undefined && previousAssignment !== undefined
+          && !await sameDirectory(discovered, previousAssignment.cwd)
+          && !await sameDirectory(sourceCwd, previousAssignment.cwd)) {
+          throw new ToolArgsError(['本次要求对应另一个项目目录。请继续原项目，或为新项目派发新的任务。'])
+        }
+      }
+      const wrongWorkerDirectory = discovered !== undefined && targetHeader !== undefined
+        && (targetHeader.cwd === undefined || !await sameDirectory(discovered, targetHeader.cwd))
+      const createSession = request.sessionId === undefined || archived || wrongWorkerDirectory
+      const target = createSession ? SessionId(`session-${randomUUID()}`) : request.sessionId
+      const cwd = discovered ?? targetHeader?.cwd ?? folder ?? request.cwd ?? previousAssignment?.cwd ?? sourceCwd ?? undefined
       if (targetHeader !== undefined && request.cwd !== undefined
         && (targetHeader.cwd === undefined || !await sameDirectory(request.cwd, targetHeader.cwd))) {
         throw new Error('Existing worker directory cannot be changed by dispatch')
@@ -720,7 +735,14 @@ export class SessionCoordinator extends TypertRemoteService {
       if (!this.config.unattended && this.workerReserved(target)) {
         throw new Error('Worker already has an unsettled task; create a fresh Session')
       }
-      const video = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => event.type === 'jubian/video-selection')
+      const video = mainLog.events.findLast(event => event.type === 'jubian/video-selection')
+      const mainVideoKey = video?.type === 'jubian/video-selection' ? video.data.selection.key : null
+      const sameProject = previousAssignment !== undefined && await sameDirectory(previousAssignment.cwd, cwd)
+      const videoKey = sameProject
+        && (video === undefined || video.seq <= previousAssignment.sourceSeq || mainVideoKey === previousAssignment.videoKey)
+        ? await this.retainedVideoKey(previousAssignment) ?? mainVideoKey : mainVideoKey
+      const unattendedProduction = requestsUnattendedProduction(source.data)
+        || (sameProject && previousAssignment.unattendedProduction === true && continuesUnattendedProduction(source.data))
       const messageId = createUserMessage({ content: [], source: { kind: 'user' } }).id
       let task: CoordinationTask = {
         id, owner: main.id,
@@ -728,10 +750,10 @@ export class SessionCoordinator extends TypertRemoteService {
         attempts: [...previous?.attempts ?? [], {
           revision: (previous === undefined ? 0 : latest(previous).revision) + 1,
           key: request.key, requestHash, instructions: request.instructions, reason: request.reason, sourceSeq: source.seq,
-          ...(requestsUnattendedProduction(source.data) ? { unattendedProduction: true as const } : {}),
+          ...(unattendedProduction ? { unattendedProduction: true as const } : {}),
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
-          sessionId: target, createSession, cwd, sourceCwd: main.session.header.cwd ?? null, videoKey: video?.type === 'jubian/video-selection' ? video.data.selection.key : null,
+          sessionId: target, createSession, cwd, sourceCwd, videoKey,
           ...(this.config.unattended && !createSession ? { queuedForWorker: true } : {}),
           ...(archived ? { warnings: ['指定的执行会话已归档，已在该任务原目录创建替代会话。'] } : {}),
           status: 'dispatching', report: null, issue: null, notifiedStatus: null,
@@ -1229,6 +1251,26 @@ export class SessionCoordinator extends TypertRemoteService {
     return this.ctx.agents.get(root.id) === root && this.hasUnattendedProductionAssignment(root, true)
   }
 
+  /**
+   * Recognize the first model step of a leased production assignment before the Agent logs its claimed inputs.
+   * @param agent - Live execution Agent about to enter a model step.
+   * @param messages - Original messages claimed by the Host for this step.
+   * @returns Whether the step claims the exact current assignment and its owner input.
+   */
+  isUnattendedProductionStep(agent: Agent, messages: readonly UserMessage[]): boolean {
+    if (this.ctx.agents.get(agent.id) !== agent) return false
+    const human = messages.findLast(message => message.source.kind === 'user')
+    if (human === undefined || 'principal' in human.source) return false
+    return [...this.table.entries()].some(([, task]) => {
+      const attempt = latest(task)
+      if (attempt.sessionId !== agent.id || attempt.unattendedProduction !== true || !reservesWorker(attempt)
+        || attempt.messageId !== human.id) return false
+      return messages.some(({ id, source }) => id === attempt.briefId
+        && source.kind === 'muse-coordination' && source.form === 'relay' && source.purpose === 'assignment'
+        && source.sender === task.owner && source.taskId === task.id && source.revision === attempt.revision)
+    })
+  }
+
   private executionRoot(agent: Agent): Agent {
     let root = agent
     const subagents = agent.session.header.origin === 'subagent' ? this.ctx.get('subagents') : undefined
@@ -1704,11 +1746,26 @@ export class SessionCoordinator extends TypertRemoteService {
       sourceSeq: previous.sourceSeq, messageId, forwardedIds: [], briefId: reuse ? messageId : fresh(), noticeId: fresh(),
       sessionId: reuse ? previous.sessionId : SessionId(`session-${randomUUID()}`), createSession: !reuse,
       ...(reuse ? { queuedForWorker: true, warnings: ['已核对原始用户消息，在原执行会话续跑本任务。'] } : {}), cwd: previous.cwd, sourceCwd: previous.sourceCwd,
-      videoKey: previous.videoKey, status: 'dispatching', report: null, issue: null, notifiedStatus: null,
+      videoKey: await this.retainedVideoKey(previous), status: 'dispatching', report: null, issue: null, notifiedStatus: null,
       redispatch: { after: previous.status },
     }] }
     if (!reuse) next = revise(next, { forwardedIds: await this.forwardedIdentities(next, messageId) })
     return this.save(next)
+  }
+
+  private async retainedVideoKey(attempt: Assignment): Promise<string | null> {
+    let events: readonly SessionEvent[]
+    try { ({ events } = await this.ctx.sessionQuery.readSession(attempt.sessionId)) }
+    catch (_error) {
+      // The prior worker may have been deleted before a replacement can be started.
+      return attempt.videoKey
+    }
+    const anchor = events.find(event => event.type === 'user/message' && event.data.id === attempt.messageId)
+    if (anchor === undefined) return attempt.videoKey
+    const endSeq = Math.min(attempt.report?.throughSeq ?? Infinity, laterHumanInput(attempt, events)?.seq ?? Infinity)
+    const selection = events.findLast(event => event.type === 'jubian/video-selection'
+      && event.seq > anchor.seq && event.seq < endSeq)
+    return selection?.type === 'jubian/video-selection' ? selection.data.selection.key : attempt.videoKey
   }
 
   private async notify(task: CoordinationTask, verifyInput = false, signal?: AbortSignal): Promise<void> {

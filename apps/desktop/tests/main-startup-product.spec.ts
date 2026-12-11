@@ -927,10 +927,10 @@ describe('desktop main startup', () => {
     expect(JSON.parse(process.env.MUSE_DEFAULT_SUBTITLE_VISUAL ?? 'null')).toEqual({ schema_version: 1, reference_width: 480,
       reference_height: 854, font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9 })
     expect(process.env.MUSE_NORMALIZE_SUBTITLE_TEXT).toBe('1')
-    expect(process.env.MUSE_FORCE_SUBTITLE_VISUAL).toBe('1')
+    expect(process.env.MUSE_FORCE_SUBTITLE_VISUAL).toBeUndefined()
     expect(scrubbedParentEnv()).toMatchObject({ MUSE_FONTS_DIR: join(media, 'fonts'), MUSE_FONT_FAMILY: 'Noto Sans CJK SC',
       MUSE_SUBTITLE_FONT_FAMILY: 'Zhuque Fangsong (technical preview)', MUSE_WATERMARK_FONT_FAMILY: 'Noto Sans CJK SC',
-      MUSE_DEFAULT_ENDING_EFFECT_FIT: 'stretch_to_window', MUSE_NORMALIZE_SUBTITLE_TEXT: '1', MUSE_FORCE_SUBTITLE_VISUAL: '1',
+      MUSE_DEFAULT_ENDING_EFFECT_FIT: 'stretch_to_window', MUSE_NORMALIZE_SUBTITLE_TEXT: '1',
       MUSE_DEFAULT_SUBTITLE_VISUAL: process.env.MUSE_DEFAULT_SUBTITLE_VISUAL })
   })
 

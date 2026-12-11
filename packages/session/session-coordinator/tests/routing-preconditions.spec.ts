@@ -1,5 +1,5 @@
 /** Main identity, routing authority, read views, dispatch preconditions and fresh-worker delivery failures. */
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -251,6 +251,72 @@ describe('dispatch preconditions', () => {
 })
 
 describe('fresh worker delivery', () => {
+  it('dispatches the actual owner instruction into the existing project of an untouched default Workspace', async () => {
+    const test = await fixture()
+    const folder = join(test.root, 'short-drama', '雪夜拾金')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+    const main = await test.makeAgent('default-routing-main', 'main-session', test.root)
+    const message = '接下来要制作短剧项目《雪夜拾金》的11集到42集，这是剧本。'
+    main.followup(humanInput(message))
+    await main.whenIdle()
+    const task = await test.service.dispatch(main, { ...request, title: '与原文无关的路由建议' })
+    const workspace = test.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(latest(task).sessionId))
+    expect(latest(task)).toMatchObject({ cwd: await realpath(folder), sourceCwd: test.root })
+    expect(workspace?.path).toBe(await realpath(folder))
+    expect(await workerText(test, task)).toContain(message)
+    expect(latest(task).unattendedProduction).toBeUndefined()
+    await waitTask(test, main.id, reaches('needs-report'))
+    await test.service.stop(main.id, task.id, latest(task).revision)
+    main.followup(humanInput('继续'))
+    await main.whenIdle()
+    const revised = await test.service.dispatch(main, { ...request, key: 'same-project', taskId: task.id, expectedRevision: 1 })
+    expect(latest(revised).cwd).toBe(await realpath(folder))
+  })
+
+  it('requires one project when the default Workspace can refer to several productions', async () => {
+    const test = await fixture()
+    for (const [name, id] of [['雪夜拾金', 7753], ['另一个短剧', 7754]] as const) {
+      const folder = join(test.root, 'short-drama', name)
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(folder, 'project_config.json'), JSON.stringify({ jubian_script_id: id }))
+    }
+    const main = await test.makeAgent('ambiguous-routing-main', 'main-session', test.root)
+    main.followup(humanInput('无人值守生成第11集'))
+    await main.whenIdle()
+    await expect(test.service.dispatch(main, { ...request, title: '雪夜拾金' })).rejects.toThrow('请确认一个现有短剧项目')
+    expect(test.service.list(main.id)).toEqual([])
+    main.followup(humanInput('无人值守生成《雪夜拾金》第11集'))
+    await main.whenIdle()
+    const task = await test.service.dispatch(main, request)
+    expect(latest(task)).toMatchObject({ unattendedProduction: true, cwd: await realpath(join(test.root, 'short-drama', '雪夜拾金')) })
+    await waitTask(test, main.id, reaches('needs-report'))
+    await test.service.stop(main.id, task.id, 1)
+    main.followup(humanInput('无人值守生成《另一个短剧》第11集'))
+    await main.whenIdle()
+    await expect(test.service.dispatch(main, { ...request, key: 'other-project', taskId: task.id, expectedRevision: 1 }))
+      .rejects.toThrow('本次要求对应另一个项目目录')
+    expect(test.service.list(main.id).map(latest)).toEqual([expect.objectContaining({ revision: 1, status: 'stopped' })])
+  })
+
+  it.each(['no folder', 'another folder'] as const)('uses a fresh project worker when the requested worker has %s', async (workerFolder) => {
+    const test = await fixture()
+    const folder = join(test.root, 'short-drama', '雪夜拾金')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'project_config.json'), JSON.stringify({ jubian_script_id: 7753 }))
+    const main = await test.makeAgent('default-routing-main', 'main-session', test.root)
+    const existing = await bareAgent(test, 'existing-worker', { agentPreset: 'short-drama',
+      ...(workerFolder === 'another folder' ? { cwd: test.root } : {}) })
+    const message = '无人值守生成《雪夜拾金》第11集'
+    main.followup(humanInput(message))
+    await main.whenIdle()
+    const task = await test.service.dispatch(main, { ...request, sessionId: existing.id })
+    expect(latest(task)).toMatchObject({ createSession: true, cwd: await realpath(folder) })
+    expect(latest(task).sessionId).not.toBe(existing.id)
+    expect(await workerText(test, task)).toContain(message)
+    expect((await test.ctx.sessionQuery.readSession(existing.id)).events).not.toContainEqual(expect.objectContaining({ type: 'user/message' }))
+  })
+
   it('creates a fresh worker in the registered Workspace that owns its directory', async () => {
     const test = await fixture()
     const initial = await test.ctx.workspaceController.initializeDefault(new AbortController().signal)

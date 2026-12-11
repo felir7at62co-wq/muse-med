@@ -96,7 +96,6 @@
       config:
         defaultEndingEffectFit: !!js process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT || 'stretch_to_window'
         normalizeSubtitleText: true
-        enforceSubtitleVisual: true
         defaultSubtitleVisual:
           schema_version: 1
           reference_width: 480
