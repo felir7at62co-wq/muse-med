@@ -216,7 +216,7 @@ export function install(rt) {
     const byId = new Map()
     if (typeof ctx.sessionController?.list !== 'function') return byId
     try {
-      const listed = await ctx.sessionController.list({}, AbortSignal.timeout(5_000))
+      const listed = await ctx.sessionController.list({}, AbortSignal.timeout(15_000))
       for (const item of Array.isArray(listed?.items) ? listed.items : Array.isArray(listed) ? listed : []) {
         const id = item?.sessionId ?? item?.id
         if (typeof id === 'string' && id !== '') byId.set(id, { updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : 0, cwd: typeof item.cwd === 'string' ? item.cwd : undefined })
