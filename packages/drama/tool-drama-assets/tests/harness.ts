@@ -54,12 +54,12 @@ export interface StubTransport {
  * response declares the fixture's own length as its total.
  * @param assets - Every asset row the project holds.
  * @param materials - Every material row the project holds.
- * @param options - Per-list overrides: a declared `total`, or a `rows` value that is not
- *   the list a reader expects.
+ * @param options - Per-list overrides: a declared `total`, a `rows` value that is not
+ *   the list a reader expects, or the rows per asset page the provider answers with.
  * @returns The client plus the record of what it was asked for.
  */
 export function stubTransport(assets: AssetFixture[], materials: MaterialFixture[],
-  options: { assetTotal?: number; assetRows?: unknown } = {}): StubTransport {
+  options: { assetTotal?: number; assetRows?: unknown; assetPageRows?: number } = {}): StubTransport {
   const calls: string[] = []
   const methods: string[] = []
   const client = new JubianClient({
@@ -72,7 +72,8 @@ export function stubTransport(assets: AssetFixture[], materials: MaterialFixture
         const pageNum = Number(/pageNum=(\d+)/.exec(path)?.[1] ?? 1)
         return new Response(JSON.stringify({ code: 200, data: {
           total: options.assetTotal ?? assets.length,
-          rows: options.assetRows ?? assets.slice((pageNum - 1) * 1000, pageNum * 1000),
+          rows: options.assetRows ?? assets.slice((pageNum - 1) * (options.assetPageRows ?? 1000),
+            pageNum * (options.assetPageRows ?? 1000)),
         } }), { status: 200 })
       }
       if (path.includes('/aigc/material/list')) {

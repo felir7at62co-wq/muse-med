@@ -196,7 +196,7 @@ Append-only. The tool registration carries a stable name, description, and schem
 
 These limits define what this package is and is not. They are current constraints, not a task backlog.
 
-- **The comparison reads one page size** — both reads ask for the provider's documented maximum of 1000 rows and follow pages until the declared total is reached, so a project larger than that costs one request per 1000 rows. Nothing caps the walk.
+- **The comparison reads one page size** — both reads ask for the provider's documented maximum of 1000 rows and follow pages until the declared total is reached, so a project larger than that costs one request per 1000 rows. Nothing caps the walk. A list that ends before its declared total fails the call instead of reporting the unread assets as dangling.
 - **The token may come from a workspace file** — with `workspaceSecrets` left on, the nearest `.agents/secrets/pipeline.env` supplies the token when the credential store holds none. That file is the pipeline's own secret store and is not this package's to manage.
 - **`dispose` does not re-compare** — it edits the dispositions of the evidence it finds. An asset that became used remotely after the last `reconcile` is not in that evidence, so a disposition for it is recorded but never listed until the next `reconcile`.
 - **`dispose` can write evidence with no comparison** — on a project that holds no evidence, `dispose` creates one holding only dispositions, `blocking`, `ignored_without_note` and `ready`. The host gate still refuses it, because it requires a fresh `ran_at` that only `reconcile` writes.

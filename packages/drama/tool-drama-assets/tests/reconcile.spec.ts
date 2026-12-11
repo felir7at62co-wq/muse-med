@@ -383,6 +383,24 @@ describe('reconcileProject', () => {
     expect(report.source.asset_list_rows).toBe(1000)
   })
 
+  it('keeps reading to the declared total when the provider answers with shorter pages', async () => {
+    const projectDir = await project(manifestDocument({ items: [], lead_readonly_records: [] }))
+    const assets = Array.from({ length: 5 }, (_unused, index) => ({ id: index + 1, delFlag: '0' }))
+    const { client, calls } = stubTransport(assets, [], { assetPageRows: 2 })
+    const report = await reconcileProject(client, projectDir)
+
+    expect(calls.filter(path => path.includes('/aigc/asset/list'))).toHaveLength(3)
+    expect(report.source.asset_list_rows).toBe(5)
+  })
+
+  it('fails the call instead of reporting dangling records when the list ends before its declared total', async () => {
+    const projectDir = await project(manifestDocument())
+    const { client } = stubTransport(ALIVE, USED, { assetTotal: ALIVE.length + 3 })
+    await expect(reconcileProject(client, projectDir)).rejects.toThrow(
+      `/aigc/asset/list ended at page 2 with ${String(ALIVE.length)} of the ${String(ALIVE.length + 3)} rows it declared; `
+      + 'no comparison was made, so nothing is reported as dangling or unregistered.')
+  })
+
   it('fails the call on a page whose rows the provider list reader rejects', async () => {
     // The reader owns what a page is, and a page it refuses fails the comparison:
     // a project whose asset list cannot be read is not a project with no assets.

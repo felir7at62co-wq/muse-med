@@ -12,12 +12,15 @@
  *
  * Every page is read, not just the first: a project whose assets outgrew one page
  * would otherwise be reconciled against a fraction of itself, which is the same
- * class of quiet under-reporting this comparison exists to catch.
+ * class of quiet under-reporting this comparison exists to catch. Paging follows
+ * the declared total, not the page length, so a provider that answers with fewer
+ * rows than asked is still read to the end; a list that runs out before its
+ * total fails the call, since its unread assets would be reported as dangling.
  *
  * @module @deepseek-ai/dsh-tool-drama-assets/remote
  */
 
-import type { JubianClient } from '@deepseek-ai/dsh-jubian'
+import { JubianError, type JubianClient } from '@deepseek-ai/dsh-jubian'
 import { readAssetList, readMaterialList } from '@deepseek-ai/dsh-jubian-api'
 import type { RemoteAsset, RemoteMaterial } from './types.ts'
 
@@ -101,7 +104,12 @@ async function readPages<Row>(
     // raw row at the same index.
     collected.push(...page.rows.map((mapped, index) =>
       reduce(mapped as Record<string, unknown>, raw[index] as Record<string, unknown>)))
-    if (page.rows.length < PAGE_SIZE || collected.length >= page.total) return collected
+    if (collected.length >= page.total) return collected
+    if (page.rows.length === 0) {
+      throw new JubianError('CONTRACT_CHANGED', `${path.split('?')[0] ?? path} ended at page ${String(pageNum)} with `
+        + `${String(collected.length)} of the ${String(page.total)} rows it declared; no comparison was made, so nothing is `
+        + 'reported as dangling or unregistered. Run reconcile again later; one-by-one asset reads do not complete the list.')
+    }
     pageNum += 1
   }
 }
