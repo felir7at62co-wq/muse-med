@@ -8,6 +8,8 @@ import {STEP_WORDS,stageOfRow} from '../project-view.mjs';
 import {stageBar,projectTabHref,STAGE_CSS} from './project-head.mjs';
 import {projectNewForm,PROJECT_FORM_CSS} from './project-new.mjs';
 
+const fen=value=>'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+
 /**
  * Address of the cards.
  * @param {string} base Console path prefix.
@@ -24,16 +26,18 @@ const cover=(row,link)=>link?`<img src="${escape(link.url)}" alt="" loading="laz
  :`<span aria-hidden="true" style="background:linear-gradient(160deg,color-mix(in srgb,${tint(row.name)} 22%,var(--card)),color-mix(in srgb,${tint(row.name)} 62%,var(--card)))">${escape([...row.name][0]??'')}</span>`;
 
 /**
- * A card's progress (owner 12-11): the step it is on, then the asset pictures made and the episodes with a video out of
- * those planned, each left out while it is nothing.
+ * A card's progress (owner 12-11): the step it is on, then the asset pictures made, the episodes with a video out of
+ * those planned and the money spent on the drama through our gateway, each left out while it is nothing.
  * @param {object} row A row of `projectTableOf`.
  * @param {{at:number,done:boolean,word:string}} step From `stageOfRow`.
+ * @param {string} who Whose money the viewer sees: '' for everyone's, else 本组 or 我.
  * @returns {string} HTML.
  */
-function progressOf(row,step){
+function progressOf(row,step,who){
  const planned=row.episodesPlanned,episodes=row.episodesMade||planned?`${number(row.episodesMade)}${planned?'/'+number(planned):''} 集`:'';
- const said=[row.assetPictures?`资产图 ${number(row.assetPictures)} 张`:'',episodes?'出片 '+episodes:''].filter(Boolean).join('，');
- const shown=[row.assetPictures?`${number(row.assetPictures)} 图`:'',episodes].filter(Boolean).join(' · ');
+ const amount=row.fen||row.unpriced?(row.unpriced?'至少 ':'')+fen(row.fen??0):'',money=amount&&who?who+' '+amount:amount;
+ const said=[row.assetPictures?`资产图 ${number(row.assetPictures)} 张`:'',episodes?'出片 '+episodes:'',amount?`${who}花费 ${amount}（只算经我们网关生成的）`:''].filter(Boolean).join('，');
+ const shown=[row.assetPictures?`${number(row.assetPictures)} 图`:'',episodes,money].filter(Boolean).join(' · ');
  return `<span class="pjpr">${stageBar(step)}${shown?`<span class="pjn" title="${escape(said)}">${shown}</span>`:''}</span>`;
 }
 
@@ -42,21 +46,22 @@ const madeDay=(at,thisYear)=>{const day=todayOf(at),[year,month,date]=day.split(
 
 /**
  * Page body.
- * @param {{base:string,rows:object[],q:string,days?:{from:string,to:string}|null,stage:string,covers:Map<string,{url:string}>,csrf:string,models?:object[]|null,mediums?:boolean,notice?:string,connected:boolean,now?:number}} data
+ * @param {{base:string,rows:object[],q:string,days?:{from:string,to:string}|null,stage:string,covers:Map<string,{url:string}>,csrf:string,models?:object[]|null,mediums?:boolean,who?:string,notice?:string,connected:boolean,now?:number}} data
  * The rows found, newest first; the search, the days made (null for any day) and the step filtered to ('' for all);
  * each drama's signed cover; the form token; the video models for a new drama (null when the gateway's list could not be
- * read) and whether the gateway keeps 剧种; what a refused form said; whether generation records are copied; and the
+ * read) and whether the gateway keeps 剧种; whose money the cards show ('' for everyone's, else 本组 or 我); what a refused
+ * form said; whether generation records are copied; and the
  * time now, for the year.
  * @returns {string} Page body.
  */
-export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,mediums=false,notice='',connected,now=Date.now()}){
+export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,mediums=false,who='',notice='',connected,now=Date.now()}){
  const rows=found.map(row=>({row,step:stageOfRow(row)})),thisYear=todayOf(now).slice(0,4);
  const from=days?.from??'',to=days&&days.to!==days.from?days.to:'';
  const search=`<form class="pjq" method="get" action="${escape(base)}/projects" role="search">${stage?`<input type="hidden" name="stage" value="${escape(stage)}">`:''}<input type="search" name="q" value="${escape(q)}" placeholder="搜项目或剧名" aria-label="搜项目或剧名">
 <span class="pjd"><span>建于</span><input type="date" name="from" value="${escape(from)}" aria-label="建于哪天，或从哪天起"><span>–</span><input type="date" name="to" value="${escape(to)}" aria-label="到哪天"></span><button class="btn">筛选</button>${days?`<a class="pjx" href="${escape(projectCardsHref(base,{q,stage}))}">清除日期</a>`:''}</form>`;
  const filter=seg([['','全部'],...STEP_WORDS.map((word,index)=>[String(index+1),word])].map(([id,word])=>({label:`${word} <small>${number(id?rows.filter(item=>String(item.step.at)===id).length:rows.length)}</small>`,on:stage===id,href:projectCardsHref(base,{q,from,to,stage:id})})),'阶段');
  const cards=rows.filter(item=>!stage||String(item.step.at)===stage).map(({row,step})=>{const made=madeDay(row.createdAt,thisYear);
-  return `<a class="pjc" href="${escape(projectTabHref(base,row.name,'assets'))}"><span class="pjcv">${cover(row,covers.get(row.name))}</span><span class="pjcb"><span class="pjnm"><b>${escape(row.label??row.name)}</b><time datetime="${made.day}" title="${made.day} 建">${made.text}</time></span>${progressOf(row,step)}</span></a>`;}).join('');
+  return `<a class="pjc" href="${escape(projectTabHref(base,row.name,'assets'))}"><span class="pjcv">${cover(row,covers.get(row.name))}</span><span class="pjcb"><span class="pjnm"><b>${escape(row.label??row.name)}</b><time datetime="${made.day}" title="${made.day} 建">${made.text}</time></span>${progressOf(row,step,who)}</span></a>`;}).join('');
  const missing=q?`没有找到「${escape(q)}」${days?'，在这些日子建的里面':''}`:'这些日子没有建项目';
  return `<style>${PROJECT_CARDS_CSS}</style><div class="head">${search}<span class="sp"></span>${filter}</div>
 ${notice?`<p class="note" role="status" style="color:var(--danger)">${escape(notice)}</p>`:''}${connected?'':'<p class="note">生成记录还没接上</p>'}${(q||days)&&!cards?`<p class="note">${missing}</p>`:''}

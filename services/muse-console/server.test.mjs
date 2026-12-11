@@ -64,8 +64,8 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
  // Paid generation is what counts toward quota (owner 11-28): u3 made one ¥20 image today.
  generationsSchema(db);
  db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES('gq','u3','image','jubian','gpt-image-2.6','done',2000,'exact','[]',?,?,?)").run(now-500,now-400,now-400);
- const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,?,'exact',?,?,?,?)");
- for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen??40,item.micros??null,JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
+ const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,?,?,?,?,?,?)");
+ for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen===null?null:item.fen??40,item.micros??null,item.fen===null?'unpriced':'exact',JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
  db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at',?)").run(String(now));
  callsSchema(db);
  const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
@@ -1403,7 +1403,7 @@ test('the 资产 tab shows how far Muse has come, and the open asset\'s next pic
  }finally{await app.close();}
 });
 
-test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, its cards show no money, and 总览 shows money only for the people one sees',async()=>{
+test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and its card and 总览 show money only for the people one sees',async()=>{
  const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
  const jobs=[
   {id:'j1',account:'u3',project:'人间烟火小厨娘',purpose:'asset',prompt:'白清枚 全身',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
@@ -1423,7 +1423,9 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(!member.includes('丁的剧'),'a member sees only the projects they worked on');
   assert.ok(!own.includes('未归项目'),'a card is a drama: what was made without one is not listed');
   assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
-  for(const html of [own,member,lead])assert.doesNotMatch(html,/花费|¥/,'a card is cover, name and progress');
+  const cost=html=>/<b>人间烟火小厨娘<\/b>[^]*?<span class="pjn"[^>]*>[^<]*· ((?:本组 |我 )?¥[\d.,]+)<\/span>/.exec(html)?.[1];
+  assert.deepEqual([cost(own),cost(member)],['¥7.20','我 ¥6.40'],'a card says what the drama cost, of the money the viewer may see (owner 12-11)');
+  assert.match(cost(lead),/^本组 ¥/);
   const home='/console/project?p='+encodeURIComponent('人间烟火小厨娘'),page=home+'&view=overview';
   const mine=await (await app.get('c',page)).text();
   assert.match(mine,/<span class="steps"[^>]*aria-label="做到 出片"/,'a made video puts the project at 出片');
@@ -1487,7 +1489,7 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
   assert.match(all,/<form class="pjq" method="get" action="\/console\/projects" role="search"><input type="search" name="q" value="" placeholder="搜项目或剧名"/);
   assert.doesNotMatch(all,/全公司|pj-places/,'the search takes the place of 全公司');
   const today=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10),shortDay=Number(today.slice(5,7))+'/'+Number(today.slice(8,10));
-  assert.match(all,new RegExp(`<b>有海报的剧</b><time datetime="${today}" title="${today} 建">${shortDay}</time></span><span class="pjpr"><span class="pjs" role="img" aria-label="资产">[^]*?<span class="pjn" title="资产图 1 张">1 图</span>`),'a card says the day it was made, its step and what it has made');
+  assert.match(all,new RegExp(`<b>有海报的剧</b><time datetime="${today}" title="${today} 建">${shortDay}</time></span><span class="pjpr"><span class="pjs" role="img" aria-label="资产">[^]*?<span class="pjn" title="资产图 1 张，我花费 ¥0\\.80（只算经我们网关生成的）">1 图 · 我 ¥0\\.80</span>`),'a card says the day it was made, its step, what it has made and what it cost, here the viewer\'s own money');
   assert.match(all,/<b>刚建的剧<\/b><time[^>]*>[^<]*<\/time><\/span><span class="pjpr"><span class="pjs" role="img" aria-label="剧本">(?:<i[^>]*><\/i>)+<b>剧本<\/b><\/span><\/span>/,'and nothing more while it has made nothing');
   // 建于 (owner 12-11): one day, or from one day to another; one end alone is that day, ends the wrong way round are swapped.
   assert.match(all,/<span class="pjd"><span>建于<\/span><input type="date" name="from" value=""[^>]*><span>–<\/span><input type="date" name="to" value=""[^>]*><\/span><button class="btn">筛选<\/button><\/form>/);
@@ -3918,5 +3920,28 @@ test('a gateway that does not keep 剧种 yet: the forms leave it out and the mo
   const head=await (await app.get('lead',made.headers.get('location'))).text();
   assert.match(head,/popovertarget="pj-set">豆包视频 2\.0<\/button>/);
   assert.doesNotMatch(head,/name="medium"/);
+ }finally{await app.close();}
+});
+
+test('a drama\'s card and head say what it cost through our gateway, and the head lists who made its pictures and videos (owner 12-11)',async()=>{
+ const jobs=[{id:'s1',account:'u3',project:'花钱的剧',purpose:'asset',fen:120,outputs:[{ref:'go_'+'1'.repeat(24)+'_0',kind:'image'}],ago:9000},
+  {id:'s2',account:'u3',project:'花钱的剧',kind:'video',fen:500,ago:8000},
+  {id:'s3',account:'u4',project:'花钱的剧',kind:'video',fen:900,ago:7000},
+  {id:'s4',account:'u4',project:'花钱的剧',kind:'video',fen:null,ago:6000}];
+ const app=await serve({jobs});
+ try{
+  const html=async(who,path)=>(await app.get(who,path)).text();
+  const assets='/console/assets?p='+encodeURIComponent('花钱的剧');
+  const own=await html('own',assets);
+  assert.match(own,/<button class="pjw" type="button" popovertarget="pj-spend">花费 至少 ¥15\.20<\/button>/,'everyone\'s money, at least as much as the calls with no price yet');
+  const rows=[...own.matchAll(/<div class="pjsr">[^]*?<b>([^<]*)<\/b>\n<span class="pjsn">([^<]*)<\/span><span class="pjsf">([^<]*)<\/span>/g)].map(match=>match.slice(1));
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(row=>row.slice(1)),[['视频 2','至少 ¥9.00'],['图 1 · 视频 1','¥6.20']],'most money first, with what each made');
+  assert.match(own,/只算经我们网关生成的，剧变网页上生成的不在里面 · <a href="\/console\/project\?p=%E8%8A%B1%E9%92%B1%E7%9A%84%E5%89%A7&amp;view=overview">生成记录<\/a>/);
+  assert.match(await html('own','/console/projects'),/<span class="pjn" title="[^"]*花费 至少 ¥15\.20（只算经我们网关生成的）">[^<]*· 至少 ¥15\.20<\/span>/);
+  // A member sees who took part, but only their own money.
+  const member=await html('c',assets);
+  assert.match(member,/popovertarget="pj-spend">我的花费 ¥6\.20<\/button>/);
+  assert.deepEqual([...member.matchAll(/<span class="pjsf">([^<]*)<\/span>/g)].map(match=>match[1]),['¥6.20','—']);
  }finally{await app.close();}
 });

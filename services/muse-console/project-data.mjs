@@ -44,7 +44,7 @@ export function projectTableOf(ctx){
    steps:[!!found?.script,!!found?.counts.assets,!!found?.counts.videos,delivered],overdue:!!row.due&&row.due<today&&!delivered,
    episodesMade:found?.episodes.length??0,episodesPlanned:row.episodes??(found?.script?.episodes_total||found?.script?.episodes||null),
    assetPictures:found?.counts.assets??0,titles:[found?.script?.title,found?.script?.parent?.title].filter(Boolean),
-   createdAt:row.createdAt,lastAt:found?.lastAt??row.createdAt,hasRecords:!!found,fen:seen.get(row.name)?.fen??null,
+   createdAt:row.createdAt,lastAt:found?.lastAt??row.createdAt,hasRecords:!!found,fen:seen.get(row.name)?.fen??null,unpriced:seen.get(row.name)?.unpriced??0,
    mayEdit:all||group!==null&&place.mine.has(group)||row.owner===me||row.members.some(item=>item.id===me)||creator===me});
  }
  rows.sort((a,b)=>b.createdAt-a.createdAt||a.name.localeCompare(b.name,'zh-CN'));

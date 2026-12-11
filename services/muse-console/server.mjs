@@ -83,6 +83,7 @@ import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject,editProj
 import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
 import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
 import {createVideoModelSource,madeOf,defaultsWith,MEDIUMS,MODEL_ID} from './video-models.mjs';
+import {projectPeople} from './project-people.mjs';
 import {projectNewForm,PROJECT_FORM_CSS} from './pages/project-new.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
 import {projectHead,projectTabHref} from './pages/project-head.mjs';
@@ -1527,7 +1528,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const covers=projectCovers(db,rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
   const [models,videos]=await Promise.all([videoModelsFor(ctx),videoProjectsOf(ctx)]);
   picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,rows,q,days,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
-   csrf:formToken(secret,ctx.viewer.session),models,mediums:mediumsKept(videos),notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,now:ctx.now})});
+   csrf:formToken(secret,ctx.viewer.session),models,mediums:mediumsKept(videos),who:manages(ctx.scope)?'':ctx.scope.role==='lead'?'本组':'我',notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,now:ctx.now})});
  }
  const NEW_PROJECT_WORDS={exists:'已经有这部剧了',name:'剧名不对，没有新建',medium:'选一个剧种再新建',video:'视频模型不对，没有新建'};
  // The video projects the viewer may read, null when the gateway cannot say; and whether that gateway keeps 剧种.
@@ -1641,13 +1642,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const madeRefusal=error=>error.upstream===403?'video_forbidden':error.upstream===409?'video_conflict':'unsaved';
  const PROJECT_EDIT_WORDS={conflict:'这部剧刚被别人改过，看一下再改',taken:'已经有一部剧叫这个名字，换一个剧名',forbidden:'你改不了这部剧',missing:'没有这部剧',invalid:'没改成：填的不对',
   unsaved:'视频模型和剧种没记上，在剧名下面那行再选一次',video_forbidden:'这部剧的视频项目只有建的人和成员能改',video_conflict:'这部剧的视频设置刚被别人改过，看一下再改'};
- // What a drama's head shows of what it is made with, and — for a viewer who may change the drama — what renaming it and
- // changing its model and 剧种 take.
+ // What a drama's head shows of what it is made with and who made it for how much, and — for a viewer who may change the
+ // drama — what renaming it and changing its model and 剧种 take.
  async function headEdit(ctx,row,tab,params){
   if(!row)return null;
   const videos=await videoProjectsOf(ctx),made=videos?madeOf(videos,pickProject(videos,{name:row.name,viewer:ctx.me.id})):null;
-  if(!row.mayEdit)return {made};
-  return {made,csrf:formToken(secret,ctx.viewer.session),models:await videoModelsFor(ctx),back:projectTabHref(base,row.name,tab),script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,
+  const found=projectPeople(ctx.records(),row.name,{scope:ctx.scope});
+  const spend=found&&{...found,word:costWord(ctx),records:base+'/project?'+new URLSearchParams({p:row.name,view:'overview'}),people:found.people.map(person=>({...person,name:ctx.names.nameOf(person.account)}))};
+  if(!row.mayEdit)return {made,spend};
+  return {made,spend,csrf:formToken(secret,ctx.viewer.session),models:await videoModelsFor(ctx),back:projectTabHref(base,row.name,tab),script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,
    notice:PROJECT_EDIT_WORDS[params.get('pjn')]??''};
  }
  // The price on the 资产 tab's button: the next picture at the asset's frame with no references, asked of the gateway at
