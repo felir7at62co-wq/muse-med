@@ -15,6 +15,19 @@ test('preserves long ids and checks complete ordered unlocked catalogs', async (
     await assert.rejects(source.episodes(id, signal()), { code: 'invalid_catalog' });
   }
 });
+test('a series Hongguo reports unavailable is said to be gone from Hongguo, not a network problem', async () => {
+  const gone = '获取分集失败：openhongguo（剧集暂不可用），App详情（接口暂时拒绝请求），官网数据源（Request failed with status code 404；重试失败：加载超时或连接中断），备用接口（接口返回空响应（HTTP 200））';
+  const engine = { fetchEpisodeList: async () => { throw new Error(gone); } };
+  const source = new JackotomSource(resolveConfig(), engine);
+  const error = await source.episodes(id, signal()).then(() => null, failure => failure);
+  assert.deepEqual([error.code, error.retryable, error.sourceStage], ['series_unavailable', false, 'catalog']);
+  assert.match(error.message, new RegExp(`^红果上现在找不到这部剧（seriesId ${id}）.*官网这部剧的页面也是 404，多半已经下架。这不是网络问题`));
+  engine.fetchEpisodeList = async () => { throw new Error(gone.replace('status code 404', 'status code 500')); };
+  assert.doesNotMatch((await source.episodes(id, signal()).catch(failure => failure)).message, /404/);
+  const offline = new Error('获取分集失败：openhongguo（网络连接失败），官网数据源（timeout）');
+  engine.fetchEpisodeList = async () => { throw offline; };
+  assert.equal(await source.episodes(id, signal()).catch(failure => failure), offline);
+});
 test('keeps the website openness the catalog states and leaves it unknown otherwise', async () => {
   const second = '7691231894586805274';
   const engine = { fetchEpisodeList: async () => ({ ...catalog, total: 2, web_accessible_episodes: 1,

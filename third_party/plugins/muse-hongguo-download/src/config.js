@@ -24,6 +24,8 @@ const ranges = {
   mediaBatchSize: [1, 5], mediaConnections: [1, 4], mediaConnectionLimit: [1, 32],
   mediaSegmentMinBytes: [65536, 1073741824],
   emptySourceCooldownMs: [1000, 600000], resumeSearchDepth: [0, 8], resumeSearchEntries: [1, 100000],
+  titleSearchPages: [1, 3], titleSearchIntervalMs: [0, 600000], titleSearchCacheMs: [0, 604800000], titleSearchMissCacheMs: [0, 604800000], titleSearchCacheEntries: [1, 10000],
+  titleSearchPauseMs: [0, 86400000], titleSearchTimeoutMs: [1000, 60000],
 };
 const defaults = {
   maxMergeEpisodes: 1000, maxMergeBytes: 8589934592, mergeTimeoutMs: 7200000,
@@ -42,6 +44,7 @@ const defaults = {
   mediaRequestIntervalMs: 6000, mediaIdleTimeoutMs: 20000,
   mediaBatchSize: 5, mediaConnections: 1, mediaConnectionLimit: 12, mediaSegmentMinBytes: 2097152,
   emptySourceCooldownMs: 120000, resumeSearchDepth: 4, resumeSearchEntries: 10000,
+  titleSearchPages: 3, titleSearchIntervalMs: 5000, titleSearchCacheMs: 86400000, titleSearchMissCacheMs: 3600000, titleSearchCacheEntries: 500, titleSearchPauseMs: 1800000, titleSearchTimeoutMs: 8000,
   mediaUserAgent: 'Mozilla/5.0 (Linux; Android 12)',
   catalogPath: '', outputRoot: '', mediaHosts: ['*.qznovelvod.com', '*.douyinvod.com', '*.idouyinvod.com', '*.pkoplink.com', '*.bdcgslb.com', '*.vegslb.com', '*.jspcdn.cn', '*.qrstuvwxyzab.com', '*.ctydoh.cn'],
   mediaPorts: [443, 9305, 20002],

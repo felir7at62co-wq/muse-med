@@ -19,7 +19,7 @@ async function fixture() {
   const works = vi.fn<MuseDataStationClient['works']>()
   const fiber = ctx.plugin({ apply: (scope: Context) => { provideMuseHongguoTitles(scope, { works }, 7) } })
   await fiber.await()
-  return { ctx, fiber, works, titles: (): MuseHongguoTitles | undefined => ctx.get('museHongguoTitles') }
+  return { ctx, fiber, works, titles: () => ctx.get('museHongguoTitles') as MuseHongguoTitles | undefined }
 }
 
 it('looks a drama name up among the station\'s Hongguo works with one page and withdraws the service on unload', async () => {

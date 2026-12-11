@@ -60,6 +60,21 @@ function unavailable(info, failures, transient) {
 
 
 /** Adapt the upstream catalog to Muse's validated download and recovery pipeline. */
+/**
+ * The engine's catalog failure as `series_unavailable` when its official route reports the series unavailable, which is how
+ * a drama Hongguo has taken down answers; any other failure stays as it is.
+ * @param id - Requested series ID.
+ * @param error - Failure from the engine's episode list.
+ * @returns A non-retryable error that says Hongguo no longer offers the drama, or null.
+ */
+function takenDown(id, error) {
+  const text = typeof error?.message === 'string' ? error.message : '';
+  if (!text.startsWith('获取分集失败：openhongguo（剧集暂不可用）')) return null;
+  const website = /官网数据源（[^）]*status code 404/.test(text) ? '，红果官网这部剧的页面也是 404' : '';
+  return new DownloadError('series_unavailable', `红果上现在找不到这部剧（seriesId ${id}）：红果自己的分集接口说它暂不可用${website}，多半已经下架。`
+    + '这不是网络问题，没有下载，稍后重试多半也一样；以前下好的文件要留着，红果上补不回来。', { sourceStage: 'catalog', retryable: false });
+}
+
 export class JackotomSource {
   constructor(config, engine, subprocess) {
     this.config = config;
@@ -77,7 +92,9 @@ export class JackotomSource {
   withQuality(quality) { return new JackotomSource(Object.freeze({ ...this.config, quality }), this.engine, this.subprocess); }
   async episodes(id, signal) {
     signal.throwIfAborted();
-    const data = await this.load().fetchEpisodeList(id, { signal, deadline: Date.now() + this.config.requestTimeoutMs });
+    let data;
+    try { data = await this.load().fetchEpisodeList(id, { signal, deadline: Date.now() + this.config.requestTimeoutMs }); }
+    catch (error) { throw takenDown(id, error) ?? error; }
     signal.throwIfAborted();
     const rows = data.episodes;
     if (String(data.series_id) !== id || !Array.isArray(rows) || !rows.length || rows.length !== Number(data.total)

@@ -20,7 +20,12 @@ try {
     execFileSync('git', ['apply', '--unidiff-zero', '--check', path], { cwd: directory, stdio: 'pipe' });
     execFileSync('git', ['apply', '--unidiff-zero', path], { cwd: directory, stdio: 'pipe' });
   }
-  await build({ absWorkingDir: directory, entryPoints: ['src/native/hongguo.js'], outfile: root + 'upstream/engine.cjs', bundle: true,
+  // Muse's entry adds upstream's own App search and its request helper, unchanged, beside the engine's exports; both share
+  // the engine's anonymous playback device because the bundle holds each upstream module once.
+  const entry = "module.exports = { ...require('./src/native/hongguo.js'), searchApp: require('./src/native/hongguo-app-search.js').searchApp,"
+    + " requestJson: require('./src/native/app-source.js').requestJson };";
+  await build({ absWorkingDir: directory, stdin: { contents: entry, resolveDir: directory, sourcefile: 'muse-engine-entry.cjs', loader: 'js' },
+    outfile: root + 'upstream/engine.cjs', bundle: true,
     platform: 'node', format: 'cjs', target: 'node22', external: ['electron', './openhongguo/index.js'], nodePaths: [join(directory, 'dependencies')],
     legalComments: 'inline', banner: { js: `/* GPL-3.0: ${source.repository} ${source.revision}; corresponding source: source.tar.gz */` } });
 } finally { await rm(directory, { recursive: true, force: true }); }

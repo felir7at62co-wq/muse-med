@@ -39,7 +39,10 @@ test('detail states how many episodes the website opens only when the page says 
   const options={seriesId:'123',sourceUrl:origin+'/detail?series_id=123',fetchedAt:stamp};
   const partial=parseDetail(page({episode_cnt:91,accessible_episode_cnt:3}),options);
   assert.equal(partial.accessibleEpisodeCount,3);
-  assert.equal(partial.accessNote,'共 91 集，红果网页公开能看前 3 集；后面的集下载下来可能只有每集开头一段试看，不是整集。');
+  assert.equal(partial.accessNote,'共 91 集，红果网页不登录能看前 3 集；这只是网页的公开范围，和下载能拿到几集、每集多长不是一回事。');
+  const fullEpisodes=parseDetail(page({series_name:'豪门月嫂',episode_cnt:96,accessible_episode_cnt:3}),options);
+  assert.equal(fullEpisodes.accessNote,'共 96 集，红果网页不登录能看前 3 集；这只是网页的公开范围，和下载能拿到几集、每集多长不是一回事。');
+  assert.doesNotMatch(fullEpisodes.accessNote,/试看|开头/);
   const open=parseDetail(page({episode_cnt:20,accessible_episode_cnt:20}),options);
   assert.deepEqual([open.accessibleEpisodeCount,open.accessNote],[20,null]);
   for(const series of [{episode_cnt:20},{episode_cnt:20,accessible_episode_cnt:21},{episode_cnt:20,accessible_episode_cnt:'3'}]){

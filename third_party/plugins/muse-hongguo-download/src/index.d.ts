@@ -28,6 +28,8 @@ export interface HongguoDownloadConfig {
   mediaRequestIntervalMs?: number; mediaIdleTimeoutMs?: number; mediaBatchSize?: number;
   mediaConnections?: number; mediaConnectionLimit?: number; mediaSegmentMinBytes?: number;
   emptySourceCooldownMs?: number; resumeSearchDepth?: number; resumeSearchEntries?: number;
+  titleSearchPages?: number; titleSearchIntervalMs?: number; titleSearchCacheMs?: number; titleSearchMissCacheMs?: number; titleSearchCacheEntries?: number;
+  titleSearchPauseMs?: number; titleSearchTimeoutMs?: number;
   requestTimeoutMs?: number; downloadTimeoutMs?: number; callTimeoutMs?: number;
   mediaProcessGraceMs?: number;
   maxResponseBytes?: number; maxEpisodeBytes?: number; maxSeries?: number; concurrency?: number; retries?: number;
@@ -47,7 +49,7 @@ export interface DownloadedEpisode {
   webAvailable?: boolean | null;
   /** Engine route that served the episode, when the engine names one. */
   sourceRoute?: string;
-  /** Whether the episode is probably only the opening of a locked episode; information only, never a refusal. */
+  /** Whether the episode is clearly shorter than Hongguo states, so probably only its opening; information only, never a refusal. */
   previewSuspected?: boolean;
 }
 export interface DownloadFailure {
@@ -65,7 +67,7 @@ export interface DownloadFailure {
   cleanupStep?: string;
   requestedQuality?: '1080p' | '720p' | 'auto';
   remainingEpisodeCount?: number; discoveryTruncated?: boolean; resume?: DownloadOptions;
-  /** Chinese sentences naming the verified episodes that are probably only previews; absent when none is suspected. */
+  /** Chinese sentences naming the verified episodes clearly shorter than Hongguo states; absent when none is suspected. */
   previewNotice?: string;
 }
 export interface DownloadResult {
@@ -95,6 +97,53 @@ export class HongguoDownloadClient {
 
   dispose(): Promise<void>;
 }
+/** A drama Hongguo search found. */
+export interface HongguoTitleHit { seriesId: string; title: string; episodes?: number }
+/** One result page of a name search, or why there is none. */
+export type HongguoTitlePage = { state: 'ok'; found: HongguoTitleHit[]; page: number; hasMore: boolean; cached: boolean }
+  | { state: 'failed'; code: 'search_refused' | 'search_failed'; message: string; status?: number };
+/**
+ * Hongguo App search by drama name through the pinned engine: one search at a time `titleSearchIntervalMs` apart, pages
+ * cached by name for `titleSearchCacheMs`, or `titleSearchMissCacheMs` while they hold no drama of exactly that name, and every search paused for `titleSearchPauseMs` after Hongguo refuses one.
+ */
+export class HongguoAppSearch {
+  /**
+   * @param config Resolved plugin config.
+   * @param engine Loads the pinned engine, whose one anonymous playback device serves searches and downloads.
+   * @param now Clock for the cache, the gap and the pause.
+   */
+  constructor(config: Readonly<Required<HongguoDownloadConfig>>, engine: () => object, now?: () => number);
+  /** Result pages a name may read (`titleSearchPages`). */
+  readonly pages: number;
+  /**
+   * Read one result page, fetching the earlier pages first when they are not cached.
+   * @param words Drama name, at most 80 characters.
+   * @param signal Cancels the wait and the request.
+   * @param options Page number from 1 to `pages`; default 1.
+   * @returns The page in Hongguo's order, or why there is none.
+   */
+  find(words: string, signal: AbortSignal, options?: { page?: number }): Promise<HongguoTitlePage>;
+}
+/** Characters a `title` argument may hold. */
+export const TITLE_MAX_CHARS: number;
+/**
+ * Turn a request that names a drama into one with its series ID.
+ * @param args Tool arguments; exactly one of `seriesIds` and `title`.
+ * @param sources The App search, and the `museHongguoTitles` service when the data station is on.
+ * @param signal Cancels the search.
+ * @returns The request to run with the drama found, or the result to return without running.
+ */
+export function resolveTitle<T extends Record<string, unknown>>(args: T & { title?: unknown },
+  sources?: { appSearch?: Pick<HongguoAppSearch, 'find' | 'pages'>; titles?: unknown }, signal?: AbortSignal):
+  Promise<{ args: Omit<T, 'title'> & { seriesIds?: string[] }; match?: Record<string, unknown> } | { result: Record<string, unknown> & { ok: false; code: string; message: string } }>;
+/**
+ * Mark the downloaded episodes of one series that are shorter than Hongguo states, and describe them for the user.
+ * @param series Series title.
+ * @param episodes Verified episodes in index order.
+ * @returns The episodes with `previewSuspected` set, and a Chinese notice, or null when none is suspected.
+ */
+export function previewFacts<E extends { index: number; durationSeconds: number | null; expectedDurationSeconds?: number | null }>(
+  series: { title: string }, episodes: E[]): { episodes: (E & { previewSuspected: boolean })[]; notice: string | null };
 export const name: 'muse-hongguo-download';
 export const inject: readonly ['tools', 'agents', 'subprocess'];
 export function resolveConfig(config?: HongguoDownloadConfig): Readonly<Required<HongguoDownloadConfig>>;

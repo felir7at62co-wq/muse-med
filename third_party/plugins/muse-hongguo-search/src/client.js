@@ -93,7 +93,7 @@ function abortable(promise, signal) {
 
 /** Network/cache owner. Each call has independent cancellation; dispose aborts all work. */
 /** Next step when the official site gives no page: downloads do not need the site's search. */
-const DOWNLOAD_WITHOUT_SITE = '要下载时不必经过官网：有红果剧集页链接就用链接里那串数字作 seriesId 调用 hongguo_download；只有剧名就把剧名填进 hongguo_download 的 title，它先查团队数据站。';
+const DOWNLOAD_WITHOUT_SITE = '要下载时不必经过官网：有红果剧集页链接就用链接里那串数字作 seriesId 调用 hongguo_download；只有剧名就把剧名填进 hongguo_download 的 title，它用红果 App 搜索找编号。';
 
 /**
  * The error text for an official response that is not 2xx; HTTP 444 means the site closed the connection without replying.

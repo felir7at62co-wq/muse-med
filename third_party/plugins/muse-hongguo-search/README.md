@@ -6,8 +6,8 @@
 
 ## 能做什么
 
-- `hongguo_search`：读取官网 `/api/search/result` 的关键词搜索首屏，当前最多 10 条；可以发现不在热播榜里的剧，可能包含语义推荐。接口返回空壳、验证页或无法解码的内容时明确报 `HONGGUO_SEARCH_UNAVAILABLE`，不当作零结果；错误写明原因，并提示改用 `hongguo_rankings` 或 `hongguo_collections` 在榜单里按剧名找 seriesId，再用 `hongguo_detail` 或 `hongguo_download`，或稍后重试官网回非 2xx 时，错误写明 HTTP 状态和不经官网下载的办法：剧集页链接里那串数字作 seriesId 交给 `hongguo_download`，只有剧名时填进它的 `title`；状态 444 表示官网直接断开、不回应我们的服务器，不是哪部剧的问题。工具说明也告诉模型，下载某部剧不必先搜索。
-- `hongguo_detail`：按字符串 `seriesId` 查询剧名、简介、演员、集数、收藏、点赞、热度和评分；页面给出公开集数时写进 `accessibleEpisodeCount`，少于总集数时 `accessNote` 用一句话说明后面的集下载下来可能只有试看段；不提供逐集时长
+- `hongguo_search`：同一 Muse 里装了 muse-hongguo-download 时，先用它的红果 App 搜索（下载引擎自带，用下载的同一个匿名设备，不登录），返回第一页里的剧名、集数和 seriesId，收藏数为未知；那个搜索不可用、被拒或出错时，改读官网 `/api/search/result` 的关键词搜索首屏，当前最多 10 条，结果里的 `appSearch` 写明原因。官网搜索可以发现不在热播榜里的剧，可能包含语义推荐。接口返回空壳、验证页或无法解码的内容时明确报 `HONGGUO_SEARCH_UNAVAILABLE`，不当作零结果；错误写明原因，并提示改用 `hongguo_rankings` 或 `hongguo_collections` 在榜单里按剧名找 seriesId，再用 `hongguo_detail` 或 `hongguo_download`，或稍后重试。官网回非 2xx 时，错误写明 HTTP 状态和不经官网下载的办法：剧集页链接里那串数字作 seriesId 交给 `hongguo_download`，只有剧名时填进它的 `title`；状态 444 表示官网直接断开、不回应我们的服务器，不是哪部剧的问题。工具说明也告诉模型，下载某部剧不必先搜索。
+- `hongguo_detail`：按字符串 `seriesId` 查询剧名、简介、演员、集数、收藏、点赞、热度和评分；页面给出公开集数时写进 `accessibleEpisodeCount`，少于总集数时 `accessNote` 用一句话说明这只是网页不登录的公开范围，和下载能拿到几集、每集多长不是一回事；不提供逐集时长
 - `hongguo_rankings`：读取综合、真人、AI、漫剧四个热播榜，默认遍历每榜全部 5 页，而不是只读首页
 - `hongguo_collections`：在上述榜单覆盖范围内筛选收藏数，默认阈值 1,000,000；保留原文、来源、时间、跨榜冲突和待核实条目
 

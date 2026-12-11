@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reviewedHostVersion } from './host-runtime.mjs'
 
-const sourceFilesSha256 = '438d3c5c1750c75f99493e432d38daa3a14477a88a14b3c671183132db3679ec'
+const sourceFilesSha256 = '830e2dbd55b5b4ad5ca1763dfced04af4603281ff1c950726f8bf2303d80188d'
 const sourceBytes = readFileSync(new URL('./hongguo-source-files.json', import.meta.url))
 if (createHash('sha256').update(sourceBytes).digest('hex') !== sourceFilesSha256) throw new Error('community plugins: Hongguo source inventory requires review')
 const sourceFiles = JSON.parse(sourceBytes.toString('utf8'))
@@ -21,7 +21,9 @@ export const hongguoHostCompatibility = {
     'an unavailable keyword search names the ranking and collection tools that still find a seriesId',
     'the keyword search may run beside other tool calls, still one request at a time, within searchTimeoutMs',
     'read streamed loader values from r scripts; the detail page waits only for the fields it reads',
-    'an official refusal names its status, HTTP 444 as the site not answering this server, and downloads that need no site search'],
+    'an official refusal names its status, HTTP 444 as the site not answering this server, and downloads that need no site search',
+    'the keyword search answers from the Hongguo download engine App search when that plugin runs; the official site is the fallback, with the reason',
+    'the detail accessNote states the website open-episode count without claiming downloads are previews'],
 }
 
 /**

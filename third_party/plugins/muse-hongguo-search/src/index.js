@@ -60,6 +60,33 @@ function validateArgs(value, properties, required = []) {
   return value;
 }
 
+/** A metric the App search does not report. */
+const UNKNOWN_METRIC = Object.freeze({ raw: null, value: null, approximate: false, precisionStep: null });
+
+/**
+ * Search by keyword: through the `hongguoAppSearch` service of muse-hongguo-download when it runs, otherwise, or when that
+ * search fails, through the official site's keyword search with the App search's reason in `appSearch`.
+ * @param {unknown} appSearch The service, checked here because this plugin cannot import its types.
+ * @param {{ query: string, limit?: number, offset?: number }} options Validated tool arguments.
+ * @param {AbortSignal} signal Cancels the search.
+ * @param {() => Promise<object>} official The official site's keyword search.
+ * @returns {Promise<object>} One window of results.
+ */
+async function search(appSearch, options, signal, official) {
+  if (typeof appSearch?.find !== 'function') return official();
+  const query = typeof options.query === 'string' ? options.query.trim() : '';
+  if (!query || query.length > 80) return official();
+  const limit = options.limit ?? 10, offset = options.offset ?? 0;
+  if (limit < 1 || limit > 10 || offset < 0) throw new TypeError('search limit must be 1..10 and offset nonnegative');
+  const answer = await appSearch.find(query, signal);
+  if (answer.state !== 'ok') return { ...await official(), appSearch: { code: answer.code, message: answer.message } };
+  const items = answer.found.map(item => ({ seriesId: item.seriesId, title: item.title, url: `https://hongguoduanju.com/detail?series_id=${item.seriesId}`,
+    collection: UNKNOWN_METRIC, episodeCount: item.episodes ?? null }));
+  return { scope: 'hongguo_app_search_first_page', query, items: items.slice(offset, offset + limit), availableInWindow: items.length, offset, limit,
+    complete: false, fromCache: answer.cached,
+    note: '红果 App 搜索第一页，按红果给的顺序；收藏数不在搜索结果里，要看就用 hongguo_detail。要下载就把 seriesId 或剧名交给 hongguo_download。' };
+}
+
 /**
  * Register four read-only tools. ctx.tools.register owns registration cleanup. `hongguo_search` may run beside other tool
  * calls, because the client's request queue still sends one request at a time, and it is bounded by `searchTimeoutMs`.
@@ -69,7 +96,7 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => () => client.dispose(), 'hongguo: abort requests and clear memory cache');
   const definitions = [
     { name: 'hongguo_search', title: '搜索红果短剧', method: 'search',
-      description: '当用户说找红果短剧、按剧名找剧时，先读取红果官网当前公开关键词搜索接口，拿到seriesId后可调用hongguo_detail查更多数据，超出热播榜范围。仅读取已验证的首屏最多10条，可能含语义推荐；sourceReportedTotal不代表已获取数量，空壳、受限和错误响应不当作零结果。不登录、不下载视频；要下载某部剧时不必先用本工具，hongguo_download 直接收剧名。',
+      description: '当用户说找红果短剧、按剧名找剧时用。先用红果下载插件带的红果 App 搜索（和下载同一个匿名身份，不登录），返回第一页里的剧名、集数和 seriesId；那个搜索不可用时改读红果官网的公开关键词搜索（首屏最多10条，可能含语义推荐），结果里的 appSearch 写明为什么。拿到seriesId后可调用hongguo_detail查更多数据。不下载视频；要下载某部剧时不必先用本工具，hongguo_download 直接收剧名。',
       properties: { query: { type: 'string', description: '关键词，1–100字符' }, ...paging, ...common }, required: ['query'], search: true },
     { name: 'hongguo_rankings', title: '读取红果热播榜', method: 'rankings',
       description: '遍历所选红果官方热播榜公开分页（默认四榜各最多5页），按seriesId去重。收藏/点赞/热度分开；保留每页来源、采集时间、各项指标、缺失原因和冲突。coverage.complete只代表榜单分页；coverage.metrics分别统计已抓取观察值的指标完整性，不代表全片库。',
@@ -90,7 +117,11 @@ export function apply(ctx, config = {}) {
       timeoutMs: definition.search ? client.config.searchTimeoutMs
         : (client.config.requestTimeoutMs + client.config.requestIntervalMs) * client.config.maxPages * BOARDS.length * (client.config.incompletePageRetries + 1) + 10000,
       ...(definition.search ? { isConcurrencySafe: () => true } : {}),
-      async execute(args, exec) { return client[definition.method](validateArgs(args, definition.properties, definition.required), exec.signal); },
+      async execute(args, exec) {
+        const valid = validateArgs(args, definition.properties, definition.required);
+        if (definition.search) return search(ctx.get?.('hongguoAppSearch'), valid, exec.signal, () => client.search(valid, exec.signal));
+        return client[definition.method](valid, exec.signal);
+      },
       presentCall() { return { card: 'generic', title: definition.title, kind: definition.detail ? 'read' : 'search' }; },
       presentResult(_args, result) { return { card: 'generic', title: definition.title, content: result.content }; },
     });

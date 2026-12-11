@@ -591,7 +591,7 @@ test('host tools obtain the workspace from the initiating session and declare ca
   const agent = { id: 'session-tool', session: { id: 'session-tool', header: { cwd: root } } };
   apply({ get(name) { if (name === 'jobs') return undefined; assert.equal(name, 'sandboxPolicy'); return { resolve({ session }) { assert.equal(session, agent.session); return { mode, workspaceRoot: root }; } }; },
     tools: { register(value) { tools.push(value); return () => {}; } }, agents: { requireInitiator() { return agent; }, get(id) { return id === agent.id ? agent : undefined; } },
-    subprocess: { spawn() { throw new Error('Unexpected subprocess before source configuration'); } }, effect(factory) { cleanup.push(factory()); } });
+    subprocess: { spawn() { throw new Error('Unexpected subprocess before source configuration'); } }, provide() { return () => {}; }, effect(factory) { cleanup.push(factory()); } });
   t.after(() => Promise.all(cleanup.map(fn => fn())));
   assert.deepEqual(tools.map(item => item.name), ['hongguo_download_info', 'hongguo_download', 'hongguo_download_task', 'hongguo_merge']);
   assert.equal(tools[1].presentCall().kind, 'write');
@@ -983,11 +983,11 @@ test('a failed download names the episode that failed and the verified ranges, a
 const measured = lengths => async (media, { inputPath }) => ({ processedPath: inputPath,
   durationSeconds: lengths[Number(new URL(media.url).pathname.split('v').at(-1)) - 1], fullDecodeChecked: true, validationLevel: 'ffprobe-full-decode-sha256' });
 
-test('equally long later episodes are named as probable previews in the receipt without stopping the download', async t => {
+test('episodes shorter than Hongguo states are named as probable previews in the receipt without stopping the download', async t => {
   const f = await fixture(t, { durations: [96, 131, 88, 120, 115, 140, 100], processMedia: measured([96, 131, 88, 42.4, 42.38, 42.4, 42.39]) });
   const result = await f.client.download({ seriesIds: ['101'] });
   assert.equal(result.ok, true); assert.equal(result.complete, true);
-  assert.match(result.previewNotice, /^「标题101」不知道红果网页公开到第几集。第 4–7 集（共 4 集）很可能只拿到每集开头一段，不是整集；其中 4 集都是约 42 秒。转写/u);
+  assert.match(result.previewNotice, /^「标题101」第 4–7 集（共 4 集）实际下到的比红果标的时长短很多（如第 4 集红果标 120 秒，下到 42 秒），很可能只拿到每集开头一段，不是整集。转写/u);
   const [item] = result.items;
   assert.equal(item.previewSuspectedEpisodeCount, 4); assert.equal(item.previewNotice, result.previewNotice);
   assert.deepEqual(item.episodes.map(episode => [episode.index, episode.durationSeconds, episode.expectedDurationSeconds, episode.webAvailable, episode.previewSuspected]),
@@ -999,7 +999,7 @@ test('equally long later episodes are named as probable previews in the receipt 
   assert.deepEqual(again.items[0].episodes.map(episode => episode.expectedDurationSeconds), [96, 131, 88, 120, 115, 140, 100]);
 });
 
-test('a download reads the public episode count once and names the unopened episodes it got only openings of', async t => {
+test('a download reads the public episode count once, and short unopened episodes without a stated length raise no notice', async t => {
   const vids = Array.from({ length: 7 }, (_, index) => `101v${index + 1}`);
   const playerPage = url => `<script>window._ROUTER_DATA = ${JSON.stringify({ loaderData: { 'player_(series_id)/page': {
     isSuccess: true, series_id: url.pathname.split('/')[2], vid: vids[0],
@@ -1009,12 +1009,12 @@ test('a download reads the public episode count once and names the unopened epis
   assert.equal(result.ok, true); assert.equal(f.pages.length, 1);
   assert.equal(result.items[0].accessibleEpisodeCount, 3);
   assert.deepEqual(result.items[0].episodes.map(episode => episode.webAvailable), [true, true, true, false, false, false, false]);
-  assert.match(result.previewNotice, /^「标题101」红果网页公开能看的是前 3 集。第 4–7 集（共 4 集）很可能只拿到每集开头一段，不是整集；其中 4 集都是约 42 秒。不知道这些集应有多长/u);
+  assert.equal(result.previewNotice, undefined);
   const failed = await fixture(t, { processMedia: measured([96, 131, 88, 42.4, 42.38, 42.4, 42.39]) });
   const unknown = await failed.client.download({ seriesIds: ['101'] });
   assert.equal(unknown.ok, true); assert.equal(failed.pages.length, 1);
   assert.equal(unknown.items[0].accessibleEpisodeCount, null);
-  assert.match(unknown.previewNotice, /^「标题101」不知道红果网页公开到第几集。/u);
+  assert.equal(unknown.previewNotice, undefined);
 });
 
 test('full episodes of varied length leave the receipt without a preview notice', async t => {
@@ -1025,12 +1025,12 @@ test('full episodes of varied length leave the receipt without a preview notice'
 });
 
 test('a failed download still names the probable previews among its verified episodes', async t => {
-  const f = await fixture(t, { processMedia: measured(Array(7).fill(42.4)) });
+  const f = await fixture(t, { durations: Array(7).fill(100), processMedia: measured(Array(7).fill(42.4)) });
   f.setMedia(value => value.includes('101v7') ? reply(Buffer.from('<html></html>'), 200, { 'content-type': 'text/html' })
     : reply(mp4, 200, { 'content-length': String(mp4.length) }));
   const result = await f.client.download({ seriesIds: ['101'] });
   assert.equal(result.ok, false); assert.equal(result.code, 'invalid_media');
-  assert.match(result.previewNotice, /^「标题101」不知道红果网页公开到第几集。第 1–[56] 集（共 [56] 集）很可能只拿到每集开头一段/u);
+  assert.match(result.previewNotice, /^「标题101」第 1–[56] 集（共 [56] 集）实际下到的比红果标的时长短很多/u);
 });
 
 test('reads the Hongguo IDs a path\'s folder names carry and refuses another drama\'s folder', () => {
