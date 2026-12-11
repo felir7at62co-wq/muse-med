@@ -2,6 +2,9 @@ version: 1
 scenario: muse-short-drama-draft-ending
 profile: headless
 composition: muse-short-drama-draft-ending
+# This headless replay does not exercise the Desktop Host recycle bin.
+environment:
+  MUSE_BOT_TRASH: '0'
 recording: authored
 writerOutput: true
 header:

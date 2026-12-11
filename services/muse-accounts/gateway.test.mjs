@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import {mkdtemp,writeFile,rm,stat,symlink} from 'node:fs/promises';
+import {EventEmitter} from 'node:events';
+import {mkdtemp,writeFile,rm,stat,symlink,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir as systemTmpdir} from 'node:os';
 import {realpathSync as realpathOfTmpdir} from 'node:fs';
@@ -12,6 +13,29 @@ import {openStore} from './store.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const listen=s=>new Promise(r=>s.listen(0,'127.0.0.1',()=>r(`http://127.0.0.1:${s.address().port}`)));
+test('a failed write while rejecting an upgrade closes only that connection',async t=>{
+ const {createAccountServer}=await import('./gateway.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'muse-upgrade-rejection-'));
+ const store=await openStore(join(dir,'accounts'));
+ const server=createAccountServer({store,publicOrigin:'https://muse.test'});
+ const base=await listen(server);
+ t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+ const upgrade=server.listeners('upgrade')[0];
+ const socket=new EventEmitter();
+ Object.assign(socket,{remoteAddress:'127.0.0.1',writable:true,destroyed:false});
+ let reply;
+ socket.end=value=>{reply=value;};
+ socket.destroy=()=>{socket.destroyed=true;};
+ await upgrade({url:'/ws',headers:{},socket},socket,Buffer.alloc(0));
+ assert.match(reply,/^HTTP\/1\.1 401 /);
+ const writeError=Object.assign(Error('Socket closed before the reply was written'),{code:'EPIPE'});
+ assert.doesNotThrow(()=>socket.emit('error',writeError));
+ assert.equal(socket.destroyed,true);
+ reply=undefined;
+ await upgrade({url:'/ws',headers:{},socket},socket,Buffer.alloc(0));
+ assert.equal(reply,undefined);
+ assert.equal((await fetch(base+'/login')).status,200);
+});
 test('native built-in DeepSeek settings are global and never written to a tenant',async t=>{
  const {createAccountServer}=await import('./gateway.mjs'),{openGlobalModels}=await import('./global-models.mjs');
  const dir=await mkdtemp(join(tmpdir(),'muse-official-rpc-'));t.after(()=>rm(dir,{recursive:true,force:true}));const store=await openStore(join(dir,'accounts'));await store.create('admin','pw',{admin:true});await store.create('editor','pw');
@@ -58,7 +82,7 @@ test('a signed-out desktop model call is marked as an ended sign-in, not a suppl
  const ended=await call(token);assert.equal(ended.status,401);assert.equal(ended.headers.get('x-muse-auth'),'session');await ended.text();
 });
 test('gateway CLI starts through a release directory symlink and serves video projects',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'muse-cli-'));let child,closed;
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'muse-cli-')));let child,closed;
  try{
   const link=join(dir,'current'),accountFile=join(dir,'accounts.json'),origin='https://muse.test';
   const store=await openStore(accountFile);await store.create('editor','pw');
@@ -80,6 +104,7 @@ test('gateway CLI starts through a release directory symlink and serves video pr
    child.once('error',error=>{clearTimeout(timer);reject(error);});
    child.once('close',code=>{clearTimeout(timer);reject(Error('Gateway exited ('+code+'): '+output));});
   });
+  assert.ok((await stat(join(dir,'usage','schema.json'))).isFile());
   await assert.rejects(stat(join(dir,'bot-team.sqlite')),{code:'ENOENT'});// the retired Bot team ledger is not created any more
   const call=(path,options={})=>fetch('http://127.0.0.1:'+port+path,{signal:AbortSignal.timeout(5000),...options});
   const login=await call('/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'editor',password:'pw'}),redirect:'manual'});

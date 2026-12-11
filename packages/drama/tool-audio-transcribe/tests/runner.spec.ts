@@ -1787,12 +1787,12 @@ it('starts a new version when a regenerated source keeps its path but changes it
   f.setJob({ id: first && 'job_id' in first ? first.job_id : '', status: 'complete', segments: [{ start: 0, end: 1, text: '旧镜头' }] })
   await finishAudioTranscription(f.project, (first as { receipt: string }).receipt, f.account)
   const reused = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(reused).toMatchObject({ status: 'complete', receipt: join(f.project, 'transcript', 'jobs', 'clip-v1.json') })
+  expect(reused).toMatchObject({ status: 'complete', receipt: join(f.project, 'transcript', 'jobs', 'clip-v1.json').replaceAll('\\', '/') })
   expect(f.counts().submits).toBe(1)
 
   await writeFile(f.input, 'regenerated video fixture')
   const fresh = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(fresh).toMatchObject({ status: 'processing', receipt: join(f.project, 'transcript', 'jobs', 'clip-v2.json') })
+  expect(fresh).toMatchObject({ status: 'processing', receipt: join(f.project, 'transcript', 'jobs', 'clip-v2.json').replaceAll('\\', '/') })
   expect(f.counts().submits).toBe(2)
   expect(JSON.parse(await readFile(join(f.project, 'transcript', 'jobs', 'clip-v2.json'), 'utf8')))
     .toMatchObject({ version: 2, source: f.input })
@@ -1804,7 +1804,7 @@ it('does not return a pending receipt for bytes that no longer exist at its path
   expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt).toBe(first.receipt)
   await writeFile(f.input, 'regenerated video fixture')
   const second = await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)
-  expect(second.receipt).toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
+  expect(second.receipt).toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json').replaceAll('\\', '/'))
   expect(second.job_id).not.toBe(first.job_id)
   expect(f.counts().submits).toBe(2)
 })
@@ -1818,10 +1818,10 @@ it('neither reuses nor silently pays again over a finished legacy receipt that c
   delete receipt.sourceSha256
   await writeFile(first.receipt, JSON.stringify(receipt))
   const next = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(next).toMatchObject({ input: f.input, error: expect.stringContaining(first.receipt) as string })
+  expect(next).toMatchObject({ input: f.input, error: expect.stringContaining(join(f.project, 'transcript', 'jobs', 'clip-v1.json')) as string })
   expect(f.counts().submits).toBe(1)
   expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt)
-    .toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))
+    .toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json').replaceAll('\\', '/'))
   expect(f.counts().submits).toBe(2)
 })
 

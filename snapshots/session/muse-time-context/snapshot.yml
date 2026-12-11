@@ -5,6 +5,9 @@ version: 1
 scenario: muse-time-context
 profile: headless
 composition: muse-time-context
+# This headless replay does not exercise the Desktop Host recycle bin.
+environment:
+  MUSE_BOT_TRASH: '0'
 recording: live
 header:
   class: muse-time-context
