@@ -14,6 +14,9 @@
 /dtk-deployment/deployment:
   en: 34b7f24007178d22
   zh: 30829c00767edd4a
+/dtk-deployment/browser-disk-limits:
+  en: add6f6a23f08622c
+  zh: 97ad4d1b1c707ddf
 /dtk-deployment/patched-api-image:
   en: 61a610cfaeb45c36
   zh: 89773044e9479ff8
