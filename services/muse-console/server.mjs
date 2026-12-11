@@ -93,7 +93,7 @@ import {jubianProjectsBody,jubianProjectBody} from './pages/jubian.mjs';
 import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading,reserveIds} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
-import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
+import {tasksSchema,TAG_SETS,saveTask,getTask,allTasks,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
 import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {tasksBody,taskRowHtml,cellChangeText} from './pages/tasks.mjs';
 import {TASK_GROUPINGS,TASK_SORTS,DEFAULT_TASK_GROUPING} from './task-presentation.mjs';
@@ -655,15 +655,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   return work=>byWork.get(work.id)??byTitle.get(dramaKey(work.title))??null;
  }
- // 储备's 已开工: a drama started from the 候选 list (key `A:<work id>`) whose task row is still live, with who does it: the
- // row's 编辑, else its group, else the person who started it. The row is linked only for a viewer who sees it.
+ // Who has started a reserve drama: the task row a 候选 start made for its station work, else the newest task row that
+ // carries the drama's name, which the 转写主编 adds when it takes a drama.
  function reserveStarts(ctx){
-  const started=startedOf(state),place=groupsOf(ctx),rights=rightsOf(ctx,place);
-  return workId=>{
-   const taken=started.get('A:'+workId),task=taken?getTask(state,taken.task):null;
-   if(!task||task.deletedAt!==null)return null;
+  const listed=startedOf(state),place=groupsOf(ctx),rights=rightsOf(ctx,place);
+  const named=new Map(allTasks(state).map(task=>[dramaKey(task.title),task]));
+  return row=>{
+   const taken=row.workId?listed.get('A:'+row.workId):undefined,made=taken?getTask(state,taken.task):null;
+   const fromList=made&&made.deletedAt===null?made:null,key=dramaKey(row.title);
+   const task=fromList??(key?named.get(key):undefined);
+   if(!task)return null;
    const who=task.editor?ctx.names.nameOf(task.editor):task.group?place.groups.get(task.group)??null:null;
-   return {task:rights.sees(task)?task.id:null,who:who??ctx.names.nameOf(taken.by)};
+   return {task:rights.sees(task)?task.id:null,who:who??ctx.names.nameOf(fromList?taken.by:task.createdBy)};
   };
  }
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);

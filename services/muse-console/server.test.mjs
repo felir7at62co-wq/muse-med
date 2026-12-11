@@ -30,6 +30,7 @@ import {handIn,addVersion,claimOfScript,getScript,getEpisodes,lineageReader} fro
 import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
+import {addPick} from './reserve.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
 import {saveCandidates} from './candidates.mjs';
 import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
@@ -1090,6 +1091,24 @@ test('储备栏 进度 shows the cloud first: the 剧本库 copy, then a started
   assert.match(member,/已开工 · &lt;丙&gt;/);assert.doesNotMatch(member,new RegExp('#t'+t3+'"'),'no link to a task row the viewer does not see');
   deleteTask(app.state,{id:t3,actor:'u0',now:2});
   assert.doesNotMatch(await (await app.get('own','/console/reserve')).text(),/已开工 · &lt;丙&gt;/,'a withdrawn task row is no longer started');
+ }finally{await app.close();}
+});
+
+test('储备栏 says 等转写 for a drama a person put in that has nothing yet, and 已开工 once a task row carries its name',async()=>{
+ const data={hits:async()=>({summary:{},total:0,items:[],generatedAt:'2026-11-28T10:00:00Z'})};
+ const app=await serve({data});
+ try{
+  addPick(app.state,{workId:'hongguo:8',platform:'hongguo',title:'放进来的剧',category:null,actor:'u2',now:1});
+  const page=async()=>await (await app.get('own','/console/reserve')).text();
+  const cell=html=>{const row=html.slice(html.indexOf('<b>放进来的剧</b>'));return row.slice(0,row.indexOf('</div>'));};
+  assert.match(cell(await page()),/<span class="sd queued"><i><\/i>等转写<\/span>/);
+  const task=createTask(app.state,{actor:'u2',fields:{title:'放进来的剧'},now:2}).id;
+  const started=await page();
+  assert.match(cell(started),/已开工 · 组长乙/);
+  assert.doesNotMatch(cell(started),/等转写/);
+  assert.match(started,/云上已在做<\/span><span class="sv">1<\/span>/);
+  deleteTask(app.state,{id:task,actor:'u0',now:3});
+  assert.match(cell(await page()),/等转写/);
  }finally{await app.close();}
 });
 

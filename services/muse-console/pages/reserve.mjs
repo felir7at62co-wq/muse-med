@@ -32,8 +32,9 @@ export function boardLink(row,base){
  return platform?base+'/data'+query({platform,list:'all',q:row.title.slice(0,50)}):null;
 }
 
-// The cloud's own progress comes first (owner 12-05): a script of ours, else a drama started from the 候选 list, else the
-// station's job. When the station says something else than the cloud, a second line says what.
+// The cloud's own progress comes first (owner 12-05): a script of ours, else a drama somebody has started, else the
+// station's job. When the station says something else than the cloud, a second line says what. A drama a person put in
+// that has nothing yet reads 等转写.
 function progress(row,start,base){
  const job=row.job,[state,word]=job?JOB_STATES[job.state]??['running',String(job.state)]:[null,null];
  const why=job?.state==='rejected'?job.review?.reason:job?.lastError?.reason;
@@ -52,7 +53,7 @@ function progress(row,start,base){
   const agrees=finished?state==='have':!!running&&state==='running';
   return `<span class="pgc">${cloud}${job&&!agrees?`<span class="note"${why?` title="${escape(why)}"`:''}>数据站：${escape(word)}</span>`:''}</span>`;
  }
- if(!job)return row.stationScript?dot('have','有剧本'):'<span class="note">—</span>';
+ if(!job)return row.stationScript?dot('have','有剧本'):row.pick?dot('queued','等转写'):'<span class="note">—</span>';
  const episodes=Number(job.progress?.totalEpisodes??0),count=job.state==='published'?episodes:Math.min(episodes,Number(job.progress?.episode??0));
  if((state==='running'||state==='have')&&episodes>0)return `<span class="rbody" title="${escape(word)}"><span class="track"><i style="width:${(100*count/episodes).toFixed(1)}%"></i></span><span class="note">${number(count)}/${number(episodes)}</span></span>`;
  return `<span${why?` title="${escape(why)}"`:''}>${dot(state,word)}</span>`;
@@ -81,7 +82,7 @@ function line(row,{base,csrf,mayPick,start,back,nameOf}){
  * 储备栏.
  * @param {object} data `base`, `csrf`, `mayPick` (may take dramas out), `categories` (`[{id,label}]`), every `rows` of the
  *  reserve (`readReserve`), the `choice` from the address (`platform`, `category`, `state`, `q`, `page`, `work`, `script`),
- *  `startOf` (station work id → who started it from the 候选 list), `nameOf`, `notice`, and when the station answered
+ *  `startOf` (reserve row → who started the drama and its task row, or null), `nameOf`, `notice`, and when the station answered
  *  (`updatedAt`, null while it does not).
  * @returns {string} Page body.
  */
@@ -107,12 +108,12 @@ export function reserveBody({base,csrf,mayPick,categories,rows,choice,startOf=()
  const count=id=>filterReserve(picked,{state:id}).length;
  const back=one?link({work,script}):link({page:page>1?page:null});
  const lines=shown.slice((page-1)*PAGE_SIZE,page*PAGE_SIZE)
-  .map(row=>line(row,{base,csrf,mayPick,start:row.workId?startOf(row.workId):null,back,nameOf})).join('');
+  .map(row=>line(row,{base,csrf,mayPick,start:startOf(row),back,nameOf})).join('');
  const table=`<div class="card"><div class="tw"><div class="row rsv th"><span>作品</span><span style="text-align:right">收藏</span><span style="text-align:right">抖音话题</span><span>进度</span><span>入选</span><span>剧本</span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有作品</span></div>'}</div>${one?'':pager({page,pages,href:to=>link({page:to>1?to:null}),anchor:''})}</div>`;
  const foot=updatedAt?`<p class="note">数据更新于 ${escape(time(updatedAt))}</p>`:'';
  const style=`<style>${DATA_CSS}${CSS}</style>`;
  if(one)return `${style}${head}${alert}<div class="bar"><a class="btn sm" href="${escape(base+'/reserve')}">看全部储备</a></div>${table}${foot}`;
- const working=picked.filter(row=>row.drafts.length||row.edited.length||(row.workId&&startOf(row.workId))).length;
+ const working=picked.filter(row=>row.drafts.length||row.edited.length||startOf(row)).length;
  const stats=`<div class="stats s5"><div class="stat"><span class="sl">储备</span><span class="sv big">${number(picked.length)}</span></div><div class="stat"><span class="sl">有剧本</span><span class="sv">${number(count('script'))}</span></div><div class="stat"><span class="sl">转写中</span><span class="sv">${number(count('active'))}</span></div><div class="stat"><span class="sl">数据站排队</span><span class="sv">${number(count('queued'))}</span></div><div class="stat"><span class="sl">云上已在做</span><span class="sv">${number(working)}</span></div></div>`;
  const hidden=Object.entries({platform,category,state:state==='all'?null:state}).filter(([,value])=>value).map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('');
  const tools=`<div class="bar">${seg(STATE_NAMES.map(([id,label])=>({label,on:state===id,href:link({state:id==='all'?null:id})})),'状态')}<span class="sp"></span><form class="sf" method="get" action="${escape(base+'/reserve')}">${hidden}<input type="search" name="q" value="${escape(q)}" placeholder="搜剧名" aria-label="搜索"></form></div>`;
