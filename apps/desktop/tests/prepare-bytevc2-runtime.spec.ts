@@ -62,11 +62,11 @@ async function fixture(target: Bytevc2Target = 'mac-arm64', omit?: string, wrong
 }
 
 it('pins one release and its matching Librempeg source for every Desktop target', () => {
-  expect(lock.release).toBe('8.9')
+  expect(lock.release).toBe('9.0')
   expect(lock.helperRevision).toBe('cb1f8f3eef84999e61b27e2d44664858179bc240')
-  expect(lock.targets['mac-arm64'].archive.sha256).toBe('68ead7c6dd7e3d39addd3b7219b3dc76e8912fcb8ad3816a4c312eafc24e01dc')
-  expect(lock.targets['mac-x64'].archive.sha256).toBe('313866cfd6d3bd18b5607a07fff8a6f4ab0ac2a791957c4df86159cbd53736b1')
-  expect(lock.targets['win-x64'].archive.sha256).toBe('35e0491d5bf507d8c2e09a89c40545dffbaa151e845991eadabcb91fef3d620c')
+  expect(lock.targets['mac-arm64'].archive.sha256).toBe('d78c021374aa20ced97e93eed9acb4ef76b182d1c7261068cc0c5c69c5d5eb4b')
+  expect(lock.targets['mac-x64'].archive.sha256).toBe('50b55442b233b14b95533baba55f280052962ad6aafdf1b113f60e0c6d7439fd')
+  expect(lock.targets['win-x64'].archive.sha256).toBe('60e09a0925df8d4528c981f129bf000884dd3207ebe64feea3ff002e30e677c3')
   expect(lock.targets['mac-arm64'].source).toEqual(lock.targets['win-x64'].source)
   expect(lock.targets['mac-x64'].source).toEqual(lock.targets['win-x64'].source)
   for (const bad of [{ ...lock, release: 'latest' }, { ...lock, targets: {} },

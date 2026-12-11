@@ -34,7 +34,7 @@ const sourceName = 'librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.
 export function validateBytevc2RuntimeLock(value: unknown): Bytevc2RuntimeLock {
   if (typeof value !== 'object' || value === null) throw new Error('ByteVC2 runtime: invalid lock')
   const lock = value as Bytevc2RuntimeLock
-  if (lock.version !== 1 || lock.release !== '8.9'
+  if (lock.version !== 1 || lock.release !== '9.0'
     || lock.helperRevision !== 'cb1f8f3eef84999e61b27e2d44664858179bc240'
     || typeof lock.targets !== 'object' || lock.targets === null
     || Object.keys(lock.targets).length !== targets.length) throw new Error('ByteVC2 runtime: invalid release')

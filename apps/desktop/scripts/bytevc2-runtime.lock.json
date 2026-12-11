@@ -1,18 +1,18 @@
 {
   "version": 1,
-  "release": "8.9",
+  "release": "9.0",
   "helperRevision": "cb1f8f3eef84999e61b27e2d44664858179bc240",
   "targets": {
     "mac-arm64": {
       "archive": {
-        "filename": "hongguo-downloader-8.9-mac-arm64.zip",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-mac-arm64.zip",
-        "bytes": 190439404,
-        "sha256": "68ead7c6dd7e3d39addd3b7219b3dc76e8912fcb8ad3816a4c312eafc24e01dc"
+        "filename": "hongguo-downloader-9.0-mac-arm64.zip",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-arm64.zip",
+        "bytes": 190446572,
+        "sha256": "d78c021374aa20ced97e93eed9acb4ef76b182d1c7261068cc0c5c69c5d5eb4b"
       },
       "source": {
         "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
         "bytes": 20049852,
         "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },
@@ -24,14 +24,14 @@
     },
     "mac-x64": {
       "archive": {
-        "filename": "hongguo-downloader-8.9-mac-x64.zip",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-mac-x64.zip",
-        "bytes": 198972321,
-        "sha256": "313866cfd6d3bd18b5607a07fff8a6f4ab0ac2a791957c4df86159cbd53736b1"
+        "filename": "hongguo-downloader-9.0-mac-x64.zip",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-mac-x64.zip",
+        "bytes": 198980897,
+        "sha256": "50b55442b233b14b95533baba55f280052962ad6aafdf1b113f60e0c6d7439fd"
       },
       "source": {
         "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
         "bytes": 20049852,
         "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },
@@ -43,14 +43,14 @@
     },
     "win-x64": {
       "archive": {
-        "filename": "hongguo-downloader-8.9-win-x64-setup.exe",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/hongguo-downloader-8.9-win-x64-setup.exe",
-        "bytes": 169721842,
-        "sha256": "35e0491d5bf507d8c2e09a89c40545dffbaa151e845991eadabcb91fef3d620c"
+        "filename": "hongguo-downloader-9.0-win-x64-setup.exe",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/hongguo-downloader-9.0-win-x64-setup.exe",
+        "bytes": 169715791,
+        "sha256": "60e09a0925df8d4528c981f129bf000884dd3207ebe64feea3ff002e30e677c3"
       },
       "source": {
         "filename": "librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
-        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v8.9/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
+        "url": "https://github.com/jackotom/hongguo-drama/releases/download/v9.0/librempeg-cb1f8f3-x264-b35605a-win-x64-corresponding-source.tar.gz",
         "bytes": 20049852,
         "sha256": "17911db016f346df87f7e90a4300cd9ff96f99400f9e1fbeafe8ffec346af1f1"
       },
