@@ -1112,6 +1112,14 @@ test('储备栏 holds one row per drama from the station, the dramas people put 
   assert.deepEqual(names(await text('c','/console/reserve?script='+shell)),['壳剧'],'the link back from one draft');
   assert.deepEqual(names(await text('c','/console/reserve?work=douyin%3A9')),['转写剧'],'the link back by the drama\'s work');
   assert.deepEqual(names(await text('c','/console/reserve?script='+swapped)),[]);
+  // Each drama's only draft is edited: it leaves the list, and the link back from 剧本库 still shows it.
+  const edit=(key,meta)=>addVersion(app.state,{scriptKey:key,meta,episodes:[{order:1,title:'',content:'改过'}],submittedAt:2,source:'web'});
+  edit('shell:壳剧',{title:'壳剧',status:'checking',kind:'shell'});
+  edit('folder:转写剧',{title:'转写剧',workId:'douyin:9',status:'checking',kind:'transcribe'});
+  assert.deepEqual(names(await text('c','/console/reserve')),['榜上剧']);
+  assert.deepEqual(names(await text('c','/console/reserve?script='+shell)),['壳剧'],'an edited 剧壳 draft still has its drama');
+  assert.deepEqual(names(await text('c','/console/reserve?work=douyin%3A9')),['转写剧'],'so does an edited transcription, by its work');
+  assert.deepEqual(names(await text('c','/console/reserve?script='+swapped)),[],'a script that never was a draft has none');
  }finally{await app.close();}
 });
 

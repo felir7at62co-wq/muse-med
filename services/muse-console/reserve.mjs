@@ -2,9 +2,9 @@
  * 储备栏 (owner 12-09): the dramas kept to make scripts from, one row each. A drama is in it when the data station's own
  * 储备 lists it, when an administrator, a 组长 or their Muse put it there from the 数据榜 (`reserve_picks`), or when the
  * library holds a transcription or 剧壳 import of it that nobody has edited yet (`reserveScripts`). An edited script is in
- * 剧本库; its drama's row here links to it.
+ * 剧本库; its drama's row here links to it, and the link back from 剧本库 shows that drama even when no row is left.
  */
-import {dramaKey,reserveScripts} from './scripts.mjs';
+import {dramaKey,reserveScripts,RAW_KINDS} from './scripts.mjs';
 import {CATEGORIES,categoryId} from './categories.mjs';
 import {recordChange} from './state.mjs';
 import {manages} from './access.mjs';
@@ -114,12 +114,12 @@ export async function stationReserve(data,viewer){
  * Edited scripts, which are in 剧本库, found by the station work, the drama's name, or the draft they were made from.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{id:number}[]} drafts The reserve's drafts.
- * @returns {{id:number,title:string,workId:string|null,dramaKey:string|null,parent:number|null}[]} Newest first.
+ * @returns {{id:number,title:string,kind:string,dramaTitle:string|null,workId:string|null,dramaKey:string|null,parent:number|null}[]} Newest first.
  */
 function editedScripts(db,drafts){
  const raw=new Set(drafts.map(draft=>draft.id));
- return db.prepare('SELECT s.id,s.title,s.drama_key,s.parent_id,COALESCE(o.drama_work_id,s.work_id) work FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id ORDER BY s.updated_at DESC,s.id DESC').all()
-  .filter(row=>!raw.has(row.id)).map(row=>({id:row.id,title:row.title,workId:row.work??null,dramaKey:row.drama_key,parent:row.parent_id}));
+ return db.prepare('SELECT s.id,s.title,s.kind,s.drama_key,s.parent_id,o.drama_title,COALESCE(o.drama_work_id,s.work_id) work FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id ORDER BY s.updated_at DESC,s.id DESC').all()
+  .filter(row=>!raw.has(row.id)).map(row=>({id:row.id,title:row.title,kind:row.kind,dramaTitle:row.drama_title??null,workId:row.work??null,dramaKey:row.drama_key,parent:row.parent_id}));
 }
 
 /**
@@ -188,14 +188,33 @@ export function filterReserve(rows,{platform=null,category=null,state='all',q=''
   &&(!words||row.title.toLocaleLowerCase().includes(words))&&(!work||row.workId===work)&&(!script||row.drafts.some(draft=>draft.id===script)||row.edited.some(item=>item.id===script)));
 }
 
+// A drama leaves the three places above once its drafts are edited. This is its row for the link from 剧本库, which asks
+// by the station work, or by the draft the drama's scripts started from.
+function linkedRow(edited,{work,script}){
+ const draft=script?edited.find(item=>item.id===script&&RAW_KINDS.includes(item.kind)):undefined;
+ const found=work?edited.filter(item=>item.workId===work):draft?edited.filter(item=>item===draft||item.parent===draft.id):[];
+ if(!found.length)return null;
+ const platforms=new Set(found.some(item=>item.kind==='shell')?['shell']:[]),board=work?.split(':')[0];
+ if(BOARD_PLATFORMS.includes(board))platforms.add(board);
+ return {key:work??'script:'+script,workId:work??null,title:found.find(item=>item.dramaTitle)?.dramaTitle??(draft??found.at(-1)).title,
+  tags:[],platforms,category:null,job:null,evaluation:null,stationScript:false,pick:null,drafts:[],edited:found};
+}
+
 /**
  * Every row of the reserve for one viewer: the station's items with the console's picks, drafts and edited scripts.
  * @param {{state:import('node:sqlite').DatabaseSync,readsScripts:boolean}} ctx Request context; a viewer who does not read
  *  剧本库 gets no drafts or script links.
  * @param {{items:object[]}} station From `stationReserve`, or `{items:[]}` while the station does not answer.
+ * @param {{work?:string|null,script?:number|null}} [wanted] The one drama a link from 剧本库 asks for; it gets a row even
+ *  when only its edited scripts are left.
  * @returns {ReturnType<typeof reserveRows>} Rows.
  */
-export function readReserve(ctx,station){
- const drafts=ctx.readsScripts?reserveScripts(ctx.state):[];
- return reserveRows({items:station.items,picks:listPicks(ctx.state),drafts,edited:ctx.readsScripts?editedScripts(ctx.state,drafts):[]});
+export function readReserve(ctx,station,{work=null,script=null}={}){
+ const drafts=ctx.readsScripts?reserveScripts(ctx.state):[],edited=ctx.readsScripts?editedScripts(ctx.state,drafts):[];
+ const rows=reserveRows({items:station.items,picks:listPicks(ctx.state),drafts,edited});
+ if((work||script)&&!filterReserve(rows,{work,script}).length){
+  const row=linkedRow(edited,{work,script});
+  if(row)rows.push(row);
+ }
+ return rows;
 }

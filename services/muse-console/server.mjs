@@ -893,7 +893,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    state:RESERVE_STATES.includes(shown)?shown:'all',q:(params.get('q')??'').trim().slice(0,50),page:pageOf(params),
    work:(params.get('work')??'').slice(0,200)||null,script:/^\d{1,9}$/.test(params.get('script')??'')?Number(params.get('script')):null};
   page(res,ctx,{active:'reserve',title:'储备栏',body:reserveBody({base,csrf:formToken(secret,ctx.viewer.session),mayPick:mayPick(ctx.scope),categories:categoryNames,
-   rows:readReserve(ctx,station),choice,startOf:reserveStarts(ctx),nameOf:ctx.names.nameOf,updatedAt:Number.isFinite(updated)?updated:null,
+   rows:readReserve(ctx,station,choice),choice,startOf:reserveStarts(ctx),nameOf:ctx.names.nameOf,updatedAt:Number.isFinite(updated)?updated:null,
    notice:station.down?'数据站后台在重启，现在只列出手动放进来的和有稿子的剧':null})});
  }
  // Which 数据榜 rows are in the 储备栏 already, and for a viewer who may add one, what the form needs. A row matches by its
