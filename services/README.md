@@ -20,3 +20,5 @@ English | [中文](README.zh.md)
 [`data-station`](data-station/README.md) holds the source of the data station at `/data/`: the work-data site with platform rankings, Douyin search and downloads, and the 储备看板 that feeds daily hit transcription.
 
 [`muse-ledger`](muse-ledger/README.md) holds the append-only cost ledger for supplier calls and the monitor that reports refused and silent supplier lines. No live writer sends it rows yet, and the Desktop build does not launch it.
+
+[`muse-download`](muse-download/README.md) downloads Hongguo short dramas on the server: it finds a drama by name, downloads each episode once through one gate for the whole server, and hands out time-limited links. The Desktop build does not launch it, and no deployment runs it yet.

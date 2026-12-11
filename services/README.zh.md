@@ -20,3 +20,5 @@ kind: "reference"
 [`data-station`](data-station/README.zh.md) 收录 `/data/` 数据站的源码：提供平台榜单、抖音搜索与下载，以及为每日爆款转写供片的储备看板。
 
 [`muse-ledger`](muse-ledger/README.zh.md) 收录供应商调用的只追加花费账，以及报告供应商线路被拒或没数据的监控。目前没有线上写账方往里写，桌面构建也不会启动它。
+
+[`muse-download`](muse-download/README.zh.md) 在服务器上下载红果短剧：按剧名找到剧，全服务器经一个总闸下载，每一集只存一份，再发限时链接。桌面构建不会启动它，目前也还没有部署在跑它。

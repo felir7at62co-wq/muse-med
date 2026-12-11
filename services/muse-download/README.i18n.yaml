@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write services/muse-download/README.md
+/:
+  en: 23b5e273d9a454f5
+  zh: edda8069e06eeac6
+/muse-download:
+  en: 99c2e93b9a3ce80e
+  zh: 98be45e9b2d196c1
+/muse-download/summary:
+  en: e385c1094230ed86
+  zh: 42071192ea40f3a2
+/muse-download/interface:
+  en: 06f1a5e4ab8a0d24
+  zh: eaf17990b0a8dc0b
+/muse-download/name-search:
+  en: 4fb9d93997ded6c6
+  zh: 4c8cd5ce221ca1d2
+/muse-download/sharing-and-the-gate:
+  en: 15ce187add16ebe1
+  zh: 41cc2ed0c06b6e86
+/muse-download/refusals:
+  en: 76975251aed4ec2e
+  zh: a4e01a29ca2c01ee
+/muse-download/honest-delivery:
+  en: 05ff740a3b403bc1
+  zh: 2edaaf2fdda5a4bd
+/muse-download/storage:
+  en: da881b3348324c0c
+  zh: c396036057960ed3
+/muse-download/usage:
+  en: afdb69edcfafff19
+  zh: 482f16847e793b94
+/muse-download/settings:
+  en: 1776584a228926d4
+  zh: 2bf67e47318301f6
+/muse-download/running:
+  en: 71dc63829aa47d77
+  zh: ad46a6ab66e718d2
+/muse-download/updating-the-engine:
+  en: 32ef6d0275a6ce0c
+  zh: 770e6360d20b01a5
+/muse-download/tests:
+  en: bbbb30523d5ba6d1
+  zh: 04733cb703894712
