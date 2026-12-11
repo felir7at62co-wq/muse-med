@@ -18,6 +18,8 @@ SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对�
 
 下载参数为十进制字符串 `seriesIds`，可选正整数集号 `episodes`、`quality`（`1080p`、`720p`、`auto`）和 `outputDir`。每次请求固定所选画质，并发请求和重试不会改变其他请求的来源。开源引擎省略 `quality` 时采用部署配置；官网公开播放器和授权媒体目录则默认 `auto`，保持原有的源文件语义。固定画质要求实际短边至少达到对应像素数，不会暗降级；更高分辨率保留原样。`auto` 沿用上游兼容优先的选源规则。
 
+`hongguo_download` 和 `hongguo_download_info` 也可以不给 `seriesIds`，改在 `title` 里给剧名（1–100 字）；一次调用两者只给一个。剧名经 `@deepseek-ai/dsh-muse-account` 在开启数据站时提供的 `museHongguoTitles` 服务查找，查找不向红果官网发请求。比较剧名时不分全半角和大小写，忽略空格和标点。数据站里恰好一部剧名相同时，按它的编号执行，结果加上 `titleMatch`：所给剧名、收录剧名、剧集编号、集数和采集时间。几部同名（`title_ambiguous`）或只有相近的（`title_not_exact`）时返回 `candidates`，不下载。没收录（`title_not_found`）、数据站查不了（`title_lookup_failed`，带数据站的 `reason`）和 Host 没有这项服务（`title_lookup_unavailable`）时都不下载，并写明下一步：红果剧集页链接里的编号，或 `hongguo_search`。
+
 默认写入当前会话工作区的 `downloads`。输出路径里有目录名带 19 位红果编号时，这次要下载的每部剧都必须是目录名里写的编号之一；否则在发出任何请求前以 `series_folder_mismatch` 失败，写明目录名里的编号和这次要下载的编号，不新建、不修改、不删除任何目录。剧目录是 Bot 自己起名的，编号写错会在第一次往里下载时被拦下。只读会话拒绝下载，工作区权限仅允许写工作区；只有完全权限可以指定外部绝对目录。输出路径的符号链接被拒绝。
 
 成功回执前会核对完整有序目录、传输完整性、解密后的 MP4 结构、预期尺寸和时长、请求清晰度、全部音视频解码以及 SHA256。取消和失败保留已验证分集与恢复日志，以相同参数再次调用可续下。服务器以 HTTP 429 或 5xx 拒绝的媒体请求最多重试 `retries` 次，每次等待是上一次的两倍（从 `retryDelayMs` 起），并至少等服务器 `Retry-After` 要求的时间，上限 `maxRetryAfterMs`（60 秒）。失败或部分完成的结果按剧列出已验证的集号区间（`completedEpisodes`）、失败的集号及原因码（`failedEpisodes`），以及是否保留了任何一集（`partial`）。输出目录里同一来源和清晰度的较早请求（回执或未完成的进度）已验证过的集，会重新校验后复用，不再下载；它以硬链接放进本次请求的剧目录，所以每项结果指出的目录（`items[].path`；`folder.reused` 表示同一请求较早的运行是否已建过它，`folder.episodeFiles` 是其中的分集文件数）包含本次请求的全部分集。每次请求有自己的恢复目录，不同清晰度的请求从不共用文件。引擎升级前的完整回执在文件重新校验通过后，仍可供相同清晰度的请求复用；未完成的下载和任务只在同一引擎版本下续下。只有声明全集均验证成功才设置 `complete: true`；目录成功不代表媒体可下载。卸载插件会中止调用并等待清理完成。
@@ -25,7 +27,7 @@ SDK 执行文件按顺序解析：环境变量 `MUSE_SDK_PLAYBACK_BIN`（绝对�
 <a id="model-experience"></a>
 ## 下载任务
 
-向 `hongguo_download` 传入 `mode: background` 可启动会话拥有的后台任务；默认 `wait` 保留前台取消语义。`hongguo_download_task` 可以列出、查看、暂停、继续、取消、重试任务，或移除已结束的记录。下载以 HTTP 429 或 5xx 结束的任务会自动从进度继续，最多 `rateLimitResumes`（3）次，第一次前等 `rateLimitResumeDelayMs`（60 秒），之后每次加倍；等待期间暂停、取消或卸载就停止，结果写明 `rateLimitResumes`。暂停和取消必须携带状态查询返回的精确 `expectedRunId`；只有 `acknowledged` 才表示清理和最终状态写入均已完成，`pending` 不表示停止成功。已记录的来源失败可在任务状态和列表的 `summary.sourceDiagnostic` 中查看阶段、是否可重试和已知来源错误码。旧任务可能只有总错误码。
+向 `hongguo_download` 传入 `mode: background` 可启动会话拥有的后台任务；默认 `wait` 保留前台取消语义。`hongguo_download_task` 可以列出、查看、暂停、继续、取消、重试任务，或移除已结束的记录。下载以 HTTP 429 或 5xx 结束的任务会自动从进度继续，最多 `rateLimitResumes`（3）次，第一次前等 `rateLimitResumeDelayMs`（60 秒），之后每次加倍；等待期间暂停、取消或卸载就停止，结果写明 `rateLimitResumes`。暂停和取消必须携带状态查询返回的精确 `expectedRunId`；只有 `acknowledged` 才表示清理和最终状态写入均已完成，`pending` 不表示停止成功。已记录的来源失败可在任务状态和列表的 `summary.sourceDiagnostic` 中查看阶段、是否可重试和已知来源错误码。旧任务可能只有总错误码。后台任务没有完成时，任务通知的状态说明写出错误码和原因。
 
 当前工作区在 `.muse-downloads/hongguo` 保存私有记录，可通过 `taskDirectory` 配置。任务固定原会话或 CLI 所有者、规范工作区、输出目录、清晰度和来源标识。显式继续时重新检查当前写入权限与已验证进度。重启不会自动请求；进程清理未知时保持阻塞。移除记录保留视频和下载进度。指定分集的任务完成不代表整剧已下载。
 

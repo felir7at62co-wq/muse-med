@@ -92,6 +92,20 @@ function abortable(promise, signal) {
 }
 
 /** Network/cache owner. Each call has independent cancellation; dispose aborts all work. */
+/** Next step when the official site gives no page: downloads do not need the site's search. */
+const DOWNLOAD_WITHOUT_SITE = '要下载时不必经过官网：有红果剧集页链接就用链接里那串数字作 seriesId 调用 hongguo_download；只有剧名就把剧名填进 hongguo_download 的 title，它先查团队数据站。';
+
+/**
+ * The error text for an official response that is not 2xx; HTTP 444 means the site closed the connection without replying.
+ * @param {number} status HTTP status of the official response.
+ * @returns {string} The status, what it means and the next step.
+ */
+function officialRefusal(status) {
+  return status === 444
+    ? `Official site HTTP 444：红果官网现在不回应我们的服务器（对方直接断开连接），不是这部剧或这个剧名的问题，换剧名重试也一样。${DOWNLOAD_WITHOUT_SITE}`
+    : `Official site HTTP ${status}：红果官网这次没有给出页面。${DOWNLOAD_WITHOUT_SITE}`;
+}
+
 export class HongguoClient {
   constructor(config = {}, dependencies = {}) {
     this.config = resolveConfig(config);
@@ -136,7 +150,7 @@ export class HongguoClient {
       const requestSignal = AbortSignal.any([activeSignal, AbortSignal.timeout(this.config.requestTimeoutMs)]);
       const response = await this.fetch(url.href, { signal: requestSignal, redirect: 'error', credentials: 'omit', headers: { accept: format === 'json' ? 'application/json' : 'text/html', 'user-agent': 'Muse-Hongguo-Search/0.1 (+https://github.com/felir7at62co-wq/muse-hongguo-serch)' } });
       const rejectResponse = async message => { await response.body?.cancel(); throw new Error(message); };
-      if (!response.ok) await rejectResponse(`Official site HTTP ${response.status}`);
+      if (!response.ok) await rejectResponse(officialRefusal(response.status));
       if (response.redirected || (response.url && new URL(response.url).origin !== ORIGIN)) await rejectResponse('Unexpected response redirect');
       const contentType = response.headers.get('content-type') ?? '';
       if (format === 'json' ? !/^application\/json(?:\s*;|$)/iu.test(contentType) : !contentType.toLowerCase().includes('text/html')) {

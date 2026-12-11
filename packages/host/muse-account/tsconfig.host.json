@@ -54,6 +54,7 @@
     "src/data-rank.ts",
     "src/data-station.ts",
     "src/data-tools.ts",
+    "src/hongguo-titles.ts",
     "src/novel-toc.ts",
     "src/novel-tools.ts",
     "src/douyin-tools.ts",

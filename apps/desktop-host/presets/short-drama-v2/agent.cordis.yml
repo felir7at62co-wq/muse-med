@@ -120,7 +120,8 @@
         skill: muse-episode-delivery
       - tools: [screenplay_export_docx]
         skill: muse-manuscript-delivery
-      - tools: ['hongguo_*', 'douyin_*', muse_media_data]
+      # Hongguo tools state their inputs, results and limits in their own descriptions, so they run without this skill.
+      - tools: ['douyin_*', muse_media_data]
         skill: muse-source-download
 - id: character-reference
   name: cordis:group

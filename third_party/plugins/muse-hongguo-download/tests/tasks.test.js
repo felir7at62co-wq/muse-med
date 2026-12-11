@@ -145,9 +145,20 @@ test('background detaches the accepted tool signal and logs exact PTC call/root 
     const repeat = await session.tasks.download({ seriesIds: ['123'], mode: 'background' }, session.caller,
       { callId: 'ptc-child-call', rootCallId: 'outer-ptc-call' });
     assert.equal(repeat.taskId, accepted.taskId); assert.equal(f.calls(), 1);
-    finish.resolve(); await session.hooks[0].done;
+    finish.resolve(); assert.equal((await session.hooks[0].done).detail, undefined);
     assert.equal((await session.tasks.control({ action: 'status', taskId: accepted.taskId }, session.caller)).state, 'completed');
   } finally { finish.resolve(); await session.tasks.dispose(); await f.cleanup(); }
+});
+
+test('a failed background run names its code and reason in the job notice', async () => {
+  const f = await fixture(async () => ({ ok: false, complete: false, code: 'public_preview_only', message: '官网没有开放请求集；试看不算全剧下载' }));
+  const session = sessionDependencies(f);
+  try {
+    await session.tasks.download({ seriesIds: ['123'], mode: 'background' }, session.caller, { callId: 'notice-child', rootCallId: 'notice-root' });
+    const outcome = await session.hooks[0].done;
+    assert.equal(outcome.status, 'failed');
+    assert.equal(outcome.detail, 'public_preview_only: 官网没有开放请求集；试看不算全剧下载');
+  } finally { await session.tasks.dispose(); await f.cleanup(); }
 });
 
 test('failed background work retains only safe source diagnostics after a restart', async () => {

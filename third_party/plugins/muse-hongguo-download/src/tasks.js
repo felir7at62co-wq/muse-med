@@ -30,6 +30,8 @@ const wrapped = task => ({ ok: true, taskId: task.id, runId: task.runId, jobId: 
   downloadTask: envelope(task), task: envelope(task) });
 /** Whether a failed run ended on a server's rate limit or server error, which a later resume can get past. */
 const rateLimited = result => result.code === 'http_error' && (result.httpStatus === 429 || result.httpStatus >= 500);
+/** Status-line reason of a run that did not complete, read by the model in the background job notice. */
+const stopDetail = result => [result.code, result.message].filter(part => typeof part === 'string' && part).join(': ').slice(0, 300) || undefined;
 const locked = error => typeof error?.message === 'string' && error.message.startsWith('atomic-write: timed out waiting for the writer lock');
 
 /** One plugin instance owns its active operations; the canonical workspace contains shared durable records. */
@@ -145,7 +147,8 @@ export class HongguoTasks {
         run.jobId = job?.id ?? null; run.job = job;
         run.done = this.execute(task, run);
         return { cancel: reason => { run.stop = /owner|dispos|unload|teardown/i.test(reason ?? '') ? 'interrupted' : 'cancelled'; run.controller.abort(); },
-          done: run.done.then(value => ({ status: value.ok ? 'completed' : run.stop ? 'killed' : 'failed', result: JSON.stringify(value) }),
+          done: run.done.then(value => ({ status: value.ok ? 'completed' : run.stop ? 'killed' : 'failed', result: JSON.stringify(value),
+            ...(value.ok || stopDetail(value) === undefined ? {} : { detail: stopDetail(value) }) }),
             () => ({ status: 'failed', detail: 'Download task state could not be committed; inspect its private record' })) };
       };
       if (mode === 'background' && context.caller.kind === 'session' && this.jobs) {

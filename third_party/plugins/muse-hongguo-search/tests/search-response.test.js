@@ -143,8 +143,16 @@ for (const sample of [
 test('HTTP restrictions do not trigger unsigned retries or browser/HTML fallbacks', async () => {
   let calls = 0;
   const c = client(async () => { calls++; return response({ blocked: true }, { status: 429 }); }, { incompletePageRetries: 4 });
-  try { await assert.rejects(() => c.search({ query: '二嫁' }), /HTTP 429/u); assert.equal(calls, 1); }
+  try { await assert.rejects(() => c.search({ query: '二嫁' }), /HTTP 429：红果官网这次没有给出页面。要下载时不必经过官网/u); assert.equal(calls, 1); }
   finally { c.dispose(); }
+});
+
+test('an official 444 says the site is not answering our server and how to download without searching', async () => {
+  const c = client(async () => response('', { status: 444 }));
+  try {
+    await assert.rejects(() => c.search({ query: '大唐憨婿' }), error => /^Official site HTTP 444：红果官网现在不回应我们的服务器/u.test(error.message)
+      && /不是这部剧或这个剧名的问题/u.test(error.message) && /hongguo_download 的 title/u.test(error.message));
+  } finally { c.dispose(); }
 });
 
 test('search refuses foreign, extra-query and credential-bearing endpoints before dispatch', async () => {

@@ -51,6 +51,7 @@ import { EXIT_TRACE_FOLDER, FailureTraceConfig, mountFailureTrace } from './fail
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
+import { provideMuseHongguoTitles } from './hongguo-titles.ts'
 import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
@@ -745,6 +746,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
     mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date(), consoleDataPage: `${baseUrl}${config.consolePagesPath}/data` })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
+    provideMuseHongguoTitles(ctx, station, config.dataSearchPageSize)
     data = station
   }
   let admin: MuseAdminConsoleClient | undefined
