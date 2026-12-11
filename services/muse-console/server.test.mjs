@@ -3884,20 +3884,28 @@ function fakeVideoProjects({keeps}){
   }};
  return gateway;
 }
-const MODELS=[{id:'doubao-seedance-2-0-260128',name:'豆包视频 2.0',usable:true,reason:'',price:'¥0.80/秒',resolutions:['480p','720p']},
- {id:'doubao-seedance-2-5-260628',name:'豆包视频 2.5',usable:false,reason:'供应商维护中',price:'',resolutions:null},{id:'doubao-seedance-2-0-fast-260128',name:'2.0 快速版',usable:true,reason:'',price:'',resolutions:['480p']}];
+const MODELS=[{id:'doubao-seedance-2-0-260128',name:'豆包视频 2.0',usable:true,reason:'',price:'¥0.80/秒',resolutions:['480p','720p'],ratios:['9:16','16:9'],durations:[5,10]},
+ {id:'doubao-seedance-2-5-260628',name:'豆包视频 2.5',usable:false,reason:'供应商维护中',price:'',resolutions:null,ratios:null,durations:null},
+ {id:'doubao-seedance-2-0-fast-260128',name:'2.0 快速版',usable:true,reason:'',price:'',resolutions:['480p'],ratios:['9:16'],durations:[5]}];
 
-test('a new drama asks 剧名, its video model and 剧种 (owner 12-11), kept on its video project at the gateway; a 任务表 row opens it under the 剧名 chosen; its head renames it with a double-click and changes the model',async()=>{
+test('a new drama asks 剧名, its video model, 清晰度, 尺寸, 时长 and 剧种 (owner 12-11), kept on its video project at the gateway; a 任务表 row opens it under the 剧名 chosen; its head renames it with a double-click and changes the model',async()=>{
  const asked=[],gateway=fakeVideoProjects({keeps:true});
  gateway.rows.push({id:'pj_00000000000000a1',owner:'u3',name:'旧剧',defaults:{},members:[],rev:1,visual_medium:null});
  const app=await serve({videoModels:{list:async cookie=>{asked.push(cookie);return MODELS;}},videoProjects:gateway});
  try{
   const html=async(who,path)=>(await app.get(who,path)).text();
   const cards=await html('c','/console/projects');
-  assert.match(cards,/<form id="pj-new" class="pjpop pjform" popover method="post" action="\/console\/projects\/new">/);
+  assert.match(cards,/<form id="pj-new" class="pjpop pjform" popover method="post" action="\/console\/projects\/new" data-pj-makes="[^"]*">/);
   assert.match(cards,/<select name="video" required><option value="doubao-seedance-2-0-260128" selected>豆包视频 2\.0 · ¥0\.80\/秒<\/option><option value="doubao-seedance-2-5-260628" disabled title="供应商维护中">豆包视频 2\.5 · 暂不可用<\/option><option value="doubao-seedance-2-0-fast-260128">2\.0 快速版<\/option><\/select>/,
    'the usable models, the first one chosen, the unusable greyed out');
   assert.match(cards,/<input type="radio" name="medium" value="photorealistic" required><span>仿真人<\/span><\/label><label><input type="radio" name="medium" value="animation_3d"><span>3D 动画<\/span>/,'剧种 is picked, none in advance');
+  assert.match(cards,/<label class="pjf"><span>清晰度<\/span><select name="resolution"><option value="">未定<\/option><option value="480p" selected>480p<\/option><option value="720p">720p<\/option><\/select><\/label>/,'480p to start (owner 12-11)');
+  assert.match(cards,/<label class="pjf"><span>尺寸<\/span><select name="ratio"><option value="">未定<\/option><option value="9:16" selected>竖屏 9:16<\/option><option value="16:9">横屏 16:9<\/option><\/select><\/label>/);
+  assert.match(cards,/<label class="pjf"><span>时长<\/span><select name="seconds"><option value="" selected>未定<\/option><option value="5">5 秒<\/option><option value="10">10 秒<\/option><\/select><\/label>/);
+  assert.match(cards,/data-pj-makes="\{&quot;doubao-seedance-2-0-260128&quot;:\{&quot;resolution&quot;:\[&quot;480p&quot;,&quot;720p&quot;\]/,'what each model makes, for the script');
+  assert.match(cards,/<script src="\/console\/assets\/project\.js\?v=[0-9a-f]{10}" defer><\/script>/);
+  const odd=await app.post('lead','/console/projects/new',{name:'时长不对',video:'doubao-seedance-2-0-260128',medium:'photorealistic',seconds:'99'});
+  assert.equal(odd.headers.get('location'),'/console/projects?e=params');
   await html('c','/console/projects');
   assert.equal(asked.length,1,'the list is read once in ten minutes');
   const unpicked=await app.post('lead','/console/projects/new',{name:'没选剧种',video:'doubao-seedance-2-0-260128'});
@@ -3908,10 +3916,10 @@ test('a new drama asks 剧名, its video model and 剧种 (owner 12-11), kept on
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   const task=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
-  const made=await app.post('lead','/console/projects/new',{name:'盛夏的约定',video:'doubao-seedance-2-0-260128',medium:'animation_3d',task:String(task)});
+  const made=await app.post('lead','/console/projects/new',{name:'盛夏的约定',video:'doubao-seedance-2-0-260128',resolution:'720p',ratio:'9:16',seconds:'5',medium:'animation_3d',task:String(task)});
   assert.equal(made.headers.get('location'),'/console/assets?p='+encodeURIComponent('盛夏的约定'));
   assert.equal(app.state.prepare('SELECT project FROM tasks WHERE id=?').get(task).project,'盛夏的约定');
-  assert.deepEqual(gateway.calls,[['create','lead',{name:'盛夏的约定',defaults:{model:'doubao-seedance-2-0-260128'},visual_medium:'animation_3d'}]]);
+  assert.deepEqual(gateway.calls,[['create','lead',{name:'盛夏的约定',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',ratio:'9:16',seconds:5},visual_medium:'animation_3d'}]]);
   assert.deepEqual(app.state.prepare('PRAGMA table_info(projects)').all().map(column=>column.name).filter(name=>/video|medium/.test(name)),[],'the console keeps no copy');
   assert.match((await html('lead','/console/tasks?view=table')),new RegExp(`id="t${task}"[^]*?<td class="c-project"><a class="tl" href="/console/project\\?p=${encodeURIComponent('盛夏的约定')}">`));
 
@@ -3919,8 +3927,9 @@ test('a new drama asks 剧名, its video model and 剧种 (owner 12-11), kept on
   const assets='/console/assets?p='+encodeURIComponent('盛夏的约定'),head=await html('lead',assets);
   const version=Number(/data-pj-version="(\d+)"/.exec(head)[1]);
   assert.match(head,/<h1 class="pjrn" data-pj-rename="盛夏的约定" data-pj-version="\d+" data-pj-csrf="[^"]+" data-pj-action="\/console\/projects\/edit" title="双击改剧名">盛夏的约定<\/h1>/);
-  assert.match(head,/<button class="pjw" type="button" popovertarget="pj-set">豆包视频 2\.0 · 3D 动画<\/button>/);
-  assert.match(head,/<form id="pj-set" class="pjpop pjform" popover method="post" action="\/console\/projects\/made">/);
+  assert.match(head,/<button class="pjw" type="button" popovertarget="pj-set">豆包视频 2\.0 · 3D 动画 · 720p · 竖屏 9:16 · 5 秒<\/button>/);
+  assert.match(head,/<select name="resolution"><option value="">未定<\/option><option value="480p">480p<\/option><option value="720p" selected>720p<\/option><\/select>/,'the set form starts from what the drama has');
+  assert.match(head,/<form id="pj-set" class="pjpop pjform" popover method="post" action="\/console\/projects\/made" data-pj-makes="[^"]*">/);
   assert.match(head,/<script src="\/console\/assets\/project\.js\?v=[0-9a-f]{10}" defer><\/script>/);
   const json=(who,fields)=>app.get(who,'/console/projects/edit',{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},
    body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
@@ -3936,15 +3945,19 @@ test('a new drama asks 剧名, its video model and 剧种 (owner 12-11), kept on
   assert.equal(stale.status,409);
   assert.match((await stale.json()).notice,/刚把《盛夏的约定》的剧名改成 盛夏之约/);
 
-  // The model and 剧种 change on the gateway project; a resolution the new model does not make goes.
-  gateway.rows.at(-1).defaults={model:'doubao-seedance-2-0-260128',resolution:'720p',seconds:5};
-  const set=await app.post('lead','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-fast-260128',medium:'photorealistic',back:assets});
+  // The model and 剧种 change on the gateway project; a 清晰度 the new model does not make goes, the keys not on the form stay.
+  gateway.rows.at(-1).defaults={model:'doubao-seedance-2-0-260128',resolution:'720p',seconds:5,audio:false};
+  const set=await app.post('lead','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-fast-260128',resolution:'720p',ratio:'9:16',seconds:'5',medium:'photorealistic',back:assets});
   assert.equal(set.headers.get('location'),assets);
-  assert.deepEqual(gateway.calls.at(-1),['update','lead',gateway.rows.at(-1).id,1,{defaults:{seconds:5,model:'doubao-seedance-2-0-fast-260128'},visual_medium:'photorealistic'}]);
-  assert.match(await html('lead',assets),/popovertarget="pj-set">2\.0 快速版 · 仿真人<\/button>/);
+  assert.deepEqual(gateway.calls.at(-1),['update','lead',gateway.rows.at(-1).id,1,{defaults:{seconds:5,model:'doubao-seedance-2-0-fast-260128',ratio:'9:16',audio:false},visual_medium:'photorealistic'}]);
+  assert.match(await html('lead',assets),/popovertarget="pj-set">2\.0 快速版 · 仿真人 · 竖屏 9:16 · 5 秒<\/button>/);
+  const same=gateway.calls.length;
+  assert.equal((await app.post('lead','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-fast-260128',resolution:'',ratio:'9:16',seconds:'5',medium:'photorealistic',back:assets})).headers.get('location'),assets);
+  assert.equal(gateway.calls.length,same,'nothing changed, nothing written');
+  assert.equal((await app.post('lead','/console/projects/made',{name:'盛夏的约定',seconds:'0',back:assets})).headers.get('location'),assets+'&pjn=invalid');
   const unseen=await app.post('d','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-260128',back:assets});
   assert.equal(unseen.headers.get('location'),assets+'&pjn=missing','one who cannot open the drama changes nothing');
-  assert.equal(gateway.calls.length,2);
+  assert.equal(gateway.calls.length,same);
 
   // A drama whose video project is someone else's: made in the console, and the page says the model was not kept.
   const theirs=await app.post('lead','/console/projects/new',{name:'旧剧',video:'doubao-seedance-2-0-260128',medium:'photorealistic'});

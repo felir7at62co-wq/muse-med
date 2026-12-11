@@ -1,6 +1,7 @@
 /**
  * The 项目 page: the 新项目 card, then one card per drama, newest made first, with its cover, name, the day it was made and
- * its progress. Above them, a search by project or drama name and by the day or days made, and a filter by step. No script.
+ * its progress. Above them, a search by project or drama name and by the day or days made, and a filter by step. Its one
+ * script (`script`, assets/project.js) narrows the new-drama form's 清晰度, 尺寸 and 时长 to the model chosen.
  */
 import {escape,number,seg,tint} from '../html.mjs';
 import {todayOf} from '../tasks.mjs';
@@ -54,7 +55,7 @@ const madeDay=(at,thisYear)=>{const day=todayOf(at),[year,month,date]=day.split(
  * time now, for the year.
  * @returns {string} Page body.
  */
-export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,mediums=false,who='',notice='',connected,now=Date.now()}){
+export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,mediums=false,who='',notice='',connected,script='',now=Date.now()}){
  const rows=found.map(row=>({row,step:stageOfRow(row)})),thisYear=todayOf(now).slice(0,4);
  const from=days?.from??'',to=days&&days.to!==days.from?days.to:'';
  const search=`<form class="pjq" method="get" action="${escape(base)}/projects" role="search">${stage?`<input type="hidden" name="stage" value="${escape(stage)}">`:''}<input type="search" name="q" value="${escape(q)}" placeholder="搜项目或剧名" aria-label="搜项目或剧名">
@@ -66,7 +67,7 @@ export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,
  return `<style>${PROJECT_CARDS_CSS}</style><div class="head">${search}<span class="sp"></span>${filter}</div>
 ${notice?`<p class="note" role="status" style="color:var(--danger)">${escape(notice)}</p>`:''}${connected?'':'<p class="note">生成记录还没接上</p>'}${(q||days)&&!cards?`<p class="note">${missing}</p>`:''}
 <div class="pjg"><button type="button" class="pjc pjadd" popovertarget="pj-new"><span aria-hidden="true">＋</span>新项目</button>${cards}</div>
-${projectNewForm({base,csrf,models,mediums})}`;
+${projectNewForm({base,csrf,models,mediums})}${script?`<script src="${escape(script)}" defer></script>`:''}`;
 }
 
 /** Styles of the cards. */

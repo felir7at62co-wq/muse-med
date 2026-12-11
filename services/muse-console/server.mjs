@@ -82,7 +82,7 @@ import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
 import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject,editProjects,newerChangeWords} from './project-data.mjs';
 import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
 import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
-import {createVideoModelSource,madeOf,defaultsWith,MEDIUMS,MODEL_ID} from './video-models.mjs';
+import {createVideoModelSource,madeOf,defaultsWith,sameDefaults,MEDIUMS,MODEL_ID,RESOLUTION,RATIO} from './video-models.mjs';
 import {projectPeople} from './project-people.mjs';
 import {projectNewForm,PROJECT_FORM_CSS} from './pages/project-new.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
@@ -1528,9 +1528,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const covers=projectCovers(db,rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
   const [models,videos]=await Promise.all([videoModelsFor(ctx),videoProjectsOf(ctx)]);
   picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,rows,q,days,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
-   csrf:formToken(secret,ctx.viewer.session),models,mediums:mediumsKept(videos),who:manages(ctx.scope)?'':ctx.scope.role==='lead'?'本组':'我',notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,now:ctx.now})});
+   csrf:formToken(secret,ctx.viewer.session),models,mediums:mediumsKept(videos),who:manages(ctx.scope)?'':ctx.scope.role==='lead'?'本组':'我',notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,now:ctx.now})});
  }
- const NEW_PROJECT_WORDS={exists:'已经有这部剧了',name:'剧名不对，没有新建',medium:'选一个剧种再新建',video:'视频模型不对，没有新建'};
+ const NEW_PROJECT_WORDS={exists:'已经有这部剧了',name:'剧名不对，没有新建',medium:'选一个剧种再新建',video:'视频模型不对，没有新建',params:'清晰度、尺寸或时长不对，没有新建'};
  // The video projects the viewer may read, null when the gateway cannot say; and whether that gateway keeps 剧种.
  async function videoProjectsOf(ctx){
   if(!sources.videoProjects)return null;
@@ -1538,20 +1538,35 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   catch(error){if(error?.name!=='SourceError')throw error;return null;}
  }
  const mediumsKept=videos=>!!videos&&madeOf(videos,null).mediums;
- // Write a drama's video model and 剧种 to its video project at the gateway (owner 12-11; the gateway is the one place they
- // are kept): the project its pages show, made for the viewer when there is none. `video` undefined keeps the model, empty
- // makes it 未定; `medium` undefined keeps 剧种 (also on a gateway that does not keep it), empty makes it 未定.
- async function writeMade(ctx,name,videos,{video,medium}){
+ // 清晰度, 尺寸 and 时长 from a form: a field the form does not have is left out, '' is 未定; null when one is not a value.
+ function paramsFrom(form){
+  const out={};
+  for(const name of ['resolution','ratio','seconds']){
+   if(!form.has(name))continue;
+   const value=form.get(name)??'';
+   if(value===''){out[name]='';continue;}
+   if(name==='seconds'){if(!/^\d{1,2}$/.test(value)||Number(value)<1||Number(value)>60)return null;out.seconds=Number(value);continue;}
+   if(!(name==='resolution'?RESOLUTION:RATIO).test(value))return null;
+   out[name]=value;
+  }
+  return out;
+ }
+ // Write what a drama is made with to its video project at the gateway (owner 12-11; the gateway is the one place it is
+ // kept): the project its pages show, made for the viewer when there is none. The model, 清晰度, 尺寸 and 时长 are the
+ // project's defaults (`defaultsWith`: undefined keeps one, empty makes it 未定); `medium` undefined keeps 剧种 (also on a
+ // gateway that does not keep it), empty makes it 未定.
+ async function writeMade(ctx,name,videos,{medium,...choice}){
   const source=sources.videoProjects,cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const list=videos??await source.projects(cookie),project=pickProject(list,{name,viewer:ctx.me.id}),made=madeOf(list,project);
-  const keepsMedium=medium!==undefined&&made.mediums;
+  const keepsMedium=medium!==undefined&&made.mediums,defaults=defaultsWith(made.defaults,choice,await videoModelsFor(ctx));
   if(!project){
-   if(!video&&!(keepsMedium&&medium))return;
-   await source.createProject(cookie,{name,...video?{defaults:{model:video}}:{},...keepsMedium&&medium?{visual_medium:medium}:{}},origin);
+   const any=Object.keys(defaults).length>0;
+   if(!any&&!(keepsMedium&&medium))return;
+   await source.createProject(cookie,{name,...any?{defaults}:{},...keepsMedium&&medium?{visual_medium:medium}:{}},origin);
    return;
   }
   const fields={};
-  if(video!==undefined&&(video||null)!==made.video)fields.defaults=defaultsWith(made.defaults,video,await videoModelsFor(ctx));
+  if(!sameDefaults(defaults,made.defaults))fields.defaults=defaults;
   if(keepsMedium&&Object.hasOwn(project,'visual_medium')&&(medium||null)!==made.medium)fields.visual_medium=medium||null;
   if(Object.keys(fields).length)await source.updateProject(cookie,project.id,made.rev,fields,origin);
  }
@@ -1575,9 +1590,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // may change the row.
  async function projectNewPost(req,res,ctx){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const video=form.get('video')??'',medium=form.get('medium')??'',videos=await videoProjectsOf(ctx);
+  const video=form.get('video')??'',medium=form.get('medium')??'',params=paramsFrom(form),videos=await videoProjectsOf(ctx);
   const refuse=why=>redirect(res,projectCardsHref(base,{e:why}));
   if(video&&!MODEL_ID.test(video)){refuse('video');return;}
+  if(!params){refuse('params');return;}
   if(medium?!Object.hasOwn(MEDIUMS,medium):mediumsKept(videos)){refuse('medium');return;}
   let made;
   try{made=addProject(ctx,{name:form.get('name')??'',via:'web'});}
@@ -1595,8 +1611,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }catch(error){if(!error?.status)throw error;}
   }
   let unsaved='';
-  if(sources.videoProjects&&(video||medium)){
-   try{await writeMade(ctx,made.name,videos,{video,medium});}
+  if(sources.videoProjects&&(video||medium||Object.values(params).some(value=>value!==''))){
+   try{await writeMade(ctx,made.name,videos,{video,medium,...params});}
    catch(error){if(error?.name!=='SourceError')throw error;unsaved=madeRefusal(error);}
   }
   redirect(res,projectTabHref(base,made.name,'assets')+(unsaved?'&pjn='+unsaved:''));
@@ -1627,7 +1643,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    answer(error.status??400,{code,notice:code==='conflict'?newerChangeWords(ctx,name):code==='taken'?`已经有一部叫《${error.title}》的剧，换一个剧名`:PROJECT_EDIT_WORDS[code]});
   }
  }
- // A drama's video model and 剧种, from the line under its head, written to its video project at the gateway.
+ // A drama's video model, 清晰度, 尺寸, 时长 and 剧种, from the line under its head, written to its video project at the gateway.
  async function projectMadePost(req,res,ctx){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const name=form.get('name')??'',row=projectRowOf(ctx,name),back=new URL(projectBack(form.get('back'))??projectTabHref(base,name,'assets'),'http://console.invalid');
@@ -1635,13 +1651,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!row){done('missing');return;}
   if(!row.mayEdit){done('forbidden');return;}
   const video=form.has('video')?form.get('video'):undefined,medium=form.has('medium')?form.get('medium'):undefined;
-  if(video&&!MODEL_ID.test(video)||medium&&!Object.hasOwn(MEDIUMS,medium)||!sources.videoProjects){done('invalid');return;}
-  try{await writeMade(ctx,row.name,null,{video,medium});done('');}
+  const params=paramsFrom(form);
+  if(video&&!MODEL_ID.test(video)||medium&&!Object.hasOwn(MEDIUMS,medium)||!params||!sources.videoProjects){done('invalid');return;}
+  try{await writeMade(ctx,row.name,null,{video,medium,...params});done('');}
   catch(error){if(error?.name!=='SourceError')throw error;done(madeRefusal(error));}
  }
  const madeRefusal=error=>error.upstream===403?'video_forbidden':error.upstream===409?'video_conflict':'unsaved';
  const PROJECT_EDIT_WORDS={conflict:'这部剧刚被别人改过，看一下再改',taken:'已经有一部剧叫这个名字，换一个剧名',forbidden:'你改不了这部剧',missing:'没有这部剧',invalid:'没改成：填的不对',
-  unsaved:'视频模型和剧种没记上，在剧名下面那行再选一次',video_forbidden:'这部剧的视频项目只有建的人和成员能改',video_conflict:'这部剧的视频设置刚被别人改过，看一下再改'};
+  unsaved:'视频设置没记上，在剧名下面那行再选一次',video_forbidden:'这部剧的视频项目只有建的人和成员能改',video_conflict:'这部剧的视频设置刚被别人改过，看一下再改'};
  // The outside agents the viewer connected through the gateway's MCP door: null while the door is not on, so 我的电脑 leaves
  // them out; `unread` when the gateway cannot say.
  async function agentsOf(ctx){

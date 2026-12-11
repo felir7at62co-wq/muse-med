@@ -1,6 +1,7 @@
 /**
- * What a drama is made with (owner 12-11): its video model and 剧种, kept on the drama's video project at the gateway
- * (`defaults.model`, `visual_medium`), which Muse reads when it makes the drama's videos. The models offered are the
+ * What a drama is made with (owner 12-11): its video model, 清晰度, 尺寸, 时长 and 剧种, kept on the drama's video project at
+ * the gateway (`defaults.model`, `.resolution`, `.ratio`, `.seconds`, and `visual_medium`), which Muse reads when it makes the
+ * drama's videos. The models offered are the
  * gateway's model list (`GET /api/muse/gen/models`, the list Muse and outside agents read), asked with the viewer's OWN
  * session cookie.
  */
@@ -14,6 +15,13 @@ const UNITS=Object.freeze({second:'秒',image:'张'});
 export const MEDIUMS=Object.freeze({photorealistic:'仿真人',animation_3d:'3D 动画'});
 /** A video model as the gateway names it in its model list. */
 export const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+/** A 清晰度 and a 尺寸 as the gateway's model list names them. */
+export const RESOLUTION=/^[0-9A-Za-z]{1,12}$/,RATIO=/^\d{1,2}:\d{1,2}$/;
+/** What a new drama starts with (owner 12-11: 480p, and the agent decides on making it sharper; 竖屏 for short dramas). */
+export const NEW_DEFAULTS=Object.freeze({resolution:'480p',ratio:'9:16'});
+const RATIO_WORDS=Object.freeze({'9:16':'竖屏 9:16','16:9':'横屏 16:9','1:1':'方形 1:1','21:9':'宽屏 21:9'});
+/** A 尺寸 in words. */
+export const ratioWord=ratio=>RATIO_WORDS[ratio]??ratio;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 
 /**
@@ -26,9 +34,9 @@ export const videoModelName=id=>VIDEO_MODEL_NAMES[id]??(typeof id==='string'&&id
 /**
  * The video models of the gateway's model list, in its order.
  * @param {unknown} body The gateway's `/api/muse/gen/models` answer.
- * @returns {{id:string,name:string,usable:boolean,reason:string,price:string,resolutions:string[]|null}[]} Each model: whether it can be used
- * now, the gateway's sentence when it cannot, its price in words (empty when the list gives none) and the resolutions it
- * makes (null when the list does not say).
+ * @returns {{id:string,name:string,usable:boolean,reason:string,price:string,resolutions:string[]|null,ratios:string[]|null,durations:number[]|null}[]}
+ * Each model: whether it can be used now, the gateway's sentence when it cannot, its price in words (empty when the list
+ * gives none), and the 清晰度, 尺寸 and 时长 (seconds) it makes, each null when the list does not say.
  */
 export function videoModelsOf(body){
  const models=plain(body)&&plain(body.video)&&Array.isArray(body.video.models)?body.video.models:[];
@@ -38,7 +46,9 @@ export function videoModelsOf(body){
   const each=model.price?.yuan_per_unit,unit=UNITS[model.price?.unit];
   return {id:model.id,name:videoModelName(model.id),usable,reason:usable?'':said.trim().slice(0,120)||'暂不可用',
    price:Number.isFinite(each)&&each>=0&&unit?`¥${each.toFixed(2)}/${unit}`:'',
-   resolutions:Array.isArray(model.resolutions)?model.resolutions.filter(item=>typeof item==='string').slice(0,16):null};
+   resolutions:Array.isArray(model.resolutions)?model.resolutions.filter(item=>typeof item==='string'&&RESOLUTION.test(item)).slice(0,16):null,
+   ratios:Array.isArray(model.ratios)?model.ratios.filter(item=>typeof item==='string'&&RATIO.test(item)).slice(0,16):null,
+   durations:Array.isArray(model.durations)?model.durations.filter(item=>Number.isSafeInteger(item)&&item>=1&&item<=60).slice(0,60):null};
  });
 }
 
@@ -47,32 +57,56 @@ export function videoModelsOf(body){
  * whether this gateway keeps 剧种 at all (its projects carry `visual_medium`, null for 未定).
  * @param {object[]} projects The viewer's video projects.
  * @param {object|null} project The drama's video project, null when it has none yet.
- * @returns {{id:string|null,rev:number|null,video:string|null,medium:string|null,mediums:boolean,defaults:object}} The project id and rev,
- * the model and 剧种 (null for 未定), whether 剧种 can be kept, and the project's generation defaults.
+ * @returns {{id:string|null,rev:number|null,video:string|null,resolution:string|null,ratio:string|null,seconds:number|null,medium:string|null,mediums:boolean,defaults:object}}
+ * The project id and rev; the model, 清晰度, 尺寸, 时长 and 剧种 (null for 未定); whether 剧种 can be kept; and the project's
+ * generation defaults as they are.
  */
 export function madeOf(projects,project){
  const defaults=plain(project?.defaults)?project.defaults:{};
  return {id:typeof project?.id==='string'?project.id:null,rev:Number.isSafeInteger(project?.rev)?project.rev:null,
   video:typeof defaults.model==='string'&&defaults.model?defaults.model:null,
+  resolution:typeof defaults.resolution==='string'&&RESOLUTION.test(defaults.resolution)?defaults.resolution:null,
+  ratio:typeof defaults.ratio==='string'&&RATIO.test(defaults.ratio)?defaults.ratio:null,
+  seconds:Number.isSafeInteger(defaults.seconds)&&defaults.seconds>=1&&defaults.seconds<=60?defaults.seconds:null,
   medium:Object.hasOwn(MEDIUMS,project?.visual_medium??'')?project.visual_medium:null,
   mediums:projects.some(item=>plain(item)&&Object.hasOwn(item,'visual_medium')),defaults};
 }
 
+// The form fields that set a video project's defaults, and the key each is kept under.
+const KEYS=Object.freeze({video:'model',resolution:'resolution',ratio:'ratio',seconds:'seconds'});
+
 /**
- * A video project's defaults with another model: the resolution stays when the new model makes it (or the list does not
- * say), and goes otherwise, so the new model makes its own default. An empty model leaves the model 未定.
+ * A video project's defaults with what was chosen. The gateway replaces the defaults as a whole and refuses a null, so the
+ * keys not chosen are carried over and one made 未定 is left out. Then a 清晰度, 尺寸 or 时长 the model does not make goes
+ * (when the gateway's list says what it makes), so the model makes its own.
  * @param {object} defaults The project's defaults now.
- * @param {string} video The model chosen; empty for 未定.
+ * @param {{video?:string,resolution?:string,ratio?:string,seconds?:number|''}} choice What was chosen: a field left out keeps its
+ * value, an empty one makes it 未定.
  * @param {ReturnType<typeof videoModelsOf>|null} models The gateway's models, null when unread.
  * @returns {object} The defaults to write.
  */
-export function defaultsWith(defaults,video,models){
- const {model:_old,...next}=defaults;
- if(!video)return next;
- const makes=models?.find(item=>item.id===video)?.resolutions;
- if(typeof next.resolution==='string'&&Array.isArray(makes)&&!makes.includes(next.resolution))delete next.resolution;
- return {...next,model:video};
+export function defaultsWith(defaults,choice,models){
+ const next={...defaults};
+ for(const [field,key] of Object.entries(KEYS)){
+  if(choice[field]===undefined)continue;
+  if(choice[field]===''||choice[field]===null)delete next[key];else next[key]=choice[field];
+ }
+ const makes=typeof next.model==='string'?models?.find(item=>item.id===next.model):null;
+ if(makes){
+  if(typeof next.resolution==='string'&&Array.isArray(makes.resolutions)&&!makes.resolutions.includes(next.resolution))delete next.resolution;
+  if(typeof next.ratio==='string'&&Array.isArray(makes.ratios)&&!makes.ratios.includes(next.ratio))delete next.ratio;
+  if(typeof next.seconds==='number'&&Array.isArray(makes.durations)&&!makes.durations.includes(next.seconds))delete next.seconds;
+ }
+ return next;
 }
+
+/**
+ * Whether two sets of defaults say the same.
+ * @param {object} a One.
+ * @param {object} b The other.
+ * @returns {boolean} The same keys with the same values.
+ */
+export const sameDefaults=(a,b)=>{const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&JSON.stringify(a[key])===JSON.stringify(b[key]));};
 
 /**
  * The gateway's video models, for the viewer's bare cookie value; a refusal or a gateway that cannot be reached throws

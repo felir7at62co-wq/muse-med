@@ -1,11 +1,12 @@
 /**
- * Making a drama and setting what it is made with (owner 12-11): 剧名, the video model and 剧种 are asked before a drama is
- * made, from the 项目 page and from a 任务表 row alike, and the drama's pages change the model and 剧种 afterwards. Both
- * are kept on the drama's video project at the gateway; 剧种 is asked only of a gateway that keeps it. The models are the
- * gateway's list; when it cannot be read the drama is made with 先不定 and its pages say so.
+ * Making a drama and setting what it is made with (owner 12-11): 剧名, the video model, 清晰度, 尺寸, 时长 and 剧种 are asked
+ * before a drama is made, from the 项目 page and from a 任务表 row alike, and the drama's pages change them afterwards. All
+ * but 剧名 are kept on the drama's video project at the gateway; 剧种 is asked only of a gateway that keeps it. The models
+ * and what each makes are the gateway's list (assets/project.js narrows 清晰度, 尺寸 and 时长 to the model chosen); when the
+ * list cannot be read the drama is made with 先不定 and its pages say so.
  */
 import {escape} from '../html.mjs';
-import {videoModelName,MEDIUMS} from '../video-models.mjs';
+import {videoModelName,MEDIUMS,NEW_DEFAULTS,ratioWord} from '../video-models.mjs';
 
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value)}">`;
 
@@ -27,6 +28,31 @@ function modelOptions(models,chosen,open=false){
  return none+own+options;
 }
 
+// 清晰度, 尺寸 and 时长: the form field, its label, the model list's key and the words for one value.
+const PARAMS=[['resolution','清晰度','resolutions',String],['ratio','尺寸','ratios',ratioWord],['seconds','时长','durations',value=>value+' 秒']];
+
+/**
+ * 清晰度, 尺寸 and 时长, each a choice of what the gateway's models make with 未定 first; the values the model chosen does
+ * not make are hidden (assets/project.js hides them again when the model changes). Left out when the list was not read.
+ * @param {ReturnType<typeof import('../video-models.mjs').videoModelsOf>|null} models The gateway's models.
+ * @param {string} pick The model chosen now, empty for none.
+ * @param {(name:string,makes:any[]|null)=>string|number|null} chosen The value chosen now for one field.
+ * @returns {string} Fields.
+ */
+function paramFields(models,pick,chosen){
+ const list=models??[],by=list.find(model=>model.id===pick)??null;
+ return PARAMS.map(([name,label,key,word])=>{
+  const makes=by?.[key]??null,now=chosen(name,makes),values=[...new Set(list.flatMap(model=>model[key]??[]))];
+  if(name==='seconds')values.sort((a,b)=>a-b);
+  if(now!==null&&!values.includes(now))values.unshift(now);
+  if(!values.length)return '';
+  const options=values.map(value=>`<option value="${escape(String(value))}"${value===now?' selected':''}${Array.isArray(makes)&&!makes.includes(value)&&value!==now?' hidden disabled':''}>${escape(word(value))}</option>`).join('');
+  return `<label class="pjf"><span>${label}</span><select name="${name}"><option value=""${now===null?' selected':''}>未定</option>${options}</select></label>`;
+ }).join('\n');
+}
+// What each model makes, for assets/project.js.
+const makesOf=models=>escape(JSON.stringify(Object.fromEntries((models??[]).map(model=>[model.id,{resolution:model.resolutions,ratio:model.ratios,seconds:model.durations}]))));
+
 // 剧种 as two choices; `chosen` null leaves both open, so whoever makes the drama picks one.
 const mediumChoices=(chosen,required)=>`<span class="pjr" role="radiogroup" aria-label="剧种">${Object.entries(MEDIUMS).map(([value,word],index)=>
  `<label><input type="radio" name="medium" value="${value}"${value===chosen?' checked':''}${required&&index===0?' required':''}><span>${escape(word)}</span></label>`).join('')}</span>`;
@@ -39,35 +65,39 @@ const mediumChoices=(chosen,required)=>`<span class="pjr" role="radiogroup" aria
  * @returns {string} HTML.
  */
 export function projectNewForm({base,csrf,models,mediums=false}){
- const anyModel=(models??[]).some(model=>model.usable);
- return `<form id="pj-new" class="pjpop pjform" popover method="post" action="${escape(base)}/projects/new">${hidden('csrf',csrf)}${hidden('task','')}
+ const anyModel=(models??[]).some(model=>model.usable),pick=(models??[]).find(model=>model.usable)?.id??'';
+ const start=(name,makes)=>{const value=NEW_DEFAULTS[name]??null;return value!==null&&(!Array.isArray(makes)||makes.includes(value))?value:null;};
+ return `<form id="pj-new" class="pjpop pjform" popover method="post" action="${escape(base)}/projects/new" data-pj-makes="${makesOf(models)}">${hidden('csrf',csrf)}${hidden('task','')}
 <label class="pjf"><span>剧名</span><input name="name" maxlength="100" required autocomplete="off" autofocus></label>
 <label class="pjf"><span>视频模型</span><select name="video"${anyModel?' required':''}>${modelOptions(models,null)}</select></label>
+${paramFields(models,pick,start)}
 ${mediums?`<div class="pjf"><span>剧种</span>${mediumChoices(null,true)}</div>`:''}
 <div class="pjfb"><button class="btn ghost" type="button" popovertarget="pj-new" popovertargetaction="hide">取消</button><button class="btn pri">新建</button></div></form>`;
 }
 
 /**
- * The form that changes a drama's video model and 剧种, in a popover opened from the drama's head.
+ * The form that changes a drama's video model, 清晰度, 尺寸, 时长 and 剧种, in a popover opened from the drama's head.
  * @param {{base:string,csrf:string,name:string,made:ReturnType<typeof import('../video-models.mjs').madeOf>,models:object[]|null,back:string}} data
  * Console path prefix, form token, the drama, what it is made with now, the video models (null when unread) and the page to
  * come back to.
  * @returns {string} HTML.
  */
 export function projectSetForm({base,csrf,name,made,models,back}){
- return `<form id="pj-set" class="pjpop pjform" popover method="post" action="${escape(base)}/projects/made">${hidden('csrf',csrf)}${hidden('name',name)}${hidden('back',back)}
+ return `<form id="pj-set" class="pjpop pjform" popover method="post" action="${escape(base)}/projects/made" data-pj-makes="${makesOf(models)}">${hidden('csrf',csrf)}${hidden('name',name)}${hidden('back',back)}
 <label class="pjf"><span>视频模型</span><select name="video">${modelOptions(models,made.video,true)}</select></label>
+${paramFields(models,made.video??'',field=>made[field]??null)}
 ${made.mediums?`<div class="pjf"><span>剧种</span>${mediumChoices(made.medium,false)}</div>`:''}
 <div class="pjfb"><button class="btn ghost" type="button" popovertarget="pj-set" popovertargetaction="hide">取消</button><button class="btn pri">保存</button></div></form>`;
 }
 
 /**
- * What a drama is made with, as its head shows it: the model and, where the gateway keeps it, 剧种; 未定 for either not
- * chosen.
- * @param {{video:string|null,medium:string|null,mediums:boolean}} made From `madeOf`.
+ * What a drama is made with, as its head shows it: the model and, where the gateway keeps it, 剧种, each 未定 when not
+ * chosen; then the 清晰度, 尺寸 and 时长 that are chosen.
+ * @param {{video:string|null,medium:string|null,mediums:boolean,resolution?:string|null,ratio?:string|null,seconds?:number|null}} made From `madeOf`.
  * @returns {string} Words.
  */
-export const madeWith=made=>[made.video?videoModelName(made.video):'视频模型未定',...made.mediums?[made.medium?MEDIUMS[made.medium]:'剧种未定']:[]].join(' · ');
+export const madeWith=made=>[made.video?videoModelName(made.video):'视频模型未定',...made.mediums?[made.medium?MEDIUMS[made.medium]:'剧种未定']:[],
+ made.resolution,made.ratio&&ratioWord(made.ratio),made.seconds&&made.seconds+' 秒'].filter(Boolean).join(' · ');
 
 /** Styles of both forms. */
 export const PROJECT_FORM_CSS=`.pjpop{margin:auto;padding:8px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 20px 60px -10px rgba(0,0,0,.35)}.pjpop::backdrop{background:rgba(20,20,20,.12)}
