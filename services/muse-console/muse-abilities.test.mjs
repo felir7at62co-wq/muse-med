@@ -21,6 +21,7 @@ import {handIn,lineageReader} from './scripts.mjs';
 import {systemGuess,tagsOf,tagLog,choicesOf,markOf,setTags} from './script-origins.mjs';
 import {answers} from './answers.mjs';
 import {candidatesOf,saveCandidates} from './candidates.mjs';
+import {addExam,addGrader} from './exams.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -1035,6 +1036,36 @@ test('changes to the reserve are Muse abilities under the page rule: administrat
   await assert.rejects(()=>admin.get('data.collect').commit(owner,collect),error=>error.code==='forbidden');
   assert.deepEqual(calls.map(call=>call.slice(0,2)),[['settings','u0'],['collect','u0'],['topic','u3']]);
   assert.equal(calls[0][3],PUBLIC);
+ } finally{fixture.close();}
+});
+
+test('the data station reads leave out a drama the 对照考试名单 holds by name or work id, except to a grading Bot',async()=>{
+ const fixture=await readFixture();
+ try{
+  const works=[{id:'hongguo:1',title:'考题剧',tags:[]},{id:'hongguo:2',title:'按编号压着',tags:[]},{id:'hongguo:3',title:'别的剧',tags:[]}];
+  const data={
+   boards:async()=>({platform:'hongguo',board:'热播榜',boards:['热播榜'],view:{items:works.map((work,index)=>({position:index+1,work}))}}),
+   hits:async()=>({summary:{},total:works.length,items:works.map(work=>({work,evaluation:null,job:{state:'queued'},script:null}))}),
+   douyinLatest:async()=>({status:{},items:[{workId:'hongguo:2',gain:5},{workId:'hongguo:3',gain:1}]}),
+   douyinDaily:async(viewer,{id})=>({workId:id,topicName:works.find(work=>work.id===id).title,points:[]}),
+  };
+  const owner={...fixture.contextOfViewer('u0'),sources:{data}};
+  addExam(owner,{category:'exam',hide:'script',names:'考题剧',works:'hongguo:2'});
+  const list=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data}});
+  const seen=async ctx=>{
+   const board=await list.get('data.boards').run(ctx,{});
+   const reserve=await list.get('data.reserve').run(ctx,{});
+   const daily=await list.get('data.douyin').run(ctx,{});
+   return {board:board.items.map(item=>item.work.id),whole:board.view.items.map(item=>item.work.id),
+    reserve:[reserve.total,...reserve.items.map(item=>item.work.id).sort()],daily:daily.items.map(item=>item.workId)};
+  };
+  assert.deepEqual(await seen(owner),{board:['hongguo:3'],whole:['hongguo:3'],reserve:[1,'hongguo:3'],daily:['hongguo:3']});
+  for(const id of ['hongguo:1','hongguo:2'])await assert.rejects(()=>list.get('data.douyin').run(owner,{id}),error=>error.code==='not_found',id);
+  assert.equal((await list.get('data.douyin').run(owner,{id:'hongguo:3'})).id,'hongguo:3');
+  addGrader(owner,{bot:'bot-grader'});
+  const all=works.map(work=>work.id);
+  assert.deepEqual(await seen({...owner,bot:'bot-grader'}),{board:all,whole:all,reserve:[3,...all],daily:['hongguo:2','hongguo:3']});
+  assert.equal((await list.get('data.douyin').run({...owner,bot:'bot-grader'},{id:'hongguo:1'})).topic,'考题剧');
  } finally{fixture.close();}
 });
 

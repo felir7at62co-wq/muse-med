@@ -27,7 +27,7 @@ import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
 import {FIELDS,TAG_SETS,TAG_COLORS,todayOf} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
-import {candidateForStart,takeCandidate} from './candidates.mjs';
+import {candidateForStart,takeCandidate,examSkip} from './candidates.mjs';
 import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
@@ -39,7 +39,7 @@ import {MUSE} from './who.mjs';
 import {stationReserve,readReserve,filterReserve,addPick,removePick,listPicks,mayPick,RESERVE_PLATFORMS,BOARD_PLATFORMS} from './reserve.mjs';
 import {dramaKey} from './scripts.mjs';
 import {categoryId} from './categories.mjs';
-import {heldFor} from './exams.mjs';
+import {listExams,listGraders} from './exams.mjs';
 import {PROJECT_FIELDS,addStartedProject} from './project-table.mjs';
 import {projectTableOf,searchProjects,projectDays,madeOnDays,projectLogFor,resolveProjectFields,valueWords,editProjects,addProject,undoProject} from './project-data.mjs';
 
@@ -532,7 +532,9 @@ export function abilitiesFor(reach){
    const period=['day','week','month'].includes(args.period)?args.period:'day';
    const date=/^20\d{2}-\d{2}-\d{2}$/.test(args.date??'')?args.date:undefined,board=typeof args.board==='string'?args.board.slice(0,200):undefined;
    const answer=await sources.data.boards(dataViewer(ctx),{platform,period,date,board});
-   return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
+   const dramaHeld=dramaHeldFor(ctx);
+   const view=answer.view&&{...answer.view,items:answer.view.items.filter(item=>!dramaHeld({title:item.work?.title,workId:item.work?.id}))};
+   return {...answer,view,platform,period,items:view?view.items.slice(0,100):null};
   }});
 
  if(sources.data)add({name:'data.reserve',kind:'read',title:'储备栏',asker:'account',
@@ -547,14 +549,14 @@ export function abilitiesFor(reach){
    const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
    let station;
    try{station=await stationReserve(sources.data,dataViewer(ctx));}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   const dramaHeld=dramaHeldFor(ctx);
    const rows=filterReserve(readReserve(ctx,station),{state:filter,platform:RESERVE_PLATFORMS.find(([id])=>id===args.platform)?.[0]??null,
-    category:categoryId(args.category),q:typeof args.q==='string'?args.q.slice(0,100):''});
-   // A draft the exam list holds stays listed with `exam`, as scripts.list lists a held script.
-   const held=heldFor(ctx);
+    category:categoryId(args.category),q:typeof args.q==='string'?args.q.slice(0,100):''})
+    .filter(row=>!dramaHeld({title:row.title,workId:row.workId,scripts:[...row.drafts,...row.edited].map(script=>script.id)}));
    const items=rows.slice((page-1)*limit,page*limit).map(row=>({work:{id:row.workId,title:row.title,tags:row.tags},platforms:[...row.platforms],category:row.category,
     job:row.job,evaluation:row.evaluation,
-    drafts:row.drafts.map(draft=>{const exam=held(draft.id);return {id:draft.id,title:draft.title,kind:draft.kind,episodes:draft.episodes,episodesTotal:draft.episodesTotal,status:draft.status,
-     takenBy:draft.claim?ctx.names.nameOf(draft.claim.account):null,...exam===null?{}:{exam}};}),
+    drafts:row.drafts.map(draft=>({id:draft.id,title:draft.title,kind:draft.kind,episodes:draft.episodes,episodesTotal:draft.episodesTotal,status:draft.status,
+     takenBy:draft.claim?ctx.names.nameOf(draft.claim.account):null})),
     edited:row.edited.map(script=>script.id),pick:row.pick?{by:ctx.names.nameOf(row.pick.pickedBy),at:row.pick.pickedAt,viaMuse:!!row.pick.bot}:null}));
    return {summary:station.summary,total:rows.length,page,...page*limit<rows.length?{next:page+1}:{},filter,items};
   }});
@@ -918,17 +920,18 @@ if(sources.data)add({name:'data.douyin',kind:'read',title:'数据榜：抖音逐
  args:{id:'作品的数据站编号，形如 hongguo:7550544718799588376；不填是全部剧的最新一天',days:'填 id 时往回看几天，1–365，默认 30',
   limit:'不填 id 时列几部，1–200，默认 50'},
  run:async(ctx,args)=>{
+  const dramaHeld=dramaHeldFor(ctx);
   try{
    if(typeof args.id==='string'&&args.id.trim()){
     const days=Number.isInteger(args.days)&&args.days>=1&&args.days<=365?args.days:30;
     const curve=await sources.data.douyinDaily(dataViewer(ctx),{id:args.id.trim(),days});
-    if(curve===null)throw fail('not_found');
+    if(curve===null||dramaHeld({title:curve.topicName??'',workId:curve.workId}))throw fail('not_found');
     return {id:curve.workId,topic:curve.topicName,days,points:curve.points};
    }
    const latest=await sources.data.douyinLatest(dataViewer(ctx));
    if(latest===null)throw fail('unavailable');
    const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
-   const items=[...latest.items].sort((left,right)=>(right.gain??-1)-(left.gain??-1));
+   const items=latest.items.filter(item=>!dramaHeld({workId:item.workId})).sort((left,right)=>(right.gain??-1)-(left.gain??-1));
    return {total:items.length,items:items.slice(0,limit),status:latest.status};
   }catch(error){if(error instanceof SourceError)throw fail(failureOf(error).error);throw error;}
  }});
@@ -1227,6 +1230,19 @@ async function commitFeedback(ctx,plan){
   if(plan.archive)item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:item.revision,archived:true},options);
  }
  return {item:withPeople(feedbackPeople(ctx),item)};
+}
+
+/**
+ * Whether the 对照考试名单 holds a drama a data station read would list, by its title, its station work id or one of its
+ * library scripts: the rule the 候选 lists apply (`examSkip`). A call labelled with a grading Bot on the list is held
+ * nothing.
+ * @param {object} ctx Request context.
+ * @returns {(drama:{title?:string,workId?:string|null,scripts?:ReadonlyArray<number>})=>boolean} True for a held drama.
+ */
+function dramaHeldFor(ctx){
+ const grader=Boolean(ctx.bot)&&listGraders(ctx.state).some(row=>row.bot===ctx.bot);
+ const skip=!grader&&listExams(ctx.state).length?examSkip(ctx.state,{records:ctx.records?.()??null}):null;
+ return ({title='',workId,scripts=[]})=>skip!==null&&(skip({title,data:{workId}})||scripts.some(scriptId=>skip({title:'',data:{scriptId}})));
 }
 
 /**
