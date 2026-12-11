@@ -2,14 +2,16 @@
  * The task table for one viewer: groups, who sees and changes which rows, each row's stage and facts, and the log
  * entries the viewer may see. Shared by the page (server.mjs) and the JSON interface (api.mjs).
  *
- * Owner rules (11-27) with the mockup's recommendations for the questions still open:
+ * Owner rules (11-27, and 12-11: 「同一个组里的能互相看到也能互相改」):
  * - A group is a lead and the people the console says that lead sees; its name defaults to 「<lead>组」.
- * - The owner and full administrators see and change every row. A lead sees and changes their group's rows. Anyone
- *   also sees the rows they are on (editor, generation, asset artist) and the rows of the groups they are in.
- * - Leads, the owner and administrators add rows and change tags. Undo and restore: the owner and administrators any
- *   entry, a lead the entries of their group's rows and of tags; members only read.
+ * - The owner and full administrators see and change every row. Everyone in a group sees and changes that group's rows:
+ *   adds them, fills them, deletes them (`MEMBERS_DELETE`) and undoes their changes. Anyone also sees the rows they are
+ *   on (editor, generation, asset artist).
+ * - The tags are the whole company's: leads, the owner and administrators change them and undo their changes.
+ * - A drama opens for whoever made it, the people in the maker's groups, the maker's lead and whoever works on it
+ *   (`projectOpener`); the money of a drama shows for one's own group (`projectScope`).
  */
-import {manages,sharesDepartment} from './access.mjs';
+import {manages} from './access.mjs';
 import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
 import {projectRows} from './project-table.mjs';
@@ -42,18 +44,38 @@ export function groupsOf(ctx){
 const crewOf=task=>[task.editor,...task.gens,task.asset].filter(Boolean);
 
 /**
+ * Whether everyone in a group deletes the group's rows, or only its lead (with the owner and administrators). The owner
+ * chose 「组员能改本组所有行」 (12-11); deleting is read as part of changing, as a deletion is undone from the record.
+ */
+export const MEMBERS_DELETE=true;
+
+/**
  * What the viewer may do in the task table.
  * @param {object} ctx Request context.
  * @param {{members:Map<string,Set<string>>,mine:Set<string>,headed:string|null,isLead:boolean}} place From `groupsOf`.
- * @returns {{sees:(task:object)=>boolean,assigns:(task:object)=>boolean,create:boolean,tags:boolean,allGroups:boolean,undoes:(entry:object)=>boolean}} Checks.
+ * @returns {{sees:(task:object)=>boolean,assigns:(task:object)=>boolean,deletes:(task:object)=>boolean,create:boolean,tags:boolean,allGroups:boolean,undoes:(entry:object)=>boolean}} Checks.
  */
 export function rightsOf(ctx,place){
- const all=manages(ctx.scope),me=ctx.me.id,own=place.headed??null;
- const sees=task=>all||place.mine.has(task.group)||crewOf(task).includes(me);
- const assigns=task=>all||(own!==null&&task.group===own);
- return {sees,assigns,create:all||place.isLead,tags:all||place.isLead,allGroups:all,
-  undoes:entry=>{if(all)return true;if(!place.isLead)return false;if(entry.set)return true;const task=entry.task?getTask(ctx.state,entry.task):null;return !!task&&task.group===own;}};
+ const all=manages(ctx.scope),me=ctx.me.id,ours=task=>place.mine.has(task.group);
+ const sees=task=>all||ours(task)||crewOf(task).includes(me);
+ const assigns=task=>all||ours(task);
+ const deletes=task=>all||ours(task)&&(MEMBERS_DELETE||task.group===place.headed);
+ return {sees,assigns,deletes,create:all||place.mine.size>0,tags:all||place.isLead,allGroups:all,
+  undoes:entry=>{if(all)return true;if(entry.set)return place.isLead;const task=entry.task?getTask(ctx.state,entry.task):null;return !!task&&ours(task);}};
 }
+
+/**
+ * The group a row the viewer adds goes to: the one asked for when the viewer is in it, else the group they lead, else
+ * the first one listing them.
+ * @param {object} ctx Request context.
+ * @param {{members:Map<string,Set<string>>,heads:Map<string,string|null>,mine:Set<string>}} place From `groupsOf`.
+ * @param {unknown} wanted The group the form names.
+ * @returns {string|null} The group; null for a viewer in no group.
+ */
+export const rowGroupOf=(ctx,place,wanted)=>typeof wanted==='string'&&place.mine.has(wanted)?wanted:groupOfReader(place)(ctx.me.id);
+
+// Everyone in the viewer's groups, the viewer included.
+const matesOf=place=>new Set([...place.mine].flatMap(id=>[...place.members.get(id)??[]]));
 
 /**
  * The group a person works in: the group they lead, else the first group listing them.
@@ -154,20 +176,31 @@ export function startedReader(ctx){
 }
 
 /**
- * Who opens which project (owner 11-28): a project belongs to the department of whoever made its first record, and
- * everyone in that department, sub-departments included, opens it; the owner and full administrators open all; a lead
- * opens the projects their members started; someone the task table or the project table puts on a drama (编辑, 生成,
- * 资产师, 负责人, 成员) opens that one project even from another department. Tagging a generation with a project's name
- * opens nothing.
+ * Who opens which project (owner 12-11, 「能看」收窄到组): whoever made its first record, everyone in a group with the maker,
+ * the maker's lead, the owner and full administrators; someone the task table or the project table puts on a drama (编辑,
+ * 生成, 资产师, 负责人, 成员) opens that one project from any group. Someone in no group opens only their own and those they
+ * are put on. Tagging a generation with a project's name opens nothing.
  * @param {object} ctx Request context.
  * @returns {(project:{name:string,creator:string|null})=>boolean} Check for `listProjects` and `projectDetail`.
  */
 export function projectOpener(ctx){
  if(manages(ctx.scope))return ()=>true;
- const members=ctx.org.current()?.members??[],byId=new Map(members.map(member=>[member.id,member])),me=byId.get(ctx.me.id);
+ const mates=matesOf(groupsOf(ctx));
  const assigned=new Set(allTasks(ctx.state).filter(task=>[task.editor,...task.gens,task.asset].includes(ctx.me.id)).map(task=>task.project||task.title));
  for(const row of projectRows(ctx.state))if(row.owner===ctx.me.id||row.members.some(item=>item.id===ctx.me.id))assigned.add(row.name);
- return ({name,creator})=>assigned.has(name)||creator!==null&&(creator===ctx.me.id||!!ctx.scope.sees?.has(creator)||sharesDepartment(me,byId.get(creator)));
+ return ({name,creator})=>assigned.has(name)||creator!==null&&(creator===ctx.me.id||!!ctx.scope.sees?.has(creator)||mates.has(creator));
+}
+
+/**
+ * The scope a drama's money and the people who made it show in (owner 12-11: the same group sees each other's spend on
+ * a drama): the viewer's own scope and everyone in the viewer's groups. Spend elsewhere (用量, 生成记录) keeps the viewer's
+ * own scope.
+ * @param {object} ctx Request context.
+ * @returns {{all:boolean,sees:Set<string>|null}} Scope for `listProjects` and `projectDetail`.
+ */
+export function projectScope(ctx){
+ if(ctx.scope.all)return ctx.scope;
+ return {...ctx.scope,sees:new Set([ctx.me.id,...ctx.scope.sees??[],...matesOf(groupsOf(ctx))])};
 }
 
 /**
@@ -179,7 +212,7 @@ export function projectOpener(ctx){
  * @returns {(task:object)=>{projectName:string,project:{videoEpisodes:number,assets:number}|null,projectSeen:boolean,projectMade:boolean,projectOpen:boolean,assets:number,fen:number|null,script:{id:number,title:string,kind:string,state:string,status:string,episodes:number,episodes_total:number|null}|null,draft:{id:number,title:string,kind:string}|null}} Facts of one row.
  */
 export function factsReader(ctx){
- const opens=projectOpener(ctx),db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:ctx.scope,state:ctx.state,opens});
+ const opens=projectOpener(ctx),db=ctx.records(),every=listProjects(db,{scope:{all:true,sees:null},state:ctx.state}),mine=listProjects(db,{scope:projectScope(ctx),state:ctx.state,opens});
  const byName=new Map(every.projects.map(project=>[project.name,project])),seen=new Map(mine.projects.map(project=>[project.name,project]));
  const made=new Map(projectRows(ctx.state).map(row=>[row.name,row]));
  const scripts=new Map(ctx.state.prepare('SELECT id,title,kind,status,episodes,episodes_total FROM scripts').all().map(row=>[row.id,{id:row.id,title:row.title,kind:row.kind,state:stateOf(row),status:row.status,episodes:row.episodes,episodes_total:row.episodes_total}]));
@@ -243,13 +276,13 @@ export function guideReader(ctx){
  * Bring every row's stage up to date (the system's log entries) and return the rows the viewer sees.
  * @param {object} ctx Request context.
  * @param {{rights:object,facts:(task:object)=>object}} input Rights and the facts reader.
- * @returns {object[]} Rows: `{task,stage,facts,canAssign,siblings}`.
+ * @returns {object[]} Rows: `{task,stage,facts,canAssign,canDelete,siblings}`.
  */
 export function visibleRows(ctx,{rights,facts}){
  refreshStages(ctx.state,{factsOf:facts,now:ctx.now});
  const tasks=allTasks(ctx.state),byScript=new Map();
  for(const task of tasks)if(task.script)byScript.set(task.script,(byScript.get(task.script)??0)+1);
- return tasks.filter(rights.sees).map(task=>{const fact=facts(task);return {task,stage:stageOf(task,fact),facts:fact,canAssign:rights.assigns(task),siblings:task.script?(byScript.get(task.script)??1)-1:0};});
+ return tasks.filter(rights.sees).map(task=>{const fact=facts(task);return {task,stage:stageOf(task,fact),facts:fact,canAssign:rights.assigns(task),canDelete:rights.deletes(task),siblings:task.script?(byScript.get(task.script)??1)-1:0};});
 }
 
 /**

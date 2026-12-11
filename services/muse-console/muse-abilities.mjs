@@ -21,7 +21,7 @@ import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
+import {projectOpener,projectScope,groupsOf,groupOfPerson,rightsOf} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
@@ -451,7 +451,7 @@ export function abilitiesFor(reach){
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
   summary:'管理台「项目」页上的剧，一部剧一项，新建的在前，created 是建的那天（从生成记录里找到的剧按第一条记录算）；本人说「项目」「项目表」时用 projects.*，说「任务表」时用 tasks.*。页面上只显示封面、剧名和进度，负责人、成员、日期这些在这里读、用 projects.edit 改。`table` 是项目表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
    +'外面几项是系统算的：出过图或片的人、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和做到哪一步。进度的可选值在 statuses。改表用 projects.edit。'
-   +'项目归做出它第一条记录的人所在的部门：同部门的人、负责人和成员、组长能看，管理员看全部。金额单位是分。',
+   +'只有同组能看（主人 12-11）：做出它第一条记录的人、和他同组的人、他的组长，加上任务表或项目表上分派到这部剧的人能看，管理员看全部；不在任何组的人只看自己的和被派到的。花掉多少算本组的（不在组里的只算自己的）。金额单位是分。',
   args:{status:'只看某个进度，比如 审核中',group:'只看某个组，写组名',company:'只看某个公司，写公司名',q:'搜项目，和项目页的搜索框一样：每个词都要出现在项目名、它的剧本名或原剧名里，不分大小写',
    from:'只看这一天起建的，写 2026-12-01；只写 from 或只写 to 就是只看那一天，和项目页的「建于」一样',to:'只看到这一天为止建的，写 2026-12-10',stage:'只看系统算到某一步的：0 待排、1 剧本、2 资产、3 出片'},
   run:async(ctx,args)=>{
@@ -477,7 +477,7 @@ export function abilitiesFor(reach){
   run:async(ctx,args)=>{
    const name=typeof args.name==='string'?args.name.slice(0,100):'';
    const row=projectTableOf(ctx).rows.find(item=>item.name===name);
-   const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state:ctx.state,opens:projectOpener(ctx)});
    if(found===null){
     if(row===undefined)throw fail('not_found');
     return {name,table:tableRowOf(ctx,row)};
@@ -510,7 +510,7 @@ export function abilitiesFor(reach){
   args:{name:'项目名'},
   run:async(ctx,args)=>{
    const name=typeof args.name==='string'?args.name.slice(0,100):'';
-   const project=projectDetail(ctx.records(),name,{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+   const project=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state:ctx.state,opens:projectOpener(ctx)});
    if(project===null)throw fail('not_found');
    return {name:project.name,members:namesOf(ctx,project.members),
     counts:{assets:project.images.asset.length,shots:project.images.shot.length,posters:project.images.poster.length},
@@ -1001,13 +1001,13 @@ if(sources.data)add({name:'data.topic',kind:'change',title:'数据榜：给储�
 // takes it back, and transcription still waits for 主理人's release.
 add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:false,
  summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工，和页面上候选的「开工」一样。'
-  +'谁能建任务行谁就能开工（组长建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。'
+  +'谁能建任务行谁就能开工（建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。'
   +'不弹卡，按账号权限直接做；新建的那行记在任务表日志里，回包的 batch 交给 tasks.undo 就能撤回这一行。开工不等于开转，转写照旧等主理人放行。',
  args:{day:'候选单是哪天的，YYYY-MM-DD',key:'候选的 key'},
  plan:async(ctx,args)=>{
   const day=typeof args.day==='string'?args.day:'',key=typeof args.key==='string'?args.key:'';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!key||key.length>200)throw fail('invalid');
-  if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
+  if(!rightsOf(ctx,groupsOf(ctx)).create)throw fail('forbidden');
   const found=candidateForStart(ctx.state,{day,key}),data=found.data;
   const fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
   const shown=Object.entries(fields).map(([field,value])=>`${fieldName(field)}：${value}`);
@@ -1037,7 +1037,7 @@ add({name:'tasks.create',kind:'change',title:'任务表：新建一行',asker:'o
  plan:async(ctx,args)=>{
   const fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
   if(typeof fields.title!=='string'||!fields.title.trim())throw fail('invalid');
-  if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
+  if(!rightsOf(ctx,groupsOf(ctx)).create)throw fail('forbidden');
   const shown=Object.entries(fields).filter(([,value])=>value!==undefined&&value!=='').map(([key,value])=>`${fieldName(key)}：${String(value)}`);
   return {do:'tasks.create',fields,card:[`新建任务：${fields.title}`,...shown.slice(0,12)].join('\n')};
  },
@@ -1359,7 +1359,7 @@ function projectTableCall(run){
  * @returns {{connected:boolean,projects:object[],unassigned:object|null}} Projects.
  */
 function projectsOf(ctx){
- const data=listProjects(ctx.records(),{scope:ctx.scope,state:ctx.state,opens:projectOpener(ctx)});
+ const data=listProjects(ctx.records(),{scope:projectScope(ctx),state:ctx.state,opens:projectOpener(ctx)});
  if(ctx.readsScripts)return data;
  return {...data,projects:data.projects.map(project=>({...project,script:null,scriptHidden:true}))};
 }

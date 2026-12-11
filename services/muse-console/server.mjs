@@ -24,7 +24,7 @@ import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
-import {scopeOf,manages,canSee,sharesDepartment,setLeadDepartment} from './access.mjs';
+import {scopeOf,manages,canSee,setLeadDepartment} from './access.mjs';
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES,MAX_UPLOAD_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {taken} from './credit-data.mjs';
@@ -99,7 +99,7 @@ import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHA
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading,reserveIds} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,allTasks,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
-import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
+import {projectOpener,projectScope,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {tasksBody,taskRowHtml,cellChangeText} from './pages/tasks.mjs';
 import {TASK_GROUPINGS,TASK_SORTS,DEFAULT_TASK_GROUPING} from './task-presentation.mjs';
 import {createDownloadSource} from './download.mjs';
@@ -262,7 +262,7 @@ export function contextOf(viewer,deps){
  function uploadRefusal(ctx,error,entry){
   if(error.message==='duplicate_episode')return `第 ${error.order} 集出现了两次。`;
   if(error.message==='empty_episode')return `第 ${error.order} 集只有标题，没有正文。`;
-  if(error.message==='forbidden')return entry==='tasks'?'只有组长和管理员能上传到任务表。':'你不在任何组里，不能上传。';
+  if(error.message==='forbidden')return entry==='tasks'?'你不在任何组里，不能上传到任务表。':'你不在任何组里，不能上传。';
   if(error.message==='held_by_other_group'){const shown=claimShown(ctx,error.claim);return `这部剧${shown?.groupName??shown?.name??'别的组'}在做，不能往里加稿。`;}
   return UPLOAD_REFUSALS[error.message]??'没有传成，再试一次。';
  }
@@ -968,7 +968,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   page(res,ctx,{active:'records',title:'生成记录',headers:{'content-security-policy':MEDIA_CSP},
    body:recordsPeopleBody({base,data,times,bar,nameOf:ctx.names.nameOf,placeOf:data.filter.placeOf,departmentOf:ctx.names.departmentOf,disabledOf:ctx.names.isDisabled,shots:{small,files},single:data.filter.single})});
  }
- const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
+ // Whose money a drama shows (`projectScope`): everyone's, the viewer's group's, or the viewer's own.
+ const moneyWho=ctx=>manages(ctx.scope)?'':groupsOf(ctx).mine.size||ctx.scope.role==='lead'?'本组':'我';
+ const costWord=ctx=>({'':'花费','本组':'本组花费','我':'我的花费'})[moneyWho(ctx)];
  // The records of the asset library as the gallery shows them: a bucket pointer is an address of its own, a gateway output
  // is signed for the viewer, and a record whose pictures cannot be read right now still shows its words.
  async function libraryRows(ctx,found){
@@ -1030,7 +1032,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
   // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
-  if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
+  if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
   const saved=videoConfirmations.get(receiptId);
   const receipt=!partial&&receiptId?{
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
@@ -1151,8 +1153,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   return {base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
-   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
-   costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form,undo:goneNotice(ctx,rights,params.get('gone'))};
+   can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,mine:place.mine,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
+   costWord:costWord(ctx),notice,form,undo:goneNotice(ctx,rights,params.get('gone'))};
  }
  async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
   const [data,models]=await Promise.all([taskPageData(ctx,params,{form,notice}),videoModelsFor(ctx)]);
@@ -1528,7 +1530,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const covers=projectCovers(db,rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
   const models=await videoModelsFor(ctx);
   picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,rows,q,days,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
-   csrf:formToken(secret,ctx.viewer.session),models,who:manages(ctx.scope)?'':ctx.scope.role==='lead'?'本组':'我',notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,now:ctx.now})});
+   csrf:formToken(secret,ctx.viewer.session),models,who:moneyWho(ctx),notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,now:ctx.now})});
  }
  const NEW_PROJECT_WORDS={exists:'已经有这部剧了',name:'剧名不对，没有新建',video:'视频模型不对，没有新建',params:'清晰度、尺寸或时长不对，没有新建'};
  // The video projects the viewer may read, null when the gateway cannot say.
@@ -1704,7 +1706,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const partial=params.has('part'),row=projectRowOf(ctx,name),cards=assetCardsOf(state,{project:name,scope:ctx.scope});
   // A card's own address opens before there is anything to list; the other two need a drama the viewer sees.
   if(!row&&!cards.length&&url.pathname!==base+'/asset-card')throw status('not_found',404);
-  const found=row?projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)}):null;
+  const found=row?projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)}):null;
   const shelf=assetShelf({cards,viewer:ctx.me.id,pictures:found?.images.asset??[]});
   const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
   const item=view.item,named=!!item&&item.kind!=='other';
@@ -1736,7 +1738,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function projectDeliveryView(res,ctx,params){
   const name=(params.get('p')??'').trim().slice(0,100),row=name?projectRowOf(ctx,name):null;
   if(!row)throw status('not_found',404);
-  const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)});
+  const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});
   const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:ctx.scope}),viewer:ctx.me.id,pictures:[]});
   const held=new Set(carded.flatMap(item=>item.versions.map(version=>version.ref)));
   const shelf=[...carded,...(found?.images.poster??[]).filter(item=>item.ref&&!held.has(item.ref)).map(item=>({name:'海报',kind:'poster',ratio:null,picked:1,versions:[{n:1,ref:item.ref}]}))];
@@ -2113,7 +2115,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/delivery'){await projectDeliveryView(res,ctx,params);return;}
    if(path==='/asset-card'||path==='/assets'&&params.has('p')){await projectAssetsView(res,ctx,url);return;}
    if(path==='/project'){
-    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const project=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:projectScope(ctx),state,opens:projectOpener(ctx)});
     const feishu=project?await feishuProjectPanel(ctx,'muse:'+project.name,csrf):'';
     // `view=overview` is the one-page summary, kept for the videos made outside a video project.
     if(params.get('view')!=='overview'){await projectAssetsView(res,ctx,url,{below:feishu});return;}
@@ -2132,7 +2134,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     picturePage(res,ctx,{active:'assets',title:'人物参考',body:charactersBody({base,collection,page:loaded,size})});return;
    }
    if(path==='/assets'&&params.get('tab')==='projects'){
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    const data=listProjects(ctx.records(),{scope:projectScope(ctx),state,opens:projectOpener(ctx)});
     const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
     const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
     picturePage(res,ctx,{active:'assets',title:'按项目浏览资产',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected,withCharacters:!!sources.characters})});return;

@@ -109,23 +109,30 @@ export function sharesDepartment(viewer,maker){
 }
 
 /**
- * The viewers file the gateway reads to decide whose generated pictures an account may open: the owner and full
- * administrators open all; everyone else opens the pictures of the people in their own department (sub-departments
- * included, the company root never) and, for a lead, of their members.
- * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number,org?:{members?:object[]}|null}} input Roles, lead links, time and the organization copy.
- * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>}} File content. Seeing oneself is implied and not listed; an account that sees nobody else is left out.
+ * The viewers file the gateway reads to decide whose generated pictures, videos and video projects an account may open
+ * (`sees`), and who may change whose video projects (`groups`). The owner and full administrators open all; everyone
+ * else opens those of the people in their own groups and, for a lead, of their members (owner 12-11: 「能看」收窄到组;
+ * someone in no group opens only their own). `groups` lists each person's group mates; the gateway lets them change
+ * each other's video projects and skips the section where it does not know it.
+ * @param {{roles:{owner:string,admins:ReadonlyArray<string>},leads:Map<string,Map<string,string>>,now:number,groups?:Map<string,Set<string>>}} input
+ *  Roles, lead links, time and everyone in each group (cycle.mjs `groupPeople`).
+ * @returns {{version:1,generated_at:number,all:string[],sees:Record<string,string[]>,groups:Record<string,string[]>}} File content. Oneself is
+ *  implied and not listed; an account that sees nobody else, or has no group mate, is left out of that section.
  */
-export function viewersDocument({roles,leads,now,org=null}){
- const sees={},members=org?.members??[],byId=new Map(members.map(member=>[member.id,member]));
- const accounts=new Set([...members.map(member=>member.id),...leads.keys()]);
+export function viewersDocument({roles,leads,now,groups=new Map()}){
+ const sees={},mates={},matesOf=new Map();
+ for(const people of groups.values())for(const person of people){const set=matesOf.get(person)??new Set();for(const other of people)set.add(other);matesOf.set(person,set);}
+ const accounts=new Set([...matesOf.keys(),...leads.keys()]);
  for(const viewer of [...accounts].sort()){
   if(viewer===roles.owner||roles.admins.includes(viewer))continue;
-  const set=new Set(leads.get(viewer)?.keys()??[]);
-  for(const other of members)if(other.id!==viewer&&sharesDepartment(byId.get(viewer),other))set.add(other.id);
+  const same=new Set(matesOf.get(viewer)??[]);
+  same.delete(viewer);
+  const set=new Set([...leads.get(viewer)?.keys()??[],...same]);
   set.delete(viewer);
   if(set.size)sees[viewer]=[...set].sort();
+  if(same.size)mates[viewer]=[...same].sort();
  }
- return {version:1,generated_at:now,all:[roles.owner,...roles.admins],sees};
+ return {version:1,generated_at:now,all:[roles.owner,...roles.admins],sees,groups:mates};
 }
 
 /**

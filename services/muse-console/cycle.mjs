@@ -53,7 +53,7 @@ export function writeViewers({config,org,state,records,now}){
  try{writeExamFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_file_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  try{writeExamGuardFile({config,state,records,now});}catch(error){console.error(JSON.stringify({level:'error',code:'exam_guard_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
- writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
+ writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,groups:groupPeople({org,state,owner:config.roles.owner})})));
  return true;
 }
 

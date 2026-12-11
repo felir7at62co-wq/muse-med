@@ -775,12 +775,12 @@ test('a person finds the drama to claim by name, and a lead hands it on',async()
 test('a task change says what each field becomes and refuses a version someone else moved',async()=>{
  const fixture=await readFixture();
  try{
-  // A row is the page's for a lead (rights.create); a member plans nothing.
+  // A row is the page's for anyone in a group (rights.create, owner 12-11); someone in no group plans nothing.
   const user=fixture.contextOfViewer('u2');
   const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
-  const member=fixture.contextOfViewer('u3');
-  await assert.rejects(()=>abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}})
-    .get('tasks.create').plan(member,{fields:{title:'新戏'}}),error=>error.code==='forbidden');
+  const member=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  assert.match((await member.get('tasks.create').plan(fixture.contextOfViewer('u3'),{fields:{title:'新戏'}})).card,/新建任务：新戏/);
+  await assert.rejects(()=>member.get('tasks.create').plan(fixture.contextOfViewer('u4'),{fields:{title:'新戏'}}),error=>error.code==='forbidden');
   const made=await list.get('tasks.create').plan(user,{fields:{title:'新戏',episodes:12,note:'先做前六集'}});
   assert.match(made.card,/新建任务：新戏/);
   assert.match(made.card,/剧集：12/);
@@ -1111,10 +1111,10 @@ test('a candidate is started into a task row once, by whoever may add rows, and 
  try{
   const db=fixture.state(),day='2026-11-30';
   db.prepare('INSERT INTO candidates(day,line,key,position,title,data_json) VALUES(?,?,?,?,?,?)').run(day,'A','c:42',1,'盛夏芬德拉',JSON.stringify({episodes:80}));
-  const lead=fixture.contextOfViewer('u2'),member=fixture.contextOfViewer('u3');
+  const lead=fixture.contextOfViewer('u2'),nobody=fixture.contextOfViewer('u4');
   const lists=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
   await assert.rejects(()=>abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}})
-   .get('tasks.candidates.start').plan(member,{day,key:'c:42'}),error=>error.code==='forbidden');
+   .get('tasks.candidates.start').plan(nobody,{day,key:'c:42'}),error=>error.code==='forbidden','someone in no group adds no row');
   // No card (owner 2026-12-01): the account's role decides, and the row's batch is what tasks.undo takes back.
   assert.equal(shown(lists.get('tasks.candidates.start')).confirm,'none');
   const plan=await lists.get('tasks.candidates.start').plan(lead,{day,key:'c:42'});

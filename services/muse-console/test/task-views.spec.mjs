@@ -83,7 +83,7 @@ const data={
  scripts:[{id:61,title:'试行剧本初版'}],
 };
 function task(id,title,fields={},options={}){
- return {task:{id,title,version:3,gens:[],rights:[],...fields},stage:{i:1},facts:{fen:null},canAssign:true,...options};
+ return {task:{id,title,version:3,gens:[],rights:[],...fields},stage:{i:1},facts:{fen:null},canAssign:true,canDelete:true,...options};
 }
 const late=task(11,'黎明回声',{
  start:'2026-12-01',due:'2026-12-03',week:'2026-12-14',sheet:1,group:'maker-one',rights:[7,8],
@@ -95,7 +95,7 @@ const tomorrow=task(12,'布景联稿',{
 const undated=task(13,'未排日期样片',{sheet:2,week:'2026-12-21'});
 const today=task(14,'当日到期样片',{start:'2026-12-07',due:'2026-12-07',sheet:1});
 const finished=task(15,'存档样片',{start:'2026-12-02',due:'2026-12-03',sheet:2,delivered:true},
- {stage:{i:4},canAssign:false});
+ {stage:{i:4},canAssign:false,canDelete:false});
 
 const sectionLabels=html=>[...html.matchAll(/<tr class="gh"><th colspan="21" scope="rowgroup"><span>([^<]*(?:<span class="stg s\d"><i><\/i>[^<]+<\/span>)?)<small>(\d+) 部<\/small>/g)]
  .map(match=>match[1].replace(/<[^>]+>/g,'')+' '+match[2]);

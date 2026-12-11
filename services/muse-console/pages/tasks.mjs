@@ -192,7 +192,7 @@ function shownRows(ctx){
 
 /**
  * One row of the table, as the page shows it and as a cell edit sends it back.
- * @param {object} row A visible row (`task`, `stage`, `facts`, `canAssign`).
+ * @param {object} row A visible row (`task`, `stage`, `facts`, `canAssign`, `canDelete`).
  * @param {object} data The page's data (as `tasksBody` takes it).
  * @param {number} index The row's number in the table.
  * @returns {string} The `<tr>`.
@@ -211,7 +211,7 @@ function rowMenu(row,ctx,index){
  const {task}=row,{base,csrf,link}=ctx,items=[];
  if(row.canAssign)items.push(`<a class="po" href="${escape(link({open:task.id,new:null})+'#t'+task.id)}">${icon(GLYPH.expand)}展开这一行</a>`);
  items.push(`<a class="po" href="${escape(link({rail:'log',rf:task.id,peek:null,open:null,set:null})+'#t'+task.id)}">${icon(GLYPH.clock)}这一行的记录</a>`);
- if(row.canAssign)items.push(`<form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}" data-task-delete>${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="po dz" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>`);
+ if(row.canDelete)items.push(`<form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}" data-task-delete>${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="po dz" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>`);
  return `<span class="no">${number(index)}</span><details class="rm"><summary aria-label="${escape(task.title)} 这一行">${icon(GLYPH.more)}</summary><div class="tt-pop">${items.join('')}</div></details>`;
 }
 const tagChip=(tags,id)=>{const tag=id?tags.byId.get(id):null;return tag?`<span class="tg c-${tag.color}">${escape(tag.name)}</span>`:'';};
@@ -370,13 +370,13 @@ ${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name=
 <div class="ar"><span>分表</span>${tagPicks('sheet',form.sheet,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>交付</span><div class="picks"><label class="np"><input type="checkbox" name="delivered" value="1"${form.delivered?' checked':''}>交付了</label></div></div>
 <div class="pf">${row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':newProjectButton(row,'创建项目','btn sm')}<button class="btn dark" type="submit">保存</button></div></form>
-<div class="pf"><form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>
+<div class="pf">${row.canDelete?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>`:''}
 ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/again')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<select name="style" aria-label="新的风格">${tags.sets.style.filter(tag=>tag.id!==task.style).map(tag=>`<option value="${tag.id}">${escape(tag.name)}</option>`).join('')}</select><button class="btn sm add" type="submit">${icon(GLYPH.plus)}同一份剧本再做一个风格</button></form>`:''}</div>
 </dialog>`;
 }
 function newDialog(ctx){
- const {base,csrf,groups,scripts,tags,link,can,me}=ctx,form=ctx.form?.id==='new'?ctx.form.values:{};
- const choices=[...groups].filter(([lead])=>can.allGroups||lead===me);
+ const {base,csrf,groups,scripts,tags,link,can,me,mine}=ctx,form=ctx.form?.id==='new'?ctx.form.values:{};
+ const choices=[...groups].filter(([lead])=>can.allGroups||lead===me||!!mine?.has(lead));
  return `<a class="shut" href="${escape(link({new:null}))}" aria-label="关掉" tabindex="-1"></a><dialog open class="pop" aria-label="新建">
 <div class="ph"><b>新建一行</b><span class="sp"></span><a class="ib" data-task-close href="${escape(link({new:null}))}" aria-label="关掉">${icon(GLYPH.close)}</a></div>
 ${ctx.notice&&ctx.form?.id==='new'?`<p class="notice" role="alert">${escape(ctx.notice)}</p>`:''}

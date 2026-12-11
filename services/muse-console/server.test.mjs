@@ -552,22 +552,22 @@ test('lead assignments rewrite the viewers file the gateway reads',async()=>{
  const app=await serve();
  try{
   writeViewers({config:app.config,org:app.org,state:app.state,now:1});
-  // 一组 (u2, u3) open each other's pictures; 二组's u4 shares only 制作部 above them and sees neither.
-  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3'],u3:['u2']}},'colleagues of one department, never of the department above');
+  // 一组 (u2, u3) open each other's pictures and change each other's video projects; u4 is in no group (owner 12-11).
+  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3'],u3:['u2']},groups:{u2:['u3'],u3:['u2']}},'the same group, never by department');
   setLeadDepartment(app.state,{lead:'u4',department:'d1',assign:true,actor:'u1',now:2});
   writeViewers({config:app.config,org:app.org,state:app.state,now:2});
   const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
-  assert.deepEqual(file.sees,{u2:['u3'],u3:['u2'],u4:['u2','u3']},'a lead also opens the pictures of the department they lead');
+  assert.deepEqual(file.sees,{u2:['u3','u4'],u3:['u2','u4'],u4:['u2','u3']},'a lead given a department has its people in their group, and the group opens each other\'s');
  }finally{await app.close();}
 });
 
-test('the company root never makes everyone colleagues, and a sub-department sees the department above it',()=>{
- const root={id:'0',name:'企业（根部门）'},path=(...ids)=>[root,...ids.map(id=>({id,name:id}))];
- const members=[{id:'a',departmentPaths:[path('杭州','AIGC','曾佳好组')]},{id:'b',departmentPaths:[path('杭州','AIGC','曾佳好组')]},
-  {id:'c',departmentPaths:[path('杭州','AIGC','另一组')]},{id:'d',departmentPaths:[path('杭州','AIGC')]},{id:'e',departmentPaths:[[root]]}];
- const {sees}=viewersDocument({roles:{owner:'o',admins:[]},leads:new Map(),now:1,org:{members}});
- assert.deepEqual(sees,{a:['b','d'],b:['a','d'],c:['d']},'only shared departments; d works in AIGC itself, so AIGC\'s sub-departments open d\'s pictures');
- assert.equal(sees.e,undefined,'someone only under the root shares no department');
+test('the viewers file opens the same group\'s pictures and a lead\'s members\', and lists group mates; departments open nothing (owner 12-11)',()=>{
+ const groups=new Map([['g1',new Set(['a','b','d'])],['g2',new Set(['c'])],['g3',new Set(['d','e'])]]);
+ const leads=new Map([['a',new Map([['b','department'],['f','manager']])]]);
+ const file=viewersDocument({roles:{owner:'o',admins:['m']},leads,now:1,groups:new Map([...groups,['g4',new Set(['m','o'])]])});
+ assert.deepEqual(file.sees,{a:['b','d','f'],b:['a','d'],d:['a','b','e'],e:['d']},'someone in two groups opens both; c, alone in a group, only their own');
+ assert.deepEqual(file.groups,{a:['b','d'],b:['a','d'],d:['a','b','e'],e:['d']},'a lead\'s manager links give no right to change');
+ assert.deepEqual(file.all,['o','m']);
 });
 
 test('嵌入版: ?embed=card drops the sidebar and keeps doing so through a session cookie until ?embed=off',async()=>{
@@ -1475,7 +1475,7 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(!own.includes('未归项目'),'a card is a drama: what was made without one is not listed');
   assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
   const cost=html=>/<b>人间烟火小厨娘<\/b>[^]*?<span class="pjn"[^>]*>[^<]*· ((?:本组 |我 )?¥[\d.,]+)<\/span>/.exec(html)?.[1];
-  assert.deepEqual([cost(own),cost(member)],['¥7.20','我 ¥6.40'],'a card says what the drama cost, of the money the viewer may see (owner 12-11)');
+  assert.deepEqual([cost(own),cost(member)],['¥7.20','本组 ¥6.40'],'a card says what the drama cost, of the money the viewer may see: their group\'s (owner 12-11)');
   assert.match(cost(lead),/^本组 ¥/);
   const home='/console/project?p='+encodeURIComponent('人间烟火小厨娘'),page=home+'&view=overview';
   const mine=await (await app.get('c',page)).text();
@@ -1540,7 +1540,7 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
   assert.match(all,/<form class="pjq" method="get" action="\/console\/projects" role="search"><input type="search" name="q" value="" placeholder="搜项目或剧名"/);
   assert.doesNotMatch(all,/全公司|pj-places/,'the search takes the place of 全公司');
   const today=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10),shortDay=Number(today.slice(5,7))+'/'+Number(today.slice(8,10));
-  assert.match(all,new RegExp(`<b>有海报的剧</b><time datetime="${today}" title="${today} 建">${shortDay}</time></span><span class="pjpr"><span class="pjs" role="img" aria-label="资产">[^]*?<span class="pjn" title="资产图 1 张，我花费 ¥0\\.80（只算经我们网关生成的）">1 图 · 我 ¥0\\.80</span>`),'a card says the day it was made, its step, what it has made and what it cost, here the viewer\'s own money');
+  assert.match(all,new RegExp(`<b>有海报的剧</b><time datetime="${today}" title="${today} 建">${shortDay}</time></span><span class="pjpr"><span class="pjs" role="img" aria-label="资产">[^]*?<span class="pjn" title="资产图 1 张，本组花费 ¥0\\.80（只算经我们网关生成的）">1 图 · 本组 ¥0\\.80</span>`),'a card says the day it was made, its step, what it has made and what it cost, here the viewer\'s own money');
   assert.match(all,/<b>刚建的剧<\/b><time[^>]*>[^<]*<\/time><\/span><span class="pjpr"><span class="pjs" role="img" aria-label="剧本">(?:<i[^>]*><\/i>)+<b>剧本<\/b><\/span><\/span>/,'and nothing more while it has made nothing');
   // 建于 (owner 12-11): one day, or from one day to another; one end alone is that day, ends the wrong way round are swapped.
   assert.match(all,/<span class="pjd"><span>建于<\/span><input type="date" name="from" value=""[^>]*><span>–<\/span><input type="date" name="to" value=""[^>]*><\/span><button class="btn">筛选<\/button><\/form>/);
@@ -1579,15 +1579,16 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
  }finally{await app.close();}
 });
 
-test('the task table: a lead adds and assigns rows of their group, members see their group, a stale save is refused with the form, and the record undoes',async()=>{
+test('the task table: everyone in a group adds and changes its rows (owner 12-11), a stale save is refused with the form, and the record undoes',async()=>{
  const app=await serve();
  try{
   const html=async(who,path)=>(await app.get(who,path)).text();
   // u2 (组长乙) leads 一组: u2 and u3. u4 is in no group. The owner sees everything.
   assert.match(await html('c','/console/tasks'),/<h1>任务表<\/h1>/);
-  assert.doesNotMatch(await html('c','/console/tasks'),/新增一行/,'a member does not add rows');
+  assert.match(await html('c','/console/tasks'),/新增一行/,'a member adds rows to their group');
+  assert.doesNotMatch(await html('d','/console/tasks'),/新增一行/,'someone in no group adds none');
   assert.match(await html('lead','/console/tasks'),/新增一行/);
-  assert.equal((await app.post('c','/console/tasks/new',{title:'偷偷加的',back:'/console/tasks'})).status,403);
+  assert.equal((await app.post('d','/console/tasks/new',{title:'偷偷加的',back:'/console/tasks'})).status,403);
   const made=await app.post('lead','/console/tasks/new',{title:'人间烟火小厨娘',episodes:'80',back:'/console/tasks'});
   assert.equal(made.status,303);
   const id=Number(made.headers.get('location').match(/#t(\d+)$/)[1]);
@@ -1596,8 +1597,8 @@ test('the task table: a lead adds and assigns rows of their group, members see t
   const member=await html('c','/console/tasks?view=table');
   assert.ok(member.includes('人间烟火小厨娘'),'a member sees their group\'s rows');
   assert.ok(!member.includes('丁的剧'),'and not a row of no group they are on');
-  assert.ok(!member.includes(`open=${id}#t${id}"`),'a member opens no assign window');
-  assert.doesNotMatch(member.slice(member.indexOf(`<tr id="t${id}"`)),/^<tr[^]*?data-f=[^]*?<\/tr>/,'nor edits a cell');
+  assert.ok(member.includes(`open=${id}#t${id}"`),'a member opens the row\'s window');
+  assert.match(member.slice(member.indexOf(`<tr id="t${id}"`)),/^<tr[^]*?data-f=[^]*?<\/tr>/,'and edits its cells');
   assert.match(await html('lead','/console/tasks'),new RegExp(`<tr id="t${id}"[^>]*>[^]*?<td class="c-title"[^>]*? data-f="title" data-k="text" data-v="人间烟火小厨娘"`),'the lead edits the row in place');
   assert.ok((await html('own','/console/tasks?view=table')).includes('丁的剧'));
   // The lead opens the task in the viewport editor.
@@ -1624,7 +1625,7 @@ test('the task table: a lead adds and assigns rows of their group, members see t
   assert.match(log,/<aside class="rail card"/);assert.match(log,/编辑<\/span><span class="cv"><span class="note">空<\/span><i class="ar2" aria-hidden="true">→<\/i>&lt;丙&gt;/);
   const batches=[...log.matchAll(/name="batches" value="([\d,]+)"/g)].map(match=>match[1]);
   assert.ok(batches.length>=2);
-  assert.equal((await app.post('c','/console/tasks/undo',{batches:batches[0],back:'/console/tasks'})).status,403,'members only read the record');
+  assert.equal((await app.post('d','/console/tasks/undo',{batches:batches[0],back:'/console/tasks'})).status,403,'someone outside the group undoes nothing');
   assert.equal((await app.post('lead','/console/tasks/undo',{batches:batches[0],back:`/console/tasks?rail=log&rf=${id}`})).status,303);
   assert.doesNotMatch(await html('lead','/console/tasks?view=table'),/<span class="tg c-teal">水墨<\/span>/,'the style save is undone');
   assert.match(await html('lead',`/console/tasks?rail=log&rf=${id}`),/已撤回/);
@@ -1662,7 +1663,7 @@ test('a quick date edit uses the task version, preserves other assignments and s
   const path='/console/tasks/'+id,back='/console/tasks?view=table&grouping=sheet';
   assert.equal((await app.get('lead',back)).status,200);
   const before=getTask(app.state,id),changes={version:String(before.version),editDate:'due',dateValue:'2026-12-11',back};
-  assert.equal((await app.post('c',path,changes)).status,403);
+  assert.equal((await app.post('d',path,changes)).status,403);
   assert.equal((await app.post('lead',path,{...changes,editDate:'title'})).status,400);
   assert.equal((await app.post('lead',path,{version:changes.version,editDate:'due',back})).status,400);
   assert.equal((await app.post('lead',path,{...changes,dateValue:'2026-12-01'})).status,400);
@@ -1729,7 +1730,7 @@ test('the one table changes a cell in place: the row comes back with what to say
   const empty=await cell('title','');
   assert.equal(empty.status,400);assert.equal((await empty.json()).notice,'剧名不能空着，没有存。');
   assert.equal((await cell('project','别处')).status,400,'only the table\'s cells');
-  assert.equal((await cell('note','成员不改',undefined,'c')).status,403,'a member reads the row');
+  assert.equal((await cell('note','组外不改',undefined,'d')).status,403,'someone outside the group changes nothing');
   // 新增一行 and 删除 answer the same way.
   const made=await (await send('lead','/tasks/new',[['title','表里新加的']])).json();
   assert.match(made.row,/<td class="c-title"[^>]*>表里新加的<\/td>/);assert.equal(made.toast.text,'已新增《表里新加的》');
@@ -2355,10 +2356,10 @@ test('上传剧本: from 剧本库 a script enters the library unselected and li
   assert.equal(second.ok,true);assert.match(second.row,/组长乙组已选/);assert.equal(typeof second.task,'number');
   assert.equal(getScript(app.state,second.id).script.claim.group,'u2');assert.equal(getScript(app.state,id).script.claim.group,'u2','one drama, one hold');
   assert.deepEqual(live(),[['《买来的剧》','u2','upload']],'an upload that selects is the group\'s own script');
-  // From 任务表: a member may not; a lead adds it held for their group with its row, and goes back to that row.
+  // From 任务表: someone in no group may not; a lead adds it held for their group with its row, and goes back to that row.
   assert.match(await (await app.get('lead','/console/scripts?upload=tasks')).text(),/name="entry" value="tasks">[^]*?<h2>上传到任务表/);
   assert.match(await (await app.get('lead','/console/tasks')).text(),/<a class="po" href="\/console\/scripts\?upload=tasks#upload">上传剧本<\/a>/,'上传剧本 is one of 新增一行\'s ways');
-  assert.equal((await app.post('c','/console/scripts/upload',{entry:'tasks',title:'排期的剧',text,source:'purchase',rid:'d'.repeat(24)})).status,403);
+  assert.equal((await app.post('d','/console/scripts/upload',{entry:'tasks',title:'排期的剧',text,source:'purchase',rid:'d'.repeat(24)})).status,403);
   const planned=await json('lead',{entry:'tasks',title:'排期的剧',text,source:'shell',rid:'e'.repeat(24)});
   assert.equal(planned.status,200);
   const row=await planned.json();
@@ -2418,10 +2419,12 @@ test('actions refuse what the pages refuse, with a status, whoever calls them (t
   assert.throws(()=>releaseDrama(ctx('u4'),{id:1}),{status:403},'another group\'s member does not release it');
   assert.throws(()=>shelveDrama(ctx('u3'),{id:1,archive:true}),{status:403});
   assert.throws(()=>withdrawFinal(ctx('u3'),{id:1}),{status:403});
-  assert.throws(()=>createTaskRow(ctx('u3'),{fields:{title:'x'}}),{status:403},'members add no rows');
+  assert.throws(()=>createTaskRow(ctx('u4'),{fields:{title:'x'}}),{status:403},'someone in no group adds no rows');
   assert.throws(()=>changeTag(ctx('u3'),{action:'new',set:'style',name:'n',color:'blue'}),{status:403});
   createTaskRow(ctx('u2'),{fields:{title:'组长加的',group:'u4'}});
   assert.equal(app.state.prepare("SELECT group_lead FROM tasks WHERE title='组长加的'").get().group_lead,'u2','a lead\'s row is their own group\'s');
+  createTaskRow(ctx('u3'),{fields:{title:'组员加的',group:'u4'}});
+  assert.equal(app.state.prepare("SELECT group_lead FROM tasks WHERE title='组员加的'").get().group_lead,'u2','and a member\'s their own group\'s (owner 12-11)');
   assert.throws(()=>editScriptEpisode(ctx('u3'),{id:99,order:1,content:'y',version:1}),{status:404});
  }finally{await app.close();}
 });
@@ -3970,6 +3973,25 @@ test('a new drama asks 剧名, its video model, 清晰度, 尺寸 and 时长 (ow
  }finally{await app.close();}
 });
 
+test('the same group opens each other\'s dramas and sees each other\'s money on them; someone in no group only their own and those they are put on (owner 12-11)',async()=>{
+ const jobs=[{id:'g1',account:'u2',project:'组长的剧',purpose:'asset',fen:100,outputs:[{ref:'go_'+'7'.repeat(24)+'_0',kind:'image'}],ago:9000},
+  {id:'g2',account:'u3',project:'组长的剧',purpose:'asset',fen:50,outputs:[{ref:'go_'+'8'.repeat(24)+'_0',kind:'image'}],ago:8000},
+  {id:'g3',account:'u4',project:'没组的剧',purpose:'asset',fen:200,outputs:[{ref:'go_'+'9'.repeat(24)+'_0',kind:'image'}],ago:7000}];
+ const app=await serve({jobs});
+ try{
+  const cost=(html,name)=>new RegExp(`<b>${name}</b>[^]*?<span class="pjn"[^>]*>[^<]*· ((?:本组 |我 )?¥[\\d.,]+)</span>`).exec(html)?.[1];
+  const cards=async who=>(await app.get(who,'/console/projects')).text();
+  // u2 (组长乙) leads 一组 with u3; u4 is in no group.
+  const member=await cards('c'),nobody=await cards('d');
+  assert.equal(cost(member,'组长的剧'),'本组 ¥1.50','a member opens the lead\'s drama and sees the group\'s money on it');
+  assert.ok(!member.includes('没组的剧'));
+  assert.equal(cost(nobody,'没组的剧'),'我 ¥2.00');
+  assert.ok(!nobody.includes('组长的剧'),'someone in no group opens only their own');
+  createTask(app.state,{actor:'u0',fields:{title:'组长的剧',group:'u2',editor:'u4'},now:1});
+  assert.ok((await cards('d')).includes('组长的剧'),'and a drama they are put on');
+ }finally{await app.close();}
+});
+
 test('a drama\'s card and head say what it cost through our gateway, and the head lists who made its pictures and videos (owner 12-11)',async()=>{
  const jobs=[{id:'s1',account:'u3',project:'花钱的剧',purpose:'asset',fen:120,outputs:[{ref:'go_'+'1'.repeat(24)+'_0',kind:'image'}],ago:9000},
   {id:'s2',account:'u3',project:'花钱的剧',kind:'video',fen:500,ago:8000},
@@ -3986,9 +4008,9 @@ test('a drama\'s card and head say what it cost through our gateway, and the hea
   assert.deepEqual(rows.map(row=>row.slice(1)),[['视频 2','至少 ¥9.00'],['图 1 · 视频 1','¥6.20']],'most money first, with what each made');
   assert.match(own,/只算经我们网关生成的，剧变网页上生成的不在里面 · <a href="\/console\/project\?p=%E8%8A%B1%E9%92%B1%E7%9A%84%E5%89%A7&amp;view=overview">生成记录<\/a>/);
   assert.match(await html('own','/console/projects'),/<span class="pjn" title="[^"]*花费 至少 ¥15\.20（只算经我们网关生成的）">[^<]*· 至少 ¥15\.20<\/span>/);
-  // A member sees who took part, but only their own money.
+  // A member sees who took part, but only their group's money; u4 is in no group.
   const member=await html('c',assets);
-  assert.match(member,/popovertarget="pj-spend">我的花费 ¥6\.20<\/button>/);
+  assert.match(member,/popovertarget="pj-spend">本组花费 ¥6\.20<\/button>/);
   assert.deepEqual([...member.matchAll(/<span class="pjsf">([^<]*)<\/span>/g)].map(match=>match[1]),['¥6.20','—']);
  }finally{await app.close();}
 });

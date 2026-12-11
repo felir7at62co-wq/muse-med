@@ -8,7 +8,7 @@
  *   are in its group, are its 负责人 or a member, or started it.
  */
 import {manages} from './access.mjs';
-import {groupsOf,groupOfReader,projectOpener} from './taskdata.mjs';
+import {groupsOf,groupOfReader,projectOpener,projectScope} from './taskdata.mjs';
 import {placementOf} from './placement.mjs';
 import {listProjects,projectOrigins} from './projects.mjs';
 import {todayOf} from './tasks.mjs';
@@ -29,7 +29,7 @@ export function projectTableOf(ctx){
  const records=ctx.records(),origins=new Map(projectOrigins(records).map(item=>[item.name,item]));
  addMissingProjects(ctx.state,origins.values());
  const opens=projectOpener(ctx),facts=new Map(listProjects(records,{scope:{all:true,sees:null},state:ctx.state}).projects.map(item=>[item.name,item]));
- const mine=listProjects(records,{scope:ctx.scope,state:ctx.state,opens}),seen=new Map(mine.projects.map(item=>[item.name,item]));
+ const mine=listProjects(records,{scope:projectScope(ctx),state:ctx.state,opens}),seen=new Map(mine.projects.map(item=>[item.name,item]));
  const place=groupsOf(ctx),groupOf=groupOfReader(place),placement=placementOf(ctx);
  const choices=statusChoices(ctx.state),today=todayOf(ctx.now),me=ctx.me.id,all=manages(ctx.scope);
  const rows=[];

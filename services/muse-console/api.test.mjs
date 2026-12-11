@@ -447,7 +447,7 @@ test('Muse reads the task table and its record under the page\'s rules',async()=
   const read=async(token,path)=>(await app.api(token,path)).json();
   const member=await read('tok-c','tasks');
   assert.equal(member.version,2);assert.deepEqual(member.rows.map(row=>row.title),['一组的剧'],'a member sees their group\'s rows');
-  assert.equal(member.rows[0].canEdit,false);
+  assert.equal(member.rows[0].canEdit,true,'a member changes their group\'s rows (owner 12-11)');
   assert.deepEqual(member.rows[0].stage,{name:'待排'});assert.equal(member.rows[0].editor,'u3');
   assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
   const lead=await read('tok-lead','tasks');
@@ -482,9 +482,9 @@ test('task card edits use page permissions and appear on the task page and in it
   assert.deepEqual(rows.map(row=>[row.id,row.canEdit]),[[own,true],[assigned,false]]);
   const prepare=(token,id,version,fields)=>app.api(token,'muse/prepare',{}, {ability:'tasks.edit',id,version,fields});
   const commit=(token,plan)=>app.api(token,'muse/commit',{}, {token:plan});
-  const denied=await taskCardAnswer(await prepare('tok-c',own,1,{note:'不可写'}),403);
-  assert.deepEqual(denied,{error:'forbidden'});
-  assert.deepEqual(await taskCardAnswer(await prepare('tok-lead',assigned,1,{note:'不可写'}),403),denied);
+  const denied=await taskCardAnswer(await prepare('tok-lead',assigned,1,{note:'不可写'}),403);
+  assert.deepEqual(denied,{error:'forbidden'},'a row of no group the lead is only on');
+  await taskCardAnswer(await prepare('tok-c',own,1,{note:'组员也能写'}),200);
   const missing=await taskCardAnswer(await prepare('tok-lead',hidden,1,{note:'不可写'}),404);
   assert.deepEqual(missing,{error:'not_found'});
   assert.deepEqual(await taskCardAnswer(await prepare('tok-lead',hidden+1,1,{note:'不可写'}),404),missing);

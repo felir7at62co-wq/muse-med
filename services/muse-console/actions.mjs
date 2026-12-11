@@ -11,7 +11,7 @@
 import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript,lineageReader} from './scripts.mjs';
-import {groupsOf,groupOfReader,rightsOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
+import {groupsOf,groupOfReader,rightsOf,rowGroupOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry,fillCategory,SYSTEM} from './script-origins.mjs';
 import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
 import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
@@ -232,7 +232,7 @@ export function uploadScriptFor(ctx,{entry,title,text,source,drama,rid,into=null
  let group=null;
  if(entry==='tasks'){
   if(!rightsOf(ctx,place).create)throw refuse('forbidden',403);
-  group=admin?named:place.headed;
+  group=admin?named:rowGroupOf(ctx,place,named);
   if(!group||!place.groups.has(group))throw refuse('group_required',400);
  }else{
   if(!admin&&!mine)throw refuse('forbidden',403);
@@ -389,7 +389,7 @@ export function editableTaskRow(ctx,id){
 export function createTaskRow(ctx,{fields}){
  const {place,rights,checks}=taskPlace(ctx);
  if(!rights.create)throw refuse('forbidden',403);
- return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:place.headed},now:ctx.now,checks});
+ return createTask(ctx.state,{actor:ctx.me.id,fields:rights.allGroups?fields:{...fields,group:rowGroupOf(ctx,place,fields.group)},now:ctx.now,checks});
 }
 /**
  * Undo log entries the viewer may undo. If any would put a stopped account back on a task, the whole undo is refused.
@@ -462,7 +462,7 @@ export function changeTag(ctx,{action,id,set,name,color,to}){
  throw refuse('invalid',400);
 }
 /**
- * Delete a row the viewer assigns (owner 12-11: the task table is each group's list of dramas). When no live row works on
+ * Delete a row the viewer may delete (owner 12-11: the task table is each group's list of dramas; `MEMBERS_DELETE`). When no live row works on
  * its drama any more, the drama is put back: free in the library for anyone to select. A row made by uploading its
  * script (`via` 'upload') deletes the group's own script too: the drama is archived, out of the library's list. The
  * task log keeps the row, and undoing the deletion (`undoTaskEntries`) brings all of it back.
@@ -472,6 +472,7 @@ export function changeTag(ctx,{action,id,set,name,color,to}){
  */
 export function deleteTaskRow(ctx,{id}){
  const {rights}=taskPlace(ctx),task=assignable(ctx,rights,id);
+ if(!rights.deletes(task))throw refuse('forbidden',403);
  return transaction(ctx.state,()=>({...deleteTask(ctx.state,{id:task.id,actor:ctx.me.id,now:ctx.now}),...leaveDrama(ctx,task)}));
 }
 // A row just deleted puts its drama back when no live row works on it any more, and archives it when it was the
@@ -492,9 +493,9 @@ function leaveDrama(ctx,task){
  * @returns {{id:number,batch:number}} The new row.
  */
 export function againTaskRow(ctx,{id,style}){
- const {place,rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id);
+ const {rights,checks}=taskPlace(ctx),task=assignable(ctx,rights,id);
  if(!rights.create)throw refuse('forbidden',403);
- return createTask(ctx.state,{actor:ctx.me.id,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:rights.allGroups?task.group:place.headed,style:style??''},now:ctx.now,checks,from:task.id});
+ return createTask(ctx.state,{actor:ctx.me.id,fields:{title:task.title,novel:task.novel,episodes:task.episodes,rights:task.rights,sheet:task.sheet,script:task.script,group:task.group,style:style??''},now:ctx.now,checks,from:task.id});
 }
 /**
  * Save a row's changed fields and new tags together under the row's version check.

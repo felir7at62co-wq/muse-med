@@ -363,10 +363,10 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.equal(leads.has('u2'),false);
   assert.equal(app.state.prepare('SELECT monthly_fen FROM quotas WHERE account=?').get('u3').monthly_fen,1000);
   assert.equal(groupQuotas(app.state).get('u2').fen,5000);
-  // Scope, the viewers file and the role agree: u2 sees only themself (and their department's pictures), managers all.
+  // Scope and the role agree: u2 sees only themself, managers all; the viewers file opens the same group's pictures.
   assert.equal(app.ctxOf('lead').scope.role,'member');
   assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
-  assert.ok(!(viewers().sees.u2??[]).includes('u4'),'u4 is in another department: u2 no longer opens their pictures');
+  assert.ok((viewers().sees.u2??[]).includes('u4'),'u4 stays in u2\'s group: u2 still opens their pictures (owner 12-11)');
   assert.equal((await app.get('adm','/console/usage/person?id=u4')).status,200);
   // 缺组长 wherever the group's name shows.
   assert.match(await (await app.get('own','/console/admin')).text(),/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>组长乙组（缺组长）<\/b>/);
@@ -394,7 +394,7 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.deepEqual(share(),before,'the retired entry writes nothing');
   // The task table: the new lead assigns the group's rows.
   assert.equal(rightsOf(app.ctxOf('c'),groupsOf(app.ctxOf('c'))).assigns({group:'u2'}),true);
-  assert.equal(rightsOf(app.ctxOf('lead'),groupsOf(app.ctxOf('lead'))).assigns({group:'u2'}),false);
+  assert.equal(rightsOf(app.ctxOf('lead'),groupsOf(app.ctxOf('lead'))).assigns({group:'u2'}),true,'and u2, still in the group, changes its rows too (owner 12-11)');
   // 撤回 puts the group back without a lead.
   const batch=Number(/batch=(\d+)/.exec(taken.headers.get('location'))[1]);
   undoPeopleChange(app.ctxOf('own'),{batch});
