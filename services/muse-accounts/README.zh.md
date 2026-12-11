@@ -235,6 +235,34 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 **连接器保活**（`connector-keepalive.mjs`，独立的命令；[`muse-connector-keepalive.timer`](../../deploy/gateway/README.zh.md#connector-keepalive) 以网关用户每 15 分钟在线上发版的目录里跑一次）：把每个账号存着的消耗和剧壳 token 过一遍。每个 `ready` 的消耗 token 调一次 `getInfo`；RuoYi 的登录在最后 20 分钟里用过就会续期，所以一直有效。剧壳 token 续不了：自带的 `exp` 还没到就不发，只记下还剩几小时；已经过了或看不出到期时间的，发一次测试。对方回 401，或 nexus 回 `code: 401`，只把测过的那一版标成 `expired`，原因写「对方说 token 无效或已过期（连接器保活）」；这期间重新存过的 token 不动。不是 `ready` 的、解不开的、地址是明文 http 而 `MUSE_CONNECTOR_PLAINTEXT_ALLOWED` 没列它的，都不发。它用网关的连接器设置，不往 `calls.sqlite` 记调用，到期前不提醒；每个 token 输出一行 `[connector-keepalive]` JSON（只有账号编号前 6 位，没有 token），最后一行是各结果的计数。退出码 0 表示没有调用失败，1 表示有调用失败或 token 解不开，2 表示设置不对或没有钥匙。
 
+## MCP 的门和智能体怎么登录
+
+外面的智能体（Claude Code、Codex 这类）经一个 MCP 的门 `POST /api/muse/mcp` 用 Muse 的生成服务。人只在智能体里填这个地址；智能体打开网关上的一个浏览器页面，本人用飞书登录并点允许，浏览器再回到智能体。没有人复制令牌。门和登录都要 `MUSE_MCP_DOOR=on` 才开，还要有生成中转；默认关着，门回 503 `mcp_not_configured`，登录的几个地址不存在。
+
+**登录**（`agent-oauth.mjs`）走 MCP 的授权流程，即带 PKCE 的 OAuth 2.1，网关自己当授权服务器，issuer 是公开地址。智能体都是公开客户端：不发密钥，也不收密钥，所以只有门读 `Authorization` 头。
+
+- `GET /.well-known/oauth-protected-resource` 和 `GET /.well-known/oauth-protected-resource/api/muse/mcp` 回答去哪里登录（RFC 9728）；门的 401 指向第二个。`GET /.well-known/oauth-authorization-server` 列出下面几个地址（RFC 8414）。
+- `POST /oauth/register` 登记一个智能体（RFC 7591）：它的 `client_name` 和 1 到 10 个 `redirect_uris`，每个要么是 `https`，要么是 `localhost`、`127.0.0.1` 或 `[::1]` 上的 `http`。回 201，带 `client_id`（`mac_…`）和 `token_endpoint_auth_method: "none"`。每个来源地址每分钟 20 次。
+- `GET /oauth/authorize` 是浏览器页面。参数是 `response_type=code`、`client_id`、`redirect_uri`（要和登记的一模一样；本机地址的端口可以不同）、`code_challenge` 加 `code_challenge_method=S256`，另可带 `state`、`scope`、`resource`。智能体没登记过或回跳地址没登记过，就停在我们的页面上；别的错都带着 `error` 回到智能体。页面上唯一的登录方式是飞书（`/auth/feishu/start`，登完回到等着的这次请求）；然后页面写出智能体的名字、浏览器要回到的主机和智能体能做什么，本人点「允许」或「拒绝」（`POST /oauth/authorize`，只收本站发来的）。一次等着的请求留 10 分钟，只能回答一次。浏览器带着 `code`、`state`、`iss` 回去，或带 `error=access_denied`。
+- `POST /oauth/token` 用授权码（一分钟内、只能用一次、要带它的 `code_verifier`）换 `{access_token, token_type, expires_in, refresh_token, scope}`，带 `grant_type=refresh_token` 时续期。错误是 OAuth 的 `{error, error_description}`：`invalid_grant`、`invalid_client`、`invalid_target`、`unsupported_grant_type`。同一个授权码被拿来用第二次，它第一次换出的连接就结束。`POST /oauth/revoke` 用两种凭据里的任意一个结束连接（RFC 7009）。
+
+谁能允许智能体，是 `agent-access.mjs` 里 `mayConnectAgents` 这一个函数：账号没有停用，并且有核实过的飞书身份。门上每个请求都会再查一遍这条。
+
+**连接**（`agent-access.mjs`）：允许一个智能体就建一条连接，带一个范围 `gen.read`。通行凭据（`maa_…`）一小时有效；续期凭据（`mar_…`）用来换下一对，每换一次自己也换掉。被换掉的续期凭据在一分钟内还能再换一次，照顾同一个智能体的两个进程同时续期；过后再拿出来用，整条连接就结束。网关只存 SHA-256 摘要，放在账号文件旁边的 `agent-access/agent-access.sqlite`（`MUSE_AGENT_ACCESS_DB` 可以另指地方；目录 0700，文件 0600）；凭据不进日志，也不进报错。连接绑着允许时账号的 revision，所以账号被停用、退出所有设备、改密码或重置密码都会让它结束。智能体自己退出，或者 30 天没有续期，连接也结束。每个账号最多 50 条，满了以后最久没用的那条让位。等人回答的请求和没用掉的授权码只在内存里，网关重启只会让登录到一半的智能体重来一次。现在还没有页面列出一个人的连接；库里已经有 `list` 和 `disconnect`。
+
+**门**（`gen-mcp.mjs`）：MCP 的 Streamable HTTP，在登录检查之前用普通 JSON 回答：不认 Cookie，没有 SSE，`GET` 和 `DELETE` 回 405，通知回 202，批量回 400。只认 `Authorization: Bearer <通行凭据>`；别的一律 401 `{code: "unauthorized", reason}`，带 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/muse/mcp", scope="gen.read"`，送了凭据的再加 `error="invalid_token"`，从不说原因。连接没有工具要的范围时回 403，带 `error="insufficient_scope"`。`Origin` 不是公开地址的回 403。两代协议都接：握手的几版 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize`；不发也不要会话号），和不握手的 `2026-07-28`（`server/discover`；`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 这几个头要和正文对得上，错误 `-32020`、`-32022`）。工具的名字、参数、说明，和服务端 `instructions` 里那段简短的工作方法，都出自这个文件，所以改它们不用发客户端。
+
+工具都是只读，以连接所属账号的身份，走网页接口现成的读法（`gen-relay.mjs` 的 `read`，`credit-http.mjs` 的 `me`）。门自己没有价格、权限或账本的逻辑，也不开任何库。
+
+| 工具 | 回什么 |
+| --- | --- |
+| `gen_models` | `GET /api/muse/gen/models` 的生成模型和价格；`kind` 只看一类。 |
+| `gen_jobs` | 这个账号自己的任务，筛选条件同 `GET /api/muse/gen/jobs`（`state`、`kind`、`project`、`q`、`from`、`to`、`limit`、`cursor`）。没有 `who`。 |
+| `gen_job` | 按 `job_id` 查这个账号自己的一条任务；带 `links: true` 时每个成品多一个签名链接。别人的任务读出来是 `not_found`。 |
+| `account_balance` | `{balance, quota}`：`GET /api/muse/credit/me` 的余额，和 `GET /api/muse/gen/quota` 的生成额度。 |
+
+工具里的拒绝是带 `isError: true` 和 `structuredContent: {code, reason}` 的结果；不认识的工具是 JSON-RPC `-32602`。每条连接每分钟最多 120 次工具调用（`rate_limited`），请求正文最大 256 KiB，出错时日志里只有 `[muse-mcp]` 加一个代码。提交生成、花钱、知识库都还没有放到这个门后面。
+
 ## Release inputs
 
 网关开始监听后，启动日志写一行，分别说明网关和模型中转用的是 systemd 传来的套接字（inherited socket）还是自己占的端口（own port），行末是实际回环端口。隔离部署检查可设置 `MUSE_PORT=0`，由操作系统分配可用端口。

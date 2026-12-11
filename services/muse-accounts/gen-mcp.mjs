@@ -1,0 +1,267 @@
+/**
+ * The generation MCP door (`POST /api/muse/mcp`): Muse's generation service for any agent a person connected by signing
+ * in (agent-oauth.mjs). Owner, 12-11: generation moves to the server and opens over MCP, so every agent uses the same door
+ * and a server update needs no client release. This first step is read-only: models and prices, the person's own jobs and
+ * outputs, and their money. Nothing here submits a generation or moves money.
+ *
+ * Tools only: their names, parameters and descriptions live in `TOOLS` below and clients read them on connect. Each tool
+ * answers through the same code as the HTTP route of the same name (`relay.read`, `credit.me`), so the door adds no second
+ * set of permissions, limits or figures.
+ *
+ * The wire follows the MCP specification (modelcontextprotocol.io), Streamable HTTP with plain JSON answers:
+ *   * a request answers `application/json`; a notification answers 202 with no body; GET and DELETE answer 405, the
+ *     documented reply of a server without a push stream; one message per POST (no batches);
+ *   * both eras are served, because a client of one era cannot reach a server that speaks only the other (the
+ *     specification's compatibility matrix). An `initialize` request, or a request without the modern marks, gets the
+ *     handshake revisions (2024-11-05 to 2025-11-25). A request with an `Mcp-Method` header or a protocol version in
+ *     `params._meta` gets revision 2026-07-28: no handshake, `server/discover`, the request headers checked against the
+ *     body, and `resultType` (with `ttlMs` and `cacheScope` on cacheable results);
+ *   * no session id is issued in either era and the door keeps no state per connection.
+ *
+ * Every request carries `Authorization: Bearer <access credential>` (agent-access.mjs); anything else answers 401 without
+ * saying why, and the 401 names where an agent signs in (agent-oauth.mjs `doorChallenge`). An `Origin` header that is not
+ * this site answers 403.
+ */
+import {DEFAULT_SCOPE} from './agent-access.mjs';
+import {doorChallenge} from './agent-oauth.mjs';
+
+const MODERN='2026-07-28';
+const HANDSHAKE=Object.freeze(['2025-11-25','2025-06-18','2025-03-26','2024-11-05']);
+const SUPPORTED=Object.freeze([MODERN,...HANDSHAKE]);
+const META_VERSION='io.modelcontextprotocol/protocolVersion',META_CAPABILITIES='io.modelcontextprotocol/clientCapabilities',META_SERVER='io.modelcontextprotocol/serverInfo';
+/** Largest request body the door reads; the gateway stops reading one byte past it. */
+export const MCP_MAX_BODY=256*1024;
+const LIST_TTL_MS=300000,CALLS_PER_MINUTE=120;
+
+const PARSE_ERROR=-32700,INVALID_REQUEST=-32600,METHOD_NOT_FOUND=-32601,INVALID_PARAMS=-32602,HEADER_MISMATCH=-32020,UNSUPPORTED_VERSION=-32022;
+
+const SERVER_INFO=Object.freeze({name:'muse-gen',title:'Muse 生成服务',version:'1.0.0'});
+/** The working method every client gets with the tool list. Clients cut long instructions (Claude Code at 4096 characters), so this stays short. */
+export const INSTRUCTIONS=[
+ '这是 Muse 生成服务（出图、出视频）的门。你是某个人用飞书登录后连上来的，查到的都是这个人自己的东西。',
+ '现在开放的都是只读工具，不花钱：',
+ '- gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。',
+ '- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。',
+ '- account_balance：余额和本月额度。',
+ '钱的单位：名字以 _fen 结尾的是分，yuan 或 yuan_per_unit 是元。任务的 cost.state：estimated 是估算，exact 是已结算，unpriced 是没有价格，refunded 是已退回。',
+ '提交生成（出图、出视频）还没有在这个门上开放；用户要出图出视频，请他在 Muse 或管理台里做。',
+].join('\n');
+
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const JOB_STATES=['queued','running','done','failed','canceled','uncertain'],JOB_KINDS=['image','video','upscale','erase'];
+
+/** A tool call that cannot be answered: the model reads the code and the Chinese reason and can correct itself. */
+class ToolRefusal extends Error{
+ constructor(code,reason){super(code);this.code=code;this.reason=reason;}
+}
+const refuse=(code,reason)=>new ToolRefusal(code,reason);
+// A read's HTTP-shaped answer as a tool value: any status but 200 is a refusal with the route's own code and reason.
+const settled=outcome=>{
+ if(outcome.status===200)return outcome.value;
+ throw refuse(String(outcome.value?.code??'failed'),String(outcome.value?.reason??'这次没查到，请稍后再试'));
+};
+// Arguments are checked here the way the schema states them; the route behind the tool checks values again.
+function checked(args,schema){
+ if(!plain(args))throw refuse('invalid_request','参数要是一个 JSON 对象');
+ for(const key of Object.keys(args))if(!Object.hasOwn(schema.properties,key))throw refuse('invalid_request',`不认识的参数 ${key}`);
+ for(const key of schema.required??[])if(args[key]===undefined)throw refuse('invalid_request',`缺少参数 ${key}`);
+ for(const [key,value] of Object.entries(args)){
+  const rule=schema.properties[key];
+  const ok=rule.type==='string'?typeof value==='string'&&value.length<=(rule.maxLength??Infinity)&&(!rule.enum||rule.enum.includes(value))
+   :rule.type==='integer'?Number.isSafeInteger(value)&&value>=(rule.minimum??-Infinity)&&value<=(rule.maximum??Infinity)
+   :rule.type==='boolean'?typeof value==='boolean':false;
+  if(!ok)throw refuse('invalid_request',`参数 ${key} 不对：${rule.description}`);
+ }
+ return args;
+}
+
+const READ_ONLY=Object.freeze({readOnlyHint:true,openWorldHint:false});
+/**
+ * The tools, in the order clients list them. `run(args, context)` answers the structured value; `context` is
+ * `{session:{id}, relay, credit}` where `relay.read` and `credit.me` are the gateway's own reads.
+ */
+const TOOLS=[
+ {
+  name:'gen_models',title:'模型和价格',annotations:READ_ONLY,
+  description:'查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。每个模型有价格（price：单位、单价、算法说明）、现在通不通（status）、能出的比例、分辨率、时长，和近期成功率（stats）。估价和选模型之前先查。',
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+   kind:{type:'string',enum:JOB_KINDS,description:'只看一类：image、video、upscale 或 erase；不填看全部'},
+  }},
+  async run(args,{session,relay}){
+   const all=settled(await relay.read('models',{},session));
+   return args.kind?{[args.kind]:all[args.kind]??null}:all;
+  },
+ },
+ {
+  name:'gen_jobs',title:'我的生成任务',annotations:READ_ONLY,
+  description:'查这个人自己的生成任务，新的在前。每条有任务号 job_id、状态 state、模型、项目、花费 cost、出错原因 error、成品 outputs（成品编号和尺寸）。不填时间查最近 7 天，一次最多跨 31 天。结果里的 next 不为空时还有下一页，把它原样放进 cursor 再查。',
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+   state:{type:'string',enum:JOB_STATES,description:'只看一种状态：queued、running、done、failed、canceled、uncertain'},
+   kind:{type:'string',enum:JOB_KINDS,description:'只看一类：image、video、upscale 或 erase'},
+   project:{type:'string',maxLength:100,description:'只看一个项目，填项目名，最多 100 个字'},
+   q:{type:'string',maxLength:50,description:'在提示词开头里找这段字，最多 50 个字'},
+   from:{type:'string',maxLength:40,description:'开始时间，带时区，例如 2026-12-01T00:00:00+08:00'},
+   to:{type:'string',maxLength:40,description:'结束时间，带时区，例如 2026-12-11T23:59:59+08:00'},
+   limit:{type:'integer',minimum:1,maximum:50,description:'一页几条，1 到 50，默认 20'},
+   cursor:{type:'string',maxLength:400,description:'上一页结果里的 next，原样填回；换了筛选条件要从第一页重新查'},
+  }},
+  async run(args,{session,relay}){
+   const search=new URLSearchParams();
+   for(const [key,value] of Object.entries(args))search.set(key,String(value));
+   return settled(await relay.read('jobs',{search},session));
+  },
+ },
+ {
+  name:'gen_job',title:'一条生成任务',annotations:READ_ONLY,
+  description:'查这个人自己的一条生成任务：状态、进度、提示词开头、模型、花费、出错原因和当时可换的模型、成品。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。',
+  inputSchema:{type:'object',additionalProperties:false,required:['job_id'],properties:{
+   job_id:{type:'string',maxLength:40,description:'任务号，gen_jobs 结果里的 job_id，样子是 gj_ 加 24 位十六进制'},
+   links:{type:'boolean',description:'true 时给每个成品一个临时下载链接'},
+  }},
+  async run(args,{session,relay}){
+   const job=settled(await relay.read('job',{id:args.job_id},session));
+   if(!args.links||!job.outputs.length)return job;
+   const {items}=settled(await relay.read('links',{refs:job.outputs.map(output=>output.ref)},session));
+   const byRef=new Map(items.map(item=>[item.ref,item.ok?{url:item.url,expires_at:item.expires_at,mime:item.mime,bytes:item.bytes}:{unavailable:item.reason}]));
+   return {...job,outputs:job.outputs.map(output=>({...output,link:byRef.get(output.ref)??{unavailable:'签名链接暂时出不来，请稍后再试'}}))};
+  },
+ },
+ {
+  name:'account_balance',title:'余额和额度',annotations:READ_ONLY,
+  description:'查这个人的钱：balance 是余额（total_fen 一共分到多少、used_fen 已用加已预留、left_fen 还剩多少，单位都是分；by_kind 是按种类的花费；days_left 是按近 7 天的花法估还能用几天），quota 是本月生成额度（limit_fen 上限、used_fen 已用、left_fen 还剩、blocked 为 true 时生成已被停，reason 是原因）。哪一项是 null 表示这个环境没开那一项。',
+  inputSchema:{type:'object',additionalProperties:false,properties:{}},
+  async run(_args,{session,relay,credit}){
+   return {balance:credit?credit.me(session.id):null,quota:settled(await relay.read('quota',{},session))};
+  },
+ },
+];
+const LISTED=Object.freeze(TOOLS.map(({name,title,description,inputSchema,annotations})=>Object.freeze({name,title,description,inputSchema,annotations})));
+const BY_NAME=new Map(TOOLS.map(tool=>[tool.name,tool]));
+
+// An `Mcp-Name` header value: plain, or `=?base64?<base64 of the UTF-8 name>?=` for names a header cannot carry.
+function headerName(value){
+ const encoded=/^=\?base64\?([A-Za-z0-9+/=_-]*)\?=$/.exec(value);
+ return encoded?Buffer.from(encoded[1],'base64').toString('utf8'):value;
+}
+
+/**
+ * Create the door.
+ * @param {object} options `{access, accounts, relay, credit?, publicOrigin, now?, onWarn?}`: the connection store
+ *  (agent-access.mjs `verify`), the account store, the generation relay (gen-relay.mjs `read`), the money routes
+ *  (credit-http.mjs `me`; without them a balance reads null), and this site's origin.
+ * @returns {(request:{method:string, headers:object, body:string})=>Promise<{status:number, headers:object, body:string|null}>} The handler.
+ */
+export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date.now,onWarn=()=>{}}){
+ if(!access||!accounts||!relay)throw Error('The MCP door needs the agent connections, the accounts and the generation relay');
+ const json={'content-type':'application/json; charset=utf-8','cache-control':'no-store'};
+ const out=(status,value,extra={})=>({status,headers:{...json,...extra},body:value===null?null:JSON.stringify(value)});
+ const result=(id,value)=>({jsonrpc:'2.0',id,result:value});
+ const fault=(id,code,message,data)=>({jsonrpc:'2.0',id:id??null,error:{code,message,...data===undefined?{}:{data}}});
+ const unsupported=(id,requested)=>out(400,fault(id,UNSUPPORTED_VERSION,'Unsupported protocol version',{supported:SUPPORTED,requested}));
+
+ // Calls per connection in the current minute; reads behind a tool keep their own per-account limits.
+ const calls=new Map();
+ function admit(grantId){
+  const time=now();
+  for(const [key,entry] of calls)if(time-entry.start>=60000)calls.delete(key);
+  const entry=calls.get(grantId)??{start:time,count:0};calls.set(grantId,entry);
+  return ++entry.count<=CALLS_PER_MINUTE;
+ }
+
+ /** Run one tool. @returns {Promise<object>} A `tools/call` result without `resultType`. @throws {Error} `unknownTool` for a name not in the table. */
+ async function call(name,args,context){
+  const tool=BY_NAME.get(name);
+  if(!tool)throw Object.assign(Error('Unknown tool'),{unknownTool:true});
+  const failed=(code,reason)=>({content:[{type:'text',text:JSON.stringify({code,reason})}],structuredContent:{code,reason},isError:true});
+  // A tool names the scope it needs with `scope`; the read tools need the default one.
+  const scope=tool.scope??DEFAULT_SCOPE;
+  if(!context.scopes.has(scope))throw Object.assign(Error('Insufficient scope'),{insufficientScope:scope});
+  if(!admit(context.grantId))return failed('rate_limited','查得太快了，请过一分钟再试');
+  try{
+   const value=await tool.run(checked(args??{},tool.inputSchema),context);
+   return {content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value};
+  }catch(error){
+   if(error instanceof ToolRefusal)return failed(error.code,error.reason);
+   onWarn(`tool ${name} failed: ${String(error?.code??error?.name??'error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,40)}`);
+   return failed('failed','这次没查到，请稍后再试');
+  }
+ }
+
+ // Revision 2026-07-28: every request names its version and method in headers that must match the body.
+ async function modern(message,headers,context){
+  const id=message.id,params=message.params,meta=plain(params)&&plain(params._meta)?params._meta:{};
+  const headerVersion=headers['mcp-protocol-version'],headerMethod=headers['mcp-method'];
+  if(headerVersion===undefined||headerMethod===undefined)return out(400,fault(id,HEADER_MISMATCH,`Header mismatch: the ${headerVersion===undefined?'MCP-Protocol-Version':'Mcp-Method'} header is missing`));
+  if(typeof meta[META_VERSION]!=='string'||!plain(meta[META_CAPABILITIES]))return out(400,fault(id,INVALID_PARAMS,`Invalid params: params._meta needs ${META_VERSION} and ${META_CAPABILITIES}`));
+  if(headerVersion!==meta[META_VERSION])return out(400,fault(id,HEADER_MISMATCH,'Header mismatch: the MCP-Protocol-Version header does not match the version in params._meta'));
+  if(headerVersion!==MODERN)return unsupported(id,String(headerVersion).slice(0,40));
+  if(headerMethod!==message.method)return out(400,fault(id,HEADER_MISMATCH,'Header mismatch: the Mcp-Method header does not match the method in the body'));
+  const done=value=>out(200,result(id,{resultType:'complete',...value}));
+  if(message.method==='server/discover')return done({supportedVersions:SUPPORTED,capabilities:{tools:{}},_meta:{[META_SERVER]:SERVER_INFO},instructions:INSTRUCTIONS,ttlMs:LIST_TTL_MS,cacheScope:'public'});
+  if(message.method==='tools/list'){
+   if(params.cursor!==undefined)return out(200,fault(id,INVALID_PARAMS,'Invalid params: this list has one page and issues no cursor'));
+   return done({tools:LISTED,ttlMs:LIST_TTL_MS,cacheScope:'public'});
+  }
+  if(message.method==='tools/call'){
+   const name=params.name;
+   if(typeof name!=='string')return out(200,fault(id,INVALID_PARAMS,'Invalid params: params.name is required'));
+   if(headers['mcp-name']===undefined)return out(400,fault(id,HEADER_MISMATCH,'Header mismatch: the Mcp-Name header is missing'));
+   if(headerName(String(headers['mcp-name']))!==name)return out(400,fault(id,HEADER_MISMATCH,'Header mismatch: the Mcp-Name header does not match params.name'));
+   try{return done(await call(name,params.arguments,context));}
+   catch(error){if(error.unknownTool)return out(200,fault(id,INVALID_PARAMS,`Unknown tool: ${name.slice(0,80)}`));throw error;}
+  }
+  return out(404,fault(id,METHOD_NOT_FOUND,`Method not found: ${message.method.slice(0,80)}`));
+ }
+
+ // The handshake revisions: `initialize` settles the version; later requests are served the same with or without it.
+ async function handshake(message,context){
+  const id=message.id,params=plain(message.params)?message.params:{};
+  if(message.method==='initialize'){
+   const requested=params.protocolVersion;
+   return out(200,result(id,{protocolVersion:HANDSHAKE.includes(requested)?requested:HANDSHAKE[0],capabilities:{tools:{}},serverInfo:SERVER_INFO,instructions:INSTRUCTIONS}));
+  }
+  if(message.method==='ping')return out(200,result(id,{}));
+  if(message.method==='tools/list'){
+   if(params.cursor!==undefined)return out(200,fault(id,INVALID_PARAMS,'Invalid params: this list has one page and issues no cursor'));
+   return out(200,result(id,{tools:LISTED}));
+  }
+  if(message.method==='tools/call'){
+   if(typeof params.name!=='string')return out(200,fault(id,INVALID_PARAMS,'Invalid params: params.name is required'));
+   try{return out(200,result(id,await call(params.name,params.arguments,context)));}
+   catch(error){if(error.unknownTool)return out(200,fault(id,INVALID_PARAMS,`Unknown tool: ${params.name.slice(0,80)}`));throw error;}
+  }
+  return out(200,fault(id,METHOD_NOT_FOUND,`Method not found: ${message.method.slice(0,80)}`));
+ }
+
+ return async function handle({method,headers={},body}={}){
+  if(headers.origin!==undefined&&headers.origin!==publicOrigin)return out(403,fault(null,INVALID_REQUEST,'Origin not allowed'));
+  // Only `Bearer` and one credential opens the door; any other shape of the header is no credential at all.
+  const token=/^Bearer ([A-Za-z0-9_-]{1,200})$/.exec(String(headers.authorization??''))?.[1];
+  const holder=token===undefined?null:access.verify(token,accounts);
+  // The 401 tells an agent where to sign in (agent-oauth.mjs); it does not say why a credential was refused.
+  if(!holder)return out(401,{code:'unauthorized',reason:'还没有登录，或者登录已经失效。请在智能体里重新连接 Muse，用飞书登录。'},{'www-authenticate':doorChallenge(publicOrigin,token===undefined?{}:{error:'invalid_token'})});
+  if(method!=='POST')return {status:405,headers:{allow:'POST','cache-control':'no-store'},body:null};
+  if(typeof body!=='string'||body.length>MCP_MAX_BODY)return out(413,fault(null,INVALID_REQUEST,'Request too large'));
+  let message;
+  try{message=JSON.parse(body);}catch{return out(400,fault(null,PARSE_ERROR,'Parse error'));}
+  if(Array.isArray(message))return out(400,fault(null,INVALID_REQUEST,'Invalid request: send one message per POST; batches are not supported'));
+  if(!plain(message)||message.jsonrpc!=='2.0'||typeof message.method!=='string')return out(400,fault(plain(message)&&['string','number'].includes(typeof message.id)?message.id:null,INVALID_REQUEST,'Invalid JSON-RPC request'));
+  // A notification is accepted and needs no answer in either era.
+  if(message.id===undefined||message.id===null)return {status:202,headers:{'cache-control':'no-store'},body:null};
+  if(!['string','number'].includes(typeof message.id))return out(400,fault(null,INVALID_REQUEST,'Invalid JSON-RPC request'));
+  if(message.params!==undefined&&!plain(message.params))return out(400,fault(message.id,INVALID_PARAMS,'Invalid params: params must be an object'));
+  const context={grantId:holder.grantId,scopes:holder.scopes,session:{id:holder.account.id},relay,credit};
+  const version=headers['mcp-protocol-version'];
+  const marked=headers['mcp-method']!==undefined||message.params?._meta?.[META_VERSION]!==undefined;
+  try{
+   if(message.method!=='initialize'&&(marked||version===MODERN))return await modern({...message,params:message.params??{}},headers,context);
+   // A version header this door does not know, on a request without the modern marks: neither era can serve it.
+   if(message.method!=='initialize'&&version!==undefined&&!HANDSHAKE.includes(version))return unsupported(message.id,String(version).slice(0,40));
+   return await handshake(message,context);
+  }catch(error){
+   // The connection was not allowed what this tool needs: the agent asks the person again, for that scope.
+   if(error.insufficientScope)return out(403,{code:'insufficient_scope',reason:'这个连接没有被允许做这件事，请在智能体里重新连接 Muse'},{'www-authenticate':doorChallenge(publicOrigin,{error:'insufficient_scope',scope:error.insufficientScope})});
+   throw error;
+  }
+ };
+}

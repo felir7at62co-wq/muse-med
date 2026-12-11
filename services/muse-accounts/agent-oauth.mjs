@@ -1,0 +1,252 @@
+/**
+ * How an outside agent signs in to the generation MCP door (`/api/muse/mcp`, gen-mcp.mjs): the MCP authorization flow
+ * (modelcontextprotocol.io, "Authorization": OAuth 2.1 with PKCE), served by the gateway itself.
+ *
+ * Owner, 12-11: a person types only the door's address into the agent; the agent opens a browser page here, the person
+ * signs in with Feishu and allows the agent, and the browser goes back to the agent. Nobody copies a token.
+ *
+ *   * `GET /.well-known/oauth-protected-resource` (also with `/api/muse/mcp` appended) says where to sign in (RFC 9728);
+ *     the door's 401 points at it (`doorChallenge`).
+ *   * `GET /.well-known/oauth-authorization-server` lists the endpoints below (RFC 8414). The issuer is this site's origin.
+ *   * `POST /oauth/register` registers an agent: its name and where the browser may go back to (RFC 7591). Agents are
+ *     public clients: no secret is issued and none is accepted.
+ *   * `GET /oauth/authorize` is the browser page. Its only sign-in is Feishu (the gateway's existing `/auth/feishu/start`,
+ *     which comes back here through `returnPath`); a signed-in person who may connect agents (agent-access.mjs
+ *     `mayConnectAgents`) is asked to allow or refuse. `POST /oauth/authorize` is that answer.
+ *   * `POST /oauth/token` trades the one-minute authorization code, with its PKCE verifier, for the connection's
+ *     credentials, and later renews them. `POST /oauth/revoke` ends the connection (RFC 7009).
+ *
+ * Only `/api/muse/mcp` reads an `Authorization` header. Requests that are waiting for a person and codes that are waiting
+ * for an agent live in memory: a gateway restart drops them and the agent starts over.
+ */
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import {AGENT_SCOPES,DEFAULT_SCOPE,mayConnectAgents} from './agent-access.mjs';
+
+/** The door's path; the resource every credential is issued for is this site's origin followed by it. */
+export const MCP_PATH='/api/muse/mcp';
+const RESOURCE_PATHS=['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource'+MCP_PATH];
+const SERVER_PATH='/.well-known/oauth-authorization-server';
+const METHODS=Object.freeze({[RESOURCE_PATHS[0]]:['GET'],[RESOURCE_PATHS[1]]:['GET'],[SERVER_PATH]:['GET'],'/oauth/register':['POST'],'/oauth/authorize':['GET','POST'],'/oauth/token':['POST'],'/oauth/revoke':['POST']});
+const REQUEST_TTL_MS=600000,CODE_TTL_MS=60000,MAX_WAITING=2000,MAX_BODY=16384,MAX_REDIRECTS=10,NAME_MAX=80;
+const ID=/^[A-Za-z0-9_-]{43}$/,VERIFIER=/^[A-Za-z0-9._~-]{43,128}$/;
+const LOOPBACK=new Set(['localhost','127.0.0.1','[::1]']);
+const pageHeaders={'content-type':'text/html; charset=utf-8','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+const digest=value=>createHash('sha256').update(value).digest();
+
+/**
+ * The `WWW-Authenticate` value the door answers 401 and 403 with: where an agent finds the sign-in, and the scope to ask for.
+ * @param {string} publicOrigin This site's origin.
+ * @param {{error?:'invalid_token'|'insufficient_scope', scope?:string}} [options] The OAuth error to name, and the scope needed.
+ * @returns {string} The header value.
+ */
+export function doorChallenge(publicOrigin,{error,scope=DEFAULT_SCOPE}={}){
+ return `Bearer ${error?`error="${error}", `:''}resource_metadata="${publicOrigin}${RESOURCE_PATHS[1]}", scope="${scope}"`;
+}
+
+/**
+ * Where a browser may be sent back to after the person answers: an https address, or an http address on this computer
+ * (localhost, 127.0.0.1 or [::1], any port), without a fragment or credentials.
+ * @param {unknown} value The address an agent registered or presented.
+ * @returns {{url:URL, loopback:boolean}|null} The parsed address, or null when it is not acceptable.
+ */
+export function redirectTarget(value){
+ if(typeof value!=='string'||value.length>2048||value.includes('#'))return null;
+ let url;try{url=new URL(value);}catch{return null;}
+ if(url.username||url.password)return null;
+ if(url.protocol==='https:')return {url,loopback:false};
+ return url.protocol==='http:'&&LOOPBACK.has(url.hostname)?{url,loopback:true}:null;
+}
+
+// A registered address matches exactly. An agent on this computer picks its port when it starts (RFC 8252 7.3), so two
+// loopback addresses match when everything but the port is the same.
+function sameRedirect(registered,presented){
+ if(registered===presented)return true;
+ const a=redirectTarget(registered),b=redirectTarget(presented);
+ return !!a&&!!b&&a.loopback&&b.loopback&&a.url.hostname===b.url.hostname&&a.url.pathname===b.url.pathname&&a.url.search===b.url.search;
+}
+
+// The scopes a request is offered: the ones it asked for that exist, else the default.
+function offered(scope){
+ const asked=[...new Set((scope??'').split(' '))].filter(name=>Object.hasOwn(AGENT_SCOPES,name));
+ return (asked.length?asked:[DEFAULT_SCOPE]).join(' ');
+}
+
+/**
+ * Create the sign-in routes.
+ * @param {object} options `{access, accounts, publicOrigin, session, originOK, rate, form, reply, page, escape, feishuEnabled, mayConnect?, now?, random?}`:
+ *  the connection store (agent-access.mjs), the account store, this site's origin, and the gateway's own helpers: `session(req)`
+ *  reads the browser sign-in, `originOK(req,true)` holds for a same-origin POST, `rate(req,type,limit)` counts per address and
+ *  minute, `form(req,max)` reads a form body, `reply(res,status,text,headers)` answers, `page(title,body,true)` renders a site
+ *  page and `escape` escapes HTML. `feishuEnabled` says whether `/auth/feishu/start` exists.
+ * @returns {{handle(req:object,res:object,path:string):Promise<boolean>, returnPath(id:unknown):string|undefined, resource:string}}
+ *  `handle` answers the routes above and returns false for any other path; `returnPath` is where a finished Feishu sign-in
+ *  goes back to for a waiting request, or undefined when the id is not one.
+ */
+export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
+ if(!access||!accounts||!publicOrigin)throw Error('The agent sign-in needs the connection store, the accounts and the public origin');
+ const resource=publicOrigin+MCP_PATH;
+ // Requests waiting for a person, codes waiting for an agent, and codes already traded (a second trade ends that connection).
+ const waiting=new Map(),codes=new Map(),spent=new Map();
+ const key=value=>digest(value).toString('hex');
+ function prune(){const at=now();for(const map of [waiting,codes,spent])for(const [id,entry] of map)if(entry.expiresAt<=at)map.delete(id);}
+ const find=id=>{prune();return typeof id==='string'&&ID.test(id)?waiting.get(id):undefined;};
+ const json=(res,status,value,extra={})=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8',...extra});
+ const refuse=(res,status,error,description)=>json(res,status,{error,error_description:description});
+ const show=(res,status,body)=>reply(res,status,page('MUSE',body,true),pageHeaders);
+ const problem=(res,status,message)=>show(res,status,`<h1>智能体没有连上</h1><p>${message}</p>`);
+ const single=(fields,name)=>{const values=fields.getAll(name);return values.length===1?values[0]:values.length===0?undefined:null;};
+ // The address the browser goes back to the agent at, with the answer and this issuer (RFC 9207).
+ function back(redirectUri,answer){
+  const url=new URL(redirectUri);
+  for(const [name,value] of Object.entries(answer))if(typeof value==='string')url.searchParams.set(name,value);
+  url.searchParams.set('iss',publicOrigin);return url.href;
+ }
+ // A rendered first-party page starts the next navigation: the SameSite=Strict sign-in cookie rides along, and the page's
+ // form-action policy does not stop a navigation to the agent's own address.
+ function forward(res,href,message,label){
+  const to=escape(href);
+  show(res,200,`<h1>MUSE</h1><p>${message}</p><p><a href="${to}">${label} →</a></p><meta http-equiv="refresh" content="0;url=${to}">`);
+ }
+
+ function begin(res,url){
+  const fields=url.searchParams,client=access.client(single(fields,'client_id'));
+  if(!client){problem(res,400,'这个智能体没有在 Muse 登记过，或者登记已经过期。请在智能体里删掉 Muse 这个连接，再重新添加一次。');return;}
+  const given=single(fields,'redirect_uri'),redirectUri=given===undefined&&client.redirectUris.length===1?client.redirectUris[0]:given;
+  if(typeof redirectUri!=='string'||!redirectTarget(redirectUri)||!client.redirectUris.some(registered=>sameRedirect(registered,redirectUri))){problem(res,400,'智能体给的回跳地址和它登记的不一样，已经拦下。请在智能体里重新连接。');return;}
+  // From here the agent is known and its address checked, so a refusal goes back to the agent.
+  const state=single(fields,'state'),stateOK=state===undefined||typeof state==='string'&&state.length<=2048;
+  const fail=(error,description)=>reply(res,303,'',{location:back(redirectUri,{error,error_description:description,...stateOK?{state}:{}})});
+  if(!stateOK){fail('invalid_request','state must appear once and be at most 2048 characters');return;}
+  if(single(fields,'response_type')!=='code'){fail('unsupported_response_type','response_type must be code');return;}
+  const challenge=single(fields,'code_challenge');
+  if(typeof challenge!=='string'||!ID.test(challenge)||single(fields,'code_challenge_method')!=='S256'){fail('invalid_request','PKCE is required: code_challenge with code_challenge_method=S256');return;}
+  const target=single(fields,'resource'),scope=single(fields,'scope');
+  if(target===null||target!==undefined&&target!==resource){fail('invalid_target','resource must be '+resource);return;}
+  if(scope===null){fail('invalid_request','scope must appear once');return;}
+  prune();
+  if(waiting.size>=MAX_WAITING){problem(res,503,'现在发起连接的人太多，请过几分钟再回到智能体里重新连接。');return;}
+  const id=random(32).toString('base64url');
+  waiting.set(id,{client,redirectUri,state,challenge,scope:offered(scope),expiresAt:now()+REQUEST_TTL_MS});
+  forward(res,'/oauth/authorize?request='+id,'正在打开连接智能体的页面。','继续');
+ }
+
+ function ask(req,res,id){
+  const request=find(id);
+  if(!request){problem(res,410,'这次连接请求已经过期（10 分钟内有效）或已经用过。请回到智能体里重新连接。');return;}
+  const current=session(req),agent=escape(request.client.name);
+  if(!current||!mayConnect(current.account)){
+   if(!feishuEnabled){problem(res,503,'这个环境没有开飞书登录，智能体暂时连不上。');return;}
+   show(res,200,`<h1>连接智能体</h1><p>智能体「<strong>${agent}</strong>」想连接你的 Muse。请先用飞书登录。</p>${current?'<p>现在登录的这个账号没有绑定飞书，不能连接智能体。</p>':''}<p><a class="feishu-login" href="/auth/feishu/start?desktop_login=${id}">使用飞书登录</a></p><small>登录后会回到这个页面，由你决定允许还是拒绝。</small>`);
+   return;
+  }
+  const target=redirectTarget(request.redirectUri),host=escape(target.url.host);
+  const where=target.loopback?`你这台电脑上的程序（<strong>${host}</strong>）。这台电脑上别的程序也可能用这个名字，只有你刚刚自己在智能体里点了连接，才点允许。`:`网站 <strong>${host}</strong>。不认识这个网站就点拒绝。`;
+  const can=request.scope.split(' ').map(name=>`<li>${escape(AGENT_SCOPES[name])}</li>`).join('');
+  show(res,200,`<h1>允许这个智能体连接 Muse 吗？</h1><p>它自己报的名字：<strong>${agent}</strong></p><p>允许后会回到：${where}</p><p>允许后它能替你（${escape(current.account.username)}）：</p><ul>${can}</ul>`
+   +`<form action="/oauth/authorize" method="post"><input type="hidden" name="request" value="${id}"><button name="decision" value="allow">允许</button> <button name="decision" value="deny">拒绝</button></form>`
+   +'<small>连上以后想断开：在智能体里退出 Muse 这个连接。</small>');
+ }
+
+ async function decide(req,res){
+  if(!originOK(req,true)){reply(res,403);return;}
+  const fields=await form(req,MAX_BODY),id=fields.get('request'),request=find(id);
+  // Consumed before anything else, so one page answers once.
+  if(request)waiting.delete(id);
+  if(!request){problem(res,410,'这次连接请求已经过期或已经回答过。请回到智能体里重新连接。');return;}
+  const current=session(req);
+  if(!current||!mayConnect(current.account)){problem(res,403,'登录已经失效。请回到智能体里重新连接。');return;}
+  if(fields.get('decision')!=='allow'){forward(res,back(request.redirectUri,{error:'access_denied',state:request.state}),'已拒绝，这个智能体没有连上。','回到智能体');return;}
+  const code=random(32).toString('base64url');
+  codes.set(key(code),{clientId:request.client.id,redirectUri:request.redirectUri,challenge:request.challenge,scope:request.scope,accountId:current.account.id,revision:current.account.revision,expiresAt:now()+CODE_TTL_MS});
+  access.touchClient(request.client.id);
+  forward(res,back(request.redirectUri,{code,state:request.state}),'已允许。正在回到智能体，之后这个页面可以关掉。','回到智能体');
+ }
+
+ const issued=(res,pair)=>json(res,200,{access_token:pair.access,token_type:'Bearer',expires_in:pair.expiresIn,refresh_token:pair.refresh,scope:pair.scope},{pragma:'no-cache'});
+ async function token(req,res){
+  const fields=await form(req,MAX_BODY),client=access.client(single(fields,'client_id'));
+  if(!client){refuse(res,400,'invalid_client','unknown client_id; register again');return;}
+  const target=single(fields,'resource');
+  if(target===null||target!==undefined&&target!==resource){refuse(res,400,'invalid_target','resource must be '+resource);return;}
+  const type=single(fields,'grant_type');
+  if(type==='authorization_code'){
+   const code=single(fields,'code'),name=typeof code==='string'&&ID.test(code)?key(code):undefined,entry=name===undefined?undefined:codes.get(name);
+   if(!entry){
+    // A code traded twice means two parties held it: the connection the first trade made ends.
+    const first=name===undefined?undefined:spent.get(name);
+    if(first){spent.delete(name);access.end(first.grantId);}
+    refuse(res,400,'invalid_grant','the authorization code is unknown, expired or already used');return;
+   }
+   codes.delete(name);
+   const verifier=single(fields,'code_verifier'),redirectUri=single(fields,'redirect_uri'),account=accounts.get(entry.accountId);
+   if(entry.expiresAt<=now()||entry.clientId!==client.id||redirectUri!==undefined&&redirectUri!==entry.redirectUri
+    ||typeof verifier!=='string'||!VERIFIER.test(verifier)||!timingSafeEqual(digest(verifier),Buffer.from(entry.challenge,'base64url'))
+    ||!mayConnect(account)||account.revision!==entry.revision){refuse(res,400,'invalid_grant','the authorization code does not match this request');return;}
+   const pair=access.connect(account,client.id,entry.scope);
+   spent.set(name,{grantId:pair.grantId,expiresAt:now()+REQUEST_TTL_MS});
+   issued(res,pair);return;
+  }
+  if(type==='refresh_token'){
+   const pair=access.renew(single(fields,'refresh_token'),client.id,accounts);
+   if(!pair){refuse(res,400,'invalid_grant','the refresh token is unknown, expired or no longer valid; sign in again');return;}
+   issued(res,pair);return;
+  }
+  refuse(res,400,'unsupported_grant_type','grant_type must be authorization_code or refresh_token');
+ }
+
+ async function register(req,res){
+  if(!rate(req,'agent-register',20)){refuse(res,429,'temporarily_unavailable','too many registrations; try again in a minute');return;}
+  const chunks=[];let size=0;
+  for await(const chunk of req){size+=chunk.length;if(size>MAX_BODY){refuse(res,413,'invalid_client_metadata','the registration is too large');return;}chunks.push(chunk);}
+  let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{body=null;}
+  if(body===null||typeof body!=='object'||Array.isArray(body)){refuse(res,400,'invalid_client_metadata','send a JSON object');return;}
+  const uris=body.redirect_uris;
+  if(!Array.isArray(uris)||uris.length<1||uris.length>MAX_REDIRECTS||!uris.every(redirectTarget)){refuse(res,400,'invalid_redirect_uri',`redirect_uris must hold 1 to ${MAX_REDIRECTS} addresses, each https, or http on localhost, 127.0.0.1 or [::1]`);return;}
+  if(body.grant_types!==undefined&&!(Array.isArray(body.grant_types)&&body.grant_types.includes('authorization_code'))
+   ||body.response_types!==undefined&&!(Array.isArray(body.response_types)&&body.response_types.includes('code'))){refuse(res,400,'invalid_client_metadata','only the authorization code flow is offered');return;}
+  const given=typeof body.client_name==='string'?[...body.client_name.replace(/[\x00-\x1f\x7f]/g,' ').trim()].slice(0,NAME_MAX).join(''):'';
+  const client=access.registerClient({name:given||'没有报名字的智能体',redirectUris:[...new Set(uris)]});
+  if(!client){refuse(res,503,'temporarily_unavailable','registration is full; try again later');return;}
+  // Whatever the agent asked for, it is registered as a public client: no secret, PKCE at the token endpoint.
+  json(res,201,{client_id:client.id,client_id_issued_at:Math.floor(client.created_at/1000),client_name:client.name,redirect_uris:client.redirectUris,
+   token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:Object.keys(AGENT_SCOPES).join(' ')});
+ }
+
+ const resourceMetadata={resource,authorization_servers:[publicOrigin],scopes_supported:Object.keys(AGENT_SCOPES),bearer_methods_supported:['header'],resource_name:'Muse'};
+ const serverMetadata={issuer:publicOrigin,authorization_endpoint:publicOrigin+'/oauth/authorize',token_endpoint:publicOrigin+'/oauth/token',
+  registration_endpoint:publicOrigin+'/oauth/register',revocation_endpoint:publicOrigin+'/oauth/revoke',
+  response_types_supported:['code'],response_modes_supported:['query'],grant_types_supported:['authorization_code','refresh_token'],
+  code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],revocation_endpoint_auth_methods_supported:['none'],
+  scopes_supported:Object.keys(AGENT_SCOPES),authorization_response_iss_parameter_supported:true};
+
+ return {
+  resource,
+  returnPath(id){return find(id)?'/oauth/authorize?request='+id:undefined;},
+  async handle(req,res,path){
+   const methods=METHODS[path];
+   if(!Object.hasOwn(METHODS,path))return false;
+   if(!methods.includes(req.method)){reply(res,405,'',{allow:methods.join(', ')});return true;}
+   if(!rate(req,'agent-oauth',300)){reply(res,429,'请稍后再试',{'retry-after':'60'});return true;}
+   try{
+    if(RESOURCE_PATHS.includes(path))json(res,200,resourceMetadata);
+    else if(path===SERVER_PATH)json(res,200,serverMetadata);
+    else if(path==='/oauth/register')await register(req,res);
+    else if(path==='/oauth/token')await token(req,res);
+    else if(path==='/oauth/revoke'){
+     // RFC 7009: the answer is the same whether or not the credential was known.
+     access.revokeCredential(single(await form(req,MAX_BODY),'token'));json(res,200,{});
+    }else if(req.method==='POST')await decide(req,res);
+    else{
+     const url=new URL(req.url,publicOrigin);
+     if(url.searchParams.has('request'))ask(req,res,single(url.searchParams,'request'));else begin(res,url);
+    }
+   }catch(error){
+    if(res.headersSent){res.destroy();return true;}
+    if(error?.status===413){refuse(res,413,'invalid_request','the request is too large');return true;}
+    console.error('[muse-agent-oauth] request failed: '+String(error?.code??error?.name??'error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,40));
+    refuse(res,500,'server_error','the sign-in service failed; try again');
+   }
+   return true;
+  },
+ };
+}

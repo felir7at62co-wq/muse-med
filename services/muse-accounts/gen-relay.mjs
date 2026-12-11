@@ -1324,6 +1324,35 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    }
   },
   /**
+   * Answer one read for another door on this gateway (gen-mcp.mjs) through the route's own code, so it has the same views, permissions and per-account limits.
+   * `what` is `models`, `quota`, `jobs` (`search` is the route's query, without `who`), `job` (`id`; only the account's own job, anyone else's reads as missing)
+   * or `links` (`refs`; signed links as `POST media` answers them).
+   * @param {string} what The read.
+   * @param {{id?:string, search?:URLSearchParams, refs?:string[]}} input Its input.
+   * @param {{id:string}} session The account that reads.
+   * @returns {Promise<{status:number, value:object}>} The route's status and JSON answer; a refusal is `{code, reason}` under its status.
+   */
+  async read(what,{id,search=new URLSearchParams(),refs}={},session){
+   let outcome;const answer=(status,value)=>{outcome={status,value};};
+   try{
+    if(what==='models')await modelList(session,answer);
+    else if(what==='quota')await quotaView(session,answer);
+    else if(what==='jobs'){if(search.has('who'))throw invalid('查询参数 who 不对');await listJobs(search,session,answer);}
+    else if(what==='job'){
+     const row=/^gj_[0-9a-f]{24}$/.test(id)?store.get(id):undefined;
+     if(!row||row.account_id!==session.id)throw new HttpError(404,'not_found','没有这条生成记录');
+     await getJob(id,session,answer);
+    }
+    // `media` reads its JSON from the request, so the refs travel as a request body.
+    else if(what==='links')await media({headers:{'content-type':'application/json'},async*[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({refs}));}},session,answer);
+    else throw new HttpError(404,'not_found','接口不存在');
+   }catch(error){
+    if(!(error instanceof HttpError))throw error;
+    return {status:error.status,value:{code:error.code,reason:error.reason}};
+   }
+   return outcome;
+  },
+  /**
    * Where a completed job's output is stored, for the knowledge base's copy (kb-assets-http.mjs). No account check: the caller holds the service token.
    * @param {string} ref A `go_` output ref.
    * @returns {{key:string, kind:string}|undefined} The storage key and kind, or undefined when the job is not done, the ref is unknown or the file was removed.

@@ -40,6 +40,9 @@ import {openStore,validId} from './store.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs,SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 import {createKbMcp} from './kb-mcp.mjs';
+import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
+import {openAgentAccessStore} from './agent-access.mjs';
+import {createAgentOAuth} from './agent-oauth.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
 import {verifyPersonalRoot} from './kb-personal.mjs';
 import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
@@ -156,6 +159,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  if(!Number.isSafeInteger(asrRequestRatePerMinute)||asrRequestRatePerMinute<=0)throw Error('Invalid ASR request rate');
   function authorizeKbToken(token){const grant=kbAccessTokens.get(token);if(!grant)return null;const active=sessionStore.get(grant.sessionToken),account=active&&store.get(active.id);if(!active||!account||account.disabled||account.revision!==active.revision||active.id!==grant.accountId||active.expiry<=now()||grant.expiry<=now()){kbAccessTokens.delete(token);return null;}return {account,mode:'account'};}
   const kbEndpoint=kb?.vaultRoot&&typeof kb.secret==='string'&&kb.secret.length>=32?createKbMcp({vaultRoot:kb.vaultRoot,personalRoot:kb.personalRoot,accounts:store,secret:kb.secret,documentGrants:kb.documentGrants,portfolioReaders:kb.portfolioReaders,authorize:authorizeKbToken,embedder:kb.embedder,vectors:kb.vectors,semanticWeight:kb.semanticWeight,semanticFloor:kb.semanticFloor,onWarn:message=>console.error('[muse-kb]',message)}):null;
+ // The generation MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
+ let genMcp=null,agentOAuth=null;
  async function maintenance(){if(!maintenanceFile)return false;try{await access(maintenanceFile);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
  function workspaceMutation(path){return /^\/api\/workspace[./](create|delete|rename|update|change|insertBefore)(?:\/|$)/.test(decodeURIComponent(path));}
  const validWebSearchSession=s=>{const current=sessionStore.get(s.token),account=current&&store.get(current.id);return !!current&&current.id===s.id&&current.expiry>now()&&!!account&&!account.disabled&&account.revision===current.revision;};
@@ -243,7 +248,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  function responseHeaders(h,target){const result={...h};delete result['set-cookie'];if(result.location){const u=new URL(result.location,target);if(u.origin===target.origin)result.location=u.pathname+u.search+u.hash;}return result;}
  const renderLoginPage=(register,continuation,consent)=>loginPage(register,continuation,!!feishuLoginOptions.config,feishuLoginOptions.config?.appType,consent,{selfRegistration,devOnlyAdmin});
  const desktopLogin=createDesktopLogin({...desktopLoginOptions,publicOrigin,store,sessionStore,sessionTtlMs,cookieName,session,originOK,rate,form,reply,html,page,loginPage:renderLoginPage,escape,feishuEnabled:!!feishuLoginOptions.config,feeIssuers:productionFees,now});
- const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session,sessionStore,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:desktopLogin.returnPath,desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
+ const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session,sessionStore,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:id=>agentOAuth?.returnPath(id)??desktopLogin.returnPath(id),desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
  const workbenchLogin=createWorkbenchLogin({clients:workbenchClients,publicOrigin,session,sessionStore,store,now,rate,form,reply,page,escape,cookieName});
  const server=httpServer??http.createServer();
  server.on('request',async(req,res)=>{try{
@@ -254,6 +259,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(!mount&&(path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/'))){reply(res,410,JSON.stringify({ok:false,error:'Bot task proposals and the production board were retired'}),{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});return;}
   if(await feishuLogin.handle(req,res,path))return;
   if(await desktopLogin.handle(req,res,path))return;
+  // An agent's sign-in to the MCP door: its discovery documents, registration, the allow page and the credential exchange.
+  if(!mount&&agentOAuth&&await agentOAuth.handle(req,res,path))return;
   if(asrStorage&&await asrStorage.handle(req,res))return;
   if(!mount&&await marketRoute(req,res,{market,path,currentSession:()=>session(req),originOK:required=>originOK(req,required),rate:limit=>rate(req,'market',limit),store,reply,admissionStopped}))return;
   // The formal Muse spider for the site header, a byte copy of apps/web/public/muse-med-logo.png.
@@ -292,6 +299,17 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    const chunks=[];let size=0,tooLarge=false;
    for await(const chunk of req){size+=chunk.length;if(size>2*1024*1024+1){tooLarge=true;break;}chunks.push(chunk);}
    const result=tooLarge?{status:413,headers:{'content-type':'application/json'},body:null}:await kbEndpoint({method:req.method,headers:req.headers,body:Buffer.concat(chunks).toString('utf8')});
+   reply(res,result.status,result.body??'',result.headers);
+   return;
+  }
+  // Machine entry point for generation over MCP (gen-mcp.mjs). Like the knowledge base's it is answered before the session gate:
+  // an agent presents the credential its sign-in issued (agent-access.mjs), which is not a session and is never looked up as one.
+  if(!mount&&path==='/api/muse/mcp'){
+   if(!genMcp){reply(res,503,JSON.stringify({code:'mcp_not_configured',reason:'这个环境还没有开 MCP 的门'}),{'content-type':'application/json; charset=utf-8'});return;}
+   if(!rate(req,'mcp',300)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
+   const chunks=[];let size=0,tooLarge=false;
+   for await(const chunk of req){size+=chunk.length;if(size>MCP_MAX_BODY){tooLarge=true;break;}chunks.push(chunk);}
+   const result=await genMcp({method:req.method,headers:req.headers,body:tooLarge?null:Buffer.concat(chunks).toString('utf8')});
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
@@ -610,6 +628,17 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   }catch{reject(503);}
  });
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);});
+ /**
+  * Open the generation MCP door and the sign-in agents reach it by. Without the generation relay both stay closed.
+  * @param {{access:object}} options The connection store (agent-access.mjs).
+  * @returns {{door:boolean}} Whether the door opened.
+  */
+ server.openAgentDoor=({access})=>{
+  if(!genRelay?.read)return {door:false};
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,session,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  genMcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,now,onWarn:message=>console.error('[muse-mcp]',message)});
+  return {door:true};
+ };
  server.stopAdmission=()=>{admissionStopped=true;genRelay?.stopAdmission();};server.closeFeishuLogin=()=>feishuLogin.close();server.closeWebSearch=()=>webSearch.close();server.closeFeishuOrganization=()=>feishuOrgSync?.close();server.closeNativeJubian=()=>nativeJubianHttp.close();return server;
 }
 
@@ -853,6 +882,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
  const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ // The generation MCP door and the sign-in agents reach it by (owner 12-11) open only with MUSE_MCP_DOOR=on. A connection store
+ // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
+ if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');
+ if(process.env.MUSE_MCP_DOOR==='on'){
+  try{
+   const agentAccess=await openAgentAccessStore(process.env.MUSE_AGENT_ACCESS_DB||join(dirname(accountFile),'agent-access','agent-access.sqlite'));
+   process.once('exit',()=>{try{agentAccess.close();}catch{/* the process is ending */}});
+   console.log('[muse-mcp] agent connections ready; the MCP door is '+(accountServer.openAgentDoor({access:agentAccess}).door?'open':'closed: the generation relay is unavailable'));
+  }catch(error){console.error('[muse-mcp] agent connection store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
+ }
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});
  let sweepInterval,orgTimer;
  installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);jubianClips?.stop();}});

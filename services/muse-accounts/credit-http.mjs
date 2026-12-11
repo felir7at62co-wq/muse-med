@@ -50,15 +50,18 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   return scope.all||wallet==='p:'+viewer||scope.wallets.has(wallet)||wallet.startsWith('p:')&&scope.accounts.has(wallet.slice(2));
  };
 
+ // A person's own money as `GET /api/muse/credit/me` answers it.
+ function meView(viewer){
+  const me=credit.me(viewer),day=ms=>new Date(ms+28800000).toISOString().slice(0,10);
+  const kinds=store.spending({account:viewer}).byKind.map(row=>({kind:row.kind,calls:row.calls,fen:row.micros/FEN}));
+  const week=store.spending({account:viewer,from:day(now()-6*DAY),to:day(now())}).byDay.reduce((sum,row)=>sum+row.micros,0);
+  const daily=week/7,left=me.left_fen*FEN;
+  return {...me,spent_micros:undefined,held_micros:undefined,received_micros:undefined,by_kind:kinds,week_fen:week/FEN,days_left:daily>0?Math.max(0,Math.floor(left/daily)):null};
+ }
+
  async function route(req,res,path,session){
   const url=new URL(req.url,'http://gateway'),params=url.searchParams,viewer=session.id;
-  if(path==='/api/muse/credit/me'&&req.method==='GET'){
-   const me=credit.me(viewer),day=ms=>new Date(ms+28800000).toISOString().slice(0,10);
-   const kinds=store.spending({account:viewer}).byKind.map(row=>({kind:row.kind,calls:row.calls,fen:row.micros/FEN}));
-   const week=store.spending({account:viewer,from:day(now()-6*DAY),to:day(now())}).byDay.reduce((sum,row)=>sum+row.micros,0);
-   const daily=week/7,left=me.left_fen*FEN;
-   reply(res,200,{...me,spent_micros:undefined,held_micros:undefined,received_micros:undefined,by_kind:kinds,week_fen:week/FEN,days_left:daily>0?Math.max(0,Math.floor(left/daily)):null});return;
-  }
+  if(path==='/api/muse/credit/me'&&req.method==='GET'){reply(res,200,meView(viewer));return;}
   if(path==='/api/muse/credit/summary'&&req.method==='GET'){
    const by=params.get('by')??'kind',who=people(viewer,params.get('who')),{from,to}=range(params);
    const rows=store.totals({accounts:who,by,from,to});
@@ -124,6 +127,12 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   throw fail('not_found',404);
  }
  return {
+  /**
+   * A person's own money, for another door on this gateway (gen-mcp.mjs): what `GET /api/muse/credit/me` answers that account.
+   * @param {string} viewer Account.
+   * @returns {object} Money in fen, spending by kind, the last seven days and the days left at that pace.
+   */
+  me:meView,
   async handle(req,res,{path,session}){
    if(path!=='/api/muse/credit'&&!path.startsWith('/api/muse/credit/'))return false;
    try{await route(req,res,path,session);}
