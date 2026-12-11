@@ -1,9 +1,9 @@
 /**
- * 剧变 on the project pages: the 剧变 tab of 项目 (each person's 剧变 projects, the active ones marked) and one 剧变 project
- * (episodes with their storyboards, generation tasks and daily activity). Data is the console's copy of the gateway's 剧变 sync
+ * 剧变 projects, at their own addresses with no entry on 项目 (owner 12-11): each person's 剧变 projects, the active ones
+ * marked, and one 剧变 project (episodes with their storyboards, generation tasks and daily activity). Data is the console's copy of the gateway's 剧变 sync
  * (jubian.mjs); regions marked `data-live="jubian"` are read again when the next copy lands.
  */
-import {escape,number,time,day,tint,initial,seg,pill,chip} from '../html.mjs';
+import {escape,number,time,day,tint,initial,pill,chip} from '../html.mjs';
 import {PROJECTS_CSS} from './projects.mjs';
 
 /** Extra classes for the 剧变 pages. */
@@ -18,8 +18,6 @@ const yuan=value=>value===null||value===undefined?'—':'¥'+Number(value).toLoc
 const av=(id,name,cls='')=>`<span class="av${cls?' '+cls:''}" style="background:${tint(id)}" aria-hidden="true">${escape(initial(name))}</span>`;
 /** The link to one 剧变 project's page. */
 export const jubianHref=(base,id)=>base+'/jubian/project?id='+encodeURIComponent(String(id));
-/** The 项目 tabs: our generation records, and 剧变. */
-export const projectTabs=(base,on)=>seg([{label:'Muse',on:on==='muse',href:base+'/projects'},{label:'剧变',on:on==='jubian',href:base+'/projects?src=jubian'}],'来源');
 const ago=(ms,now)=>{if(!ms)return '—';const minutes=Math.max(0,Math.round((now-ms)/60_000));return minutes<1?'刚刚':minutes<60?minutes+' 分钟前':minutes<1440?Math.round(minutes/60)+' 小时前':day(ms);};
 const STATUS={succeeded:['ok','成功'],success:['ok','成功'],failed:['bad','失败'],failure:['bad','失败'],running:['run','进行中'],in_progress:['run','进行中'],queued:['run','排队'],pending:['run','排队']};
 const statusOf=value=>STATUS[String(value??'').toLowerCase()]??['off',value??'—'];
@@ -48,7 +46,7 @@ export function jubianProjectsBody({base,people,projects,connected,copiedAt,now,
   return `<div class="card" data-key="${escape(account)}"><div class="jw">${av(account,name)}<b>${escape(name)}</b>${balance}${person?.problem?' '+chip('orange',person.problem):''}<span class="sp"></span><span class="tm">${escape(ago(person?.syncedAt??null,now))}</span></div>
 <div class="tw"><div class="row jp th"><span>项目</span><span style="text-align:right">分镜</span><span style="text-align:right">任务</span><span style="text-align:right">3 天新增</span><span>最近</span><span></span></div>${list.map(project=>projectRow(base,project,now)).join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有项目</span></div>'}</div></div>`;
  }).join('');
- return `<style>${PROJECTS_CSS}${JUBIAN_CSS}</style><div class="head"><h1>项目</h1>${projectTabs(base,'jubian')}<span class="sp"></span><span class="note" data-live-part="at" data-live="jubian" data-live-every="10">${connected?escape(ago(copiedAt,now)):''}</span></div>
+ return `<style>${PROJECTS_CSS}${JUBIAN_CSS}</style><div class="head"><h1>剧变项目</h1><span class="sp"></span><span class="note" data-live-part="at" data-live="jubian" data-live-every="10">${connected?escape(ago(copiedAt,now)):''}</span></div>
 <div class="stats" data-live-part="stats" data-live="jubian" data-live-every="10"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">在动</span><span class="sv">${number(active.length)}</span></div><div class="stat"><span class="sl">3 天新任务</span><span class="sv">${number(recent.tasks)}</span></div><div class="stat"><span class="sl">3 天扣费</span><span class="sv">${escape(yuan(recent.cost))}</span></div></div>
 <div class="lvc" data-live-part="people" data-live="jubian" data-live-every="10">${sections||`<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">${connected?`还没有人在连接器里填自己的剧变账号令牌 · <a href="${escape(base+'/connectors#jubian')}">去填</a>`:'剧变还没接上'}</span></div></div>`}</div>`;
 }

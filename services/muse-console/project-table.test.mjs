@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {projectTableSchema,addMissingProjects,addStartedProject,saveProjects,undoProjectBatch,createProject,getProject,projectLog,statusChoices} from './project-table.mjs';
-import {projectsAt} from './project-data.mjs';
+import {searchProjects} from './project-data.mjs';
 
 const fresh=()=>{
  const db=new DatabaseSync(':memory:');
@@ -60,18 +60,14 @@ test('values are checked',()=>{
  assert.deepEqual(save({owner:''}).saved[0].changed,[],'clearing an empty field changes nothing');
 });
 
-test('the place narrows from the whole business to a company to a group',()=>{
- const row=(name,company,group)=>({name,company:company?{id:company,name:company}:null,group:group?{id:group,name:group+'组'}:null});
- const rows=[row('一','厦门','a'),row('二','厦门','b'),row('三','厦门','a'),row('四','杭州','c'),row('五',null,null)];
- const top=projectsAt(rows,'');
- assert.deepEqual(top.below.map(item=>[item.label,item.count]),[['厦门',3],['杭州',1],['未分公司',1]]);
- const company=projectsAt(rows,'c:厦门');
- assert.deepEqual(company.rows.map(item=>item.name),['一','二','三']);
- assert.deepEqual(company.below.map(item=>[item.at,item.count]),[['g:a',2],['g:b',1]]);
- const group=projectsAt(rows,'g:a');
- assert.deepEqual(group.crumbs.map(item=>item.label),['全公司','厦门','a组']);
- assert.deepEqual(group.below,[]);
- assert.equal(projectsAt(rows,'g:gone').at,'','a place that is no longer there opens the whole business');
+test('a search finds a project by its name or its drama\'s titles, every word, case ignored',()=>{
+ const row=(name,...titles)=>({name,titles});
+ const rows=[row('新婚夜替嫁','新婚夜替嫁（换梗）','替嫁新娘'),row('Boss 的秘密'),row('人间烟火小厨娘')];
+ const names=q=>searchProjects(rows,q).map(item=>item.name);
+ assert.deepEqual(names(''),['新婚夜替嫁','Boss 的秘密','人间烟火小厨娘'],'an empty search keeps every row in order');
+ assert.deepEqual(names('新娘'),['新婚夜替嫁'],'the drama a script was made from counts');
+ assert.deepEqual(names('boss 秘密'),['Boss 的秘密']);
+ assert.deepEqual(names('boss 小厨娘'),[],'every word has to be there');
 });
 
 test('a drama someone just started gets its row, and one already there keeps its fields',()=>{

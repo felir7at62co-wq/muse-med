@@ -77,7 +77,7 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews,projectCovers,scriptOfProject} from './projects.mjs';
 import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
-import {projectTableOf,projectsAt,addProject} from './project-data.mjs';
+import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject} from './project-data.mjs';
 import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
 import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
@@ -89,7 +89,7 @@ import {openAssetLibraryFile} from './asset-library-file.mjs';
 import {assetLibrarySchema,listRecords,recordLog,knownPointers,generatedPictures} from './asset-library-store.mjs';
 import * as libraryActions from './asset-library-actions.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
-import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
+import {jubianProjectsBody,jubianProjectBody} from './pages/jubian.mjs';
 import {createCharacterSource,createCharacterLibraryReader,characterImageUrl,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX,episodeHeading,reserveIds} from './scripts.mjs';
 import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
@@ -255,7 +255,7 @@ export function contextOf(viewer,deps){
  function uploadRefusal(ctx,error,entry){
   if(error.message==='duplicate_episode')return `第 ${error.order} 集出现了两次。`;
   if(error.message==='empty_episode')return `第 ${error.order} 集只有标题，没有正文。`;
-  if(error.message==='forbidden')return entry==='tasks'?'只有组长和管理员能上传并建任务。':'你不在任何组里，不能上传。';
+  if(error.message==='forbidden')return entry==='tasks'?'只有组长和管理员能上传到任务表。':'你不在任何组里，不能上传。';
   if(error.message==='held_by_other_group'){const shown=claimShown(ctx,error.claim);return `这部剧${shown?.groupName??shown?.name??'别的组'}在做，不能往里加稿。`;}
   return UPLOAD_REFUSALS[error.message]??'没有传成，再试一次。';
  }
@@ -276,7 +276,9 @@ function navOf(ctx){
   // 储备栏 sits under 数据榜 (owner 12-09): its dramas are picked from that board.
   ...ctx.sources.data?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
   ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
-  // 项目 stands where 任务表 stood (owner 12-10); the task table's pages stay reachable by address.
+  // 剧本库 → 任务表 → 项目 → 资产库 (owner 12-11): a drama selected in the library is a row of its group's task table,
+  // and a project is made from that row or by itself.
+  ...ctx.state?[item('tasks','/tasks','任务表')]:[],
   item('projects','/projects','项目'),
   item('assets','/assets','资产库'),
   ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
@@ -1132,9 +1134,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?walletsForPeople(ctx,await walletsOf(ctx)):null,candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined,category:st.category??undefined}):null,categories:categoryNames,category:st.category,
-   mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
+   mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form,undo:goneNotice(ctx,rights,params.get('gone'))});
   const taskTableScript=base+'/assets/task-table.js?v='+TASK_TABLE_VERSION;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:st.view==='timeline'?[timelineScript,taskTableScript]:taskTableScript}));
+ }
+ // What a deletion just did (`gone`, its batch), while the row is still deleted and the viewer may undo it.
+ function goneNotice(ctx,rights,value){
+  if(!/^\d{1,9}$/.test(value??''))return null;
+  const entry=state.prepare("SELECT task_id FROM task_log WHERE batch=? AND kind='gone'").get(Number(value)),task=entry?getTask(state,entry.task_id):null;
+  if(!task?.deletedAt||!rights.undoes({task:task.id,set:null}))return null;
+  const found=task.script?getScript(state,task.script):null,title=`《${task.title}》`;
+  return {batch:Number(value),text:!found?`已删掉${title}。`:found.script.archived&&task.via==='upload'?`已删掉${title}和它的剧本。`:`已删掉${title}，剧本还在剧本库。`};
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -1198,7 +1208,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   const row=/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/.exec(path);
   if(!row)throw status('not_found',404);
-  if(row[2]==='delete'){deleteTaskRow(ctx,{id:Number(row[1])});done();return;}
+  // A deletion comes back to the table saying what went with the row, and offers to undo it.
+  if(row[2]==='delete'){const gone=deleteTaskRow(ctx,{id:Number(row[1])}),to=new URL(back,'http://console.invalid');to.searchParams.set('gone',String(gone.batch));redirect(res,to.pathname+to.search);return;}
   if(row[2]==='again'){const made=againTaskRow(ctx,{id:Number(row[1]),style:form.get('style')??''});done('#t'+made.id);return;}
   const editDate=form.get('editDate');
   if(editDate!==null&&(!['start','due'].includes(editDate)||!form.has('dateValue')))throw status('invalid',400);
@@ -1437,10 +1448,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  async function projectCardsPage(res,ctx,params){
   const table=projectTableOf(ctx),db=ctx.records();
-  const place=projectsAt(table.rows,(params.get('at')??'').slice(0,80)),stage=/^[1-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-  const covers=projectCovers(db,place.rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
-  picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,place,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
-   csrf:formToken(secret,ctx.viewer.session),notice:{exists:'已经有这部剧了',name:'剧名不对，没有新建'}[params.get('e')]??'',connected:table.connected,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});
+  const q=(params.get('q')??'').trim().slice(0,100),days=projectDays(params.get('from'),params.get('to'));
+  const rows=madeOnDays(searchProjects(table.rows,q),days),stage=/^[1-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
+  const covers=projectCovers(db,rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
+  picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,rows,q,days,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
+   csrf:formToken(secret,ctx.viewer.session),notice:{exists:'已经有这部剧了',name:'剧名不对，没有新建'}[params.get('e')]??'',connected:table.connected,now:ctx.now})});
  }
  async function projectNewPost(req,res,ctx){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
@@ -1448,7 +1460,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   catch(error){
    const why={project_exists:'exists',invalid_name:'name'}[error?.message];
    if(!why)throw error;
-   redirect(res,projectCardsHref(base,{at:String(form.get('at')??'').slice(0,80),e:why}));
+   redirect(res,projectCardsHref(base,{e:why}));
   }
  }
  // The price on the 资产 tab's button: the next picture at the asset's frame with no references, asked of the gateway at
@@ -1544,7 +1556,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(wantsJson){send(res,error.status,JSON.stringify({ok:false,code:error.message,message:text,into:refusal.into}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
     libraryPage(res,ctx,new URLSearchParams(entry==='tasks'?{upload:'tasks'}:{}),{upload:{values,rid:/^[0-9a-f]{24}$/.test(rid)?rid:randomBytes(12).toString('hex'),error:refusal,open:true},code:error.status});return;
    }
-   const location=base+'/scripts?did=upload.'+made.id+'#s'+made.id;
+   // An upload from 任务表 goes back there, to its new row.
+   const location=entry==='tasks'&&made.task?base+'/tasks?view=table#t'+made.task:base+'/scripts?did=upload.'+made.id+'#s'+made.id;
    if(wantsJson){send(res,200,JSON.stringify({ok:true,id:made.id,task:made.task,episodes:made.episodes,before:made.before,row:libraryRowOf(ctx,made.id,{back:base+'/scripts',did:'upload'}),location}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
    redirect(res,location);return;
   }

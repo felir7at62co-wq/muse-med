@@ -313,9 +313,16 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   const second=(await again.json()).script;
   assert.equal(second.version,2);
   assert.deepEqual(second.parent,{scriptId:base.id,version:1,inferred:true},'a version added to a script answers the 上一版 the script keeps');
-  assert.equal(base.claimed,false,'a transcription brings the drama into the library for people to choose: it holds nothing');
-  assert.equal(refine.script.claimed,true,'the 精修 made from it is someone at work: it holds the drama for its starter');
-  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the claimant\'s lead adds versions');
+  // A hand-in goes into the library only (owner 12-11): nobody holds the drama, no task row is made, and the script
+  // takes versions from whoever made it and their lead; anyone else selects it first.
+  const holds=()=>app.state.prepare('SELECT count(*) n FROM script_claims').get().n,taskRows=()=>app.state.prepare('SELECT count(*) n FROM tasks').get().n;
+  assert.equal(holds(),0,'neither the transcription nor the 精修 made from it holds the drama');
+  assert.equal(taskRows(),0,'and no task table gets a row');
+  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the maker\'s lead adds versions');
+  const unheld=await post('tok-d',{scriptId:refine.script.id,title:'x',kind:'refine',episodes});
+  assert.equal(unheld.status,409);assert.equal((await unheld.json()).error,'claim_first','someone else selects it first');
+  claimScript(app.state,{id:refine.script.id,account:'u3',group:'u2',now:Date.now()});
+  assert.equal((await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'选中以后再交'}]})).status,201,'the holder adds versions');
   const theirs=await post('tok-d',{scriptId:refine.script.id,title:'x',kind:'refine',episodes});
   assert.equal(theirs.status,409);assert.equal((await theirs.json()).error,'claimed_by_other','someone else is told who holds it');
   assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
@@ -359,17 +366,16 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   // Owner 12-03: `hold` says the group a drama is held for (null for a claim not read into one), who and when, its task rows
   // and the next step there.
   const {tasks,...hold}=listed.script.hold;
-  assert.deepEqual(hold,{group:null,groupName:null,account:'u4',name:'丁',bot:null,who:'丁',at:1,started:false,nextStep:{key:'check',label:'查稿定稿',task:tasks[0]},progress:null},'a script says who is doing it and what comes next');
-  assert.equal(tasks.length,1,'and the row its starter\'s group got');assert.equal(listed.script.claim,undefined,'`claim` became `hold`');
+  assert.deepEqual(hold,{group:null,groupName:null,account:'u4',name:'丁',bot:null,who:'丁',at:1,started:false,nextStep:{key:'task',label:'进任务',task:null},progress:null},'a script says who is doing it and what comes next');
+  assert.equal(tasks.length,0,'a hand-in gave no task table a row');assert.equal(listed.script.claim,undefined,'`claim` became `hold`');
   const rowsListed=(await (await app.api('tok-c','scripts')).json()).rows;
   assert.ok(rowsListed.every(row=>!('claim' in row)&&'hold' in row),'every listed row says `hold`');
-  // An unclaimed script is claimed first; the task table of the starter's group got a row for each drama started.
+  // Given back, the script is its maker's again; anyone else selects it first. No hand-in made a task row.
   releaseClaim(app.state,{id:original.script.id,account:'u4',now:2});
-  const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});
+  assert.equal((await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没人做时自己改'}]})).status,201);
+  const unclaimed=await post('tok-d',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});
   assert.equal(unclaimed.status,409);assert.deepEqual(await unclaimed.json(),{error:'claim_first'});
-  const rows=app.state.prepare('SELECT title,group_lead FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead]);
-  assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉 精修'&&group==='u2'),'丙\'s 精修 is a row in 组长乙\'s group: '+JSON.stringify(rows));
-  assert.ok(!rows.some(([title])=>title==='盛夏芬德拉'),'the transcription made no row: nobody took it yet');
+  assert.equal(taskRows(),0,'hand-ins go into the library only');
  }finally{await app.close();}
 });
 

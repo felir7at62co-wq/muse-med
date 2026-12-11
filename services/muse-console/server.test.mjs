@@ -427,7 +427,7 @@ test('剧变 projects follow the scope, mark the active ones, open with storyboa
   assert.match(own,/aria-label="在动"/);assert.match(own,/aria-label="没动"/);
   assert.match(own,/\+2 · ¥6\.50/);
   assert.match(own,/data-live="jubian"/);
-  assert.match(await (await app.get('own','/console/projects')).text(),/aria-current="page">Muse<\/a>/,'the Muse tab shows once 剧变 is copied');
+  assert.doesNotMatch(await (await app.get('own','/console/projects')).text(),/>剧变<\/a>|aria-label="来源"/,'项目 has no Muse / 剧变 switch, 剧变 copied or not (owner 12-11)');
   // Live regions come back alone.
   const part=await (await app.get('c','/console/projects?src=jubian&part=people')).text();
   assert.match(part,/^<div class="lvc" data-live-part="people"/);
@@ -442,7 +442,7 @@ test('剧变 projects follow the scope, mark the active ones, open with storyboa
  }finally{await app.close();}
 });
 
-test('without a 剧变 copy the projects page has no tabs and the 剧变 tab says it is not connected',async()=>{
+test('without a 剧变 copy the projects page has no tabs and the 剧变 page says it is not connected',async()=>{
  const app=await serve();
  try{
   assert.doesNotMatch(await (await app.get('own','/console/projects')).text(),/>剧变<\/a>/);
@@ -1186,7 +1186,7 @@ test('the current version keeps the Bot from before the library stored Bots per 
 test('whoever made a script, their lead and administrators edit an episode on the web and mark it final; others only read',async()=>{
  const app=await serve();
  try{
-  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',holdGroup:'u2',canEditAny:false,now:Date.now()});
+  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',canEditAny:false,now:Date.now()});
   const bots=addVersion(app.state,{scriptKey:'folder:灶上有名',meta:{title:'灶上有名',status:'transcribing',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'转写'}],submittedBy:'转写1',submittedAt:Date.now(),source:'folder'});
   const page=async(who,path)=>(await app.get(who,path)).text();
   const here='/console/scripts/'+mine.id;
@@ -1447,7 +1447,7 @@ test('projects come from the recorded project of each generation; a project belo
  }finally{await app.close();}
 });
 
-test('项目: one card per drama, filtered by step; a new one is added by its name; 交付 has its eight labels',async()=>{
+test('项目: one card per drama, newest first, searched and filtered by step; a new one is added by its name; 交付 has its eight labels',async()=>{
  const ref=n=>`go_${String(n).padStart(24,'0')}_0`;
  const jobs=[{id:'p1',account:'u3',project:'有海报的剧',purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
   {id:'p2',account:'u3',project:'有海报的剧',purpose:'asset',prompt:'主角',fen:40,outputs:[{ref:ref(2),kind:'image'}],ago:8000}];
@@ -1455,13 +1455,34 @@ test('项目: one card per drama, filtered by step; a new one is added by its na
  const app=await serve({jobs,media});
  try{
   const html=async path=>(await app.get('c',path)).text();
-  const names=page=>[...page.matchAll(/<span class="pjcb"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
+  const names=page=>[...page.matchAll(/<span class="pjnm"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
   const added=await app.post('c','/console/projects/new',{name:'刚建的剧',at:''});
   assert.equal(added.status,303);
   assert.equal(added.headers.get('location'),'/console/assets?p='+encodeURIComponent('刚建的剧'),'a new drama opens on its 资产');
   assert.match(await html(added.headers.get('location')),/还没有资产：在 Muse 里让它列出这部剧的资产/);
   const all=await html('/console/projects');
-  assert.deepEqual(names(all).sort(),['刚建的剧','有海报的剧'].sort());
+  assert.deepEqual(names(all),['刚建的剧','有海报的剧'],'newest made first');
+  assert.match(all,/<div class="pjg"><button type="button" class="pjc pjadd" popovertarget="pj-new">/,'新项目 comes first');
+  assert.match(all,/<form class="pjq" method="get" action="\/console\/projects" role="search"><input type="search" name="q" value="" placeholder="搜项目或剧名"/);
+  assert.doesNotMatch(all,/全公司|pj-places/,'the search takes the place of 全公司');
+  const today=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10),shortDay=Number(today.slice(5,7))+'/'+Number(today.slice(8,10));
+  assert.match(all,new RegExp(`<b>有海报的剧</b><time datetime="${today}" title="${today} 建">${shortDay}</time></span><span class="pjpr"><span class="pjs" role="img" aria-label="资产">[^]*?<span class="pjn" title="资产图 1 张">1 图</span>`),'a card says the day it was made, its step and what it has made');
+  assert.match(all,/<b>刚建的剧<\/b><time[^>]*>[^<]*<\/time><\/span><span class="pjpr"><span class="pjs" role="img" aria-label="剧本">(?:<i[^>]*><\/i>)+<b>剧本<\/b><\/span><\/span>/,'and nothing more while it has made nothing');
+  // 建于 (owner 12-11): one day, or from one day to another; one end alone is that day, ends the wrong way round are swapped.
+  assert.match(all,/<span class="pjd"><span>建于<\/span><input type="date" name="from" value=""[^>]*><span>–<\/span><input type="date" name="to" value=""[^>]*><\/span><button class="btn">筛选<\/button><\/form>/);
+  assert.deepEqual(names(await html('/console/projects?from='+today)),['刚建的剧','有海报的剧']);
+  assert.deepEqual(names(await html('/console/projects?to='+today)),['刚建的剧','有海报的剧']);
+  assert.deepEqual(names(await html(`/console/projects?from=${today}&to=2020-01-01`)),['刚建的剧','有海报的剧'],'the ends are put in order');
+  const old=await html('/console/projects?from=2020-01-01&to=2020-01-31');
+  assert.deepEqual(names(old),[]);assert.match(old,/这些日子没有建项目/);
+  assert.match(old,/<input type="date" name="from" value="2020-01-01"[^>]*><span>–<\/span><input type="date" name="to" value="2020-01-31"[^>]*><\/span><button class="btn">筛选<\/button><a class="pjx" href="\/console\/projects">清除日期<\/a>/);
+  assert.match(old,/href="\/console\/projects\?from=2020-01-01&amp;to=2020-01-31&amp;stage=1"/,'the step filter keeps the days');
+  assert.deepEqual(names(await html(`/console/projects?q=${encodeURIComponent('海报')}&from=${today}`)),['有海报的剧'],'the search and the days narrow together');
+  assert.deepEqual(names(await html('/console/projects?from=2020-02-30')),['刚建的剧','有海报的剧'],'a day that does not exist filters nothing');
+  assert.deepEqual(names(await html('/console/projects?q='+encodeURIComponent('海报'))),['有海报的剧']);
+  const none=await html('/console/projects?q='+encodeURIComponent('没有'));
+  assert.deepEqual(names(none),[]);assert.match(none,/没有找到「没有」/);
+  assert.match(await html('/console/projects?q='+encodeURIComponent('剧')),/href="\/console\/projects\?q=%E5%89%A7&amp;stage=2"/,'the step filter keeps the search');
   assert.ok(all.includes(`<a class="pjc" href="/console/assets?p=${encodeURIComponent('有海报的剧')}"><span class="pjcv"><img src="https://tos.test/${ref(1)}?thumb"`),'the poster is the cover');
   assert.deepEqual(names(await html('/console/projects?stage=1')),['刚建的剧']);
   assert.deepEqual(names(await html('/console/projects?stage=2')),['有海报的剧']);
@@ -2218,15 +2239,16 @@ test('上传剧本: from 剧本库 a script enters the library unselected and li
   const second=await added.json();
   assert.equal(second.ok,true);assert.match(second.row,/组长乙组已选/);assert.equal(typeof second.task,'number');
   assert.equal(getScript(app.state,second.id).script.claim.group,'u2');assert.equal(getScript(app.state,id).script.claim.group,'u2','one drama, one hold');
-  assert.deepEqual(live(),[['《买来的剧》','u2','library']]);
-  // From 任务表: a member may not; a lead adds it held for their group with its row.
-  assert.match(await (await app.get('lead','/console/scripts?upload=tasks')).text(),/name="entry" value="tasks">[^]*?<h2>上传剧本并建任务/);
-  assert.match(await (await app.get('lead','/console/tasks')).text(),/<a class="btn" href="\/console\/scripts\?upload=tasks#upload">上传剧本并建任务<\/a>/);
+  assert.deepEqual(live(),[['《买来的剧》','u2','upload']],'an upload that selects is the group\'s own script');
+  // From 任务表: a member may not; a lead adds it held for their group with its row, and goes back to that row.
+  assert.match(await (await app.get('lead','/console/scripts?upload=tasks')).text(),/name="entry" value="tasks">[^]*?<h2>上传到任务表/);
+  assert.match(await (await app.get('lead','/console/tasks')).text(),/<a class="btn" href="\/console\/scripts\?upload=tasks#upload">上传剧本<\/a>/);
   assert.equal((await app.post('c','/console/scripts/upload',{entry:'tasks',title:'排期的剧',text,source:'purchase',rid:'d'.repeat(24)})).status,403);
   const planned=await json('lead',{entry:'tasks',title:'排期的剧',text,source:'shell',rid:'e'.repeat(24)});
   assert.equal(planned.status,200);
   const row=await planned.json();
   assert.match(row.row,/组长乙组已选[^]*?任务 #/);assert.equal(getScript(app.state,row.id).script.claim.account,'u2');
+  assert.equal(row.location,'/console/tasks?view=table#t'+row.task,'an upload from 任务表 goes back to its new row');
   assert.deepEqual(live().at(-1),['排期的剧','u2','upload']);
  }finally{await app.close();}
 });
@@ -2376,6 +2398,49 @@ test('a row that cannot follow its drama takes the claim back, and trying again 
   await assignDrama(ownerCtx(app),{id:1,to:'u4'});
   assert.equal(claimOfScript(app.state,1)?.account,'u4');
   assert.deepEqual(group(),['u1'],'the whole change ran again');
+ }finally{await app.close();}
+});
+
+test('任务表 holds each group\'s dramas (owner 12-11): 选中 adds a row and no project, a row makes or opens its project, and deleting a row puts its drama back, an uploaded one archived, until 撤销',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const row=app.state.prepare('SELECT id,via FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get();
+  assert.equal(row.via,'library');
+  assert.equal(app.state.prepare("SELECT count(*) n FROM projects WHERE name='盛夏'").get().n,0,'selecting makes no project');
+  const table=async()=>(await app.get('lead','/console/tasks?view=table')).text();
+  assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<form class="pja" method="post" action="/console/projects/new"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="name" value="盛夏"><button type="submit">创建项目</button></form>`));
+  assert.equal((await app.post('lead','/console/projects/new',{name:'盛夏'})).status,303);
+  assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<a class="pja" href="/console/project\\?p=${encodeURIComponent('盛夏')}">打开项目</a>`),'the row opens the project made from it');
+  // 删除: the row goes, the drama is free in the library again, and the table says so with 撤销.
+  const gone=await app.post('lead',`/console/tasks/${row.id}/delete`,{back:'/console/tasks?view=table'});
+  const at=gone.headers.get('location');
+  assert.match(at,/^\/console\/tasks\?view=table&gone=\d+$/);
+  assert.equal(claimOfScript(app.state,1),null,'nobody holds it any more');
+  assert.equal(getScript(app.state,1).script.archived,null,'and it stays in the library');
+  assert.match(await (await app.get('lead',at)).text(),/<div class="notice gone" role="status"><span>已删掉《盛夏》，剧本还在剧本库。<\/span><form method="post" action="\/console\/tasks\/undo">[^]*?<button class="btn ghost sm" type="submit">撤销<\/button>/);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:/gone=(\d+)/.exec(at)[1],back:'/console/tasks'})).status,303);
+  assert.equal(app.state.prepare('SELECT deleted_at FROM tasks WHERE id=?').get(row.id).deleted_at,null,'撤销 brings the row back');
+  assert.deepEqual([claimOfScript(app.state,1)?.account,claimOfScript(app.state,1)?.group],['u3','u2'],'and the hold, for the row\'s group');
+  // The group's own upload goes with its row, archived out of the library's list, and 撤销 brings both back.
+  const uploaded=await app.post('lead','/console/scripts/upload',{entry:'tasks',title:'自己的剧',text:'自己的剧\n第1集\n开场。',source:'original',rid:'f'.repeat(24)});
+  const own=app.state.prepare("SELECT id,script_id script,via FROM tasks WHERE title='自己的剧'").get();
+  assert.equal(uploaded.headers.get('location'),'/console/tasks?view=table#t'+own.id,'an upload from 任务表 lands on its row');
+  assert.equal(own.via,'upload');
+  assert.match(await (await app.get('lead',`/console/tasks?view=table&open=${own.id}`)).text(),/删掉这一行和它的剧本<\/button>/,'its delete says the script goes too');
+  const ownGone=(await app.post('lead',`/console/tasks/${own.id}/delete`,{back:'/console/tasks'})).headers.get('location');
+  assert.ok(getScript(app.state,own.script).script.archived,'the script is archived with its row');
+  assert.equal(claimOfScript(app.state,own.script),null);
+  assert.match(await (await app.get('lead',ownGone)).text(),/已删掉《自己的剧》和它的剧本。/);
+  await app.post('lead','/console/tasks/undo',{batches:/gone=(\d+)/.exec(ownGone)[1],back:'/console/tasks'});
+  assert.equal(getScript(app.state,own.script).script.archived,null,'撤销 brings the script back');
+  assert.equal(claimOfScript(app.state,own.script)?.group,'u2','held for the group again');
+  // Undoing a row's 新建 puts its drama back as deleting it does.
+  const made=app.state.prepare("SELECT batch FROM task_log WHERE task_id=? AND kind='new'").get(row.id).batch;
+  await app.post('lead','/console/tasks/undo',{batches:String(made),back:'/console/tasks'});
+  assert.ok(app.state.prepare('SELECT deleted_at FROM tasks WHERE id=?').get(row.id).deleted_at);
+  assert.equal(claimOfScript(app.state,1),null);
  }finally{await app.close();}
 });
 
@@ -2732,34 +2797,34 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   const own=sidebarGroups(html);
   assert.deepEqual(own.map(group=>group.id),['work','people','manage']);
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['用量监控','用户管理','额度管理','放行记录'],
-   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09) and 项目 where 任务表 was (12-10)');
+   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09) and 剧本库 → 任务表 → 项目 → 资产库 (12-11)');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
   assert.doesNotMatch(desktop,/<button|data-collapsed|aria-expanded/,'no group folds or has a title to click');
   for(const title of ['干活','找人找钱','>管理<'])assert.ok(!desktop.includes(title),'no group title: '+title);
   assert.doesNotMatch(desktop,/对照考试/,'对照考试 stays out of the sidebar until the owner decides');
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
-  assert.equal(links.length,18,'every entry stays');
-  assert.equal(new Set(links).size,18,'and only once');
+  assert.equal(links.length,19,'every entry stays');
+  assert.equal(new Set(links).size,19,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
-  // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 18 entries.
-  assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:clamp\(28px,calc\(\(100vh - 200px\) \/ 18\),36px\);min-height:clamp\(28px,calc\(\(100dvh - 200px\) \/ 18\),36px\)/);
+  // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 19 entries.
+  assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:clamp\(28px,calc\(\(100vh - 200px\) \/ 19\),36px\);min-height:clamp\(28px,calc\(\(100dvh - 200px\) \/ 19\),36px\)/);
   assert.match(html,/\.navg\+\.navg\{margin-top:16px\}/,'groups are set apart by space alone');
   const member=await (await app.get('c','/console/usage/person')).text();
   assert.deepEqual(sidebarGroups(member).map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['我的用量','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']]);
   assert.doesNotMatch(member,/>额度管理<|>用户管理<|>服务器状态</,'a member has no quota, account or server page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','数据榜','储备栏','剧本库','项目','资产库','意见箱','生成记录'],
+   ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['用量监控','额度管理','放行记录'],
    ['知识库','技能市场','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
   const admin=sidebarGroups(await (await app.get('adm','/console/usage')).text());
-  assert.deepEqual(admin.map(group=>group.items.length),[8,4,6],'a full administrator sees what the owner sees');
+  assert.deepEqual(admin.map(group=>group.items.length),[9,4,6],'a full administrator sees what the owner sees');
  }finally{await app.close();}
 });
 

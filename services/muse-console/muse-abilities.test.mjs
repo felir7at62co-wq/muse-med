@@ -927,6 +927,12 @@ test('a project is read by the pages\' department rule: its maker\'s department 
   const [project]=(await list('member').get('projects.list').run(own,{})).projects;
   assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage})).projects.length,1);
   assert.equal((await list('member').get('projects.list').run(own,{stage:project.stage+1})).projects.length,0);
+  assert.deepEqual((await list('member').get('projects.list').run(own,{q:' '+project.name+' '})).projects.map(item=>item.name),[project.name],'the same search as the page');
+  assert.equal((await list('member').get('projects.list').run(own,{q:project.name+' 没有这个词'})).projects.length,0);
+  // 建于 as on the page: one day, or from one day to another.
+  assert.match(project.created,/^\d{4}-\d{2}-\d{2}$/,'each project says the day it was made');
+  assert.deepEqual((await list('member').get('projects.list').run(own,{from:project.created})).projects.map(item=>item.name),[project.name]);
+  assert.equal((await list('member').get('projects.list').run(own,{from:'2020-01-01',to:'2020-01-31'})).projects.length,0);
   assert.equal((await list('member').get('projects.detail').run(own,{name:'proj-a'})).name,'proj-a');
   assert.ok(Array.isArray((await list('member').get('assets.list').run(own,{})).projects));
   await assert.rejects(()=>list('member').get('projects.detail').run(fixture.contextOfViewer('u4'),{name:'proj-a'}),error=>error.code==='not_found');

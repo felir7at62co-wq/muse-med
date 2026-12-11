@@ -25,17 +25,18 @@ const stoppedNow=(ctx,id)=>ctx.org.current()?.members.some(member=>member.id===i
 
 /**
  * Whether the viewer may change a script (owner 11-29): whoever holds its drama, the owner, full administrators, and
- * the lead of the holder's own group. Nobody else: the script's maker has no say in it, the maker's lead only counts
- * when that lead is also the holder's lead (the same group), and another group's lead never does. An unclaimed script
- * is claimed first.
+ * the lead of the holder's own group. Once a drama is held the script's maker has no say in it, the maker's lead only
+ * counts when that lead is also the holder's lead (the same group), and another group's lead never does. A script
+ * nobody holds is its maker's and their lead's to change, as a script handed in stays unheld (owner 12-11); anyone else
+ * selects it first.
  * @param {object} ctx Request context.
- * @param {{script:{claim:{account:string}|null}}} found Script from `getScript`.
+ * @param {{script:{claim:{account:string}|null},originRecord?:{made_by_account?:string|null}|null}} found Script from `getScript`.
  * @returns {boolean} Whether the viewer may change it.
  */
 export function canEditScript(ctx,found){
  if(manages(ctx.scope))return true;
- const claim=found.script.claim;
- return !!claim&&(claim.account===ctx.me.id||!!ctx.leads.get(ctx.me.id)?.has(claim.account));
+ const writer=found.script.claim?.account??found.originRecord?.made_by_account??null;
+ return !!writer&&(writer===ctx.me.id||!!ctx.leads.get(ctx.me.id)?.has(writer));
 }
 /**
  * Whether the viewer archives and restores dramas: leads, the owner and full administrators.
@@ -247,7 +248,8 @@ export function uploadScriptFor(ctx,{entry,title,text,source,drama,rid,into=null
    recordScript(ctx,stored.id,{after:{uploaded:{source:stored.source,entry}}});
   }
   const found=getScript(ctx.state,stored.id);
-  const held=group?holdFor(ctx,{found,account:ctx.me.id,group,via:entry==='tasks'?'upload':'library'}):null;
+  // The row of an upload that selects is the group's own script: deleting the row deletes the script too (`deleteTaskRow`).
+  const held=group?holdFor(ctx,{found,account:ctx.me.id,group,via:'upload'}):null;
   return {...stored,claim:held?.claim??found.script.claim,task:held?.task??null};
  });
 }
@@ -391,6 +393,8 @@ export function createTaskRow(ctx,{fields}){
 }
 /**
  * Undo log entries the viewer may undo. If any would put a stopped account back on a task, the whole undo is refused.
+ * A deleted row that comes back takes its drama back, and a row the undo deletes (undoing its 新建) puts its drama back,
+ * as deleting it would (`deleteTaskRow`); all as one change.
  * @param {object} ctx Request context.
  * @param {{batches:number[]}} input The entries' batches (1–50).
  * @returns {object|null} The undo's own entry, or null when nothing of them still held.
@@ -398,9 +402,34 @@ export function createTaskRow(ctx,{fields}){
 export function undoTaskEntries(ctx,{batches}){
  const {rights,checks}=taskPlace(ctx);
  if(!batches.length||batches.length>50||!batches.every(Number.isSafeInteger))throw refuse('invalid',400);
- for(const row of ctx.state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')})`).all(...batches))
+ const marks=batches.map(()=>'?').join(',');
+ for(const row of ctx.state.prepare(`SELECT DISTINCT task_id task,tag_set "set" FROM task_log WHERE batch IN (${marks})`).all(...batches))
   if(!rights.undoes({task:row.task,set:row.set}))throw refuse('forbidden',403);
- return undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
+ return transaction(ctx.state,()=>{
+  const rows=ctx.state.prepare(`SELECT DISTINCT task_id id,kind FROM task_log WHERE kind IN ('new','gone') AND batch IN (${marks})`).all(...batches);
+  const done=undoBatches(ctx.state,{batches,actor:ctx.me.id,now:ctx.now,isDisabled:checks.isDisabled});
+  for(const {id,kind} of rows){
+   const task=getTask(ctx.state,id);
+   if(!task?.script)continue;
+   if(kind==='gone'&&!task.deletedAt)rejoinDrama(ctx,task);
+   if(kind==='new'&&task.deletedAt)leaveDrama(ctx,task);
+  }
+  return done;
+ });
+}
+// A row brought back takes its drama back: a script archived with it returns to the library, and the drama is held for
+// the row's group again unless someone else selected it meanwhile (the row then stays, as any row can, without the hold).
+function rejoinDrama(ctx,task){
+ const found=getScript(ctx.state,task.script);
+ if(!found)return;
+ const restored=task.via==='upload'&&restoreDrama(ctx.state,{id:found.script.id,now:ctx.now}).changed;
+ const account=task.createdBy??ctx.me.id;
+ let held=false;
+ if(!found.script.claim&&task.group){
+  try{held=claimScript(ctx.state,{id:found.script.id,account,group:task.group,now:ctx.now}).changed;}
+  catch(error){if(!['archived','held_by_other_group'].includes(error?.message))throw error;}
+ }
+ if(restored||held)recordScript(ctx,found.script.id,{after:{...held?{claim:account,group:task.group}:{},...restored?{archived:false}:{},task:{back:task.id}}});
 }
 /**
  * Put a row, or a tag set, back as it was at a log entry. A row restore that would add a stopped account is refused.
@@ -433,14 +462,28 @@ export function changeTag(ctx,{action,id,set,name,color,to}){
  throw refuse('invalid',400);
 }
 /**
- * Delete a row the viewer assigns.
+ * Delete a row the viewer assigns (owner 12-11: the task table is each group's list of dramas). When no live row works on
+ * its drama any more, the drama is put back: free in the library for anyone to select. A row made by uploading its
+ * script (`via` 'upload') deletes the group's own script too: the drama is archived, out of the library's list. The
+ * task log keeps the row, and undoing the deletion (`undoTaskEntries`) brings all of it back.
  * @param {object} ctx Request context.
  * @param {{id:number}} input Row.
- * @returns {object} The deletion's entry.
+ * @returns {{batch:number,script:number|null,archived:boolean}} The deletion's batch, the drama put back (any of its scripts) and whether it was archived.
  */
 export function deleteTaskRow(ctx,{id}){
  const {rights}=taskPlace(ctx),task=assignable(ctx,rights,id);
- return deleteTask(ctx.state,{id:task.id,actor:ctx.me.id,now:ctx.now});
+ return transaction(ctx.state,()=>({...deleteTask(ctx.state,{id:task.id,actor:ctx.me.id,now:ctx.now}),...leaveDrama(ctx,task)}));
+}
+// A row just deleted puts its drama back when no live row works on it any more, and archives it when it was the
+// group's own upload.
+function leaveDrama(ctx,task){
+ const found=task.script?getScript(ctx.state,task.script):null;
+ if(!found||dramaTasksReader(ctx)(found.script.id).length)return {script:null,archived:false};
+ const claim=found.script.claim;
+ if(claim)releaseClaim(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now,force:true});
+ const archived=task.via==='upload'&&archiveDrama(ctx.state,{id:found.script.id,actor:ctx.me.id,now:ctx.now}).changed;
+ if(claim||archived)recordScript(ctx,found.script.id,{before:{claim:claim?.account??null,group:claim?.group??null},after:{claim:null,...archived?{archived:true}:{},task:{gone:task.id}}});
+ return {script:found.script.id,archived};
 }
 /**
  * Make the same drama again in another style: a new row copying the drama's facts.

@@ -404,14 +404,14 @@ export function uploadPanel({base,entry,csrf,rid,groups=[],values={},error=null,
  const source=Object.hasOwn(FROM_LABELS,values.source)?values.source:'original';
  const into=error?.into?`<button class="btn sm" type="submit" name="into" value="${error.into.id}">给这部剧加一份稿</button> <a href="${escape(base+'/scripts/'+error.into.id)}">看《${escape(error.into.title)}》</a>`:'';
  return `<section class="card upl${open?' open':''}" id="upload" aria-label="上传剧本"><form method="post" action="${escape(base+'/scripts/upload')}" data-act="upload"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="rid" value="${escape(rid)}"><input type="hidden" name="entry" value="${entry}">
-<div class="prog" aria-hidden="true"></div><h2>${entry==='tasks'?'上传剧本并建任务':'上传剧本'}<a class="btn ghost sm" href="#list" data-close>关掉</a></h2>
+<div class="prog" aria-hidden="true"></div><h2>${entry==='tasks'?'上传到任务表':'上传剧本'}<a class="btn ghost sm" href="#list" data-close>关掉</a></h2>
 <label>剧名<input type="text" name="title" maxlength="200" required value="${escape(values.title??'')}"></label>
 <label>正文<textarea name="text" required placeholder="每集以「第1集」这样的一行开头">${escape(values.text??'')}</textarea></label>
 <input type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="选文件" hidden data-file><span class="note" data-count hidden></span>
 <div class="src" role="radiogroup" aria-label="来源">${Object.entries(FROM_LABELS).map(([key,label])=>`<label><input type="radio" name="source" value="${key}"${key===source?' checked':''}>${label}</label>`).join('')}<input type="text" name="drama" maxlength="200" value="${escape(values.drama??'')}" placeholder="原剧名" aria-label="原剧名"></div>
 ${entry==='tasks'&&groups.length?`<label>组<select name="group" required>${groups.map(([id,name])=>`<option value="${escape(id)}"${values.group===id?' selected':''}>${escape(name)}</option>`).join('')}</select></label>`:''}
 ${entry==='library'?`<label class="src"><span><input type="checkbox" name="select" value="1"${values.select?' checked':''}> 入库后我来做</span></label>`:''}
-${error?`<p class="err" role="alert" tabindex="-1">${escape(error.text)}</p>`:''}<div class="ub"><button class="btn sm dark" type="submit">${entry==='tasks'?'上传并建任务':'上传'}</button>${into}</div></form></section>`;
+${error?`<p class="err" role="alert" tabindex="-1">${escape(error.text)}</p>`:''}<div class="ub"><button class="btn sm dark" type="submit">上传</button>${into}</div></form></section>`;
 }
 
 // 来源 at the top of the list (owner 12-09); 全部 includes the scripts whose 来源 nobody has written.

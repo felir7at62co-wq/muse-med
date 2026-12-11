@@ -105,6 +105,8 @@ dialog.pop:modal{position:fixed;margin:auto}dialog.pop::backdrop{background:tran
 .newtag{display:flex;gap:6px;align-items:center;margin-top:6px}.newtag input[type=text]{height:28px!important;flex:0 1 140px}
 .pf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:8px;border-top:.5px solid var(--line);margin-top:2px}.pf form{flex-direction:row;gap:8px}
 .notice{margin:0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--ink);font-size:12px}
+.notice.gone{display:flex;align-items:center;gap:10px;background:var(--head)}.notice.gone form{margin:0}
+.pja{display:inline;flex:none;margin:0}a.pja,.pja button{color:var(--link);text-decoration:none}.pja button{all:unset;cursor:pointer;color:var(--link)}a.pja:hover,.pja button:hover{text-decoration:underline;text-underline-offset:2px}.pja button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .kb{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(176px,1fr);gap:10px;overflow-x:auto;align-items:start;padding-bottom:4px}
 .lane{display:flex;flex-direction:column;gap:8px;padding:8px;border-radius:14px;background:var(--side);border:.5px solid var(--line);min-width:0}
 .lh{display:flex;align-items:center;gap:8px;padding:4px 6px 8px;border-bottom:2px solid var(--c)}.lh b{font-weight:500}.lh small{margin-left:auto;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
@@ -187,7 +189,7 @@ export function tasksBody(data){
  const view=state.view==='candidates'?candidatesView(ctx):state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
  const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手'],['candidates','候选']];
  const head=`<div class="head"><h1>任务表</h1><span class="sp"></span>${seg(views.map(([id,label])=>({label,on:state.view===id,href:link({view:id==='timeline'?null:id,open:null,new:null})})),'看法')}
-<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn" href="${escape(base+'/scripts?upload=tasks#upload')}">上传剧本并建任务</a><a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
+<a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn" href="${escape(base+'/scripts?upload=tasks#upload')}">上传剧本</a><a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
  const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet||!!state.q,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:!state.q&&state.sheet===tag.id,href:link({sheet:tag.id,q:null})}))],'分表')}
 ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria-label="管理分表" title="管理分表">${icon(GLYPH.pen)}</a>`:''}
 ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}
@@ -202,7 +204,7 @@ ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Objec
  const overlay=form?`<div class="task-overlay">${form}</div>`:'';
  const body=state.view==='candidates'?view:`${flowStrip(scoped,ctx)}${filters}${state.q?`<p class="note" role="status">共找到 ${number(shown.length)} 部</p>`:''}${view}`;
  const workspace=`<div class="wm" data-task-workspace>${body}</div>`;
- return `<style>${TASKS_CSS}</style>${head}${data.notice&&!state.open?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${state.rail?`<div class="wr">${workspace}${rail(ctx)}</div>`:workspace}${overlay}`;
+ return `<style>${TASKS_CSS}</style>${head}${data.notice&&!state.open?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${data.undo&&!state.open?`<div class="notice gone" role="status"><span>${escape(data.undo.text)}</span><form method="post" action="${escape(base+'/tasks/undo')}">${hidden('csrf',data.csrf)}${hidden('batches',data.undo.batch)}${hidden('back',link({}))}<button class="btn ghost sm" type="submit">撤销</button></form></div>`:''}${state.rail?`<div class="wr">${workspace}${rail(ctx)}</div>`:workspace}${overlay}`;
 }
 
 // ---- 候选 (选题数据包, candidates.mjs) ----
@@ -281,11 +283,16 @@ function dueChip(row,{dueState},always){
 const crew=task=>[...new Set([task.editor,...task.gens,task.asset].filter(Boolean))];
 const person=(id,nameOf,q)=>id?`<span class="ppl1">${av(id,nameOf,'mini')}<span>${highlightTaskText(nameOf(id),q)}</span></span>`:'<span class="note">—</span>';
 const peopleChips=(ids,nameOf,q)=>ids.length?`<span class="task-crew">${ids.map(id=>person(id,nameOf,q)).join('')}</span>`:'<span class="note">—</span>';
+const projectHref=(row,{base})=>base+'/project?p='+encodeURIComponent(row.facts.projectName);
 const titleOf=(row,ctx)=>{
  const title=highlightTaskText(row.task.title,ctx.state.q);
  if(row.canAssign)return `<a class="task-title" data-task-title title="单击打开详情" href="${escape(openHref(row,ctx))}">${title}</a>`;
- return row.facts.projectSeen?`<a class="t" href="${escape(ctx.base+'/project?p='+encodeURIComponent(row.facts.projectName))}">${title}</a>`:title;
+ return row.facts.projectOpen?`<a class="t" href="${escape(projectHref(row,ctx))}">${title}</a>`:title;
 };
+// Each row's project (owner 12-11): 打开项目 when the viewer opens it, 创建项目 when there is none yet (named after the row,
+// on the 项目 page's own form); a project another department keeps shows neither.
+const projectAction=(row,ctx)=>row.facts.projectOpen?`<a class="pja" href="${escape(projectHref(row,ctx))}">打开项目</a>`
+ :row.facts.projectMade?'':`<form class="pja" method="post" action="${escape(ctx.base+'/projects/new')}">${hidden('csrf',ctx.csrf)}${hidden('name',row.facts.projectName)}<button type="submit">创建项目</button></form>`;
 const sibChip=(row,{link})=>row.siblings>0?`<a class="sib" href="${escape(link({q:row.task.title}))}">${number(row.siblings+1)} 个风格</a>`:'';
 const noDouyin=(row,{tags})=>{const tag=row.task.rights?tags.byId.get(row.task.rights):null;return tag&&tag.name==='不上抖端'?tagChip(tags,tag.id):'';};
 const openHref=(row,{link})=>link({open:row.task.id,new:null})+'#t'+row.task.id;
@@ -349,7 +356,8 @@ function tableView(list,ctx){
   const start=task.start?`<time class="tm" datetime="${escape(task.start)}">${escape(task.start.replaceAll('-','/'))}</time>`:'<span class="tm">—</span>';
   const matches=state.q?[tags.byId.get(task.sheet)?.name,facts.script?.title].filter(Boolean):[];
   const editable=item.canAssign?` data-task-post="${escape(base+'/tasks/'+task.id)}" data-task-version="${task.version}" data-task-history="${escape(ctx.link({rail:'log',rf:task.id})+'#t'+task.id)}"`:'';
-  return `<div class="row tk hitrow${ctx.state.open===task.id?' on':''}" id="t${task.id}"${editable}><span class="t0"><b>${titleOf(item,ctx)}</b>${task.rename||task.note||item.siblings||matches.length?`<span>${sibChip(item,ctx)}<span>${highlightTaskText([...matches,task.rename,task.note].filter(Boolean).join(' · '),state.q)}</span></span>`:''}</span>
+  const said=[...matches,task.rename,task.note].filter(Boolean).join(' · '),action=projectAction(item,ctx);
+  return `<div class="row tk hitrow${ctx.state.open===task.id?' on':''}" id="t${task.id}"${editable}><span class="t0"><b>${titleOf(item,ctx)}</b>${action||item.siblings||said?`<span>${action}${sibChip(item,ctx)}${said?`<span>${highlightTaskText(said,state.q)}</span>`:''}</span>`:''}</span>
 ${pips(item.stage)}${dateCell(item,'start',task.start,start)}${dateCell(item,'due',task.due,`<span>${dueChip(item,ctx,true)}</span>`)}${person(task.editor,nameOf,state.q)}${peopleChips(task.gens,nameOf,state.q)}<span>${tagChip(tags,task.style)}</span><span class="note" title="${escape(task.novel??'')}" style="overflow-wrap:anywhere;color:var(--ink)">${highlightTaskText(task.novel||'—',state.q)}</span>${tagChip(tags,task.rights)}<span class="tm">${task.week?escape(weekName(task.week)):'—'}</span><span class="num">${task.episodes?number(task.episodes):'—'}</span>
 ${person(task.asset,nameOf,state.q)}<span class="note">${escape(task.group?ctx.groups.get(task.group)??'—':'—')}</span>
 ${facts.assets&&facts.projectSeen?`<a class="t" href="${escape(base+'/assets?p='+encodeURIComponent(facts.projectName))}">${number(facts.assets)} 张</a>`:'<span class="note">—</span>'}
@@ -448,8 +456,9 @@ ${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name=
 <div class="ar"><span>小说版权</span>${tagPicks('rights',form.rights,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>分表</span>${tagPicks('sheet',form.sheet,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>交付</span><div class="picks"><label class="np"><input type="checkbox" name="delivered" value="1"${form.delivered?' checked':''}>交付了</label></div></div>
-<div class="pf">${row.facts.projectSeen?`<a class="btn sm" href="${escape(base+'/project?p='+encodeURIComponent(row.facts.projectName))}">打开项目</a>`:'<span></span>'}<button class="btn dark" type="submit">保存</button></div></form>
-<div class="pf"><form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}删掉这一行</button></form>
+<div class="pf">${row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':`<button class="btn sm" type="submit" form="pjn${task.id}">创建项目</button>`}<button class="btn dark" type="submit">保存</button></div></form>
+${row.facts.projectMade?'':`<form id="pjn${task.id}" method="post" action="${escape(base+'/projects/new')}" hidden>${hidden('csrf',csrf)}${hidden('name',row.facts.projectName)}</form>`}
+<div class="pf"><form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}${task.via==='upload'&&task.script?'删掉这一行和它的剧本':'删掉这一行'}</button></form>
 ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/again')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<select name="style" aria-label="新的风格">${tags.sets.style.filter(tag=>tag.id!==task.style).map(tag=>`<option value="${tag.id}">${escape(tag.name)}</option>`).join('')}</select><button class="btn sm add" type="submit">${icon(GLYPH.plus)}同一份剧本再做一个风格</button></form>`:''}</div>
 </dialog>`;
 }

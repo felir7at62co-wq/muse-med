@@ -25,7 +25,7 @@ import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
-import {FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
+import {FIELDS,TAG_SETS,TAG_COLORS,todayOf} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
@@ -41,7 +41,7 @@ import {dramaKey} from './scripts.mjs';
 import {categoryId} from './categories.mjs';
 import {heldFor} from './exams.mjs';
 import {PROJECT_FIELDS,addStartedProject} from './project-table.mjs';
-import {projectTableOf,projectLogFor,resolveProjectFields,valueWords,editProjects,addProject,undoProject} from './project-data.mjs';
+import {projectTableOf,searchProjects,projectDays,madeOnDays,projectLogFor,resolveProjectFields,valueWords,editProjects,addProject,undoProject} from './project-data.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -446,19 +446,20 @@ export function abilitiesFor(reach){
   args:{},
   run:async ctx=>({computers:await sources.computers.list(ctx.viewer.session)})});
  add({name:'projects.list',kind:'read',title:'项目',asker:'account',
-  summary:'管理台「项目」页上的剧，一部剧一项；本人说「项目」「项目表」时用 projects.*，说「任务表」时用 tasks.*。页面上只显示封面、剧名和进度，负责人、成员、日期这些在这里读、用 projects.edit 改。`table` 是项目表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
+  summary:'管理台「项目」页上的剧，一部剧一项，新建的在前，created 是建的那天（从生成记录里找到的剧按第一条记录算）；本人说「项目」「项目表」时用 projects.*，说「任务表」时用 tasks.*。页面上只显示封面、剧名和进度，负责人、成员、日期这些在这里读、用 projects.edit 改。`table` 是项目表里这一行：版本 version、进度 status、负责人 owner、成员 members、开工 start、交付日 due、集数 episodes、归哪个组和公司、过没过期、这个账号能不能改。'
    +'外面几项是系统算的：出过图或片的人、出图出片数量、做到第几集、最后活动时间、花掉多少、对应的剧本和做到哪一步。进度的可选值在 statuses。改表用 projects.edit。'
    +'项目归做出它第一条记录的人所在的部门：同部门的人、负责人和成员、组长能看，管理员看全部。金额单位是分。',
-  args:{status:'只看某个进度，比如 审核中',group:'只看某个组，写组名',company:'只看某个公司，写公司名',q:'只看剧名里带这几个字的',stage:'只看系统算到某一步的：0 待排、1 剧本、2 资产、3 出片'},
+  args:{status:'只看某个进度，比如 审核中',group:'只看某个组，写组名',company:'只看某个公司，写公司名',q:'搜项目，和项目页的搜索框一样：每个词都要出现在项目名、它的剧本名或原剧名里，不分大小写',
+   from:'只看这一天起建的，写 2026-12-01；只写 from 或只写 to 就是只看那一天，和项目页的「建于」一样',to:'只看到这一天为止建的，写 2026-12-10',stage:'只看系统算到某一步的：0 待排、1 剧本、2 资产、3 出片'},
   run:async(ctx,args)=>{
    const table=projectTableOf(ctx),data=projectsOf(ctx),found=new Map(data.projects.map(project=>[project.name,project]));
    const stage=Number.isInteger(args.stage)?args.stage:null,word=key=>typeof args[key]==='string'?args[key].trim():'';
-   const rows=table.rows.filter(row=>(!word('status')||row.status?.name===word('status'))&&(!word('group')||row.group?.name===word('group'))
-    &&(!word('company')||row.company?.name===word('company'))&&(!word('q')||row.name.includes(word('q')))&&(stage===null||found.get(row.name)?.stage===stage));
+   const rows=madeOnDays(searchProjects(table.rows,word('q')),projectDays(args.from,args.to)).filter(row=>(!word('status')||row.status?.name===word('status'))&&(!word('group')||row.group?.name===word('group'))
+    &&(!word('company')||row.company?.name===word('company'))&&(stage===null||found.get(row.name)?.stage===stage));
    return {connected:data.connected,statuses:table.statuses.map(choice=>choice.name),
     projects:rows.map(row=>{
      const project=found.get(row.name);
-     return {name:row.name,...project?{...project,members:namesOf(ctx,project.members)}:{},table:tableRowOf(ctx,row)};
+     return {name:row.name,created:todayOf(row.createdAt),...project?{...project,members:namesOf(ctx,project.members)}:{},table:tableRowOf(ctx,row)};
     }),
     unassigned:data.unassigned===null?null:{...data.unassigned,members:namesOf(ctx,data.unassigned.members)}};
   }});

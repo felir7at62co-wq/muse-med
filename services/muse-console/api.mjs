@@ -15,7 +15,6 @@ import {manages} from './access.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {handIn} from './scripts.mjs';
 import {handInTags,handInLineage,systemGuess,guessAudience,fillCategory,SYSTEM} from './script-origins.mjs';
-import {taskForClaim,groupOfPerson} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
@@ -106,16 +105,13 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    const body=await readJson(req,HAND_IN_MAX);
    let stored;
    try{
-    // The new script and the task row its claim adds are one change: a row that cannot follow its drama to the
-    // claimant's group takes the hand-in back too, so Muse can send it again.
+    // The script, its log and its tags are one change. A new script goes into the library only (owner 12-11): no group
+    // holds it and no task table gets it until someone selects it.
     stored=transaction(ctx.state,()=>{
-     // A new script holds its drama for the group of whoever started it (none when they are in no group), and that group gets a task row.
-     const holdGroup=groupOfPerson(ctx,ctx.me.id);
      const before=Number.isSafeInteger(body?.scriptId)?ctx.state.prepare('SELECT status FROM scripts WHERE id=?').get(body.scriptId)?.status??null:null;
-     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),holdGroup,canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
+     const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
      // A final hand-in is logged like the web's 定稿, with the Bot that made it.
      if(body.status==='final')recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'script',subject:String(made.id),before:{status:before},after:{status:'final',via:'muse',bot:body.bot??null}});
-     if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id,group:holdGroup,via:'muse'});
      // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
      handInLineage(ctx.state,{id:made.id,lineage:made.lineage,actor:ctx.me.id,now:ctx.now});
      handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now,segments:ctx.segments??null});
@@ -127,10 +123,10 @@ export async function answerApi(req,res,{path,params,deps,headers}){
     });
    }
    catch(error){
-    // Someone else's drama, a script nobody claimed, an archived drama, a final script or a row that could not follow
-    // its drama: say which, and who is doing it, so Muse can tell the person.
+    // Someone else's drama, someone else's script nobody holds, an archived drama or a final script: say which, and who
+    // is doing it, so Muse can tell the person.
     if(error?.message==='claimed_by_other'){send(409,{error:'claimed_by_other',claim:named(ctx,error.claim)});return;}
-    if(['final_locked','claim_first','archived','claim_row_not_moved'].includes(error?.message)){send(409,{error:error.message});return;}
+    if(['final_locked','claim_first','archived'].includes(error?.message)){send(409,{error:error.message});return;}
     throw error;
    }
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;

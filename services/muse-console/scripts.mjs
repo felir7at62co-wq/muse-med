@@ -7,7 +7,6 @@ import {createHash,randomUUID} from 'node:crypto';
 import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {join} from 'node:path';
 import {transaction} from './state.mjs';
-import {MUSE as MUSE_BOT} from './who.mjs';
 import {wordsOfEpisodes} from './words.mjs';
 import {DEFAULT_CATEGORIES,categoryId} from './categories.mjs';
 
@@ -1111,13 +1110,14 @@ const handInFail=code=>Object.assign(Error(code),{status:400});
 
 /**
  * A script handed in by Muse (POST /console/api/scripts). New script, or a new version of one the account made
- * (administrators may add to any). For 换梗, 改编 and 精修 the parent is the script and version it was made from; when
+ * (administrators may add to any). A new script goes into the library only (owner 12-11): nobody holds its drama and no
+ * group's task table gets it until someone selects it, a Bot with `scripts.claim` too. For 换梗, 改编 and 精修 the parent is the script and version it was made from; when
  * the tool does not know them, the latest transcription or official script of `drama.workId` is taken and marked inferred.
  * A version added to a script without a `parent` keeps the script's own, and the result's `parent` is that one.
  * `scope` 'episodes' says the delivery holds only some episodes of the parent. Who made it and the group come from the
  * signed-in account; spend, heat and the video entry are filled by the server later.
  * @param {DatabaseSync} db Database with `scriptsSchema`.
- * @param {{body:object,account:string,accountName:string,group:string|null,holdGroup?:string|null,canEditAny:boolean,now:number}} input Parsed JSON body and the caller; `group` is the name written as the script's maker's group, `holdGroup` the task-table group a new script's drama is held for (null: the caller is in no group and holds nothing).
+ * @param {{body:object,account:string,accountName:string,group:string|null,canEditAny:boolean,now:number,members?:Set<string>}} input Parsed JSON body and the caller; `group` is the name written as the script's maker's group, `members` the accounts the caller leads.
  * @returns {{id:number,version:number,created:boolean,kind:string,parent:{scriptId:number,version:number,inferred:boolean}|null}} What was stored.
  */
 /** Most reminders, and characters of each and of the name, a hand-in keeps with its version. */
@@ -1134,7 +1134,7 @@ export function handInNotes(body){
  return {reminders,allowedBy:by||null};
 }
 
-export function handIn(db,{body,account,accountName,group,holdGroup=null,canEditAny,now,members=new Set()}){
+export function handIn(db,{body,account,accountName,group,canEditAny,now,members=new Set()}){
  if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
  // A hand-in is a draft unless it says otherwise: 定稿 is a person's confirmed act (owner 11-29), and a final script takes no more versions.
  const {title,status='checking',scope='whole',parent,bot,episodes,scriptId}=body;
@@ -1168,10 +1168,11 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
   if(finalLocks(db,target))throw Object.assign(Error('final_locked'),{status:409});
   // Owner 11-29: its claimant, that claimant's own lead, administrators and the owner write; the maker has no say, and
-  // another group's lead never does. An unclaimed script is claimed first.
+  // another group's lead never does. A script nobody holds takes versions from whoever made it and their lead, as a new
+  // script handed in stays unheld (owner 12-11); anyone else selects it first.
   const claim=claimOfScript(db,target.id);
-  if(!canEditAny&&!claim)throw Object.assign(Error('claim_first'),{status:409});
-  if(!canEditAny&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);
+  if(!canEditAny&&!claim&&target.made_by_account!==account&&!members.has(target.made_by_account))throw Object.assign(Error('claim_first'),{status:409});
+  if(!canEditAny&&claim&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);
  }
  let from=null;
  if(parent!==undefined&&parent!==null){
@@ -1204,10 +1205,6 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  const platform=drama?.platform??WORK_SOURCES[source]??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined);
  setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:platform,drama_work_id:drama?.workId,
   made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
- // Whoever starts a script holds its drama for their group when nobody does (owner 11-29, 12-03). A transcription only
- // brings a drama into the library for people to choose, so it holds nothing.
- let claimed=false;
- if(!target&&kind!=='transcribe'&&holdGroup){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at,group_lead,bot) VALUES(?,?,?,?,?)').run(key,account,now,holdGroup,bot??MUSE_BOT);claimed=true;}}
  // What a new script's 来源 and 做法 are (script-origins.mjs `handInLineage` stores them); an older hand-in's kind is read
  // as the migration reads it.
  const legacy=source||method?null:sourceFor(kind,platform,!!from);
@@ -1215,7 +1212,7 @@ export function handIn(db,{body,account,accountName,group,holdGroup=null,canEdit
  // A version added to a script keeps that script's 上一版, which the receipt names.
  const kept=target&&!from?db.prepare('SELECT parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(stored.id):null;
  const parentOfStored=from??(kept?.parent_id&&kept.parent_version?{scriptId:kept.parent_id,version:kept.parent_version,inferred:!!kept.parent_inferred}:null);
- return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:parentOfStored,claimed,lineage};
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:parentOfStored,lineage};
 }
 
 /** Largest script text one web upload carries, in characters (about 3 MB of Chinese). */

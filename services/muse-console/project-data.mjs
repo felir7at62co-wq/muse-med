@@ -15,15 +15,14 @@ import {todayOf} from './tasks.mjs';
 import {PROJECT_FIELDS,DELIVERED_STATUS,addMissingProjects,projectRows,statusChoices,saveProjects,createProject,undoProjectBatch,projectLog} from './project-table.mjs';
 
 const fail=(code,status,extra={})=>Object.assign(Error(code),{code,status,...extra});
-/** The scope key of dramas whose people sit in no company. */
-const NO_COMPANY='none';
-
 /**
- * Every drama this viewer sees, most recently active first. Dramas that have records and no row yet get one here.
+ * Every drama this viewer sees, newest made first (owner 12-11). Dramas that have records and no row yet get one here,
+ * made when their first record was.
  * @param {object} ctx Request context.
  * @returns {{connected:boolean,unassigned:object|null,statuses:{id:number,name:string,color:string}[],rows:object[]}} Rows
  * with their fields, `group` and `company` (`{id,name}` or null), `steps` (剧本, 资产, 出片, 交付 reached), `overdue`,
- * `episodesMade` (episodes with a video) of `episodesPlanned` (集数, else the script's, else null), `lastAt`, `fen`
+ * `episodesMade` (episodes with a video) of `episodesPlanned` (集数, else the script's, else null), `assetPictures` (asset
+ * pictures made), `titles` (its script's title and the title that script was made from), `createdAt`, `lastAt`, `fen`
  * (money the viewer may see) and `mayEdit`.
  */
 export function projectTableOf(ctx){
@@ -44,46 +43,51 @@ export function projectTableOf(ctx){
    company:person?placement.of(group??person).department:null,
    steps:[!!found?.script,!!found?.counts.assets,!!found?.counts.videos,delivered],overdue:!!row.due&&row.due<today&&!delivered,
    episodesMade:found?.episodes.length??0,episodesPlanned:row.episodes??(found?.script?.episodes_total||found?.script?.episodes||null),
-   lastAt:found?.lastAt??row.createdAt,hasRecords:!!found,fen:seen.get(row.name)?.fen??null,
+   assetPictures:found?.counts.assets??0,titles:[found?.script?.title,found?.script?.parent?.title].filter(Boolean),
+   createdAt:row.createdAt,lastAt:found?.lastAt??row.createdAt,hasRecords:!!found,fen:seen.get(row.name)?.fen??null,
    mayEdit:all||group!==null&&place.mine.has(group)||row.owner===me||row.members.some(item=>item.id===me)||creator===me});
  }
- rows.sort((a,b)=>b.lastAt-a.lastAt||a.name.localeCompare(b.name,'zh-CN'));
+ rows.sort((a,b)=>b.createdAt-a.createdAt||a.name.localeCompare(b.name,'zh-CN'));
  return {connected:mine.connected,unassigned:mine.unassigned,statuses:choices.list,rows};
 }
 
-const companyKey=row=>row.company?.id??NO_COMPANY;
-const companyName=row=>row.company?.name??'未分公司';
-// One entry per distinct key, with how many rows it holds, largest first.
-function tally(rows,keyOf,nameOf,prefix){
- const found=new Map();
- for(const row of rows){
-  const key=keyOf(row);
-  if(key===null)continue;
-  const entry=found.get(key)??{at:prefix+key,label:nameOf(row),count:0};
-  entry.count++;found.set(key,entry);
- }
- return [...found.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'zh-CN'));
+/**
+ * The rows a search finds, on the 项目 page and in Muse alike (owner 12-11): each word of `q` is in the project's name or
+ * in the title of its script or of the drama that script was made from, case ignored. An empty search finds every row.
+ * @param {object[]} rows From `projectTableOf`, in its order.
+ * @param {string} q What was typed.
+ * @returns {object[]} The rows found, in the same order.
+ */
+export function searchProjects(rows,q){
+ const words=String(q??'').toLowerCase().split(/\s+/).filter(Boolean);
+ if(!words.length)return rows;
+ return rows.filter(row=>{const text=[row.name,...row.titles].join('\n').toLowerCase();return words.every(word=>text.includes(word));});
 }
 
 /**
- * Narrow rows to a place: the whole business (''), one company (`c:<id>`) or one group (`g:<id>`). A place the rows do
- * not hold falls back to the whole business.
- * @param {object[]} rows From `projectTableOf`.
- * @param {string} at The place.
- * @returns {{at:string,rows:object[],crumbs:{at:string,label:string}[],below:{at:string,label:string,count:number}[]}} The
- * place used, its rows, the way up to it, and the places one level down.
+ * The creation days asked for (owner 12-11): one day, or from one day to another with both ends kept, as Beijing days.
+ * Either end alone means that one day; ends given the wrong way round are swapped.
+ * @param {unknown} from First day, YYYY-MM-DD.
+ * @param {unknown} to Last day, YYYY-MM-DD.
+ * @returns {{from:string,to:string}|null} The days, or null when neither is a day.
  */
-export function projectsAt(rows,at){
- const top={at:'',label:'全公司'};
- if(at.startsWith('g:')){
-  const inside=rows.filter(row=>row.group?.id===at.slice(2));
-  if(inside.length)return {at,rows:inside,crumbs:[top,{at:'c:'+companyKey(inside[0]),label:companyName(inside[0])},{at,label:inside[0].group.name}],below:[]};
- }
- if(at.startsWith('c:')){
-  const inside=rows.filter(row=>companyKey(row)===at.slice(2));
-  if(inside.length)return {at,rows:inside,crumbs:[top,{at,label:companyName(inside[0])}],below:tally(inside,row=>row.group?.id??null,row=>row.group.name,'g:')};
- }
- return {at:'',rows,crumbs:[top],below:tally(rows,companyKey,companyName,'c:')};
+export function projectDays(from,to){
+ const day=value=>{const text=String(value??'').trim();return /^\d{4}-\d{2}-\d{2}$/.test(text)&&new Date(text+'T00:00:00Z').toISOString().startsWith(text)?text:'';};
+ const first=day(from),last=day(to);
+ if(!first&&!last)return null;
+ const [a,b]=[first||last,last||first].sort();
+ return {from:a,to:b};
+}
+
+/**
+ * The rows made on the days asked for: a drama found in the records counts from its first record.
+ * @param {object[]} rows Rows of `projectTableOf`.
+ * @param {{from:string,to:string}|null} days From `projectDays`; null keeps every row.
+ * @returns {object[]} The rows made on those days, in the same order.
+ */
+export function madeOnDays(rows,days){
+ if(!days)return rows;
+ return rows.filter(row=>{const day=todayOf(row.createdAt);return day>=days.from&&day<=days.to;});
 }
 
 /**
