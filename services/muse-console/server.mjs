@@ -1029,7 +1029,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:projectScope(ctx)}),
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
   // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
   if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
@@ -1089,7 +1089,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(!saved.attempted){
      const [full,episode]=await Promise.all([source.project(cookie,saved.job.clip.project_id),source.episode(cookie,saved.job.clip.episode_id)]);
      const target=episode.shots.find(item=>item.id===shot);
-     const assets=assetsByName(assetCardsOf(state,{project:name,scope:ctx.scope}),full.owner);
+     const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
      const current=target&&videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
      if(!saved.attempted&&(!target||target.rev!==saved.rev||JSON.stringify(current)!==JSON.stringify(saved.job))){
       confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;
@@ -1703,7 +1703,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function projectAssetsView(res,ctx,url,{below=''}={}){
   const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
   if(!name)throw status('not_found',404);
-  const partial=params.has('part'),row=projectRowOf(ctx,name),cards=assetCardsOf(state,{project:name,scope:ctx.scope});
+  const partial=params.has('part'),row=projectRowOf(ctx,name),cards=assetCardsOf(state,{project:name,scope:projectScope(ctx)});
   // A card's own address opens before there is anything to list; the other two need a drama the viewer sees.
   if(!row&&!cards.length&&url.pathname!==base+'/asset-card')throw status('not_found',404);
   const found=row?projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)}):null;
@@ -1739,7 +1739,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const name=(params.get('p')??'').trim().slice(0,100),row=name?projectRowOf(ctx,name):null;
   if(!row)throw status('not_found',404);
   const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});
-  const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:ctx.scope}),viewer:ctx.me.id,pictures:[]});
+  const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:projectScope(ctx)}),viewer:ctx.me.id,pictures:[]});
   const held=new Set(carded.flatMap(item=>item.versions.map(version=>version.ref)));
   const shelf=[...carded,...(found?.images.poster??[]).filter(item=>item.ref&&!held.has(item.ref)).map(item=>({name:'海报',kind:'poster',ratio:null,picked:1,versions:[{n:1,ref:item.ref}]}))];
   const script=scriptOfProject(state,name);

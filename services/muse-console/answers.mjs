@@ -20,7 +20,7 @@ import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-ori
 import {candidatesOf,LINES} from './candidates.mjs';
 import {categoryId} from './categories.mjs';
 import {serviceStates} from './status.mjs';
-import {groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
+import {groupsOf,groupOfReader,rightsOf,projectScope,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
@@ -247,7 +247,7 @@ export const answers={
   return {...found,rows:found.rows.map(row=>({...row,who:releaseWho(ctx.names.nameOf,row)}))};
  },
  // One drama's asset cards the account may see (`p` is the drama title), as the Host last sent them; `POST` keeps one (api.mjs).
- 'asset-cards':ctx=>({cards:assetCardsOf(ctx.state,{project:String(ctx.params.get('p')??'').trim().slice(0,100),scope:ctx.scope})}),
+ 'asset-cards':ctx=>({cards:assetCardsOf(ctx.state,{project:String(ctx.params.get('p')??'').trim().slice(0,100),scope:projectScope(ctx)})}),
  'records/csv'(ctx){
   // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
   // reach the file the page's CSV route streams rather than a model.

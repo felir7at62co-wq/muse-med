@@ -192,9 +192,9 @@ export function projectOpener(ctx){
 }
 
 /**
- * The scope a drama's money and the people who made it show in (owner 12-11: the same group sees each other's spend on
- * a drama): the viewer's own scope and everyone in the viewer's groups. Spend elsewhere (用量, 生成记录) keeps the viewer's
- * own scope.
+ * The scope a drama's money, the people who made it and Muse's asset cards on it show in (owner 12-11: the same group
+ * sees each other's work and spend on a drama): the viewer's own scope and everyone in the viewer's groups. Spend
+ * elsewhere (用量, 生成记录) keeps the viewer's own scope.
  * @param {object} ctx Request context.
  * @returns {{all:boolean,sees:Set<string>|null}} Scope for `listProjects` and `projectDetail`.
  */

@@ -3989,6 +3989,11 @@ test('the same group opens each other\'s dramas and sees each other\'s money on 
   assert.ok(!nobody.includes('组长的剧'),'someone in no group opens only their own');
   createTask(app.state,{actor:'u0',fields:{title:'组长的剧',group:'u2',editor:'u4'},now:1});
   assert.ok((await cards('d')).includes('组长的剧'),'and a drama they are put on');
+  // Muse's asset cards on a drama show for the same group too.
+  putAssetCard(app.state,{account:'u2',now:Date.now(),body:{project:'组长的剧',items:[{id:'character-lin',category:'character',name:'林组长画的人',versions:[]}]}});
+  const page='/console/assets?p='+encodeURIComponent('组长的剧');
+  assert.match(await (await app.get('c',page)).text(),/林组长画的人/,'a member sees the lead\'s card');
+  assert.doesNotMatch(await (await app.get('d',page)).text(),/林组长画的人/,'someone in no group sees only their own cards');
  }finally{await app.close();}
 });
 
