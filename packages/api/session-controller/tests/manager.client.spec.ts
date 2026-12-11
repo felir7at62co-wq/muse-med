@@ -439,6 +439,98 @@ describe('SessionManager query lifetime', () => {
     }
   })
 
+  it('keeps two projection reads in flight and starts the newest waiting read first', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    const S3 = 'fk-m3' as SessionId
+    const S4 = 'fk-m4' as SessionId
+    const started: SessionId[] = []
+    const finishers = new Map<SessionId, () => void>()
+    const finish = (sessionId: SessionId): void => {
+      const done = finishers.get(sessionId)
+      if (done === undefined) throw new Error(`no projection read started for ${sessionId}`)
+      done()
+    }
+    remote.session.projections.mockImplementation(({ sessionId }) => {
+      started.push(sessionId)
+      return new Promise((resolve) => {
+        finishers.set(sessionId, () => {
+          resolve(ok(null))
+        })
+      })
+    })
+    try {
+      const reads = [S1, S2, S3, S4].map(sessionId => manager.refreshProjections(sessionId))
+      await vi.waitFor(() => {
+        expect(started).toEqual([S1, S2])
+      })
+      expect(manager.getListSnapshot().projectionsBySession[S3]).toMatchObject({ state: 'loading' })
+      finish(S1)
+      await vi.waitFor(() => {
+        expect(started).toEqual([S1, S2, S4])
+      })
+      finish(S2)
+      await vi.waitFor(() => {
+        expect(started).toEqual([S1, S2, S4, S3])
+      })
+      finish(S4)
+      finish(S3)
+      await Promise.all(reads)
+      expect(manager.getListSnapshot().projectionsBySession[S3]).toMatchObject({ state: 'ready' })
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('drops a projection read cancelled while it waits without reaching the Host', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    const S3 = 'fk-m3' as SessionId
+    const started: SessionId[] = []
+    remote.session.projections.mockImplementation(({ sessionId }, signal) => {
+      started.push(sessionId)
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new Error('projection read cancelled'))
+        }, { once: true })
+      })
+    })
+    const reads = [S1, S2, S3].map(sessionId => manager.refreshProjections(sessionId))
+    await vi.waitFor(() => {
+      expect(started).toEqual([S1, S2])
+    })
+    await manager.dispose()
+    await Promise.all(reads)
+    expect(started).toEqual([S1, S2])
+  })
+
+  it('gives a cancelled projection read slot to a waiting read before the answer arrives', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    const S3 = 'fk-m3' as SessionId
+    const started: SessionId[] = []
+    const answers: Array<() => void> = []
+    remote.session.projections.mockImplementation(({ sessionId }) => {
+      started.push(sessionId)
+      return new Promise((resolve) => {
+        answers.push(() => {
+          resolve(ok(null))
+        })
+      })
+    })
+    try {
+      const reads = [S1, S2, S3].map(sessionId => manager.refreshProjections(sessionId))
+      await vi.waitFor(() => {
+        expect(started).toEqual([S1, S2])
+      })
+      manager.handleSessionRemoved(S1)
+      await vi.waitFor(() => {
+        expect(started).toEqual([S1, S2, S3])
+      })
+      for (const answer of answers) answer()
+      await Promise.all(reads)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
 })
 
 describe('list lifecycle', () => {

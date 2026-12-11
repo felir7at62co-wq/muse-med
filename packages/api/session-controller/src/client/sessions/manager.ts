@@ -32,6 +32,13 @@ function sessionSeqCursor(value: number): SessionSeqCursor {
 }
 
 /**
+ * Projection reads one Manager keeps in flight. A web page reaches its Host over a few
+ * connections per site that every tab shares, so a reconnect re-reading every remembered
+ * Session at once could hold them all and leave the page's other requests waiting.
+ */
+const PROJECTION_READS_AT_ONCE = 2
+
+/**
  * List arrival lifecycle, orthogonal to the pull-activity `state` axis:
  * `pending` (no successful pull yet — an empty items array means "nothing
  * arrived", not "nothing exists") → `ready` (at least one pull landed).
@@ -115,6 +122,9 @@ export class SessionManager {
   private readonly addresses = new Map<SessionId, SubagentAddress>()
   private readonly projectionLoads = new Map<SessionId, ProjectionLoad>()
   private readonly projectionInflight = new Map<SessionId, ProjectionInflight>()
+  private projectionReadsRunning = 0
+  /** Reads waiting for a slot; the newest goes first, as it is most likely the Session on screen. */
+  private readonly projectionReadWaiters: Array<() => void> = []
 
 
   private listSnapshotCache: SessionListSnapshot
@@ -347,6 +357,11 @@ export class SessionManager {
     this.projectionLoads.set(sessionId, { state: 'loading', error: null })
     this.notifier.markDirty()
     const operation = (async () => {
+      // A free slot sends the read at once; a read cancelled while it waits never reaches the Host
+      // and leaves its state to the canceller.
+      if (!this.takeProjectionReadSlot() && !await this.projectionReadSlot(controller.signal)) return
+      const release = this.projectionReadRelease(controller.signal)
+      if (release === undefined) return
       try {
         const result = await this.remote.session.projections({ sessionId }, controller.signal)
         if (controller.signal.aborted) return
@@ -379,6 +394,7 @@ export class SessionManager {
         if (!isRemoteFailure(error)) throw error
         this.projectionLoads.set(sessionId, { state: 'error', error })
       } finally {
+        release()
         if (!controller.signal.aborted) {
           this.projectionInflight.delete(sessionId)
           this.notifier.markDirty()
@@ -387,6 +403,63 @@ export class SessionManager {
     })()
     this.projectionInflight.set(sessionId, { promise: operation, controller })
     return operation
+  }
+
+  /**
+   * Take a free projection read slot without waiting.
+   * @returns true holding a slot, false when every slot is busy.
+   */
+  private takeProjectionReadSlot(): boolean {
+    if (this.projectionReadsRunning >= PROJECTION_READS_AT_ONCE) return false
+    this.projectionReadsRunning++
+    return true
+  }
+
+  /**
+   * Wait until a busy projection read slot is handed over.
+   * @param signal - the read's cancellation; aborting gives up the wait.
+   * @returns true holding a slot, false when the read was cancelled first.
+   */
+  private projectionReadSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false)
+    return new Promise<boolean>((resolve) => {
+      const grant = (): void => {
+        signal.removeEventListener('abort', cancel)
+        resolve(true)
+      }
+      const cancel = (): void => {
+        const index = this.projectionReadWaiters.indexOf(grant)
+        if (index !== -1) this.projectionReadWaiters.splice(index, 1)
+        resolve(false)
+      }
+      signal.addEventListener('abort', cancel, { once: true })
+      this.projectionReadWaiters.push(grant)
+    })
+  }
+
+  /**
+   * Make the release of a held slot, which hands it to the newest waiting read or frees it.
+   * Cancelling the read releases it at once, so an answer that never arrives cannot keep it.
+   * @param signal - the read's cancellation.
+   * @returns the release, whose calls after the first do nothing; undefined when the slot reached
+   * a read the same call freeing it had already cancelled, and has already gone on.
+   */
+  private projectionReadRelease(signal: AbortSignal): (() => void) | undefined {
+    let held = true
+    const release = (): void => {
+      if (!held) return
+      held = false
+      signal.removeEventListener('abort', release)
+      const next = this.projectionReadWaiters.pop()
+      if (next === undefined) this.projectionReadsRunning--
+      else next()
+    }
+    if (signal.aborted) {
+      release()
+      return undefined
+    }
+    signal.addEventListener('abort', release, { once: true })
+    return release
   }
 
   // ---- List API ----
