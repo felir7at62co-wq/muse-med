@@ -210,23 +210,23 @@ test('summaries book refunds when made and keep original call and service counts
 });
 
 const DAY=86_400_000,bj=time=>Date.parse(time+'+08:00'),NOW=bj('2026-12-07T15:00:00');
-/** A ledger up to 2026-12-07 15:00 Beijing: last month, six days of this month, today, re-settles, a release, a running hold and corrections. */
+/** A ledger up to 2026-12-07 15:00 Beijing: last month, six days of this month, today, re-settles, a release, a running hold, corrections, and model and Bot labels some charges change when they settle. */
 function monthLedger(){
  const clock={t:0},db=new DatabaseSync(':memory:'),s=createCreditStore(db,{migrate:true,now:()=>clock.t});
  const at=(time,work)=>{clock.t=bj(time);work();};
  at('2026-11-10T10:00:00',()=>s.settle({key:'chat:eve',micros:900,account:'eve',kind:'chat',units:{input:9,output:1}}));
- at('2026-11-20T10:00:00',()=>s.settle({key:'chat:nov',micros:1000,account:'ann',kind:'chat',units:{input:10,output:5}}));
+ at('2026-11-20T10:00:00',()=>s.settle({key:'chat:nov',micros:1000,account:'ann',kind:'chat',units:{input:10,output:5},labels:{model_requested:'m1',bot_name:'A'}}));
  // Held just before midnight on the last day of November, settled after it, then re-settled at 剧变's amount two days later.
  at('2026-11-30T23:59:30',()=>s.hold({key:'gen:late',account:'bob',kind:'video',micros:5000}));
  at('2026-12-01T00:00:30',()=>s.settle({key:'gen:late',micros:4000,units:{seconds:5}}));
- at('2026-12-01T00:45:00',()=>s.settle({key:'chat:early',micros:50,account:'cat',kind:'chat',units:{input:5,output:5}}));
- at('2026-12-01T09:00:00',()=>s.settle({key:'chat:d1',micros:2000,account:'ann',kind:'chat',units:{input:100,output:50},labels:{basis:'list'}}));
- at('2026-12-01T23:59:50',()=>s.hold({key:'gen:img',account:'ann',kind:'image',micros:3000}));
- at('2026-12-02T00:00:10',()=>s.settle({key:'gen:img',micros:2500,units:{images:2}}));
+ at('2026-12-01T00:45:00',()=>s.settle({key:'chat:early',micros:50,account:'cat',kind:'chat',units:{input:5,output:5},labels:{model_requested:'m1',bot_id:'b7'}}));
+ at('2026-12-01T09:00:00',()=>s.settle({key:'chat:d1',micros:2000,account:'ann',kind:'chat',units:{input:100,output:50},labels:{basis:'list',model_requested:'m1',model_answered:'m2',bot_name:'A'}}));
+ at('2026-12-01T23:59:50',()=>s.hold({key:'gen:img',account:'ann',kind:'image',micros:3000,labels:{model_requested:'i1',bot_name:'B'}}));
+ at('2026-12-02T00:00:10',()=>s.settle({key:'gen:img',micros:2500,units:{images:2},labels:{model_answered:'i2'}}));
  at('2026-12-02T12:00:00',()=>s.settle({key:'search:u',micros:0,account:'cat',kind:'search',units:{searches:1},labels:{basis:'unpriced'}}));
- at('2026-12-02T13:00:00',()=>s.hold({key:'chat:fail',account:'bob',kind:'chat',micros:800}));
+ at('2026-12-02T13:00:00',()=>s.hold({key:'chat:fail',account:'bob',kind:'chat',micros:800,labels:{model_requested:'m2'}}));
  at('2026-12-02T13:00:05',()=>s.release('chat:fail'));
- at('2026-12-02T14:00:00',()=>s.settle({key:'chat:zero',micros:300,account:'bob',kind:'chat',units:{input:40,output:0}}));
+ at('2026-12-02T14:00:00',()=>s.settle({key:'chat:zero',micros:300,account:'bob',kind:'chat',units:{input:40,output:0},labels:{model_requested:'m2',bot_name:'B'}}));
  at('2026-12-03T09:00:00',()=>s.settle({key:'gen:late',micros:4500,state:'exact'}));
  at('2026-12-03T10:00:00',()=>s.settle({key:'asr:1',micros:1500,account:'cat',kind:'asr',units:{seconds:95.5}}));
  at('2026-12-03T11:00:00',()=>s.settle({key:'gen:vid',micros:7000,account:'ann',kind:'video'}));
@@ -238,9 +238,9 @@ function monthLedger(){
  at('2026-12-06T10:00:00',()=>assert.equal(s.refundZeroOutput({correctionId:'zero-1',chargeKey:'chat:zero',before:clock.t,reason:'no output'}),-300));
  at('2026-12-07T08:00:00',()=>s.settle({key:'chat:today',micros:100,account:'ann',kind:'chat',units:{input:7,output:3}}));
  at('2026-12-07T14:00:00',()=>s.hold({key:'gen:running',account:'bob',kind:'image',micros:900}));
- at('2026-12-07T14:30:00',()=>{s.hold({key:'chat:cat',account:'cat',kind:'chat',micros:600});s.settle({key:'chat:cat',micros:250,units:{input:20,output:9}});});
+ at('2026-12-07T14:30:00',()=>{s.hold({key:'chat:cat',account:'cat',kind:'chat',micros:600,labels:{model_requested:'m1',bot_name:'A'}});s.settle({key:'chat:cat',micros:250,units:{input:20,output:9},labels:{model_answered:'m2'}});});
  at('2026-12-07T14:40:00',()=>s.correct({correctionId:'fix-4',chargeKey:'asr:1',micros:-200,reason:'refund'}));
- at('2026-12-07T14:59:00',()=>s.settle({key:'chat:dave',micros:10,account:'dave',kind:'chat',units:{input:1,output:1}}));
+ at('2026-12-07T14:59:00',()=>s.settle({key:'chat:dave',micros:10,account:'dave',kind:'chat',units:{input:1,output:1},labels:{bot_id:'b7'}}));
  clock.t=NOW;
  return {db,s,clock};
 }
@@ -251,7 +251,7 @@ function scanTotals(db,{accounts=null,by,from=0,to=Number.MAX_SAFE_INTEGER}){
  const unitsOf=(kind,units)=>kind==='chat'?(units.input??0)+(units.output??0):units[{image:'images',search:'searches'}[kind]??'seconds']??null;
  const add=(row,at,sums)=>{
   if(at<from||at>=to||accounts&&!accounts.includes(row.account))return;
-  const key=by==='day'?new Date(at+28_800_000).toISOString().slice(0,10):row[by];
+  const key=by==='day'?new Date(at+28_800_000).toISOString().slice(0,10):by==='model'?row.model_answered??row.model_requested??null:by==='bot'?row.bot_name??row.bot_id??null:row[by];
   const group=groups.get(key)??{key,calls:0,micros:0,held:0,estimated:0,priced:0,unpriced:0,units:null};
   for(const [name,value] of Object.entries(sums))group[name]=name!=='units'?group[name]+value:value===null?group.units:(group.units??0)+value;
   groups.set(key,group);
@@ -276,7 +276,7 @@ const WINDOWS=[
 ];
 const PEOPLE=[null,['ann'],['bob','cat'],['eve'],[]];
 /** Assert every window, grouping and account selection against the scan; returns how many groups were compared. */
-function matchesScan(s,db,groupings=['account','kind','day']){
+function matchesScan(s,db,groupings=['account','kind','day','model','bot']){
  let groups=0;
  for(const [name,from,to] of WINDOWS)for(const by of groupings)for(const accounts of PEOPLE){
   const query={accounts,by,...from===undefined?{}:{from,to}},expected=scanTotals(db,query);
@@ -285,9 +285,9 @@ function matchesScan(s,db,groupings=['account','kind','day']){
  return groups;
 }
 
-test('summaries by account and kind equal a scan of every charge and correction in the window',()=>{
+test('summaries by account, kind, day, model and Bot equal a scan of every charge and correction in the window',()=>{
  const {db,s}=monthLedger();
- assert.ok(matchesScan(s,db)>=250,'the 195 summaries compared are mostly not empty');
+ assert.ok(matchesScan(s,db)>=400,'the 325 summaries compared are mostly not empty');
  const month={from:bj('2026-12-01T00:00:00'),to:NOW+1};
  assert.deepEqual(s.totals({...month,by:'account'}).map(row=>[row.key,row.micros,row.held,row.calls]),
   [['ann',11500,0,4],['cat',1600,0,4],['bob',200,900,3],['dave',80,0,2]]);
@@ -322,6 +322,39 @@ test('a ledger without charge_days is summarized by scanning until a migrating o
  db.exec("UPDATE charge_days SET calls=calls+1 WHERE account='eve'");
  createCreditStore(db,{migrate:true,now:()=>clock.t});
  assert.equal(db.prepare("SELECT sum(calls) n FROM charge_days WHERE account='eve'").get().n,4,'a second migrating open does not rebuild');
+});
+
+test('summaries by model and Bot read whole days from charge_labels only while its build mark is present',()=>{
+ const {db,s}=monthLedger(),month={from:bj('2026-12-01T00:00:00'),to:NOW+1};
+ const m2=()=>s.totals({...month,by:'model'}).find(row=>row.key==='m2').micros,before=m2();
+ db.exec("UPDATE charge_labels SET micros=micros+1 WHERE model='m2' AND day="+bj('2026-12-01T00:00:00'));
+ assert.equal(m2(),before+1);
+ db.exec("DELETE FROM meta WHERE key='charge_labels_build'");
+ assert.equal(m2(),before);
+ matchesScan(s,db,['model','bot']);
+});
+
+test('charge_labels kept by the triggers through every write equals a fresh build from the charges',()=>{
+ const {db,s,clock}=monthLedger(),rows=()=>db.prepare('SELECT * FROM charge_labels ORDER BY day,account,model,bot').all().map(row=>({...row}));
+ clock.t=NOW+60_000;s.rehold('gen:running',950,{model_answered:'i2',bot_name:'B'});s.settle({key:'gen:running',micros:880,units:{images:1}});
+ db.exec("DELETE FROM charges WHERE key='chat:dave'");
+ const kept=rows();
+ assert.ok(kept.some(row=>row.model===''&&row.bot===''),'charges without labels are kept under the empty model and Bot');
+ assert.ok(kept.some(row=>row.bot==='b7'),'a Bot id stands in for a missing Bot name');
+ db.exec("DELETE FROM meta WHERE key='charge_labels_build'");createCreditStore(db,{migrate:true,now:()=>clock.t});
+ assert.deepEqual(rows(),kept);
+});
+
+test('a ledger without charge_labels is summarized by model and Bot by scanning until a migrating open builds it, once per mark',()=>{
+ const {db,s,clock}=monthLedger();
+ db.exec("DROP TRIGGER charge_labels_insert;DROP TRIGGER charge_labels_update;DROP TRIGGER charge_labels_delete;DROP TABLE charge_labels;DELETE FROM meta WHERE key='charge_labels_build'");
+ clock.t=NOW+60_000;s.settle({key:'gen:running',micros:850,units:{images:1},labels:{model_answered:'i3'}});s.settle({key:'chat:new',micros:20,account:'eve',kind:'chat',units:{input:2,output:2},labels:{bot_name:'C'}});
+ matchesScan(createCreditStore(db),db,['model','bot']);
+ const gateway=createCreditStore(db,{migrate:true,now:()=>clock.t});
+ matchesScan(gateway,db,['model','bot']);
+ db.exec("UPDATE charge_labels SET calls=calls+1 WHERE account='eve'");
+ createCreditStore(db,{migrate:true,now:()=>clock.t});
+ assert.equal(db.prepare("SELECT sum(calls) n FROM charge_labels WHERE account='eve'").get().n,4,'a second migrating open does not rebuild');
 });
 
 test('daily books corrections and later re-settles on the Beijing day the charge was created; summaries book corrections when made',()=>{

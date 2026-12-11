@@ -68,8 +68,26 @@ const CHARGE_DAYS=`CREATE TABLE IF NOT EXISTS charge_days(day INTEGER NOT NULL,a
  DELETE FROM charge_days;
  INSERT INTO charge_days(day,account,kind,${SUMS.join(',')}) SELECT ${beijingDaySql('created_at')},account,kind,${sumsSql('').map(sql=>`sum(${sql})`).join(',')} FROM charges GROUP BY 1,2,3;`;
 
+// `charge_labels`: the same sums without units per person, Beijing day, model (the one that answered, else the one asked for)
+// and Bot (name, else id); '' stands for a missing model or Bot so each group has one row.
+const MODEL_OF=t=>`COALESCE(${t}model_answered,${t}model_requested,'')`,BOT_OF=t=>`COALESCE(${t}bot_name,${t}bot_id,'')`,LABEL_SUMS=SUMS.slice(0,6);
+const chargeLabelUpsert=(t,sign)=>`INSERT INTO charge_labels(day,account,model,bot,${LABEL_SUMS.join(',')})
+ VALUES(${beijingDaySql(t+'created_at')},${t}account,${MODEL_OF(t)},${BOT_OF(t)},${sumsSql(t).slice(0,6).map(sql=>sign+'('+sql+')').join(',')})
+ ON CONFLICT(day,account,model,bot) DO UPDATE SET ${LABEL_SUMS.map(name=>`${name}=${name}+excluded.${name}`).join(',')};`;
+const chargeLabelEmptied=`DELETE FROM charge_labels WHERE day=${beijingDaySql('OLD.created_at')} AND account=OLD.account AND model=${MODEL_OF('OLD.')} AND bot=${BOT_OF('OLD.')} AND calls=0;`;
+const CHARGE_LABELS=`CREATE TABLE IF NOT EXISTS charge_labels(day INTEGER NOT NULL,account TEXT NOT NULL,model TEXT NOT NULL,bot TEXT NOT NULL,calls INTEGER NOT NULL,micros INTEGER NOT NULL,
+  held INTEGER NOT NULL,estimated INTEGER NOT NULL,priced INTEGER NOT NULL,unpriced INTEGER NOT NULL,PRIMARY KEY(day,account,model,bot)) WITHOUT ROWID;
+ DROP TRIGGER IF EXISTS charge_labels_insert;DROP TRIGGER IF EXISTS charge_labels_update;DROP TRIGGER IF EXISTS charge_labels_delete;
+ CREATE TRIGGER charge_labels_insert AFTER INSERT ON charges BEGIN ${chargeLabelUpsert('NEW.','')} END;
+ CREATE TRIGGER charge_labels_update AFTER UPDATE OF account,state,held,micros,basis,created_at,model_requested,model_answered,bot_name,bot_id ON charges
+  BEGIN ${chargeLabelUpsert('OLD.','-')}${chargeLabelUpsert('NEW.','')}${chargeLabelEmptied} END;
+ CREATE TRIGGER charge_labels_delete AFTER DELETE ON charges BEGIN ${chargeLabelUpsert('OLD.','-')}${chargeLabelEmptied} END;
+ DELETE FROM charge_labels;
+ INSERT INTO charge_labels(day,account,model,bot,${LABEL_SUMS.join(',')}) SELECT ${beijingDaySql('created_at')},account,${MODEL_OF('')},${BOT_OF('')},
+  ${sumsSql('').slice(0,6).map(sql=>`sum(${sql})`).join(',')} FROM charges GROUP BY 1,2,3,4;`;
+
 /**
- * Pieces of the window `[from, to)` for a summary from `charge_days`: one run of whole Beijing days (`days`, or null) and
+ * Pieces of the window `[from, to)` for a summary from `charge_days` or `charge_labels`: one run of whole Beijing days (`days`, or null) and
  * charge time ranges added (`sign` '') or taken away ('-'). A partial day at either end is scanned directly, or taken
  * whole minus the rest of that day, whichever spans less time. Times outside the dates a `Date` can hold are scanned directly.
  * @param {number} from Window start in ms (inclusive).
@@ -81,7 +99,7 @@ function splitDays(from,to){
  if(from<lo)ranges.push({from,to:Math.min(to,lo),sign:''});
  if(hi<to)ranges.push({from:Math.max(from,hi),to,sign:''});
  if(lo>=hi)return {days:null,ranges};
- // The part [a, b) of the day starting at `day`: true when that day is read from charge_days.
+ // The part [a, b) of the day starting at `day`: true when that day is read from the summary table.
  const edge=(day,a,b)=>{
   if(b-a<=DAY_MS/2){ranges.push({from:a,to:b,sign:''});return false;}
   if(a>day)ranges.push({from:day,to:a,sign:'-'});
@@ -159,13 +177,19 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    db.exec(CHARGE_DAYS);
    db.prepare("INSERT INTO meta(key,value) VALUES('charge_days_build',?)").run(String(now()));
   });
+  // `charge_labels`, kept and built the same way once per `charge_labels_build` mark.
+  atomic(()=>{
+   if(db.prepare("SELECT 1 FROM meta WHERE key='charge_labels_build'").get())return;
+   db.exec(CHARGE_LABELS);
+   db.prepare("INSERT INTO meta(key,value) VALUES('charge_labels_build',?)").run(String(now()));
+  });
   // The first start of a gateway that catches up on charges still waiting for 剧变's amount (r59, owner 12-08: only from then on):
   // the catch-up never reaches charges written before this mark. Removing the mark sets it again at the next open.
   db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('supplier_catchup_from',?)").run(String(now()));
  }
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
- const chargeDaysBuilt=db.prepare("SELECT 1 FROM meta WHERE key='charge_days_build'");
+ const chargeDaysBuilt=db.prepare("SELECT 1 FROM meta WHERE key='charge_days_build'"),chargeLabelsBuilt=db.prepare("SELECT 1 FROM meta WHERE key='charge_labels_build'");
  const transferRows=db.prepare(`SELECT t.*,m.value AS request_hash FROM transfers t
   LEFT JOIN meta m ON m.key='transfer_request:'||t.request_key WHERE t.request_key=? ORDER BY t.leg`);
  const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
@@ -315,8 +339,9 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   },
   /**
    * Totals of settled and held money in a range: every charge created in it, plus every correction booked in it under
-   * its original charge's labels. Grouped by account or kind, whole Beijing days come from `charge_days` and only the
-   * charges of a partial first or last day are scanned; other groupings scan the range's charges.
+   * its original charge's labels. Grouped by account, kind or day, whole Beijing days come from `charge_days`, and grouped
+   * by model or Bot from `charge_labels`, each while its build mark is present; only the charges of a partial first or last
+   * day are scanned. Groupings by group or department scan the range's charges.
    * @param {object} input `{accounts?:string[], by:'account'|'kind'|'model'|'bot'|'day'|'group_id'|'dept_id', from, to}` (accounts null for everyone).
    * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number,priced:number,unpriced:number,units?:number}>} All groups, largest `micros + held` first, then by key descending. Units are summed when grouped by kind.
    */
@@ -327,18 +352,20 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
    const one=accounts?.length===1,among=column=>one?` AND ${column}=?`:accounts?` AND ${column} IN (SELECT value FROM json_each(?))`:'';
    const selected=one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[];
-   const units=by==='kind',fast=(by==='account'||units)&&chargeDaysBuilt.get()!==undefined;
-   const {days,ranges}=fast?splitDays(from,to):{days:null,ranges:[{from,to,sign:''}]};
+   const units=by==='kind',labelled=by==='model'||by==='bot';
+   const table=labelled?chargeLabelsBuilt.get()&&'charge_labels':['account','kind','day'].includes(by)&&chargeDaysBuilt.get()&&'charge_days';
+   const fast=Boolean(table),{days,ranges}=fast?splitDays(from,to):{days:null,ranges:[{from,to,sign:''}]};
    const parts=[],params=[];
    if(days){
-    parts.push(`SELECT ${key('')},calls,${(units?SUMS:[...SUMS.slice(0,6),'NULL','0']).join(',')} FROM charge_days WHERE day>=? AND day<?${among('account')}`);
+    const summaryKey=labelled?`NULLIF(${by},'')`:key('','day');
+    parts.push(`SELECT ${summaryKey},calls,${(units?SUMS:[...SUMS.slice(0,6),'NULL','0']).join(',')} FROM ${table} WHERE day>=? AND day<?${among('account')}`);
     params.push(days.from,days.to,...selected);
    }
    for(const range of ranges){
     // Without named accounts the charges index (account, created_at) is reached through the accounts charged in the range.
     const everyone=fast&&!accounts,sums=sumsSql('');
     parts.push(`SELECT ${key('','created_at')},${range.sign}1,${(units?sums:[...sums.slice(0,6),'NULL','0']).map(sql=>range.sign+'('+sql+')').join(',')}
-     FROM charges WHERE created_at>=? AND created_at<?${everyone?' AND account IN (SELECT account FROM charge_days WHERE day>=? AND day<?)':among('account')}`);
+     FROM charges WHERE created_at>=? AND created_at<?${everyone?` AND account IN (SELECT account FROM ${table} WHERE day>=? AND day<?)`:among('account')}`);
     params.push(range.from,range.to,...everyone?[beijingDay(range.from),range.to]:selected);
    }
    // CROSS JOIN keeps the small corrections table outermost; otherwise named accounts lead SQLite through all their charges.
