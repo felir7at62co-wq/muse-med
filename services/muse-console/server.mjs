@@ -1749,7 +1749,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const refs=view.items.flatMap(item=>(view.live?item.offers:item.known).map(offer=>offer.ref)).filter(Boolean);
   const [thumbs,fulls]=await Promise.all([workbenchSign(ctx,refs,'thumb'),workbenchSign(ctx,refs,'full')]);
   const body=projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me,row,edit})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
-   pack:view.live&&project&&view.ready?packagePath(project.id):null,csrf:formToken(secret,ctx.viewer.session),notice:noteOf(ctx,params.get('n'))?.text??(error?'交付暂时读不到，过一会儿再刷新':null)});
+   pack:view.live&&project&&view.ready?packagePath(project.id):null,csrf:formToken(secret,ctx.viewer.session),notice:noteOf(ctx,params.get('n'))?.text??(error?'交付暂时读不到，过一会儿再刷新':null),unconnected:!view.live&&!error});
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 交付',body,css:CSS,
    logo:base+'/assets/muse-logo.png',navScript,script:base+'/assets/delivery.js?v='+DELIVERY_VERSION}),undefined,{'content-security-policy':DELIVERY_CSP});
  }

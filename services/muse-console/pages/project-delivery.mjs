@@ -20,12 +20,12 @@ const size=bytes=>bytes>=1<<30?(bytes/(1<<30)).toFixed(1)+' GB':bytes>=1<<20?(by
 /**
  * The tab below the drama's head.
  * @param {{base:string,name:string,chosen:string,view:ReturnType<typeof import('../delivery-data.mjs').deliveryView>,thumbs:Map<string,{url:string}>,
- *  fulls:Map<string,{url:string}>,script:{id:number,title:string,episodes:number}|null,pack:string|null,csrf:string,notice:string|null}} data The chosen item's
+ *  fulls:Map<string,{url:string}>,script:{id:number,title:string,episodes:number}|null,pack:string|null,csrf:string,notice:string|null,unconnected:boolean}} data The chosen item's
  *  key, what the 交付 holds, signed links to the console's own pictures, the drama's script in the library, the package's address (null while nothing counts),
- *  the form token and what the last change did.
+ *  the form token, what the last change did, and whether the gateway keeps no 交付 yet, which the tab says in one sentence.
  * @returns {string} HTML.
  */
-export function projectDeliveryPage({base,name,chosen,view,thumbs,fulls,script,pack,csrf,notice}){
+export function projectDeliveryPage({base,name,chosen,view,thumbs,fulls,script,pack,csrf,notice,unconnected}){
  const at=Math.max(0,view.items.findIndex(item=>item.key===chosen));
  const form=(item,fields,button,{cls='btn sm',confirm=false}={})=>`<form method="post" action="${escape(base+'/delivery')}" class="pdv-f"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="d" value="${escape(item.key)}">${
   Object.entries(fields).map(([key,value])=>`<input type="hidden" name="${key}" value="${escape(value)}">`).join('')}<button class="${cls}"${confirm?' data-confirm':''}>${button}</button></form>`;
@@ -94,7 +94,7 @@ export function projectDeliveryPage({base,name,chosen,view,thumbs,fulls,script,p
  const panels=view.items.map((item,index)=>`<div class="card pdv-panel" role="tabpanel" id="pdv-${item.key}" aria-labelledby="pdv-tab-${item.key}"${index===at?'':' hidden'}>${panel(item)}</div>`).join('');
  return `<style>${PROJECT_DELIVERY_CSS}</style><div class="pdv" data-p="${escape(name)}" data-csrf="${escape(csrf)}" data-post="${escape(base+'/delivery')}"><div class="pdv-top"><div class="pdv-slider" role="tablist" aria-label="交付"><span class="pdv-thumb" aria-hidden="true"></span>${labels}</div><span class="sp"></span>
 <span class="pdv-ring" role="img" aria-label="齐了 ${ready} 样，共 ${total} 样"><svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="var(--hover)" stroke-width="5"/><circle cx="18" cy="18" r="15" fill="none" stroke="var(--green)" stroke-width="5" stroke-dasharray="${(total?ready/total*94.2:0).toFixed(1)} 94.2" stroke-linecap="round" transform="rotate(-90 18 18)"/></svg>${ready}/${total}</span>${
-  pack?`<a class="btn dark" href="${escape(pack)}" download>打包下载</a>`:''}</div>${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${panels}</div>`;
+  pack?`<a class="btn dark" href="${escape(pack)}" download>打包下载</a>`:''}</div>${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${unconnected?'<p class="note pdv-off">上传、换版本和打包下载还没接通</p>':''}${panels}</div>`;
 }
 
 /** Styles of the tab. */
@@ -106,7 +106,7 @@ export const PROJECT_DELIVERY_CSS=`.pdv-top{display:flex;align-items:center;gap:
 .pdv-thumb{display:none;position:absolute;left:0;top:3px;bottom:3px;border-radius:9px;background:var(--thumb);box-shadow:var(--thumb-shadow);transition:transform .32s cubic-bezier(.3,.8,.2,1),width .32s cubic-bezier(.3,.8,.2,1)}
 .pdv-slider.slides .pdv-thumb{display:block}.pdv-slider.slides a[aria-selected=true]{background:none;box-shadow:none}
 .pdv-ring{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-variant-numeric:tabular-nums}
-.pdv>.notice{margin:0 0 10px}
+.pdv>.notice,.pdv-off{margin:0 0 10px}
 .pdv-panel{padding:14px 16px}.pdv-panel[hidden]{display:none}
 .pdv .btn.sm{height:28px;padding:0 11px;font-size:12px}.pdv .btn.sm.ghost{padding:0 8px}
 .pdv-f{display:contents}

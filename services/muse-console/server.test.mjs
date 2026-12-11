@@ -1570,7 +1570,7 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
    ['成片','主角','海报','资产','精彩片段','剧本和简介','AI 工程文件','剪映工程截图','付费点','协议','AI 制作视频'],'the eleven of 12-11, in the order of the package');
   assert.match(page,/id="pdv-poster" aria-labelledby="pdv-tab-poster" hidden><div class="pdv-known"><a href="https:\/\/tos\.test\/[^"]+"/,'before the gateway keeps 交付 the poster shows as the console knows it');
   assert.match(page,/齐了 1 样，共 11 样/);
-  assert.doesNotMatch(page.replace(/<form id="pj-set"[^]*?<\/form>/,''),/打包下载|<form/,'nothing to change or pack before the gateway keeps 交付 (the head\'s own form for what it is made with aside)');
+  assert.doesNotMatch(page.replace(/<form id="pj-set"[^]*?<\/form>/,''),/>打包下载<\/a>|<form/,'nothing to change or pack before the gateway keeps 交付 (the head\'s own form for what it is made with aside)');
   assert.match(await html(delivery+'&d=agreement'),/id="pdv-agreement" aria-labelledby="pdv-tab-agreement"><p class="note">还没有<\/p>/);
   const script=/<script src="(\/console\/assets\/delivery\.js\?v=[0-9a-f]{10})"/.exec(page)?.[1];
   assert.ok(script,'the slider has its script');
@@ -3843,6 +3843,7 @@ test('交付 (owner 12-11) shows the gateway\'s files with who put each in, pass
   const empty=await pageText(app,'c',href(bare,'&d=poster'));
   assert.match(empty,/<div class="pdv-offers">/,'a drama with no video project yet still takes 交付');
   assert.doesNotMatch(empty,/打包下载/,'nothing counts yet, nothing to pack');
+  assert.doesNotMatch(empty,/还没接通/,'this gateway keeps 交付');
   await app.post('c','/console/delivery',{p:bare,d:'poster',op:'ref',item:'poster',name:'海报',ref:ref(2)});
   assert.deepEqual(calls.slice(-2),[['createProject',bare,PUBLIC],['ref',fresh,{item:'poster',name:'海报',ref:ref(2)}]],'its first change makes the video project, owned by whoever made it');
  }finally{await app.close();}
@@ -3859,8 +3860,11 @@ test('交付 shows what the console knows when the gateway keeps none yet, and s
   const old=await pageText(app,'c',href);
   assert.match(old,/<div class="pdv-known"><a href="https:\/\/tos\.test\/[^"]+\?full"/);
   assert.doesNotMatch(old,/action="\/console\/delivery"|data-up|class="notice"/,'an older gateway: nothing to change, nothing wrong');
+  assert.match(old,/<p class="note pdv-off">上传、换版本和打包下载还没接通<\/p>/);
   fail=new SourceError('unavailable',502);
-  assert.match(await pageText(app,'c',href),/<p class="notice" role="status">交付暂时读不到，过一会儿再刷新<\/p>/);
+  const unread=await pageText(app,'c',href);
+  assert.match(unread,/<p class="notice" role="status">交付暂时读不到，过一会儿再刷新<\/p>/);
+  assert.doesNotMatch(unread,/还没接通/,'a gateway that cannot be read is not one without 交付');
  }finally{await app.close();}
 });
 
