@@ -20,7 +20,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import {
   assetCardFrom, assetStem, gatewayPortraits, mountMuseAssetCard, type AssetCard, type AssetPortraitOptions, type AssetPortraitService,
-  type AssetSyncService,
+  type AssetSyncService, webCardOf,
 } from '../src/asset-card.ts'
 import { FUSION_HINT } from '../src/asset-batch.ts'
 import { IMAGE_CHECK, mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
@@ -432,6 +432,39 @@ it('makes file names from asset names and reads only well-formed card files', ()
   expect(assetStem('   ')).toBe('asset')
   expect(() => assetCardFrom({ version: 1, items: [{ id: 'a1', category: 'monster', name: 'x', prompt: 'p', versions: [] }] })).toThrow(/第 1 个资产/)
   expect(() => assetCardFrom({ version: 2, items: [] })).toThrow(/version: 1/)
+  expect(assetCardFrom({ version: 1, read: { done: 3, of: 60 }, items: [] }).read).toEqual({ done: 3, of: 60 })
+  for (const read of [{ done: 5, of: 3 }, { done: 0, of: 0 }, { done: '1', of: 3 }, [1, 3]]) expect(assetCardFrom({ version: 1, read, items: [] }).read).toBeUndefined()
+})
+
+it('keeps the read progress until a call changes it, and refuses a progress or a prompt the web console or the gateway would not take', async () => {
+  const f = await fixture()
+  await f.call('muse_asset_card', { ...LIST, read: { done: 3, of: 60 } })
+  const kept = await f.call('muse_asset_card', { project: 'drama', items: [{ category: 'scene', name: '山神庙', prompt: '破旧山神庙，雨夜' }] })
+  expect(kept['read']).toEqual({ done: 3, of: 60 })
+  const changed = await f.call('muse_asset_card', { project: 'drama', read: { done: 60, of: 60 }, items: [] })
+  expect(changed['read']).toEqual({ done: 60, of: 60 })
+  for (const read of [{ done: 4, of: 3 }, { done: 0, of: 0 }, { done: -1, of: 3 }, { done: 0, of: 10_001 }]) {
+    expect(JSON.stringify(await f.raw('muse_asset_card', { project: 'drama', read, items: [] }))).toMatch(/read 要是整数/)
+  }
+  expect(JSON.stringify(await f.raw('muse_asset_card', { project: 'drama', items: [{ category: 'scene', name: '长庙', prompt: `\r\n${'字'.repeat(8001)}` }] })))
+    .toMatch(/长庙 的提示词超过 8000 字/)
+  const card = await f.card()
+  expect(card.read).toEqual({ done: 60, of: 60 })
+  expect(card.items.map(item => item.name)).toEqual(['陈山', '山神庙', '竖版主海报'])
+})
+
+it('sends the web console each prompt it takes: line breaks and tabs kept, other control characters removed, an empty or over-long one left out', () => {
+  const item = (id: string, prompt: string) => ({ id, category: 'scene' as const, name: '庙', prompt, versions: [] })
+  const web = webCardOf('/work/drama', { version: 1, read: { done: 2, of: 9 }, items: [
+    item('a1', ' 第一行\r\n第二行\t\u0007尾\r '), item('a2', '字'.repeat(8001)), item('a3', '\u0001 \u007f'), item('a4', '字'.repeat(8000)),
+  ] })
+  expect(web).toEqual({ project: 'drama', read: { done: 2, of: 9 }, items: [
+    { id: 'a1', category: 'scene', name: '庙', prompt: '第一行\n第二行\t尾', versions: [] },
+    { id: 'a2', category: 'scene', name: '庙', versions: [] },
+    { id: 'a3', category: 'scene', name: '庙', versions: [] },
+    { id: 'a4', category: 'scene', name: '庙', prompt: '字'.repeat(8000), versions: [] },
+  ] })
+  expect(webCardOf('/work/drama', { version: 1, items: [] })).toEqual({ project: 'drama', items: [] })
 })
 
 it('removes its tools and routes when unloaded', async () => {
@@ -686,19 +719,21 @@ it('says when the project names no 剧变 project', async () => {
   expect(sync.publish).not.toHaveBeenCalled()
 })
 
-it('shows each change on the web console with names, states, costs and result references, never prompts, paths or job IDs', async () => {
+it('shows each change on the web console with names, prompts, read progress, states, costs and result references, never paths or job IDs', async () => {
   const posts: Array<Record<string, unknown>> = []
   const f = await fixture('yes', undefined, async (card) => { posts.push(card) })
-  await f.call('muse_asset_card', LIST)
+  await f.call('muse_asset_card', { ...LIST, read: { done: 12, of: 80 } })
   await f.until(async () => posts.length > 0)
-  expect(posts.at(-1)).toMatchObject({ project: '春山回眸见仙君', items: [{ id: 'a1', category: 'character', name: '陈山', ratio: '16:9', quote_fen: 60, versions: [] }, {}, { ratio: '9:16' }] })
+  expect(posts.at(-1)).toMatchObject({ project: '春山回眸见仙君', read: { done: 12, of: 80 }, items: [
+    { id: 'a1', category: 'character', name: '陈山', prompt: '陈山，白底横版三视图', ratio: '16:9', quote_fen: 60, versions: [] }, { prompt: '破旧山神庙，夜' },
+    { ratio: '9:16' }] })
   await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
   f.jobs.set('job-1', job('job-1', 'done', { cost: { fen: 55, state: 'exact' } }))
   await f.until(async () => JSON.stringify(posts.at(-1)).includes('ref-job-1'))
   const last = posts.at(-1)
   expect(last).toMatchObject({ items: [{ picked: 1, versions: [{ n: 1, state: 'done', cost_fen: 55, ref: 'ref-job-1' }] }, {}, {}] })
   const text = JSON.stringify(posts)
-  for (const hidden of ['prompt', 'job_id', 'request_id', 'file', 'assets/']) expect(text).not.toContain(hidden)
+  for (const hidden of ['job_id', 'request_id', 'file', 'assets/']) expect(text).not.toContain(hidden)
 })
 
 /** A fake portrait service of the gateway: registrations number the portraits c_1, c_2…; a read reports the portrait failed. */

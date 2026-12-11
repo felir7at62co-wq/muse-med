@@ -53,6 +53,13 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.j
 const CARD_FILE = 'asset-card.json'
 const ASSET_DIR = 'assets'
 const MAX_ITEMS = 200
+/** Most episodes the read progress of a card may count: the web console's limit. */
+const MAX_EPISODES = 10_000
+/**
+ * Longest prompt, in UTF-16 units once line endings are unified and the ends trimmed: the gateway's limit for an image prompt,
+ * which the web console also applies to the prompts of a card.
+ */
+const MAX_PROMPT = 8000
 /** Job reads per poll interval across all followed images, so a large batch does not run into the gateway's read limit. */
 const READS_PER_INTERVAL = 20
 /** What the agent does after submitting a batch it will be told about. */
@@ -290,10 +297,18 @@ export interface AssetBatch {
   readonly told?: Readonly<Record<string, number>> | undefined
 }
 
+/** How far the script has been read for the assets of a card: `done` episodes of `of`. */
+export interface AssetCardRead {
+  readonly done: number
+  readonly of: number
+}
+
 /** The saved card of one project. */
 export interface AssetCard {
   readonly version: 1
   readonly title?: string | undefined
+  /** How far the script has been read for these assets; absent until a call of the card tool gives it. */
+  readonly read?: AssetCardRead | undefined
   readonly items: readonly AssetItem[]
   readonly batches?: readonly AssetBatch[] | undefined
 }
@@ -424,7 +439,34 @@ export function assetCardFrom(value: unknown): AssetCard {
       ...(raw['quote_fen'] === undefined ? {} : { quote_fen: fen(raw['quote_fen']) ?? null }),
       ...(typeof picked === 'number' ? { picked } : {}), ...optional('casting_key', optionalString(raw['casting_key'])), versions }
   })
-  return { version: 1, ...optional('title', optionalString(card['title'])), items, ...optional('batches', batchesFrom(card['batches'])) }
+  return { version: 1, ...optional('title', optionalString(card['title'])), ...optional('read', readFrom(card['read'])), items,
+    ...optional('batches', batchesFrom(card['batches'])) }
+}
+
+/** Whether `done` of `of` episodes is a read progress the web console takes: integers, 1 ≤ of ≤ 10000 and 0 ≤ done ≤ of. */
+const isRead = (done: unknown, of: unknown): boolean => typeof of === 'number' && Number.isSafeInteger(of) && of >= 1 && of <= MAX_EPISODES
+  && typeof done === 'number' && Number.isSafeInteger(done) && done >= 0 && done <= of
+
+/** The read progress as the file holds it; one that cannot be read is left out, so the card shows none. */
+function readFrom(value: unknown): AssetCardRead | undefined {
+  return isObject(value) && isRead(value['done'], value['of']) ? { done: value['done'] as number, of: value['of'] as number } : undefined
+}
+
+/** A prompt with its line endings unified and its ends trimmed, as the gateway and the web console measure it. */
+const promptText = (prompt: string): string => prompt.replace(/\r\n?/gu, '\n').trim()
+
+/**
+ * The prompt as the web console takes it: line endings unified, control characters other than tab and line break removed and the
+ * ends trimmed.
+ * @param prompt - The asset's prompt.
+ * @returns The text, absent when nothing is left or it is longer than the console takes.
+ */
+function webPrompt(prompt: string): string | undefined {
+  const text = Array.from(promptText(prompt)).filter((char) => {
+    const code = char.codePointAt(0) as number
+    return code === 9 || code === 10 || (code >= 32 && code !== 127)
+  }).join('').trim()
+  return text === '' || text.length > MAX_PROMPT ? undefined : text
 }
 
 const wholeNumber = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined)
@@ -575,22 +617,24 @@ export function assetStem(name: string): string {
 }
 
 /**
- * The card as the web console keeps it: the drama title (the folder's name when the card has none), and for each asset its
- * kind, name, aspect ratio, version in use and quote, and each version's state, cost, result reference, reason and 剧变 state. Prompts,
- * file paths and job IDs stay on this computer.
+ * The card as the web console keeps it: the drama title (the folder's name when the card has none), how far the script has been read,
+ * and for each asset its kind, name, prompt, aspect ratio, version in use and quote, and each version's state, cost, result reference,
+ * reason and 剧变 state. A prompt the console would refuse (empty, or longer than 8000 characters) is left out. File paths and job IDs
+ * stay on this computer.
  * @param project - The project folder.
  * @param card - The card.
  * @returns The body of `POST /console/api/asset-cards`.
  */
 export function webCardOf(project: string, card: AssetCard): Record<string, unknown> {
-  return { project: Array.from(card.title ?? basename(project)).slice(0, 100).join(''), items: card.items.map(item => ({ id: item.id, category: item.category,
-    name: Array.from(item.name).slice(0, 100).join(''), ...(item.picked === undefined ? {} : { picked: item.picked }), ...optional('ratio', item.ratio),
-    ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }),
-    versions: item.versions.slice(-50).map(version => ({ n: version.n, state: version.state, at: version.at, quote_fen: version.quote_fen,
-      ...(version.cost_fen === undefined ? {} : { cost_fen: version.cost_fen }), ...optional('ref', version.ref),
-      ...(version.reason === undefined ? {} : { reason: Array.from(version.reason).slice(0, 300).join('') }),
-      ...(version.jubian === undefined ? {} : { jubian: { state: version.jubian.state,
-        ...(typeof version.jubian.asset_id === 'string' ? { asset_id: version.jubian.asset_id } : {}) } }) })) })) }
+  return { project: Array.from(card.title ?? basename(project)).slice(0, 100).join(''), ...optional('read', card.read),
+    items: card.items.map(item => ({ id: item.id, category: item.category, name: Array.from(item.name).slice(0, 100).join(''),
+      ...optional('prompt', webPrompt(item.prompt)), ...(item.picked === undefined ? {} : { picked: item.picked }), ...optional('ratio', item.ratio),
+      ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }),
+      versions: item.versions.slice(-50).map(version => ({ n: version.n, state: version.state, at: version.at, quote_fen: version.quote_fen,
+        ...(version.cost_fen === undefined ? {} : { cost_fen: version.cost_fen }), ...optional('ref', version.ref),
+        ...(version.reason === undefined ? {} : { reason: Array.from(version.reason).slice(0, 300).join('') }),
+        ...(version.jubian === undefined ? {} : { jubian: { state: version.jubian.state,
+          ...(typeof version.jubian.asset_id === 'string' ? { asset_id: version.jubian.asset_id } : {}) } }) })) })) }
 }
 
 /** What the Bot reads back about the card: each asset's state, the image in use and what is left to make. */
@@ -610,7 +654,8 @@ function summaryOf(project: string, card: AssetCard): object {
   const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
   const left = open.some(item => item.quote_fen == null) ? null : open.reduce((sum, item) => sum + (item.quote_fen ?? 0), 0)
   const spent = card.items.flatMap(item => item.versions).reduce((sum, version) => sum + (version.state === 'done' ? version.cost_fen ?? version.quote_fen ?? 0 : 0), 0)
-  return { project, card_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), items, left_to_make: open.length,
+  return { project, card_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), ...optional('read', card.read), items,
+    left_to_make: open.length,
     left_quote_fen: left, spent_fen: spent }
 }
 
@@ -1080,15 +1125,19 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots; image_model is the model that made it and image_retries how many channels the gateway tried and left before that model (image_possible_double_charge when one of them may have charged without a result), and every version\'s model and tries are kept in the card file. '
       + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
       + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
-      + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
+      + 'The title also names the card in the web console, where the team sees it with each asset\'s prompt and with read, how many episodes of the script have been read for these assets. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
       title: { type: 'string', description: 'Drama title, written the same way every time; recorded with the images and naming the card in the web console.' },
+      read: { type: 'object', additionalProperties: false, description: `How far the script has been read for these assets: done episodes of of in all, whole numbers with 1 ≤ of ≤ ${MAX_EPISODES} and 0 ≤ done ≤ of. Omitted keeps the saved value.`, properties: {
+        done: { type: 'integer', required: true, description: 'Episodes read.' },
+        of: { type: 'integer', required: true, description: 'Episodes in the script.' },
+      } },
       items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
         id: { type: 'string', description: 'An id from an earlier result, to change that asset.' },
         category: { type: 'string', required: true, enum: [...ASSET_CATEGORIES] },
         name: { type: 'string', required: true, description: 'Short name, as the script names it.' },
-        prompt: { type: 'string', required: true, description: 'Full image prompt.' },
+        prompt: { type: 'string', required: true, description: `Full image prompt, at most ${MAX_PROMPT} characters.` },
         ratio: { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; the model default when omitted.' },
         model: { type: 'string', description: 'Image model ID from generation_job models, which lists the ratios and counts each model makes; this asset\'s quote and later versions use it. Omitted keeps the asset\'s model; an empty string goes back to the default: the first available model of the default image family that makes the ratio.' },
         files: { type: 'array', items: { type: 'string' }, description: 'Reference images in the project, such as a character\'s image for a poster.' },
@@ -1100,6 +1149,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     output: { ...output, presentationMeta: (_args, result) => ({ kind: ASSET_CARD_TOOL, project: result['project'] ?? null }) },
     async execute(args, exec) {
       const project = await toolProject(exec, args.project)
+      if (args.read !== undefined && !isRead(args.read.done, args.read.of)) fail(`read 要是整数：1 ≤ of ≤ ${MAX_EPISODES}，0 ≤ done ≤ of。`)
       const notes: string[] = []
       const cannotQuote: JsonValue[] = []
       const { card } = await update(project, async (saved) => {
@@ -1109,6 +1159,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         const toQuote = new Set<string>()
         for (const given of args.items ?? []) {
           if (given.name.trim() === '' || given.prompt.trim() === '') fail('每个资产都要有名字和提示词。')
+          if (promptText(given.prompt).length > MAX_PROMPT) fail(`${given.name.trim()} 的提示词超过 ${MAX_PROMPT} 字，出图网关不收。`)
           const files = given.files === undefined ? undefined
             : await Promise.all(given.files.map(async file => await referenceOf(project, file)))
           const known = given.id === undefined
@@ -1185,7 +1236,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             }
           }
         }
-        return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), items, ...optional('batches', saved.batches) } }
+        return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), ...optional('read', args.read ?? saved.read),
+          items, ...optional('batches', saved.batches) } }
       })
       if (cannotQuote.length > 0) notes.push(`有 ${cannotQuote.length} 个资产按现在的提示词、模型和比例报不出价，卡上不显示它们的价钱，muse_asset_generate 也可能出不了；原因和能用的模型在 cannot_quote 里`)
       followAll(project, card)
