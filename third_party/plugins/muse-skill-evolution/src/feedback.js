@@ -18,7 +18,7 @@ const MAX_FEEDBACK_TEXT_LENGTH = 5000
  */
 export function safeFeedbackText(text) {
   return typeof text === 'string' && text.trim().length > 0 && !/[\r\n\0]/u.test(text)
-    && !/\bBearer\s+[^\s"'<>]+|\b(?:sk-|__Host-muse=)[A-Za-z0-9_.=-]+|(?:api[_-]?key|access[_-]?token|secret|password|authorization|cookie)\s*[=:]|\b[A-Za-z0-9_=-]{32,}\b/iu.test(text)
+    && !/\bBearer\s+[^\s"'<>]+|\b(?:sk-|__Host-muse(?:-dev)?=)[A-Za-z0-9_.=-]+|(?:api[_-]?key|access[_-]?token|secret|password|authorization|cookie)\s*[=:]|\b[A-Za-z0-9_=-]{32,}\b/iu.test(text)
     && !/(?:^|[\s"'`(])(?:\/(?:Users|home|private|var|tmp|Volumes)\/|[A-Za-z]:[\\/]|~[\\/])|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b\d{11,}\b|\b(?:User|Assistant|Tool result):|```|`|\$\(|(?:^|\s)(?:sudo|curl|wget|bash|zsh|powershell|pwsh|pnpm|npm|git|chmod|rm)(?:\s+[-/\w])/iu.test(text)
 }
 

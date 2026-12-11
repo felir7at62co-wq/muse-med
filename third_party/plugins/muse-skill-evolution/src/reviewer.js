@@ -38,7 +38,7 @@ export function shortenPaths(text) {
  */
 export function scrubEvidence(text) {
   return text.replace(/\bBearer\s+[^\s"'<>]+/giu, 'Bearer [redacted]')
-    .replace(/\b(?:sk-|__Host-muse=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
+    .replace(/\b(?:sk-|__Host-muse(?:-dev)?=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
     .replace(/((?:api[_-]?key|access[_-]?token|secret|password|authorization|cookie)\s*[=:]\s*)[^\s,"'&<>]+/giu, '$1[redacted]')
     .replace(/\b[A-Za-z0-9_=-]{32,}\b/gu, '[redacted]')
 }

@@ -35,7 +35,7 @@ const { DesktopBrowserGuests, MUSE_CONSOLE_BROWSER_WORKSPACE } = await import('.
 const { DESKTOP_IPC } = await import('../src/ipc.ts')
 
 const origin = 'https://console.example'
-const login = { origin, token: 'fixture-token' }
+const login = { origin, name: '__Host-muse', token: 'fixture-token' }
 const cookie = { url: origin, name: '__Host-muse', value: 'fixture-token', secure: true, httpOnly: true, sameSite: 'strict', path: '/' }
 
 afterEach(() => {
@@ -106,14 +106,14 @@ it('stores the login in one in-memory partition, follows session changes and cle
   expect(second.lease).not.toBe(first.lease)
   expect(cookies(first.partition).set).toHaveBeenCalledOnce()
 
-  browser.setMuseConsoleSession({ origin, token: 'fixture-switched' })
+  browser.setMuseConsoleSession({ origin, name: '__Host-muse', token: 'fixture-switched' })
   await expect.poll(() => cookies(first.partition).set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-switched' }])
   expect(cookies(first.partition).remove).not.toHaveBeenCalled()
   browser.setMuseConsoleSession(null)
   await expect.poll(() => cookies(first.partition).remove.mock.calls).toEqual([[origin, '__Host-muse']])
   await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('not signed in')
 
-  browser.setMuseConsoleSession({ origin: 'https://moved.example', token: 'fixture-moved' })
+  browser.setMuseConsoleSession({ origin: 'https://moved.example', name: '__Host-muse', token: 'fixture-moved' })
   await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE, undefined, 'https://moved.example/console')
   expect(cookies(first.partition).set.mock.calls.at(-1)).toEqual([{ ...cookie, url: 'https://moved.example', value: 'fixture-moved' }])
 })
@@ -145,7 +145,7 @@ it('refuses a reservation and blocks existing requests when a same-origin accoun
   const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
   const operations = cookies(first.partition)
   operations.set.mockRejectedValue(new Error('write failed'))
-  browser.setMuseConsoleSession({ origin, token: 'fixture-switched' })
+  browser.setMuseConsoleSession({ origin, name: '__Host-muse', token: 'fixture-switched' })
   await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('console login')
   expect(await consoleRequest(first.partition)).toBe(true)
 
@@ -166,13 +166,13 @@ it('rejects a waiting reservation when the Host switches to another login', asyn
     started.resolve(undefined)
     return pending.promise
   })
-  browser.setMuseConsoleSession({ origin, token: 'fixture-pending' })
+  browser.setMuseConsoleSession({ origin, name: '__Host-muse', token: 'fixture-pending' })
   const outcome = browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE).then(
     () => undefined,
     (error: unknown) => error,
   )
   await started.promise
-  browser.setMuseConsoleSession({ origin, token: 'fixture-latest' })
+  browser.setMuseConsoleSession({ origin, name: '__Host-muse', token: 'fixture-latest' })
   const blocked = await consoleRequest(first.partition).finally(() => { pending.resolve(undefined) })
   const failure = await outcome
   expect(failure instanceof Error ? failure.message : failure).toContain('console login')
@@ -192,7 +192,7 @@ it('blocks console requests after sign-out even when clearing the cookie fails',
   expect(await consoleRequest(first.partition)).toBe(true)
   await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('not signed in')
 
-  browser.setMuseConsoleSession({ origin: 'https://moved.example', token: 'fixture-moved' })
+  browser.setMuseConsoleSession({ origin: 'https://moved.example', name: '__Host-muse', token: 'fixture-moved' })
   const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE, undefined, 'https://moved.example/console')
   expect(cookies(first.partition).remove.mock.calls).toEqual([[origin, '__Host-muse'], [origin, '__Host-muse']])
   expect(await consoleRequest(latest.partition, 'https://moved.example')).toBe(false)
@@ -245,4 +245,14 @@ it('sends Escape pressed inside a console page to the chat, and only for console
   const other = await browser.reserve(contents as never, 'workspace-a')
   attach(contents, other).press('Escape')
   expect(contents.send).toHaveBeenCalledOnce()
+})
+
+it('installs the development site cookie under its own name and removes it when the name changes', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession({ origin, name: '__Host-muse-dev', token: 'fixture-dev' })
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  expect(cookies(first.partition).set.mock.calls).toEqual([[{ ...cookie, name: '__Host-muse-dev', value: 'fixture-dev' }]])
+  browser.setMuseConsoleSession(login)
+  await expect.poll(() => cookies(first.partition).set.mock.calls.at(-1)).toEqual([cookie])
+  expect(cookies(first.partition).remove.mock.calls).toEqual([[origin, '__Host-muse-dev']])
 })

@@ -7,6 +7,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { HarnessError, type Message } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { redactDiagnosticText as redact } from './secret-redaction.ts'
 import { readMuseSession, type MuseStoredSession } from './session.ts'
 import type { MuseFeedbackId, MuseFeedbackReceipt, MuseFeedbackRequest, MuseFeedbackStatus } from './types.ts'
@@ -153,7 +154,7 @@ export class MuseFeedbackClient {
     while (userIndex >= 0 && (messages[userIndex]?.role !== 'user' || messages[userIndex]?.source.kind !== 'user')) userIndex -= 1
     let secrets: readonly string[]
     try { secrets = await this.options.secrets() } catch { throw new MuseFeedbackError('unavailable') }
-    const scrub = (text: string): string => redact(text, [session.cookie, session.cookie.slice('__Host-muse='.length), ...secrets])
+    const scrub = (text: string): string => redact(text, [session.cookie, museSessionToken(session.cookie), ...secrets])
     const category = request.kind ?? (request.category === 'other' || (request.target.kind === 'message' && request.target.rating === 'positive') ? 'other' : 'bug')
     const title = scrub(request.title ?? (request.target.kind === 'message' ? 'Muse Desktop · Message feedback' : 'Muse Desktop · Task feedback'))
     const body = [
@@ -217,7 +218,7 @@ export class MuseFeedbackClient {
     try { secrets = await this.options.secrets() } catch { throw new MuseFeedbackError('unavailable') }
     if ((await readMuseSession(this.options.sessionFile, this.options.baseUrl))?.revision !== session.revision) throw new MuseFeedbackError('account-changed')
     const { username: _username, ...status } = parsed.data
-    const privateValues = [session.cookie, session.cookie.slice('__Host-muse='.length), ...secrets]
+    const privateValues = [session.cookie, museSessionToken(session.cookie), ...secrets]
     return { ...status, id, title: redact(status.title, privateValues), reply: redact(status.reply, privateValues) }
   }
 

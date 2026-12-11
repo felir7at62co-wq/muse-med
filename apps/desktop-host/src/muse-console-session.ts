@@ -1,11 +1,13 @@
 /** Keeps Electron's console browser partition signed in as the person's Muse account. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-muse-account'
+import { isMuseSessionCookieName, type MuseSessionCookieName } from '@deepseek-ai/dsh-muse-account'
 
 /** The console login Electron's main process stores in its console browser partition. */
 export interface MuseConsoleLogin {
   /** Gateway origin the console pages are served from. */
   readonly origin: string
+  /** Name of the gateway session cookie: the release gateway's or the development site's. */
+  readonly name: MuseSessionCookieName
   /** Value of the gateway session cookie. */
   readonly token: string
 }
@@ -13,7 +15,7 @@ export interface MuseConsoleLogin {
 /** The shape `museConsoleSession` provides; checked at runtime because the service is optional and untyped here. */
 interface ConsoleSessionSource {
   readonly origin: string
-  current(): Promise<string | null>
+  current(): Promise<unknown>
 }
 
 /** RFC 6265 cookie-octets, the values Electron's main process accepts. */
@@ -29,6 +31,14 @@ function isConsoleOrigin(value: string): boolean {
   const url = new URL(value)
   return url.origin === value && (url.protocol === 'https:'
     || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+}
+
+/** The login `current()` read, when it names a Muse sign-in cookie and holds a value Electron accepts. */
+function consoleLogin(origin: string, login: unknown): MuseConsoleLogin {
+  if (typeof login !== 'object' || login === null || !('name' in login) || !('token' in login)) throw new Error('unusable console login')
+  const { name, token } = login
+  if (!isMuseSessionCookieName(name) || typeof token !== 'string' || !COOKIE_VALUE.test(token)) throw new Error('unusable console login')
+  return { origin, name, token }
 }
 
 /**
@@ -49,9 +59,8 @@ export function installMuseConsoleSessionPublisher(ctx: Context, publish: (sessi
         let session: MuseConsoleLogin | null = null
         try {
           if (!isSource(source) || !isConsoleOrigin(source.origin)) throw new Error('unusable console session service')
-          const token = await source.current()
-          if (token !== null && !COOKIE_VALUE.test(token)) throw new Error('unusable console login')
-          session = token === null ? null : { origin: source.origin, token }
+          const login = await source.current()
+          session = login === null ? null : consoleLogin(source.origin, login)
         } catch {
           if (active) logger.warn('Muse console login could not be read')
         }

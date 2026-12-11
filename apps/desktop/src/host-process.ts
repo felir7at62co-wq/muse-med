@@ -6,6 +6,7 @@ import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { ComputerUseState } from './computer-use-overlay.ts'
 import type { DesktopMuseConsoleSession } from './browser-guests.ts'
+import { MUSE_CONSOLE_COOKIE_NAMES } from './muse-console-cookie.ts'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parseDouyinRequest, parseDouyinDataRequest } from './douyin-policy.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
@@ -111,8 +112,9 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'muse-console-session': {
       const session = candidate.session
       if (session === null) return true
-      return typeof session === 'object' && Object.keys(session).length === 2
+      return typeof session === 'object' && Object.keys(session).length === 3
         && 'origin' in session && isConsoleOrigin(session.origin)
+        && 'name' in session && typeof session.name === 'string' && MUSE_CONSOLE_COOKIE_NAMES.has(session.name)
         && 'token' in session && typeof session.token === 'string' && COOKIE_VALUE.test(session.token)
     }
     case 'platform-session': {

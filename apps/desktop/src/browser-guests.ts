@@ -16,13 +16,12 @@ import { douyinStorageNavigation, douyinStoragePartition } from './douyin-storag
 /** Workspace key of browser leases that show the team web console signed in as the person. */
 export const MUSE_CONSOLE_BROWSER_WORKSPACE = 'muse-console'
 
-/** The gateway session cookie; its `__Host-` prefix requires Secure, Path=/ and no Domain. */
-const MUSE_CONSOLE_COOKIE = '__Host-muse'
-
 /** The person's console login as the Host reports it; never reaches a renderer. */
 export interface DesktopMuseConsoleSession {
   /** Gateway origin the console pages are served from. */
   readonly origin: string
+  /** Name of the gateway session cookie: `__Host-muse`, or `__Host-muse-dev` from the development site. */
+  readonly name: string
   /** Value of the gateway session cookie. */
   readonly token: string
 }
@@ -51,8 +50,8 @@ export class DesktopBrowserGuests {
   private consoleOrigin: string | undefined
   /** In-memory partition shared by console leases in this process, created on first console acquire. */
   private consolePartition: string | undefined
-  /** Origin whose cookie the console partition may hold after an installation attempt. */
-  private consoleCookieOrigin: string | undefined
+  /** Origin and name of the cookie the console partition may hold after an installation attempt. */
+  private consoleCookieHeld: { readonly origin: string; readonly name: string } | undefined
   /** Login whose cookie was installed successfully. */
   private consoleCookieSession: DesktopMuseConsoleSession | undefined
   /** The last queued cookie update, shared by reservations for that same login. */
@@ -154,7 +153,8 @@ export class DesktopBrowserGuests {
    * @param next - Login from the Host, or null when signed out or the Host ended.
    */
   setMuseConsoleSession(next: DesktopMuseConsoleSession | null): void {
-    if (next?.origin === this.consoleSession?.origin && next?.token === this.consoleSession?.token) return
+    if (next?.origin === this.consoleSession?.origin && next?.name === this.consoleSession?.name
+      && next?.token === this.consoleSession?.token) return
     this.consoleSession = next === null ? null : { ...next }
     if (next !== null) this.consoleOrigin = next.origin
     if (this.consolePartition !== undefined) void this.writeConsoleCookie(this.consolePartition, this.consoleSession)
@@ -187,15 +187,15 @@ export class DesktopBrowserGuests {
       if (this.consoleSession !== next) return
       this.consoleCookieSession = undefined
       const cookies = session.fromPartition(partition).cookies
-      const held = this.consoleCookieOrigin
-      if (held !== undefined && held !== next?.origin) {
-        await cookies.remove(held, MUSE_CONSOLE_COOKIE)
-        this.consoleCookieOrigin = undefined
+      const held = this.consoleCookieHeld
+      if (held !== undefined && (held.origin !== next?.origin || held.name !== next.name)) {
+        await cookies.remove(held.origin, held.name)
+        this.consoleCookieHeld = undefined
       }
       if (next === null || this.consoleSession !== next) return
-      this.consoleCookieOrigin = next.origin
+      this.consoleCookieHeld = { origin: next.origin, name: next.name }
       await cookies.set({
-        url: next.origin, name: MUSE_CONSOLE_COOKIE, value: next.token, secure: true, httpOnly: true, sameSite: 'strict', path: '/',
+        url: next.origin, name: next.name, value: next.token, secure: true, httpOnly: true, sameSite: 'strict', path: '/',
       })
       this.consoleCookieSession = next
     }).catch(() => {

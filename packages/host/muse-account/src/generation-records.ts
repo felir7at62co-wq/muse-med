@@ -5,6 +5,7 @@
  * `MuseGenerationClient` (generation.ts).
  */
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
@@ -115,7 +116,7 @@ export class MuseGenerationRecordsClient {
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseGenerationRecordsError('unavailable') }
     if (session === null) throw new MuseGenerationRecordsError('sign-in-required')
-    const token = session.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.

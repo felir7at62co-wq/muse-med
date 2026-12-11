@@ -182,7 +182,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 `MuseAccountService.loginIdentity()` 为按登录保存状态的 Host 端消费者提供私有本地标识：由网关 origin、已保存 cookie 和会话修订计算的哈希，已保存会话被替换时随之变化。它不发起网络请求，不是 Remote 接口，未保存会话时拒绝。[主会话](../../session/session-coordinator/README.zh.md)用它区分当前登录账号保留的对话。
 
-包主入口导出的 `readMuseSession(file, baseUrl)` 读取显式指定的私有会话文件，并核对配置中的规范化网关 origin。文件不存在或会话属于其他 origin 时返回 null；存储数据格式错误时明确拒绝。Host 集成可复用该读取器，无需挂载账号的模型 provider。返回的 cookie 属于 Host 私有数据，不得进入 Remote 结果、模型消息或发往其他 origin 的请求。[`muse-market/cloud`](../muse-market/README.zh.md#account-bound-cloud) 通过独立的 `sessionFile` 配置使用该读取器。
+包主入口导出的 `readMuseSession(file, baseUrl)` 读取显式指定的私有会话文件，并核对配置中的规范化网关 origin。文件不存在或会话属于其他 origin 时返回 null；存储数据格式错误时明确拒绝。Host 集成可复用该读取器，无需挂载账号的模型 provider。返回的 cookie 属于 Host 私有数据，不得进入 Remote 结果、模型消息或发往其他 origin 的请求。正式网关的登录 cookie 叫 `__Host-muse`，开发站的叫 `__Host-muse-dev`：Host 存下网关发的是哪一个就原样带回哪一个，所以登录开发站不用另外设置；存的 cookie 是别的名字时明确拒绝。[`muse-market/cloud`](../muse-market/README.zh.md#account-bound-cloud) 通过独立的 `sessionFile` 配置使用该读取器。
 
 启用 `maskSignInToken` 后，Host 会在每个工具结果被记录、显示或发送给模型之前，把保存的登录令牌和保存的密钥替换成 `[redacted secret]`。保存的密钥指：API-key 凭据记录的值、模型供应商密钥、名称表明是令牌、密钥、密码或 cookie 的环境变量值，以及 `maskCredentialRefs` 列出的引用；只遮长度不少于 16 个字符的值，凭据有任何变化后会重新读取这份清单。它遮掉单独出现的令牌和 `__Host-muse=` cookie 里的令牌、其他长度不少于 16 个字符的 Muse 网关 cookie 值，以及这个 Host 本次运行中保存过的旧令牌，每次调用后都会读取会话文件。遮挡分两次。`tools/execute` 包装层在任何 `tools/post-execute` 监听器运行之前，遮掉规范值、失败结果的文字和消息以及附带的上下文；工具自己渲染遮过的值，所以输出上限、spill 文件、程序化调用方、内容和展示元数据看到的都是遮过的文字。随后以 `prepend` 挂载的 `tools/post-execute` 监听器，就地遮掉其他监听器放进结果的内容，保留它们的替换。不经工具结果到达智能体的输出不会被遮：Muse 的预设把后台任务插件的 `inlineOutputBytes` 设为 0，所以已结束任务的输出只能通过 `job_output` 读取。读取本身不会被阻止：见[已知限制](#known-limitations-and-deferred-work)。
 

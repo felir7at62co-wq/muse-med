@@ -1,4 +1,5 @@
 /** HTTP adapter for the MUSE account gateway. Credentials stay in request bodies. */
+import { issuedMuseSessionCookie } from './session-cookie.ts'
 import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountRelayDetails, MuseAccountRelayUsage } from './types.ts'
 import { readMuseAccountDetails, readMuseAccountProfile } from './account-details.ts'
 import { museAccountRelayQuery, probeMuseAccountRelayIdentity, readMuseAccountRelayIdentity, readMuseAccountRelayUsage } from './account-relay-details.ts'
@@ -112,10 +113,9 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
   }
 
   function issuedCookie(response: Response): string {
-    const header = response.headers.getSetCookie().find(value => value.startsWith('__Host-muse='))
-    const cookie = header?.split(';', 1)[0]?.trim()
+    const cookie = issuedMuseSessionCookie(response.headers.getSetCookie())
     if (response.status !== 303) throw museGatewayStatusFailure(response.status)
-    if (cookie === undefined || !/^__Host-muse=[^;\s]+$/u.test(cookie)) throw new MuseGatewayError('gateway-rejected')
+    if (cookie === undefined) throw new MuseGatewayError('gateway-rejected')
     return cookie
   }
 

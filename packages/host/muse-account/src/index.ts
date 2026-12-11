@@ -74,6 +74,8 @@ export type { MuseAsrCost, MuseAsrJob, MuseAsrSegment, MuseAsrPurpose, MuseAsrMe
 export { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
 /** Host-only origin-bound credential reader; callers own the configured origin and private session-file path. */
 export { readMuseSession } from './session.ts'
+/** The gateway's two sign-in cookie names, for desktop glue that hands the console login to a browser partition. */
+export { isMuseSessionCookieName, type MuseSessionCookieName } from './session-cookie.ts'
 export type * from './types.ts'
 export { mountMuseFeedbackTools } from './feedback-tools.ts'
 export type { MuseDouyinToolOptions } from './douyin-tools.ts'

@@ -6,6 +6,7 @@
  * reach a tool result or a model.
  */
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
@@ -287,7 +288,7 @@ export class MuseConsoleClient {
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConsoleError('unavailable') }
     if (session === null) throw new MuseConsoleError('sign-in-required')
-    const token = session.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     return { token, timeout, signal: AbortSignal.any([this.stop.signal, timeout]) }
   }

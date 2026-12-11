@@ -6,7 +6,7 @@ const ROUTE = '/api/bot/central-members'
 const reply = (value, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 
 function sessionCookie(session, origin) {
-  if (session?.baseUrl !== origin || typeof session.cookie !== 'string' || !/^__Host-muse=[^;\s]+$/u.test(session.cookie)) return null
+  if (session?.baseUrl !== origin || typeof session.cookie !== 'string' || !/^__Host-muse(?:-dev)?=[^;\s]+$/u.test(session.cookie)) return null
   return session.cookie
 }
 

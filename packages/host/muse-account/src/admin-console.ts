@@ -1,5 +1,6 @@
 /** Read-only company systems, people, usage and model-request records, authorized by the signed-in administrator's Muse account. */
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
@@ -152,7 +153,7 @@ export class MuseAdminConsoleClient {
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseAdminError('unavailable') }
     if (session === null) throw new MuseAdminError('sign-in-required')
-    const token = session.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     try {
       // Node fetch adds no Origin header; the console refuses account-token requests that carry one.

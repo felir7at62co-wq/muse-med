@@ -4,6 +4,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { parseMuseSessionCookie } from './session-cookie.ts'
 import type { MuseAccountIdentity } from './gateway.ts'
 
 /** Stored gateway cookie and confirmed account identity for one origin. */
@@ -42,7 +43,7 @@ export async function readMuseSession(file: string, baseUrl: string): Promise<Mu
   }
   const fields = value as Record<string, unknown>
   if (fields.baseUrl !== baseUrl) return null
-  if (typeof fields.cookie !== 'string' || !/^__Host-muse=[^;\s]+$/u.test(fields.cookie)
+  if (typeof fields.cookie !== 'string' || parseMuseSessionCookie(fields.cookie) === null
     || typeof fields.username !== 'string' || fields.username.length === 0
     || typeof fields.revision !== 'string' || fields.revision.length === 0) {
     throw new Error('muse-account: stored session has invalid account fields')

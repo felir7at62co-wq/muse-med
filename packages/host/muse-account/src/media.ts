@@ -1,6 +1,7 @@
 /** Dynamic Muse-session transport for company media tools and controlled imports. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
 import type { MuseStoredSession } from './session.ts'
@@ -384,7 +385,7 @@ export class MuseMediaClient {
       let offset = 0
       for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.byteLength }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-      if (text.includes(operation.session.cookie) || text.includes(operation.session.cookie.slice('__Host-muse='.length))) {
+      if (text.includes(operation.session.cookie) || text.includes(museSessionToken(operation.session.cookie))) {
         throw new MuseMediaError('invalid-response')
       }
       const value: unknown = JSON.parse(text)

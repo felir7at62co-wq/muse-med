@@ -1,5 +1,6 @@
 /** Full administrator grants and removals through the account gateway, as the administrator signed in to Muse on this computer. */
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
@@ -103,7 +104,7 @@ export class MuseAdministratorsClient {
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseAdministratorError('unavailable') }
     if (session === null) throw new MuseAdministratorError('sign-in-required')
-    const token = session.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     try {
       // The gateway requires its own Origin on a POST and the account token as a Bearer credential, never the cookie.

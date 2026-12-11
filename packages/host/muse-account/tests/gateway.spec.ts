@@ -27,6 +27,22 @@ it('selects the account cookie when the gateway sends other cookies first', asyn
   await expect(gateway.signIn('writer', 'secret')).resolves.toBe('__Host-muse=account-cookie')
 })
 
+it('keeps the development site cookie under its own name', async () => {
+  const headers = new Headers()
+  headers.append('set-cookie', '__Host-muse-dev=dev-cookie; Secure; Path=/; HttpOnly')
+  const gateway = createMuseAccountGateway('https://muse.example', 15_000, async () => new Response(null, { status: 303, headers }))
+
+  await expect(gateway.signIn('writer', 'secret')).resolves.toBe('__Host-muse-dev=dev-cookie')
+})
+
+it('refuses a sign-in cookie under any other name', async () => {
+  const headers = new Headers()
+  headers.append('set-cookie', '__Host-muse-staging=other-cookie; Secure; Path=/; HttpOnly')
+  const gateway = createMuseAccountGateway('https://muse.example', 15_000, async () => new Response(null, { status: 303, headers }))
+
+  await expect(gateway.signIn('writer', 'secret')).rejects.toMatchObject({ code: 'gateway-rejected' })
+})
+
 it.each(['invalid', 'ftp://localhost', 'https://user:password@muse.example', 'https://muse.example/path',
   'https://muse.example/?query=1', 'https://muse.example/#fragment'])(
   'rejects a non-origin account gateway before dispatching credentials (%s)', (origin) => {

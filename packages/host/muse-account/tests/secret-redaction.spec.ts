@@ -9,7 +9,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool, type PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it } from 'vitest'
-import { maskSecrets, mountMuseSecretRedaction, REDACTED_SECRET } from '../src/secret-redaction.ts'
+import { maskSecrets, mountMuseSecretRedaction, redactDiagnosticText, REDACTED_SECRET } from '../src/secret-redaction.ts'
 import { writeMuseSession } from '../src/session.ts'
 
 const baseUrl = 'https://muse.test'
@@ -113,6 +113,8 @@ it('masks any Muse gateway cookie while signed out, and stops when the plugin is
   await writeFile(copy, `cookie: __Host-muse=${token}; bare ${token}`)
   expect((await f.cat(copy)).value).toMatchObject({ text: `cookie: __Host-muse=${REDACTED_SECRET}; bare ${token}` })
   expect(maskSecrets('short __Host-muse=abc stays', [])).toBe('short __Host-muse=abc stays')
+  expect(maskSecrets(`dev __Host-muse-dev=${token}`, [])).toBe(`dev __Host-muse-dev=${REDACTED_SECRET}`)
+  expect(redactDiagnosticText('failed with __Host-muse-dev=abcd here', [])).toBe('failed with [redacted] here')
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
 })

@@ -1,6 +1,7 @@
 /** Data-station Douyin downloads authorized by the signed-in Muse account. */
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
 import type { MuseStoredSession } from './session.ts'
@@ -224,7 +225,7 @@ export class MuseDouyinStationClient {
 
   private async exchange(original: MuseStoredSession, signal: AbortSignal, path: string, body?: string): Promise<unknown> {
     await this.assertCurrent(original, signal)
-    const token = original.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(original.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     let text: string
     try {

@@ -485,26 +485,28 @@ function consoleHost(sessions: readonly unknown[], changed: (session: unknown) =
 it('carries the console login over private IPC and clears it on shutdown', async () => {
   const changed = vi.fn()
   const host = consoleHost([
-    { origin: 'https://console.example', token: 'fixture-Token_1.2~3' }, null, { origin: 'http://127.0.0.1:8080', token: 'a' },
+    { origin: 'https://console.example', name: '__Host-muse', token: 'fixture-Token_1.2~3' }, null, { origin: 'http://127.0.0.1:8080', name: '__Host-muse-dev', token: 'a' },
   ], changed)
   await host.start()
   expect(changed.mock.calls).toEqual([
-    [{ origin: 'https://console.example', token: 'fixture-Token_1.2~3' }], [null], [{ origin: 'http://127.0.0.1:8080', token: 'a' }],
+    [{ origin: 'https://console.example', name: '__Host-muse', token: 'fixture-Token_1.2~3' }], [null], [{ origin: 'http://127.0.0.1:8080', name: '__Host-muse-dev', token: 'a' }],
   ])
   await host.stop()
   expect(changed).toHaveBeenLastCalledWith(null)
 })
 
 it.each([
-  { origin: 'https://console.example/console', token: 'fixture' },
-  { origin: 'http://console.example', token: 'fixture' },
-  { origin: 'https://user@console.example', token: 'fixture' },
-  { origin: 'https://console.example', token: '' },
-  { origin: 'https://console.example', token: 'two words' },
-  { origin: 'https://console.example', token: 'a;b' },
-  { origin: 'https://console.example', token: 'x'.repeat(4097) },
-  { origin: 'https://console.example', token: 'fixture', extra: true },
+  { origin: 'https://console.example/console', name: '__Host-muse', token: 'fixture' },
+  { origin: 'http://console.example', name: '__Host-muse', token: 'fixture' },
+  { origin: 'https://user@console.example', name: '__Host-muse', token: 'fixture' },
+  { origin: 'https://console.example', name: '__Host-muse', token: '' },
+  { origin: 'https://console.example', name: '__Host-muse', token: 'two words' },
+  { origin: 'https://console.example', name: '__Host-muse', token: 'a;b' },
+  { origin: 'https://console.example', name: '__Host-muse', token: 'x'.repeat(4097) },
+  { origin: 'https://console.example', name: '__Host-muse', token: 'fixture', extra: true },
   { origin: 'https://console.example' },
+  { origin: 'https://console.example', token: 'fixture' },
+  { origin: 'https://console.example', name: '__Host-muse-staging', token: 'fixture' },
   'fixture',
 ])('rejects malformed console login %j on private IPC', async (session) => {
   const changed = vi.fn()

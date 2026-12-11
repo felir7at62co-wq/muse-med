@@ -10,8 +10,9 @@ import type {} from '@deepseek-ai/dsh-credentials'
 export const REDACTED_SECRET = '[redacted secret]'
 // A stored key shorter than this is left alone: masking a short common string would damage ordinary output.
 const MIN_KEY_LENGTH = 16
-// The gateway cookie as the session file stores it and as a command prints it; the captured part is the token.
-const MUSE_COOKIE = /__Host-muse=([A-Za-z0-9_-]{16,})/gu
+// The gateway cookie, under either sign-in name, as the session file stores it and as a command prints it; the first
+// captured part is the name and the second the token.
+const MUSE_COOKIE = /(__Host-muse(?:-dev)?)=([A-Za-z0-9_-]{16,})/gu
 
 /**
  * Replace every known token, and any Muse gateway cookie value, in one text.
@@ -24,7 +25,7 @@ export function maskSecrets(text: string, tokens: readonly string[]): string {
   for (const token of tokens) {
     if (result.includes(token)) result = result.split(token).join(REDACTED_SECRET)
   }
-  return result.replace(MUSE_COOKIE, `__Host-muse=${REDACTED_SECRET}`)
+  return result.replace(MUSE_COOKIE, `$1=${REDACTED_SECRET}`)
 }
 
 /** Credential names, matched anywhere in a name and in any letter case, whose assigned value a diagnostic never shows. */
@@ -45,7 +46,7 @@ export function redactDiagnosticText(text: string, secrets: readonly string[]): 
   }
   return result
     .replace(/\bBearer\s+[^\s"'<>]+/giu, 'Bearer [redacted]')
-    .replace(/\b(?:sk-|__Host-muse=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
+    .replace(/\b(?:sk-|__Host-muse(?:-dev)?=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
     .replace(SECRET_ASSIGNMENT, '$1[redacted]')
     .replace(/\b[A-Za-z0-9_=-]{32,}\b/gu, '[redacted]')
 }
@@ -130,7 +131,7 @@ export function mountMuseSecretRedaction(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') ctx.logger.warn('Muse sign-in file could not be read to mask its token in tool results.')
     }
     for (const match of text.matchAll(MUSE_COOKIE)) {
-      if (match[1] !== undefined) seen.add(match[1])
+      if (match[2] !== undefined) seen.add(match[2])
     }
     return [...seen]
   }

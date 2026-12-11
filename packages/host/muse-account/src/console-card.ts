@@ -12,6 +12,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { parseMuseSessionCookie, type MuseSessionCookieName } from './session-cookie.ts'
 import { MuseConsoleError } from './console.ts'
 import { generationResult } from './generation-tools.ts'
 import { personUsageCard, quotaCard, recordsCard, teamUsageCard } from './console-card-data.ts'
@@ -60,8 +61,8 @@ export interface ConsoleCardRequest {
 export interface MuseConsoleSession {
   /** The gateway origin the console's pages are served from. */
   readonly origin: string
-  /** The value of the gateway's session cookie, or null when the person is not signed in. */
-  current(): Promise<string | null>
+  /** The saved login's cookie name and value, or null when the person is not signed in. */
+  current(): Promise<{ readonly name: MuseSessionCookieName; readonly token: string } | null>
 }
 
 const fail = (message: string): never => { throw new ToolArgsError([message]) }
@@ -157,7 +158,8 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
     origin: options.origin,
     current: async () => {
       const saved = await readMuseSession(options.sessionFile, options.origin)
-      return saved === null ? null : saved.cookie.slice('__Host-muse='.length) || null
+      const cookie = saved === null ? null : parseMuseSessionCookie(saved.cookie)
+      return cookie === null ? null : { name: cookie.name, token: cookie.value }
     },
   }
   ctx.effect(() => ctx.provide('museConsoleSession', session), 'muse-account: console login for the desktop')

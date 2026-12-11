@@ -1,6 +1,7 @@
 /** Data-station rankings, transcription stock and 立即转写, authorized by the signed-in Muse account. */
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
 import type {
@@ -487,7 +488,7 @@ export class MuseDataStationClient {
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseDataError('unavailable') }
     if (session === null) throw new MuseDataError('sign-in-required')
-    const token = session.cookie.slice('__Host-muse='.length)
+    const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     const signal = AbortSignal.any([this.stop.signal, timeout])
     try {

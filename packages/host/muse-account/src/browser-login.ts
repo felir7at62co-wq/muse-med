@@ -1,4 +1,5 @@
 /** Browser-approved Desktop login. Redemption secrets stay in the Host until completion or cancellation. */
+import { issuedMuseSessionCookie, museSessionToken } from './session-cookie.ts'
 import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, createMuseAccountGateway, museGatewayOrigin, museGatewayStatusFailure } from './gateway.ts'
 import { writeMuseSession } from './session.ts'
@@ -103,8 +104,8 @@ export class MuseBrowserLogin {
       this.pending = undefined
       if (value.state === 'cancelled') return { state: 'cancelled' }
       if (value.state !== 'signed-in') throw new MuseGatewayError('gateway-rejected')
-      const cookie = response.headers.getSetCookie().find(header => header.startsWith('__Host-muse='))?.split(';', 1)[0]
-      if (cookie === undefined || !/^__Host-muse=[A-Za-z0-9_-]+$/u.test(cookie)) throw new MuseGatewayError('gateway-rejected')
+      const cookie = issuedMuseSessionCookie(response.headers.getSetCookie())
+      if (cookie === undefined || !/^[A-Za-z0-9_-]+$/u.test(museSessionToken(cookie))) throw new MuseGatewayError('gateway-rejected')
       const gateway = createMuseAccountGateway(this.origin, this.options.requestTimeoutMs, this.options.fetcher)
       // The account id serves only the pin check; it never reaches the saved session or the Remote result.
       const { accountId, ...identity } = await gateway.identity(cookie)
