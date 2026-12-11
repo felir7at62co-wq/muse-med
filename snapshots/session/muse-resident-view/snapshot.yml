@@ -2,6 +2,9 @@ version: 1
 scenario: muse-resident-view
 profile: headless
 composition: muse-resident-view
+# This headless replay does not exercise the Desktop Host recycle bin.
+environment:
+  MUSE_BOT_TRASH: '0'
 recording: authored
 sessionFormat:
   version: 4

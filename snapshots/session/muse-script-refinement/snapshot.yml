@@ -2,6 +2,9 @@ version: 1
 scenario: muse-script-refinement
 profile: headless
 composition: muse-script-refinement
+# This headless replay does not exercise the Desktop Host recycle bin.
+environment:
+  MUSE_BOT_TRASH: '0'
 recording: authored
 writerOutput: true
 header:
