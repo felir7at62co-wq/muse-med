@@ -558,7 +558,16 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "response_status": "accepted"
     }
   ],
-  "next": "删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；stale（预览后内容变了）和 not_deleted（没能再次核对，见 error_detail）没有发删除请求；这些卡和 not_attempted 的卡，只对它们重新 delete_preview，核对后用新计划删除。"
+  "inventory_check": {
+    "status": "inconsistent",
+    "listed_before": 1,
+    "listed_after": 1,
+    "deleted": 1,
+    "still_listed": [
+      1
+    ]
+  },
+  "next": "删除以回读为准。同一 idempotency_key 再调用会接着处理这批卡：已经发过删除的卡只回读、不重发；没发过的卡照样逐张核对后再删。unknown 和 not_attempted 的卡用同一 key 再调用对账，不能换 key 重删；not_deleted（没能再次核对，见 error_detail）用同一 key 再调用会重新核对；stale（预览后内容变了）没有发删除请求，只对这些卡重新 delete_preview，核对后用新计划删除。inventory_check 比较这批卡所在分集删除前后的卡数：consistent 表示正好少了 deleted 张；created_after_delete 里的卡是这次删除开始之后才出现的新卡（created_at、created_by 是剧变记的创建时间和创建人），不是删除没生效，向用户说明。"
 }",
     "type": "text",
   },

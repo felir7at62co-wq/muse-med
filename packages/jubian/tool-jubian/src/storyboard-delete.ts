@@ -18,11 +18,21 @@ const ACTIVE_STATUSES: readonly string[] = ['submit', 'submitted', 'pending', 'q
 const TERMINAL_STATUSES: readonly string[] = [...SUCCESS_STATUSES, ...FAILED_STATUSES]
 /** Provider statuses of a generation that produced its video. */
 const SUCCEEDED_STATUSES: readonly string[] = SUCCESS_STATUSES
+/** The provider's `taskType` numbers a refusal names: video generation, subtitle erasure and upscale. */
+const TASK_KINDS: Readonly<Record<string, string>> = { 1: 'video generation', 10: 'subtitle erasure', 20: 'upscale' }
 /** One task state as the preview shows it: identity, status and current result identity. */
 interface TaskEvidence {
   id: number | string | null
   status: string
   result_id: number | string | null
+}
+/** One task state still in progress, with what a person needs to find it on 剧变; a child names its parent task. */
+interface BlockingTask {
+  id: number | string | null
+  kind: string
+  status: string
+  created_at: string | null
+  parent_id?: number | string | null
 }
 /** A task state whose provider status is neither terminal nor a known in-progress state. */
 interface UnverifiedTask {
@@ -133,6 +143,44 @@ function taskEvidence(tasks: Row[]): TaskEvidence[] {
   return [...unique.values()].sort((left, right) => compareIdentity(left.id, right.id)
     || compareText(left.status, right.status) || compareIdentity(left.result_id, right.result_id))
 }
+/** The kind of task a provider `taskType` names; a child without its own type has its parent's. */
+function taskKind(task: Row, parent: Row | undefined): string {
+  const type = task.taskType ?? parent?.taskType
+  if (type === undefined || type === null || type === '') return 'unknown type'
+  const key = scalarText(type)
+  return TASK_KINDS[key] ?? `type ${key}`
+}
+/** A provider scalar as text; any other value as its stable JSON. */
+function scalarText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' ? String(value) : stableJson(value)
+}
+/**
+ * Every task state in progress, parents and children alike, so a refusal names what blocks the card.
+ * Children were already checked as a list when the evidence was read.
+ */
+function blockingTasks(tasks: Row[]): BlockingTask[] {
+  const unique = new Map<string, BlockingTask>()
+  for (const task of tasks) {
+    const children = Array.isArray(task.subTaskList) ? task.subTaskList.map(row) : []
+    const states: Array<[Row, Row | undefined]> = [[task, undefined], ...children.map((child): [Row, Row] => [child, task])]
+    for (const [state, parent] of states) {
+      const status = taskStatus(state)
+      if (!ACTIVE_STATUSES.includes(status)) continue
+      const created = state.createTime
+      const blocking: BlockingTask = { id: taskIdentity(state), kind: taskKind(state, parent), status,
+        created_at: typeof created === 'string' && created.trim() ? created.trim() : null,
+        ...(parent === undefined ? {} : { parent_id: taskIdentity(parent) }) }
+      unique.set(stableJson(blocking), blocking)
+    }
+  }
+  return [...unique.values()]
+}
+/** One blocking task in a refusal: identity, parent, kind, provider status and creation time. */
+function blockingText(task: BlockingTask): string {
+  const id = (value: number | string | null | undefined) => value === null || value === undefined ? 'unknown' : String(value)
+  const which = task.parent_id === undefined ? `task ${id(task.id)}` : `child ${id(task.id)} of task ${id(task.parent_id)}`
+  return `${which} (${task.kind}, provider status "${task.status}", created ${task.created_at ?? 'unknown'})`
+}
 /** Every task state whose status is neither terminal nor a known in-progress state. */
 function unverifiedGeneration(evidence: TaskEvidence[]): UnverifiedTask[] {
   const unique = new Map<string, UnverifiedTask>()
@@ -217,7 +265,9 @@ async function deletionReadback(client: JubianClient, scriptId: number, id: numb
       card_read_error: { code, detail: errorDetail(error) } }
   }
 }
-async function inspect(client: JubianClient, scriptId: number, id: number, taskScan: DeletionTaskScanOptions): Promise<Target> {
+/** A card as inspected: the reviewed target, and the tasks in progress that keep it from being deleted. */
+interface Inspection { target: Target; blocking: BlockingTask[] }
+async function inspect(client: JubianClient, scriptId: number, id: number, taskScan: DeletionTaskScanOptions): Promise<Inspection> {
   const board = await readBoard(client, scriptId, id)
   if (board === null) return invalid(`Storyboard ${id} is absent; remove it from the inspection targets`)
   const tasks = await deletionTasks(client, scriptId, id, taskScan)
@@ -225,13 +275,47 @@ async function inspect(client: JubianClient, scriptId: number, id: number, taskS
   const config = configValue && typeof configValue === 'object' && !Array.isArray(configValue) ? row(configValue) : {}
   const materials = parsed(board.storyboardMaterialList)
   const evidence = taskEvidence(taskStates(tasks))
-  return { storyboard_id: id, snapshot_hash: stableSha256({ board: cardContent(board), tasks: evidence }),
+  const target: Target = { storyboard_id: id, snapshot_hash: stableSha256({ board: cardContent(board), tasks: evidence }),
     name: board.storyboardName ?? null, episode_id: board.episodeId ?? null,
     duration: config.duration ?? null, prompt: config.prompt ?? null,
     material_count: Array.isArray(materials) ? materials.length : materials === null || materials === undefined ? 0 : null,
     tasks: evidence, active_generation: evidence.some(task => ACTIVE_STATUSES.includes(task.status)),
     unverified_generation: unverifiedGeneration(evidence),
     has_generated_media: tasks.length > 0 || ['resultVideoUrl', 'videoUrl', 'tosVideoUrl'].some(key => Boolean(board[key])) }
+  return { target, blocking: blockingTasks(tasks) }
+}
+/** A card's episode as the project inventory and the preview record it; a card outside any episode has `null`. */
+function episodeKey(value: unknown): string { return value === undefined || value === null ? 'null' : scalarText(value) }
+/** The project inventory's cards in the given episodes, by card identity, or why the inventory could not be read. */
+type EpisodeCards = { cards: Map<number, Row> } | { error: string }
+async function episodeCards(client: JubianClient, scriptId: number, episodes: ReadonlySet<string>,
+  inventory: DeletionInventoryLimits): Promise<EpisodeCards> {
+  try {
+    const rows = await productionRows(client, scriptId, 'storyboard', inventory.pageSize, inventory.pageLimit)
+    return { cards: new Map(rows.filter(card => episodes.has(episodeKey(card.episodeId))).map(card => [Number(card.id), card])) }
+  } catch (error) { return { error: errorDetail(error) } }
+}
+/**
+ * Compare the targets' episodes in the project inventory before and after the cards this call deleted: the count must drop
+ * by exactly those cards plus any card created meanwhile, and none of them may still be listed. A card listed after but not
+ * before is reported with the creation time and creator 剧变 recorded, so a card made during the deletion is not mistaken
+ * for one that was not deleted.
+ * @param before - The episodes' cards read before the first deletion of this call.
+ * @param after - The same episodes read after the batch.
+ * @param deleted - Cards this call deleted and confirmed absent.
+ * @returns `consistent` or `inconsistent` with the counts, or `unavailable` with the inventory read failure.
+ */
+function inventoryCheck(before: EpisodeCards, after: EpisodeCards, deleted: readonly number[]): Row {
+  if ('error' in before) return { status: 'unavailable', error_detail: before.error }
+  if ('error' in after) return { status: 'unavailable', error_detail: after.error }
+  const removed = deleted.filter(id => before.cards.has(id))
+  const stillListed = removed.filter(id => after.cards.has(id))
+  const created = [...after.cards.entries()].filter(([id]) => !before.cards.has(id)).map(([id, card]) => ({
+    storyboard_id: id, episode_id: card.episodeId ?? null, created_at: card.createTime ?? null, created_by: card.createBy ?? null }))
+  const consistent = stillListed.length === 0 && after.cards.size === before.cards.size - removed.length + created.length
+  return { status: consistent ? 'consistent' : 'inconsistent', listed_before: before.cards.size, listed_after: after.cards.size,
+    deleted: removed.length, ...(created.length === 0 ? {} : { created_after_delete: created }),
+    ...(stillListed.length === 0 ? {} : { still_listed: stillListed }) }
 }
 function destination(root: string, fingerprint: string): string { return join(root, 'video_tasks', `${fingerprint}.storyboard-delete.prepared.json`) }
 /** Hash only reviewed identity and content; reworded authorization stays in the plan, not its key. */
@@ -305,16 +389,26 @@ function errorDetail(error: unknown): string {
   return error instanceof JubianError ? error.detail ?? error.message : error instanceof Error ? error.message : String(error)
 }
 
+/** What a delete_apply result asks the model to do next, for a first call and for a retry of the same plan alike. */
+const APPLY_NEXT = '删除以回读为准。同一 idempotency_key 再调用会接着处理这批卡：已经发过删除的卡只回读、不重发；没发过的卡照样逐张核对后再删。'
+  + 'unknown 和 not_attempted 的卡用同一 key 再调用对账，不能换 key 重删；not_deleted（没能再次核对，见 error_detail）用同一 key 再调用会重新核对；'
+  + 'stale（预览后内容变了）没有发删除请求，只对这些卡重新 delete_preview，核对后用新计划删除。'
+  + 'inventory_check 比较这批卡所在分集删除前后的卡数：consistent 表示正好少了 deleted 张；'
+  + 'created_after_delete 里的卡是这次删除开始之后才出现的新卡（created_at、created_by 是剧变记的创建时间和创建人），不是删除没生效，向用户说明。'
+
 /**
- * Preview exact card deletion or apply a reviewed preview once, with live readback.
- * A lost response permits continuing only after exact absence and the original unknown claim
- * are both verified. Every remaining target is inspected again; replays perform reads only.
+ * Preview exact card deletion or apply a reviewed preview, with live readback.
+ * A first apply compares every target with its full snapshot before the first deletion; a retry of the same plan skips that
+ * comparison, reads back each card a request was already sent for and never sends it again, and checks and deletes each card
+ * no request was sent for, exactly as a first apply does after its comparison. A lost response permits continuing only after
+ * exact absence and the original unknown claim are both verified.
  * @param client - Transport for live card/task inspection and the provider's DELETE endpoint.
- * @param ledger - Records the plan and each deletion; replay performs readback only.
+ * @param ledger - Records the plan and each deletion; a card's own record keeps its deletion to one request.
  * @param args - Project, exact target IDs, authorization and reviewed preview location.
  * @param limits - Deployment bounds shared with storyboard batches.
  * @param taskScan - Resolved bounds for complete fallback task inspections.
- * @param inventory - Paging bounds for the project inventory that settles a deletion readback when the card read fails.
+ * @param inventory - Paging bounds for the project inventory that settles a deletion readback when the card read fails and
+ *   that the batch's before-and-after card count reads.
  * @returns Per-card inspection or removal results, including ambiguous response diagnostics.
  */
 export async function storyboardDeleteMethod(client: JubianClient, ledger: JubianLedger, args: MethodArgs,
@@ -328,18 +422,24 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     const unsigned: Omit<Plan, 'fingerprint'> = { version: 1, operation: 'storyboard_delete', script_id: scriptId,
       delete_reason: text(args.delete_reason, 'delete_reason'), authorization_basis: text(args.authorization_basis, 'authorization_basis'),
       include_generated_media: args.include_generated_media === true, targets: [] }
-    for (const id of idsToInspect) unsigned.targets.push(await inspect(client, scriptId, id, taskScan))
+    const active: Row[] = []
+    for (const id of idsToInspect) {
+      const { target, blocking } = await inspect(client, scriptId, id, taskScan)
+      unsigned.targets.push(target)
+      if (blocking.length > 0) active.push({ storyboard_id: id, tasks: blocking })
+    }
     const plan = { ...unsigned, fingerprint: digest(unsigned) }
     const path = destination(binding.project_root, plan.fingerprint)
     await atomicWriteJson(path, plan)
     const finished = plan.targets.filter(finishedVideo).map(target => target.storyboard_id)
     return { ...plan, preview_path: path, paid_requests: 0, status: 'inspection_required',
       requires_generated_authorization: plan.targets.some(target => target.has_generated_media) && !plan.include_generated_media,
-      finished_video_storyboard_ids: finished,
+      finished_video_storyboard_ids: finished, ...(active.length === 0 ? {} : { active_tasks: active }),
       next: (finished.length > 0
         ? `卡 ${finished.join('、')} 已经出过成片（finished_video_storyboard_ids）；删除前向用户点名这些卡，确认成片也不要了。`
         : '这些卡都没有成功出片的记录。')
-        + '检查身份与完整内容是否就是用户要求删除的卡。关联生成媒体的删除需要用户授权该范围；运行中的任务不能删除。'
+        + '检查身份与完整内容是否就是用户要求删除的卡。关联生成媒体的删除需要用户授权该范围；运行中的任务不能删除'
+        + (active.length === 0 ? '。' : '：active_tasks 列出每张卡还没结束的任务（任务号、类型、状态、创建时间），等它们结束后重新 delete_preview。')
         + '核对后用 delete_apply，checked_storyboard_ids=全部目标 ID，idempotency_key=fingerprint。' }
   }
   if (args.method !== 'delete_apply') invalid('Unknown storyboard deletion method')
@@ -350,44 +450,55 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
   if (stableSha256(ids(args.checked_storyboard_ids, limits.maxItems)) !== stableSha256(plan.targets.map(target => target.storyboard_id))) {
     invalid('删除检查：checked_storyboard_ids 必须包含已逐张 inspect 检查过的全部目标')
   }
-  const items: Row[] = []
   const prior = await ledger.find(key)
+  const retry = prior !== undefined
   if (prior !== undefined) {
     verifyClaim(prior, scriptId, `sha256:${key}`)
+  } else {
     for (const target of plan.targets) {
-      const recorded = await ledger.find(`${key}:${target.storyboard_id}`)
-      if (recorded === undefined) { items.push({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false }); continue }
+      const { target: live, blocking } = await inspect(client, scriptId, target.storyboard_id, taskScan)
+      if (stableSha256(live) !== stableSha256(target)) fail(`Stale deletion preview: card ${target.storyboard_id} changed; inspect again`)
+      if (live.active_generation) {
+        invalid(`Card ${target.storyboard_id} has active generation: ${blocking.map(blockingText).join(', ')}. `
+          + 'Its isGenerate flag is not the reason: 剧变 stores 1 on every card. Wait for these tasks to finish, then inspect again.')
+      }
+      if (live.unverified_generation.length) {
+        const states = live.unverified_generation
+          .map(task => `task ${task.id === null ? 'unknown' : String(task.id)} (provider status "${task.status}")`).join(', ')
+        invalid(`Card ${target.storyboard_id} generation is unverified for ${states}; inspect again once the provider reports a known status`)
+      }
+      if (live.has_generated_media && !plan.include_generated_media) invalid('关联生成媒体未获得删除授权：preview 必须明确 include_generated_media 后重新检查')
+    }
+    const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId, requestSha256: `sha256:${key}` })
+    if (claim.replayed) return storyboardDeleteMethod(client, ledger, args, limits, taskScan, inventory)
+  }
+  const episodes = new Set(plan.targets.map(target => episodeKey(target.episode_id)))
+  const before = await episodeCards(client, scriptId, episodes, inventory)
+  const items: Row[] = []
+  // A first apply matched every target with its full snapshot above, before the first deletion. A card that changed since, or
+  // cannot be inspected again, is skipped without a request and the batch goes on; only a sent deletion whose result is not
+  // verified stops the cards after it. A retry reads back the cards an earlier call sent a request for.
+  let stopped = false
+  for (const target of plan.targets) {
+    const recorded = retry ? await ledger.find(`${key}:${target.storyboard_id}`) : undefined
+    if (recorded === undefined && stopped) {
+      items.push({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false })
+      continue
+    }
+    if (recorded !== undefined) {
       verifyClaim(recorded, scriptId, bodyHash(removalRequest(scriptId, target)))
       const { status, ...evidence } = await deletionReadback(client, scriptId, target.storyboard_id, inventory)
       items.push({ storyboard_id: target.storyboard_id, status, response_status: recorded.outcome ?? 'unknown',
-        verified_readback: status === 'deleted', ...evidence })
+        verified_readback: status === 'deleted', earlier_attempt: true, ...evidence })
+      if (status !== 'deleted') stopped = true
+      continue
     }
-    return { status: 'replayed', replayed: true, paid_requests: 0, items, next: '只做回读，没有再次删除。未尝试的卡需重新预览剩余精确范围。' }
-  }
-  for (const target of plan.targets) {
-    const live = await inspect(client, scriptId, target.storyboard_id, taskScan)
-    if (stableSha256(live) !== stableSha256(target)) fail(`Stale deletion preview: card ${target.storyboard_id} changed; inspect again`)
-    if (live.active_generation) invalid(`Card ${target.storyboard_id} has active generation; wait for completion and inspect again`)
-    if (live.unverified_generation.length) {
-      const states = live.unverified_generation
-        .map(task => `task ${task.id === null ? 'unknown' : String(task.id)} (provider status "${task.status}")`).join(', ')
-      invalid(`Card ${target.storyboard_id} generation is unverified for ${states}; inspect again once the provider reports a known status`)
-    }
-    if (live.has_generated_media && !plan.include_generated_media) invalid('关联生成媒体未获得删除授权：preview 必须明确 include_generated_media 后重新检查')
-  }
-  const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId, requestSha256: `sha256:${key}` })
-  if (claim.replayed) return storyboardDeleteMethod(client, ledger, args, limits, taskScan, inventory)
-  // Every target matched its full snapshot above, before the first deletion. A card that changed since, or cannot be
-  // inspected again, is skipped without a request and the batch goes on; only a sent deletion whose result is not
-  // verified stops the cards after it.
-  let stopped = false
-  for (const target of plan.targets) {
-    if (stopped) { items.push({ storyboard_id: target.storyboard_id, status: 'not_attempted', verified_readback: false }); continue }
     const item: Row = { storyboard_id: target.storyboard_id, status: 'unknown', verified_readback: false }
     const dispatch = { started: false }
     let recordedAttempt = false
     try {
-      if (stableSha256(reviewed(await inspect(client, scriptId, target.storyboard_id, taskScan))) !== stableSha256(reviewed(target))) {
+      const current = (await inspect(client, scriptId, target.storyboard_id, taskScan)).target
+      if (stableSha256(reviewed(current)) !== stableSha256(reviewed(target))) {
         items.push({ ...item, status: 'stale' })
         continue
       }
@@ -419,8 +530,9 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
     else if (recordedAttempt) stopped = false
     items.push(item)
   }
-  return { status: items.every(item => item.status === 'deleted') ? 'deleted' : 'partial',
-    replayed: false, paid_requests: 0, items, next: '删除以回读为准。unknown 保留原 key 回读对账，不能换 key 重删；'
-      + 'stale（预览后内容变了）和 not_deleted（没能再次核对，见 error_detail）没有发删除请求；'
-      + '这些卡和 not_attempted 的卡，只对它们重新 delete_preview，核对后用新计划删除。' }
+  const deletedNow = items.filter(item => item.status === 'deleted' && item.earlier_attempt !== true).map(item => Number(item.storyboard_id))
+  const check = deletedNow.length === 0 ? undefined
+    : inventoryCheck(before, await episodeCards(client, scriptId, episodes, inventory), deletedNow)
+  return { status: items.every(item => item.status === 'deleted') ? 'deleted' : 'partial', replayed: retry, paid_requests: 0, items,
+    ...(check === undefined ? {} : { inventory_check: check }), next: APPLY_NEXT }
 }

@@ -421,10 +421,10 @@ it.each([
   expect(mutations()).toEqual([])
 })
 
-it('rechecks fallback tasks before applying once and preserves replay behavior', async () => {
+it('rechecks fallback tasks before applying once and reads the card back on a retry', async () => {
   const plan = await preview()
   expect(await apply(plan)).toMatchObject({ status: 'deleted', items: [{ verified_readback: true }] })
-  expect(await apply(plan)).toMatchObject({ status: 'replayed' })
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', replayed: true, items: [{ earlier_attempt: true }] })
   expect(mutations()).toEqual(['DELETE /aigc/storyboard/1'])
 })
 

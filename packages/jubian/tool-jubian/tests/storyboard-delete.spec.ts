@@ -1,4 +1,4 @@
-/** Exact-target inspection, stale protection and replay of storyboard deletion. */
+/** Exact-target inspection, stale protection, retry and inventory checks of storyboard deletion. */
 import { appendFile, mkdtemp, readdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -348,11 +348,11 @@ class ReadbackFailureClient extends JubianClient {
   }
 }
 
-it('replays unsettled attempts as readback only and reports cards that are still present', async () => {
+it('reads back an unsettled earlier attempt without resending it and stops at a card that is still present', async () => {
   const plan = await preview()
   await recordPlan(plan)
-  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
-    { storyboard_id: 1, status: 'still_present', response_status: 'unknown', verified_readback: false },
+  expect(await apply(plan)).toMatchObject({ status: 'partial', replayed: true, items: [
+    { storyboard_id: 1, status: 'still_present', response_status: 'unknown', verified_readback: false, earlier_attempt: true },
     { storyboard_id: 2, status: 'not_attempted', verified_readback: false },
   ] })
   expect(deletes).toEqual([])
@@ -366,7 +366,7 @@ it.each(['transport', 'replacement-dependency'] as const)('preserves replay iden
   } else {
     client = new ReadbackFailureClient(client, false)
   }
-  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
+  expect(await apply(plan)).toMatchObject({ status: 'partial', replayed: true, items: [
     { storyboard_id: 1, status: 'unknown', response_status: 'unknown', verified_readback: false,
       error: failure === 'transport' ? 'NETWORK_ERROR' : 'READBACK_FAILED' },
     { storyboard_id: 2, status: 'not_attempted' },
@@ -374,7 +374,7 @@ it.each(['transport', 'replacement-dependency'] as const)('preserves replay iden
   expect(deletes).toEqual([])
 })
 
-it('reconciles another ledger instance winning the plan claim during preflight', async () => {
+it('continues the batch as a retry when another ledger instance wins the plan claim during preflight', async () => {
   const plan = await preview()
   const other = new JubianLedger({ root: join(root, 'ledger') })
   let reads = 0
@@ -383,10 +383,10 @@ it('reconciles another ledger instance winning the plan claim during preflight',
     const key = String(plan.fingerprint)
     await other.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId: 2708, requestSha256: `sha256:${key}` })
   }
-  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
-    { storyboard_id: 1, status: 'not_attempted' }, { storyboard_id: 2, status: 'not_attempted' },
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', replayed: true, items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true }, { storyboard_id: 2, status: 'deleted', verified_readback: true },
   ] })
-  expect(deletes).toEqual([])
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
 })
 
 it.each(['accepted', 'unsettled'] as const)('stops the batch when another writer has an %s target claim', async (outcome) => {
@@ -478,7 +478,7 @@ it('keeps the words of a failure that is not an Error when it skips a card', asy
   expect(deletes).toEqual(['/aigc/storyboard/2'])
 })
 
-it.each(['transport', 'replacement-dependency'] as const)('never repeats deletion when %s prevents its readback', async (failure) => {
+it.each(['transport', 'replacement-dependency'] as const)('never repeats deletion when %s prevents its readback, and a retry finishes the batch', async (failure) => {
   const plan = await preview()
   const original = client
   if (failure !== 'transport') client = new ReadbackFailureClient(client, true)
@@ -497,10 +497,11 @@ it.each(['transport', 'replacement-dependency'] as const)('never repeats deletio
   ] })
   beforeRequest = undefined
   client = original
-  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
-    { storyboard_id: 1, status: 'deleted', verified_readback: true }, { storyboard_id: 2, status: 'not_attempted' },
-  ] })
-  expect(deletes).toEqual(['/aigc/storyboard/1'])
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', replayed: true, items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true, earlier_attempt: true },
+    { storyboard_id: 2, status: 'deleted', verified_readback: true },
+  ], inventory_check: { status: 'consistent', listed_before: 1, listed_after: 0, deleted: 1 } })
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
 })
 
 it('inspects malformed old cards then removes only the reviewed identities', async () => {
@@ -698,9 +699,9 @@ it.each([
     { storyboard_id: 2, status: 'deleted', verified_readback: true, ...readback },
   ] })
   expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
-  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [
-    { storyboard_id: 1, status: 'deleted', verified_readback: true, ...readback },
-    { storyboard_id: 2, status: 'deleted', verified_readback: true, ...readback },
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', replayed: true, items: [
+    { storyboard_id: 1, status: 'deleted', verified_readback: true, earlier_attempt: true, ...readback },
+    { storyboard_id: 2, status: 'deleted', verified_readback: true, earlier_attempt: true, ...readback },
   ] })
   expect(deletes).toHaveLength(2)
 })
@@ -733,4 +734,120 @@ it('leaves a sent deletion unknown when neither the card nor the project invento
       inventory_error_detail: 'Project inventory pagination is incomplete or changed; read the inventory again' },
     { storyboard_id: 2, status: 'not_attempted' },
   ] })
+})
+
+/** Record a reviewed plan's claim as a first apply that was lost before it sent any card's deletion. */
+async function recordLostPlan(plan: Record<string, unknown>): Promise<void> {
+  const key = String(plan.fingerprint)
+  await ledger.begin({ idempotencyKey: key, method: 'storyboard_remove', scriptId: 2708, requestSha256: `sha256:${key}` })
+}
+/** The cards the project inventory lists now. */
+const listedIds = async (): Promise<number[]> => {
+  const response = await client.request({ method: 'GET', path: '/aigc/storyboard/list?scriptId=2708&pageNum=1&pageSize=100' })
+  return ((response.data as { rows: Record<string, unknown>[] }).rows).map(card => Number(card.id))
+}
+
+it('deletes every card of a batch whose first call was lost before sending, when it is retried with the same key', async () => {
+  boards.push({ ...boards[0]!, id: 3, storyboardName: '保留的卡' })
+  const plan = await preview()
+  await recordLostPlan(plan)
+  expect(await listedIds()).toEqual([1, 2, 3])
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'deleted', replayed: true, items: [
+    { storyboard_id: 1, status: 'deleted', response_status: 'accepted', verified_readback: true },
+    { storyboard_id: 2, status: 'deleted', response_status: 'accepted', verified_readback: true },
+  ], inventory_check: { status: 'consistent', listed_before: 3, listed_after: 1, deleted: 2 } })
+  expect((result.items as Record<string, unknown>[]).some(item => 'earlier_attempt' in item)).toBe(false)
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
+  expect(await listedIds()).toEqual([3])
+})
+
+it('finishes the same batch when an unchanged preview gives the lost plan its key again', async () => {
+  const first = await preview()
+  await recordLostPlan(first)
+  const second = await preview()
+  expect(second.fingerprint).toBe(first.fingerprint)
+  expect(await apply(second)).toMatchObject({ status: 'deleted', replayed: true })
+  expect(deletes).toEqual(['/aigc/storyboard/1', '/aigc/storyboard/2'])
+})
+
+it('reports the targets\' episodes exactly as many cards shorter as it deleted', async () => {
+  boards = [1, 2, 3, 4].map(id => ({ ...boards[0]!, id, episodeId: id === 4 ? 12 : 11 }))
+  const plan = await preview()
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', replayed: false,
+    inventory_check: { status: 'consistent', listed_before: 3, listed_after: 1, deleted: 2 } })
+  expect(await listedIds()).toEqual([3, 4])
+})
+
+it('names a card that appears in the same episode during the deletion with its creation time and creator', async () => {
+  const plan = await preview()
+  beforeRequest = async (path, method) => {
+    if (method === 'DELETE' && path === '/aigc/storyboard/2') {
+      boards.push({ id: 9, scriptId: 2708, episodeId: null, storyboardName: '', createTime: '2026-12-08 10:35:12', createBy: 'jubian-user' })
+    }
+  }
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'deleted', inventory_check: { status: 'consistent', listed_before: 2, listed_after: 1, deleted: 2,
+    created_after_delete: [{ storyboard_id: 9, episode_id: null, created_at: '2026-12-08 10:35:12', created_by: 'jubian-user' }] } })
+  expect(result.next).toContain('created_after_delete 里的卡是这次删除开始之后才出现的新卡')
+})
+
+it('flags a deleted card that the project inventory still lists', async () => {
+  const plan = await preview()
+  retainDeleted = true
+  boardOverride = id => deletes.includes(`/aigc/storyboard/${id}`) ? null : boards.find(board => board.id === id) ?? null
+  expect(await apply(plan)).toMatchObject({ status: 'deleted',
+    inventory_check: { status: 'inconsistent', listed_before: 2, listed_after: 2, deleted: 2, still_listed: [1, 2] } })
+})
+
+it('reports the inventory check as unavailable when the project inventory cannot be read', async () => {
+  inventoryOverride = { rows: [] }
+  const plan = await preview()
+  expect(await apply(plan)).toMatchObject({ status: 'deleted', inventory_check: { status: 'unavailable',
+    error_detail: 'Project inventory pagination is incomplete or changed; read the inventory again' } })
+})
+
+it('names each unfinished task with its kind, status and creation time when active generation blocks deletion', async () => {
+  linked = [
+    { id: 77, taskType: 1, status: 'completed', createTime: '2026-12-08 09:00:00',
+      subTaskList: [{ id: 78, status: 'running', createTime: '2026-12-08 09:00:05' }, { id: 79, status: 'completed' }] },
+    { id: 80, taskType: 20, status: 'processing', createTime: '2026-12-08 09:10:00' },
+    { id: 81, taskType: 10, status: 'completed' },
+  ]
+  const plan = await preview({ include_generated_media: true })
+  const blocking = [
+    { id: 78, kind: 'video generation', status: 'running', created_at: '2026-12-08 09:00:05', parent_id: 77 },
+    { id: 80, kind: 'upscale', status: 'processing', created_at: '2026-12-08 09:10:00' },
+  ]
+  expect(plan).toMatchObject({ active_tasks: [{ storyboard_id: 1, tasks: blocking }, { storyboard_id: 2, tasks: blocking }] })
+  expect(plan.next).toContain('active_tasks 列出每张卡还没结束的任务')
+  await expect(apply(plan)).rejects.toThrow('Card 1 has active generation: child 78 of task 77 (video generation, provider status "running", '
+    + 'created 2026-12-08 09:00:05), task 80 (upscale, provider status "processing", created 2026-12-08 09:10:00). '
+    + 'Its isGenerate flag is not the reason: 剧变 stores 1 on every card.')
+  expect(deletes).toEqual([])
+})
+
+it('names a task of an unlisted type by its number and an unknown creation time', async () => {
+  linked = [{ id: 82, taskType: 30, status: 'queued' }, { id: 83, status: 'waiting' }]
+  const plan = await preview({ include_generated_media: true })
+  const tasks = [
+    { id: 82, kind: 'type 30', status: 'queued', created_at: null }, { id: 83, kind: 'unknown type', status: 'waiting', created_at: null },
+  ]
+  expect(plan.active_tasks).toEqual([{ storyboard_id: 1, tasks }, { storyboard_id: 2, tasks }])
+  await expect(apply(plan)).rejects.toThrow('task 82 (type 30, provider status "queued", created unknown)')
+})
+
+it('reads back every card an earlier call sent a request for, even after a card that stops the batch', async () => {
+  const plan = await preview()
+  await recordPlan(plan)
+  const key = String(plan.fingerprint)
+  const second = (plan.targets as Record<string, unknown>[])[1]!
+  await ledger.begin({ idempotencyKey: `${key}:2`, method: 'storyboard_remove', scriptId: 2708,
+    requestSha256: bodyHash({ storyboard_id: 2, script_id: 2708, snapshot_hash: second.snapshot_hash }) })
+  boards = boards.filter(board => board.id !== 2)
+  expect(await apply(plan)).toMatchObject({ status: 'partial', replayed: true, items: [
+    { storyboard_id: 1, status: 'still_present', earlier_attempt: true },
+    { storyboard_id: 2, status: 'deleted', verified_readback: true, earlier_attempt: true },
+  ] })
+  expect(deletes).toEqual([])
 })
