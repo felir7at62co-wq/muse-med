@@ -99,8 +99,8 @@
   en: 0ca91ab089479ef9
   zh: 0ca91ab089479ef9
 /session-persistence-event-catalog/events/drama-render/drama-render-verification-state-log-only:
-  en: dedd41cde7c4547c
-  zh: e8790abd2e99ab45
+  en: 2c413ba94f67c36c
+  zh: 1e2b9aa2d2088113
 /session-persistence-event-catalog/events/feedback:
   en: f50dbac6867fa64d
   zh: f50dbac6867fa64d
@@ -1212,8 +1212,8 @@
   en: 3ebd2d1961a5a1c8
   zh: 7a84c0d55759cb4c
 /session-persistence-event-catalog/resolved-persistence-types/generationwatchgrouporigin:
-  en: 1b293590526cbba7
-  zh: 925a84f1e73c2cf9
+  en: f30fc860bfd80c66
+  zh: c40044aff3896af7
 /session-persistence-event-catalog/resolved-persistence-types/goalblockreason:
   en: daf1dac807e3bb70
   zh: 7c41f7c9386cd89f
@@ -1674,8 +1674,8 @@
   en: 9920afeabf56886d
   zh: 1b402b2f601b243e
 /session-persistence-event-catalog/resolved-persistence-types/callid-detail-episode-project:
-  en: 70935c334a97d5f4
-  zh: 938cb7a2ae770133
+  en: e6810e80703af265
+  zh: 861be1c2bcd7e501
 /session-persistence-event-catalog/resolved-persistence-types/callid-files-turn:
   en: 5f4d3f66ed86a14d
   zh: 7c729360fa1279e6

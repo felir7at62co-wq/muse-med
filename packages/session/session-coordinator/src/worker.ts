@@ -27,7 +27,7 @@ export async function apply(ctx: Context): Promise<void> {
       async execute(args, exec) {
         if (exec.agent === undefined) throw new Error('Report requires the execution Session')
         return JSON.stringify(await scope.sessionCoordinator.report(
-          exec.agent, brandString<CoordinationTaskId>(args.task_id), args.revision, args.outcome, args.summary,
+          exec.agent, brandString<CoordinationTaskId>(args.task_id), args.revision, args.outcome, args.summary, exec.callId,
         ))
       },
     }))

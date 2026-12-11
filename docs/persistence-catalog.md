@@ -573,7 +573,7 @@ Source: [`packages/core/session/src/types.ts:321`](../packages/core/session/src/
 }
 ```
 
-Source: [`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+Source: [`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 ### `feedback/*`
 
@@ -4046,7 +4046,7 @@ Sources: [`packages/llm/llm/src/types.ts:177`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `f0522fbc3e22c8bb7618a3c930142bf619c35c6503842363bc208d336be962ac`
 
-Sources: [`packages/jubian/tool-jubian/src/generation-watch-store.ts:160`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
+Sources: [`packages/jubian/tool-jubian/src/generation-watch-store.ts:161`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6859,7 +6859,7 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 
 SHA-256: `1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e`
 
-Sources: [`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+Sources: [`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 | Property | Presence | Type |
 |---|---|---|

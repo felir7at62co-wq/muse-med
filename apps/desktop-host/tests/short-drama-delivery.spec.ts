@@ -26,6 +26,7 @@ import * as Present from '@deepseek-ai/dsh-tool-present'
 import * as EditingPolicy from '../src/editing-policy.ts'
 import { validateShortDramaDelivery } from '../src/short-drama-delivery.ts'
 import { LISTENING_PENDING, verifyEpisodeContentReview, type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import { contentListeningQuestion } from '../../../packages/drama/tool-episode-render/src/content-listening.ts'
 import { contentReviewFixture } from '../../../packages/drama/tool-episode-render/tests/content-review-fixture.ts'
 import { draftFontFixture } from '../../../packages/drama/tool-episode-render/tests/draft-font-fixture.ts'
 import { installReviewState, reviewEvidenceJson, saveReview, VideoReviewId, type VideoReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
@@ -37,6 +38,7 @@ const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).diges
 // Pure file-binding cases substitute the independent observation verifier; Loader cases use the real Host.
 const verifiedContent: ContentReviewVerifier = async () => {}
 const fileFailure = vi.hoisted(() => ({ path: undefined as string | undefined,
+  resolveFailure: undefined as { path: string; reason: unknown } | undefined,
   rewriteBeforeRead: undefined as string | undefined, invalidStream: undefined as string | undefined,
   stringStream: undefined as string | undefined, readPaths: [] as string[] }))
 vi.mock('node:fs/promises', async () => {
@@ -44,6 +46,9 @@ vi.mock('node:fs/promises', async () => {
   return { ...actual, lstat: async (...args: Parameters<typeof actual.lstat>) => {
     if (args[0] === fileFailure.path) throw Object.assign(new Error('permission denied for test input'), { code: 'EACCES' })
     return await actual.lstat(...args)
+  }, realpath: async (...args: Parameters<typeof actual.realpath>) => {
+    if (fileFailure.resolveFailure?.path === args[0]) throw fileFailure.resolveFailure.reason
+    return await actual.realpath(...args)
   }, readFile: async (...args: Parameters<typeof actual.readFile>) => {
     if (args[0] === fileFailure.rewriteBeforeRead) {
       fileFailure.rewriteBeforeRead = undefined
@@ -64,6 +69,7 @@ vi.mock('node:fs', async () => {
 })
 let serial = 0
 afterEach(async () => {
+  fileFailure.resolveFailure = undefined
   fileFailure.readPaths.length = 0
   vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -590,7 +596,8 @@ it('preserves measured landscape typography without enforcing the portrait face'
   await expect(validateShortDramaDelivery([f.video], signal, undefined, verifiedContent)).resolves.toBeUndefined()
 })
 
-async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true, mode?: { unattended: boolean }) {
+async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServices = true,
+  mode?: { unattended: boolean; unattendedAgent?: boolean }) {
   const ctx = new Context(); cleanups.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(f.root).href + '/'
   await ctx.plugin(Loader); await ctx.plugin(SystemPrompt); await ctx.plugin(Tools); await ctx.plugin(AgentRegistry)
@@ -598,7 +605,7 @@ async function formalHost(f: Awaited<ReturnType<typeof fixture>>, evidenceServic
   ctx.loader.builtins.include = Include
   await ctx.plugin(LocalFileSystem, { cwd: f.root }); await ctx.plugin(SessionProjections)
   await ctx.plugin(WorkingDirectory, { defaultDirectory: f.root })
-  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode } as never)
+  if (mode !== undefined) ctx.provide('sessionCoordinator', { mode, isUnattendedProduction: () => mode.unattendedAgent === true } as never)
   if (evidenceServices) await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: f.root })
   const readReviews = evidenceServices ? await installReviewState(ctx) : undefined
   if (evidenceServices) await installSourceQaState(ctx)
@@ -677,6 +684,10 @@ it('requires matching pending review for unattended presentation and attachments
   const receipt = await readFixture<Record<string, unknown>>(f.receipt)
   const { path, sha256, files } = contentReview
   const reviewWithoutPending = { path, sha256, files }
+  const archive = { project: f.project, draft: f.draft, receipt: f.receipt, sha256: sha('candidate-video') }
+  const verifyArchive = () => h.ctx.serial('jubian/verify-serial-video-delivery', {
+    session: h.owner.session, projectDir: f.project, scriptId: 5933, episode: 41, file: f.video, signal, archive,
+  })
   const upload = join(f.episode, '00-交付上传', '41.mp4')
   await mkdir(dirname(upload), { recursive: true })
   await writeFile(upload, await readFile(f.video))
@@ -689,6 +700,7 @@ it('requires matching pending review for unattended presentation and attachments
 
   for (const wrongReview of [reviewWithoutPending, { ...contentReview, pending: ['已完成听校'] }]) {
     await f.json(f.receipt, { ...receipt, content_review: wrongReview })
+    await expect(verifyArchive()).resolves.toBeUndefined()
     for (const { name, path } of operations) {
       const result = await h.execute(name, path)
       expect(result.isError).toBe(true)
@@ -699,6 +711,7 @@ it('requires matching pending review for unattended presentation and attachments
   expect(h.sent).toEqual([])
 
   await f.json(f.receipt, { ...receipt, content_review: contentReview })
+  await expect(verifyArchive()).resolves.toBe(true)
   for (const { name, path } of operations) {
     const result = await h.execute(name, path)
     expect(result.isError, JSON.stringify(result.error)).toBe(false)
@@ -707,6 +720,7 @@ it('requires matching pending review for unattended presentation and attachments
   expect(h.sent).toEqual([relative(f.root, f.video), relative(f.root, upload)])
 
   mode.unattended = false
+  await expect(verifyArchive()).resolves.toBe(true)
   for (const { name, path } of operations) {
     const result = await h.execute(name, path)
     expect(result.isError).toBe(true)
@@ -714,6 +728,84 @@ it('requires matching pending review for unattended presentation and attachments
   }
   expect(presented()).toHaveLength(1)
   expect(h.sent).toHaveLength(2)
+})
+
+it('verifies a formally staged serial delivery only with the matching project, episode and complete review', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, callId = ToolCallId(`listening-${++serial}`)
+  const question = contentListeningQuestion(f.working, sha('candidate-video'), 2)
+  f.review.entry.content_review.audio.session_id = session.id
+  f.review.entry.content_review.audio.question_call_id = callId
+  session.append('tool/call', { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions: [question] }) })
+  session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false,
+    content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: question.id, selected: [question.options[0]!.label] }] }) }] }) },
+  { surfaceOp: 'append' })
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent })
+  const staged = { ...await readFixture<Record<string, unknown>>(f.receipt), content_review: contentReview }
+  await f.json(f.receipt, staged)
+  const verify = (changes = {}) => h.ctx.serial('jubian/verify-serial-video-delivery', {
+    session: h.owner.session, projectDir: f.project, scriptId: 5933, episode: 41, file: f.video, signal, ...changes,
+  })
+  const presentation = await h.execute('present', relative(f.root, f.video))
+  expect(presentation.isError, JSON.stringify(presentation.error)).toBe(false)
+  await expect(verify()).resolves.toBe(true)
+  await expect(verify({ scriptId: 5934 })).resolves.toBeUndefined()
+  await expect(verify({ episode: 40 })).resolves.toBeUndefined()
+  await expect(verify({ projectDir: f.root })).resolves.toBeUndefined()
+  await expect(verify({ file: f.working })).resolves.toBeUndefined()
+  const archive = { project: f.project, draft: f.draft, receipt: f.receipt, sha256: sha('candidate-video') }
+  await expect(verify({ archive })).resolves.toBe(true)
+  const projectAlias = join(f.root, 'same-project-alias')
+  await symlink(f.project, projectAlias, 'junction')
+  await expect(verify({ projectDir: projectAlias, archive })).resolves.toBe(true)
+  for (const patch of [{ project: f.root }, { receipt: f.working }, { draft: f.working }, { sha256: sha('other-video') }]) {
+    await expect(verify({ archive: { ...archive, ...patch } })).resolves.toBeUndefined()
+  }
+  await f.json(f.receipt, { ...staged, speech_pending: ['本集尚未核对的对白'] })
+  await expect(verify()).resolves.toBeUndefined()
+  await expect(verify({ archive })).resolves.toBe(true)
+  const draftMetadata = join(f.draft, 'draft_meta_info.json'), originalMetadata = await readFile(draftMetadata)
+  await writeFile(draftMetadata, 'corrupted draft')
+  await expect(verify({ archive })).resolves.toBeUndefined()
+  await writeFile(draftMetadata, originalMetadata)
+  await f.json(f.receipt, staged)
+  await writeFile(f.subtitle, 'changed subtitle')
+  await expect(verify()).resolves.toBeUndefined()
+  await expect(verify({ archive })).resolves.toBeUndefined()
+})
+
+it('rechecks missing listening and strict speech evidence in every scoped delivery exit', async () => {
+  const f = await fixture(), mode = { unattended: false, unattendedAgent: true }, h = await formalHost(f, true, mode)
+  f.review.entry.audio = 'unverified'
+  Object.assign(f.review.entry.content_review.audio, { status: 'unverified', session_id: undefined, question_call_id: undefined, ranges: [] })
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, deferListening: true })
+  expect(contentReview.pending).toEqual([LISTENING_PENDING])
+  const base = await readFixture<Record<string, unknown>>(f.receipt)
+  const staged = { ...base, content_review: contentReview, speech_evidence_sha256: sha('fixture strict speech comparison') }
+  await f.json(f.receipt, staged)
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    const result = await h.execute(name, f.video)
+    expect(result.isError, JSON.stringify(result.error)).toBe(false)
+  }
+  for (const receipt of [{ ...staged, speech_evidence_sha256: undefined }, { ...staged, speech_pending: ['已发现音画错位'] }]) {
+    await f.json(f.receipt, receipt)
+    expect(JSON.stringify(await h.execute('present', f.video))).toContain('顺延试听前须完成当前成片的严格声文检查')
+  }
+  await f.json(f.receipt, { ...staged, content_review: { ...contentReview, pending: undefined } })
+  expect(JSON.stringify(await h.execute('send_file', f.video))).toContain('内容审查或实际观察文件与归档时不同')
+  await f.json(f.receipt, staged)
+  mode.unattendedAgent = false
+  for (const name of ['present', 'send_file', 'dsh_im_return_file']) {
+    const result = await h.execute(name, f.video)
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain('CONTENT_REVIEW_PENDING')
+  }
 })
 
 it('uses the real Loader policy to reject unobserved content before presentation and both attachment executors', async () => {
@@ -846,11 +938,11 @@ it('preserves modified draft status and the caller verifier for a staged upload 
   expect(verifier).toHaveBeenCalled()
 })
 
-it.skipIf(process.platform === 'win32')('rejects an upload directory redirected outside the project', async () => {
+it('rejects an upload directory redirected outside the project', async () => {
   const f = await fixture(), outside = join(f.root, 'outside-upload'), upload = join(f.episode, '00-交付上传')
   await mkdir(outside)
   await writeFile(join(outside, '41.mp4'), await readFile(f.video))
-  await symlink(outside, upload, 'dir')
+  await symlink(outside, upload, process.platform === 'win32' ? 'junction' : 'dir')
   await expect(validateShortDramaDelivery([join(upload, '41.mp4')], signal, undefined, verifiedContent))
     .rejects.toMatchObject({ name: 'ShortDramaUploadError', code: 'SHORT_DRAMA_UPLOAD_SCOPE' })
 })
@@ -952,6 +1044,112 @@ it('keeps a production assignment open after a rejected video even if its report
   const presented = await h.execute('present', f.video)
   expect(presented.isError, JSON.stringify(presented.error)).toBe(false)
   await expect(report()).resolves.toBeUndefined()
+})
+
+it('retains a candidate-only repair of episodes 5–7 and reports each missing draft pair', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, briefSeq = session.seq
+  const original = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text:
+    '请在当前短剧工作区做第 5～7 集成片返工实测（零新增付费，不开始第 10 集）。随后只修这三集的上述确认问题，'
+    + '在 _probe/repair-138-episodes-05-07 下保存每集候选 MP4、对应可编辑剪映草稿和简要验收回执。'
+    + '保留原交付视频、已有候选、来源回执和原剪映草稿，暂时不要替换、删、覆盖或整理交付目录。' }] })
+  const candidate = join(f.project, '_probe', '5-repair.mp4'), note = join(f.project, 'report.md')
+  await mkdir(dirname(candidate), { recursive: true })
+  await writeFile(candidate, 'existing repair output')
+  await writeFile(note, 'The candidate and original draft have different versions.')
+  expect((await h.execute('present', candidate)).isError).toBe(false)
+  expect((await h.execute('present', note)).isError).toBe(false)
+  const check = () => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [original], session, signal,
+  })
+  await expect(check()).rejects.toThrow(/第 5 集.*第 6 集.*第 7 集/u)
+  await expect(check()).rejects.not.toThrow(/第 10 集/u)
+  expect(await readFile(candidate, 'utf8')).toBe('existing repair output')
+})
+
+it('reports a missing project binding only for scoped short-drama delivery', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, cwd = join(f.root, 'unlinked')
+  await mkdir(cwd)
+  const check = (text: string) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), session.seq, cwd, {
+    originalMessages: async () => [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })], session, signal,
+  })
+  await expect(check('保存第 41 集 MP4 和剪映草稿')).rejects.toThrow('没找到当前短剧项目的有效绑定')
+  await expect(check('保存每集成片和剪映草稿')).rejects.toThrow('没找到当前短剧项目的有效绑定')
+  await expect(check('给我导出成片和剪映草稿')).resolves.toBeUndefined()
+})
+
+it('requires the actual Pei EP10 assignment to stage only episode 10 and its paired draft', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, briefSeq = session.seq
+  const text = '请从主会话派发一个无人值守制作任务，把《裴总，你女儿长了乌鸦嘴》第10集从定稿做到可交付。'
+    + String.raw`工作区是 D:\Muse\剧变\裴总，你女儿长了乌鸦嘴，剧变项目7241。`
+    + '只做第10集；按这次授权登记本集制作范围，先查原订单，别重做前9集或提前开始第11集。'
+    + '按本项目预算和交付要求自行分镜、核对素材和每位说话人的声线、生成并逐镜转高清、自检和局部返工。'
+    + '最终成片严格超过60秒，按真实剧情安排时长，竖屏1440×2560、60帧、视频码率至少4.6 Mbps，单行朱雀仿宋、音画对齐、统一片尾。'
+    + '交付验过的 MP4 和同版可编辑剪映草稿，把实际路径、问题与复验、用时和费用报回主会话。'
+    + '执行时无人催跑、无人帮找问题；能自己处理就完成，确需人工或授权不清就如实报告具体卡点。'
+  const original = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  await expect(h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [original], session, signal,
+  })).rejects.toThrow(/本轮同版草稿交付待修：第 10 集缺少已归档成片、同版草稿及回执。保留候选/u)
+})
+
+it('checks the real staged draft at completion, leaves other episodes alone, and accepts the restored pair', async () => {
+  const f = await fixture(1, '_probe/repair-staging'), h = await formalHost(f, true, { unattended: true })
+  const session = h.owner.session, briefSeq = session.seq
+  f.review.entry.content_review.audio.status = 'unverified'
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, unattended: true })
+  const sourceFolder = join(f.draft, 'materials'), copy = join(sourceFolder, 'native-draft-only-source.mp4')
+  const copyBytes = 'editable draft retains these bytes'
+  await mkdir(sourceFolder)
+  await writeFile(copy, copyBytes)
+  const draftRecord = await readFixture<FixtureDraft>(f.draftSource)
+  draftRecord.materials.push({ path: copy, sha256: sha(copyBytes) })
+  const draftSha = await f.json(f.draftSource, draftRecord)
+  await f.json(f.receipt, { ...await readFixture<Record<string, unknown>>(f.receipt),
+    draft_source_sha256: draftSha, content_review: contentReview })
+  const presented = await h.execute('present', f.video)
+  expect(presented.isError, JSON.stringify(presented.content)).toBe(false)
+  const other = await fixture()
+  session.append('deliverables/presented', { turn: 1, callId: ToolCallId('auxiliary-export'),
+    files: [{ path: join(dirname(f.video), 'comparison.mp4') }, { path: other.video }] })
+  const check = (request: string, revised?: string) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), briefSeq, f.root, {
+    originalMessages: async () => [request, ...(revised === undefined ? [] : [revised])]
+      .map(text => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })), session, signal,
+  })
+  const request = '第 1–9 集已交付，不用重做。请做第 41 集。保存成片和可编辑剪映草稿。'
+  await expect(check(request)).resolves.toBeUndefined()
+  await expect(check('保存本集成片和对应可编辑剪映草稿。')).resolves.toBeUndefined()
+  await expect(check('先输出第 41 集 MP4 和草稿，参考第 3 集。')).resolves.toBeUndefined()
+  await expect(check('保存第 41～42 集成片与同版剪映草稿。')).rejects.toThrow(/第 42 集缺少/u)
+  await expect(check('把整部剧做完。保存成片和对应可编辑剪映草稿。')).rejects.toThrow('没有可核对的交付集号')
+  await rm(copy)
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿引用素材缺失.*native-draft-only-source\.mp4/u)
+  await writeFile(copy, copyBytes)
+  fileFailure.resolveFailure = { path: copy, reason: Object.assign(new Error('共享素材访问被拒绝'), { code: 'EACCES' }) }
+  await expect(check(request)).rejects.toThrow(/第 41 集.*共享素材访问被拒绝/u)
+  fileFailure.resolveFailure = { path: copy, reason: '素材提供方返回未分类错误' }
+  await expect(check(request)).rejects.toThrow(/第 41 集.*素材提供方返回未分类错误/u)
+  fileFailure.resolveFailure = undefined
+  const displaced = join(f.root, 'outside-draft-materials')
+  await rename(sourceFolder, displaced)
+  await symlink(displaced, sourceFolder, process.platform === 'win32' ? 'junction' : 'dir')
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿引用素材已变化或越出项目/u)
+  await rm(sourceFolder)
+  await rename(displaced, sourceFolder)
+  const native = join(f.draft, 'draft_meta_info.json'), bytes = await readFile(native)
+  await rm(native)
+  await expect(check(request)).rejects.toThrow(/第 41 集.*草稿缺失/u)
+  await expect(check(request, '这轮只审片，草稿不用交付。')).resolves.toBeUndefined()
+  await expect(check('这轮只预览第 41 集，写一个报告看看成片和剪映草稿差异。')).resolves.toBeUndefined()
+  await writeFile(native, 'stale metadata')
+  await expect(check(request)).rejects.toThrow(/第 41 集.*偏离/u)
+  await writeFile(native, bytes)
+  await expect(check(request, '继续。')).resolves.toBeUndefined()
 })
 
 it('recovers the relative path at call time and ignores unrelated or malformed failed presentations', async () => {

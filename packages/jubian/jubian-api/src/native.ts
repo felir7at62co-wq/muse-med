@@ -57,6 +57,21 @@ export function seedanceVideoVersion(modelId: string): '2.0' | '2.5' | null {
   }
 }
 
+/**
+ * Get the fixed-duration range for a video model with a verified specification.
+ * @param modelId - Exact model ID from the live catalogue.
+ * @returns Inclusive range in seconds, or null when the model is not known.
+ */
+export function videoDurationRange(modelId: string): { minimum: number; maximum: number } | null {
+  // https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference
+  if (modelId === 'happywan') return { minimum: 2, maximum: 45 }
+  switch (seedanceVideoVersion(modelId)) {
+    case '2.0': return { minimum: 4, maximum: 15 }
+    case '2.5': return { minimum: 4, maximum: 30 }
+    default: return null
+  }
+}
+
 /** One ordered trusted subject identity, as the provider records it on a child. */
 export interface SubjectIdentityItem extends Partial<MaterialChannelIds> {
   /** The trusted multimedia-library identity (`hsAssetId`), not the numeric parent. */
@@ -762,7 +777,7 @@ export function buildNativeVideoPreview(input: NativePreviewInput): NativeVideoP
  * Validate whole-second duration against an exact model's recorded capability.
  * The catalogue does not expose duration bounds. Recorded Seedance 2.0 ids use
  * 4–15 seconds and recorded 2.5 ids use 4–30 seconds, including Huan Chang aliases.
- * Other models require positive whole seconds without borrowing a Seedance limit;
+ * HappyWan supports 2–45 fixed seconds. Other models require positive whole seconds;
  * model, platform, generation type and specification still resolve against the live catalogue.
  * @param modelId - Exact catalogue model id.
  * @param duration - Requested numeric duration in seconds.
@@ -770,14 +785,12 @@ export function buildNativeVideoPreview(input: NativePreviewInput): NativeVideoP
  * @throws {JubianError} `CONTRACT_CHANGED` for nonnumeric, fractional or out-of-range duration.
  */
 export function validateVideoDuration(modelId: string, duration: unknown): number {
-  const version = seedanceVideoVersion(modelId)
-  const maximum = version === '2.0' ? 15 : version === '2.5' ? 30 : null
-  const minimum = maximum === null ? 1 : 4
-  if (typeof duration !== 'number' || !Number.isSafeInteger(duration) || duration < minimum
-    || (maximum !== null && duration > maximum)) {
-    throw new JubianError('CONTRACT_CHANGED', maximum === null
+  const range = videoDurationRange(modelId)
+  if (typeof duration !== 'number' || !Number.isSafeInteger(duration) || duration < (range?.minimum ?? 1)
+    || (range !== null && duration > range.maximum)) {
+    throw new JubianError('CONTRACT_CHANGED', range === null
       ? 'Duration must be a positive integer; consult the selected provider for its supported range'
-      : `Duration must be an integer from 4 to ${maximum} seconds`)
+      : `Duration must be an integer from ${range.minimum} to ${range.maximum} seconds`)
   }
   return duration
 }

@@ -3810,7 +3810,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-coordinator`
 
 - `inject`: `agents` · `sessions` · `sessionQuery` · `sessionController` · `workspaceController` · `storageDomain` · `workspaceRegistry` · `jobs` · `typert` · `tools` · `sessionProjections`
-- `source`: [`packages/session/session-coordinator/src/index.ts:147`](../packages/session/session-coordinator/src/index.ts)
+- `source`: [`packages/session/session-coordinator/src/index.ts:156`](../packages/session/session-coordinator/src/index.ts)
 
 ```ts config-catalog
 /** Deployment choices for the optional coordination plugin. */
@@ -5217,7 +5217,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:123`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:124`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5469,7 +5469,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:107`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:113`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5503,6 +5503,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   }
   /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
   ledgerRoot?: string
+  /** Expose per-episode base-video budget authorization in this Host. */
+  episodeVideoBudget?: boolean
   /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
   characterReferenceQaAuthorizationDatabasePath?: string
   /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
@@ -5531,6 +5533,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /** Enforce the direct operator's project/episode scope before a new video submission. */
+  requireVideoIntent?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */

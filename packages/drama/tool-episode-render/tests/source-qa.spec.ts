@@ -150,7 +150,7 @@ it.each([
   const review = await savedReview(f, { ...f.qa, affected_intervals: intervals })
   const verifier = vi.fn(verifiedSourceQaFixture)
   await expect(verifySourceQa({ ...f.input, review, verifier })).rejects.toThrow(error)
-  expect(verifier).toHaveBeenCalledTimes(2)
+  expect(verifier).toHaveBeenCalledOnce()
   expect(await evidenceBytes(f)).toEqual(before)
 })
 

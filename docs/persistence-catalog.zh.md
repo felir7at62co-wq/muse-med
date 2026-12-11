@@ -575,7 +575,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+来源：[`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 ### `feedback/*`
 
@@ -4048,7 +4048,7 @@ SHA-256: `5808e36c95355f0e745201b5db1b6bcec4ebf5adb75d3e82d7d59cc89635ab80`
 
 SHA-256: `f0522fbc3e22c8bb7618a3c930142bf619c35c6503842363bc208d336be962ac`
 
-来源：[`packages/jubian/tool-jubian/src/generation-watch-store.ts:160`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
+来源：[`packages/jubian/tool-jubian/src/generation-watch-store.ts:161`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -6861,7 +6861,7 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 
 SHA-256: `1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e`
 
-来源：[`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+来源：[`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

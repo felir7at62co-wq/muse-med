@@ -133,7 +133,7 @@ function coverage(ranges: readonly Row[], dimension: string, duration: number, c
  * @param input - Current independently verified output and selected pre-concatenation clips. With `unattended`,
  * the review must still exist and cover every frame and range, but open picture findings, recorded issues and the
  * missing human listening answer become `pending` items for the person who reviews the finished drama.
- * Subtitle and spec verdicts stay mandatory in both modes.
+ * With only `deferListening`, allow a missing human listening answer after otherwise strict review.
  * @returns Exact review files to bind to the delivery receipt; no semantic perfection is claimed.
  */
 export async function verifyEpisodeContentReview(input: {
@@ -147,8 +147,10 @@ export async function verifyEpisodeContentReview(input: {
   readonly path?: string
   readonly verifier?: ContentReviewVerifier
   readonly unattended?: boolean
+  readonly deferListening?: boolean
 }): Promise<ContentReviewReceipt> {
   const unattended = input.unattended === true
+  const deferListening = input.deferListening === true
   const pending: string[] = []
   const picturePending = new Set<string>()
   const concern = (reason: string, audio = false): void => {
@@ -163,7 +165,9 @@ export async function verifyEpisodeContentReview(input: {
     || film.sha256 !== input.outputSha256 || film.reviewed !== true) fail('缺少当前成片SHA-256绑定的审查登记。')
   if (!Array.isArray(film.issues)) fail('成片审查缺少issues列表。')
   if (!unattended) {
-    if (['picture', 'audio', 'subtitle', 'spec'].some(key => film[key] !== 'ok')
+    const audioMayAwaitListening = deferListening && film.audio === 'unverified'
+    if (['picture', 'subtitle', 'spec'].some(key => film[key] !== 'ok')
+      || (film.audio !== 'ok' && !audioMayAwaitListening)
       || film.issues.length !== 0) fail('成片审查仍有issues或unverified，技术通过不能放行。')
   } else {
     if (['subtitle', 'spec'].some(key => film[key] !== 'ok')) fail('成片字幕或规格审查未通过，无人值守也不能放行。')
@@ -241,12 +245,16 @@ export async function verifyEpisodeContentReview(input: {
   }
   const audio: Row = object(content.audio) ? content.audio : {}
   const answered = audio.status === 'ok' && text(audio.session_id) && text(audio.question_call_id)
-  if (!unattended && !answered) fail('实际发音仍未听核。')
-  if (!unattended) {
+  const listeningMissing = deferListening && (content.audio === undefined || object(content.audio))
+    && (audio.status === undefined || audio.status === 'unverified')
+    && audio.session_id === undefined && audio.question_call_id === undefined
+  if (!unattended && (answered ? film.audio !== 'ok' : !listeningMissing)) fail('实际发音仍未听核。')
+  const noRanges = audio.ranges === undefined || (Array.isArray(audio.ranges) && audio.ranges.length === 0)
+  if (!unattended && (!listeningMissing || !noRanges)) {
     const audioRanges = rows(audio.ranges, '声音审查')
     if (audioRanges.some(row => row.dimension !== 'pronunciation')) fail('声音范围必须明确核对实际发音。')
     coverage(audioRanges, 'pronunciation', input.duration)
-  } else if (audio.ranges !== undefined) {
+  } else if (unattended && audio.ranges !== undefined) {
     // Unattended: machine pronunciation ranges are optional evidence; gaps and open ranges go to the person.
     try {
       const audioRanges = rows(audio.ranges, '声音审查')
@@ -272,7 +280,7 @@ export async function verifyEpisodeContentReview(input: {
     pending.push(`无人值守：本集画面类待核 ${picturePending.size} 项，超过上限 ${UNATTENDED_PICTURE_PENDING_LIMIT} 项。`
       + '已列为集中复核，影响正式交付，其他集可继续。')
   }
-  if (unattended && !listened) pending.unshift(LISTENING_PENDING)
+  if ((unattended || listeningMissing) && !listened) pending.unshift(LISTENING_PENDING)
   for (const file of files) if (await fileSha256(file.path) !== file.sha256) fail('核验期间内容证据已变化。')
   return { path: saved.path, sha256: saved.sha256, files, ...(pending.length === 0 ? {} : { pending }) }
 }

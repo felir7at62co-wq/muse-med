@@ -3936,10 +3936,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'durable stopping or stopped receipt.',
       },
       {
-        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string): Promise<CoordinationTask>',
+        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>',
         description: 'Accept a report only from the exact worker that consumed this revision\'s input.',
-        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }],
+        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }],
         returns: 'task in finishing state; completion is published after quiescence.',
+      },
+      {
+        signature: 'isUnattendedProduction(agent: Agent): boolean',
+        description: 'Recognize the current explicitly unattended assignment or its actively leased original watcher.',
+        parameters: [{ name: 'agent', description: 'The live Host tool execution owner, including a child of the assigned worker.' }],
+        returns: 'Whether this task still owns the original request and the current work.',
       },
     ],
   },
@@ -6271,10 +6277,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'deliverables/validate-completion',
     mode: 'serial',
-    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>',
+    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>',
     summary: 'Validate a completed worker report against the durable evidence for its current assignment.',
     description: 'Validate a completed worker report against the durable evidence for its current assignment.',
-    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }],
+    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }, { name: 'assignment', description: 'Optional original operator inputs and active worker for product delivery checks.' }],
   },
   {
     name: 'domain/changed',
@@ -6371,6 +6377,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Module replacements have finished loading.',
     description: 'Module replacements have finished loading.',
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
+  },
+  {
+    name: 'jubian/verify-serial-video-delivery',
+    mode: 'serial',
+    signature: '\'jubian/verify-serial-video-delivery\'(evidence: SerialDeliveryEvidence): Promise<true | undefined>',
+    summary: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    description: 'Verify the staged video, draft and review behind the native archive or formal presentation.',
+    parameters: [{ name: 'evidence', description: 'Native evidence in the session and project that own the serial run.' }],
   },
   {
     name: 'llm-pi-ai/request-headers',
@@ -7138,7 +7152,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Assignment',
-    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
+    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly unattendedProduction?: true | undefined;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
   },
   {
     name: 'AssignmentStatus',
@@ -10399,6 +10413,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
+  },
+  {
+    name: 'SerialDeliveryEvidence',
+    declaration: 'export interface SerialDeliveryEvidence {\n    readonly session: Agent[\'session\'];\n    readonly projectDir: string;\n    readonly scriptId: number;\n    readonly episode: number;\n    readonly file: string;\n    readonly archive?: z.infer<typeof archiveProof>;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'SerializedElement',

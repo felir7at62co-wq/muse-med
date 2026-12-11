@@ -26,6 +26,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -358,13 +360,8 @@ def pending_for_staged_master(project: Path, episode: int, master: Path, digest:
         die(f"第 {episode} 集同版候选回执不可读，请重新复验：{error}")
 
 
-def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
-    """成片只认 confirmed-films.json 里显式写出的那一份母版。
-
-    同一集在 export\\ 下常有多份母版，用户确认的是具体文件而不是集号，所以这里绝不自行挑选：
-    映射缺了、或映射指向的文件不存在，都直接失败。
-    映射通过后检查视频禁用名单并读取提示性审查登记，返回 (母版, 审查登记)。
-    """
+def confirmed_film_entry(project: Path, episode: int):
+    """读取该集的明确母版映射。"""
     mapping = config_dir(project) / "confirmed-films.json"
     if not mapping.is_file():
         die(
@@ -380,6 +377,13 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
             f"{mapping} 的 films 里没有第 {episode} 集（现有：{sorted(films) or '空'}）。\n"
             f"      确认过具体母版才登记；脚本不替你挑。" + film_candidates(project, episode)
         )
+    return entry
+
+
+def pick_master(project: Path, episode: int, entry=None) -> tuple[Path, dict]:
+    """确定已登记的母版，并核查本次读取的确切字节版本。"""
+    if entry is None:
+        entry = confirmed_film_entry(project, episode)
     source = entry.get("source") if isinstance(entry, dict) else entry
     if not isinstance(source, str) or not source:
         die(f'films["{episode:02d}"] 要是路径字符串，或含 source 的对象：{entry!r}')
@@ -393,6 +397,8 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
         )
     hashes = check_videos(project, [master])
     digest = hashes[str(master.resolve())]
+    if isinstance(entry, dict) and "sha256" in entry and entry["sha256"] != digest:
+        die(f"第 {episode} 集母版字节与确认的 SHA-256 不符，请核对实际导出版本：{master}")
     staged = episode_review(project, episode, digest)
     if staged is not None and (staged["status"] != "verified" or staged["pending"]):
         die(f"第 {episode} 集保留候选，正式交付前请完成本版复核：" + "；".join(map(str, staged["pending"])))
@@ -409,7 +415,49 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
         if defects or row.get("subtitle") == "issues":
             die(f"第 {episode} 集母版记录了明确缺陷，请局部修复并复验：" + json.dumps(defects, ensure_ascii=False))
     review["warnings"] = episode_warnings(project, episode, digest)
+    review["source_sha256"] = digest
     return master, review
+
+
+@contextmanager
+def film_publish_lock(path: Path):
+    """Serialize the final per-episode commit and release the lock on exit or crash."""
+    if path.is_symlink():
+        raise ValueError(f"交付锁是链接：{path}")
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def publish_film(project: Path, episode: int, master: Path, target: Path, digest: str, entry) -> None:
+    """Publish only a complete, still-approved copy and preserve a previous delivery on failure."""
+    try:
+        with tempfile.TemporaryDirectory(prefix=f".muse-publish-{episode:02d}-", dir=target.parent.parent,
+                                         ignore_cleanup_errors=True) as work:
+            staged = Path(work) / target.name
+            shutil.copy2(master, staged)
+            staged_hash = check_videos(project, [staged])[str(staged.resolve())]
+            if staged_hash != digest:
+                die(f"第 {episode} 集复制期间母版版本变化，未替换已交付文件。")
+            with film_publish_lock(config_dir(project) / f".publish-{episode:02d}.lock"):
+                if confirmed_film_entry(project, episode) != entry:
+                    die(f"第 {episode} 集确认映射已更新，未替换已交付文件。请重读确认后再试。")
+                os.replace(staged, target)
+    except (OSError, ValueError) as error:
+        die(f"第 {episode} 集成片发布失败，未替换已交付文件：{error}")
 
 
 def pick_leads(project: Path) -> list[dict]:
@@ -537,7 +585,8 @@ def main() -> int:
     if strays:
         die(f"00成片 里有不符合 01.mp4–9999.mp4 命名的文件：{strays}\n      请先人工确认（脚本不删它们）。")
 
-    master, review = pick_master(project, episode)
+    approved_entry = confirmed_film_entry(project, episode)
+    master, review = pick_master(project, episode, approved_entry)
     leads = pick_leads(project)
     posters = pick_posters(project)
     synopsis, synopsis_count = pick_synopsis(project)
@@ -568,10 +617,6 @@ def main() -> int:
         (out / name).mkdir(exist_ok=True)
     print(f"[骨架] 模板 {len(SKELETON)} 个目录 -> {out}")
 
-    # 2) 00成片 —— 追加/更新这一集，文件名就是 <集号>.mp4
-    shutil.copy2(master, shot / film_name)
-    print(f"[00成片] {film_name}  <-  {master.name}  ({master.stat().st_size:,} 字节，逐字节复制)")
-
     # 3) 01主角 —— 整部剧一男一女，只放一次
     print("[01主角] " + "、".join(f"{x['gender']} {x['path'].name}" for x in leads))
     sync_dir(out / "01主角", {x["path"].name: x["path"] for x in leads}, "01主角")
@@ -587,6 +632,10 @@ def main() -> int:
     sync_dir(out / "05剧本&简介", {p.name: p for p in originals}, "05剧本&简介")
     (out / "05剧本&简介" / "简介.txt").write_bytes(synopsis)
     print(f"[05剧本&简介] 简介.txt  {synopsis_count} 字（上限 {SYNOPSIS_LIMIT}，去空白）")
+
+    # Last write: only publish a complete copy after the other delivery inputs are in place.
+    publish_film(project, episode, master, shot / film_name, review["source_sha256"], approved_entry)
+    print(f"[00成片] {film_name}  <-  {master.name}  (SHA-256 {review['source_sha256']})")
 
     # 6) 其余 5 个：显式跳过
     print()
@@ -605,7 +654,7 @@ def main() -> int:
         "confirmed": rec,
         "review": review,
         "warnings": review["warnings"],
-        "film": {"name": film_name, "source": str(master)},
+        "film": {"name": film_name, "source": str(master), "sha256": review["source_sha256"]},
         "sections": {},
         "skipped": NOT_OURS,
     }

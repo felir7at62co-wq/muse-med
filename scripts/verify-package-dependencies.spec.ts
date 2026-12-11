@@ -1177,7 +1177,7 @@ describe('dependency sections', () => {
 
   it('keeps native generation binding imports on shared peers', async () => {
     const imports = {
-      '@deepseek-ai/dsh-jubian-api': ['buildDocumentObjectKey', 'MANUSCRIPT_SCRIPT_FORMATS', 'buildProjectShareUsersRequest'],
+      '@deepseek-ai/dsh-jubian-api': ['buildDocumentObjectKey', 'episodeNumber', 'manuscriptEpisodeIndex', 'MANUSCRIPT_SCRIPT_FORMATS', 'buildProjectShareUsersRequest'],
       '@deepseek-ai/dsh-tools/pipeline': ['TOOL_BODY_META_KEY'],
     }
     const providers = ['@deepseek-ai/dsh-jubian-api', '@deepseek-ai/dsh-tools']

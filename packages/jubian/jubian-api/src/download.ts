@@ -13,7 +13,13 @@ import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 
 /** The origins this plugin accepts media from; never read from the URL being fetched. */
-export const MEDIA_ALLOWED_ORIGINS = ['https://jubian-aigc.tos-cn-beijing.volces.com', 'https://101.aigc.jubianai.net'] as const
+export const MEDIA_ALLOWED_ORIGINS = [
+  'https://jubian-aigc.tos-cn-beijing.volces.com',
+  'https://101.aigc.jubianai.net',
+  'https://jubian-drama.tos-ap-southeast-1.volces.com',
+] as const
+
+const TRANSFER_TIMEOUT_DETAIL = 'the media download timed out before completion'
 
 /** Byte ceilings per media kind, matching the product's own hard limits. */
 export const MEDIA_LIMITS = { image: 64 * 1024 * 1024, video: 512 * 1024 * 1024 } as const
@@ -60,7 +66,9 @@ function parseOrigin(source: string, origins: readonly string[]): URL {
   let url: URL
   try { url = new URL(source) } catch { return reject() }
   if (url.protocol !== 'https:' || url.username || url.password || url.hash) reject()
-  if (!origins.includes(url.origin)) reject()
+  if (!origins.includes(url.origin)) {
+    throw new JubianError('CONTRACT_CHANGED', 'This Jubian media origin is not supported. No download request was sent.')
+  }
   return url
 }
 
@@ -110,7 +118,10 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
   let response: Response
   try {
     response = await transport(url.href, { method: 'GET', credentials: 'omit', redirect: 'error', signal })
-  } catch { throw new JubianError('NETWORK_ERROR') }
+  } catch {
+    throw new JubianError('NETWORK_ERROR',
+      timeout.aborted && signal.reason === timeout.reason ? TRANSFER_TIMEOUT_DETAIL : undefined)
+  }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     throw new JubianError('NETWORK_ERROR')
@@ -130,6 +141,9 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
     }
   } catch (error) {
     await reader.cancel().catch(() => {})
+    if (!exceeded && timeout.aborted && signal.reason === timeout.reason) {
+      throw new JubianError('NETWORK_ERROR', TRANSFER_TIMEOUT_DETAIL)
+    }
     throw error instanceof JubianError && !exceeded ? error : new JubianError('CONTRACT_CHANGED')
   } finally { reader.releaseLock() }
   const merged = new Uint8Array(size)

@@ -52,7 +52,7 @@ const model = { platformId: 'YU_DIAN', modelId: 'doubao-seedance-2-0-260128', st
   modelGenerationTypeId: 7, videoStandardId: 91, duration: 8, ratio: '9:16', resolution: '720p', genNum: 1,
   materialList: [], backupModelList: [], prompt: '@[Lead](lead) crosses a quiet street.' }
 const image = 'https://cdn.invalid/lead.png'
-const video = 'https://jubian-aigc.tos-cn-beijing.volces.com/test/episode-43-pack-1.mp4'
+const video = 'https://jubian-drama.tos-ap-southeast-1.volces.com/prod/media/episode-43-pack-1.mp4'
 const board = { id: 1, scriptId: 2708, isGenerate: 1, storyboardName: 'EP43-P1',
   modelConfig: JSON.stringify(model), storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285,
     fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: image, sortOrder: 1 }] }
@@ -473,18 +473,44 @@ async function parkedNativeDelivery() {
 }
 
 it('reconciles an original video from its automatic continuation without acquiring a second workspace owner', async () => {
+  const watch: { noticeId?: MessageId; revoked: boolean } = { revoked: false }
   const h = await originalVideoFixture([
-    () => toolCallResponse('continuation-submit', 'jubian_storyboard', h.originalRequest),
+    () => {
+      const noticeId = watch.noticeId
+      if (noticeId === undefined) throw Error('Expected the actively leased watcher notice')
+      const activeRun = h.host.get('jubianNativeWatchRunForNotice')
+      expect(activeRun?.(h.agent, noticeId)).toBe(h.run.id)
+      watch.revoked = true
+      try { expect(activeRun?.(h.agent, noticeId)).toBeUndefined() }
+      finally { watch.revoked = false }
+      return toolCallResponse('continuation-submit', 'jubian_storyboard', h.originalRequest)
+    },
     textResponse('The original video remains verified without another paid request.'),
   ])
+  const bindings = h.host.jubianGenerationSessionBindings
+  const acquire = bindings.acquire.bind(bindings)
+  const wrapped = vi.spyOn(bindings, 'acquire').mockImplementation(async (...args) => {
+    const lease = await acquire(...args)
+    if (lease === undefined) return undefined
+    return { ...lease, assertCurrent() {
+      lease.assertCurrent()
+      if (watch.revoked) throw new Error('Original lease was revoked')
+    } }
+  })
+  onTestFinished(() => { wrapped.mockRestore() })
   const continued = Promise.withResolvers<undefined>()
-  const detach = h.host.on('session/event', (_session, event) => {
+  const detach = h.host.on('session/event', (session, event) => {
+    if (session.id === h.agent.id && event.type === 'user/message' && event.data.source.kind === 'jubian-generation-watch') {
+      watch.noticeId = event.data.id
+    }
     if (event.type === 'tool/result' && event.data.message.toolCallId === ToolCallId('continuation-submit')) continued.resolve(undefined)
   })
   onTestFinished(() => { detach() })
   h.complete()
   await continued.promise
   await h.agent.whenIdle()
+  if (watch.noticeId === undefined) throw Error('Continuation did not expose its active notice')
+  expect(h.host.get('jubianNativeWatchRunForNotice')?.(h.agent, watch.noticeId)).toBeUndefined()
   const result = h.agent.session.snapshotEvents().find(event => event.type === 'tool/result'
     && event.data.message.toolCallId === ToolCallId('continuation-submit'))
   if (result?.type !== 'tool/result') throw new Error('Expected the original-key reconciliation result')

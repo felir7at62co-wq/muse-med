@@ -38,7 +38,7 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 完整审看入口优先使用当前会话提供的 `video_source_review`，否则使用已启用完整模式的 `video_inspect`；下文的 `scan`、`next`、`observe` 和补采时间均作用于这个完整入口。普通creation会话保留原 `video_inspect` 的抽样及视频转剧本能力，不能把旧抽样结果当作完整源复验，也无需另开会话或让用户切换预设。
 
-对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.5 秒间隔读取全源。查看原始文字行和时段，再把待核时段的时间或实际处理前后区间一次传给完整审看的 `scan.timestamps_seconds`，按 `next` 和 `observe` 实看记录。疑似对白烧字须对照同源 SRT。招牌、物件文字与合规水印需要据图判定。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
+对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.25 秒间隔扫描全源，按回执 `next_start_seconds` 补齐分段。查看实际解码帧和文字时段。疑似对白烧字须实看并对照同源 SRT，处理前后复看疑点的首尾与邻近帧。招牌、手机界面等剧情文字据图单独判定。原片的已去除对白使用 `burned_dialogue` 判定，并将实际识别帧和已观察画面纳入 `affected_intervals`。选用的处理后画面逐段核对残留。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
 
 确认源分包有应去除的烧录对白时，先复用同一原片已复验的干净输出。新镜头用 `jubian_storyboard method=erase_subtitle`，传原 `task_id`、实际 `video_width/video_height` 和固定的 `idempotency_key`。默认省略模型、渠道和人工估价，按剧变羽点、剧变火山、Muse 网关火山的顺序选路。只允许免费处理时，按下文免费路线指定实时模型与平台并传 `only_if_verified_free=true`。此顺序仅用于擦除字幕；转高清沿用上文的模型与报价规则。
 
@@ -75,6 +75,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 完成观察后用 `observe` 的 `source_records`，续做时可用同会话的 `status` 传入 `review_id` 和 `include_source_records: true` 取回。从中选择完整覆盖的 OCR 和 `inspection` 引用，以 `prepare.clips[].source_sha256` 对应实际选片，写入 `reviews/epNN-pNN.json` 的 `source_qa.selected`。多次 OCR 扫描按实际覆盖选取有序分段。逐时段补写看过的文字判定与帧号。处理片还需原片记录和实际处理区间的前后观察。缺少观察时只补相关时间，再读取新记录。缺少可信内容结论时保留待核，继续独立镜头。路径和文件不变时复用本会话已完成的扫描；换片时按新源重新核验。现有授权无需重复确认。
 
 真人写实剧先用已有源片核对每个入画主角首个能看清脸的画面。并排看当前项目正式角色图，在完整审看工具的每帧 `observe.character_checks` 记录角色标识、参考资产 ID、可见依据，以及 `match`、`mismatch` 或 `needs_review`。缺正式参考或始终看不清时保留 `needs_review`。复看后更新原帧同一角色的结论。出现 `SOURCE_QA_CHARACTER_IDENTITY` 时先核对该分包的正式素材版本、原始任务回执及实际源片，按已有授权局部修复并复验。其他分包继续各自复验。
+
+局部返工同样从原项目的时间线和改正后的 SRT 进入 `drama_render`。只有原生流程无法完成时才用随包的 `scripts/render_episode.py`。交付要求朱雀仿宋时，ASS 使用完整内部家族名 `Zhuque Fangsong (technical preview)`。备用渲染回执的 `subtitle_burn` 含实际编码选择的字族、每句在最终 MP4 中的抽帧比对和视频 SHA-256。核对正在交付的文件与该哈希一致，并把验过的字幕同步进同版草稿。临时补字脚本只有 OCR、截图或 ASS 设置时保留候选，带修复结果回到原生渲染和归档入口。
 
 ## 媒介与交付策略
 

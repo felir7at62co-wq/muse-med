@@ -205,6 +205,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  jubianNativeWatchRunForNotice: 'function-valued native notice lookup scoped to its original execution lease. packages/jubian/tool-jubian/README.md owns its Host contract',
   episodeLocalSourceVerification: 'function-valued repaired-source proof consumer; packages/drama/tool-episode-render/README.md and apps/desktop-host/README.md own its Host contract',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',
@@ -267,6 +268,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'muse-market': 'skills.md',
   'session-skills': 'skills.md',
   deliverables: 'deliverables.md',
+  jubian: 'settings.md',
   'app-boot': 'boot.md',
   hmr: 'boot.md',
   'plugin-manager': 'boot.md',
@@ -1068,6 +1070,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  SerialDeliveryEvidence: 'verified episode presentations are documented in packages/jubian/tool-jubian/README.md and defined in src/video-intent.ts',
   GenerationExecutionLease: 'revocable execution leases for the original video task are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationSessionBinding: 'saved Session, directory, workspace and model evidence are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceIdentity: 'original generation membership fields are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',

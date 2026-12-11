@@ -21,7 +21,7 @@ from typing import Any
 
 # Embedded Windows Python does not put the script directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from episode_scope import is_episode_id, read_episode_manifest, resolve_episode_scope
+from episode_scope import episode_manifest_lock, is_episode_id, read_episode_manifest, resolve_episode_scope
 
 
 VERSION = 1
@@ -844,6 +844,52 @@ def _source_preflight(project: Path, listed: dict[str, Any], episodes: list[str]
     return failures
 
 
+def register_scope(project: Path, requested: list[str], script_id: int) -> dict[str, Any]:
+    """Append explicitly assigned, source-verified episodes in the specified bound project."""
+    if not requested or any(not is_episode_id(ep) for ep in requested):
+        raise ValueError("请提供本次明确分配的规范集号，例如 10")
+    if len(set(requested)) != len(requested):
+        raise ValueError("本次分配包含重复集号")
+    project = project.resolve()
+    directory = project / "episodes"
+    manifest_path = directory / "manifest.json"
+    config_path = project / "project_config.json"
+    files = [config_path, manifest_path, *(directory / f"{ep}.txt" for ep in requested)]
+    if any(path.resolve() != path or not path.is_file() for path in files):
+        raise ValueError("项目配置、清单和指定分集原文都必须存在于本项目")
+    with episode_manifest_lock(directory):
+        config = read_episode_manifest(config_path)
+        if (not isinstance(config, dict) or type(script_id) is not int or script_id < 1
+                or str(config.get("jubian_script_id")) != str(script_id)):
+            raise ValueError("当前工作区绑定的剧变项目与本次指定的项目不同")
+        manifest = read_episode_manifest(manifest_path)
+        previous = resolve_episode_scope(manifest)
+        issues = _source_preflight(project, manifest["episodes"], requested)
+        if issues:
+            raise ValueError("；".join(issues))
+        added = sorted(set(requested) - set(previous), key=int)
+        if added:
+            old_sha = _sha(manifest_path.read_bytes())
+            for ep in previous:
+                record = project / "shots_and_matches" / f"ep{ep}-coverage-acceptance.json"
+                if record.is_file():
+                    receipt = _read_json(record)
+                    if isinstance(receipt, dict) and receipt.get("version") == 1 and receipt.get("manifest_sha256") == old_sha:
+                        raise ValueError(f"EP{ep} 有绑定整份清单的旧验收，请先用 accept {ep} --episode-only 复验并升级凭证")
+            manifest["work_scope"] = {"episode_ids": sorted(previous + added, key=int)}
+            descriptor, staged_name = tempfile.mkstemp(dir=directory, suffix=".tmp")
+            staged = Path(staged_name)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    json.dump(manifest, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+                os.replace(staged, manifest_path)
+            finally:
+                staged.unlink(missing_ok=True)
+        return {"status": "passed", "project_id": script_id, "added": added,
+                "effective_episodes": resolve_episode_scope(manifest)}
+
+
 def source_inventory(project: Path | str) -> dict[str, Any]:
     """Validate the declared scope and its source bytes for audit and projection."""
     project = Path(project).resolve()
@@ -1127,20 +1173,28 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
 def main() -> int:
     parser = argparse.ArgumentParser(description="逐集原文到镜头的离线覆盖验收")
     parser.add_argument("project", type=Path)
-    parser.add_argument("command", choices=("audit", "accept", "gate", "preflight", "source-lines", "source-scan"))
+    parser.add_argument("command", choices=("audit", "accept", "gate", "preflight", "source-lines", "source-scan", "register-scope"))
     parser.add_argument("episodes", nargs="*", help="gate 时按序传入待付费制作集号")
     parser.add_argument("--script", type=Path, help="preflight比较的完整单集镜头脚本")
     parser.add_argument("--source", type=Path, help="preflight使用的单集原文；省略时读取项目episodes目录")
     parser.add_argument("--episode-only", action="store_true", help="accept/gate仅核对显式指定的一集，不要求前序覆盖凭证；保留原文完整性检查")
     parser.add_argument("--unattended", action="store_true", help="accept/gate按显式请求集核对，其他集缺签发记入逐集提醒")
+    parser.add_argument("--project-id", type=int, help="register-scope 必须核对的剧变项目号")
     args = parser.parse_args()
+    if (args.command == "register-scope") != (args.project_id is not None):
+        parser.error("--project-id 必须且仅用于 register-scope")
     if args.unattended and (args.command not in {"accept", "gate"} or not args.episodes):
         parser.error("--unattended仅用于显式指定集号的accept/gate")
     if args.episode_only and (args.command not in {"accept", "gate"} or len(args.episodes) != 1):
         parser.error("--episode-only仅用于显式指定一个集号的accept/gate")
     if args.command != "preflight" and (args.script is not None or args.source is not None):
         parser.error("--script和--source仅用于preflight")
-    if args.command == "source-scan":
+    if args.command == "register-scope":
+        try:
+            result = register_scope(args.project, args.episodes, args.project_id)
+        except (OSError, UnicodeError, ValueError) as error:
+            result = {"status": "failed", "reasons": [str(error)]}
+    elif args.command == "source-scan":
         if args.episodes:
             parser.error("source-scan按已声明工作范围扫描，不接受集号参数")
         result = scan_project_source(args.project)

@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { nativeModelSignature, resolveVideoModel, seedanceVideoVersion, stableJson, validateVideoDuration } from '@deepseek-ai/dsh-jubian-api'
+import { nativeModelSignature, resolveVideoModel, stableJson, validateVideoDuration, videoDurationRange } from '@deepseek-ai/dsh-jubian-api'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-user-questions'
@@ -49,10 +49,6 @@ function row(value: unknown): Row {
 }
 function text(value: unknown): string { return typeof value === 'string' ? value : '' }
 function config(board: Row): Row { return row(typeof board.modelConfig === 'string' ? JSON.parse(board.modelConfig) : board.modelConfig) }
-function ceiling(modelId: string): number | null {
-  const version = seedanceVideoVersion(modelId)
-  return version === '2.0' ? 15 : version === '2.5' ? 30 : null
-}
 /**
  * Parse all account video specifications without borrowing another model's limits.
  * @param data - Live taskType=1 catalogue.
@@ -75,7 +71,7 @@ export function videoOptions(data: unknown): VideoModelOption[] {
         ? [...new Set(model.genTypes.map(value => Number(row(value).type)).filter(Number.isSafeInteger))] : []
       options.push({ key: `${standardId}:${resolution}`, modelId, modelName: text(model.modelName) || modelId, platformId,
         standardId, resolution, genTypes, ratios: [...new Set(matches.map(spec => text(spec.ratio)).filter(Boolean))],
-        maxDurationSeconds: ceiling(modelId) })
+        maxDurationSeconds: videoDurationRange(modelId)?.maximum ?? null })
     }
   }
   return options

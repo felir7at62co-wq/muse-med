@@ -29,6 +29,7 @@ import type { ProjectBudget, UpscaleBatchBudget } from './types.ts'
 import { parseUpscaleBatches, mergeCharges, upscaleBalance, checkUpscale, upscaleReceiptLinks } from './upscale-budget.ts'
 import type { UpscaleBatches, UpscaleBatch, UpscaleCharge } from './upscale-budget.ts'
 import { withLedgerQueue } from './claim-queue.ts'
+import { JubianError } from './error.ts'
 
 /** Methods that spend money when they succeed. */
 export const SPENDING_METHODS: ReadonlySet<JubianLedgerMethod> = new Set([
@@ -69,6 +70,7 @@ export interface BudgetAuthorization {
   /** One entry per project id, keyed as a decimal string. */
   readonly upscale_batches?: UpscaleBatches
   readonly projects: Record<string, ProjectAuthorization>
+  readonly episode_video_limits?: Record<string, Record<string, number>>
 }
 
 /** What the gate decided about one paid call. */
@@ -141,7 +143,7 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
     throw new Error(`${path} 不是合法 JSON：预算文件写坏了不能当成没有上限。`, { cause: error })
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${path} must contain a JSON authorization object.`)
-  const document = parsed as { version?: unknown; projects?: unknown; upscale_batches?: unknown }
+  const document = parsed as { version?: unknown; projects?: unknown; upscale_batches?: unknown; episode_video_limits?: unknown }
   if (document.version !== 1 || typeof document.projects !== 'object' || document.projects === null || Array.isArray(document.projects)) {
     throw new Error(`${path} 必须是 {"version":1,"projects":{"<项目ID>":{"limit":"200","unit":"CNY"}}}。`)
   }
@@ -169,7 +171,31 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
       ...(Object.keys(estimates).length === 0 ? {} : { estimates }) }
   }
   return { version: 1, projects,
+    ...(document.episode_video_limits === undefined ? {} : {
+      episode_video_limits: parseEpisodeVideoLimits(document.episode_video_limits),
+    }),
     ...(document.upscale_batches === undefined ? {} : { upscale_batches: parseUpscaleBatches(document.upscale_batches) }) }
+}
+
+function parseEpisodeVideoLimits(value: unknown): Record<string, Record<string, number>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid episode video budgets')
+  const result: Record<string, Record<string, number>> = {}
+  for (const [project, episodes] of Object.entries(value as Record<string, unknown>)) {
+    projectId(Number(project))
+    if (String(Number(project)) !== project || !episodes || typeof episodes !== 'object' || Array.isArray(episodes)) {
+      throw new Error('Invalid episode video budget project')
+    }
+    const limits: Record<string, number> = {}
+    for (const [episode, limit] of Object.entries(episodes as Record<string, unknown>)) {
+      if (!Number.isSafeInteger(Number(episode)) || Number(episode) <= 0 || String(Number(episode)) !== episode
+        || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) {
+        throw new Error('Invalid episode video budget entry')
+      }
+      limits[episode] = limit
+    }
+    result[project] = limits
+  }
+  return result
 }
 
 /** Sum one project's settled spend and in-flight reservations. */
@@ -382,6 +408,7 @@ export async function readProjectBudget(ledger: JubianLedger, scriptId: number):
   const limit = entry === undefined ? fallback ?? null : centsOf(entry.limit)
   const records = await ledger.records()
   const batches = authorization?.upscale_batches?.[String(scriptId)]
+  const episodeLimits = authorization?.episode_video_limits?.[String(scriptId)]
   const summary = await summarise(ledger, records, scriptId, batches)
   const unit = entry?.unit ?? 'CNY'
   const complete = summary.unquoted.length === 0 && summary.unattributed.length === 0
@@ -389,6 +416,7 @@ export async function readProjectBudget(ledger: JubianLedger, scriptId: number):
   return { script_id: scriptId, limit_cents: limit, unit,
     ...(batches ? { upscale_batches: Object.entries(batches).map(([id, batch]) => upscaleBalance(scriptId, id, batch, records)) } : {}),
     source: entry === undefined ? fallback === undefined ? 'unconfigured' : 'default' : 'project',
+    ...(episodeLimits === undefined ? {} : { episode_video_limits_cents: episodeLimits }),
     settled_cents: summary.settled, reserved_cents: summary.reserved,
     remaining_cents: limit === null || !complete ? null : Math.max(0, limit - summary.settled - summary.reserved),
     revision: checksum(JSON.stringify([contents ?? null, fallback ?? null])), authorization_path: path,
@@ -430,6 +458,95 @@ export async function updateProjectBudget(ledger: JubianLedger, input: ProjectBu
   })
   if (result.limit_cents !== input.limit_cents || result.source !== 'project') throw new Error('Budget readback did not match the approved ceiling')
   return result
+}
+
+/**
+ * Read the approved base-video ceilings from the current ledger.
+ * @param ledger - The operator's local Jubian ledger.
+ * @returns The stored project and episode ceilings in CNY cents, when configured.
+ */
+export async function readEpisodeVideoLimits(ledger: JubianLedger): Promise<BudgetAuthorization['episode_video_limits']> {
+  const authorization = await readAuthorization(authorizationPathFor(ledger.root))
+  return authorization?.episode_video_limits
+}
+
+/**
+ * Total existing base video reservations for the selected provider episodes.
+ * @param ledger - The current local reservation ledger.
+ * @param scriptId - The verified project ID.
+ * @param episodeIds - The positively identified provider episodes being checked.
+ * @param resolveEpisode - Optional lookup of original trusted previews for untagged historical rows.
+ * @param signal - Cancellation of a foreground check.
+ * @returns A total in CNY cents for each requested episode.
+ */
+export async function readEpisodeVideoReservations(ledger: JubianLedger, scriptId: number, episodeIds: Iterable<number>,
+  resolveEpisode?: (record: JubianLedgerRecord) => Promise<number | undefined>, signal?: AbortSignal): Promise<Map<number, number>> {
+  const totals = new Map([...episodeIds].map((id): [number, number] => [id, 0]))
+  const records = await ledger.records()
+  if ((await ledger.unpricedVideoKeys?.(scriptId, records))?.length) {
+    throw new JubianError('BUDGET_EXCEEDED', '存在未恢复人民币预留的视频原单。请先沿原键对账。')
+  }
+  for (const record of records) {
+    signal?.throwIfAborted()
+    if (record.outcome === 'not_sent'
+      || (record.method !== 'storyboard_native_submit' && record.method !== 'storyboard_generate')
+      || (record.script_id !== null && record.script_id !== scriptId)) continue
+    const episodeId = record.script_id === null ? undefined : record.video_episode_id ?? await resolveEpisode?.(record)
+    if (episodeId === undefined) {
+      throw new JubianError('BUDGET_EXCEEDED', '旧视频订单未核实分集归属。请沿原键对账，核实后再提交新视频。')
+    }
+    const prior = totals.get(episodeId)
+    if (prior === undefined) continue
+    const cents = record.quote_unit === 'CNY' ? centsOf(record.quoted_amount) : null
+    if (cents === null || !Number.isSafeInteger(prior + cents)) {
+      throw new JubianError('BUDGET_EXCEEDED', '本集旧视频订单缺少可核实的人民币预留金额。请先查原单。')
+    }
+    totals.set(episodeId, prior + cents)
+  }
+  return totals
+}
+
+/** Save a separately authorized base-video ceiling for each exact provider episode.
+ * @param ledger - Current project ledger, shared with paid video reservations.
+ * @param input - Bound project, verified provider episode IDs, amount and decision.
+ * @param resolveEpisode - Optional lookup of original trusted previews for untagged historical rows.
+ * @param signal - Cancellation before a budget is written.
+ * @returns A readback of the saved limits without changing the project ceiling.
+ */
+export async function updateEpisodeVideoBudget(ledger: JubianLedger, input: {
+  script_id: number
+  episode_ids: readonly number[]
+  limit_cents: number
+  expected_revision: string
+  authorization: BudgetApproval
+}, resolveEpisode?: (record: JubianLedgerRecord) => Promise<number | undefined>, signal?: AbortSignal): Promise<ProjectBudget> {
+  projectId(input.script_id)
+  verifyApproval(input.authorization)
+  if (input.authorization.kind !== 'user-answer' || input.episode_ids.length === 0
+    || new Set(input.episode_ids).size !== input.episode_ids.length
+    || input.episode_ids.some(episode => !Number.isSafeInteger(episode) || episode <= 0)
+    || !Number.isSafeInteger(input.limit_cents) || input.limit_cents < 0) {
+    throw new Error('An exact episode video budget requires a verified human answer, episode IDs and a CNY limit')
+  }
+  return await editBudget(ledger, input.script_id, input.expected_revision, async (document) => {
+    const totals = await readEpisodeVideoReservations(ledger, input.script_id, input.episode_ids, resolveEpisode, signal)
+    signal?.throwIfAborted()
+    if ([...totals.values()].some(total => total > input.limit_cents)) {
+      throw new JubianError('BUDGET_EXCEEDED', '分集基础视频额度不能低于当前已受理和未结的人民币预留。')
+    }
+    const all = parseEpisodeVideoLimits(document.episode_video_limits ?? {})
+    const prior = all[String(input.script_id)] ?? {}
+    all[String(input.script_id)] = { ...prior, ...Object.fromEntries(input.episode_ids.map(id => [String(id), input.limit_cents])) }
+    document.episode_video_limits = all
+    const history: unknown = document.episode_video_approval_history
+    if (history !== undefined && !Array.isArray(history)) throw new Error('Invalid episode video budget approval history')
+    const priorApprovals: unknown[] = history ?? []
+    document.episode_video_approval_history = [
+      ...priorApprovals,
+      { ...input.authorization, script_id: input.script_id, episode_ids: input.episode_ids, limit_cents: input.limit_cents,
+        at: new Date().toISOString() },
+    ]
+  })
 }
 
 /** Explicit approval for a fixed group of ordinary cloud 1080p source tasks. */
@@ -492,7 +609,7 @@ function verifyApproval(approval: BudgetApproval): void {
 }
 
 async function editBudget(ledger: JubianLedger, scriptId: number, expectedRevision: string | undefined,
-  modify: (document: Record<string, unknown>, before: ProjectBudget) => void): Promise<ProjectBudget> {
+  modify: (document: Record<string, unknown>, before: ProjectBudget) => void | Promise<void>): Promise<ProjectBudget> {
   return await withLedgerQueue(ledger.root, async () => {
     await mkdir(ledger.root, { recursive: true })
     const path = authorizationPathFor(ledger.root), lockPath = join(ledger.root, '.authorization.lock')
@@ -505,7 +622,7 @@ async function editBudget(ledger: JubianLedger, scriptId: number, expectedRevisi
       if (expectedRevision !== undefined && before.revision !== expectedRevision) throw new Error('Budget revision changed; read the current budget and retry the same approved amount')
       const contents = await contentsOf(path)
       const document = contents === undefined ? { version: 1, projects: {} } : JSON.parse(contents) as Record<string, unknown>
-      modify(document, before)
+      await modify(document, before)
       const handle = await open(temporary, 'wx', 0o600)
       try { await handle.writeFile(`${JSON.stringify(document, null, 2)}\n`, 'utf8') } finally { await handle.close() }
       await regularFile(path)

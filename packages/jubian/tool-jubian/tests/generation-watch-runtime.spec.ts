@@ -102,6 +102,10 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     return new Response(JSON.stringify({ code: 200, data }))
   } })
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
+  const ledgerIntent = { method: 'storyboard_native_submit' as const, scriptId: 27, requestSha256: 'c'.repeat(64) }
+  await ledger.begin({ ...ledgerIntent, idempotencyKey: keys[0], voiceSampleSlots: ['asset:320/adult'] })
+  await ledger.begin({ ...ledgerIntent, idempotencyKey: keys[1], voiceSampleSlots: [] })
+  await ledger.begin({ ...ledgerIntent, idempotencyKey: 'not-in-this-watch', voiceSampleSlots: ['asset:1/adult'] })
   const reconcile = vi.mocked(reconcileRecordedVideo).mockImplementation(async (_client, _ledger, item, signal) => {
     signal?.throwIfAborted()
     expect(item.idempotency_key).toBe(keys[1])
@@ -144,6 +148,10 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     expect(after?.deadlineAt).toBe(before?.deadlineAt)
     expect(after?.notice?.text.includes('upload_audio、register 和 audio_get')).toBe(!duplicate)
     expect(after?.notice?.text.includes('audio_preview、audio_apply')).toBe(!duplicate)
+    const noticeRows = JSON.parse(after?.notice?.text.split('\n').at(-1) ?? '[]') as Record<string, unknown>[]
+    if (!duplicate) expect(noticeRows[0]).toMatchObject({ task_id: 42, voice_sample_slots: ['asset:320/adult'] })
+    else expect(noticeRows[0]).not.toHaveProperty('voice_sample_slots')
+    expect(noticeRows[1]).not.toHaveProperty('voice_sample_slots')
     expect(after?.packs.map(pack => [pack.taskId, pack.outcome?.status, pack.outcome?.outputs?.[0]?.subtask_id])).toEqual(duplicate
       ? [[42, 'unverified', undefined], [42, 'unverified', undefined]]
       : [[42, 'succeeded', 142], [43, 'succeeded', 143]])
@@ -177,4 +185,33 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     reconcile.mockReset()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('still reports read-only completion when its original voice slots cannot be read', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-voice-watch-ledger-'))
+  const store = new GenerationWatchStore(join(root, 'watches'))
+  const ledger = new JubianLedger({ root: join(root, 'ledger') })
+  const failure = new Error('sample ledger unavailable')
+  vi.spyOn(ledger, 'records').mockRejectedValue(failure)
+  const transport = vi.fn(async () => { throw new Error('Unexpected provider request') })
+  const client = new JubianClient({ credential: async () => 'fixture', fetch: transport })
+  const deliver = vi.fn<ConstructorParameters<typeof GenerationWatchRuntime>[0]['deliver']>(async () => 'settled')
+  const warn = vi.fn()
+  const runtime = new GenerationWatchRuntime({ store, ledger, client, deliver, warn, watchPollIntervalMs: 20,
+    watchTimeoutMs: 5000, withoutInitiator: async operation => operation() })
+  const id = 'd'.repeat(64)
+  try {
+    await store.create({ id, sessionId: SessionId('voice-ledger-owner'), createdAt: 0, deadlineAt: 0,
+      packs: [{ key: 'e'.repeat(64), previewPath: join(root, 'preview.json'), taskId: 42,
+        outcome: { status: 'succeeded', detail: 'original task completed', outputs: [{ subtask_id: 142,
+          video_url: 'https://cdn.example/42.mp4', first_result_id: 242, parent_result_id: null, resolution: null }] } }] })
+    runtime.start()
+    await vi.waitFor(async () => { expect((await store.load(id))?.notice?.deliveredAt).toBeDefined() })
+    const notice = (await store.load(id))?.notice
+    expect(notice?.text).toContain('original task completed')
+    expect(notice?.text).not.toContain('voice_sample_slots')
+    expect(warn).toHaveBeenCalledWith('Generation watch could not read the original voice sample slots', failure)
+    expect(deliver).toHaveBeenCalled()
+    expect(transport).not.toHaveBeenCalled()
+  } finally { await runtime.close(); await rm(root, { recursive: true, force: true }) }
 })

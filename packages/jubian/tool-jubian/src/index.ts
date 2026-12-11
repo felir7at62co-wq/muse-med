@@ -25,22 +25,28 @@ import { audioDeletionInspectionReason, resolveAudioReferenceScanOptions } from 
 import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
+  preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
-  readProjectBudget, reconcileUpscaleBatchCharges, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianError, JubianLedger,
+  readProjectBudget, reconcileUpscaleBatchCharges, updateEpisodeVideoBudget, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
-import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
+import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets } from './budget.ts'
 import { readUpscaleCharges } from './upscale-orders.ts'
-import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, recordedBudgetEpisode, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
+import { resolveVideoSubmitPaths } from './video-submit-paths.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
 import { projectShareMethod, type ProjectShareArgs } from './project-share.ts'
@@ -57,7 +63,7 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
+import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -79,8 +85,8 @@ import type {
 import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
-import { GenerationSessionBindings, GenerationWorkspaceBusy, containsGenerationPath } from './generation-binding.ts'
-import type { GenerationSessionBinding } from './generation-binding.ts'
+import { GenerationSessionBindings, GenerationWorkspaceBusy, captureGenerationBinding, containsGenerationPath } from './generation-binding.ts'
+import type { GenerationSessionBinding, GenerationWorkspaceIdentity } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
 import { resolveVideoSourceOptions } from './video-sources.ts'
@@ -134,6 +140,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   }
   /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
   ledgerRoot?: string
+  /** Expose per-episode base-video budget authorization in this Host. */
+  episodeVideoBudget?: boolean
   /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
   characterReferenceQaAuthorizationDatabasePath?: string
   /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
@@ -162,6 +170,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /** Enforce the direct operator's project/episode scope before a new video submission. */
+  requireVideoIntent?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -544,6 +554,15 @@ function guarded<A = MethodArgs>(
   }
 }
 
+/** Resolve an existing parent only for the controller's registered live child. */
+function registeredVideoParent(ctx: Context, agent: Agent, owner: Awaited<ReturnType<Context['sessionController']['resolveAgent']>>) {
+  const { header } = agent.session
+  if (!('error' in owner) || owner.error.code !== 'session/agent-busy' || !('reason' in owner.error.details)
+    || owner.error.details.reason !== 'use subagent delivery for this child session' || header.origin !== 'subagent'
+    || ctx.get('agents')?.get(agent.id) !== agent || ctx.get('sessions')?.get(agent.id) !== agent.session) return undefined
+  return header.parentSession
+}
+
 const QA_READ_METHODS = {
   jubian_asset: new Set(['get', 'list', 'materials', 'generated_image']),
   jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'unresolved']),
@@ -660,6 +679,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
+  const operatorIntent = () => intentHandles.values().next().value
+  if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
+    const handle = await scope.sessionProjections.register(paidVideoIntent)
+    scope.fiber.assertActive()
+    scope.on('session/event', (session, event) => {
+      if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
+      const current = handle.stateOf(session)
+      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current)
+    })
+    scope.effect(() => {
+      intentHandles.add(handle)
+      return () => { intentHandles.delete(handle) }
+    })
+  })
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal)
+    : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -803,13 +840,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     name: 'jubian_budget',
     description: 'Read the production ceiling, separately authorized upscale batches, spend, reservations and revision. An update requires explicit user authorization for that exact ceiling and scope. refresh_upscale_batch reads provider orders for an existing batch without changing its allowance. No paid submissions.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update', 'update_upscale_batch', 'refresh_upscale_batch'] },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'update_upscale_batch', 'refresh_upscale_batch',
+        ...(config.episodeVideoBudget === true ? ['update_episode_video' as const] : [])] },
       script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
-      limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
+      limit_cny: { type: 'string', description: config.episodeVideoBudget === true
+        ? 'For update_episode_video, the CNY ceiling for each selected episode. For update, the CNY ceiling for the whole project. For update_upscale_batch, the CNY ceiling for that batch. Use up to two decimals.'
+        : 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
       batch_id: { type: 'string', description: 'Stable project-local identifier for update_upscale_batch.' },
       source_task_ids: { type: 'array', items: { type: 'integer' }, description: 'Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling.' },
+      ...(config.episodeVideoBudget === true ? { episode_ids: { type: 'array' as const, items: { type: 'integer' as const },
+        description: 'update_episode_video only: Exact Jubian episode IDs. The stated CNY ceiling applies separately to each episode. The Host asks the user to confirm.' } } : {}),
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -830,6 +872,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const cwd = exec.agent.session.header.cwd
       const sessionProject = cwd !== undefined && (process.platform === 'win32'
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
+      if (args.action === 'update_episode_video') {
+        const episodeIds = args.episode_ids
+        const questions = ctx.get('userQuestions')
+        if (config.episodeVideoBudget !== true || !sessionProject || !episodeIds || !questions
+          || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          throw new Error('Episode video budgeting needs the original bound Muse session and a live human approval.')
+        }
+        const question = await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+        const before = await readProjectBudget(ledger, args.script_id)
+        if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) return { ...before }
+        if (before.revision !== args.expected_revision) throw new Error('Budget revision changed; read it again before requesting approval.')
+        const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal })
+        if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
+          || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== '同意' || answer.answers[0].custom !== undefined) {
+          throw new Error('Episode video budget was not approved.')
+        }
+        exec.signal.throwIfAborted()
+        await validateProjectBinding(args.project_dir, args.script_id)
+        return { ...await updateEpisodeVideoBudget(ledger, { script_id: args.script_id, episode_ids: episodeIds,
+          limit_cents: cents, expected_revision: args.expected_revision, authorization: {
+            kind: 'user-answer', reference: exec.agent.session.id + '/' + exec.callId, text: question.question,
+          } }, recordedBudgetEpisode(binding.project_root, exec.signal), exec.signal) }
+      }
       const messages = exec.agent.session.deriveMessages()
       if (args.action === 'update_upscale_batch') {
         if (!args.batch_id || !args.source_task_ids?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
@@ -860,6 +925,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
     const projection = await registerGenerationWatchDelivery(scope)
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
+    scope.provide('jubianNativeWatchRunForNotice', deliver.activeRun)
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
         store: watchStore,
@@ -1296,6 +1362,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
       + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
+      + (config.requireVideoIntent
+        ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
+          + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 时保留预览。此检查不提交、不代表订单或预算已通过。'
+        : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
@@ -1320,12 +1390,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     parameters: {
       method: { type: 'string', required: true,
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
-          'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
+          'submit_video_batch', ...(config.requireVideoIntent ? ['check_video_scope'] : []),
+          'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
         description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
+          + (config.requireVideoIntent
+            ? 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；' : '')
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
@@ -1395,27 +1468,110 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
-      const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
+      const dispatchInput = async (original: MethodArgs & Record<string, unknown>): Promise<Record<string, unknown>> => {
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
+        const agent = exec.agent
+        const method = original.method === 'generate' ? await resolveGenerateMethod(ledger, original) : original.method
+        let previewOwner: GenerationWorkspaceIdentity | undefined
+        let previewDirectory: string | undefined
+        const assertPreviewMembership = (binding: GenerationSessionBinding) => {
+          if (previewOwner && (binding.authorityId !== previewOwner.authorityId || binding.workspaceId !== previewOwner.workspaceId
+            || binding.membershipEpoch !== previewOwner.membershipEpoch || binding.sessionId !== previewOwner.sessionId
+            || (previewDirectory !== undefined && binding.workingDirectory !== previewDirectory))) {
+            throw new Error('Video preview workspace membership changed before submission')
+          }
+        }
+        let input = historyReadOnly || method === 'legacy_replay' ? original : await resolveVideoSubmitPaths(original, async () => {
+          const authority = ctx.get('generationWorkspaceAuthority')
+          if (!authority) {
+            if (config.generationWatch || !agent || agent.session.header.origin === 'subagent') return undefined
+            const directory = ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd
+            return directory ? { sessionDirectory: directory } : undefined
+          }
+          if (agent) {
+            previewOwner = await authority.capture(agent.session.id, exec.signal)
+            if (previewOwner) {
+              previewDirectory = ctx.get('workingDirectory')?.get(agent.session) ?? previewOwner.workspacePath
+              return { workspacePath: previewOwner.workspacePath, workingDirectory: previewDirectory }
+            }
+          }
+          if (config.generationWatch && agent?.session.header.origin === 'subagent' && unattendedMode(ctx)) {
+            const controller = ctx.get('sessionController')
+            const parentId = controller && registeredVideoParent(ctx, agent, await controller.resolveAgent(agent.id))
+            const parent = parentId && await controller.resolveAgent(parentId)
+            const binding = parent && 'agent' in parent && await captureGenerationBinding(ctx, parent.agent, exec.signal)
+            if (binding && ctx.get('workingDirectory')?.get(agent.session) === binding.workingDirectory
+              && await containsGenerationPath(binding.workspacePath, binding.workingDirectory)) {
+              previewOwner = binding
+              return binding.workingDirectory
+            }
+          }
+          throw new Error('Relative video previews require a Session with its original owned workspace')
+        })
         if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
           const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
           if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
         }
-        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
+        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(input.method)) {
           if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
           const service = ctx.get('jubianVideoSelection')
-          if (service) await service.reconcile(exec.agent, args, warnings)
+          if (service) await service.reconcile(exec.agent, input, warnings)
           else {
-            const method = args.method === 'generate' ? await resolveGenerateMethod(ledger, args) : args.method
             if (method === 'prepare_video') {
               if (!unattendedMode(ctx)) throw new Error('Video model selection unavailable')
-              assertSavedVideoModel(await readSavedVideoModel(client, args.storyboard_id), warnings)
+              assertSavedVideoModel(await readSavedVideoModel(client, input.storyboard_id), warnings)
             }
             // Recorded submits take the native read-only path. Only a new reservation invokes assertVideoModel below.
           }
         }
-        const agent = exec.agent
+        let confirmed: ConfirmedVideoPreviews | undefined
+        const intent = operatorIntent()
+        const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
+          const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+          return await Promise.all(frozen.map(async (pack, index) => {
+            const target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
+            const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
+              storyboard_id: pack.preview.storyboardId, episode: target.episode }
+            if (!intent || !agent) return { ...identity, status: 'unavailable',
+              reason: '当前宿主或调用方没有可核对的会话制作授权。' }
+            try {
+              await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
+              return { ...identity, status: 'covered' }
+            } catch (error) {
+              if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
+                return { ...identity, status: 'not_covered', reason: error.detail,
+                  ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
+              }
+              return { ...identity, status: 'unavailable', reason: '读取本地制作授权证据失败。请保留原预览并重查。' }
+            }
+          }))
+        }
+        if (input.method === 'check_video_scope') {
+          if (input.video_previews && (input.preview_path !== undefined || input.idempotency_key !== undefined)) {
+            throw new JubianError('INVALID_ARGUMENT', '请提供单个原预览与原键，或提供 video_previews 列表。')
+          }
+          const items = input.video_previews ?? [{ preview_path: need(input.preview_path, 'preview_path'),
+            idempotency_key: requireKey(input.idempotency_key) }]
+          return { items: await inspectScopes(items), put_sent: false }
+        }
+        const current = agent && intent?.stateOf(agent.session)
+        if (current?.clarify && !current.grant && agent && !historyReadOnly
+          && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+          const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
+          if (method === 'submit_video' || method === 'submit_video_batch') {
+            const items = method === 'submit_video_batch' ? input.video_previews :
+              [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key) }]
+            const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+            const targets = []
+            for (const pack of frozen) {
+              if (!await ledger.find(pack.idempotency_key)) targets.push(paymentTarget(pack.preview_path, pack.preview))
+            }
+            confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
+          }
+        }
+        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
@@ -1432,15 +1588,26 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
+            onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
+            ...(assertVideoIntent ? { assertVideoIntent } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
+          if (config.requireVideoIntent && (input.method === 'prepare_video' || result.canonical_method === 'prepare_video')) {
+            try {
+              const pair = { preview_path: String(safe.preview_path), idempotency_key: String(safe.idempotencyKey) }
+              const [scope] = await inspectScopes([pair])
+              safe.video_submission_scope = scope
+            } catch {
+              safe.video_submission_scope = { status: 'unavailable', reason: '无法核实刚保存的预览。请用原路径与原键调用 check_video_scope。' }
+            }
+          }
           if (warnings.size) {
             if (Array.isArray(safe.warnings)) for (const existing of safe.warnings) {
               if (typeof existing === 'string') warnings.add(existing)
@@ -1450,7 +1617,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return safe
         }
         if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
-        const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
         if (method !== 'submit_video' && method !== 'submit_video_batch') return await dispatch()
         const watch = generationWatch
         const sessionController = ctx.get('sessionController')
@@ -1514,17 +1680,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const owner = await sessionController.resolveAgent(agent.session.id)
         if ('error' in owner) {
           if (!unattendedMode(ctx)) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
-          const { header } = agent.session
-          if (owner.error.code !== 'session/agent-busy' || !('reason' in owner.error.details)
-            || owner.error.details.reason !== 'use subagent delivery for this child session'
-            || header.origin !== 'subagent' || !header.parentSession || ctx.get('agents')?.get(agent.id) !== agent
-            || ctx.get('sessions')?.get(agent.id) !== agent.session) {
+          const parentId = registeredVideoParent(ctx, agent, owner)
+          if (!parentId) {
             return replayPacks('当前会话归属尚未确认；已存在的任务只读查单，新的付费分包保留原键待接手。')
           }
-          const parent = await sessionController.resolveAgent(header.parentSession)
+          const parent = await sessionController.resolveAgent(parentId)
           const authority = 'agent' in parent ? await generationSessionBindings.capture(parent.agent, exec.signal) : undefined
           if (!authority) return replayPacks('未取得父会话工作区，保留原键并继续已有任务的只读对账。')
           try {
+            assertPreviewMembership(authority.binding)
             const directory = ctx.get('workingDirectory')
             if (!directory || directory.get(agent.session) !== authority.binding.workingDirectory
               || !await containsGenerationPath(authority.binding.workspacePath, authority.binding.workingDirectory)
@@ -1556,9 +1720,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         try {
           captured = await generationSessionBindings.capture(agent, exec.signal)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          assertPreviewMembership(captured.binding)
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')
@@ -1716,11 +1881,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return await bridge.prepareGeneration(exec.agent.session,
             characterReferenceGenerationRequest(input), exec.signal)
         })()
-      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources,
-        signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
-        ...(historicalVideoSourceVerification && input.method === 'sources'
-          ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
-        ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
+      const assertVideoIntent = videoIntentFor(exec.signal, exec.agent)
+      return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
+        retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources,
+      signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
+      ...(config.episodeVideoBudget === true ? { episodeVideoBudget: true } : {}),
+      ...(historicalVideoSourceVerification && input.method === 'sources'
+        ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
+      ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
     })(args),
   }))
 

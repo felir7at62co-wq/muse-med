@@ -236,12 +236,15 @@ describe('approved episode service', () => {
     const job = library.parseEpisodeDeliveryJobRecord(JSON.parse(original))
     const bodies = { 'another project': JSON.stringify({ ...job, projectDir: join(f.project, 'other') }),
       'invalid JSON': '{', 'oversized file': Buffer.alloc(f.episodeOptions.recordBytes + 1, ' '),
-      'replaced again': original, 'no job': original }
+      'no job': original }
     const replacements = kind === 'replaced again' ? 2 : 1
     let reads = 0
     const open = Files.open
     const spy = vi.spyOn(Files, 'open').mockImplementation(async (...args) => {
       if (args[0] === path && ++reads <= replacements) {
+        // Exercise both retry decisions without depending on file identifiers from two real replacements.
+        // The other cases and the arming test still exercise actual filesystem changes.
+        if (kind === 'replaced again') throw new library.EpisodeJournalReplacementError()
         await atomic.writeFileAtomic(path, bodies[kind], { mode: 0o600 })
         if (kind === 'no job') {
           const handle = await open(...args), close = handle.close.bind(handle)

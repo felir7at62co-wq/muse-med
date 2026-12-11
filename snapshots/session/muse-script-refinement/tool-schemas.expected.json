@@ -2245,7 +2245,7 @@
           },
           "frame_interval_seconds": {
             "type": "number",
-            "description": "OCR sample spacing; default 0.5s."
+            "description": "OCR sample spacing; default 0.25s."
           },
           "language": {
             "type": "string",

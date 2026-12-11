@@ -87,7 +87,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-jubian': [
     'JUBIAN_TOKEN_REF', 'SPENDING_METHODS', 'JubianError', 'JubianLedger', 'centsOf', 'checkBudget',
     'configuredJubianClient', 'workspacePipelineToken',
-    'describePayload', 'readProjectBudget', 'reconcileUpscaleBatchCharges', 'updateProjectBudget', 'updateUpscaleBatchBudget',
+    'describePayload', 'readEpisodeVideoLimits', 'readEpisodeVideoReservations', 'readProjectBudget', 'reconcileUpscaleBatchCharges',
+    'updateEpisodeVideoBudget', 'updateProjectBudget', 'updateUpscaleBatchBudget',
   ],
   // Endpoint readers and builders share JubianError with their callers; option data stays on the same peer.
   '@deepseek-ai/dsh-jubian-api': [
@@ -100,7 +101,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'buildProjectShareUsersRequest', 'buildReferenceObjectKey',
     'assetCoversEpisode', 'buildSubjectSelection', 'buildSubtitleEraseRequest', 'buildVideoUpscaleRequest', 'childrenOf',
     'classifyExistingNativeMatches', 'classifyNewNativeCandidates', 'defaultSubtitleBox', 'downloadMedia', 'encodeVoiceSlot', 'extractAppScriptUrl',
-    'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates', 'isExplicitUnusedSubject', 'isRelatedTaskCandidate',
+    'episodeNumber', 'manuscriptEpisodeIndex', 'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates', 'isExplicitUnusedSubject', 'isRelatedTaskCandidate',
     'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeModelSignature', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt',
     'readAssetList', 'readAssetPage',
     'readBindableManuscripts', 'readCreatedProjectId', 'readEpisodes', 'readFolderTree', 'readGeneratedImage', 'readImageDisplayPrice',
@@ -110,11 +111,11 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'readScriptList', 'readStoryboard', 'readStoryboardPage', 'readSubtaskPage', 'readSubtitleTaskId',
     'readTaskList', 'readTaskPage', 'readUpscaleTaskId', 'readVoiceSlot', 'referenceAudioUrls', 'referenceMaterialItem', 'referenceVideoModeCorrection',
     'requestedImageStyle', 'resolveImageModel', 'resolveMaterialChannelIds', 'resolvePostProcessModel',
-    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'seedanceVideoVersion', 'signTosObjectPut',
+    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'signTosObjectPut',
     'stableJson', 'stableSha256', 'storyboardMaterials', 'subjectIdentitySignature', 'submissionSemantics',
     'taskIdOf', 'taskSemanticFields', 'taskStatusOf',
     'terminalOutcome', 'trustedSubjectId', 'validateAudioMaterial', 'validateImageRequestInput', 'validateNativeVideoPreview',
-    'validateVideoDuration', 'verifySubjectSelection', 'wireText', 'withGenerationDisabled',
+    'validateVideoDuration', 'verifySubjectSelection', 'videoDurationRange', 'wireText', 'withGenerationDisabled',
     'MEDIAKIT_UPSCALE_MODEL', 'SUBTITLE_ERASE_MODELS',
   ],
   // The error base is re-exported from dsh-error; both paths must share its constructor.

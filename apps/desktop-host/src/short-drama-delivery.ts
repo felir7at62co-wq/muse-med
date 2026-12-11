@@ -5,15 +5,17 @@ import { lstat, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import type { SerialDeliveryEvidence } from '@deepseek-ai/dsh-tool-jubian'
 import type {} from '@deepseek-ai/dsh-session-coordinator'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
-  unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
+  isTaskUnattended, LISTENING_PENDING, unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { missingEpisodeDeliveries, pathKey } from './rejected-episode-presentations.ts'
+import { shortDramaDraftRequirement } from './short-drama-completion.ts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -21,6 +23,7 @@ const absolute = z.string().refine(isAbsolute)
 const candidate = z.object({ version: z.literal(1), status: z.literal('candidate'), episode: z.string().regex(/^\d{2,}$/u),
   video: absolute, draft: absolute, sha256: hash, working_output: absolute,
   render_source_sha256: hash, draft_source_sha256: hash,
+  speech_evidence_sha256: z.unknown().optional(), speech_pending: z.unknown().optional(),
   draft_font: z.object({ snapshot_path: absolute, snapshot_sha256: hash }).optional(),
   content_review: z.object({ path: absolute, sha256: hash,
     files: z.array(z.object({ path: absolute, sha256: hash })).min(1),
@@ -202,11 +205,18 @@ function stagedUploadSource(file: string, project: string): string | undefined {
  * @param contentVerifier - Actual current-Session observations and user listening answers.
  * @param fontsDir - Managed font bundle used to verify the original draft independently of OS fonts.
  * @param unattended - Host runs without a person: the receipt's pending review items are re-derived and must match.
+ * @param currentDraftRequired - The operator explicitly requires the current native draft to match the staged video.
+ * @param requireReviewComplete - Serial production only advances after all pending reviews are resolved.
+ * @param archive - Evidence that identifies the exact artifacts staged in this Session.
+ * @param deferListening - Actual caller belongs to a verified unattended production task.
  * @returns Modified draft statuses without revoking unchanged, verified MP4s; undefined when none changed.
  */
-export async function validateShortDramaDelivery(files: readonly string[], signal: AbortSignal,
+export async function validateShortDramaDelivery(
+  files: readonly string[], signal: AbortSignal,
   registered: ReadonlyMap<string, string> = new Map(), contentVerifier?: ContentReviewVerifier,
-  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
+  fontsDir = process.env.MUSE_FONTS_DIR, unattended = false, currentDraftRequired = false, requireReviewComplete = false,
+  archive?: SerialDeliveryEvidence['archive'], deferListening = false,
+): Promise<readonly { episode: string; draft: string; status: 'modified_unverified' }[] | undefined> {
   const modifiedDrafts: { episode: string; draft: string; status: 'modified_unverified' }[] = []
   for (const file of files) {
     if (!VIDEO.has(extname(file).toLowerCase())) continue
@@ -223,7 +233,10 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
         throw new ShortDramaUploadError('上传副本不在本集项目或同级视频目录内，请使用已归档原件。', 'SHORT_DRAMA_UPLOAD_SCOPE')
       }
       const before = await digest(selected, signal)
-      const draftChanges = await validateShortDramaDelivery([staged], signal, registered, contentVerifier, fontsDir, unattended)
+      const draftChanges = await validateShortDramaDelivery(
+        [staged], signal, registered, contentVerifier, fontsDir, unattended,
+        currentDraftRequired, requireReviewComplete, archive, deferListening,
+      )
       if (before !== await digest(staged, signal) || before !== await digest(selected, signal)) {
         throw new ShortDramaUploadError('short_drama_delivery_changed: 上传目录视频与当前已归档成片不一致，请重新归档并使用相同内容。', 'SHORT_DRAMA_UPLOAD_CHANGED')
       }
@@ -237,6 +250,10 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
     if (!(await optionalFile(receiptPath))) throw Error('short_drama_delivery_unstaged: 本集缺少成片与草稿回执，请先完成 stage_delivery。')
     const receiptSha = await digest(receiptPath, signal)
     const receipt = candidate.parse(await boundJson(receiptPath, receiptSha, signal))
+    if (archive !== undefined && (!samePath(archive.receipt, receiptPath)
+      || !samePath(archive.draft, receipt.draft) || archive.sha256 !== receipt.sha256)) {
+      throw Error('short_drama_delivery_changed: 当前成片、剪映草稿及回执与本会话归档结果不同。')
+    }
     if (!samePath(receipt.video, selected) || !samePath(basename(selected), `第${receipt.episode}集.mp4`) || !inside(project, selected)
       || !samePath(dirname(receipt.draft), resolve(episodeDir, '02_剪映草稿'))
       || !inside(project, receipt.working_output)) throw Error('short_drama_delivery_scope: 回执不属于本集交付路径。')
@@ -260,11 +277,23 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.slice(1).map(clip => clip.start_us / 1_000_000),
       path: receipt.content_review.path, ...(unattended ? { unattended: true } : {}),
+      ...(deferListening && !unattended ? { deferListening: true } : {}),
       ...(contentVerifier === undefined ? {} : { verifier: contentVerifier }) })
     if (content.sha256 !== receipt.content_review.sha256
       || JSON.stringify(content.files) !== JSON.stringify(receipt.content_review.files)
       || JSON.stringify(content.pending ?? null) !== JSON.stringify(receipt.content_review.pending ?? null)) {
       throw Error('short_drama_delivery_content: 内容审查或实际观察文件与归档时不同。')
+    }
+    if (requireReviewComplete && (content.pending?.length || receipt.speech_pending !== undefined
+      && !(Array.isArray(receipt.speech_pending) && receipt.speech_pending.length === 0))) {
+      throw Error('short_drama_delivery_content: 本集尚有待完成的内容或对白复核。')
+    }
+    if (!unattended && deferListening && content.pending?.includes(LISTENING_PENDING)) {
+      const pending = receipt.speech_pending
+      const speechComplete = pending === undefined || (Array.isArray(pending) && pending.length === 0)
+      if (!hash.safeParse(receipt.speech_evidence_sha256).success || !speechComplete) {
+        throw Error('short_drama_delivery_content: 顺延试听前须完成当前成片的严格声文检查。')
+      }
     }
     const inputs = new Set(source.input_files.flatMap(input => input.sha256 === null ? [] : [input.sha256]))
     if ([render.timeline_sha256, render.subtitle_sha256, render.master_audio_sha256, ...render.videos.map(row => row.sha256)]
@@ -277,11 +306,22 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
       || (draft.audio_mode === 'independent' && draft.master_audio_sha256 !== render.master_audio_sha256)) {
       throw Error('short_drama_delivery_changed: 草稿与成片未使用同集字幕、时间线或选源。')
     }
-    const nativeNames = new Set(draft.files.map(row => row.path))
-    if (!['draft_content.json', 'draft_meta_info.json'].every(name => nativeNames.has(name))) throw Error('short_drama_delivery_unstaged: 草稿缺少原生文件记录。')
+    const nativeNames = ['draft_content.json', 'draft_meta_info.json']
+    const nativeFiles = draft.files.filter(row => nativeNames.includes(row.path))
+    if (nativeNames.some(name => !nativeFiles.some(row => row.path === name))) throw Error('short_drama_delivery_unstaged: 草稿缺少原生文件记录。')
+    const nativeArchiveFiles = archive === undefined ? [] : nativeFiles.map(row => ({
+      path: resolve(receipt.draft, row.path), sha256: row.sha256,
+    }))
     // stage_delivery checked native draft bytes at pairing; later editor changes do not rewrite the MP4.
     for (const row of draft.materials) {
-      if (!inside(project, row.path) || !inside(root, await realpath(row.path))) {
+      if (!inside(project, row.path)) throw Error('short_drama_delivery_changed: 草稿引用素材已变化或越出项目。')
+      const material = await realpath(row.path).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw Error(`short_drama_delivery_changed: 草稿引用素材缺失：${row.path}`, { cause: error })
+        }
+        throw error
+      })
+      if (!inside(root, material)) {
         throw Error('short_drama_delivery_changed: 草稿引用素材已变化或越出项目。')
       }
     }
@@ -317,7 +357,8 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
     // Retained draft materials commonly also appear in input_files; hashing both is redundant.
     const finalFiles = new Map<string, z.infer<typeof fileDigest>>()
     for (const input of [{ path: selected, sha256: receipt.sha256 },
-      { path: receipt.working_output, sha256: receipt.sha256 }, ...source.input_files, ...draft.materials, ...fontFiles]) {
+      { path: receipt.working_output, sha256: receipt.sha256 }, ...source.input_files, ...draft.materials, ...fontFiles,
+      ...nativeArchiveFiles]) {
       const key = pathKey(input.path), previous = finalFiles.get(key)
       if (previous !== undefined && previous.sha256 !== input.sha256) {
         throw Error(`short_drama_delivery_changed: 同一文件的交付摘要不一致：${input.path}`)
@@ -329,11 +370,70 @@ export async function validateShortDramaDelivery(files: readonly string[], signa
         throw Error(`short_drama_delivery_changed: 成片或输入已变化，需重新 prepare、render 和生成同集草稿：${input.path}`)
       }
     }
+    if (currentDraftRequired) for (const file of nativeFiles) {
+      const path = resolve(receipt.draft, file.path)
+      if (!await optionalFile(path) || await digest(path, signal) !== file.sha256) {
+        throw Error('short_drama_delivery_changed: 当前可编辑草稿缺失或已偏离本片归档版本。请复验并归档同版草稿。')
+      }
+    }
     if (await digest(receiptPath, signal) !== receiptSha
       || await digest(sourcePath, signal) !== receipt.render_source_sha256
       || await digest(draftSourcePath, signal) !== receipt.draft_source_sha256) throw Error('short_drama_delivery_changed: 核对期间交付回执已变化。')
   }
   return modifiedDrafts.length > 0 ? modifiedDrafts : undefined
+}
+
+async function validateAssignedDrafts(events: readonly SessionEvent[], briefSeq: number, cwd: string,
+  requirement: NonNullable<ReturnType<typeof shortDramaDraftRequirement>>, signal: AbortSignal,
+  verify: (file: string, project: string) => Promise<unknown>): Promise<void> {
+  const project = await findShortDramaProject(cwd) ?? await findShortDramaProject(resolve(cwd, 'short-drama'))
+  if (project === undefined) {
+    if (requirement.episodes.length > 0 || requirement.series) throw Error('本轮要求同版成片与草稿，但没找到当前短剧项目的有效绑定。保留候选，先核对本集工作区。')
+    return
+  }
+  const projectKey = pathKey(await realpath(project))
+  const presented = new Map<number, { file: string; owner: string }>()
+  for (const event of events) {
+    if (event.seq <= briefSeq || event.type !== 'deliverables/presented') continue
+    for (const item of event.data.files) {
+      const file = resolve(cwd, item.path)
+      if (!['01_可交付视频', '00-交付上传'].includes(basename(dirname(file)))) continue
+      const episode = Number(/^第(\d+)集\.mp4$/iu.exec(basename(file))?.[1])
+      if (!(episode > 0)) continue
+      const owner = await formalProject(file)
+      if (owner !== undefined && pathKey(await realpath(owner)) === projectKey) presented.set(episode, { file, owner })
+    }
+  }
+  const requested = requirement.episodes.length > 0 ? requirement.episodes
+    : requirement.series ? [] : [...presented.keys()]
+  if (requested.length === 0) throw Error('本轮要求成片与同版可编辑剪映草稿，但没有可核对的交付集号。先定位本集或本批范围，保留现有候选。')
+  const pending: string[] = []
+  for (const episode of requested) {
+    signal.throwIfAborted()
+    const selection = presented.get(episode)
+    if (selection === undefined) {
+      pending.push(`第 ${episode} 集缺少已归档成片、同版草稿及回执`)
+      continue
+    }
+    try {
+      const { file, owner } = selection
+      try { await verify(file, owner) }
+      catch (error) {
+        // Present records the physical path. The staged receipt can still use the assigned workspace's Windows short name.
+        if (!(error instanceof Error) || !error.message.startsWith('short_drama_delivery_scope: 回执不属于本集交付路径。')
+          || samePath(owner, project)) throw error
+        const equivalent = resolve(project, relative(owner, file))
+        if (!inside(project, equivalent) || !samePath(await realpath(equivalent), await realpath(file))) throw error
+        await verify(equivalent, project)
+      }
+    }
+    catch (error) {
+      signal.throwIfAborted()
+      pending.push(`第 ${episode} 集 ${String(error instanceof Error ? error.message : error).slice(0, 240)}`)
+    }
+  }
+  if (pending.length > 0) throw Error('本轮同版草稿交付待修：' + pending.join('，')
+    + '。保留候选及已完成集，使用本轮指定的输出目录生成同版草稿，运行 drama_render stage_delivery 后 present 本集成片。仍缺必要条件时逐集以 blocked 上报。')
 }
 
 /** Install episode-only checks at declared deliveries and before IM attachment registration/upload. */
@@ -361,13 +461,47 @@ export function installShortDramaDelivery(ctx: Context): void {
   }
   ctx.effect(() => () => { registered.clear() })
   ctx.on('deliverables/validate', async (files, signal) => {
-    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+    const owner = ctx.get('agents')?.currentInitiator()
+    await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined,
+      unattendedReviewMode(ctx), false, false, undefined, isTaskUnattended(ctx, owner))
   })
-  ctx.on('deliverables/validate-completion', async (events: readonly SessionEvent[], briefSeq: number, cwd: string) => {
+  ctx.on('jubian/verify-serial-video-delivery', async ({ session, projectDir, scriptId, episode, file, signal, archive }) => {
+    try {
+      const root = await realpath(resolve(projectDir))
+      if (archive !== undefined && (![archive.project, archive.draft, archive.receipt, file].every(isAbsolute)
+        || !samePath(await realpath(archive.project), root))) return
+      const project = resolve(archive?.project ?? projectDir)
+      const config = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]) })
+        .parse(JSON.parse((await readFile(resolve(project, 'project_config.json'), { encoding: 'utf8', signal })).replace(/^\uFEFF/u, '')))
+      if (Number(config.jubian_script_id) !== scriptId) return
+      const physical = await realpath(resolve(project, file))
+      if (!inside(root, physical)) return
+      const selected = resolve(project, relative(root, physical)), label = `第${String(episode).padStart(2, '0')}集`
+      if (basename(selected) !== label + '.mp4' || basename(dirname(selected)) !== '01_可交付视频'
+        || basename(dirname(dirname(selected))) !== label) return
+      const changed = await validateShortDramaDelivery([selected], signal, new Map([[pathKey(selected), project]]),
+        verifier(signal, session), undefined, archive !== undefined || unattendedReviewMode(ctx), false, archive === undefined, archive)
+      if (changed === undefined) return true
+    } catch {
+      signal.throwIfAborted()
+      // Missing or stale delivery evidence keeps the current episode available for repair.
+    }
+  })
+  ctx.on('deliverables/validate-completion', async (events, briefSeq, cwd, assignment) => {
     const missing = await missingEpisodeDeliveries(events, briefSeq, cwd,
       async file => registered.get(pathKey(file)) ?? await formalProject(file))
     if (missing.length > 0) throw Error('本轮仍有成片被退回，报告已可单独提交。请归档并再次呈现以下集的成片，'
       + '或用 blocked 上报待处理项：' + missing.join('、'))
+    if (assignment !== undefined) {
+      const requirement = shortDramaDraftRequirement(await assignment.originalMessages())
+      if (requirement !== undefined) {
+        const owner = ctx.get('agents')?.get(assignment.session.id)
+        const deferListening = owner?.session === assignment.session && isTaskUnattended(ctx, owner)
+        await validateAssignedDrafts(events, briefSeq, cwd, requirement, assignment.signal,
+          (file, project) => validateShortDramaDelivery([file], assignment.signal, new Map([[pathKey(file), project]]),
+            verifier(assignment.signal, assignment.session), undefined, unattendedReviewMode(ctx), true, false, undefined, deferListening))
+      }
+    }
   })
   ctx.on('tools/execute', async (exec, next) => {
     if (['dsh_im_return_file', 'send_file'].includes(exec.name)) {
@@ -375,7 +509,7 @@ export function installShortDramaDelivery(ctx: Context): void {
       if (args.success) {
         const path = resolve(exec.agent?.session.header.cwd ?? process.cwd(), args.data.path)
         await validateShortDramaDelivery([path], exec.signal, registered, verifier(exec.signal, exec.agent?.session),
-          undefined, unattendedReviewMode(ctx))
+          undefined, unattendedReviewMode(ctx), false, false, undefined, isTaskUnattended(ctx, exec.agent))
       }
     }
     const result = await next()

@@ -139,6 +139,26 @@ it('offers every video catalogue model with exact resolution, channel and known 
   expect(() => videoOptions({})).toThrow()
 })
 
+it('selects HappyWan from the account catalogue and stops a 46-second card before a write', async () => {
+  const models: unknown = JSON.parse(await readFile(new URL('../../jubian-api/tests/fixtures/catalogue-happywan-20261208.json',
+    import.meta.url), 'utf8'))
+  if (!Array.isArray(models)) throw new Error('Expected the recorded HappyWan catalogue')
+  const f = await fixture(undefined, true, models)
+  const options = await f.service.catalogue()
+  expect(options.map(option => option.key).sort()).toEqual(['121:1080p', '121:480p', '121:720p'])
+  expect(options.find(option => option.key === '121:720p')).toMatchObject({ modelId: 'happywan', platformId: 'HH',
+    standardId: 121, resolution: '720p', genTypes: [1, 2, 3, 4], ratios: ['9:16'], maxDurationSeconds: 45 })
+  const selection = await f.service.select(f.agent, '121:720p', 0)
+  expect(videoSelectionContext(selection)).toContain('单次生成时长上限 45 秒')
+  const args = { method: 'prepare_video', storyboard_id: 12, project_dir: f.root }
+  const saved = { modelId: 'happywan', platformId: 'HH', standardId: 121, resolution: '720p' }
+  f.setBoard({ id: 12, modelConfig: { ...saved, duration: 45 } })
+  await expect(f.service.reconcile(f.agent, args)).resolves.toBeUndefined()
+  f.setBoard({ id: 12, modelConfig: { ...saved, duration: 46 } })
+  await expect(f.service.reconcile(f.agent, args)).rejects.toThrow('上限 45 秒')
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
+
 it('retains the recorded Huanchang wire identities and recognizes only known Seedance capability aliases', () => {
   const options = videoOptions(huanchangRows)
   expect(options.map(option => [option.key, option.platformId, option.modelId, option.maxDurationSeconds])).toEqual([

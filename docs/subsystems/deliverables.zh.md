@@ -213,11 +213,12 @@ Validate a completed worker report against the durable evidence for its current 
  * @param events - Worker history already verified by the coordinator.
  * @param briefSeq - Sequence of the current assignment brief.
  * @param cwd - Directory of the current assignment.
+ * @param assignment - Optional original operator inputs and active worker for product delivery checks.
  */
-'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>
+'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>
 ```
 
-Types: [SessionEvent](session.zh.md)
+Types: [Session](session.zh.md) · [SessionEvent](session.zh.md) · [UserMessage](session.zh.md)
 
 Source: [`packages/session/session-coordinator/src/index.ts`](../../packages/session/session-coordinator/src/index.ts)
 <!-- END GENERATED cordis-surface -->

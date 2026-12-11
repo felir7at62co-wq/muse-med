@@ -13,8 +13,9 @@ import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
 import * as speechComparison from '../src/speech-coverage.ts'
-import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
+import { MissingStageSourceRecord, requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
 import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
+import type { ScanSource } from '../src/source-subtitles-preflight.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
 import { runDramaVideo } from '../src/video.ts'
@@ -747,6 +748,74 @@ describe('stageEpisodeDelivery', () => {
     await expectNoDelivery(f)
   })
 
+  it('defers only the absent human listening in an otherwise strict unattended stage', async () => {
+    const f = await reviewedFixture(true, true)
+    const filmPath = join(f.project, '_probe/delivery-config/film-reviews.json')
+    await changeJson(filmPath, (row) => {
+      const film = (row.films as Record<string, Record<string, unknown>>)['26']!
+      film.audio = 'unverified'
+      ;(film.content_review as Record<string, unknown>).audio = { status: 'unverified', ranges: [] }
+    })
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('CONTENT_REVIEW_PENDING')
+    await expectNoDelivery(f)
+    const input = { ...f.input, settings: { ...f.input.settings, deferListening: true } }
+    const { transcriptsPath: _transcriptsPath, ...withoutTranscripts } = input
+    await expect(stageEpisodeDelivery(withoutTranscripts, f.draft)).rejects.toThrow('缺少 speech_transcripts')
+    await expectNoDelivery(f)
+    const result = await stageEpisodeDelivery(input, f.draft)
+    expect(result.delivery_package).toMatchObject({ status: 'candidate' })
+    expect(result.warnings).toContain('待人工复核：' + LISTENING_PENDING)
+    const receipt: unknown = JSON.parse(await readFile(f.receipt, 'utf8'))
+    expect(receipt).toMatchObject({ status: 'candidate', content_review: { pending: [LISTENING_PENDING] } })
+    expect(receipt).toHaveProperty('speech_evidence_sha256', expect.stringMatching(/^[a-f0-9]{64}$/u))
+    expect(receipt).not.toHaveProperty('speech_pending')
+  })
+
+  it.each([
+    { heard: '现在煮饭', decision: undefined, candidate: true },
+    { heard: '现在煮饭', decision: 'asr_error', candidate: true },
+    { heard: '现在煮饭', decision: 'adjust_subtitle', candidate: false },
+    { heard: '现在做饭啦', decision: 'asr_error', candidate: false },
+    { heard: '现在做', decision: undefined, candidate: false },
+    { heard: '现在做饭', decision: 'keep', candidate: false },
+  ])('keeps scoped speech differences for real review: %j', async ({ heard, decision, candidate }) => {
+    const f = await reviewedFixture(true, true)
+    const wordsPath = join(f.project, 'transcript/raw/reviewed-v1.json')
+    const start = decision === 'keep' ? 1.575 : 1
+    const end = start + 1
+    await writeFile(wordsPath, JSON.stringify([{ start, end, words: [{ text: heard, start, end }] }]))
+    const coverage = await reviewSpeechCoverage({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+      sources: new Map([[1, f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
+    expect(coverage.evidence_complete).toBe(true)
+    const decisionsPath = join(f.project, 'scoped-decisions.json')
+    if (decision !== undefined) await writePlaceholder(decisionsPath, JSON.stringify({
+      schema_version: 1, evidence_sha256: coverage.evidence_sha256,
+      decisions: coverage.findings.map(item => ({ item_id: item.id, decision, reason: 'caller statement',
+        observed_text: item.text, reviewed_start_seconds: item.start_seconds, reviewed_end_seconds: item.end_seconds })),
+    }))
+
+    if (decision === undefined) {
+      await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('字幕或发声待核')
+      await expectNoDelivery(f)
+    }
+    const input = { ...f.input, settings: { ...f.input.settings, deferListening: true },
+      ...(decision === undefined ? {} : { decisionsPath }) }
+    const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+    if (!candidate) {
+      await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('严格声文检查还有')
+      expect(JSON.parse(await readFile(report, 'utf8'))).toHaveProperty('status', 'repair_required')
+      await expectNoDelivery(f)
+      return
+    }
+    const staged = await stageEpisodeDelivery(input, f.draft)
+    const pending = ['1.000–2.000 秒「煮」(recognized_without_subtitle)',
+      '1.000–2.000 秒「做」(subtitle_without_recognition)']
+    expect(staged.delivery_package).toMatchObject({ status: 'candidate' })
+    expect(staged.warnings).toEqual(expect.arrayContaining(pending.map(item => '待人工复核：' + item)))
+    expect(JSON.parse(await readFile(f.receipt, 'utf8'))).toMatchObject({ status: 'candidate', speech_pending: pending })
+    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'needs_review', pending })
+  })
+
   it('archives and reuses an unattended candidate with human listening still pending', async () => {
     const f = await reviewedFixture(true, true)
     const input: Parameters<typeof stageEpisodeDelivery>[0] = { ...f.input, contentReviewVerifier: async (binding) => {
@@ -932,6 +1001,64 @@ describe('stageEpisodeDelivery', () => {
       .rejects.toThrow()
     await expectNoDelivery(f)
   })
+
+  it.each(['missing receipt', 'missing source observations'] as const)(
+    'preflights a reused candidate without encoding after %s prevents staging', async (obstruction) => {
+      const f = await fixture(undefined, { explicitVisual: false, requireSpeechCoverage: true, text: '等我回来再说' })
+      await writePlaceholder(join(f.project, 'project_config.json'), '{"jubian_script_id":7359}')
+      await changeJson(f.paths.sources, (row) => {
+        const shots = row.shots as Record<string, unknown>[]
+        shots[0]!.package = 4
+      })
+      if (obstruction === 'missing receipt') {
+        await unlink(sourceRecordPathFor(f.paths.output))
+      } else {
+        const sourceSha = await fileSha256(f.paths.sources)
+        await changeRender(f, (row) => {
+          const files = row.input_files as { path: string; sha256: string }[]
+          files.find(file => file.path === f.paths.sources)!.sha256 = sourceSha
+        })
+      }
+      const scan = vi.fn<ScanSource>().mockResolvedValue({ complete: true, ranges: [{
+        path: 'local-ocr-receipt.json',
+        scan: {
+          path: f.shot, source_version: 'selected', schema_version: 1, evidence_algorithm: 'decoded-pts-spatial-v2',
+          duration_seconds: 5, interval: { start_seconds: 0, end_seconds: 5 }, scan_status: 'complete',
+          coverage: { failed_frame_count: 0, planned_frame_count: 10, processed_frame_count: 10, frame_interval_seconds: 0.5 },
+          frames: [{ timestamp_seconds: 1.5, image_height: 180, lines: [{ text: '等我回来再说', bounding_box: { y: 125, height: 10 } }] }],
+        },
+      }] })
+      const scanner = Object.assign(scan, { signal: new AbortController().signal })
+      const result = stageDeliveryForSession(f.input, f.draft, scanner)
+      const reason = obstruction === 'missing receipt' ? '缺少完整的单集续跑来源回执' : '缺少本集选源审核'
+      await expect(result).rejects.toMatchObject({ code: 'SOURCE_SUBTITLE_REPAIR_REQUIRED' })
+      await expect(result).rejects.toThrow(/P4 源片 1\.500 秒/u)
+      const failure: unknown = await result.catch((error: unknown) => error)
+      if (!(failure instanceof Error) || !(failure.cause instanceof Error)) throw new Error('Staging must preserve the original refusal')
+      expect(failure.message).toContain(reason)
+      expect(failure.cause.message).toContain(reason)
+      expect(scan).toHaveBeenCalledExactlyOnceWith(f.project, f.shot, await fileSha256(f.shot))
+      await expectNoDelivery(f)
+      expect(await fileSha256(f.paths.output)).toBe(f.sha256)
+    })
+
+  it.each(['ordinary session', 'other refusal', 'other project', 'missing selection', 'invalid selection', 'clean', 'incomplete', 'scan error'] as const)(
+    'preserves the exact stage refusal when the follow-up is %s', async (mode) => {
+      const f = await fixture(undefined, { explicitVisual: false, text: '等我回来再说' })
+      if (mode !== 'other project') await writePlaceholder(join(f.project, 'project_config.json'), '{"jubian_script_id":7359}')
+      await unlink(sourceRecordPathFor(f.paths.output))
+      if (mode === 'missing selection') await unlink(f.paths.sources)
+      if (mode === 'invalid selection') await writeFile(f.paths.sources, '{')
+      const scan = vi.fn<ScanSource>().mockResolvedValue({ complete: mode === 'clean', ranges: [] })
+      if (mode === 'scan error') scan.mockRejectedValueOnce(new Error('new local error'))
+      const scanner = Object.assign(scan, { signal: new AbortController().signal })
+      const result = stageDeliveryForSession(f.input, mode === 'other refusal' ? '' : f.draft,
+        mode === 'ordinary session' ? undefined : scanner)
+      if (mode === 'other refusal') await expect(result).rejects.toThrow(/实际保存的剪映草稿目录/u)
+      else await expect(result).rejects.toBeInstanceOf(MissingStageSourceRecord)
+      expect(scan).toHaveBeenCalledTimes(['clean', 'incomplete', 'scan error'].includes(mode) ? 1 : 0)
+      await expectNoDelivery(f)
+    })
 
   it('carries a native production tool warning into the episode report across concurrent workers and a restart', async () => {
     const f = await fixture()

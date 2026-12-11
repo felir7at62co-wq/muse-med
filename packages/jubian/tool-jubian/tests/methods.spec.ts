@@ -1625,6 +1625,26 @@ describe('jubian_video', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it.each([[1, 'EP14-P3', { episode: 14, pack: 3 }], [null, null, { episode: null }]] as const)(
+    'checks scoped video authorization on a new type %s retry and only replays an already authorized retry', async (taskType, taskName, logical) => {
+      await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
+      const { client, calls } = stubClient(request => request.path.includes('sub/list')
+        ? { rows: [{ id: 99, taskStatus: 'failed' }] }
+        : { id: 42, scriptId: 2708, episodeCount: 9, taskType, taskName, taskStatus: 'failed', realCost: '0.0' })
+      const args = { method: 'retry', task_id: 42, idempotency_key: 'operator-retry' }
+      const assertVideoIntent = vi.fn(async () => { throw new Error('preview only') })
+      const deps = { retryProjectDir: root, assertVideoIntent }
+      await expect(videoMethod(client, ledger, args, deps)).rejects.toThrow('preview only')
+      expect(assertVideoIntent).toHaveBeenCalledWith({ projectDir: root, scriptId: 2708, ...logical, retryId: 42 })
+      expect(await ledger.records()).toEqual([])
+      expect(calls.filter(call => call.path.includes('/retry/'))).toHaveLength(0)
+      assertVideoIntent.mockImplementation(async () => undefined as never)
+      await expect(videoMethod(client, ledger, args, deps)).resolves.toMatchObject({ outcome: 'accepted' })
+      assertVideoIntent.mockImplementation(async () => { throw new Error('preview only') })
+      await expect(videoMethod(client, ledger, args, deps)).resolves.toMatchObject({ replayed: true })
+      expect(calls.filter(call => call.path.includes('/retry/'))).toHaveLength(1)
+    })
+
   it('retries a terminal failed task with no result or real charge once', async () => {
     const { client, calls } = stubClient(request => request.path.includes('sub/list')
       ? { rows: [{ id: 99, taskStatus: 'failed' }] } : { id: 42, taskStatus: 'failed', realCost: '0.0' })
@@ -1634,6 +1654,28 @@ describe('jubian_video', () => {
     expect(calls.map(call => call.method)).toEqual(['GET', 'POST', 'POST'])
     expect(calls[2]?.path).toContain('/retry/42')
   })
+  it('blocks new unpriced retries for a budgeted episode but keeps ordinary episodes and original keys', async () => {
+    let identity: { scriptId?: number; episodeId?: number } = {}
+    const { client, calls } = stubClient(request => request.path.includes('sub/list')
+      ? { rows: [{ id: 99, taskStatus: 'failed' }] } : { id: 42, taskStatus: 'failed', realCost: '0', ...identity })
+    const args = { method: 'retry', task_id: 42, idempotency_key: 'existing-retry' }
+    await expect(videoMethod(client, ledger, args, { episodeVideoBudget: true }))
+      .resolves.toMatchObject({ outcome: 'accepted' })
+    identity = { scriptId: 2708, episodeId: 401 }
+    await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1, projects: {},
+      episode_video_limits: { '2708': { '401': 10000 } } }))
+    await expect(videoMethod(client, ledger, args)).resolves.toMatchObject({ replayed: true })
+    const fresh = { ...args, idempotency_key: 'new-retry' }
+    await expect(videoMethod(client, ledger, fresh)).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    identity = {}
+    await expect(videoMethod(client, ledger, fresh, { episodeVideoBudget: true }))
+      .rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    expect((await ledger.records()).map(record => record.idempotency_key)).toEqual(['existing-retry'])
+    identity = { scriptId: 2708, episodeId: 402 }
+    await expect(videoMethod(client, ledger, fresh)).resolves.toMatchObject({ outcome: 'accepted' })
+    expect(calls.filter(call => call.path.includes('/retry/'))).toHaveLength(2)
+  })
+
   it('sends the subtask read as a POST with the parent identity in its body', async () => {
     const { client, calls } = stubClient(() => ({ total: 0, rows: [] }))
     await videoMethod(client, ledger, { method: 'subtasks', task_id: 335343 })

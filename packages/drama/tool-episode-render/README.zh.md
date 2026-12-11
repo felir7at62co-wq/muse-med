@@ -29,6 +29,8 @@ kind: "package-reference"
 
 接手的 worker 可复用同项目的原生离线词时码、读音和局部剪辑回执。正式选源时会回读原审片会话，核对当前源片、报告和 OCR。更换音轨后须重验受影响分包及其合成的成片。
 
+Host 识别为无人值守制作任务时，候选渲染在编码前对将叠加对白字幕的镜头运行离线 OCR。源片里的文字与同一时段的对白吻合时，结果给出受影响镜头或分包、时间点和 OCR 证据，供审看和返工。已有候选缺少来源回执或必要选源观察、无法正式归档时，也会核对当前准备的选片。源片字节一致时可复用已扫描区间。扫描不完整时保留待核提示，正式选源仍按覆盖和审看片证据验收。
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
@@ -251,7 +253,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 严格项目的 `prepare.clips[]` 返回实际选片路径、SHA-256 和已知的分包号。沿该路径检查，在完整审看工具调用 `status` 时传入 `review_id` 和 `include_source_records: true`，可取得该选片已签发的 OCR 和审看引用。按覆盖选择文件，逐项登记实际可见文字的判定。
 
-缺少证据时，先对完整选源运行 `video_ocr`，使用 `frame_interval_seconds: 0.5`，必要时按 `next_start_seconds` 继续。较长源片将每次签发的文件按顺序放入 `ocr` 数组；相邻区间须无缺口地覆盖同一源片，每份文件均独立核验当前 Session 成功工具记录。文字判定使用从 0 开始的 `ocr_index`。缺少 `evidence_algorithm: decoded-pts-spatial-v2` 的旧 OCR 文件须重新扫描，源文件和 Session 数据不变。读回原始文字行和时段，再优先用完整伴随工具 `video_source_review`，仅在 `video_inspect` 已启用完整审看模式时使用它。执行 `scan`，通过 `timestamps_seconds` 补入相关OCR或处理区间中点。用 `next` 实际展示每张图片，再用 `observe` 记录实际内容。`ocr.path`、`ocr.sha256` 分别取自 `raw_json_path`、`raw_json_sha256`。审看路径、摘要、会话身份和审看身份分别取自 `observation_report`、`observation_report_sha256`、`observation_session_id`、`review_id`。保留工具原路径，包括嵌套项目外的会话缓存路径。将这些值写入 `reviews/ep<集号>-p<包号>.json` 的 `source_qa`；处理过画面时对原片重复执行。只为实际看过的非对白字写精确判定。随后重跑 `prepare`、带 `resume: true` 的正式 `render` 和 `stage_delivery`。这些证据操作沿用既有授权，无须再次确认。
+缺少证据时，先对完整选源运行 `video_ocr`，新短剧复验使用 `frame_interval_seconds: 0.25`，必要时按 `next_start_seconds` 继续。较长源片将每次签发的文件按顺序放入 `ocr` 数组；相邻区间须无缺口地覆盖同一源片，每份文件均独立核验当前 Session 成功工具记录。文字判定使用从 0 开始的 `ocr_index`。缺少 `evidence_algorithm: decoded-pts-spatial-v2` 的旧 OCR 文件须重新扫描，源文件和 Session 数据不变。读回原始文字行和时段，再优先用完整伴随工具 `video_source_review`，仅在 `video_inspect` 已启用完整审看模式时使用它。执行 `scan`，通过 `timestamps_seconds` 补入相关OCR或处理区间中点。用 `next` 实际展示每张图片，再用 `observe` 记录实际内容。`ocr.path`、`ocr.sha256` 分别取自 `raw_json_path`、`raw_json_sha256`。审看路径、摘要、会话身份和审看身份分别取自 `observation_report`、`observation_report_sha256`、`observation_session_id`、`review_id`。保留工具原路径，包括嵌套项目外的会话缓存路径。将这些值写入 `reviews/ep<集号>-p<包号>.json` 的 `source_qa`；处理过画面时对原片重复执行。对实际看过的文字写精确判定。选用清理后的片段时，原片已去除的对白可声明为 `burned_dialogue`，实际 OCR 解码帧和已观察画面须在声明的 `affected_intervals` 内。选用片段只可认可非对白文字和合规水印。既有间隔不超过 0.5 秒的兼容扫描仍可使用。随后重跑 `prepare`、带 `resume: true` 的正式 `render` 和 `stage_delivery`。这些证据操作沿用既有授权，无须再次确认。
 
 已完成的 native 和 PTC 证据可在同一真实会话重启后恢复。`SOURCE_QA_TOOL_PENDING` 表示成功的子工具结果仍待提交。结束当前 `run_code`，在后续独立工具调用中重试 `render` 或 `stage_delivery`，保留已完成的 OCR 和观察。待处理或未知证据不能标记完成。新会话重新采用来源时需自行完成免费扫描和观察；已归档且字节未变的交付可走 Host 只读回执检查。
 

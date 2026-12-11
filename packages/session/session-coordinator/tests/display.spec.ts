@@ -212,10 +212,13 @@ it('validates a completed report against its current assignment while allowing a
   const task = await test.service.dispatch(test.main, request)
   const attempt = latest(task), worker = test.ctx.agents.get(attempt.sessionId)!
   await worker.whenIdle()
-  test.ctx.on('deliverables/validate-completion', async (events, briefSeq, cwd) => {
+  test.ctx.on('deliverables/validate-completion', async (events, briefSeq, cwd, assignment) => {
     const brief = events.find(event => event.seq === briefSeq)
     expect(brief?.type === 'user/message' && brief.data.id).toBe(attempt.briefId)
     expect(cwd).toBe(attempt.cwd)
+    expect(assignment?.session).toBe(worker.session)
+    const originals = await assignment?.originalMessages()
+    expect(originals?.map(message => message.content)).toEqual([[{ type: 'text', text: 'Show the actual task report.' }]])
     throw Error('EP02 delivery still pending')
   })
   await expect(test.service.report(worker, task.id, 1, 'completed', 'Only a report was presented')).rejects.toThrow('EP02')

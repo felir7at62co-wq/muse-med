@@ -3,13 +3,14 @@ import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
@@ -333,6 +334,95 @@ describe('unattended Main Session', () => {
     expect(JSON.stringify(brief)).not.toContain('use ask_user_question here only when')
   })
 
+  it.each(['authorization', 'authorization without preview receipt', 'successful retry', 'prepared only', 'timer', 'transport error'] as const)(
+    'routes the verified video authorization wait without treating %s as wider authority', async (scenario) => {
+      const held = scenario === 'authorization' || scenario === 'authorization without preview receipt'
+      const originalKey = 'a'.repeat(64), preparedPath = 'video_tasks/ep10.storyboard-native.prepared.json'
+      const attempts = new Map<number, number>()
+      const script: Script = Array.from({ length: 60 }, () => (options) => {
+        const assignment = options.messages.findLast(message => message.role === 'user'
+          && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+        const source = assignment?.source
+        if (source?.kind !== 'muse-coordination') return textResponse('已记录回执')
+        const step = (attempts.get(source.revision) ?? 0) + 1
+        attempts.set(source.revision, step)
+        const submission = { method: 'submit_video', script_id: 7241, preview_path: preparedPath, idempotency_key: originalKey }
+        if (source.revision === 2) {
+          if (step === 1) return toolCallResponse('send-on-confirmation', 'jubian_storyboard', submission)
+          if (step === 2) return toolCallResponse('report-on-confirmation', 'coordinator_report', {
+            task_id: source.taskId, revision: 2, outcome: 'completed', summary: '沿用原预览完成这一集',
+          })
+          return textResponse('已结案')
+        }
+        if (step === 1) return toolCallResponse('prepare-ep10', 'jubian_storyboard', { method: 'prepare_video', script_id: 7241 })
+        if (step === 2 && scenario !== 'prepared only') return toolCallResponse('first-ep10-send', 'jubian_storyboard', submission)
+        if (step === 3 && scenario === 'successful retry') return toolCallResponse('retry-ep10-send', 'jubian_storyboard', submission)
+        const waitStep = scenario === 'prepared only' ? 2 : scenario === 'successful retry' ? 4 : 3
+        if (step === waitStep) return toolCallResponse('yield-ep10', 'fixture_goal_wait', {})
+        return textResponse('已有预览仍在，等待后续')
+      })
+      const submitted: string[] = []
+      let attempt = 0
+      let confirmed = false
+      const test = await fixture({ redispatchLimit: held ? 1 : 0 }, script)
+      await test.ctx.plugin(Goals)
+      test.ctx.tools.register(defineTool({ name: 'jubian_storyboard', description: 'Isolated native provider receipt',
+        parameters: { method: { type: 'string', required: true }, script_id: { type: 'integer', required: true },
+          idempotency_key: { type: 'string' }, preview_path: { type: 'string' } },
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(args) {
+          if (args.method === 'prepare_video' && scenario === 'authorization without preview receipt') return '现有预览待回读'
+          if (args.method === 'prepare_video') return JSON.stringify({ version: 1, operation: 'prepare_storyboard_native_video',
+            status: 'prepared', scriptId: args.script_id, storyboardId: 3083690, idempotencyKey: originalKey, preview_path: preparedPath })
+          if (!confirmed && !(scenario === 'successful retry' && attempt > 0)) {
+            attempt++
+            if (scenario === 'transport error') throw Error('transport interrupted')
+            throw Error('Jubian tool call is missing an argument it cannot run without: 当前会话没有覆盖这个视频任务的制作指令，保留已有预览。')
+          }
+          submitted.push(args.idempotency_key ?? '')
+          return JSON.stringify({ task_id: 99, put_sent: true })
+        } }))
+      test.ctx.tools.register(defineTool({ name: 'fixture_goal_wait', description: 'Write a real goal wait event', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(_args, { agent }) {
+          if (agent === undefined) throw Error('Goal fixture needs an owning Session')
+          if (scenario === 'authorization') {
+            agent.session.append('deliverables/presented', {
+              turn: 1, callId: ToolCallId('prepared-episode-files'), files: [{ path: '/worker/ep10-prepared.json' }],
+            })
+          }
+          const goal = test.ctx.goals.create(agent, { objective: '制作本次批准的第10集' })
+          test.ctx.goals.wait(agent, goal, scenario === 'timer' ? { reason: 'timer', message: '复查任务', wakeAt: Date.now() + 60_000 }
+            : { reason: 'input', message: '这里只等待下一次输入' })
+          return 'wait recorded'
+        } }))
+      const task = await test.service.dispatch(test.main, { ...request, title: '第10集正式交付' })
+      const parked = await waitTask(test, row => row.id === task.id && latest(row).attention !== undefined)
+      expect(parked.attempts).toHaveLength(1)
+      if (!held) {
+        expect(latest(parked).status).toBe('needs-report')
+        return
+      }
+      expect(latest(parked)).toMatchObject({ status: 'needs-input', report: { outcome: 'needs-input' } })
+      if (scenario === 'authorization') {
+        expect(latest(parked).report?.summary).toContain('已确认 1 个分镜预览')
+        expect(latest(parked).report?.files).toEqual([{ path: '/worker/ep10-prepared.json' }])
+      } else {
+        expect(latest(parked).report?.summary).not.toContain('已确认')
+      }
+      expect(latest(parked).attention?.reason).toContain('当前会话的制作授权未覆盖本次提交')
+      expect(await receipts(test, task.id)).toContain('请确认允许付费制作的项目和集数')
+      expect(submitted).toEqual([])
+      confirmed = true
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '确认仅项目7241第10集付费制作。' }] }))
+      await test.main.whenIdle()
+      await test.service.dispatch(test.main, { ...request, key: 'confirmed-ep10', taskId: task.id,
+        expectedRevision: 1, sessionId: latest(parked).sessionId })
+      const finished = await waitTask(test, row => row.id === task.id && latest(row).status === 'completed')
+      expect(finished.attempts.map(row => row.status)).toEqual(['needs-input', 'completed'])
+      expect(submitted).toEqual([originalKey])
+    }, 35_000)
+
   it('re-dispatches a failed report and leaves a completed re-dispatch unmarked', async () => {
     let failures = 0
     const script: Script = Array.from({ length: 60 }, () => (options) => {
@@ -363,6 +453,233 @@ describe('unattended Main Session', () => {
     expect(latest(test.service.list(test.main.id)[0]!).attention).toBeUndefined()
     expect(await receipts(test, task.id)).toContain('Relay the verified outcome and files to the user.')
   })
+
+  it('uses the latest unattended production request to supersede a stale short-command receipt in the original worker', async () => {
+    const oldAdvice = '宿主只认短命令，请让用户在执行会话点选「无人值守生成第10集」'
+    const preview = { preview_path: 'video_tasks/ep10.storyboard-native.prepared.json', idempotency_key: 'a'.repeat(64) }
+    const steps = new Map<number, number>()
+    const recognized: boolean[] = []
+    const stale: boolean[] = []
+    const script: Script = Array.from({ length: 60 }, () => (options) => {
+      const assignment = options.messages.findLast(message => message.role === 'user'
+        && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+      const source = assignment?.source
+      if (source?.kind !== 'muse-coordination') return textResponse('已记录回执')
+      const step = (steps.get(source.revision) ?? 0) + 1
+      steps.set(source.revision, step)
+      if (source.revision === 1) return textResponse('原预览尚未回执')
+      if (source.revision > 2 && step === 2) {
+        return toolCallResponse(`current-frozen-scope-${source.revision}`, 'jubian_storyboard', { method: 'check_video_scope', ...preview })
+      }
+      if (source.revision > 2 && step === 1) return toolCallResponse(`legacy-ask-${source.revision}`, 'ask_user_question', {})
+      if (step === (source.revision === 2 ? 1 : 3)) {
+        return toolCallResponse(`scope-report-${source.revision}`, 'coordinator_report', { task_id: source.taskId, revision: source.revision,
+          outcome: source.revision === 2 ? 'needs-input' : 'completed', summary: source.revision === 2 ? oldAdvice : '本轮已完成' })
+      }
+      return textResponse('已结案')
+    })
+    let questions = 0
+    const checks: unknown[] = []
+    const test = await fixture({ unattended: false }, script, ({ ctx }) => {
+      ctx.tools.register(defineTool({ name: 'ask_user_question', description: 'Test the legacy follow-up question',
+        parameters: {}, output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute() { questions++; return 'answered' } }))
+      ctx.tools.register(defineTool({ name: 'jubian_storyboard', description: 'Read the existing frozen order only',
+        parameters: { method: { type: 'string', required: true }, preview_path: { type: 'string', required: true },
+          idempotency_key: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+        async execute(args, exec) {
+          const agent = exec.agent
+          if (agent === undefined) throw Error('Missing actual worker for the test')
+          checks.push(args)
+          recognized.push(ctx.sessionCoordinator.isUnattendedProduction(agent))
+          const lookup = vi.spyOn(ctx.agents, 'get').mockReturnValueOnce(undefined)
+          try { stale.push(ctx.sessionCoordinator.isUnattendedProduction(agent)) }
+          finally { lookup.mockRestore() }
+          return '{"items":[{"status":"covered"}]}'
+        } }))
+    })
+    async function human(text: string) {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    await human('核对第10集原预览，确认后我再处理。')
+    const initial = await test.service.dispatch(test.main, { ...request, instructions: '派发无人值守制作任务' })
+    const pending = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-report')
+    const sessionId = latest(pending).sessionId
+    expect(latest(await test.service.stop(test.main.id, initial.id, 1)).status).toBe('stopped')
+    await human('仍然只核对第10集，先告诉我实际卡点。')
+    await test.service.dispatch(test.main, { ...request, key: 'old-worker-report', taskId: initial.id, expectedRevision: 1, sessionId })
+    const old = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-input')
+    expect(latest(old).unattendedProduction).toBeUndefined()
+    await human('请从主会话派发一个无人值守制作任务，把《样例剧》第10集从定稿做到可交付。剧变项目7241。' +
+      '只做第10集，按这次授权登记本集制作范围，先查原订单，别重做前9集。交付成片和可编辑剪映草稿。')
+    await test.service.dispatch(test.main, { ...request, key: 'revised-production', taskId: initial.id, expectedRevision: 2, sessionId })
+    const revised = await waitTask(test, item => item.id === initial.id && latest(item).status === 'completed')
+    expect(latest(revised).unattendedProduction).toBe(true)
+    expect(latest(revised).sessionId).toBe(sessionId)
+    const events = (await test.ctx.sessionQuery.readSession(sessionId)).events
+    const brief = events.find(event => event.type === 'user/message' && event.data.id === latest(revised).briefId)
+    expect(JSON.stringify(brief)).toContain('check_video_scope')
+    expect(JSON.stringify(brief)).toContain('首次付费提交前必须加载 tweet-drama-core')
+    expect(JSON.stringify(brief)).toContain('register-scope <本次明确分配的规范集号> --project-id')
+    expect(JSON.stringify(brief)).toContain('status=passed、project_id 正确且 effective_episodes 包含本次集号')
+    expect(JSON.stringify(brief)).toContain('SOURCE_SUBTITLE_REPAIR_REQUIRED')
+    expect(JSON.stringify(brief)).toContain('复用真实 bgm_generation')
+    expect(JSON.stringify(brief)).toContain('video_source_review')
+    expect(JSON.stringify(brief)).toContain('drama_render speech_coverage')
+    expect(JSON.stringify(brief)).toContain('每包完成立即保存真实证据')
+    expect(JSON.stringify(brief)).toContain('不手动复制候选到交付目录')
+    expect(JSON.stringify(brief)).not.toContain(oldAdvice)
+    expect(JSON.stringify(events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'legacy-ask-3')))
+      .toContain('This run is unattended and nobody answers questions.')
+    expect(checks).toEqual([{ method: 'check_video_scope', ...preview }])
+    expect(questions).toBe(0)
+    expect(recognized).toEqual([true])
+    expect(test.service.isUnattendedProduction(test.main)).toBe(false)
+    await human('第10集接下来由我手动确认，遇到选择就问我。')
+    await test.service.dispatch(test.main, { ...request, key: 'manual-production', taskId: initial.id, expectedRevision: 3, sessionId })
+    const manual = await waitTask(test, item => item.id === initial.id && latest(item).revision === 4 && latest(item).status === 'completed')
+    expect(latest(manual).unattendedProduction).toBeUndefined()
+    const manualBrief = (await test.ctx.sessionQuery.readSession(sessionId)).events
+      .find(event => event.type === 'user/message' && event.data.id === latest(manual).briefId)
+    expect(JSON.stringify(manualBrief)).not.toContain('register-scope')
+    expect(JSON.stringify(manualBrief)).not.toContain('SOURCE_SUBTITLE_REPAIR_REQUIRED')
+    expect(JSON.stringify(manualBrief)).not.toContain('每包完成立即保存真实证据')
+    expect(questions).toBe(1)
+    expect(recognized).toEqual([true, false])
+    expect(stale).toEqual([false, false])
+  })
+
+  it.each(['owned run', 'different run', 'no live lease', 'no service', 'newer revision', 'manual task', 'later human',
+    'delivery rejected', 'lease revoked', 'different brief'] as const)(
+    'scopes delivery tools and late reports to the verified original watch: %s', async (scenario) => {
+      const steps = new Map<number, number>()
+      const run = 'a'.repeat(64)
+      const noticeId = '0876c48a-9d49-4010-9149-1d812346e839'
+      let taskId: string
+      let providerCalls = 0
+      let completionChecks = 0
+      let holdsWatch = true
+      const copyScope: boolean[] = []
+      const verifiedWatch = ['owned run', 'delivery rejected', 'lease revoked'].includes(scenario)
+      const script: Script = Array.from({ length: 36 }, () => (options) => {
+        const input = options.messages.findLast(message => message.role === 'user'
+          && (message.source?.kind === 'jubian-generation-watch'
+            || (message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')))
+        if (input?.source?.kind === 'jubian-generation-watch') {
+          if (options.messages.some(message => message.role === 'tool' && message.toolCallId === 'late-delivery')) return textResponse('已回报')
+          if (!options.messages.some(message => message.role === 'tool' && message.toolCallId === 'scope-before-copy')) {
+            return toolCallResponse('scope-before-copy', 'scope_for_copy', {})
+          }
+          if (scenario === 'different brief') return textResponse('当前简报与原任务不符。')
+          return toolCallResponse('late-delivery', 'coordinator_report', {
+            task_id: taskId, revision: 1, outcome: 'completed', summary: '同一次制作完成，保留原模型和原任务。',
+          })
+        }
+        const source = input?.source
+        if (source?.kind !== 'muse-coordination') return textResponse('已记录')
+        taskId = source.taskId
+        const step = (steps.get(source.revision) ?? 0) + 1
+        steps.set(source.revision, step)
+        if (source.revision === 1 && step === 1) return toolCallResponse('original-send', 'jubian_storyboard', { method: 'submit_video' })
+        const replaysReceipt = source.revision === 1 && scenario === 'owned run'
+        if (replaysReceipt && step === 2) return toolCallResponse('replayed-receipt', 'jubian_storyboard', { method: 'submit_video' })
+        const reportStep = source.revision === 1 ? 2 + Number(replaysReceipt) : 1
+        if (step !== reportStep) return textResponse('等待原后台回执')
+        return toolCallResponse(`wait-${source.revision}`, 'coordinator_report', {
+          task_id: taskId, revision: source.revision, outcome: 'blocked', summary: '远端生成仍在运行，尚未交付。',
+        })
+      })
+      const test = await fixture({ unattended: false }, script)
+      test.ctx.tools.register(defineTool({
+        name: 'jubian_storyboard', description: 'Register one isolated provider receipt',
+        parameters: { method: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, output) => [{ type: 'text', text: output }],
+          preserveBodyMeta: true, presentationMeta: args => ({ generationWatchId: run, submission: { method: args.method } }) },
+        async execute() { providerCalls++; return 'one verified isolated provider task' },
+      }))
+      test.ctx.tools.register(defineTool({
+        name: 'scope_for_copy', description: 'Confirm the actual worker role before a copy', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, output) => [{ type: 'text', text: output }] },
+        async execute(_args, { agent }) {
+          if (agent === undefined) throw Error('Expected the live worker to query its own scope')
+          if (scenario === 'different brief') {
+            const projection = test.service['unattendedWatch']
+            const current = projection.stateOf(agent.session)
+            if (current.brief === null) throw Error('Expected the original worker assignment brief')
+            const staleBrief = vi.spyOn(projection, 'stateOf').mockReturnValueOnce({
+              ...current, brief: { ...current.brief, revision: current.brief.revision + 1 },
+            })
+            try { copyScope.push(test.service.isUnattendedProduction(agent)) }
+            finally { staleBrief.mockRestore() }
+          } else copyScope.push(test.service.isUnattendedProduction(agent))
+          return 'Recorded the scope before touching delivery files.'
+        },
+      }))
+      if (scenario !== 'no service') test.ctx.provide('jubianNativeWatchRunForNotice', (_agent, id) => {
+        if (id !== noticeId || !holdsWatch || scenario === 'no live lease') return undefined
+        return scenario === 'different run' ? 'b'.repeat(64) : run
+      })
+      test.ctx.on('deliverables/validate-completion', async () => {
+        completionChecks++
+        if (scenario === 'delivery rejected') throw new Error('Strict delivery is incomplete')
+        if (scenario === 'lease revoked') holdsWatch = false
+      })
+      async function human(text: string) {
+        test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+        await test.main.whenIdle()
+      }
+      await human(scenario === 'manual task' ? '第10集手动制作，遇到问题问我。' : '请派发一个无人值守制作任务，只做第10集。')
+      const first = await test.service.dispatch(test.main, request)
+      const blocked = await waitTask(test, row => row.id === first.id && latest(row).status === 'blocked')
+      const sid = latest(blocked).sessionId
+      if (scenario === 'newer revision') {
+        await human('请派发无人值守制作任务，只处理新的修订。')
+        await test.service.dispatch(test.main, { ...request, key: 'revised', sessionId: sid, taskId: first.id, expectedRevision: 1 })
+        await waitTask(test, row => row.id === first.id && latest(row).revision === 2 && latest(row).status === 'blocked')
+      }
+      const worker = test.ctx.agents.get(sid)
+      if (worker === undefined) throw Error('Worker fixture missing')
+      expect(test.service.isUnattendedProduction(worker)).toBe(false)
+      if (scenario === 'later human') {
+        worker.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '现在我接手手动剪辑和分享副本。' }] }))
+        await worker.whenIdle()
+      }
+      worker.followup({ ...createUserMessage({
+        source: { kind: 'jubian-generation-watch', form: 'notice', summary: '原任务已完成' },
+        content: [{ type: 'text', text: '已持有原后台回执。' }],
+      }), id: MessageId(noticeId) })
+      await worker.whenIdle()
+      const history = (await test.ctx.sessionQuery.readSession(sid)).events
+      const late = history.find(e => e.type === 'tool/result' && e.data.message.toolCallId === 'late-delivery')
+      if (scenario === 'different brief') {
+        expect(late).toBeUndefined()
+        expect(copyScope).toEqual([false])
+        expect(completionChecks).toBe(0)
+        expect(test.service.list(test.main.id).find(row => row.id === first.id)?.attempts.map(row => row.status)).toEqual(['blocked'])
+        return
+      }
+      if (late?.type !== 'tool/result') throw Error('Expected the late report result')
+      expect(providerCalls).toBe(scenario === 'owned run' ? 2 : 1)
+      expect(copyScope).toEqual([verifiedWatch])
+      expect(test.service.isUnattendedProduction(worker)).toBe(false)
+      expect(completionChecks).toBe(verifiedWatch ? 1 : 0)
+      if (scenario === 'owned run') {
+        expect(late.data.message.isError).toBe(false)
+        const done = await waitTask(test, row => row.id === first.id && latest(row).status === 'completed')
+        expect(done.attempts).toHaveLength(1)
+        expect(latest(done).sessionId).toBe(sid)
+        expect(await receipts(test, first.id)).toContain('同一次制作完成')
+      } else {
+        expect(late.data.message.isError).toBe(true)
+        const reason = scenario === 'delivery rejected' ? 'Strict delivery is incomplete' : scenario === 'later human'
+          ? 'Worker input changed' : 'No current assignment belongs to this worker'
+        expect(JSON.stringify(late.data.message.content)).toContain(reason)
+        const recorded = test.service.list(test.main.id).find(row => row.id === first.id)
+        expect(recorded?.attempts.map(row => row.status)).toEqual(scenario === 'newer revision' ? ['blocked', 'blocked'] : ['blocked'])
+      }
+    })
 
   it('denies questions to Main and to an assigned worker, but not to another Session', async () => {
     let asked = 0

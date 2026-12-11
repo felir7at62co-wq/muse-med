@@ -16,7 +16,7 @@ const report = z.object({
 const assignment = z.object({
   revision: z.number().int().positive(), key: z.string().min(1), requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
   instructions: z.string().min(1),
-  reason: z.string().min(1), sourceSeq: z.number().int().nonnegative(),
+  reason: z.string().min(1), sourceSeq: z.number().int().nonnegative(), unattendedProduction: z.literal(true).optional(),
   reconciliation: z.object({ throughSeq: z.number().int().nonnegative(), humanSeq: z.number().int().nonnegative(),
     humanMessageId: z.string().transform(value => brandString<MessageId>(value)) }).optional(),
   messageId: z.string().transform(value => brandString<MessageId>(value)),

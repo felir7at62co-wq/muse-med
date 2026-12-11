@@ -209,7 +209,7 @@ it('reselects the model platform when a changed model leaves the prior platform 
 })
 
 it.each([
-  { version: 2 }, { operation: 'delete' }, { targets: {} }, { edits: {} }, { edits: [] },
+  { version: 3 }, { version: 1 }, { operation: 'delete' }, { targets: {} }, { edits: {} }, { edits: [] },
   { edits: [{ storyboard_id: 1, changes: { name: 'edited' }, extra: true }] },
   { edits: [{ storyboard_id: 1, changes: { name: 'edited' } }, { storyboard_id: 1, changes: { name: 'edited' } }] },
 ])('refuses tampered preview metadata before a write: %j', async (change) => {
@@ -469,6 +469,68 @@ describe('storyboard editing in place', () => {
       body.storyboardMaterialList = materials.map(row => ({ ...row, id: 999, updateTime: 'today' }))
     }
     expect(await apply(plan)).toMatchObject({ status: 'applied', items: [{ verified_readback: true }] })
+  })
+
+  it('accepts a rebuilt material relation attributed to the saving operator and still requires reselection', async () => {
+    const originalMaterials = (boards[0]!.storyboardMaterialList as Record<string, unknown>[])
+      .map(row => ({ ...row, userId: 11 }))
+    boards[0]!.storyboardMaterialList = originalMaterials
+    boards[0]!.userId = 11
+    const plan = await preview({ prompt: `${config.prompt}。声线参考 @[阿舟声线](voice-lead)` })
+    expect(plan).toMatchObject({ version: 2, status: 'needs_reselect' })
+    onPut = (body) => {
+      expect(body.storyboardMaterialList).toEqual(originalMaterials)
+      body.storyboardMaterialList = originalMaterials.map(row => ({ ...row, id: 999, userId: 12 }))
+    }
+
+    expect(await apply(plan)).toMatchObject({ status: 'needs_reselect', paid_requests: 0,
+      items: [{ status: 'needs_reselect', verified_readback: true }] })
+    expect(await apply(plan)).toMatchObject({ replayed: true, items: [{ status: 'needs_reselect', verified_readback: true }] })
+    expect(writes()).toHaveLength(1)
+  })
+
+  it.each(['card owner', 'material identity', 'generation duration'])('still reports %s drift during readback', async (changed) => {
+    boards[0]!.userId = 11
+    const plan = await preview({ duration: 9 })
+    onPut = (body) => {
+      if (changed === 'card owner') body.userId = 12
+      if (changed === 'material identity') {
+        const materials = body.storyboardMaterialList as Record<string, unknown>[]
+        body.storyboardMaterialList = materials.map(row => ({ ...row, materialAssetId: 78 }))
+      }
+      if (changed === 'generation duration') {
+        const saved = JSON.parse(String(body.modelConfig)) as Record<string, unknown>
+        body.modelConfig = JSON.stringify({ ...saved, duration: 10 })
+      }
+    }
+
+    expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
+      { status: 'readback_mismatch', verified_readback: false },
+    ] })
+  })
+
+  it('applies and replays a version 1 preview using its original frozen verification hash', async () => {
+    const materials: Record<string, unknown>[] = (boards[0]!.storyboardMaterialList as Record<string, unknown>[])
+      .map(row => ({ ...row, userId: 11 }))
+    boards[0]!.storyboardMaterialList = materials
+    const { isGenerate: _generate, ...before } = boards[0]!
+    const previousReadback = {
+      ...before, storyboardName: 'edited', modelConfig: config,
+      storyboardMaterialList: materials.map(({ id: _id, ...row }) => row),
+    }
+    const plan = await preview({ name: 'edited' })
+    const stored = JSON.parse(await readFile(String(plan.preview_path), 'utf8')) as
+      { fingerprint: string; targets: Record<string, unknown>[] }
+    const { fingerprint: _newFingerprint, targets, ...rest } = stored
+    const legacy = { ...rest, version: 1,
+      targets: [{ ...targets[0], expected_hash: stableSha256(previousReadback) }] }
+    const fingerprint = stableSha256(legacy)
+    const preview_path = join(root, 'video_tasks', `${fingerprint}.storyboard-edit.prepared.json`)
+    await writeFile(preview_path, JSON.stringify({ ...legacy, fingerprint }))
+
+    expect(await apply({ preview_path, fingerprint })).toMatchObject({ status: 'applied', replayed: false })
+    expect(await apply({ preview_path, fingerprint })).toMatchObject({ replayed: true, items: [{ verified_readback: true }] })
+    expect(writes()).toHaveLength(1)
   })
 
   it('validates a whole batch and uses configured bounded PUT concurrency', async ({ task }) => {
