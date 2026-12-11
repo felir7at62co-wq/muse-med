@@ -51,7 +51,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,images=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -113,7 +113,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
-  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...images?{images}:{}}}));
+  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -1493,10 +1493,11 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
   }
   const delivery='/console/delivery?p='+encodeURIComponent('有海报的剧'),page=await html(delivery);
   assert.deepEqual([...page.matchAll(/role="tab"[^>]*><i[^>]*><\/i>([^<]*)<\/a>/g)].map(match=>match[1]),
-   ['海报','资产截图','精彩片段','剧本 &amp; 简介','AI 工程文件','剪辑工程文件','协议','AI 制作视频']);
-  assert.match(page,/id="pdv-0" aria-labelledby="pdv-tab-0"><div class="pdv-posters">/);
-  assert.match(page,/齐了 1 样，共 8 样/);
-  assert.match(await html(delivery+'&d=6'),/id="pdv-6" aria-labelledby="pdv-tab-6"><p class="note">还没有<\/p>/);
+   ['成片','主角','海报','资产','精彩片段','剧本和简介','AI 工程文件','剪映工程截图','付费点','协议','AI 制作视频'],'the eleven of 12-11, in the order of the package');
+  assert.match(page,/id="pdv-poster" aria-labelledby="pdv-tab-poster" hidden><div class="pdv-known"><a href="https:\/\/tos\.test\/[^"]+"/,'before the gateway keeps 交付 the poster shows as the console knows it');
+  assert.match(page,/齐了 1 样，共 11 样/);
+  assert.doesNotMatch(page,/打包下载|<form/,'nothing to change or pack before the gateway keeps 交付');
+  assert.match(await html(delivery+'&d=agreement'),/id="pdv-agreement" aria-labelledby="pdv-tab-agreement"><p class="note">还没有<\/p>/);
   const script=/<script src="(\/console\/assets\/delivery\.js\?v=[0-9a-f]{10})"/.exec(page)?.[1];
   assert.ok(script,'the slider has its script');
   assert.equal((await app.get('c',script)).status,200);
@@ -2267,7 +2268,7 @@ test('a drama links its script, on 交付 and on 总览, to everyone who opens t
  const app=await serve({jobs});
  try{
   addVersion(app.state,{scriptKey:'folder:丁',meta:{title:'丁的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  for(const path of ['/console/delivery?d=3&p=','/console/project?view=overview&p='])assert.match(await (await app.get('d',path+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/,path);
+  for(const path of ['/console/delivery?d=script&p=','/console/project?view=overview&p='])assert.match(await (await app.get('d',path+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/,path);
  }finally{await app.close();}
 });
 
@@ -3571,5 +3572,131 @@ test('the 短剧创作者中心 card says what the last read did, and a refused 
   mode='down';
   const down=await (await app.get('own','/console/connectors')).text();
   assert.match(down,/暂不可用/);assert.match(down,/id="shortdramas"/,'a station that does not answer leaves the rest of the page');
+ }finally{await app.close();}
+});
+
+const pageText=async(app,who,path)=>(await app.get(who,path)).text();
+
+test('交付 (owner 12-11) shows the gateway\'s files with who put each in, passes changes on, and lets uploads go straight to storage',async()=>{
+ const ref=n=>`go_${String(n).padStart(24,'0')}_0`,drama='交付的剧',bare='没交付过的剧',project='pj_'+'a'.repeat(16),fresh='pj_'+'b'.repeat(16),now=Date.now();
+ const jobs=[{id:'q1',account:'u3',project:drama,purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:6000},
+  {id:'q2',account:'u3',project:bare,purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(2),kind:'image'}],ago:5000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ const film={id:'df_'+'1'.repeat(16),name:'01',picked:2,rev:3,versions:[
+  {n:1,account:'u3',bot_name:'交付助手',created_at:now-5000,size:1<<30,content_type:'video/mp4',filename:'第1集.mp4',via:'upload'},
+  {n:2,account:'u4',created_at:now-1000,size:3<<29,content_type:'video/mp4',filename:'第1集改.mp4',via:'upload',thumb:'https://tos.test/f1?thumb',url:'https://tos.test/f1'}]};
+ const listed=['film','leads','poster','assets','highlights','script','ai_project','edit_shots','paywall','agreement','making'];
+ const deal={id:'df_'+'c'.repeat(16),name:'平台协议',picked:1,rev:1,versions:[{n:1,account:'u1',created_at:now-9000,size:200_000,content_type:'application/pdf',filename:'平台协议.pdf',via:'upload',url:'https://tos.test/deal'}]};
+ const calls=[],answer={id:film.id,name:'01',picked:1,rev:4,versions:[]};
+ const refuse=cookie=>{if(cookie==='adm')throw Object.assign(new SourceError('forbidden',403),{});};
+ const delivery={
+  items:async()=>listed.map(key=>({key})),
+  delivery:async(cookie,id)=>{calls.push(['delivery',id]);return {items:listed.map(key=>key==='agreement'?{key,company:true,files:[deal]}:{key,files:key==='film'&&id===project?[film]:[]}),rev:1};},
+  createProject:async(cookie,name,origin)=>{calls.push(['createProject',name,origin]);return {id:fresh,owner:'u3',name};},
+  upload:async(cookie,id,body,origin)=>{calls.push(['upload',id,body,origin]);return {upload_id:'up_1',url:'https://muse.tos-cn-beijing.volces.com/delivery/x',headers:{'x-tos-acl':'private'},expires_at:1};},
+  finish:async(cookie,id)=>{calls.push(['finish',id]);return answer;},
+  text:async(cookie,id,body)=>{calls.push(['text',id,body]);return answer;},
+  ref:async(cookie,id,body)=>{calls.push(['ref',id,body]);return answer;},
+  choose:async(cookie,id,body,origin)=>{refuse(cookie);if(body.rev===0)throw new SourceError('conflict',409);calls.push(['choose',id,body,origin]);return answer;},
+  remove:async(cookie,id,body)=>{calls.push(['remove',id,body]);return {ok:true};},
+ };
+ const videoProjects={projects:async()=>[{id:project,owner:'u3',name:drama,members:['u2']}],me:async()=>null};
+ const app=await serve({jobs,media,delivery,videoProjects});
+ try{
+  addVersion(app.state,{scriptKey:'folder:交付',meta:{title:drama,status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'第一集的戏'}],submittedAt:1,source:'folder'});
+  const href=(name,more='')=>'/console/delivery?p='+encodeURIComponent(name)+more;
+  const response=await app.get('c',href(drama)),page=await response.text();
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:;.*connect-src 'self' https:\/\/\*\.volces\.com;/,'the page may send an upload to storage and nowhere else');
+  assert.deepEqual([...page.matchAll(/role="tab"[^>]*><i[^>]*><\/i>([^<]*)<\/a>/g)].map(match=>match[1]),
+   ['成片','主角','海报','资产','精彩片段','剧本和简介','AI 工程文件','剪映工程截图','付费点','协议','AI 制作视频']);
+  assert.match(page,/齐了 2 样，共 11 样/,'成片 and the company\'s 协议');
+  assert.match(page,new RegExp(`<a class="btn dark" href="/api/muse/video-projects/projects/${project}/delivery\\.zip" download>打包下载</a>`),'the package comes from the gateway, not through the console');
+  const card=/<article class="pdv-file">.*?<\/article>/s.exec(page)?.[0]??'';
+  assert.match(card,/<a href="https:\/\/tos\.test\/f1" [^>]*><img src="https:\/\/tos\.test\/f1\?thumb"[^>]*><i class="pdv-play"/,'a film shows its first frame and opens');
+  assert.match(card,/<b>第 1 集<\/b><span class="note">丁 · \d+\/\d+ \d\d:\d\d<\/span>/,'who put in the version that counts, and when');
+  assert.match(card,/<p class="note">1\.5 GB<\/p>/);
+  assert.match(card,/<button name="n" value="1" title="&lt;丙&gt; · 交付助手 · [^"]+">v1<\/button><span aria-current="true"[^>]*>v2<\/span>/,'a version a Bot put in says whose Bot');
+  assert.match(card,new RegExp(`<label class="btn sm">传新版<input type="file" hidden data-up accept="video/mp4" data-item="film" data-file="${film.id}"></label><a class="btn sm" href="https://tos.test/f1" download>下载</a>`));
+  const script=await pageText(app,'c',href(drama,'&d=script'));
+  assert.match(script,/<article class="pdv-file empty"><div class="pdv-media pdv-offer"><span class="pdv-text">交付的剧 · 1 集<\/span><\/div><div class="pdv-h"><b>剧本<\/b><\/div><div class="pdv-a"><form [^>]*><input type="hidden" name="csrf"[^>]*>.*?name="op" value="script".*?<button class="btn sm dark">放进来<\/button><\/form><label class="btn sm">上传/s,'the final script waits in its file, to put in with one click');
+  assert.match(script,/<textarea name="text" rows="4" maxlength="200" required><\/textarea><button class="btn sm">保存<\/button>/,'简介 is typed');
+  assert.match(await pageText(app,'c',href(drama,'&d=paywall')),/<label class="pdv-ep">第 <input name="text" inputmode="numeric"[^>]*> 集<\/label>/);
+  const posters=await pageText(app,'c',href(drama,'&d=poster'));
+  assert.match(posters,new RegExp(`<div class="pdv-offers"><div class="pdv-o"><a href="https://tos.test/${ref(1)}\\?full"[^>]*><img [^>]*></a><span>海报</span><form .*?name="ref" value="${ref(1)}"><button class="btn sm">放进来</button>`,'s'),'a made poster without a ratio waits beside the six');
+  assert.deepEqual([.../id="pdv-poster".*?role="tabpanel"/s.exec(posters)[0].matchAll(/<article class="pdv-file empty">.*?<b>([^<]*)<\/b>/g)].map(match=>match[1]),['1:1','16:9','9:16','2:3','3:4','7:10'],'the six poster ratios are there, empty');
+  const panel=(html,key)=>new RegExp(`id="pdv-${key}".*?(?=role="tabpanel"|$)`,'s').exec(html)?.[0]??'';
+  const deal_c=panel(await pageText(app,'c',href(drama,'&d=agreement')),'agreement');
+  assert.match(deal_c,/<p class="note pdv-co">用公司那份，每个包都自动带上<\/p>/,'协议 is the company\'s one (owner 12-11)');
+  assert.match(deal_c,/<b>平台协议<\/b><span class="note">管理员甲 · /);
+  assert.doesNotMatch(deal_c,/data-up|action="\/console\/delivery"/,'only administrators change it');
+  const deal_adm=panel(await pageText(app,'adm',href(drama,'&d=agreement')),'agreement');
+  assert.match(deal_adm,new RegExp(`传新版<input type="file" hidden data-up accept="\\.pdf,image/\\*" data-company="1" data-item="agreement" data-file="${deal.id}">`));
+  assert.match(deal_adm,/class="pdv-file pdv-add"[^>]*>＋<input type="file" hidden multiple data-up data-item="agreement" data-company="1"/);
+  const lead=await pageText(app,'lead',href(drama));
+  assert.match(lead,/data-up/,'a member of the gateway project changes 交付 too');
+  const admin=await pageText(app,'adm',href(drama));
+  assert.doesNotMatch(panel(admin,'film'),/action="\/console\/delivery"|data-up/,'one who may only read this drama sees no way to change it');
+  assert.match(admin,/href="https:\/\/tos\.test\/f1" download>下载<\/a>/,'and still downloads');
+
+  const back=href(drama,'&d=film');
+  let sent=await app.post('c','/console/delivery',{p:drama,d:'film',op:'choose',file:film.id,n:'1',rev:'3'});
+  assert.equal(sent.status,303);assert.equal(sent.headers.get('location'),back);
+  assert.deepEqual(calls.at(-1),['choose',film.id,{n:1,rev:3},PUBLIC]);
+  sent=await app.post('c','/console/delivery',{p:drama,d:'film',op:'choose',file:film.id,n:'1',rev:'0'});
+  assert.match(await pageText(app,'c',sent.headers.get('location')),/<p class="notice" role="status">别人刚改过，这是现在的样子<\/p>/);
+  sent=await app.post('adm','/console/delivery',{p:drama,d:'film',op:'choose',file:film.id,n:'1',rev:'3'});
+  assert.match(await pageText(app,'adm',sent.headers.get('location')),/这部剧的交付只有它的主人和成员能改/);
+  sent=await app.post('c','/console/delivery',{p:drama,d:'script',op:'text',item:'script',name:'简介',text:'字'.repeat(201)});
+  assert.match(await pageText(app,'c',sent.headers.get('location')),/简介最多 200 字，不能空着/);
+  await app.post('c','/console/delivery',{p:drama,d:'script',op:'text',item:'script',name:'简介',text:' 一句话简介 \r\n第二行 '});
+  assert.deepEqual(calls.at(-1),['text',project,{item:'script',name:'简介',text:'一句话简介\n第二行'}]);
+  sent=await app.post('c','/console/delivery',{p:drama,d:'paywall',op:'text',item:'paywall',name:'集数',text:'2'});
+  assert.match(await pageText(app,'c',sent.headers.get('location')),/集数要是这部剧里的一集/,'the drama has one episode');
+  await app.post('c','/console/delivery',{p:drama,d:'paywall',op:'text',item:'paywall',name:'集数',text:'01'});
+  assert.deepEqual(calls.at(-1),['text',project,{item:'paywall',name:'集数',text:'1'}]);
+  await app.post('c','/console/delivery',{p:drama,d:'script',op:'script'});
+  assert.deepEqual(calls.at(-1)[0],'text');assert.equal(calls.at(-1)[2].name,'剧本');assert.match(calls.at(-1)[2].text,/第一集的戏/);
+  await app.post('c','/console/delivery',{p:drama,d:'poster',op:'ref',item:'poster',name:'海报',ref:ref(1)});
+  assert.deepEqual(calls.at(-1),['ref',project,{item:'poster',name:'海报',ref:ref(1)}]);
+  await app.post('c','/console/delivery',{p:drama,d:'film',op:'remove',file:film.id,rev:'3'});
+  assert.deepEqual(calls.at(-1),['remove',film.id,{rev:3}]);
+
+  const json=(who,fields)=>app.get(who,'/console/delivery',{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},
+   body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
+  sent=await json('c',{p:drama,d:'assets',op:'upload',item:'assets',name:'截图',filename:'截图.png',content_type:'image/png',size:'2048'});
+  assert.equal(sent.status,200);
+  assert.deepEqual(await sent.json(),{upload_id:'up_1',url:'https://muse.tos-cn-beijing.volces.com/delivery/x',headers:{'x-tos-acl':'private'},expires_at:1},'the browser gets the storage link and sends the bytes itself');
+  assert.deepEqual(calls.at(-1),['upload',project,{item:'assets',name:'截图',filename:'截图.png',content_type:'image/png',size:2048},PUBLIC]);
+  await json('c',{p:drama,d:'film',op:'upload',file_id:film.id,filename:'第1集.mp4',content_type:'video/mp4',size:'10'});
+  assert.deepEqual(calls.at(-1)[2],{file_id:film.id,filename:'第1集.mp4',content_type:'video/mp4',size:10},'a new version names its file');
+  await json('adm',{p:drama,d:'agreement',op:'upload',company:'1',item:'agreement',name:'平台协议',filename:'平台协议.pdf',content_type:'application/pdf',size:'9'});
+  assert.deepEqual(calls.at(-1).slice(0,2),['upload',null],'the company\'s 协议 is not under the drama');
+  sent=await json('c',{p:drama,d:'assets',op:'finish',upload_id:'up_1'});
+  assert.deepEqual([sent.status,await sent.json()],[200,{ok:true}]);assert.deepEqual(calls.at(-1),['finish','up_1']);
+  sent=await json('adm',{p:drama,d:'film',op:'choose',file:film.id,n:'1',rev:'3'});
+  assert.deepEqual([sent.status,await sent.json()],[403,{ok:false,error:'这部剧的交付只有它的主人和成员能改'}]);
+  assert.equal((await app.post('c','/console/delivery',{p:'没有这部剧',op:'choose',file:film.id,n:'1',rev:'3'})).status,400);
+
+  const empty=await pageText(app,'c',href(bare,'&d=poster'));
+  assert.match(empty,/<div class="pdv-offers">/,'a drama with no video project yet still takes 交付');
+  assert.doesNotMatch(empty,/打包下载/,'nothing counts yet, nothing to pack');
+  await app.post('c','/console/delivery',{p:bare,d:'poster',op:'ref',item:'poster',name:'海报',ref:ref(2)});
+  assert.deepEqual(calls.slice(-2),[['createProject',bare,PUBLIC],['ref',fresh,{item:'poster',name:'海报',ref:ref(2)}]],'its first change makes the video project, owned by whoever made it');
+ }finally{await app.close();}
+});
+
+test('交付 shows what the console knows when the gateway keeps none yet, and says so when it cannot be read',async()=>{
+ const drama='网关旧的剧',jobs=[{id:'q1',account:'u3',project:drama,purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:`go_${'3'.padStart(24,'0')}_0`,kind:'image'}],ago:6000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
+ let fail=Object.assign(new SourceError('not_found',404),{reason:'没有这个地址'});
+ const delivery={items:async()=>{throw fail;},delivery:async()=>{throw fail;}};
+ const app=await serve({jobs,media,delivery,videoProjects:{projects:async()=>[],me:async()=>null}});
+ try{
+  const href='/console/delivery?d=poster&p='+encodeURIComponent(drama);
+  const old=await pageText(app,'c',href);
+  assert.match(old,/<div class="pdv-known"><a href="https:\/\/tos\.test\/[^"]+\?full"/);
+  assert.doesNotMatch(old,/action="\/console\/delivery"|data-up|class="notice"/,'an older gateway: nothing to change, nothing wrong');
+  fail=new SourceError('unavailable',502);
+  assert.match(await pageText(app,'c',href),/<p class="notice" role="status">交付暂时读不到，过一会儿再刷新<\/p>/);
  }finally{await app.close();}
 });

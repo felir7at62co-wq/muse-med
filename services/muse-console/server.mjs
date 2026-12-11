@@ -102,7 +102,9 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,assetLabels} from './asset-cards.mjs';
-import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
+import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName,pickProject} from './video-workbench.mjs';
+import {createDeliverySource,packagePath,noDelivery} from './delivery-source.mjs';
+import {DELIVERY_ITEMS,deliveryView,deliveryText} from './delivery-data.mjs';
 import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
@@ -1499,16 +1501,74 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(partial){ownParts(res,url,body);return;}
   picturePage(res,ctx,{active:'projects',title:name+' · 资产',body:body(),live:true});
  }
+ // 交付 (owner 12-11): its files live on the gateway under the drama's video project, every version kept and one counting;
+ // the console shows them and passes changes on. Bytes never pass through here: a browser uploads to the storage link the
+ // gateway signs (TOS, so the page may connect there) and downloads the package from the gateway.
+ const DELIVERY_CSP=HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:").replace("connect-src 'self'","connect-src 'self' https://*.volces.com");
+ const DELIVERY_OPS=new Set(['upload','finish','text','ref','script','choose','remove']);
+ async function deliveryOf(ctx,name){
+  const source=sources.delivery,videos=sources.videoProjects,cookie=ctx.viewer.session;
+  if(!source||!videos)return {project:null,items:null,error:null};
+  try{
+   const project=pickProject(await videos.projects(cookie),{name,viewer:ctx.me.id});
+   if(!project)return {project:null,items:(await source.items(cookie)).map(item=>({...item,files:[]})),error:null};
+   return {project,items:(await source.delivery(cookie,project.id)).items,error:null};
+  }catch(error){if(error?.name!=='SourceError')throw error;return {project:null,items:null,error:noDelivery(error)?null:error};}
+ }
  async function projectDeliveryView(res,ctx,params){
   const name=(params.get('p')??'').trim().slice(0,100),row=name?projectRowOf(ctx,name):null;
   if(!row)throw status('not_found',404);
   const found=projectDetail(ctx.records(),name,{scope:ctx.scope,state,opens:projectOpener(ctx)});
-  const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:ctx.scope}),viewer:ctx.me.id,pictures:[]}).filter(item=>item.kind==='poster');
-  const posters=[...new Set([...carded.map(item=>item.versions.find(version=>version.n===item.picked)?.ref),...(found?.images.poster??[]).map(item=>item.ref)].filter(Boolean))];
-  const [thumbs,fulls,me]=await Promise.all([workbenchSign(ctx,posters,'thumb'),workbenchSign(ctx,posters,'full'),ownMoney(ctx)]);
-  const chosen=/^[0-7]$/.test(params.get('d')??'')?Number(params.get('d')):0;
-  picturePage(res,ctx,{active:'projects',title:name+' · 交付',script:base+'/assets/delivery.js?v='+DELIVERY_VERSION,
-   body:projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me})+projectDeliveryPage({base,name,chosen,posters,thumbs,fulls,script:scriptOfProject(state,name)})});
+  const carded=assetShelf({cards:assetCardsOf(state,{project:name,scope:ctx.scope}),viewer:ctx.me.id,pictures:[]});
+  const held=new Set(carded.flatMap(item=>item.versions.map(version=>version.ref)));
+  const shelf=[...carded,...(found?.images.poster??[]).filter(item=>item.ref&&!held.has(item.ref)).map(item=>({name:'海报',kind:'poster',ratio:null,picked:1,versions:[{n:1,ref:item.ref}]}))];
+  const script=scriptOfProject(state,name);
+  const [{project,items,error},me]=await Promise.all([deliveryOf(ctx,name),ownMoney(ctx)]);
+  const view=deliveryView({items,episodes:script?.episodes_total??script?.episodes??row.episodesPlanned??null,shelf,script,nameOf:ctx.names.nameOf,admin:manages(ctx.scope),
+   canWrite:project?project.owner===ctx.me.id||(Array.isArray(project.members)&&project.members.includes(ctx.me.id)):true});
+  const refs=view.items.flatMap(item=>(view.live?item.offers:item.known).map(offer=>offer.ref)).filter(Boolean);
+  const [thumbs,fulls]=await Promise.all([workbenchSign(ctx,refs,'thumb'),workbenchSign(ctx,refs,'full')]);
+  const body=projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
+   pack:view.live&&project&&view.ready?packagePath(project.id):null,csrf:formToken(secret,ctx.viewer.session),notice:noteOf(ctx,params.get('n'))?.text??(error?'交付暂时读不到，过一会儿再刷新':null)});
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 交付',body,css:CSS,
+   logo:base+'/assets/muse-logo.png',navScript,script:base+'/assets/delivery.js?v='+DELIVERY_VERSION}),undefined,{'content-security-policy':DELIVERY_CSP});
+ }
+ // A change to a drama's 交付. Forms come back to the tab with what went wrong; the page script's upload steps get JSON.
+ async function deliveryPost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const source=sources.delivery,videos=sources.videoProjects,op=form.get('op')??'',name=(form.get('p')??'').trim().slice(0,100),row=name?projectRowOf(ctx,name):null;
+  if(!source||!videos||!row||!DELIVERY_OPS.has(op))throw status('invalid_delivery',400);
+  const cookie=ctx.viewer.session,origin=config.publicOrigin,json=String(req.headers.accept??'').includes('application/json');
+  const key=DELIVERY_ITEMS.find(item=>item.key===form.get('d'))?.key??null,item=form.get('item')??'',file=form.get('file')??'',said=(form.get('name')??'').trim().slice(0,80);
+  const back=text=>base+'/delivery?'+new URLSearchParams({p:name,...key?{d:key}:{},...text?{n:keepNote(ctx,text)}:{}});
+  const projectId=async()=>(pickProject(await videos.projects(cookie),{name,viewer:ctx.me.id})??await source.createProject(cookie,name,origin)).id;
+  let answer={ok:true};
+  try{
+   if(op==='upload'){
+    const size=Number(form.get('size')),fileId=form.get('file_id');
+    if(!Number.isSafeInteger(size)||size<1)throw status('invalid_delivery',400);
+    answer=await source.upload(cookie,form.get('company')==='1'?null:await projectId(),{...fileId?{file_id:fileId}:{item,name:said},filename:(form.get('filename')??'').slice(0,200),content_type:(form.get('content_type')??'').slice(0,100),size},origin);
+   }else if(op==='finish')await source.finish(cookie,form.get('upload_id')??'',origin);
+   else if(op==='text'){
+    const script=scriptOfProject(state,name),text=deliveryText(item,said,form.get('text'),script?.episodes_total??script?.episodes??row.episodesPlanned??null);
+    if(text===null){redirect(res,back(said==='集数'?'集数要是这部剧里的一集':'简介最多 200 字，不能空着'));return;}
+    await source.text(cookie,await projectId(),{item,name:said,text},origin);
+   }else if(op==='ref')await source.ref(cookie,await projectId(),{item,name:said,ref:form.get('ref')??''},origin);
+   else if(op==='script'){
+    const script=scriptOfProject(state,name);
+    if(!script)throw status('not_found',404);
+    const all=[];for(let from=0;;){const part=getEpisodes(state,script.id,null,from,20);if(!part?.episodes.length)break;all.push(...part.episodes);from=part.episodes.at(-1).order+1;if(all.length>=part.total)break;}
+    await source.text(cookie,await projectId(),{item:'script',name:'剧本',text:all.map(episode=>`${episodeHeading(episode)}\n\n${episode.content}`).join('\n\n')},origin);
+   }else if(op==='choose')await source.choose(cookie,file,{n:Number(form.get('n')),rev:Number(form.get('rev'))},origin);
+   else await source.remove(cookie,file,{rev:Number(form.get('rev'))},origin);
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   const text=error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':error.code==='forbidden'?'这部剧的交付只有它的主人和成员能改':'没有成功，过一会儿再试');
+   if(json){send(res,error.code==='invalid'?400:error.upstream&&error.upstream<500?error.upstream:502,JSON.stringify({ok:false,error:text}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
+   redirect(res,back(text));return;
+  }
+  if(json){send(res,200,JSON.stringify(answer),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
+  redirect(res,back(null));
  }
  async function handlePost(req,res,ctx,path){
   if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
@@ -1516,6 +1576,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/projects/new'){await projectNewPost(req,res,ctx);return;}
   if(path==='/assets/add'||path==='/assets/edit'||path==='/assets/remove'||path==='/assets/restore'||path==='/assets/undo'){await assetsPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
+  if(path==='/delivery'){await deliveryPost(req,res,ctx);return;}
   // 选中, 放回, 进任务 and the rest of a drama's hold (owner 12-03). A plain form comes back to the page it was sent from
   // with what happened (`did`, or `e` with why not) and the row's anchor; a page script asking for JSON gets the same
   // answer with the row as it is now, rendered as the list renders it, to swap in place.
@@ -2028,6 +2089,7 @@ async function main(){
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  delivery:createDeliverySource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   images:createImageSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   characters:createCharacterSource(),
   ...config.assetLibraryFile?{assetLibrary:await openAssetLibraryFile(config.assetLibraryFile,config.basePath,{cloudBacked:true})}:{},

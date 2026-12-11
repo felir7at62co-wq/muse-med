@@ -15,6 +15,7 @@ import {createPrices} from '../prices.mjs';
 import {addMissingProjects,getProject,saveProjects,statusChoices} from '../project-table.mjs';
 import {addVersion} from '../scripts.mjs';
 import {createConsole,STATE_SCHEMAS} from '../server.mjs';
+import {SourceError} from '../sources.mjs';
 import {formSecret,openState} from '../state.mjs';
 
 const base='/console',port=Number(process.env.PORT??47620);
@@ -132,6 +133,49 @@ const videoProjects={
  async quote(){return {fen:296,basis:'估算',model:MODEL};},
 };
 
+// 交付 as the gateway keeps it (owner 12-11): each file with every version, the one that counts and who put it in. An upload
+// goes to this server, as a browser sends it to storage, and stays in memory.
+const ITEMS=['film','leads','poster','assets','highlights','script','ai_project','edit_shots','paywall','agreement','making'];
+const files=[],uploads=new Map(),uploaded=new Map();
+const drawn=(shape='tall')=>{const ref=picture(shape);return {ref,thumb:`/preview-picture/thumb/${ref}`,url:`/preview-picture/full/${ref}`};};
+const fileView=file=>({id:file.id,name:file.name,picked:file.picked,rev:file.rev,versions:file.versions});
+function deliver(item,name,version,{id=null,at=Date.now()}={}){
+ let file=id?files.find(entry=>entry.id===id&&!entry.gone):files.find(entry=>entry.item===item&&entry.name===name&&!entry.gone);
+ if(!file){file={id:'df_'+(files.length+1).toString(16).padStart(16,'0'),item,name,rev:0,picked:null,versions:[]};files.push(file);}
+ file.versions.push({n:file.versions.length+1,created_at:at,...version});file.picked=file.versions.length;file.rev++;
+ return fileView(file);
+}
+const film=n=>({content_type:'video/mp4',filename:`第${n}集.mp4`,via:'upload',...drawn('wide'),ref:undefined});
+deliver('film','01',{account:'u3',bot_name:'交付助手',size:612_000_000,...film(1)},{at:NOW-26*HOUR});
+deliver('film','01',{account:'u3',size:598_000_000,...film(1),filename:'第1集-改字幕.mp4'},{at:NOW-5*HOUR});
+deliver('film','02',{account:'u3',bot_name:'交付助手',size:640_000_000,...film(2)},{at:NOW-25*HOUR});
+deliver('poster','9x16',{account:'u3',bot_name:'交付助手',content_type:'image/png',filename:'竖版海报.png',via:'upload',size:2_400_000,...drawn(),ref:undefined},{at:NOW-24*HOUR});
+deliver('leads','女主',{account:'u5',content_type:'image/png',filename:'沈知意.png',via:'ref',...drawn('portrait')},{at:NOW-23*HOUR});
+deliver('script','简介',{account:'u3',bot_name:'交付助手',content_type:'text/plain',filename:'简介.txt',via:'text',size:180,text:'沈家庶女沈知意替嫡姐嫁入顾家冲喜，新婚夜才知夫君顾承砚并非传言中的病秧子。'},{at:NOW-22*HOUR});
+deliver('paywall','集数',{account:'u2',content_type:'text/plain',filename:'集数.txt',via:'text',size:1,text:'8'},{at:NOW-3*HOUR});
+deliver('agreement','平台协议',{account:'u0',content_type:'application/pdf',filename:'平台协议.pdf',via:'upload',size:310_000,url:'/preview-picture/full/'+picture('square')},{at:NOW-30*DAY});
+deliver('edit_shots','时间线',{account:'u8',content_type:'image/png',filename:'时间线.png',via:'upload',size:830_000,...drawn('wide'),ref:undefined},{at:NOW-2*HOUR});
+const delivery={
+ async items(){return ITEMS.map(key=>({key}));},
+ async delivery(){return {items:ITEMS.map(key=>({key,...key==='agreement'?{company:true}:{},files:files.filter(file=>file.item===key&&!file.gone).map(fileView)})),rev:1};},
+ async createProject(){return {id:PJ};},
+ async upload(cookie,project,body){const id='up_'+(uploads.size+1);uploads.set(id,body);return {upload_id:id,url:`${origin}/preview-upload/${id}`,headers:{},expires_at:NOW+DAY};},
+ async finish(cookie,id){
+  const asked=uploads.get(id),bytes=uploaded.get(id);
+  if(!asked||!bytes)throw Object.assign(new SourceError('rejected',400),{reason:'文件还没传完'});
+  const link=`/preview-file/${id}`;
+  return deliver(asked.item,asked.name,{account:'u0',size:bytes.length,content_type:asked.content_type,filename:asked.filename,via:'upload',url:link,...asked.content_type.startsWith('image/')?{thumb:link}:{}},{id:asked.file_id});
+ },
+ async text(cookie,project,{item,name,text}){return deliver(item,name,{account:'u0',size:Buffer.byteLength(text),content_type:'text/plain',filename:name+'.txt',via:'text',text:text.slice(0,2048)});},
+ async ref(cookie,project,{item,name,ref}){return deliver(item,name,{account:'u0',content_type:'image/png',filename:name+'.png',via:'ref',ref,thumb:`/preview-picture/thumb/${ref}`,url:`/preview-picture/full/${ref}`});},
+ async choose(cookie,id,{n,rev}){
+  const file=files.find(entry=>entry.id===id&&!entry.gone);
+  if(!file||file.rev!==rev)throw new SourceError('conflict',409);
+  file.picked=n;file.rev++;return fileView(file);
+ },
+ async remove(cookie,id,{rev}){const file=files.find(entry=>entry.id===id&&!entry.gone);if(!file||file.rev!==rev)throw new SourceError('conflict',409);file.gone=true;return {ok:true};},
+};
+
 // Pictures are drawn here and served from this address; a picture is priced at ¥0.20.
 const media={async sign(cookie,refs,size){return new Map(refs.map(ref=>[ref,{url:`${origin}/preview-picture/${size}/${ref}`,kind:'image'}]));}};
 const images={async quote(){return {fen:20,yuan:'0.20',basis:'本地预览按一张 ¥0.20 算',model:'gpt-image'};}};
@@ -144,6 +188,9 @@ const server=createServer((req,res)=>{
  const drawn=/^\/preview-picture\/(?:thumb|full)\/(go_[0-9a-f]{24}_[0-9]{1,2})$/.exec(req.url??'');
  if(drawn){res.writeHead(200,{'content-type':'image/svg+xml','cache-control':'max-age=3600'});res.end(svg(drawn[1]));return;}
  if(req.url==='/'){res.writeHead(303,{location:base+'/projects'});res.end();return;}
+ const upload=/^\/preview-upload\/(up_\d+)$/.exec(req.url??''),file=/^\/preview-file\/(up_\d+)$/.exec(req.url??'');
+ if(upload&&req.method==='PUT'){const chunks=[];req.on('data',chunk=>chunks.push(chunk));req.on('end',()=>{uploaded.set(upload[1],Buffer.concat(chunks));res.writeHead(200).end();});return;}
+ if(file&&uploaded.has(file[1])){res.writeHead(200,{'content-type':uploads.get(file[1]).content_type});res.end(uploaded.get(file[1]));return;}
  handler(req,res);
 }).listen(port,'127.0.0.1');
 await once(server,'listening');
@@ -151,7 +198,8 @@ expectedHost='127.0.0.1:'+server.address().port;
 origin='http://'+expectedHost;
 handler=createConsole({
  config:{basePath:base,publicOrigin:origin,loginPath:'/account',signIn:'feishu',services:[],roles:{owner:'u0',admins:[]},cookieName:'__Host-muse'},
- prices:createPrices({version:'preview',currency:'CNY',rows:[]}),gateway,records:()=>records,state,org,secret:formSecret(state),sources:{videoProjects,media,images},
+ prices:createPrices({version:'preview',currency:'CNY',rows:[]}),gateway,records:()=>records,state,org,secret:formSecret(state),sources:{videoProjects,delivery,media,images},
 });
 console.log(origin+base+'/projects');
 console.log(origin+base+'/assets?p='+encodeURIComponent(MAIN));
+console.log(origin+base+'/delivery?p='+encodeURIComponent(MAIN));
