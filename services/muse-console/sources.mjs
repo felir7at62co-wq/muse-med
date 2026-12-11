@@ -707,6 +707,49 @@ export function createComputersSource({origin,cookieName,fetch:request=globalThi
 }
 
 /**
+ * The outside agents (Claude Code, Codex, …) the viewer connected to the gateway's MCP door, and disconnecting one (owner
+ * 12-11: who is connected must show, with a way to disconnect, before the door goes to production). The gateway answers
+ * only for the signed-in account; a door that is not on answers 503 `mcp_not_configured`, and a gateway from before the
+ * door 404: then there is nothing to list.
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{list:Function,disconnect:Function}} The source; refusals throw `SourceError`.
+ */
+export function createAgentConnectionsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=8_000}){
+ const call=jsonCaller({origin,fetch:request,timeoutMs});
+ const when=value=>Number.isSafeInteger(value)&&value>0;
+ return {
+  /**
+   * The viewer's connected agents, last used first.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<{items:{id:string,agent:string,connectedAt:number,lastUsedAt:number|null}[],mcpUrl:string|null}|null>} The connections and
+   * the door's address, or null when the door is not on or the gateway has none.
+   */
+  async list(cookie){
+   let body;
+   try{body=await call('GET','/api/muse/agent-connections',{cookie:cookieHeader(cookieName,cookie)});}
+   catch(error){if(error?.upstream===503&&error.detail==='mcp_not_configured'||error?.upstream===404)return null;throw error;}
+   if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+   const url=typeof body.mcp_url==='string'&&/^https?:\/\/[^\s"'<>]{1,300}$/.test(body.mcp_url)?body.mcp_url:null;
+   return {mcpUrl:url,items:body.items.filter(item=>record(item)&&typeof item.id==='string'&&/^[0-9a-f]{12}$/.test(item.id)&&typeof item.agent==='string'&&when(item.connected_at)).slice(0,50)
+    .map(item=>({id:item.id,agent:item.agent.slice(0,80).trim()||'智能体',connectedAt:item.connected_at,lastUsedAt:when(item.last_used_at)?item.last_used_at:null}))};
+  },
+  /**
+   * Disconnect one of the viewer's agents; its credentials stop working at once.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id Connection id.
+   * @param {string} publicOrigin The site's public origin, which the gateway asks of every change.
+   * @returns {Promise<{id:string,agent:string}>} The connection disconnected.
+   */
+  async disconnect(cookie,id,publicOrigin){
+   if(typeof id!=='string'||!/^[0-9a-f]{12}$/.test(id))throw new SourceError('invalid');
+   const body=await call('POST','/api/muse/agent-connections/'+id+'/disconnect',{cookie:cookieHeader(cookieName,cookie),headers:{origin:publicOrigin}});
+   if(!record(body))throw new SourceError('bad_response',200);
+   return {id,agent:typeof body.agent==='string'&&body.agent.trim()?body.agent.slice(0,80).trim():'智能体'};
+  },
+ };
+}
+
+/**
  * Signed links to generation outputs (gateway route `POST /api/muse/gen/media`), asked for with the viewer's own sign-in,
  * so the gateway decides whose outputs this viewer may open; the console never sees a storage path.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.

@@ -44,7 +44,7 @@ import {serviceStates} from './status.mjs';
 import {timeGateway} from './timing.mjs';
 import {createAuditLog,answerResult,errorResult} from './audit-log.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
-import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,adxBoardBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
@@ -1642,6 +1642,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const madeRefusal=error=>error.upstream===403?'video_forbidden':error.upstream===409?'video_conflict':'unsaved';
  const PROJECT_EDIT_WORDS={conflict:'这部剧刚被别人改过，看一下再改',taken:'已经有一部剧叫这个名字，换一个剧名',forbidden:'你改不了这部剧',missing:'没有这部剧',invalid:'没改成：填的不对',
   unsaved:'视频模型和剧种没记上，在剧名下面那行再选一次',video_forbidden:'这部剧的视频项目只有建的人和成员能改',video_conflict:'这部剧的视频设置刚被别人改过，看一下再改'};
+ // The outside agents the viewer connected through the gateway's MCP door: null while the door is not on, so 我的电脑 leaves
+ // them out; `unread` when the gateway cannot say.
+ async function agentsOf(ctx){
+  if(!sources.agentConnections)return null;
+  try{return await sources.agentConnections.list(ctx.viewer.session);}
+  catch(error){if(error?.name!=='SourceError')throw error;return {unread:true};}
+ }
+ // 「断开」 on 我的电脑: the agent's credentials stop working at once; the page says which agent, or why not.
+ async function disconnectAgentPost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const done=(text,bad=false)=>redirect(res,base+'/computers?'+new URLSearchParams({n:keepNote(ctx,text),...bad?{b:'1'}:{}}));
+  try{
+   const gone=await sources.agentConnections.disconnect(ctx.viewer.session,form.get('id')??'',config.publicOrigin);
+   done(`已断开 ${gone.agent}，要再连就在它那里重新登录`);
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   done(error.upstream===404||error.code==='invalid'?'这条连接已经没有了':error.upstream===429?'断开得太快了，过一分钟再试':'没断开：网关暂时连不上，过一会儿再试',error.upstream!==404&&error.code!=='invalid');
+  }
+ }
  // What a drama's head shows of what it is made with and who made it for how much, and — for a viewer who may change the
  // drama — what renaming it and changing its model and 剧种 take.
  async function headEdit(ctx,row,tab,params){
@@ -1764,6 +1783,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/projects/new'){await projectNewPost(req,res,ctx);return;}
   if(path==='/projects/edit'){await projectEditPost(req,res,ctx);return;}
   if(path==='/projects/made'){await projectMadePost(req,res,ctx);return;}
+  if(path==='/computers/disconnect'&&sources.agentConnections){await disconnectAgentPost(req,res,ctx);return;}
   if(path==='/assets/add'||path==='/assets/edit'||path==='/assets/remove'||path==='/assets/restore'||path==='/assets/undo'){await assetsPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   if(path==='/delivery'){await deliveryPost(req,res,ctx);return;}
@@ -2125,7 +2145,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params,{figures}));return;}
     page(res,ctx,{active:'accounts',title:'用户管理',body:accountsBodyOf(ctx,params,{figures})});return;
    }
-   if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
+   if(path==='/computers'&&sources.computers){
+    const [computers,agents]=await Promise.all([sources.computers.list(viewer.session),agentsOf(ctx)]),note=noteOf(ctx,params.get('n'));
+    page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers,agents,notice:note&&{text:note.text,bad:params.get('b')==='1'},base,csrf,now:ctx.now})});
+    return;
+   }
    if(path==='/connectors/calls'&&sources.connectors){
     const data=callsData(ctx,params,{page:pageOf(params)});
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
@@ -2279,6 +2303,7 @@ async function main(){
    :config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  agentConnections:createAgentConnectionsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   delivery:createDeliverySource({origin:config.gatewayOrigin,cookieName:config.cookieName}),

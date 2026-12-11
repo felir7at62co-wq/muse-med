@@ -24,7 +24,7 @@ import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
-import {SourceError} from './sources.mjs';
+import {SourceError,createAgentConnectionsSource} from './sources.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
 import {handIn,addVersion,claimOfScript,getScript,getEpisodes,lineageReader} from './scripts.mjs';
 import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
@@ -52,7 +52,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -114,7 +114,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
-  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{},...videoModels?{videoModels}:{}}}));
+  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...agentConnections?{agentConnections}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{},...videoModels?{videoModels}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -1338,6 +1338,57 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
   const down=await serve({computers:{list:async()=>{throw new SourceError('unreachable');}}});
   try{assert.equal((await down.get('c','/console/computers')).status,502,'a gateway that does not answer is said, not shown as an empty list');}finally{await down.close();}
  }finally{await app.close();}
+});
+
+test('我的电脑 lists the agents connected through the MCP door while it is on, each with 断开 (owner 12-11)',async()=>{
+ const now=Date.now(),calls=[];
+ let items=[{id:'3f9a1c0b7e2d',agent:'Claude Code',connectedAt:now-3*86_400_000,lastUsedAt:now-180_000},{id:'0a0a0a0a0a0a',agent:'<Codex>',connectedAt:now-86_400_000,lastUsedAt:null}];
+ const agentConnections={list:async cookie=>{calls.push(['list',cookie]);return {items,mcpUrl:'https://muse.test/api/muse/mcp'};},
+  disconnect:async(cookie,id,origin)=>{calls.push(['disconnect',cookie,id,origin]);if(id==='ffffffffffff')throw new SourceError('not_found',404,'not_found');if(id==='eeeeeeeeeeee')throw new SourceError('rate_limited',429);
+   const gone=items.find(item=>item.id===id);items=items.filter(item=>item.id!==id);return {id,agent:gone.agent};}};
+ const app=await serve({computers:{list:async()=>[]},agentConnections});
+ try{
+  const html=await (await app.get('c','/console/computers')).text();
+  assert.match(html,/<span>智能体<\/span><span>连上<\/span><span>最后用<\/span>/);
+  assert.match(html,/<b title="Claude Code">Claude Code<\/b>\n<span class="tm" data-l="连上">[^<]+<\/span><span class="tm" data-l="最后用">3 分钟前<\/span>/);
+  assert.match(html,/<b title="&lt;Codex&gt;">&lt;Codex&gt;<\/b>[^]*?data-l="最后用">还没用过</,'the agent\'s own name is shown as text');
+  assert.match(html,/<form method="post" action="\/console\/computers\/disconnect"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="id" value="3f9a1c0b7e2d"><button class="btn" aria-label="断开 Claude Code">断开<\/button><\/form>/);
+  const gone=await app.post('c','/console/computers/disconnect',{id:'3f9a1c0b7e2d'});
+  assert.equal(gone.status,303);
+  assert.deepEqual(calls.find(call=>call[0]==='disconnect'),['disconnect','c','3f9a1c0b7e2d',PUBLIC],'with the viewer\'s own session and the site\'s origin');
+  const after=await (await app.get('c',gone.headers.get('location'))).text();
+  assert.match(after,/<p class="note pcn" role="status">已断开 Claude Code，要再连就在它那里重新登录<\/p>/);
+  assert.doesNotMatch(after,/3f9a1c0b7e2d/);
+  assert.doesNotMatch(await (await app.get('d',gone.headers.get('location'))).text(),/已断开/,'the notice is the one who disconnected\'s');
+  const missing=await app.post('c','/console/computers/disconnect',{id:'ffffffffffff'});
+  assert.match(await (await app.get('c',missing.headers.get('location'))).text(),/<p class="note pcn" role="status">这条连接已经没有了<\/p>/);
+  const fast=await app.post('c','/console/computers/disconnect',{id:'eeeeeeeeeeee'});
+  assert.match(await (await app.get('c',fast.headers.get('location'))).text(),/<p class="note pcn bad" role="status">断开得太快了，过一分钟再试<\/p>/);
+  items=[];
+  assert.match(await (await app.get('c','/console/computers')).text(),/没有连着的智能体：在 Codex、Claude Code 里加上 <code>https:\/\/muse\.test\/api\/muse\/mcp<\/code>，用飞书登录/);
+ }finally{await app.close();}
+ const off=await serve({computers:{list:async()=>[]},agentConnections:{list:async()=>null}});
+ try{assert.doesNotMatch(await (await off.get('c','/console/computers')).text(),/智能体/,'while the door is not on there is no card');}finally{await off.close();}
+ const down=await serve({computers:{list:async()=>[]},agentConnections:{list:async()=>{throw new SourceError('unreachable');}}});
+ try{assert.match(await (await down.get('c','/console/computers')).text(),/连着的智能体现在读不到/,'and the computers still show when the agents cannot be read');}finally{await down.close();}
+});
+
+test('the agent connections are read and disconnected with the viewer\'s own cookie; a door that is not on lists nothing',async()=>{
+ const seen=[];
+ const answer=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+ let next=answer(200,{items:[{id:'3f9a1c0b7e2d',agent:' Claude Code ',connected_at:1797000000000,last_used_at:null},{id:'NOT-AN-ID',agent:'x',connected_at:1}],mcp_url:'https://muse.test/api/muse/mcp'});
+ const source=createAgentConnectionsSource({origin:'http://gw.test',cookieName:'muse',fetch:async(url,init)=>{seen.push([url,init.method,init.headers.cookie,init.headers.origin]);return next;}});
+ assert.deepEqual(await source.list('abc'),{mcpUrl:'https://muse.test/api/muse/mcp',items:[{id:'3f9a1c0b7e2d',agent:'Claude Code',connectedAt:1797000000000,lastUsedAt:null}]});
+ next=answer(503,{code:'mcp_not_configured'});
+ assert.equal(await source.list('abc'),null);
+ next=answer(404,{code:'not_found'});
+ assert.equal(await source.list('abc'),null,'a gateway from before the door has none either');
+ next=answer(200,{id:'3f9a1c0b7e2d',agent:'Claude Code'});
+ assert.deepEqual(await source.disconnect('abc','3f9a1c0b7e2d','https://console.test'),{id:'3f9a1c0b7e2d',agent:'Claude Code'});
+ assert.deepEqual(seen.at(-1),['http://gw.test/api/muse/agent-connections/3f9a1c0b7e2d/disconnect','POST','muse=abc','https://console.test']);
+ await assert.rejects(source.disconnect('abc','../x','https://console.test'),{name:'SourceError'});
+ next=answer(500,{});
+ await assert.rejects(source.list('abc'),{name:'SourceError'});
 });
 
 test('a project\'s pictures are named by their asset card, so a character is found by name and not by the start of its prompt',async()=>{

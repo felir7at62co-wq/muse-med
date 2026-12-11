@@ -99,6 +99,7 @@ export const ROUTES={
  '/workbench':{never:'视频生成页是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
  '/workbench/clip':{never:'这是视频生成页播放片子的地址；Muse 用 video_project 拿片子。'},
  '/computers':{ability:'computers.list'},
+ '/computers/disconnect':{never:'断开外面连进来的智能体只由本人在网页上点；Muse 不替人断开别的智能体。'},
  '/live':{never:'这是网页实时更新的推送通道，只说哪类数据变了；Muse 要数据就直接读对应的能力。'},
  '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
  '/feedback':{ability:'feedback.list'},
