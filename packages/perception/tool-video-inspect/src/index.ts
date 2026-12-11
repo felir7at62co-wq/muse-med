@@ -48,8 +48,16 @@ export interface Config {
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
   sourceReviewCompanion: boolean
-  /** With `requireCompleteReview`, also register `video_contact_sheet`; its overview pages record nothing in a review. */
+  /**
+   * With `requireCompleteReview`, also register `video_contact_sheet` for gap-free frame strips and close-read frames;
+   * complete review refuses its other sampling, and its pages record nothing in a review.
+   */
   reviewContactSheets: boolean
+  /**
+   * Widest frame spacing in seconds that complete review accepts from `video_contact_sheet`: `frame_interval_seconds`
+   * up to this value, or `timestamps_seconds` no further apart.
+   */
+  reviewContactSheetMaxIntervalSeconds: number
   /**
    * Maximum images per observation batch; a batch never holds more images than one message may carry
    * (`maxImagesPerMessage`), and a Session whose model asked to drop images gets smaller batches from then on.
@@ -257,6 +265,7 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   requireCompleteReview: Schema.boolean().default(false),
   sourceReviewCompanion: Schema.boolean().default(false),
   reviewContactSheets: Schema.boolean().default(false),
+  reviewContactSheetMaxIntervalSeconds: Schema.number().min(0.01).max(1).default(0.25),
   reviewBatchFrames: Schema.number().step(1).min(1).max(16).default(4),
   offloadObservedFrames: Schema.boolean().default(false),
   reviewObserveNextBatch: Schema.boolean().default(false),

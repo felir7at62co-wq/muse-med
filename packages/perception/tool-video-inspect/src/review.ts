@@ -264,6 +264,39 @@ function content(serialized: string, note: string | undefined): ContentBlock[] {
   return result
 }
 
+const OVERVIEW_REFUSAL = 'VIDEO_REVIEW_REQUIRED: 本任务请使用 video_inspect；工具自动扫描整集，不能用概览取样替代逐图查看。'
+// Spacing equal to the limit can arrive with binary rounding, e.g. 0.1-second steps that sum to 0.30000000000000004.
+const SPACING_SLACK_SECONDS = 1e-6
+
+/**
+ * Complete review's decision on one `video_contact_sheet` call. A gap-free strip (`frame_interval_seconds` up to the
+ * configured spacing, without other sampling) or close-read frames (`timestamps_seconds` no further apart) pass;
+ * every other call is a sampled overview and is refused, so a contact sheet never stands in for per-image viewing.
+ * @param args - the call's parsed model arguments, before the tool validates them.
+ * @param config - whether contact sheets are enabled and the widest accepted spacing.
+ * @returns the refusal text, or undefined when the call passes.
+ */
+function contactSheetRefusal(args: unknown, config: Pick<Config, 'reviewContactSheets' | 'reviewContactSheetMaxIntervalSeconds'>): string | undefined {
+  if (!config.reviewContactSheets) return OVERVIEW_REFUSAL
+  const limit = config.reviewContactSheetMaxIntervalSeconds
+  const refusal = `VIDEO_REVIEW_REQUIRED: 逐集观看时 video_contact_sheet 只接受两种调用：连续画面条（frame_interval_seconds 不超过 ${limit} 秒，`
+    + `不配 frame_count、timestamps_seconds 或 strategy=scene）；指定时刻的放大图（timestamps_seconds 相邻不超过 ${limit} 秒）。`
+    + '不能用概览取样替代逐图查看。'
+  const field = (name: string): unknown => Reflect.get(Object(args), name)
+  const interval = field('frame_interval_seconds'), times = field('timestamps_seconds')
+  if (field('frame_count') !== undefined || field('strategy') === 'scene') return refusal
+  if (times === undefined) return typeof interval === 'number' && interval <= limit + SPACING_SLACK_SECONDS ? undefined : refusal
+  if (interval !== undefined || !Array.isArray(times)) return refusal
+  const moments: unknown[] = times
+  if (moments.length === 0 || !moments.every((t): t is number => typeof t === 'number')) return refusal
+  let previous: number | undefined
+  for (const moment of [...moments].sort((a, b) => a - b)) {
+    if (previous !== undefined && moment - previous > limit + SPACING_SLACK_SECONDS) return refusal
+    previous = moment
+  }
+  return undefined
+}
+
 /**
  * Register the Muse whole-episode video tool and actual image admission.
  * @param ctx - Agent-scoped tools and Host observation services.
@@ -348,7 +381,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
   })
 
   if (toolName === 'video_inspect') ctx.tools.guard(exec => exec.name === 'video_contact_sheet'
-    ? 'VIDEO_REVIEW_REQUIRED: 本任务请使用 video_inspect；工具自动扫描整集，不能用概览取样替代逐图查看。' : undefined)
+    ? contactSheetRefusal(exec.arguments, config) : undefined)
 
   ctx.tools.register(defineTool({ name: toolName,
     description: '查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。'

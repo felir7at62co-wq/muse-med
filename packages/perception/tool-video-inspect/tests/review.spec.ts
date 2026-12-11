@@ -2148,6 +2148,40 @@ it('blocks a separately registered overview tool from bypassing the fixed scan p
   expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_REVIEW_REQUIRED')
 })
 
+it('lets complete review make gap-free frame strips and close-read frames with the video contact sheet', async () => {
+  const h = await fixture({ config: { reviewContactSheets: true } })
+  await h.run({ name: 'video_contact_sheet', args: { file_path: h.input, columns: 6, rows: 2, frame_interval_seconds: 0.25,
+    start_seconds: 0, end_seconds: 3 } }, undefined)
+  const strip = h.results().at(-1)!
+  expect(strip.isError).toBe(false)
+  expect(JSON.stringify(strip)).not.toContain('VIDEO_REVIEW_REQUIRED')
+  expect(strip.content.some(block => block.type === 'image')).toBe(true)
+  await h.run({ name: 'video_contact_sheet', args: { file_path: h.input, columns: 3, rows: 1, timestamps_seconds: [1.5, 1, 1.25],
+    start_seconds: 1, end_seconds: 2 } }, undefined)
+  const close = h.results().at(-1)!
+  expect(close.isError).toBe(false)
+  expect(close.content.some(block => block.type === 'image')).toBe(true)
+  expect(reviewsOf(h.readReviews, h.agent.session)[h.input]).toBeUndefined()
+})
+
+it.each([
+  ['the default overview', {}],
+  ['a frame count', { frame_count: 12 }],
+  ['scene sampling', { strategy: 'scene' }],
+  ['spacing wider than the strip limit', { frame_interval_seconds: 1 }],
+  ['moments further apart than the strip limit', { timestamps_seconds: [0, 2] }],
+  ['moments combined with spacing', { timestamps_seconds: [0], frame_interval_seconds: 0.25 }],
+  ['a moment that is not a list', { timestamps_seconds: 1 }],
+  ['an empty moment list', { timestamps_seconds: [] }],
+  ['a moment that is not a number', { timestamps_seconds: ['1'] }],
+])('still refuses %s from the video contact sheet during complete review', async (_name, extra) => {
+  const h = await fixture({ config: { reviewContactSheets: true } })
+  await h.run({ name: 'video_contact_sheet', args: { file_path: h.input, ...extra } }, undefined)
+  const refusal = JSON.stringify(h.results().at(-1))
+  expect(refusal).toContain('VIDEO_REVIEW_REQUIRED')
+  expect(refusal).toContain('frame_interval_seconds 不超过 0.25 秒')
+})
+
 it('requires observation services and handles a nameless image reference without inventing a name', async () => {
   const h = await fixture(), empty = new Context()
   try {
