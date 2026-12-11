@@ -2119,6 +2119,69 @@
       }
     },
     {
+      "name": "video_contact_sheet",
+      "description": "View a local video as timestamp-labelled image grids. Defaults to a nine-cell overview; use columns=3, rows=2 for six cells. Returns actual overview images, ordered cell timecodes, unviewed cut candidates and a saved manifest. Extra frames form further pages. Use video_inspect at a doubtful cell timecode for a larger frame. Overview thumbnails do not establish detailed or continuous coverage.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "Local source video in the current Session filesystem."
+          },
+          "columns": {
+            "type": "integer",
+            "description": "Cells per row; default 3."
+          },
+          "rows": {
+            "type": "integer",
+            "description": "Rows per page; default 3."
+          },
+          "tile_width": {
+            "type": "integer",
+            "description": "Cell image width in pixels; default 320. Height preserves source aspect ratio."
+          },
+          "frame_count": {
+            "type": "integer",
+            "description": "Default one page of frames; maximum 32. Additional frames form chronological pages."
+          },
+          "start_seconds": {
+            "type": "number",
+            "description": "Inclusive source range start; default 0."
+          },
+          "end_seconds": {
+            "type": "number",
+            "description": "Exclusive range end; default source end or start + 300s. Follow next_start_seconds for remaining ranges."
+          },
+          "timestamps_seconds": {
+            "type": "array",
+            "description": "Specific source times instead of uniform sampling. Cannot combine with frame_interval_seconds or scene strategy.",
+            "items": {
+              "type": "number"
+            }
+          },
+          "frame_interval_seconds": {
+            "type": "number",
+            "description": "Positive spacing from range start. Cannot combine with frame_count, explicit times or scene strategy."
+          },
+          "strategy": {
+            "type": "string",
+            "description": "Default uniform. scene prioritizes frames on both sides of detected cuts across the selected range.",
+            "enum": [
+              "uniform",
+              "scene"
+            ]
+          },
+          "manifest_path": {
+            "type": "string",
+            "description": "New JSON manifest inside the workspace. Existing files are never replaced."
+          }
+        },
+        "required": [
+          "file_path"
+        ]
+      }
+    },
+    {
       "name": "video_inspect",
       "description": "查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录具体画面、变化和疑点。status读取全部进度与记录。完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。compare配合draft_path只读对照事件、对白时间与实际正文，不自动判定覆盖或拦截交付。待查看或未记录帧保留为当前视频的证据缺口，不拦截Word导出或present。不把声学编号当角色身份，不凭单帧编造动作。图片结果注明本次附图数量；status只查进度，不重新附图。历史的“已在之前的步骤中展示给你”说明不代表图片缺失；待记录帧保留到observe，重看已记录帧用revisit。observe记录后若仍有待看帧，结果直接附带下一批图片，不必再调用next。",
       "parameters": {

@@ -284,6 +284,8 @@
   name: '@deepseek-ai/dsh-tool-video-inspect'
   config:
     requireCompleteReview: true
+    # Transcription watches each episode as continuous three-second strips (video-to-screenplay); strips record nothing in a review.
+    reviewContactSheets: true
     # Parallel transcription workers share the FFmpeg slots, sized by the host's CPU unless MUSE_VIDEO_SLOTS sets them; a caller waits in a queue for a free slot instead of failing.
     slotWaitMs: 300000
     maxConcurrent: !!js Number(process.env.MUSE_VIDEO_SLOTS) || 0

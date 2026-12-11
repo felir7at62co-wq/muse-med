@@ -90,7 +90,7 @@ kind: "package-reference"
 
 <a id="execution-and-storage"></a>
 
-`video_contact_sheet` 返回带时间标签的视频概览图，默认3列3行九宫格，`columns: 3, rows: 2` 为六宫格。按从左到右、从上到下的源时间顺序排列；`frame_count` 可跨多页，`timestamps_seconds` 指定具体时刻，或用 `frame_interval_seconds` 按间隔取帧且不同时指定帧数。`strategy: scene` 优先查看检测到的切点两侧，在结果和清单中保留 `sampling_plan.selected` 与全部尚未查看的 `sampling_plan.deferred` 候选。清单保留原始抽帧引用；疑点先对当前来源成功调用 `video_inspect method=metadata`，再于包含该时刻的有界区间抽帧查看大图。本次仅返回概览页图像，宫格不会签发受信任的视频检查凭据。
+`video_contact_sheet` 返回带时间标签的视频概览图，默认3列3行九宫格，`columns: 3, rows: 2` 为六宫格。按从左到右、从上到下的源时间顺序排列；`frame_count` 可跨多页，`timestamps_seconds` 指定具体时刻，或用 `frame_interval_seconds` 按间隔取帧且不同时指定帧数。`strategy: scene` 优先查看检测到的切点两侧，在结果和清单中保留 `sampling_plan.selected` 与全部尚未查看的 `sampling_plan.deferred` 候选。清单保留原始抽帧引用；疑点先对当前来源成功调用 `video_inspect method=metadata`，再于包含该时刻的有界区间抽帧查看大图。本次仅返回概览页图像，宫格不会签发受信任的视频检查凭据。启用 `requireCompleteReview` 时，只有 `reviewContactSheets` 为 true 才注册此工具；Muse 短剧预设打开它，让转写把一集排成连续画面条来看（`columns: 6`、`rows: 2`、`frame_interval_seconds: 0.25`，每次 6 秒）。这些页不给完整审看增加帧或观察记录，也不会让审看完成。
 
 概览配置为 `contactColumns`、`contactRows`（默认均为3）、`contactTileWidth`（320像素）、`maxContactFrames`（32帧）、`maxContactRangeSeconds`（300秒）、`maxContactPixels`（每页16,000,000像素）和 `maxContactBytes`（全部页合计8MiB）。单格保持源比例，标签使用实际解码时间。还须满足图片存储的尺寸限制。超大布局、冲突的采样参数、源文件变化和已有清单均报错，不静默丢帧；长视频按 `next_start_seconds` 继续查看。人物或动作的细节验收不能只用缩略图。
 

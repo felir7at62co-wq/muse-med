@@ -48,6 +48,8 @@ export interface Config {
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
   sourceReviewCompanion: boolean
+  /** With `requireCompleteReview`, also register `video_contact_sheet`; its overview pages record nothing in a review. */
+  reviewContactSheets: boolean
   /**
    * Maximum images per observation batch; a batch never holds more images than one message may carry
    * (`maxImagesPerMessage`), and a Session whose model asked to drop images gets smaller batches from then on.
@@ -254,6 +256,7 @@ export interface Config {
 export const Config: Schema<Partial<Config>, Config> = Schema.object({
   requireCompleteReview: Schema.boolean().default(false),
   sourceReviewCompanion: Schema.boolean().default(false),
+  reviewContactSheets: Schema.boolean().default(false),
   reviewBatchFrames: Schema.number().step(1).min(1).max(16).default(4),
   offloadObservedFrames: Schema.boolean().default(false),
   reviewObserveNextBatch: Schema.boolean().default(false),
@@ -494,6 +497,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     await applyCompleteReview(ctx, config, { track, capacity, ...prep === undefined ? {} : { prep },
       ...dramas === undefined ? {} : { dramas } }, imageRoute)
     applyVideoOcr(ctx, config, { track, capacity }, prep, dramas)
+    if (config.reviewContactSheets) applyContactSheets(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
     if (dramas !== undefined) applyDramaPrep(ctx, config, { track }, dramas)
     return
   }

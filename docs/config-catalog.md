@@ -6575,6 +6575,8 @@ export interface Config {
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
   sourceReviewCompanion: boolean
+  /** With `requireCompleteReview`, also register `video_contact_sheet`; its overview pages record nothing in a review. */
+  reviewContactSheets: boolean
   /**
    * Maximum images per observation batch; a batch never holds more images than one message may carry
    * (`maxImagesPerMessage`), and a Session whose model asked to drop images gets smaller batches from then on.

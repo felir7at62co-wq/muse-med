@@ -7,6 +7,7 @@ import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import { expect, it } from 'vitest'
 import * as CreationSkills from '../src/creation-skills.ts'
+import { parseTeamFrameRecord } from '../src/team-frame-records.ts'
 
 const productRoot = fileURLToPath(new URL('../skills/', import.meta.url))
 
@@ -52,22 +53,69 @@ it('forwards the maintained bundled video guide and its actual resources into cr
   } finally { await ctx.fiber.dispose() }
 })
 
+// 2026-12-11 owner decision: the tested way of watching an episode replaces per-frame review in transcription.
+it('has each episode watched as continuous three-second strips, names read off the picture, then dialogue, then writing', async () => {
+  const directory = join(productRoot, 'video-to-screenplay')
+  const entry = await readFile(join(directory, 'SKILL.md'), 'utf8')
+  expect(entry).toMatch(/1\. 人名、招牌以画面上的字为准。\n2\. 台词一字不落，说话人对。\n3\. 动作按先后顺序写，打脸、反转、笑点一个不能漏。\n4\. 穿着、环境第一次出场写一行就够。/u)
+  expect(entry).toMatch(/动作描写没有字数上限，也没有下限/u)
+  expect(entry).toMatch(/`video_contact_sheet` 排成每秒 4 格的连续画面条.*边看边记逐帧记录.*认名字放在对台词之前.*两边不一样以字幕为准.*回去看那 3 秒的画面条；看不清就写看得见的部分，不猜/su)
+  expect(entry).not.toMatch(/`observe` 逐帧记录|`status` 显示 `complete`/u)
+
+  const workflow = await readFile(join(directory, 'references', 'video-workflow.md'), 'utf8')
+  const steps = workflow.slice(workflow.indexOf('## 每集四步'), workflow.indexOf('## 多集整剧转写'))
+  // Six columns and two rows at four frames a second make a page of three seconds; six seconds a call stay under the
+  // tool's 32-frame limit.
+  expect(steps).toMatch(/`columns: 6`、`rows: 2`、`frame_interval_seconds: 0\.25`.*`end_seconds` 比它大 6 秒、不超过片长/su)
+  expect(steps).toMatch(/一页 12 格正好 3 秒.*`next_start_seconds`/su)
+  expect(steps).toContain('不能用隔一两秒抽一张代替')
+  expect(steps).toMatch(/`timestamps_seconds: \[秒数\]`、`columns: 1`、`rows: 1`、`tile_width: 1280`/u)
+  expect(steps).toMatch(/语音识别给的是读音，同音字.*不能拿它定名字.*认名字这一步放在对台词之前做/su)
+  expect(steps).toMatch(/补的是推动剧情的遗漏，不按记录逐条补 ▲/u)
+
+  // The record the skill shows is one delivery accepts as an episode's frame evidence.
+  const example = /```text\n(# 第3集 逐帧记录[\s\S]*?)```/u.exec(steps)?.[1]
+  expect(example).toBeDefined()
+  expect(parseTeamFrameRecord(example!)).toMatchObject({ source: '0003.mp4', duration: 115.2, times: [0, 3, 6] })
+  expect(steps).toMatch(/`frames\/第N集-逐帧记录\.md`.*抬头写原片文件名和片长，表格每页画面条一行，首列是这一页的原片时间/su)
+
+  for (const preset of ['short-drama', 'short-drama-v2']) {
+    const config = await readFile(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8')
+    expect(config).toMatch(/requireCompleteReview: true\n(?:\s*#.*\n)*\s*reviewContactSheets: true/u)
+  }
+})
+
+// 2026-12-11: the GLM comparison found one person under two names across episodes, episode 3 scenes numbered 1-x and
+// a change of place without a scene line.
+it('keeps one name per person across episodes, numbers scenes by their episode and opens a scene at each change of place', async () => {
+  const entry = await readFile(join(productRoot, 'video-to-screenplay', 'SKILL.md'), 'utf8')
+  const workflow = await readFile(join(productRoot, 'video-to-screenplay', 'references', 'video-workflow.md'), 'utf8')
+  expect(entry).toMatch(/名字照画面上的字（人名卡、字幕、招牌）和剧中称呼定，不照语音识别的读音列/u)
+  expect(entry).toMatch(/同一个人全剧只用一个名字：「张母」「他娘」这类称呼只留在台词里，人物行、▲行和对白署名都用表里的名字/u)
+  expect(entry).toMatch(/画面上的字和表里不同，或出现表外人物，写明集号和秒数报主控，由主控改表并通知各写手，写手不自起名字/u)
+  expect(entry).toMatch(/场次行的第一个数是本集集号：第 3 集写 `3-1`、`3-2`/u)
+  expect(entry).toMatch(/换了地点或日夜就另起一场写场次行；同一个地点里切镜头不算换场/u)
+  expect(workflow).toMatch(/先只知道称呼、后面集数露出名字的人，主控改表后通知各写手，已写的集回改/u)
+  expect(workflow).toMatch(/各集场次行的第一个数是该集集号/u)
+})
+
 it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR', async () => {
   const directory = join(productRoot, 'video-to-screenplay')
   const entry = await readFile(join(directory, 'SKILL.md'), 'utf8')
   expect(entry).toMatch(/整部或多集转写.*这一轮调用 `create_goal`.*每轮集数.*唤醒的轮次不能再建目标/su)
   expect(entry).toMatch(/待定问题写进每批汇报后继续/u)
   expect(entry).toMatch(/`tool_search` 搜 `video_ocr`.*按时间与 ASR 对齐/su)
-  expect(entry).toMatch(/`output_json` 的说话人分组/u)
-  expect(entry).toMatch(/`video_inspect` 先 `scan`.*`observe` 逐帧记录.*`status` 显示 `complete`/su)
-  // 2026-11-26 owner standard: about 600 characters per minute, no copying of frame notes into ▲ lines, appearance written once.
-  expect(entry).toMatch(/▲行只写推动剧情的可见动作、反应和关键道具，每集都要有/u)
-  expect(entry).toMatch(/看帧记录是写稿的依据和核对材料，不照搬进正文，不逐个镜头复述，不为好看加“镜头切到”“近景”这类镜头词；原片里真有的切走.*可以直接写“特写”，只写原片真有的，不捏造/su)
+  expect(entry).toMatch(/先对第 1 集开头 6 秒调一次 `video_contact_sheet`：返回 `VIDEO_MODEL_NO_IMAGES`.*换好前不派分集代理/su)
+  // 2026-11-26 owner standard: about 600 characters per minute as a reference, no copying of frame notes into ▲ lines,
+  // appearance written once.
+  expect(entry).toMatch(/▲行写推动剧情的可见动作、反应和关键道具，每集都要有；逐帧记录是写稿的依据和核对材料，不照搬进正文/u)
+  expect(entry).toMatch(/原片里真有的切走.*可以直接写“特写”，只写原片真有的，不为好看加“镜头切到”“近景”这类镜头词/su)
   expect(entry).toMatch(/长相、衣着只在第一次出场或有变化时写一次，之后只写动作和神态/u)
-  expect(entry).toMatch(/成稿约每分钟 600 个汉字（含对白和▲行，一个多小时的剧约四万字），这是参照不是硬线.*明显超出时先删重复的外貌、环境和动作描写，保留本集正片台词/su)
-  // 2026-11-30 owner decision: transcripts stay faithful and tight; a self-made drama is re-split at the adaptation step.
-  expect(entry).toMatch(/▲行的汉字远多于台词.*删到只剩推动剧情的动作和反应.*转写稿照原片分集照实写紧，留作底子.*在改编或换梗那一步.*重新分集，不在转写里改/su)
-  expect(entry).toMatch(/简报写明原片、ASR、OCR 和人物表的路径、上一段的篇幅和外貌口径、发现稿件被别人改过就停下报主控而不覆盖/u)
+  expect(entry).toMatch(/成稿约每分钟 600 个汉字（含对白和▲行）只作参照，不为凑字数或压字数删改该写的动作和台词/u)
+  // 2026-11-30 owner decision: transcripts stay faithful; a self-made drama is re-split at the adaptation step.
+  expect(entry).toMatch(/转写稿照原片分集照实写紧，留作底子.*在改编或换梗那一步.*重新分集，不在转写里改/su)
+  expect(entry).toMatch(/简报写明原片、ASR、OCR 和人物表的路径、逐帧记录和稿件写到哪个文件、上一集实际结尾、发现稿件被别人改过就停下报主控而不覆盖/u)
+  expect(entry).toMatch(/派出去就用 `wait_agent` 等交回，中间不查进度/u)
   expect(entry).toMatch(/不补写原片没有的台词、动作或钩子/u)
   expect(entry).toMatch(/不用脚本把 ASR 批量套进模板/u)
   expect(entry).toMatch(/`source_mode: "video"`.*`video_dir`.*`screenplay_export_docx` 按集顺序导出 Word/su)
@@ -75,9 +123,9 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(entry).toMatch(/没跑 `video_ocr` 的集不称已按字幕校正/u)
   // 2026-11-28 owner decision: assigning a drama prepares later episodes in the background, and a preparing answer is not a failure.
   expect(entry).toMatch(/先调一次 `drama_prep`.*按集号提前准备后面最多 12 集.*不调模型、不花钱/su)
-  expect(entry).toMatch(/`scan_status=preparing` 时先做语音和看帧，只读已好的区间.*不连续重试等待/su)
-  expect(entry).toMatch(/交回前做分集自查.*`transcript_coverage`.*`characters_path`.*说话人与音色分组冲突.*回看对应帧/su)
-  expect(entry).toMatch(/多集时是主控派发前建好的 JSON 文件.*能核实的人物记认人锚点.*确认说话人的 ASR 台词.*只有帧和 ASR 时标原音未核.*单段短片可不建表/u)
+  expect(entry).toMatch(/`scan_status=preparing` 时先做语音和看画面条，只读已好的区间.*不连续重试等待/su)
+  expect(entry).toMatch(/交回前做分集自查.*`transcript_coverage`.*`characters_path`.*说话人与音色分组冲突.*回看对应几秒的画面条/su)
+  expect(entry).toMatch(/多集时是主控派发前建好的 JSON 文件.*能核实的人物记认人锚点.*确认说话人的 ASR 台词.*只有画面和 ASR 时标原音未核.*单段短片可不建表/u)
 
   const workflow = await readFile(join(directory, 'references', 'video-workflow.md'), 'utf8')
   expect(workflow).toMatch(/`video_ocr`.*`next_start_seconds`.*`merged_text_path`.*`transcript\/ocr\/`/su)
@@ -86,10 +134,8 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(workflow).toMatch(/派给转写代理时先调一次 `drama_prep`.*只列这一层里的普通视频文件.*第 1 集先做.*提前 12 集.*不调模型、不花钱/su)
   expect(workflow).toMatch(/`scan_status=preparing` 表示这一集还没准备好.*按已好的区间读字幕.*不连续重试/su)
   expect(workflow).toMatch(/`output_json` 各段的 `start`、`end`、`speaker_id` 和 `text`.*字卡/su)
-  expect(workflow).toMatch(/`status`、`metadata`、`timeline`、`compare` 等文字结果不重新附图.*没有图片是正常行为/su)
-  expect(workflow).toMatch(/`next` 或 `revisit` 明确返回帧.*实际结果却没有这些图片.*不撤回此前有效记录/su)
   expect(workflow).not.toContain('首次出场集')
-  expect(workflow).toMatch(/`speaker_voice_conflicts`.*`timeline` 找到帧号后 `revisit`.*`timestamps_seconds`.*不按分组直接改人/su)
+  expect(workflow).toMatch(/`speaker_voice_conflicts`.*回看那一秒所在的 3 秒画面条.*`timestamps_seconds`.*不按分组直接改人/su)
   expect(workflow).toMatch(/`on_screen_text_differs`.*同音不同字.*按清晰字幕改正.*读音不同、只是繁简体或字形相近.*保留正文/su)
 
   const series = workflow.slice(workflow.indexOf('## 多集整剧转写'), workflow.indexOf('## 从来源写成场景'))
@@ -104,10 +150,10 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(series).toMatch(/`output\.omitted\.episode_boundaries`.*相邻两批共用边界那一集.*不代替 `source_fidelity`.*照录各集 `summary`/su)
   expect(series).toMatch(/人物表存成 JSON.*`characters_path` 直接读这份文件.*只有主控改这份文件/su)
   expect(series).toMatch(/外貌只记一句不随场景变的特征（年龄、脸、发型、体型、标志性配饰），不记衣着，供认人用，不抄进正文；.*长得像或穿同样制服的人写进“容易混淆的说明”/u)
-  expect(series).toMatch(/能核实的人物在 `anchor` 记清晰脸部帧，或记一句由 `timeline` 的画面和前后情节确认归属的 ASR 台词.*缺少依据的人物留待分集代理补证.*只有帧和 ASR 时标「原音未核」/u)
+  expect(series).toMatch(/能核实的人物在 `anchor` 记看得清脸的集号和秒数，或记一句由画面条和前后情节确认归属的 ASR 台词.*缺少依据的人物留待分集代理补证.*只有画面和 ASR 时标「原音未核」/u)
   expect(series).toMatch(/同一集同一时间只由派给它的那一个代理写；主控要改仍在写的集，通知该代理去改，不直接改/u)
   expect(series).toMatch(/`FS_STALE_VERSION`.*不是主控通知过的改动.*这时不按通用做法在新内容上重试，停下，不覆盖也不改回.*报主控.*不用候选稿整集覆盖/su)
-  expect(series).toMatch(/补的是推动剧情的遗漏，不按记录逐条补 ▲/u)
+  expect(series).toMatch(/一集写到一半停了要续，另派一个代理，把已经写进文件的逐帧记录和稿子给它，不接着用原来那段长对话/u)
   expect(series).toMatch(/交回前做分集自查.*`speaker_voice_conflicts`.*写明保留理由.*报主控登记.*附本集 `summary`/su)
   expect(series).toMatch(/`cross_episode` 检查全部相邻两集.*`MANUSCRIPT_MATERIALS_BUDGET` 时按集分批.*发回负责该集的分集代理/su)
 

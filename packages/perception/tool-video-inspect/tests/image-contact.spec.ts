@@ -230,3 +230,13 @@ it('removes the tool when the plugin is disposed', async () => {
   await h.plugin.dispose()
   expect(h.ctx.tools.get('image_contact_sheet')).toBeUndefined()
 })
+
+it('registers the video contact sheet beside complete review only when the deployment enables it', async () => {
+  const review = await setup({ requireCompleteReview: true })
+  expect(review.ctx.tools.get('video_inspect')).toBeDefined()
+  expect(review.ctx.tools.get('video_contact_sheet')).toBeUndefined()
+  const strips = await setup({ requireCompleteReview: true, reviewContactSheets: true })
+  expect(strips.ctx.tools.get('video_contact_sheet')).toBeDefined()
+  await strips.plugin.dispose()
+  expect(strips.ctx.tools.get('video_contact_sheet')).toBeUndefined()
+})
