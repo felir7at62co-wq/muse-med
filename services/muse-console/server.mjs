@@ -1194,6 +1194,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    return;
   }
   // 候选 (candidates.mjs) has no page since the owner archived it (12-11); Muse reads the list through tasks.candidates.
+  // With `config.candidates` false its form routes answer 404 too.
+  if(config.candidates===false&&path.startsWith('/tasks/candidates/'))throw status('not_found',404);
   // A candidate becomes a task row (title, and the library base for a C-line one) and is marked started.
   if(path==='/tasks/candidates/start'){
    const day=String(form.get('day')??''),key=String(form.get('key')??'');
@@ -2165,7 +2167,7 @@ async function main(){
  const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
- const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
+ const candidates=()=>{if(config.candidates===false||!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
  const tick=()=>{try{
   quotaTick({config,org,state,records:records(),now:Date.now()});
  }catch(error){console.error(JSON.stringify({level:'error',code:'quota_tick_failed',reason:String(error?.message??'').slice(0,60)}));}};

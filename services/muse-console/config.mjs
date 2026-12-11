@@ -207,6 +207,10 @@ export function loadConfig(env=process.env){
   connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),
   // Rows per candidate line and day, and per 剧种 in A 线 (owner 12-04: 50, adjustable without a release; read at startup).
   candidatesPerLine:wholeNumber(env,'MUSE_CONSOLE_CANDIDATES_PER_LINE',50,1,500),
+  // False archives 候选: no daily list is built, Muse is not offered tasks.candidates, .start or .build, the page data
+  // route answers 410 with a sentence saying so, and the page's start and rebuild routes answer 404. Stored lists stay in
+  // the state database. Read at startup.
+  candidates:!flag(env,'MUSE_CONSOLE_CANDIDATES_ARCHIVED'),
   // The 风格 a new script takes when its hand-in, transcription folder, import or upload names none (owner 12-07: ai, set in deploy/console/console.env);
   // unset or empty, a new script is 未分. Scripts already in the library are not touched by it (scripts.categories.apply does that, on a card).
   defaultCategory:categoryChoice(env,'MUSE_CONSOLE_DEFAULT_CATEGORY'),

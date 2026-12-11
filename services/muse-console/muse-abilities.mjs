@@ -243,9 +243,9 @@ const PROJECT_DIRECT='不弹卡，按账号权限直接做；做完说一句改�
  *
  * Reads answer through the console's own page data (answers.mjs) or the page's data function, so the ability and the page
  * apply one rule and one shape. Money is served in fen; the ability list says so once.
- * @param {{manage:boolean,readsScripts:boolean,role?:string,sources?:object,buildCandidates?:()=>Promise<{day:string,rows:number,gaps:string[]}>}} reach
- *  What this viewer may do on the console, their scope role, which sources this deployment has connected, and the server's
- *  own 选题数据包 build when it has one.
+ * @param {{manage:boolean,readsScripts:boolean,role?:string,sources?:object,candidates?:boolean,buildCandidates?:()=>Promise<{day:string,rows:number,gaps:string[]}>}} reach
+ *  What this viewer may do on the console, their scope role, which sources this deployment has connected, whether 候选 is
+ *  archived (`candidates` false leaves its three abilities out), and the server's own 选题数据包 build when it has one.
  * @returns {Map<string,object>} Abilities.
  */
 export function abilitiesFor(reach){
@@ -1176,6 +1176,7 @@ add({name:'tasks.tags.drop',kind:'change',title:'任务表：删掉一个标签'
    }});
  }
  for(const item of handedOver())add(item);
+ if(reach.candidates===false)for(const name of ['tasks.candidates','tasks.candidates.start','tasks.candidates.build'])list.delete(name);
  return list;
 }
 

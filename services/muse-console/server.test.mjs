@@ -628,6 +628,24 @@ test('候选 for Muse keeps A 线\'s 剧种, 受众 and the station\'s marks, a 
  }finally{await app.close();}
 });
 
+test('with 候选 archived its data route says so, its form routes answer 404 and Muse is not offered its abilities',async()=>{
+ const app=await serve();
+ try{
+  const asOwner={headers:{'x-muse-account-token':'own'}};
+  const offered=async()=>(await (await app.get(null,'/console/api/muse/abilities',asOwner)).json()).abilities.map(item=>item.name);
+  const names=['tasks.candidates','tasks.candidates.start','tasks.candidates.build'];
+  assert.deepEqual((await offered()).filter(name=>names.includes(name)).sort(),[...names].sort(),'on unless archived');
+  app.config.candidates=false;
+  const left=await offered();
+  assert.ok(left.includes('tasks.create'),'the rest of the task table stays');
+  assert.deepEqual(left.filter(name=>names.includes(name)),[]);
+  const data=await app.get(null,'/console/api/tasks/candidates',asOwner);
+  assert.deepEqual([data.status,(await data.json()).message],[410,'候选已归档，请看数据榜和储备栏。']);
+  assert.equal((await app.post('own','/console/tasks/candidates/build',{})).status,404);
+  assert.equal((await app.post('own','/console/tasks/candidates/start',{day:'2026-12-11',key:'A:hongguo:1'})).status,404);
+ }finally{await app.close();}
+});
+
 test('候选 has no page (owner 12-11, archived); the day\'s list by line still reaches Muse, a lead starts one into a task row once, only managers rebuild',async()=>{
  const app=await serve();
  try{

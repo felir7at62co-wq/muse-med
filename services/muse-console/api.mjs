@@ -52,6 +52,8 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  const name=path.slice(1);
  // Muse's own interface: what this account may do, and its prepared changes. `museApi` owns those routes.
  const muse=path.startsWith('/muse/');
+ // People also read this route with their own scripts, so an archived 候选 says so in words.
+ if(name==='tasks/candidates'&&deps.config.candidates===false){send(410,{error:'archived',message:'候选已归档，请看数据榜和储备栏。'});return;}
  if(!muse&&!Object.hasOwn(answers,name)){send(404,{error:'not_found'});return;}
  const posting=req.method==='POST'&&(name==='scripts'||name==='releases'||name==='asset-cards'),changing=muse&&req.method==='POST'&&(name==='muse/prepare'||name==='muse/commit');
  if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse||name==='scripts'||name==='releases'||name==='asset-cards'?'GET, POST':'GET'});return;}
