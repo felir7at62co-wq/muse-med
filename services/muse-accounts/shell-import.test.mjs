@@ -407,12 +407,13 @@ test('a database written under other rules forgets its matches, checks and hashe
  assert.equal((await f.job.run()).imported,2);
  f.db.prepare("UPDATE shell_import_meta SET value='1' WHERE key='rules'").run();
  const dir=join(f.root,'..','connectors'),db=await openShellImportDb(dir);
- t.after(()=>db.close());
- assert.equal(db.prepare("SELECT value FROM shell_import_meta WHERE key='rules'").get().value,String(SHELL_IMPORT_RULES));
- for(const table of ['shell_matches','shell_checks','shell_imports'])assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n,0,table);
- assert.equal(db.prepare('SELECT COUNT(*) AS n FROM shell_import_runs').get().n,1,'run history is kept');
- const job=createShellImport({store:f.store,upstreams:createConnectorUpstreams({nexusBase:f.base+'/nexus',shellBase:f.base+'/shell'}),secure:()=>true,account:OWNER,root:f.root,db,spendDb:f.spendDb,pauseMs:0,sleep:async()=>{}});
- assert.equal((await job.run()).imported,2,'rewritten under the new rules');
+ try{
+  assert.equal(db.prepare("SELECT value FROM shell_import_meta WHERE key='rules'").get().value,String(SHELL_IMPORT_RULES));
+  for(const table of ['shell_matches','shell_checks','shell_imports'])assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n,0,table);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM shell_import_runs').get().n,1,'run history is kept');
+  const job=createShellImport({store:f.store,upstreams:createConnectorUpstreams({nexusBase:f.base+'/nexus',shellBase:f.base+'/shell'}),secure:()=>true,account:OWNER,root:f.root,db,spendDb:f.spendDb,pauseMs:0,sleep:async()=>{}});
+  assert.equal((await job.run()).imported,2,'rewritten under the new rules');
+ }finally{db.close();}
  const again=await openShellImportDb(dir);
  try{assert.ok(again.prepare('SELECT COUNT(*) AS n FROM shell_imports').get().n>0,'same rules: nothing forgotten');}finally{again.close();}
 });

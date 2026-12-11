@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {chmod,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -47,19 +47,23 @@ async function shell(t){
 }
 
 async function gateway(t,{readsPerMinute=60,writesPerMinute=300,timeoutMs=5000,withCreates=true}={}){
- const dir=await mkdtemp(join(tmpdir(),'muse-shell-write-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const dir=await mkdtemp(join(tmpdir(),'muse-shell-write-'));let server,store,creates;
+ t.after(async()=>{
+  if(server?.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  creates?.close();await store?.close();await rm(dir,{recursive:true,force:true});
+ });
  const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,9).toString('hex'));await chmod(keyFile,0o600);
  const up=await shell(t);
- const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile});t.after(()=>store.close());
- const creates=withCreates?await openShellCreates({dir:join(dir,'connectors')}):undefined;if(creates)t.after(()=>creates.close());
+ store=await openConnectorStore({dir:join(dir,'connectors'),keyFile});
+ creates=withCreates?await openShellCreates({dir:join(dir,'connectors')}):undefined;
  const bases={nexus:'http://127.0.0.1:9/nexus','drama-shell':up.base+'/shell'};
  const connectors=createConnectors({store,upstreams:createConnectorUpstreams({bases,timeoutMs}),bases,plaintextAllowed:['nexus','drama-shell'],creates,readsPerMinute,writesPerMinute});
  const session={id:ACCOUNT,token:'session-token'};let current=session;
- const server=http.createServer(async(req,res)=>{
+ server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await connectorRoute(req,res,{path,session,currentSession:()=>current,connectors}))if(!res.destroyed){res.writeHead(418);res.end();}
  });
- const base=await listen(server);t.after(()=>{server.closeAllConnections();server.close();});
+ const base=await listen(server);
  const call=async(path,{method='GET',body}={})=>{
   const response=await fetch(base+'/api/muse/connectors/drama-shell'+path,{method,...body===undefined?{}:{body:JSON.stringify(body),headers:{'content-type':'application/json'}}});
   const text=await response.text();return {status:response.status,body:text?JSON.parse(text):undefined,text};};
@@ -246,7 +250,7 @@ test('upload calls have their own per-minute limit and leave a person\'s reads a
  assert.equal(f.up.state.seen.length,seen+1);
 });
 
-test('the create database refuses a newer schema and a file open to others',async t=>{
+test('the create database refuses a newer schema and an unsafe database path',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'muse-shell-creates-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const creates=await openShellCreates({dir});
  assert.equal(creates.start(ACCOUNT,REQUEST,{title:'a'}),true);
@@ -261,6 +265,8 @@ test('the create database refuses a newer schema and a file open to others',asyn
  const db=new DatabaseSync(join(dir,'creates.sqlite'));db.exec('PRAGMA user_version=2;');db.close();
  await assert.rejects(openShellCreates({dir}),/newer than this gateway/);
  const shared=await mkdtemp(join(tmpdir(),'muse-shell-creates-'));t.after(()=>rm(shared,{recursive:true,force:true}));
- await writeFile(join(shared,'creates.sqlite'),'');await chmod(join(shared,'creates.sqlite'),0o644);
+ const unsafe=join(shared,'creates.sqlite');
+ if(process.platform==='win32')await mkdir(unsafe);
+ else{await writeFile(unsafe,'');await chmod(unsafe,0o644);}
  await assert.rejects(openShellCreates({dir:shared}),/private regular file/);
 });

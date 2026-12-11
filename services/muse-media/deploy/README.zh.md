@@ -36,6 +36,20 @@ python3 verify.py --source /opt/muse/dtk/source-v5.1.10
 
 成功回执记录实际观测的 `publishedBindings`、`networkModes` 和 `transcriberRuntime`。`profiles` 字段已移除，因为运行中的容器不能证明启动时使用了哪些 Compose profile 参数；`images` 标识实际观测的服务。使用回执时应核对退出状态和新的 `verifiedAt` 时间。验证失败不会替换旧回执。
 
+## 浏览器磁盘限额
+
+浏览器读盘与 Muse 账号网关争用磁盘时，将 `DTK_BROWSER_BLOCK_DEVICE` 设为承载浏览器容器读取的宿主机块设备绝对路径。包装脚本会加载[浏览器覆盖配置](compose.browser-io.yml)，将该设备上的物理读取限制为每秒 32 MiB 和 250 次读 I/O，并限制同时创建一个浏览器身份。变量未设置时，包装脚本使用原部署配置。
+
+按目标服务器上核实的设备替换 `/dev/vda`。使用 `config --quiet` 验证配置，避免输出解析后的私有环境。在允许中断当前请求时，只重建 `browser-rpc`。
+
+```sh
+export DTK_BROWSER_BLOCK_DEVICE=/dev/vda
+sh compose.sh config --quiet
+sh compose.sh up -d --no-deps --no-build --pull never --wait --wait-timeout 180 browser-rpc
+```
+
+后续 Compose 部署继续设置此变量。先确认浏览器容器健康，再测试一笔获准的下载。观察磁盘延迟和 Muse 登录入口响应后，再逐步恢复流量。
+
 ## 修补的 API 镜像
 
 API、worker 和迁移服务运行 `muse-dtk-app:5.1.10`：在固定的 API 镜像上，对其 Python 包应用 [patches](patches) 中的补丁。[dtk-douyin-search.patch](patches/dtk-douyin-search.patch) 增加抖音作品搜索和账号搜索，抖音只回答已登录身份；回放夹具取自 2026-11-15 抓取的答复并已脱敏。`sh build-patched.sh` 把全部补丁应用到固定源码的副本，用 [Dockerfile.patched](Dockerfile.patched) 构建镜像，并标注 `com.muse.dtk.patches.sha256`；上游 revision 和 version 标签保持不变，所以验证仍核对固定版本。在 `/etc/muse/dtk.env` 中设置 `DTK_IMAGE=muse-dtk-app`，然后只重建应用服务：

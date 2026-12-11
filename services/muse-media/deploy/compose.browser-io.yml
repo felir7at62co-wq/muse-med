@@ -1,0 +1,11 @@
+services:
+  browser-rpc:
+    environment:
+      DTK_BROWSER_MAX_CONCURRENT_MINTS: "1"
+    blkio_config:
+      device_read_bps:
+        - path: "${DTK_BROWSER_BLOCK_DEVICE:?Set the host block device for browser reads}"
+          rate: "32mb"
+      device_read_iops:
+        - path: "${DTK_BROWSER_BLOCK_DEVICE:?Set the host block device for browser reads}"
+          rate: 250
