@@ -5,7 +5,7 @@
  *
  * A row is named by the drama title Muse records with its generation jobs, so records join it by name; that name never
  * changes. 剧名 (`title`) is what pages show when someone has renamed the drama (owner 12-11), so records, asset cards and
- * links keep finding it. What a drama is made with (video model, 剧种) is kept on its video project at the gateway, not
+ * links keep finding it. What a drama is made with (video model, 清晰度, 尺寸, 时长) is kept on its video project at the gateway, not
  * here. A drama with
  * records and no row gets one with every field empty (`addMissingProjects`), which the log does not list. Every change
  * runs in one transaction that appends to `project_log` and then changes `projects`; one save is one batch, however

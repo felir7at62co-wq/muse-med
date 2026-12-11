@@ -84,7 +84,7 @@ export const ROUTES={
  '/projects':{ability:'projects.list'},
  '/projects/new':{ability:'projects.add'},
  '/projects/edit':{ability:'projects.edit'},
- '/projects/made':{never:'一部剧出视频用的模型和剧种记在它的网关视频项目上，Muse 用 video_project 读写，不经过管理台。'},
+ '/projects/made':{never:'一部剧出视频用的模型、清晰度、尺寸和时长记在它的网关视频项目上，Muse 用 video_project 读写，不经过管理台。'},
  '/project':{ability:'projects.detail'},
  '/delivery':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
@@ -1116,8 +1116,8 @@ add({name:'projects.edit',kind:'change',title:'项目：改项目表',asker:'own
  commit:async(ctx,plan)=>({...projectTableCall(()=>editProjects(ctx,{edits:plan.edits,via:'muse'}))})});
 
 add({name:'projects.add',kind:'change',title:'项目：新建',asker:'owner',card:false,
- summary:'在项目表里新建一部还没出过图和视频的剧；出过的剧本来就在表里。这部剧出视频用的模型和剧种（主人 12-11 定的，网页上建项目要填）记在它的网关视频项目上'
-  +'（video_project 的 defaults.model 和 visual_medium），不在项目表里：建好后用 video_project 建或改同名的网关项目。'+PROJECT_DIRECT,
+ summary:'在项目表里新建一部还没出过图和视频的剧；出过的剧本来就在表里。这部剧出视频用的模型、清晰度、尺寸和时长（主人 12-11 定的，网页上建项目要填）记在它的网关视频项目上'
+  +'（video_project 的 defaults.model、resolution、ratio、seconds），不在项目表里：建好后用 video_project 建或改同名的网关项目。'+PROJECT_DIRECT,
  args:{name:'剧名'},
  plan:async(ctx,args)=>{
   const name=typeof args.name==='string'?args.name.trim():'';

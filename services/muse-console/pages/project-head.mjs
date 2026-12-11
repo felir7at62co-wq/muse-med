@@ -1,7 +1,7 @@
 /**
  * The top of a drama's pages (资产 · 视频生成 · 交付): back to the cards, the 剧名 over its progress bar, what it is made
  * with (its video project at the gateway) and what it cost, the three tabs, and the viewer's own money left. Someone who
- * may change the drama renames it by double-clicking the 剧名 (assets/project.js) and changes the video model and 剧种 from
+ * may change the drama renames it by double-clicking the 剧名 (assets/project.js) and changes the video model, 清晰度, 尺寸 and 时长 from
  * the line under it (owner 12-11); the money opens who made the drama's pictures and videos and what each spent. The
  * progress bar is also what each card on the 项目 page shows.
  */

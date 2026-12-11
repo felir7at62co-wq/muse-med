@@ -1,7 +1,6 @@
 /**
- * What a drama is made with (owner 12-11): its video model, 清晰度, 尺寸, 时长 and 剧种, kept on the drama's video project at
- * the gateway (`defaults.model`, `.resolution`, `.ratio`, `.seconds`, and `visual_medium`), which Muse reads when it makes the
- * drama's videos. The models offered are the
+ * What a drama is made with (owner 12-11): its video model, 清晰度, 尺寸 and 时长, kept on the drama's video project at the
+ * gateway (`defaults.model`, `.resolution`, `.ratio`, `.seconds`), which Muse reads when it makes the drama's videos. The models offered are the
  * gateway's model list (`GET /api/muse/gen/models`, the list Muse and outside agents read), asked with the viewer's OWN
  * session cookie.
  */
@@ -11,12 +10,12 @@ import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 export const VIDEO_MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'豆包视频 2.0','doubao-seedance-2-5-260628':'豆包视频 2.5',
  'doubao-seedance-2-0-fast-260128':'2.0 快速版','doubao-seedance-2-5-flash-261115':'2.5 闪电版'});
 const UNITS=Object.freeze({second:'秒',image:'张'});
-/** 剧种, with the values of Muse's project settings and the gateway project's `visual_medium` (仿真人 keeps the ending and watermark, 3D 动画 adds neither). */
-export const MEDIUMS=Object.freeze({photorealistic:'仿真人',animation_3d:'3D 动画'});
 /** A video model as the gateway names it in its model list. */
 export const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 /** A 清晰度 and a 尺寸 as the gateway's model list names them. */
 export const RESOLUTION=/^[0-9A-Za-z]{1,12}$/,RATIO=/^\d{1,2}:\d{1,2}$/;
+/** The shortest and longest 时长 offered, in seconds (owner 12-11: the video models make 4 seconds at least). */
+export const SECONDS=Object.freeze({min:4,max:60});
 /** What a new drama starts with (owner 12-11: 480p, and the agent decides on making it sharper; 竖屏 for short dramas). */
 export const NEW_DEFAULTS=Object.freeze({resolution:'480p',ratio:'9:16'});
 const RATIO_WORDS=Object.freeze({'9:16':'竖屏 9:16','16:9':'横屏 16:9','1:1':'方形 1:1','21:9':'宽屏 21:9'});
@@ -48,28 +47,23 @@ export function videoModelsOf(body){
    price:Number.isFinite(each)&&each>=0&&unit?`¥${each.toFixed(2)}/${unit}`:'',
    resolutions:Array.isArray(model.resolutions)?model.resolutions.filter(item=>typeof item==='string'&&RESOLUTION.test(item)).slice(0,16):null,
    ratios:Array.isArray(model.ratios)?model.ratios.filter(item=>typeof item==='string'&&RATIO.test(item)).slice(0,16):null,
-   durations:Array.isArray(model.durations)?model.durations.filter(item=>Number.isSafeInteger(item)&&item>=1&&item<=60).slice(0,60):null};
+   durations:Array.isArray(model.durations)?model.durations.filter(item=>Number.isSafeInteger(item)&&item>=SECONDS.min&&item<=SECONDS.max).slice(0,60):null};
  });
 }
 
 /**
- * What a drama is made with, from the video projects the viewer may read: the one its pages show (`pickProject`), and
- * whether this gateway keeps 剧种 at all (its projects carry `visual_medium`, null for 未定).
- * @param {object[]} projects The viewer's video projects.
+ * What a drama is made with: its video project's (the one its pages show, `pickProject`) model, 清晰度, 尺寸 and 时长.
  * @param {object|null} project The drama's video project, null when it has none yet.
- * @returns {{id:string|null,rev:number|null,video:string|null,resolution:string|null,ratio:string|null,seconds:number|null,medium:string|null,mediums:boolean,defaults:object}}
- * The project id and rev; the model, 清晰度, 尺寸, 时长 and 剧种 (null for 未定); whether 剧种 can be kept; and the project's
- * generation defaults as they are.
+ * @returns {{id:string|null,rev:number|null,video:string|null,resolution:string|null,ratio:string|null,seconds:number|null,defaults:object}}
+ * The project id and rev; the model, 清晰度, 尺寸 and 时长 (null for 未定); and the project's generation defaults as they are.
  */
-export function madeOf(projects,project){
+export function madeOf(project){
  const defaults=plain(project?.defaults)?project.defaults:{};
  return {id:typeof project?.id==='string'?project.id:null,rev:Number.isSafeInteger(project?.rev)?project.rev:null,
   video:typeof defaults.model==='string'&&defaults.model?defaults.model:null,
   resolution:typeof defaults.resolution==='string'&&RESOLUTION.test(defaults.resolution)?defaults.resolution:null,
   ratio:typeof defaults.ratio==='string'&&RATIO.test(defaults.ratio)?defaults.ratio:null,
-  seconds:Number.isSafeInteger(defaults.seconds)&&defaults.seconds>=1&&defaults.seconds<=60?defaults.seconds:null,
-  medium:Object.hasOwn(MEDIUMS,project?.visual_medium??'')?project.visual_medium:null,
-  mediums:projects.some(item=>plain(item)&&Object.hasOwn(item,'visual_medium')),defaults};
+  seconds:Number.isSafeInteger(defaults.seconds)&&defaults.seconds>=SECONDS.min&&defaults.seconds<=SECONDS.max?defaults.seconds:null,defaults};
 }
 
 // The form fields that set a video project's defaults, and the key each is kept under.

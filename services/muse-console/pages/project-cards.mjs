@@ -47,15 +47,15 @@ const madeDay=(at,thisYear)=>{const day=todayOf(at),[year,month,date]=day.split(
 
 /**
  * Page body.
- * @param {{base:string,rows:object[],q:string,days?:{from:string,to:string}|null,stage:string,covers:Map<string,{url:string}>,csrf:string,models?:object[]|null,mediums?:boolean,who?:string,notice?:string,connected:boolean,now?:number}} data
+ * @param {{base:string,rows:object[],q:string,days?:{from:string,to:string}|null,stage:string,covers:Map<string,{url:string}>,csrf:string,models?:object[]|null,who?:string,notice?:string,connected:boolean,now?:number}} data
  * The rows found, newest first; the search, the days made (null for any day) and the step filtered to ('' for all);
  * each drama's signed cover; the form token; the video models for a new drama (null when the gateway's list could not be
- * read) and whether the gateway keeps 剧种; whose money the cards show ('' for everyone's, else 本组 or 我); what a refused
+ * read); whose money the cards show ('' for everyone's, else 本组 or 我); what a refused
  * form said; whether generation records are copied; and the
  * time now, for the year.
  * @returns {string} Page body.
  */
-export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,mediums=false,who='',notice='',connected,script='',now=Date.now()}){
+export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,models=null,who='',notice='',connected,script='',now=Date.now()}){
  const rows=found.map(row=>({row,step:stageOfRow(row)})),thisYear=todayOf(now).slice(0,4);
  const from=days?.from??'',to=days&&days.to!==days.from?days.to:'';
  const search=`<form class="pjq" method="get" action="${escape(base)}/projects" role="search">${stage?`<input type="hidden" name="stage" value="${escape(stage)}">`:''}<input type="search" name="q" value="${escape(q)}" placeholder="搜项目或剧名" aria-label="搜项目或剧名">
@@ -67,7 +67,7 @@ export function projectCardsBody({base,rows:found,q,days=null,stage,covers,csrf,
  return `<style>${PROJECT_CARDS_CSS}</style><div class="head">${search}<span class="sp"></span>${filter}</div>
 ${notice?`<p class="note" role="status" style="color:var(--danger)">${escape(notice)}</p>`:''}${connected?'':'<p class="note">生成记录还没接上</p>'}${(q||days)&&!cards?`<p class="note">${missing}</p>`:''}
 <div class="pjg"><button type="button" class="pjc pjadd" popovertarget="pj-new"><span aria-hidden="true">＋</span>新项目</button>${cards}</div>
-${projectNewForm({base,csrf,models,mediums})}${script?`<script src="${escape(script)}" defer></script>`:''}`;
+${projectNewForm({base,csrf,models})}${script?`<script src="${escape(script)}" defer></script>`:''}`;
 }
 
 /** Styles of the cards. */

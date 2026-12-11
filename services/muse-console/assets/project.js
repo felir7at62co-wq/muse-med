@@ -1,7 +1,7 @@
 // Making and renaming a drama (pages/project-new.mjs, pages/project-head.mjs). A 建项目 button on a 任务表 row fills the
 // new-drama form's 剧名 with the row's before the form opens, and remembers the row so it opens the drama afterwards.
-// Choosing another video model in either form hides the 清晰度, 尺寸 and 时长 it does not make, and one chosen that it
-// does not make goes back to the form's start (480p, 竖屏) or 未定; the console drops such a value as well.
+// Choosing another video model in either form offers again only the 清晰度, 尺寸 and 时长 it makes; one chosen that it
+// does not make goes back to the form's start (480p, 竖屏) or 未定. The console drops such a value as well.
 // Double-clicking a drama's 剧名 makes it a text box: Enter or leaving it saves, Esc keeps the old 剧名; the line under the
 // head says what happened, with 撤销 that puts the old 剧名 back. Without this script the form opens empty and the 剧名
 // is not changed on the page.
@@ -17,22 +17,16 @@
  document.addEventListener('change',event=>{
   const select=event.target;
   if(!(select instanceof HTMLSelectElement)||select.name!=='video'||!select.form?.dataset.pjMakes)return;
-  let makes;
-  try{makes=JSON.parse(select.form.dataset.pjMakes);}catch{return;}
-  const model=makes[select.value]??null,start={resolution:'480p',ratio:'9:16'};
+  let makes,words;
+  try{makes=JSON.parse(select.form.dataset.pjMakes);words=JSON.parse(select.form.dataset.pjWords||'{}');}catch{return;}
+  const model=makes[select.value]??{},start={resolution:'480p',ratio:'9:16'};
+  const label={resolution:value=>value,ratio:value=>words[value]??value,seconds:value=>value+' 秒'};
   for(const name of ['resolution','ratio','seconds']){
    const field=select.form.elements.namedItem(name);
    if(!(field instanceof HTMLSelectElement))continue;
-   const allowed=Array.isArray(model?.[name])?model[name].map(String):null;
-   for(const option of field.options){
-    const off=!!option.value&&!!allowed&&!allowed.includes(option.value);
-    option.hidden=off;
-    option.disabled=off;
-   }
-   if(field.selectedOptions[0]?.disabled){
-    const back=select.form.id==='pj-new'?[...field.options].find(option=>option.value===start[name]&&!option.disabled):null;
-    field.value=back?back.value:'';
-   }
+   const was=field.value,values=(Array.isArray(model[name])?model[name]:[]).map(String);
+   field.replaceChildren(new Option('未定',''),...values.map(value=>new Option(label[name](value),value)));
+   field.value=was===''?'':values.includes(was)?was:select.form.id==='pj-new'&&values.includes(start[name])?start[name]:'';
   }
  });
 

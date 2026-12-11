@@ -4,7 +4,7 @@ import {createVideoModelSource,videoModelsOf,videoModelName,madeOf,defaultsWith,
 
 test('the video models are the gateway list\'s, in its order, with whether each can be used, its price and the 清晰度, 尺寸 and 时长 it makes',()=>{
  const body={image:{models:[{id:'gpt-image-2.6-sunburst'}]},video:{models:[
-  {id:'doubao-seedance-2-0-260128',status:'available',price:{unit:'second',yuan_per_unit:0.8},resolutions:['480p','720p',7],ratios:['9:16','16:9','tall'],durations:[4,5,6.5,61]},
+  {id:'doubao-seedance-2-0-260128',status:'available',price:{unit:'second',yuan_per_unit:0.8},resolutions:['480p','720p',7],ratios:['9:16','16:9','tall'],durations:[2,4,5,6.5,61]},
   {id:'doubao-seedance-2-5-260628',status:'failing'},
   {id:'kling-2.5',unavailable:{reason:'供应商维护中'}},
   {id:'odd',status:'paused',reason:'x'},
@@ -29,14 +29,12 @@ test('the list is asked with the viewer\'s own cookie',async()=>{
  await assert.rejects(refused.list('abc'),{name:'SourceError'});
 });
 
-test('what a drama is made with is its video project\'s model, 清晰度, 尺寸, 时长 and 剧种; 剧种 only where the gateway keeps it',()=>{
- const kept={id:'pj_0000000000000001',rev:3,name:'甲',defaults:{model:'m1',resolution:'720p',ratio:'9:16',seconds:5,audio:true},visual_medium:'animation_3d'};
- assert.deepEqual(madeOf([kept],kept),{id:'pj_0000000000000001',rev:3,video:'m1',resolution:'720p',ratio:'9:16',seconds:5,medium:'animation_3d',mediums:true,
+test('what a drama is made with is its video project\'s model, 清晰度, 尺寸 and 时长',()=>{
+ const kept={id:'pj_0000000000000001',rev:3,name:'甲',defaults:{model:'m1',resolution:'720p',ratio:'9:16',seconds:5,audio:true}};
+ assert.deepEqual(madeOf(kept),{id:'pj_0000000000000001',rev:3,video:'m1',resolution:'720p',ratio:'9:16',seconds:5,
   defaults:{model:'m1',resolution:'720p',ratio:'9:16',seconds:5,audio:true}});
- assert.deepEqual(madeOf([{...kept,visual_medium:null}],null),{id:null,rev:null,video:null,resolution:null,ratio:null,seconds:null,medium:null,mediums:true,defaults:{}});
- const {visual_medium:_,...older}=kept;
- assert.equal(madeOf([older],older).mediums,false);
- assert.equal(madeOf([],null).mediums,false);
+ assert.deepEqual(madeOf(null),{id:null,rev:null,video:null,resolution:null,ratio:null,seconds:null,defaults:{}});
+ assert.equal(madeOf({...kept,defaults:{seconds:3}}).seconds,null,'never under 4 seconds');
 });
 
 test('the defaults written carry every key not chosen, leave out one made 未定, and drop what the model does not make',()=>{
