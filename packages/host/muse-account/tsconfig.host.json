@@ -62,6 +62,7 @@
     "src/image-family.ts",
     "src/generation-tools.ts",
     "src/video-batch.ts",
+    "src/video-workbench.ts",
     "src/video-project-tools.ts",
     "src/video-tools.ts",
     "src/generation-records.ts",

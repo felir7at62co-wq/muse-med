@@ -455,6 +455,11 @@ export interface MuseVideoBatchView {
   /** When the latest start or resume ran the batch; `started_at` for a batch written before this was kept. */
   readonly run_started_at: string
   readonly finished_at: string | null
+  /**
+   * For a batch named for a drama, once a shot was placed or sent without a place: how many shots have a place on the
+   * drama's workbench, how many were sent without one, and the first reason.
+   */
+  readonly workbench?: { readonly placed: number; readonly skipped: number; readonly reason?: string } | undefined
   /** Present only when one episode was asked for. */
   readonly shots?: readonly MuseVideoBatchShot[] | undefined
 }

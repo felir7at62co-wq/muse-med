@@ -14,11 +14,13 @@ export const PARAMS = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16'
 /**
  * A gateway whose jobs change as `decide` says when read; a done job gets one output and an exact cost of 100 fen per second.
  * @param decide - The change of a running job by its request key and how often it was read.
- * @returns The mocked client, the jobs by ID and every accepted submission with the jobs in flight at that moment.
+ * @returns The mocked client, the jobs by ID, every accepted submission with the jobs in flight at that moment, and the video
+ *   projects the batches' shots were placed on.
  */
 export function videoGateway(decide: (key: string, reads: number) => Partial<MuseGenerationJob> | undefined = () => ({ state: 'done' })) {
+  const workbench = videoProjects()
   const client = { videoEstimate: vi.fn<MuseGenerationClient['videoEstimate']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
-    job: vi.fn<MuseGenerationClient['job']>(), models: vi.fn<MuseGenerationClient['models']>() }
+    job: vi.fn<MuseGenerationClient['job']>(), models: vi.fn<MuseGenerationClient['models']>(), videoProject: workbench.call }
   const jobs = new Map<string, { key: string; reads: number; job: MuseGenerationJob }>()
   const submitted: Array<{ key: string; body: object; inFlight: number }> = []
   client.models.mockResolvedValue(MODELS)
@@ -45,5 +47,62 @@ export function videoGateway(decide: (key: string, reads: number) => Partial<Mus
     }
     return entry.job
   })
-  return { client, jobs, submitted }
+  return { client, jobs, submitted, projects: workbench.projects }
+}
+
+/** One fake video project: its name, and its episodes by number with their shots in order. */
+export interface FakeVideoProject {
+  readonly name: string
+  readonly episodes: Map<number, { readonly id: string; readonly shots: string[] }>
+}
+
+/**
+ * The gateway's video projects as workbench placing uses them: a project by name (making one that exists answers 409 with its
+ * ID), episodes by number, shots appended in order, and 404 for anything deleted.
+ * @returns The mocked call and the projects by ID.
+ */
+export function videoProjects() {
+  let made = 0
+  const next = (prefix: string) => `${prefix}_${(made += 1).toString(16).padStart(16, '0')}`
+  const projects = new Map<string, FakeVideoProject>()
+  const episodeOf = (id: unknown) =>
+    [...projects.values()].flatMap(project => [...project.episodes.values()]).find(episode => episode.id === id)
+  const missing = { status: 404, body: { code: 'not_found', reason: '没有这个项目' } }
+  const call = vi.fn<MuseGenerationClient['videoProject']>(async (method, path, body) => {
+    const fields = { ...body } as Record<string, unknown>
+    const [kind, id] = path.split('/')
+    if (method === 'POST' && path === 'projects') {
+      const taken = [...projects].find(([, project]) => project.name === fields['name'])
+      if (taken !== undefined) return { status: 409, body: { code: 'name_taken', reason: '你已经有一个同名项目', id: taken[0] } }
+      const project = next('pj')
+      projects.set(project, { name: String(fields['name']), episodes: new Map() })
+      return { status: 201, body: { id: project, name: fields['name'] } }
+    }
+    if (method === 'GET' && kind === 'projects') {
+      const project = projects.get(String(id))
+      return project === undefined ? missing
+        : { status: 200, body: { id, episodes: [...project.episodes].map(([number, episode]) => ({ id: episode.id, number })) } }
+    }
+    if (method === 'POST' && path === 'episodes') {
+      const project = projects.get(String(fields['project_id'])), number = Number(fields['number'])
+      if (project === undefined) return missing
+      if (project.episodes.has(number)) return { status: 409, body: { code: 'episode_taken', reason: `第 ${number} 集已经有了` } }
+      const episode = { id: next('ep'), shots: [] }
+      project.episodes.set(number, episode)
+      return { status: 201, body: { id: episode.id, number } }
+    }
+    if (method === 'GET' && kind === 'episodes') {
+      const episode = episodeOf(id)
+      return episode === undefined ? missing : { status: 200, body: { id, shots: episode.shots.map(shot => ({ id: shot })) } }
+    }
+    if (method === 'POST' && path === 'shots') {
+      const episode = episodeOf(fields['episode_id'])
+      if (episode === undefined) return missing
+      const shot = next('sh')
+      episode.shots.push(shot)
+      return { status: 201, body: { id: shot } }
+    }
+    throw new Error(`no fake for ${method} ${path}`)
+  })
+  return { call, projects }
 }

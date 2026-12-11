@@ -135,7 +135,8 @@ it('submits in plan order within the concurrency, follows every job to its end, 
   expect(keys(submitted, start.batch_id)).toEqual(['-1', '-2', '-3', '-4', '-5'])
   expect(Math.max(...submitted.map(item => item.inFlight))).toBe(2)
   expect(submitted[0]!.body).toEqual({ prompt: '第1集第1镜', duration_sec: 5, model: 'seedance-2.0', resolution: '720p', ratio: '9:16',
-    project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500 })
+    project: '雨夜', purpose: 'shot', episode: 1, expected_quote_fen: 500,
+    clip: { project_id: 'pj_0000000000000001', episode_id: 'ep_0000000000000002', shot_ids: ['sh_0000000000000003'] } })
   expect(client.submit.mock.calls.every(call => call[0] === 'video' && call[3])).toBe(true)
   expect(view).toMatchObject({ state: 'done', totals: { done: 5, running: 0, queued: 0 }, spent: { fen: 2300, yuan: '23.00', state: 'final' },
     estimate: { fen: 2300, cap_fen: 2438, stop_at_fen: 2438, guard: 'on' } })
@@ -892,4 +893,37 @@ it('stops on a shot refused for a failed portrait nobody confirmed, then names i
   await batches.start(again, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'done' })
   expect(confirmations(submitted, view.batch_id)).toEqual([['-1-r1', true], ['-2', true]])
+})
+
+it('lands each shot of a batch named for a drama on its workbench, and the same shots of a later batch on the same workbench shots', async () => {
+  const { client, submitted, projects } = gateway()
+  const { batches } = await setup(client)
+  const first = await settled(batches, (await started(batches, [episode('1', [5, 5]), episode('第二集', [4])])).batch_id)
+  expect(first.workbench).toEqual({ placed: 3, skipped: 0 })
+  const clipOf = (body: object) => (body as { clip?: { project_id: string; episode_id: string; shot_ids: string[] } }).clip
+  expect(submitted.map(item => clipOf(item.body))).toEqual([
+    { project_id: 'pj_0000000000000001', episode_id: 'ep_0000000000000002', shot_ids: ['sh_0000000000000003'] },
+    { project_id: 'pj_0000000000000001', episode_id: 'ep_0000000000000002', shot_ids: ['sh_0000000000000004'] },
+    { project_id: 'pj_0000000000000001', episode_id: 'ep_0000000000000005', shot_ids: ['sh_0000000000000006'] }])
+  const again = await settled(batches, (await started(batches, [episode('1', [5, 5, 5])])).batch_id)
+  expect(again.workbench).toEqual({ placed: 3, skipped: 0 })
+  expect(submitted.slice(3).map(item => clipOf(item.body)?.shot_ids))
+    .toEqual([['sh_0000000000000003'], ['sh_0000000000000004'], ['sh_0000000000000007']])
+  // Another drama's shots of the same labels land on that drama's own workbench.
+  const other = await batches.plan({ batchId: videoBatchId(undefined), project: '晴天', params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  expect((await settled(batches, (await batches.start(other, { sessionId: 'session-1', cwd: '/work' })).batch_id)).workbench).toEqual({ placed: 1, skipped: 0 })
+  expect(clipOf(submitted[6]!.body)).toEqual({ project_id: 'pj_0000000000000008', episode_id: 'ep_0000000000000009', shot_ids: ['sh_000000000000000a'] })
+  expect([...projects.values()].map(project => project.name)).toEqual(['雨夜', '晴天'])
+})
+
+it('sends a shot without a workbench place when its episode label names no number, and a batch without a drama asks nothing', async () => {
+  const { client, submitted } = gateway()
+  const { batches } = await setup(client)
+  const view = await settled(batches, (await started(batches, [episode('预告', [5])])).batch_id)
+  expect(view.workbench).toEqual({ placed: 0, skipped: 1, reason: '集名里读不出 1–9999 的集数，没记进工作台。' })
+  expect(submitted[0]!.body).not.toHaveProperty('clip')
+  const plain = await batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [5])] })
+  const done = await settled(batches, (await batches.start(plain, { sessionId: 'session-1', cwd: '/work' })).batch_id)
+  expect(done.workbench).toBeUndefined()
+  expect(client.videoProject).not.toHaveBeenCalled()
 })

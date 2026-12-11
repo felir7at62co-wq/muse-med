@@ -18,6 +18,7 @@ import type {
   MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
 import type { MuseVideoBatchActivities, MuseVideoBatchActivity } from './types.ts'
+import { MuseVideoWorkbench, type MuseWorkbenchPlace } from './video-workbench.ts'
 
 /** The gateway prices at most this many estimate entries per request. */
 const ESTIMATE_ITEMS = 200
@@ -68,6 +69,8 @@ const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
   refs: z.array(ref), files: z.array(z.string()), first_frame: ref.optional(), first_frame_file: z.string().optional(),
   duration_sec: z.number().positive(), estimate_fen: fen.nullable(), clip: clipPlace.exactOptional(),
+  /** Why the shot was sent without a workbench place although its batch names a drama; such a shot is not placed again. */
+  workbench: z.string().max(400).optional(),
   /** The gateway's most this shot can be charged, shared like its estimate; absent when the gateway gave no cap. */
   cap_fen: fen.nullable().optional(),
   state: z.enum(['queued', 'running', 'done', 'failed', 'uncertain']),
@@ -244,7 +247,7 @@ export type MuseVideoBatchSummary = Omit<MuseVideoBatchView, 'episodes' | 'shots
 
 /** Gateway calls, uploads, Session notices, limits and background ownership of the runner. */
 export interface MuseVideoBatchOptions {
-  readonly client: Pick<MuseGenerationClient, 'videoEstimate' | 'submit' | 'job' | 'models'>
+  readonly client: Pick<MuseGenerationClient, 'videoEstimate' | 'submit' | 'job' | 'models' | 'videoProject'>
   /** Folder holding one `<batch_id>.json` per batch. */
   readonly folder: string
   /** Most episodes in one batch. */
@@ -480,8 +483,17 @@ function batchView(record: MuseVideoBatchRecord, fallbackPercent: number, episod
   return { batch_id: rest.batch_id, state: rest.state, project: rest.project, params: rest.params,
     episodes: record.episodes.map(episodeRow), totals, estimate: rest.estimate, spent: rest.spent,
     ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, run_started_at: rest.run_started_at,
-    finished_at: rest.finished_at,
+    finished_at: rest.finished_at, ...workbenchOf(record),
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
+}
+
+/** How many shots of a batch named for a drama have a workbench place and how many were sent without one, once any was. */
+function workbenchOf(record: MuseVideoBatchRecord): Pick<MuseVideoBatchView, 'workbench'> {
+  const all = shotsOf(record).map(entry => entry.shot)
+  const placed = all.filter(shot => shot.clip !== undefined).length, skipped = all.filter(shot => shot.workbench !== undefined)
+  const reason = skipped[0]?.workbench
+  return record.project === null || placed + skipped.length === 0 ? {}
+    : { workbench: { placed, skipped: skipped.length, ...(reason === undefined ? {} : { reason }) } }
 }
 
 const CHINESE_DIGITS: Readonly<Record<string, number>> = {
@@ -1184,11 +1196,13 @@ export class MuseVideoBatches {
    */
   private async drive(record: MuseVideoBatchRecord, readBack: boolean): Promise<void> {
     const signal = this.lifetime.signal
+    const workbench = new MuseVideoWorkbench(async (method, path, body, callSignal) =>
+      await this.options.client.videoProject(method, path, body, callSignal))
     try {
       if (readBack) await this.readBack(record, signal)
       await this.uploadFiles(record, signal)
       for (;;) {
-        await this.fill(record, signal)
+        await this.fill(record, signal, workbench)
         if (!shotsOf(record).some(({ shot }) => shot.state === 'running')) break
         await this.tellStop(record)
         await sleep(this.options.pollMs, undefined, { signal })
@@ -1263,18 +1277,28 @@ export class MuseVideoBatches {
   }
 
   /** Submit queued shots in plan order until the concurrency is full, the batch stops or nothing is queued. */
-  private async fill(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
+  private async fill(record: MuseVideoBatchRecord, signal: AbortSignal, workbench: MuseVideoWorkbench): Promise<void> {
     while (record.stop === undefined) {
       const all = shotsOf(record)
       if (all.filter(({ shot }) => shot.state === 'running').length >= this.options.concurrency) return
       const next = all.find(({ shot }) => shot.state === 'queued')
       if (next === undefined) return
-      await this.submit(record, next.episode, next.shot, signal)
+      await this.submit(record, next.episode, next.shot, signal, workbench)
     }
   }
 
-  /** Submit one queued shot; its request is written to the file before it is sent and its answer as soon as it arrives. */
-  private async submit(record: MuseVideoBatchRecord, episode: EpisodeRecord, shot: ShotRecord, signal: AbortSignal): Promise<void> {
+  /**
+   * Submit one queued shot; its request is written to the file before it is sent and its answer as soon as it arrives. A shot
+   * of a batch named for a drama is first placed on the drama's workbench unless it has a place or was sent without one.
+   */
+  private async submit(record: MuseVideoBatchRecord, episode: EpisodeRecord, shot: ShotRecord, signal: AbortSignal,
+    workbench: MuseVideoWorkbench): Promise<void> {
+    if (record.project !== null && shot.clip === undefined && shot.workbench === undefined) {
+      const placing = await workbench.place({ project: record.project, episode: episodeNumber(episode.episode).episode,
+        seconds: shot.duration_sec, prompt: shot.prompt, params: record.params, earlier: this.earlierPlace(record, episode, shot) }, signal)
+      if ('place' in placing) shot.clip = { ...placing.place, shot_ids: [...placing.place.shot_ids] }
+      else shot.workbench = placing.skipped
+    }
     const { params } = record
     const refs = [...shot.refs, ...(shot.uploaded?.refs ?? [])]
     const first = shot.first_frame ?? shot.uploaded?.first_frame
@@ -1314,6 +1338,20 @@ export class MuseVideoBatches {
         ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }) })
     }
     await this.flush(record)
+  }
+
+  /** The workbench shot of the newest batch shot of this drama, episode label and shot label that was placed on one shot. */
+  private earlierPlace(record: MuseVideoBatchRecord, episode: EpisodeRecord, shot: ShotRecord): MuseWorkbenchPlace | undefined {
+    for (const other of [...this.records.values()].sort(newestFirst)) {
+      if (other.project !== record.project) continue
+      const same = other.episodes.find(each => each.episode === episode.episode)?.shots
+        .find(each => each !== shot && each.shot === shot.shot && each.clip?.shot_ids.length === 1)
+      const [only] = same?.clip?.shot_ids ?? []
+      if (same?.clip !== undefined && only !== undefined) {
+        return { project_id: same.clip.project_id, episode_id: same.clip.episode_id, shot_ids: [only] }
+      }
+    }
+    return undefined
   }
 
   /** Read every in-flight job once; a read that fails is tried again at the next poll. */
