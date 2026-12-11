@@ -75,8 +75,13 @@ describe('connector fill-in cards', () => {
     expect(await f.cards.save(agent, CARD, 'another-token-5678', undefined)).toMatchObject({ status: 'saved', card: { tail: '1234' } })
     expect(f.client.saveToken).toHaveBeenCalledOnce()
 
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: '存好了' }], source: { kind: 'user' } }))
+    // Nothing was running, so the save started the next turn itself: the person types nothing to go on.
     await agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(3)
+    // The notice itself started that turn, so the step adds no second one.
+    expect(JSON.stringify(f.adapter.requests[2]!.messages)).toContain('之前要是有一步因为 token 没填或失效没做成，现在接着做')
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'muse-connector-card'))
+      .toHaveLength(1)
     agent.followup(createUserMessage({ content: [{ type: 'text', text: '谢谢' }], source: { kind: 'user' } }))
     await agent.whenIdle()
     const notices = f.adapter.requests.map(request => request.messages.filter(message => message.role === 'user'
@@ -85,7 +90,8 @@ describe('connector fill-in cards', () => {
     const notice = agent.session.snapshotEvents().find((event): event is SessionEvent<'user/message'> => event.type === 'user/message'
       && event.data.source.kind === 'muse-connector-card')
     expect(notice?.data.source).toMatchObject({ form: 'notice', summary: '用户在填写卡里存了连接器 token' })
-    expect(notice?.data.content).toEqual([{ type: 'text', text: '用户在填写卡里存了连接器 token。token 没有经过你：不要向用户要，也不要复述。\n消耗：已连接，尾号 1234。' }])
+    expect(notice?.data.content).toEqual([{ type: 'text', text: '用户在填写卡里存了连接器 token。token 没有经过你：不要向用户要，也不要复述。\n消耗：已连接，尾号 1234。\n'
+      + '之前要是有一步因为 token 没填或失效没做成，现在接着做，不用再问用户；上面说 token 还是不能用，就照实告诉用户。没有要接着做的事，就简单说一句存好了。' }])
     expect(JSON.stringify(agent.session.snapshotEvents())).not.toContain(TOKEN)
     expect(JSON.stringify(f.adapter.requests)).not.toContain(TOKEN)
   })
@@ -123,7 +129,7 @@ describe('connector fill-in cards', () => {
   })
 
   it('shares one save between calls for the same card while it runs', async () => {
-    const f = await fixture({ replies: cardTurn() })
+    const f = await fixture({ replies: [...cardTurn(), textResponse('这个 token 不能用，请换一个。')] })
     const agent = await showCard(f)
     let release!: () => void
     f.client.saveToken.mockImplementationOnce(async (connector) => { await new Promise<void>((resolve) => { release = resolve }); return { id: connector, state: 'expired', reason: '对方说 token 无效或已过期' } })
@@ -134,10 +140,14 @@ describe('connector fill-in cards', () => {
     expect(await second).toBe(await first)
     expect(await first).toEqual({ status: 'saved', card: { connector: 'nexus', status: 'expired', reason: '对方说 token 无效或已过期', tail: '1234' } })
     expect(f.client.saveToken).toHaveBeenCalledOnce()
+    // One save, one turn: the model hears at once that the token it was given does not work.
+    await agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(3)
+    expect(JSON.stringify(f.adapter.requests[2]!.messages)).toContain('消耗：存上了，但对方说 token 无效或已过期')
   })
 
   it('keeps a 剧变 account token on this computer and records what its copy to the gateway found', async () => {
-    const f = await fixture({ jubian: true, replies: cardTurn('jubian') })
+    const f = await fixture({ jubian: true, replies: [...cardTurn('jubian'), textResponse('剧变 token 存好了，我接着做。')] })
     const agent = await showCard(f, 'jubian')
     f.latest.mockResolvedValueOnce({ state: 'failed', code: 'unavailable', reason: '网关停了' })
     expect(await f.cards.save(agent, CARD, TOKEN, undefined)).toEqual({ status: 'saved', card: { connector: 'jubian', status: 'saved-here', reason: '网关停了', tail: '1234' } })
@@ -145,6 +155,18 @@ describe('connector fill-in cards', () => {
     expect(f.client.saveToken).not.toHaveBeenCalled()
     const event = agent.session.snapshotEvents().find(entry => entry.type === 'muse-account/connector-card')
     expect(event?.data).toEqual({ callId: CARD, connector: 'jubian', status: 'saved-here', reason: '网关停了', tail: '1234' })
+    await agent.whenIdle()
+  })
+
+  it('leaves a running turn to hear about the card at its next step instead of starting another', async () => {
+    const f = await fixture({ replies: cardTurn() })
+    const agent = await showCard(f)
+    vi.spyOn(agent, 'status', 'get').mockReturnValue('running')
+    expect(await f.cards.save(agent, CARD, TOKEN, undefined)).toMatchObject({ status: 'saved', card: { status: 'ready' } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(f.adapter.requests).toHaveLength(2)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source.kind === 'muse-connector-card')).toBe(false)
+    expect(f.ctx.sessionProjections.snapshot(agent.session, ['museConnectorCards'])).toBeDefined()
   })
 
   it('reports the local store failing without the token', async () => {
@@ -180,7 +202,8 @@ describe('connector fill-in cards', () => {
   it('reports a notice only while a step enters, and not after a rejection or cancellation', async () => {
     const f = await fixture({ replies: cardTurn() })
     const agent = await showCard(f)
-    await f.cards.save(agent, CARD, TOKEN, undefined)
+    // A card saved while a turn runs: it waits for the next step's notice.
+    agent.session.append('muse-account/connector-card', { callId: CARD, connector: 'nexus', status: 'ready', tail: '1234' })
     const prepare = (signal = new AbortController().signal, decision: PreStepDecision = { kind: 'enter', messages: [] }) =>
       agentEvents(f.ctx, agent).waterfall('agent/pre-step', { messages: [], turn: 3, step: 1, signal, modelSelection }, async () => decision)
     expect(await prepare(undefined, { kind: 'reject' })).toEqual({ kind: 'reject' })

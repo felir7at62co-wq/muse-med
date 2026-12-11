@@ -2,12 +2,14 @@
  * Connector token fill-in cards. `muse_connector_token` shows a card with its `card` action; the person types the token
  * into it, and the card's Remote stores it the way a token sent in the conversation is stored. The token goes from the
  * person's screen to the gateway without entering the Session: the Session records the connector, what the gateway's
- * test found and the token's last four characters, and the next model step receives a notice that reports them.
+ * test found and the token's last four characters, and the next model step receives a notice that reports them. When
+ * nothing is running, the save itself starts that step, so the work that waited for the token goes on without the person
+ * typing anything.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import {
   CONNECTOR_NAMES, connectorTokenTail, MIN_CONNECTOR_TOKEN_LENGTH, MUSE_CONNECTORS, normalizeConnectorToken, type MuseConnectorId,
 } from '@deepseek-ai/dsh-muse-connector-token-mask'
@@ -22,6 +24,9 @@ export const CONNECTOR_CARD_KIND = 'muse_connector_card'
 const NOTICE = 'muse-connector-card'
 const NOTICE_SUMMARY = '用户在填写卡里存了连接器 token'
 const NOTICE_PREAMBLE = '用户在填写卡里存了连接器 token。token 没有经过你：不要向用户要，也不要复述。'
+/** The last paragraph of the notice that starts a turn of its own because nothing was running. */
+const RESUME_TEXT = '之前要是有一步因为 token 没填或失效没做成，现在接着做，不用再问用户；上面说 token 还是不能用，就照实告诉用户。'
+  + '没有要接着做的事，就简单说一句存好了。'
 
 /** What storing one token did; it never holds the token. */
 export type ConnectorTokenStored =
@@ -187,6 +192,25 @@ function cardFailure(code: string): MuseConnectorCardFailure {
 }
 
 /**
+ * The notice of saved cards the model has not heard about yet.
+ * @param state - The card projection of one Session.
+ * @param close - A last paragraph, for a notice that starts a turn of its own.
+ * @returns The notice, or undefined when every saved card was already reported.
+ */
+function savedCardsNotice(state: ConnectorCardState, close?: string): UserMessage | undefined {
+  const pending = Object.entries(state.pending)
+  if (pending.length === 0) return undefined
+  const lines = pending.flatMap(([callId]) => {
+    const card = Object.hasOwn(state.view.cards, callId) ? state.view.cards[callId] : undefined
+    return card === undefined ? [] : [connectorCardSentence(card)]
+  })
+  return createUserMessage({
+    source: { kind: NOTICE, through: SessionSeq(Math.max(...pending.map(([, seq]) => seq))), form: 'notice', summary: NOTICE_SUMMARY },
+    content: [{ type: 'text', text: [NOTICE_PREAMBLE, ...lines, ...close === undefined ? [] : [close]].join('\n') }],
+  })
+}
+
+/**
  * Register the card projection and the notice of saved cards before each model step.
  * @param ctx - Host context with `sessionProjections`.
  * @param store - Where a token is stored, shared with the conversation path.
@@ -198,17 +222,10 @@ export async function mountMuseConnectorCards(ctx: Context, store: ConnectorToke
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
-    const state = handle.stateOf(agent.session)
-    const pending = Object.entries(state.pending)
-    if (pending.length === 0) return decision
-    const lines = pending.flatMap(([callId]) => {
-      const card = Object.hasOwn(state.view.cards, callId) ? state.view.cards[callId] : undefined
-      return card === undefined ? [] : [connectorCardSentence(card)]
-    })
-    return { ...decision, messages: [...decision.messages, createUserMessage({
-      source: { kind: NOTICE, through: SessionSeq(Math.max(...pending.map(([, seq]) => seq))), form: 'notice', summary: NOTICE_SUMMARY },
-      content: [{ type: 'text', text: [NOTICE_PREAMBLE, ...lines].join('\n') }],
-    })] }
+    const notice = savedCardsNotice(handle.stateOf(agent.session))
+    // A notice that started this turn is already among the step's messages; a card saved since then waits for the next step.
+    if (notice === undefined || decision.messages.some(message => message.source.kind === NOTICE)) return decision
+    return { ...decision, messages: [...decision.messages, notice] }
   }, { prepend: true })
 
   const save = async (agent: Agent, callId: ToolCallId, token: string, user: number | undefined): Promise<MuseConnectorCardResult> => {
@@ -226,6 +243,10 @@ export async function mountMuseConnectorCards(ctx: Context, store: ConnectorToke
     const saved = { connector: card.connector, status: stored.state === 'saved' ? stored.status : 'saved-here' as const,
       ...reason, ...tail === undefined ? {} : { tail } }
     agent.session.append('muse-account/connector-card', { callId, ...saved })
+    // Nothing running: the notice itself starts the next turn and asks for the step that waited. Mid-turn, the notice
+    // reaches the next step as it is.
+    const notice = agent.status === 'idle' ? savedCardsNotice(handle.stateOf(agent.session), RESUME_TEXT) : undefined
+    if (notice !== undefined) agent.followup(notice)
     return { status: 'saved', card: saved }
   }
 

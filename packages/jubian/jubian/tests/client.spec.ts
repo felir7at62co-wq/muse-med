@@ -2,12 +2,16 @@ import { describe, expect, it, vi } from 'vitest'
 import { JubianClient } from '../src/client.ts'
 import { JubianError } from '../src/error.ts'
 
-// What a caller is told when no usable token is there: where the user saves one.
-const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under '
-  + 'Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian), '
-  + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"'
-const MISSING_ZH = '还没保存剧变 token，请到 设置 → 连接 → 连接器 → 剧变 填写'
-const INVALID_ZH = '剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写'
+// What a caller is told when no usable token is there: where the user saves one, that no file is edited, and that the
+// failed step goes on once it is saved.
+const SIGN_IN = 'Jubian login is unavailable or expired. Tell the user plainly that the 剧变 token stopped working '
+  + 'and that a new one goes right here: show a card in the chat for it (a request_secret tool with the connection "jubian", '
+  + 'or the card of muse_connector_token with the connector "jubian", whichever is offered), or they save it under '
+  + 'Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian). No file needs editing and nothing restarts: '
+  + 'the next 剧变 call reads the saved token, so carry on with the step that failed once it is saved. '
+  + 'When this comes right after the user saved a new token, that token is wrong or already expired: say so and ask for a fresh one'
+const MISSING_ZH = '还没保存剧变 token：在对话里的填写卡里贴上，或到 设置 → 连接 → 连接器 → 剧变 填写，存好马上生效，不用改文件'
+const INVALID_ZH = '剧变 token 用不了了（过期了或者不完整）：在对话里的填写卡里贴一个新的，或到 设置 → 连接 → 连接器 → 剧变 重新填写，存好马上生效，不用改文件。新 token 的取法：在浏览器里登录剧变，按 F12，到「应用程序」→「Cookie」里复制 Admin-Token 的值'
 const REJECTED = `Jubian rejected the saved credential (${INVALID_ZH})`
 
 const TOKEN = 'eyJhbGci.payload.sig'

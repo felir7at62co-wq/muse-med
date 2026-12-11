@@ -32,15 +32,15 @@ it.each([
   const transport = vi.fn<typeof fetch>(async () => new Response('private remote text', { status }))
   const client = new JubianClient({ credential: async () => 'fixture', fetch: transport })
   const detail = status === 401
-    ? 'HTTP 401; Jubian rejected the saved credential (剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写)'
+    ? 'HTTP 401; Jubian rejected the saved credential (剧变 token 用不了了（过期了或者不完整）：在对话里的填写卡里贴一个新的，或到 设置 → 连接 → 连接器 → 剧变 重新填写，存好马上生效，不用改文件。新 token 的取法：在浏览器里登录剧变，按 F12，到「应用程序」→「Cookie」里复制 Admin-Token 的值)'
     : `HTTP ${status}`
   await expect(catalogMethod(client, { method: 'auth' })).rejects.toMatchObject({ code, detail })
   expect(transport).toHaveBeenCalledTimes(1)
 })
 
 it.each([
-  ['', 'no Jubian token is stored (还没保存剧变 token，请到 设置 → 连接 → 连接器 → 剧变 填写)'],
-  ['invalid whitespace', 'cannot be used as a bearer token (剧变 token 无效，请到 设置 → 连接 → 连接器 → 剧变 重新填写)'],
+  ['', 'no Jubian token is stored (还没保存剧变 token：在对话里的填写卡里贴上，或到 设置 → 连接 → 连接器 → 剧变 填写，存好马上生效，不用改文件)'],
+  ['invalid whitespace', 'cannot be used as a bearer token (剧变 token 用不了了（过期了或者不完整）：在对话里的填写卡里贴一个新的，或到 设置 → 连接 → 连接器 → 剧变 重新填写，存好马上生效，不用改文件。新 token 的取法：在浏览器里登录剧变，按 F12，到「应用程序」→「Cookie」里复制 Admin-Token 的值)'],
 ])('distinguishes local credential failures without contacting the provider', async (value, reason) => {
   const transport = vi.fn<typeof fetch>()
   const client = new JubianClient({ credential: async () => value, fetch: transport })
