@@ -576,7 +576,10 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   proxy.on('error',()=>{if(res.destroyed)return;if(!res.headersSent)reply(res,503,'工作间暂时不可用，请稍后刷新。');else res.destroy();});req.on('aborted',()=>stream.destroy());res.on('close',()=>{cancelExpiry();clearInterval(activity);const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);upstreamResponse?.destroy();proxy.destroy();});if(bufferedBody)proxy.end(bufferedBody);else req.pipe(proxy);
  }catch(e){if(!res.headersSent)reply(res,e.status||503,e.status===413?'请求内容过大':'工作间正在准备或暂时繁忙，请稍后刷新。',{'content-type':'text/plain; charset=utf-8','retry-after':'10'});else res.destroy();}});
  server.on('upgrade',async(req,socket,head)=>{
-  const reject=code=>socket.end(`HTTP/1.1 ${code} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);const s=session(req);
+  // A peer can disconnect while an upgrade is being refused, before a relay owns the socket.
+  socket.on('error',()=>socket.destroy());
+  if(socket.destroyed||!socket.writable)return;
+  const reject=code=>{if(!socket.destroyed&&socket.writable)socket.end(`HTTP/1.1 ${code} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);};const s=session(req);
   // Without a login: at most desktopRefusedRatePerMinute refusals per source address, then 429. A desktop's connection is told `rejected` so every released tunnel stops reconnecting.
   if(!s){if(!rate(req,'refused-upgrade',desktopRefusedRatePerMinute)){socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}if(workspaceMode==='desktop'&&originOK(req,true)&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.refuse(req,socket,head,'login-invalid');return;}reject(401);return;}if(!originOK(req,true)){reject(403);return;}if(!req.url.startsWith('/')||req.url.startsWith('//')){reject(400);return;}
   if(workspaceMode==='desktop'&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.control(req,socket,head,s);return;}
