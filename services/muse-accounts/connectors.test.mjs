@@ -53,27 +53,33 @@ async function upstream(t){
  return {state,base};
 }
 
-async function gateway(t,{keyMode=0o600,configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams,billing,bases={}}={}){
- const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));t.after(()=>rm(dir,{recursive:true,force:true}));
- const keyFile=join(dir,'connector.key');await writeFile(keyFile,Buffer.alloc(32,7).toString('hex'));await chmod(keyFile,keyMode);
+async function gateway(t,{keyMode=0o600,keyContent=Buffer.alloc(32,7).toString('hex'),configured=true,readsPerMinute=60,now=Date.now,plaintextAllowed=['nexus','drama-shell'],exams,billing,bases={}}={}){
+ const dir=await mkdtemp(join(tmpdir(),'muse-connectors-'));let server,store;
+ t.after(async()=>{
+  if(server?.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  await store?.close();await rm(dir,{recursive:true,force:true});
+ });
+ const keyFile=join(dir,'connector.key');await writeFile(keyFile,keyContent);await chmod(keyFile,keyMode);
  const up=await upstream(t);
- const store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});t.after(()=>store.close());
+ store=await openConnectorStore({dir:join(dir,'connectors'),keyFile:configured?keyFile:undefined,now});
  // The fake upstreams are plain http on loopback, so the tests name both connectors as allowed unless a test says otherwise.
  const connectors=createConnectors({store,upstreams:createConnectorUpstreams({nexusBase:up.base+'/nexus',shellBase:up.base+'/shell',timeoutMs:5000,pageSize:2}),
   bases:{nexus:up.base+'/nexus','drama-shell':up.base+'/shell',...bases},plaintextAllowed,readsPerMinute,now,exams,billing});
  const session={id:ACCOUNT,token:'session-token'},bodies=[];
- const server=http.createServer(async(req,res)=>{
+ server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await connectorRoute(req,res,{path,session,currentSession:()=>session,connectors})){res.writeHead(418);res.end();}
  });
- const base=await listen(server);t.after(()=>{server.closeAllConnections();server.close();});
+ const base=await listen(server);
  const call=async(path,init)=>{const response=await fetch(base+path,init);const text=await response.text();bodies.push(text);return {status:response.status,body:text?JSON.parse(text):undefined};};
  const put=(connector,token)=>call('/api/muse/connectors/'+connector+'/token',{method:'PUT',body:JSON.stringify({token}),headers:{'content-type':'application/json'}});
  return {dir,store,up,call,put,bodies};
 }
 
 test('connectors answer 503 when no usable key file is set',async t=>{
- for(const options of [{configured:false},{keyMode:0o644}]){
+ const unusable=[{configured:false},{keyContent:'malformed'}];
+ if(process.platform!=='win32')unusable.push({keyMode:0o644});
+ for(const options of unusable){
   const f=await gateway(t,options);
   const reply=await f.call('/api/muse/connectors');assert.equal(reply.status,503);assert.equal(reply.body.code,'connector_not_configured');
  }
@@ -87,6 +93,8 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
   const file=join(dir,name);await writeFile(file,content,{mode:0o600});assert.equal((await readConnectorKey(file)).length,32);
  }
  const short=join(dir,'short');await writeFile(short,'abc',{mode:0o600});await assert.rejects(readConnectorKey(short),/32 bytes/);
+ await assert.rejects(readConnectorKey(dir),/regular file/);
+ if(process.platform==='win32')return;
  // systemd credentials arrive as 0440 (the ACL mask shows as group read); only inside the credentials directory is that accepted.
  const credentials=join(dir,'credentials');await mkdir(credentials);const handed=join(credentials,'connector-key');
  await writeFile(handed,Buffer.alloc(32,4));await chmod(handed,0o440);
