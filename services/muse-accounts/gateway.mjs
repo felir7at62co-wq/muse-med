@@ -180,9 +180,9 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  // Why session() refused a request, kept with the request: `reason` for logRefused, `code` for the 401 body's `error.reason`.
  const refusals=new WeakMap(),refusedClients=new Map();
  // One line per refused client (token fingerprint, else address) per hour and at most 1000 clients an hour, so a client polling with a dead sign-in can be found.
- function logRefused(req,path){
+ function logRefused(req,path,why='unknown'){
   const time=now();for(const [key,at] of refusedClients)if(time-at>=3_600_000)refusedClients.delete(key);
-  const {token,reason='unknown'}=refusals.get(req)??{},printable=(value,max)=>String(value??'-').replace(/[^\x20-\x7e]/g,'?').slice(0,max);
+  const {token,reason=why}=refusals.get(req)??{},printable=(value,max)=>String(value??'-').replace(/[^\x20-\x7e]/g,'?').slice(0,max);
   const client=token?createHash('sha256').update(token).digest('hex').slice(0,10):null,from=printable(req.headers['x-real-ip']||req.socket.remoteAddress,64),key=client??'address '+from;
   if(refusedClients.has(key)||refusedClients.size>=1000)return;
   refusedClients.set(key,time);
@@ -591,9 +591,14 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   proxy.on('error',()=>{if(res.destroyed)return;if(!res.headersSent)reply(res,503,'工作间暂时不可用，请稍后刷新。');else res.destroy();});req.on('aborted',()=>stream.destroy());res.on('close',()=>{cancelExpiry();clearInterval(activity);const active=httpStreams.get(s.token);active?.delete(stream);if(active?.size===0)httpStreams.delete(s.token);upstreamResponse?.destroy();proxy.destroy();});if(bufferedBody)proxy.end(bufferedBody);else req.pipe(proxy);
  }catch(e){if(!res.headersSent)reply(res,e.status||503,e.status===413?'请求内容过大':'工作间正在准备或暂时繁忙，请稍后刷新。',{'content-type':'text/plain; charset=utf-8','retry-after':'10'});else res.destroy();}});
  server.on('upgrade',async(req,socket,head)=>{
+  // A write to a peer that has already gone (EPIPE, ECONNRESET) is an 'error' event; with no listener it ends the whole gateway (12-11 09:28).
+  socket.on('error',()=>socket.destroy());
   const reject=code=>socket.end(`HTTP/1.1 ${code} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);const s=session(req);
-  // Without a login: at most desktopRefusedRatePerMinute refusals per source address, then 429. A desktop's connection is told `rejected` so every released tunnel stops reconnecting.
-  if(!s){if(!rate(req,'refused-upgrade',desktopRefusedRatePerMinute)){socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}if(workspaceMode==='desktop'&&originOK(req,true)&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.refuse(req,socket,head,'login-invalid');return;}reject(401);return;}if(!originOK(req,true)){reject(403);return;}if(!req.url.startsWith('/')||req.url.startsWith('//')){reject(400);return;}
+  // A refused upgrade leaves one line per client an hour, as a refused request does: a desktop told to stop is otherwise invisible here.
+  const upgradePath=()=>{try{return new URL(req.url,publicOrigin).pathname;}catch{return '-';}};
+  if(!s)logRefused(req,upgradePath());
+  // Without a login: at most desktopRefusedRatePerMinute refusals per source address, then 429. A desktop's connection is told `rejected`, which pauses its reconnecting.
+  if(!s){if(!rate(req,'refused-upgrade',desktopRefusedRatePerMinute)){socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}if(workspaceMode==='desktop'&&originOK(req,true)&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.refuse(req,socket,head,'login-invalid');return;}reject(401);return;}if(!originOK(req,true)){logRefused(req,upgradePath(),'origin not allowed');reject(403);return;}if(!req.url.startsWith('/')||req.url.startsWith('//')){reject(400);return;}
   if(workspaceMode==='desktop'&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.control(req,socket,head,s);return;}
   if(workspaceMode==='desktop'&&!new URL(req.url,publicOrigin).searchParams.has('muse_admin')){
    let mount;try{mount=desktopRoute(req.url);}catch(error){reject(400);return;}

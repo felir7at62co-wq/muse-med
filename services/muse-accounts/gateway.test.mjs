@@ -182,3 +182,19 @@ test('MUSE_SELF_REGISTRATION=closed refuses /register while existing accounts st
  const signedIn=await req('/login',{method:'POST',headers:{origin},body:'username=alice&password=password'});
  assert.equal(signedIn.status,303);assert.match(signedIn.headers.get('set-cookie')??'',/=/);
 });
+test('a WebSocket upgrade whose peer is gone when the gateway answers does not end the gateway, and its refusal is logged',async t=>{
+ const {createAccountServer}=await import('./gateway.mjs');const dir=await mkdtemp(join(tmpdir(),'muse-upgrade-epipe-'));t.after(()=>rm(dir,{recursive:true,force:true}));const store=await openStore(join(dir,'accounts'));
+ const origin='https://muse.test',server=createAccountServer({store,runtime:{ensure:async()=>{throw Error('No tenant needed');}},publicOrigin:origin});
+ // The gateway's own listener runs after this one and installs its socket listeners before its first await; the error comes on the next turn, as an EPIPE from a refusal written to a closed peer does.
+ const logged=[];t.mock.method(console,'error',line=>{logged.push(String(line));});
+ const failed=[];server.prependListener('upgrade',(_req,socket)=>setImmediate(()=>{try{socket.emit('error',Object.assign(Error('write EPIPE'),{code:'EPIPE',errno:-32,syscall:'write'}));}catch(error){failed.push(error);}}));
+ const base=await listen(server);t.after(()=>new Promise(r=>server.close(r)));
+ const socket=net.connect(server.address().port,'127.0.0.1');t.after(()=>socket.destroy());
+ let answer='';socket.on('data',data=>{answer+=data.toString();});socket.on('error',()=>{});const closed=new Promise(resolve=>socket.once('close',resolve));
+ socket.write(`GET /ws HTTP/1.1\r\nHost: muse.test\r\nOrigin: ${origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`);
+ await closed;
+ assert.match(answer,/^HTTP\/1\.1 401 /);
+ assert.deepEqual(failed,[]);
+ assert.ok(logged.some(line=>line.startsWith('[muse-accounts] refused /ws (')&&line.includes('for a client without a sign-in from 127.0.0.1')),'a refused upgrade is logged like a refused request');
+ const page=await fetch(base+'/login');assert.equal(page.status,200);await page.body?.cancel();
+});

@@ -289,9 +289,19 @@ test('a tunnel is logged up and down with its reason and never with the computer
  ws.send(JSON.stringify({type:'connect',version:1,deviceId,deviceName:'隐私电脑名',platform:'darwin'}));
  assert.equal(JSON.parse((await ready)[0].toString()).type,'ready');
  assert.equal((await once(ws,'close'))[0],1006,'the server ends a silent tunnel without a close frame');
- assert.ok(lines.includes(`[muse-accounts] desktop up account=a1b2c3d4e5f60718 device=${deviceId} platform=darwin online=1`));
+ assert.ok(lines.includes(`[muse-accounts] desktop up account=a1b2c3d4e5f60718 device=${deviceId} platform=darwin from=127.0.0.1 online=1`));
  assert.ok(lines.some(line=>line.startsWith(`[muse-accounts] desktop down account=a1b2c3d4e5f60718 device=${deviceId} reason=pong-timeout up=`)));
  assert.ok(!lines.some(line=>line.includes('隐私电脑名')));
+});
+
+test('a tunnel another connection of the same computer replaces is logged with where the newcomer came from',async t=>{
+ const {open,lines}=await bareRelay(t),deviceId=randomUUID();
+ const hello=async ws=>{const answer=once(ws,'message');ws.send(JSON.stringify({type:'connect',version:1,deviceId,platform:'linux'}));return JSON.parse((await answer)[0].toString());};
+ const first=await open();assert.equal((await hello(first)).type,'ready');
+ const told=once(first,'message');
+ const second=await open({headers:{'x-real-ip':'203.0.113.7'}});assert.equal((await hello(second)).type,'ready');
+ assert.deepEqual(JSON.parse((await told)[0].toString()),{type:'rejected',reason:'device-replaced'});
+ assert.ok(lines.some(line=>line.startsWith(`[muse-accounts] desktop down account=a1b2c3d4e5f60718 device=${deviceId} reason=replaced-by:203.0.113.7 up=`)));
 });
 
 test('malformed or failing control messages close with codes that keep the tunnel reconnecting',async t=>{

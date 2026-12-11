@@ -14,6 +14,8 @@ function publicHeaders(headers) {
  }
  return result;
 }
+/** Where a connection came from, for logs: the address nginx passed on, else the socket's; printable ASCII only. */
+const addressOf=req=>String(req.headers['x-real-ip']||req.socket?.remoteAddress||'-').replace(/[^\x20-\x7e]/g,'?').slice(0,64);
 /** Close frame texts of the coded closes: a tunnel that gets one reconnects, only a `rejected` frame with 1008 ends it. */
 const CLOSE_TEXT={1007:'Invalid control message',1011:'Desktop message failed',1012:'Service restarting',1013:'Try again later'};
 function send(ws,value) {
@@ -92,7 +94,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
     await send(desktop.ws,{type:'rejected',reason:'device-not-allowed'}).catch(()=>{});disconnect(desktop,'rejected:device-not-allowed');return;
    }
    const account=accountDesktops(desktop.accountId)??new Map(),existing=account.get(msg.deviceId);
-   if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing,'replaced');}
+   if(existing&&existing!==desktop){await send(existing.ws,{type:'rejected',reason:'device-replaced'}).catch(()=>{});disconnect(existing,`replaced-by:${desktop.from}`);}
    desktop.deviceId=msg.deviceId;desktop.name=name;desktop.platform=platform;
    account.set(msg.deviceId,desktop);desktops.set(desktop.accountId,account);
    try{await store.bindDesktop(desktop.accountId,{id:msg.deviceId,name,platform,lastSeenAt:now()},{maxDevices,online:id=>id!==msg.deviceId&&!!active({id:desktop.accountId},id)});}
@@ -100,7 +102,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
     disconnect(desktop,'registration-failed',1013);return;}
    if(closed||desktop.ws.readyState!==WebSocket.OPEN||accountDesktops(desktop.accountId)?.get(msg.deviceId)!==desktop||!validSession(desktop.session)){disconnect(desktop,'closed-during-registration');return;}
    desktop.ready=true;clearTimeout(desktop.handshake);desktop.upAt=now();
-   console.log(`[muse-accounts] desktop up account=${desktop.accountId} device=${msg.deviceId} platform=${platform} online=${[...account.values()].filter(online).length}`);
+   console.log(`[muse-accounts] desktop up account=${desktop.accountId} device=${msg.deviceId} platform=${platform} from=${desktop.from} online=${[...account.values()].filter(online).length}`);
    desktop.heartbeat=setInterval(()=>{
     if(desktop.pongDeadline)return;
     if(desktop.ws.readyState!==WebSocket.OPEN){disconnect(desktop,'socket-not-open');return;}
@@ -162,7 +164,7 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
  function control(req,socket,head,session) {
   if(closed){socket.destroy();return;}
   wss.handleUpgrade(req,socket,head,ws=>{
-   const desktop={ws,session,accountId:session.id,ready:false,requests:new Map()};
+   const desktop={ws,session,accountId:session.id,ready:false,requests:new Map(),from:addressOf(req)};
    desktop.handshake=setTimeout(()=>disconnect(desktop,'handshake-timeout'),ackTimeoutMs);desktop.handshake.unref();
    desktop.cancelExpiry=scheduleSessionExpiry(session.expiry,()=>disconnect(desktop,'session-expired'),{now,current:sessionExpiry&&(()=>sessionExpiry(session))});
    ws.on('message',bytes=>{
@@ -173,11 +175,11 @@ export function createDesktopRelay({store,validSession,sessionExpiry,publicOrigi
    ws.on('pong',()=>{clearTimeout(desktop.pongDeadline);desktop.pongDeadline=undefined;});
   });
  }
- /** Finish the handshake only to tell a desktop that its login is not valid: one `{type:'rejected', reason}` frame, then close 1008. Every released tunnel stops reconnecting on that frame. */
+ /** Finish the handshake only to tell a desktop that its login is not valid: one `{type:'rejected', reason}` frame, then close 1008. A tunnel pauses reconnecting on that frame: older ones stop, current ones try again after their rejected wait. */
  function refuse(req,socket,head,reason) {
   if(closed){socket.destroy();return;}
   wss.handleUpgrade(req,socket,head,ws=>{
-   console.log(`[muse-accounts] desktop refused reason=${reason}`);
+   console.log(`[muse-accounts] desktop refused reason=${reason} from=${addressOf(req)}`);
    const deadline=setTimeout(()=>ws.terminate(),ackTimeoutMs);deadline.unref();
    ws.on('close',()=>clearTimeout(deadline));ws.on('error',()=>clearTimeout(deadline));
    void send(ws,{type:'rejected',reason}).catch(()=>{}).finally(()=>ws.close(1008,'Login is not valid'));
