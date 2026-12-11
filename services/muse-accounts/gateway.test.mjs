@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import {EventEmitter} from 'node:events';
-import {mkdtemp,writeFile,rm,stat,symlink} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,stat,symlink,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir as systemTmpdir} from 'node:os';
 import {realpathSync as realpathOfTmpdir} from 'node:fs';
@@ -82,7 +82,7 @@ test('a signed-out desktop model call is marked as an ended sign-in, not a suppl
  const ended=await call(token);assert.equal(ended.status,401);assert.equal(ended.headers.get('x-muse-auth'),'session');await ended.text();
 });
 test('gateway CLI starts through a release directory symlink and serves video projects',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'muse-cli-'));let child,closed;
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'muse-cli-')));let child,closed;
  try{
   const link=join(dir,'current'),accountFile=join(dir,'accounts.json'),origin='https://muse.test';
   const store=await openStore(accountFile);await store.create('editor','pw');
@@ -104,6 +104,7 @@ test('gateway CLI starts through a release directory symlink and serves video pr
    child.once('error',error=>{clearTimeout(timer);reject(error);});
    child.once('close',code=>{clearTimeout(timer);reject(Error('Gateway exited ('+code+'): '+output));});
   });
+  assert.ok((await stat(join(dir,'usage','schema.json'))).isFile());
   await assert.rejects(stat(join(dir,'bot-team.sqlite')),{code:'ENOENT'});// the retired Bot team ledger is not created any more
   const call=(path,options={})=>fetch('http://127.0.0.1:'+port+path,{signal:AbortSignal.timeout(5000),...options});
   const login=await call('/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'editor',password:'pw'}),redirect:'manual'});
