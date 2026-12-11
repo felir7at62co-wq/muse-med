@@ -147,6 +147,21 @@ test('a network failure resumes once; episodes the engine names as failed are re
   assert.match(partial.reason, /第 4 集没下成/u);
 });
 
+test('an episode that came out shorter than Hongguo states is not delivered and is reported with both lengths', async t => {
+  const s = await service(t);
+  s.engine.failNext({ok: false, complete: false, code: 'shorter_than_stated', sourceStage: 'probe', retryable: false,
+    message: '「千山暮雪」第 2 集红果标 180 秒，实际只拿到 42.4 秒，比标的短，可能没下全，这一集没有交付；未完成文件已清理，已下好的集照常保留。',
+    failedEpisodes: [{seriesId: '7500000000000000002', episode: 2, code: 'shorter_than_stated', expectedDurationSeconds: 180, durationSeconds: 42.44},
+      {seriesId: '7500000000000000002', episode: 3, code: 'source_unavailable'}]});
+  const job = await settled(s, ANA, (await s.jobs.start({account: ANA, series_id: '7500000000000000002', episodes: [1, 2, 3]})).job_id);
+  assert.deepEqual([job.state, job.done_episodes, s.engine.calls.download.map(call => call.episodes)], ['partial', '1', [[1, 2, 3], [1]]], 'the named episodes are not asked for again');
+  assert.deepEqual(job.failed, [
+    {episode: 2, code: 'shorter_than_stated', expected_seconds: 180, seconds: 42.44, reason: '红果标 180 秒，实际只拿到 42.4 秒，比标的短，可能没下全，这一集没有交付。'},
+    {episode: 3, code: 'source_unavailable', reason: '这一集没下成（下载引擎报 source_unavailable）。'}]);
+  assert.match(job.reason, /第 2–3 集没下成：红果标 180 秒/u);
+  assert.equal(s.gate.status().closedUntil, null);
+});
+
 test('a drama Hongguo has taken down ends the job at once in plain words, with no second try and no pause', async t => {
   const s = await service(t);
   const gone = {ok: false, code: 'series_unavailable', sourceStage: 'catalog', retryable: false,

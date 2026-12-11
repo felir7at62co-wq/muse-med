@@ -36,6 +36,23 @@ export function ranges(numbers) {
 }
 
 const invalid = reason => ({ok: false, code: 'invalid_request', reason});
+const tenth = seconds => Math.round(seconds * 10) / 10;
+
+/**
+ * What a job reports for one episode the engine named as failed.
+ * @param {object} entry The engine's `failedEpisodes` entry: `episode`, `code`, and for an episode that came out shorter
+ *   than Hongguo states, `expectedDurationSeconds` and `durationSeconds`.
+ * @param {object} failure The failed result the entry came with; its message is about its first failed episode.
+ * @returns {{episode: number, code: string, reason: string, expected_seconds?: number, seconds?: number}}
+ */
+function failedEpisode(entry, failure) {
+  const code = entry.code ?? failure.code ?? 'operation_failed';
+  if (Number.isFinite(entry.expectedDurationSeconds) && Number.isFinite(entry.durationSeconds)) {
+    return {episode: entry.episode, code, expected_seconds: entry.expectedDurationSeconds, seconds: entry.durationSeconds,
+      reason: `红果标 ${tenth(entry.expectedDurationSeconds)} 秒，实际只拿到 ${tenth(entry.durationSeconds)} 秒，比标的短，可能没下全，这一集没有交付。`};
+  }
+  return {episode: entry.episode, code, reason: code === failure.code ? interfaceWords(failure.message ?? '') : `这一集没下成（下载引擎报 ${code}）。`};
+}
 const notFound = () => ({ok: false, code: 'not_found', reason: '没有这条下载任务。'});
 const startOfDay = at => { const day = new Date(at); day.setHours(0, 0, 0, 0); return day.getTime(); };
 
@@ -232,12 +249,15 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
       }
       if (!batch.length) { failAll(fetch, failure.code ?? 'operation_failed', interfaceWords(failure.message ?? '读剧集目录失败。')); return 'finished'; }
       // Episodes the engine names are given up at once; an unnamed failure gives its batch one more try.
-      const named = (failure.failedEpisodes ?? []).filter(entry => entry.seriesId === fetch.seriesId).map(entry => entry.episode);
-      for (const number of named.length ? named : batch) {
-        tried.set(number, (tried.get(number) ?? 0) + 1);
-        if (named.length || tried.get(number) >= 2) gaveUp.set(number, {episode: number, code: failure.code ?? 'operation_failed', reason: interfaceWords(failure.message ?? '')});
+      const named = (failure.failedEpisodes ?? []).filter(entry => entry.seriesId === fetch.seriesId);
+      for (const entry of named) gaveUp.set(entry.episode, failedEpisode(entry, failure));
+      if (!named.length) {
+        for (const number of batch) {
+          tried.set(number, (tried.get(number) ?? 0) + 1);
+          if (tried.get(number) >= 2) gaveUp.set(number, {episode: number, code: failure.code ?? 'operation_failed', reason: interfaceWords(failure.message ?? '')});
+        }
       }
-      log('batch_failed', {seriesId: fetch.seriesId, code: failure.code ?? null, episodes: ranges(named.length ? named : batch)});
+      log('batch_failed', {seriesId: fetch.seriesId, code: failure.code ?? null, episodes: ranges(named.length ? named.map(entry => entry.episode) : batch)});
     }
     for (const job of openJobs(fetch)) {
       const failed = (job.episodes ?? []).filter(number => gaveUp.has(number)).map(number => gaveUp.get(number));

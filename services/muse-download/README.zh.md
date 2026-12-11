@@ -30,7 +30,7 @@ Muse 下载服务在服务器上下载红果短剧。调用方给一个剧名、
 
 `account` 是 `{id, name}`，`name` 可以不给。`episodes` 是集号列表，不给就是全部。`quality` 是 `auto`、`720p` 或 `1080p`。`client` 是 `cloud`、`mcp`、`desktop`、`cli` 或 `test`，决定谁先开始。`pages` 是按剧名搜索最多读几页结果，1 到 3，默认 1。`agent` 是调用程序自己报的名字，只在用量里当备注。
 
-任务里有 `job_id`、`state` 和 `state_text`、`series`、`found`（这部剧是怎么找到的）、`requested_episodes`、`done_episodes`、`reused` 和 `fetched`（从已存的里拿到的集数、为这条任务新下的集数）、`failed`（哪一集、代码和原因）、`preview_suspected_episodes` 和 `preview_notice`，以及 `episodes`：每一集存下来的实际 `seconds`、红果标的 `expected_seconds`、`bytes`、宽高和 `expires_at`。排队中的任务在 `waiting_for` 里说它在等什么；提前结束的任务在 `code` 和 `reason` 里说为什么。
+任务里有 `job_id`、`state` 和 `state_text`、`series`、`found`（这部剧是怎么找到的）、`requested_episodes`、`done_episodes`、`reused` 和 `fetched`（从已存的里拿到的集数、为这条任务新下的集数）、`failed`（哪一集、代码和原因；比红果标的时长短而没交付的集，还带 `expected_seconds` 和 `seconds`）、`preview_suspected_episodes` 和 `preview_notice`，以及 `episodes`：每一集存下来的实际 `seconds`、红果标的 `expected_seconds`、`bytes`、宽高和 `expires_at`。排队中的任务在 `waiting_for` 里说它在等什么；提前结束的任务在 `code` 和 `reason` 里说为什么。
 
 状态：`queued`、`running`、`done`、`partial`（有的集没下成，或到了每天的上限）、`refused`（红果拒绝了这台服务器）、`failed`、`stopped`、`interrupted`（服务重启过；再要一次，会从已存的集接着下）。任务以 `series_unavailable` 失败，意思是红果上现在已经没有这部剧：这不是网络问题，服务也不会再试。
 
@@ -54,7 +54,7 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 
 ## Honest delivery
 
-每一集存下来都列出实际时长。明显比红果标的时长短的集标成 `preview_suspected`，任务和链接的回答在 `preview_notice` 里点名是哪些集。这个判断由插件做；只标注，不拦截。红果没标时长的集不标；光是短、或者好几集一样长，都不算：有的剧本来就是半分钟一集。
+每一集存下来都列出实际时长。明显比红果标的时长短的集标成 `preview_suspected`，任务和链接的回答在 `preview_notice` 里点名是哪些集。这个判断由插件做；只标注，不拦截。红果没标时长的集不标；光是短、或者好几集一样长，都不算：有的剧本来就是半分钟一集。引擎因为比红果标的时长短而拒收的集不会存下来；任务把它列在 `failed` 里，带两个时长。
 
 ## Storage
 

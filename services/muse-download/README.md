@@ -30,7 +30,7 @@ Requests are `POST` with a JSON object as the body, so an account never appears 
 
 `account` is `{id, name}`; `name` is optional. `episodes` is a list of episode numbers and means all when omitted. `quality` is `auto`, `720p` or `1080p`. `client` is `cloud`, `mcp`, `desktop`, `cli` or `test` and decides who starts first. `pages` is how many search result pages a name may read, 1 to 3, default 1. `agent` is the calling program's own name, kept as a remark in usage.
 
-A job carries `job_id`, `state` with `state_text`, `series`, `found` (how the drama was found), `requested_episodes`, `done_episodes`, `reused` and `fetched` (episodes taken from storage and episodes downloaded for this job), `failed` (episode, code and reason), `preview_suspected_episodes` with `preview_notice`, and `episodes` with each stored episode's real `seconds`, the `expected_seconds` Hongguo states, `bytes`, size and `expires_at`. A queued job says what it waits for in `waiting_for`; a job that ended early says why in `code` and `reason`.
+A job carries `job_id`, `state` with `state_text`, `series`, `found` (how the drama was found), `requested_episodes`, `done_episodes`, `reused` and `fetched` (episodes taken from storage and episodes downloaded for this job), `failed` (episode, code and reason, with `expected_seconds` and `seconds` when the episode came out shorter than Hongguo states), `preview_suspected_episodes` with `preview_notice`, and `episodes` with each stored episode's real `seconds`, the `expected_seconds` Hongguo states, `bytes`, size and `expires_at`. A queued job says what it waits for in `waiting_for`; a job that ended early says why in `code` and `reason`.
 
 States: `queued`, `running`, `done`, `partial` (some episodes failed or the daily limit was reached), `refused` (Hongguo refused this server), `failed`, `stopped`, and `interrupted` (the service restarted; ask again and it continues from the stored episodes). A job that failed with code `series_unavailable` means Hongguo no longer offers the drama: it is not a network failure, and the service does not try it again.
 
@@ -54,7 +54,7 @@ HTTP 403, 429 or 444, or the engine reporting that the signature or the anonymou
 
 ## Honest delivery
 
-Each stored episode is listed with its real length. An episode clearly shorter than the length Hongguo states for it is marked `preview_suspected`, and the job and link answers name those episodes in `preview_notice`. The verdict is the plugin's; it marks and never blocks. An episode without a stated length is never marked, and short or equally long episodes alone are no sign: some dramas are cut into episodes of half a minute.
+Each stored episode is listed with its real length. An episode clearly shorter than the length Hongguo states for it is marked `preview_suspected`, and the job and link answers name those episodes in `preview_notice`. The verdict is the plugin's; it marks and never blocks. An episode without a stated length is never marked, and short or equally long episodes alone are no sign: some dramas are cut into episodes of half a minute. An episode the engine rejects because it came out shorter than Hongguo states is not stored; the job lists it in `failed` with both lengths.
 
 ## Storage
 
