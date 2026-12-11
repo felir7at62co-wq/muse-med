@@ -33,6 +33,8 @@ kind: "package-reference"
 
 用量记录保存在私有目录 `MUSE_USAGE_ROOT`，默认是账号文件旁的 `usage`；`MUSE_USAGE_QUERY_DAYS` 限定单次查询的天数，默认 366。供管理员查看的逐次模型用量（账号、模型、结果和供应商回报的 token 数）保存在 SQLite 文件 `MUSE_MODEL_USAGE_FILE`，默认是账号文件旁的 `model-usage/requests.sqlite`。两者都放在发布目录之外并跨部署保留，各由一个网关进程写入。记录不含消息、生成内容、账号 Cookie 或供应商凭据。供应商未回报用量时会留下缺口，因此这些合计不是供应商账单。
 
+用量记录归档：每个请求占一个文件夹和两个小文件，忙的一天要用掉一百多万个文件系统条目。`usage-archive.mjs --root <用量目录> --after-days N`（N 至少为 2）对早于 N 天的每一天，先存好每个账号当天的合计，再把这一天打成用量目录下的 `archive/<日期>.ndjson.gz`，读回核对后写标记 `day-summaries/<日期>/.archived.json`，最后删掉这一天的文件夹。查询对已归档的天用存好的合计作答，不再列出其中的请求。查询范围内某个已归档的天缺少合计时，查询以 `usage_corrupt` 失败，不会把这一天算作 0。`--restore <日期>` 把一天解包回去并删掉标记。`deploy/gateway/usage-archive/` 以网关用户每小时跑一次，每次一天；每个网关发布版的 drop-in 设定该单元的 `ExecStart`。
+
 <a id="production-source"></a>
 ## 生产源码
 

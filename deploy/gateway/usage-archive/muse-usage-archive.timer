@@ -1,0 +1,12 @@
+# Starts muse-usage-archive.service every hour; with --max-days 1 a backlog clears one day per run, and later runs find nothing to pack.
+[Unit]
+Description=Muse usage records: pack settled days every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=false
+Unit=muse-usage-archive.service
+
+[Install]
+WantedBy=timers.target

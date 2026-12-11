@@ -1,0 +1,14 @@
+# Packs settled usage days (services/muse-accounts/usage-archive.mjs), started by muse-usage-archive.timer. Each gateway release's
+# drop-in sets ExecStart to that release's copy, as for muse-minimal-accounts.service; without one the unit refuses to start. Example:
+#   ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node <release>/gateway/services/muse-accounts/usage-archive.mjs --root /var/lib/muse/accounts/usage --after-days 3 --max-days 1
+[Unit]
+Description=Muse usage records: pack one settled day
+
+[Service]
+Type=oneshot
+User=muse-gateway
+Group=muse-gateway
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+TimeoutStartSec=3h

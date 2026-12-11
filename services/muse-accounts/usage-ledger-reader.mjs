@@ -11,6 +11,8 @@ export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 export const DAY=/^\d{4}-\d{2}-\d{2}$/;
 /** Directory under the usage root that holds the saved totals of settled account days; its name is not a UTC day, so record listings skip it. */
 export const SUMMARIES='day-summaries';
+/** File under SUMMARIES/<day> that marks a day packed by usage-archive.mjs; the leading dot keeps it apart from account totals. */
+export const ARCHIVED='.archived.json';
 // Finished records kept in memory: about 110 bytes each in the reading thread's 256 MB heap.
 const ROLE='muse-usage-reader',IDLE_MS=900000,CACHED_RECORDS=400000;
 // Share of time spent reading, files per second, reading time allowed before pacing starts, and the longest wait for one record while ledger writes are pending.
@@ -94,8 +96,11 @@ export function createPacer({readShare,filesPerSecond,burstMs,writeWaitMs,writes
  };
 }
 
-// Identifies the record set of an account day: adding or removing a record directory changes the link count and modification time.
-const stampOf=info=>[info.ino,info.mtimeMs,info.nlink].join(':');
+/** Identify the record set of an account day: adding or removing a record directory changes the link count and modification time.
+ * @param {import('node:fs').Stats} info The account-day directory's status.
+ * @returns {string} The stamp that saved totals carry.
+ */
+export const stampOf=info=>[info.ino,info.mtimeMs,info.nlink].join(':');
 const summaryFile=(root,day,accountId)=>join(root,SUMMARIES,day,accountId+'.json');
 /** Read the saved totals of an account day; none when the file is missing, torn by a crash, or saved for another record set. */
 function savedSummary(root,day,accountId,stamp,pacer,problems){
@@ -121,10 +126,41 @@ function saveSummary(root,day,accountId,stamp,summary){
  }
 }
 
-/** List the account days of a range, newest day first, without opening a record; days before `before` carry their saved totals when the record set is unchanged. */
+/** Read the marker of a day that usage-archive.mjs packed.
+ * @param {string} root Usage root.
+ * @param {string} day UTC day.
+ * @returns {{version:1, day:string, file:string, sha256:string, bytes:number, records:number, accounts:Record<string,{stamp:string, records:number}>}|null}
+ * The marker, or null when the day is not archived.
+ * @throws {Error} `usage_corrupt` when the marker is not one usage-archive.mjs writes.
+ */
+export function archivedDay(root,day){
+ const value=readJson(join(root,SUMMARIES,day,ARCHIVED));if(value===null)return null;
+ const entries=value&&typeof value.accounts==='object'&&value.accounts!==null?Object.entries(value.accounts):null;
+ if(value.version!==1||value.day!==day||entries===null||!entries.every(([id,entry])=>validId(id)&&typeof entry?.stamp==='string'&&Number.isSafeInteger(entry.records)&&entry.records>=0))throw corrupt();
+ return value;
+}
+
+// Archive markers live in SUMMARIES; when it is missing or not a directory no day is archived, and saved totals are reported failed elsewhere.
+function summaryDays(root){try{return readdirSync(join(root,SUMMARIES),{withFileTypes:true});}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [];throw error;}}
+
+/** List the account days of a range, newest day first, without opening a record; days before `before` carry their saved totals when the record set is unchanged.
+ * An archived day (no record directory, a marker under SUMMARIES) lists the accounts its marker names with the totals saved before packing; a missing or mismatched total fails the listing as `usage_corrupt`.
+ */
 function listAccountDays({root,from,to,accountId,before},pacer){
- const rows=[],problems={failed:false};
- for(const day of readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()&&DAY.test(entry.name)&&entry.name>=from&&entry.name<=to).map(entry=>entry.name).sort().reverse()){
+ const rows=[],problems={failed:false},inRange=name=>DAY.test(name)&&name>=from&&name<=to;
+ const live=new Set(readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()&&inRange(entry.name)).map(entry=>entry.name));
+ const archived=summaryDays(root).filter(entry=>entry.isDirectory()&&inRange(entry.name)&&!live.has(entry.name)).map(entry=>entry.name);
+ for(const day of [...live,...archived].sort().reverse()){
+  if(!live.has(day)){
+   const marker=archivedDay(root,day);if(marker===null)continue;
+   for(const [id,{stamp,records}]of Object.entries(marker.accounts)){
+    if(accountId&&id!==accountId)continue;
+    // The records are gone, so totals that cannot be read would otherwise count as zero.
+    const saved=savedSummary(root,day,id,stamp,pacer,problems);if(saved===null)throw corrupt();
+    rows.push({day,accountId:id,stamp,records,saved});
+   }
+   continue;
+  }
   const accounts=accountId?[accountId]:readdirSync(join(root,day),{withFileTypes:true}).filter(row=>row.isDirectory()&&validId(row.name)).map(row=>row.name);
   for(const id of accounts){
    const at=performance.now(),info=present(()=>statSync(join(root,day,id)));pacer.charge(1,performance.now()-at);if(info===null)continue;

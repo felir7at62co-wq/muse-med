@@ -33,6 +33,8 @@ Desktop and cloud relays record supplier-returned usage after response settlemen
 
 Usage records live in the private directory `MUSE_USAGE_ROOT`, by default `usage` beside the account file; `MUSE_USAGE_QUERY_DAYS` bounds one query, default 366. Per-request model usage for administrators (account, model, outcome and supplier token counts) lives in the SQLite file `MUSE_MODEL_USAGE_FILE`, by default `model-usage/requests.sqlite` beside the account file. Keep both outside releases and across deployments, with one gateway writer each. Records exclude messages, generated content, account cookies and supplier credentials. Missing supplier usage leaves gaps, so these totals are not supplier bills.
 
+Archived usage days: each request keeps a folder and two small files, so a busy day takes over a million filesystem entries. `usage-archive.mjs --root <usage root> --after-days N` (N at least 2) first saves every account's totals for each day older than N days, then packs that day into `archive/<day>.ndjson.gz` under the usage root, reads the file back, writes the marker `day-summaries/<day>/.archived.json` and removes the day's folders. Queries answer an archived day from the saved totals and no longer list its requests. A query that covers an archived day whose totals are missing fails with `usage_corrupt` instead of counting the day as zero. `--restore <day>` unpacks a day and removes its marker. `deploy/gateway/usage-archive/` runs it every hour as the gateway user, one day per run; each gateway release's drop-in sets the unit's `ExecStart`.
+
 <a id="production-source"></a>
 ## Production source
 
