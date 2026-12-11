@@ -1604,7 +1604,7 @@ test('a lead reads the ledger pages, and 我的用量 speaks of the ledger, not 
  try{
   assert.equal((await app.get('lead','/console/quota')).status,200,'the lead has the ledger page');
   const mine=await (await app.get('c','/console/usage/person')).text();
-  assert.match(mine,/收到<\/span><span class="sv">¥1,500.00/);assert.match(mine,/剩<\/span><span class="sv big">¥100.00/);assert.doesNotMatch(mine,/没分|本月生成额度|不设上限/);
+  assert.match(mine,/收到<\/span><span class="sv">¥1,500.00/);assert.match(mine,/可用余额<\/span><span class="sv">¥100.00/);assert.doesNotMatch(mine,/没分|本月生成额度|不设上限/);
   assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/没分/);
  }finally{await app.close();}
 });

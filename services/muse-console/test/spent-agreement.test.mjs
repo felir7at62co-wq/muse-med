@@ -7,7 +7,7 @@ import {creditData,personCreditData} from '../credit-data.mjs';
 import {usageLedger} from '../usage-data.mjs';
 import {creditBody} from '../pages/credit.mjs';
 import {usageBody} from '../pages/usage.mjs';
-import {yuan} from '../html.mjs';
+import {yuanCents} from '../html.mjs';
 import {spentQuery,spentByAccount,AMOUNT_NAMES} from '../spent.mjs';
 import {spanOf,SPEND_RANGES} from '../views.mjs';
 
@@ -179,13 +179,13 @@ for(const {label,entries,expected} of [
  const detail=await creditData({read,params:new URLSearchParams({range:'month',who:'ann'}),names,viewer:{id:'owner',admin:true},now:NOW});
  const quotaHtml=creditBody({base:'/console',csrf:'t',data:detail,newId:()=> 'id12345678'});
  const usageHtml=usageBody({base:'/console',range:'month',ranges:SPEND_RANGES,span,data:usage});
- const text=`制作 ${yuan(expected.made/100)} · 聊天 ${yuan(expected.chat/100)}`;
+ const text=`制作 ${yuanCents(expected.made/100)} · 聊天 ${yuanCents(expected.chat/100)}`;
  assert.ok(quotaHtml.includes(text),'the personal quota detail reconciles its rendered lines');
  assert.ok(usageHtml.includes(text),'the usage card renders the same allocation');
  const image=usage.services.find(item=>item.key==='image');
  if(image.fen===0){
-  const rendered=[...usageHtml.matchAll(/<tr>[^]*?<\/tr>/g)].find(match=>match[0].includes('生图'))?.[0];
-  assert.ok(rendered?.includes('class="n">¥0.00'),'a priced service rounded to zero remains a known zero');
+  const rendered=[...usageHtml.matchAll(/<div class="line[^"]*">[^]*?<\/div>/g)].find(match=>match[0].includes('生图'))?.[0];
+  assert.ok(rendered?.includes('<span class="rnum"><b>¥0.00</b>'),'a priced service rounded to zero remains a known zero');
  }
  assert.equal(page.rows.find(row=>row.id==='company').spentFen,expected.actual);
 });
@@ -298,7 +298,7 @@ test('the usage table shows the chosen window rather than lifetime spending',asy
  const row=[...html.matchAll(/<div class="row urow person[^>]*>([\s\S]*?)<\/div>/g)].find(match=>match[1].includes('id=ann'));
  assert.ok(row,'the visible person row');
  const amounts=[...row[1].matchAll(/<span class="num[^"]*">([^<]*)<\/span>/g)].map(match=>match[1]);
- assert.equal(amounts[1],'¥0.00','this month has no settled calls');
+ assert.equal(amounts[0],'¥0.00','this month has no settled calls');
  assert.equal(store.wallet('p:ann').spent,fen(60),'the lifetime wallet is retained');
 });
 

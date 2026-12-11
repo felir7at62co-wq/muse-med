@@ -10,6 +10,8 @@ import {exactMicros,MICROS_PER_YUAN} from './generations.mjs';
 export const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const number=value=>value===null||value===undefined?'—':Number(value).toLocaleString('zh-CN');
 export const yuan=value=>value===null||value===undefined?'—':'¥'+(value>0&&value<1?value.toFixed(4):value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}));
+/** Yuan to the fen, as the 用量 and 额度 pages print every amount; an amount above nothing that rounds to it says so. */
+export const yuanCents=value=>value===null||value===undefined?'—':value>0&&value<0.005?'<¥0.01':'¥'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const time=ms=>ms?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
 export const clock=ms=>ms?new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
 export const day=ms=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});

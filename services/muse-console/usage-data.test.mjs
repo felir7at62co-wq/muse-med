@@ -17,10 +17,12 @@ const run=(session,params='',focusAccount=null)=>{const now=Date.now(),span={fro
 test('a person sees money by service from the ledger: units next to ¥, 估 on charges not yet checked against the bill, 未定价 for unpriced, and no quota words',async()=>{
  const {data,span}=await run('c','','u3');
  const html=personBody({base:'/console',person:{id:'u3',name:'丙'},range:'month',ranges,span,data,recordsHref:'/r',backHref:null});
- assert.match(html,/收到<\/span><span class="sv">¥1,500.00/);assert.match(html,/剩<\/span><span class="sv big">¥100.00/);
- const tile=name=>html.match(new RegExp(name+'</span><span class="sv">(.*?)</span><span class="sub">(.*?)</span>'))?.slice(1)??[];
+ assert.match(html,/收到<\/span><span class="sv">¥1,500.00/);assert.match(html,/可用余额<\/span><span class="sv">¥100.00/);
+ assert.match(html,/<div class="stats ustats n4" style="--n:4"><div class="stat"><span class="sl">已花 · 本月<\/span><span class="sv big">/,'已花 leads');
+ // A service's line on the 服务 card: [money, what was used].
+ const tile=name=>{const found=html.match(new RegExp(name+'</b><span>(.*?)</span></span><span class="sb">.*?<span class="rnum"><b>(.*?)</b></span>'));return found?[found[2],found[1]]:[];};
  assert.equal(tile('语言模型')[1],'5,000 tokens');
- assert.deepEqual(tile('生图'),['¥0.8000 <small class="est">估</small>','2 张'],'a list price not yet checked against the bill is 估');
+ assert.deepEqual(tile('生图'),['¥0.80 <small class="est">估</small>','2 张'],'a list price not yet checked against the bill is 估');
  assert.deepEqual(tile('视频'),['¥3.00 <small class="est">估</small>','15 秒'],'a quote is marked 估');
  assert.equal(tile('搜索')[0],'未定价');assert.doesNotMatch(html,/没分|未分配|本月生成额度/);
 });
@@ -36,7 +38,7 @@ test('a person page draws each day by service: money stacked and chat tokens, on
  const html=personBody({base:'/console',person:{id:'u3',name:'丙'},range:'month',ranges,data,recordsHref:'/r',backHref:null,quotaHref:'/console/quota?who=u3'});
  assert.match(html,/<b>每天花费<\/b>[^]*?语言模型[^]*?生图[^]*?视频[^]*?其他/);
  assert.match(html,/<b>每天聊天 tokens<\/b>/);
- assert.match(html,/<b>用了哪些模型<\/b>[^]*?deepseek-v4/);
+ assert.match(html,/<b>模型<\/b>[^]*?deepseek-v4/);
  assert.match(html,/href="\/console\/quota\?who=u3">额度</);
 });
 
@@ -45,7 +47,7 @@ test('an unknown ledger kind still shows under its raw kind, counted in calls',a
  const now=Date.now(),span={from:now-86_400_000,to:now+1};
  const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens});
  const html=usageBody({base:'/console',range:'month',ranges,span,data});
- assert.match(html,/voice[^]*?4 次[^]*?¥0.5000/);
+ assert.match(html,/voice[^]*?4 次[^]*?¥0\.50</);
 });
 
 test('the overview lists the ledger tree with its figures and opens a department by wallet',async()=>{
@@ -97,7 +99,7 @@ test('departments and groups without a wallet of their own still get rows to ope
  assert.match(company,/另有 120 人不在上面的部门或组里/);
  const dept=await page('wallet=d:d0');
  assert.deepEqual(personLinks(dept),['u2','u3','u4'],'the department opens with its people');
- assert.match(dept,/<b>制作部<\/b><\/a>\n<span class="num">—<\/span>/,'no wallet: no 剩');
+ assert.match(dept,/<b>制作部<\/b><\/a>\n<span class="num spent[^"]*">[^<]*<\/span><span class="num">—<\/span>/,'no wallet: no 可用余额');
  assert.deepEqual(personLinks(await page('wallet=g:u2')),['u2','u3']);
  const first=await page('loose=1');
  assert.equal(personLinks(first).length,50);assert.match(first,/第 1 \/ 3 页/);
@@ -158,7 +160,7 @@ test('group and department usage use the real gateway IDs, refund-adjusted spend
   const html=usageBody({base:'/console',range:'month',ranges,span,data});
   assert.match(html,/2 分钟/);
   assert.match(html,/未定价/);
-  assert.match(html,/<tr class="idle"><td><span class="leg">[^]*?转高清<\/span><\/td><td class="n">—<\/td>/);
+  assert.match(html,/<div class="line idle"><span class="rbody"><span class="rline"><b><span class="sw"[^>]*><\/span>转高清<\/b><\/span><span class="sb"><\/span><\/span><span class="rnum"><b>—<\/b>/);
  }
 });
 

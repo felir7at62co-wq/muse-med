@@ -2,7 +2,7 @@
  * Usage pages (overview and one person), read from the gateway's money ledger, and the old monthly quota page bodies
  * (no longer routed). Bodies only; the shell comes from `layout` in html.mjs. Amounts are fen; chat also shows tokens.
  */
-import {escape,number,yuan,time,day,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
+import {escape,number,yuan,yuanCents,time,day,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
 import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
@@ -17,8 +17,14 @@ export const USAGE_CSS=`details.pl>summary{list-style:none;cursor:pointer}detail
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}.leg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);white-space:nowrap}
 .kbar{display:flex;gap:2px;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.kbar i{display:block;height:100%}
 a.line,a.who{text-decoration:none;color:inherit}
-.urow{grid-template-columns:minmax(200px,1.6fr) repeat(4,minmax(84px,.7fr));min-width:640px}.urow.on{background:color-mix(in srgb,var(--card) 92%,var(--ink))}.urow .num.off{color:var(--ink2);font-weight:400}.urow .num.bad{color:var(--danger)}
-.urow a.cn{color:inherit;text-decoration:none;min-width:0}.urow a.cn b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.urow.person a.cn b{font-weight:500}
+.urow{grid-template-columns:minmax(200px,1.6fr) repeat(4,minmax(96px,.7fr));min-width:640px;min-height:46px}.urow.on{background:var(--head);box-shadow:inset 3px 0 0 var(--accent)}
+.urow .num{font-weight:400}.urow .num.spent{font-weight:600}.urow .num.off{color:var(--ink2)}.urow .num.bad{color:var(--danger)}
+.urow a.cn{display:flex;align-items:center;gap:8px;color:inherit;text-decoration:none;min-width:0}.urow a.cn b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.urow.group a.cn b{font-weight:500}.urow.person a.cn b{font-weight:400}
+.urow a.cn:hover b{text-decoration:underline;text-underline-offset:2px}.urow .av{width:22px;height:22px;font-size:10px}
+.stats.ustats{grid-template-columns:1.6fr repeat(calc(var(--n) - 1),1fr)}.ustats.n1{grid-template-columns:1fr}.ustats .stat{justify-content:flex-start}.ustats .sub{white-space:normal}
+.ush{display:flex;align-items:baseline;gap:8px;margin:6px 2px 0}.ush h2{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.ugrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}.ugrid .line{padding:8px}.ugrid .line.idle{opacity:.45}.ugrid .rline b{flex:none;max-width:70%}.ugrid .rline>span{flex:1 1 auto;min-width:0}
+.rline b .sw{margin-right:7px;vertical-align:-1px}
 .est{color:var(--amber);font-size:11px;font-weight:400}.ct td.off,.ct tr.idle td{color:var(--ink2)}.ct tr.idle .sw{opacity:.35}
 .two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}
 .meter{display:block;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.meter i{display:block;height:100%;border-radius:999px;background:var(--green)}.meter i.warn{background:var(--amber)}.meter i.bad{background:var(--danger)}
@@ -26,7 +32,7 @@ a.line,a.who{text-decoration:none;color:inherit}
 .qform{display:flex;gap:6px;align-items:center;justify-content:flex-end}.qform input{width:92px;height:30px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;text-align:right}
 .qform .btn{height:30px;padding:0 10px}.state{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.state.warn{color:var(--amber)}.state.bad{color:var(--danger)}.state.ok{color:var(--ink2)}
 .qf{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px}.qf select,.qf input{height:32px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
-:root{--k-other:#8c8c8c}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px}.tiles .stat{padding:12px;justify-content:flex-start}.tiles .sl{display:flex;align-items:center;gap:6px}.tiles .sv{font-size:18px;line-height:26px;white-space:normal}.tiles .idle{opacity:.45}.tiles .stat:first-child:nth-last-child(2n+1){grid-column:auto}
+:root{--k-other:#8c8c8c}
 .log{display:grid;grid-template-columns:110px minmax(0,1fr) minmax(120px,auto);gap:14px;padding:10px 16px;border-top:.5px solid var(--line);font-size:13px}
 .s6{grid-template-columns:1.3fr 1fr 1fr 1fr 1fr 1fr}.stat .sub{font-size:12px;line-height:18px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:normal}.sv.warn{color:var(--amber)}
 .ban1{display:flex;align-items:center;gap:10px;padding:12px 16px;color:var(--danger)}.ban1 .dot{flex:none;justify-self:auto}
@@ -42,7 +48,9 @@ a.line,a.who{text-decoration:none;color:inherit}
 .qform2{display:contents}.qsave{display:flex;justify-content:flex-end;padding:10px 16px;border-top:.5px solid var(--line)}
 .btn.dark{background:var(--ink);color:var(--main)}.notice{margin:0;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--ink);font-size:12px}
 a.qg{color:inherit;text-decoration:none}
-@media (max-width:760px){.s6{grid-template-columns:repeat(2,minmax(0,1fr))}.qt,.qg,.qm{grid-template-columns:minmax(0,1fr) 124px;min-width:0;row-gap:8px;padding:10px 14px}.qt.th,.qg.th{display:none}
+@media (max-width:760px){.stats.ustats{grid-template-columns:repeat(max(1,calc(var(--n) - 1)),minmax(0,1fr))}.ustats .stat:first-child{grid-column:1 / -1}.ustats .stat{padding:12px 14px}.ustats .sv{font-size:18px;line-height:24px}.ustats .sv.big{font-size:28px;line-height:34px}
+.urow{grid-template-columns:minmax(0,1fr) 96px 96px;min-width:0;gap:10px;padding:8px 14px}.urow>.num:nth-child(n+4){display:none}
+.s6{grid-template-columns:repeat(2,minmax(0,1fr))}.qt,.qg,.qm{grid-template-columns:minmax(0,1fr) 124px;min-width:0;row-gap:8px;padding:10px 14px}.qt.th,.qg.th{display:none}
 .qt .used,.qg .used{grid-column:1;grid-row:2}.qt .left{grid-column:2;grid-row:2}.qg .num{grid-column:2;grid-row:2;align-self:start}.qm>span:nth-child(3){display:none}.qm .num{grid-column:2;grid-row:1}.qm .used{grid-column:1 / -1;grid-row:2}.qm .who{padding-left:0}}`;
 
 const fen=value=>value===null||value===undefined?'—':yuan(value/100);
@@ -73,7 +81,7 @@ const splitBar=(split,lead)=>`<span class="kbar">${MEDIA.map(kind=>split[kind.id
 const tokenBar=(tokens,lead)=>`<span class="kbar"><i style="background:${CHAT.color};width:${lead?(100*tokens/lead).toFixed(1):0}%"></i></span>`;
 
 // ---- Money from the gateway's ledger (usage-data.mjs) ----
-const ledgerFen=value=>value===null||value===undefined?'—':yuan(value/100);
+const ledgerFen=value=>value===null||value===undefined?'—':yuanCents(value/100);
 const KIND_COLOR={chat:'var(--k-language)',image:'var(--k-image)',video:'var(--k-video)'};
 const unitNumber=(kind,value)=>{const unit=UNITS[kind],shown=unit?.per?Math.round(value/unit.per*10)/10:Math.round(value);return kind==='chat'?tokenText(shown):number(shown);};
 
@@ -91,25 +99,18 @@ function moneyText(item){
  const base=ledgerFen(item.fen)+(item.estimated?' <small class="est">估</small>':'');
  return base+(item.held?` <small class="est">占 ${escape(ledgerFen(item.held))}</small>`:'')+(item.someUnpriced?' <small class="est">含未定价</small>':'');
 }
-function ledgerTable(title,list,{label=item=>escape(item.key??'—'),kind=null,tokens=null}={}){
- if(!list.length)return '';
- return `<table class="ct"><caption>${escape(title)}</caption><tbody>${list.slice(0,30).map(item=>item.idle?`<tr class="idle"><td>${label(item)}</td><td class="n">—</td><td class="n">—</td></tr>`:`<tr><td>${label(item)}</td><td class="n off">${escape(usedText(item,{kind,tokens}))}</td><td class="n">${moneyText(item)}</td></tr>`).join('')}</tbody></table>`;
-}
 function dayChart(series){
  if(!series.some(item=>item.fen>0))return '';
- return `<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>每天</b></div>${stackedChart(series,{kinds:[{id:'fen',label:'花费',color:'var(--k-language)'}],format:ledgerFen})}</div>`;
+ return chartCard('每天花费',series,[{id:'fen',label:'花费',color:'var(--accent)'}],ledgerFen);
 }
-// 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
-// range; 剩, 占着 and 收到 are wallet balances and no range moves them.
+// 已花 (the chosen window's settled money, `spent.mjs`, the same figure the 额度 page prints for the same row and range)
+// leads; 可用余额, 冻结中 and 收到 are wallet balances and no range moves them. The tiles fill one row, whatever their number.
 const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
- const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??null,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
- const made=spent?.made??null,chat=spent?.chat??null;
- const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(made)} · ${SPEND_LINES.chat} ${ledgerFen(chat)}（${escape(ROUNDING)}）</span>`:'';
+ const cells=[['已花',spent?.actual??null],['可用余额',wallet.left],['冻结中',wallet.held],['收到',company?null:wallet.received]].filter(([name,value])=>name==='已花'||value!==null&&value!==undefined);
  const windowName=range&&ranges?ranges.find(item=>item.id===range)?.label??'':'';
- return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}${name==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${name==='已花'?lines:''}</div>`).join('')}</div>`;
+ const lines=spent?`<span class="sub" title="${escape(ROUNDING)}">${SPEND_LINES.made} ${ledgerFen(spent.made??null)} · ${SPEND_LINES.chat} ${ledgerFen(spent.chat??null)}</span>`:'';
+ return `<div class="stats ustats n${cells.length}" style="--n:${cells.length}">${cells.map(([name,value],index)=>`<div class="stat"><span class="sl">${name}${name==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${index===0?' big':''}${name==='可用余额'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${name==='已花'?lines:''}</div>`).join('')}</div>`;
 };
-const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
-const breakdowns=(data,span)=>`<div class="cgrid">${serviceTable(data)}${ledgerTable('模型',data.models,{kind:'model',tokens:data.tokens})}${ledgerTable('机器人',data.bots)}</div>${dayChart(daySeries(span,data.days))}`;
 const noData='<p class="note" style="padding:10px 16px">没有记录</p>';
 // ---- One person ----
 const colorOf=kind=>KIND_COLOR[kind]??'var(--k-other)';
@@ -128,20 +129,24 @@ function personCharts(daily){
  return (spent.length?chartCard('每天花费',money,spent,ledgerFen,spent):'')
   +(tokens.some(item=>item.tokens>0)?chartCard('每天聊天 tokens',tokens,[{id:'tokens',label:'tokens',color:colorOf('chat')}],value=>value?tokenText(value):'0'):'');
 }
-// One tile per service: its money in the range and how much of it was used.
-const serviceTiles=data=>`<div class="tiles">${data.services.map(item=>`<div class="stat${item.idle?' idle':''}"><span class="sl"><span class="sw" style="background:${colorOf(item.key)}"></span>${escape(item.label)}</span><span class="sv">${item.idle?'—':moneyText(item)}</span><span class="sub">${item.idle?'—':escape(usedText(item,{tokens:data.tokens}))}</span></div>`).join('')}</div>`;
-// A list drawn as bars against its largest amount.
-function barList(title,list,{color,used}){
+// One breakdown as a card of rows: the name and how much was used, a bar against the largest amount, and the money; a
+// service with nothing in the range stays in its place, faded.
+function breakdownCard(title,list,{color,used,label=item=>escape(item.key??'—')}){
  if(!list.length)return '';
- const shown=list.slice(0,30),lead=Math.max(...shown.map(item=>item.fen),0);
- return `<div class="card"><div class="bh"><b>${title}</b></div><div class="rows">${shown.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${escape(item.key??'—')}</b><span>${escape(used(item))}</span></span><span class="sb"><i style="background:${color(item)};width:${lead>0?(100*item.fen/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${moneyText(item)}</b></span></div>`).join('')}</div></div>`;
+ const shown=list.slice(0,30),lead=Math.max(...shown.map(item=>item.fen||0),0);
+ const line=item=>item.idle?`<div class="line idle"><span class="rbody"><span class="rline"><b>${label(item)}</b></span><span class="sb"></span></span><span class="rnum"><b>—</b></span></div>`
+  :`<div class="line"><span class="rbody"><span class="rline"><b>${label(item)}</b><span>${escape(used(item))}</span></span><span class="sb"><i style="background:${color(item)};width:${lead>0?(100*item.fen/lead).toFixed(1):0}%"></i></span></span><span class="rnum"><b>${moneyText(item)}</b></span></div>`;
+ return `<div class="card"><div class="bh"><b>${title}</b></div><div class="rows">${shown.map(line).join('')}</div></div>`;
 }
+// Where the money went, by service, model and Bot, the same three cards for a person and for a 部门, 组 or the company.
+const breakdownCards=data=>`<div class="ugrid">${breakdownCard('服务',data.services,{color:item=>colorOf(item.key),used:item=>usedText(item,{tokens:data.tokens}),label:item=>`<span class="sw" style="background:${colorOf(item.key)}"></span>${escape(item.label)}`})}
+${breakdownCard('模型',data.models,{color:item=>colorOf(item.units[0]?.kind),used:item=>usedText(item,{kind:'model',tokens:data.tokens})})}${breakdownCard('机器人',data.bots,{color:()=>'var(--k-other)',used:item=>usedText(item)})}</div>`;
 /** People rows the usage tree lists on one page. */
 const PEOPLE_PAGE=50;
 const rangeSeg=(ranges,range,link)=>seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间');
 
 /**
- * The usage overview from the money ledger: the viewer's tree 公司 → 部门 → 组 → 人 with 收到, 已花, 占着 and 剩, and for
+ * The usage overview from the money ledger: the viewer's tree 公司 → 部门 → 组 → 人 with 已花, 可用余额, 冻结中 and 收到, and for
  * the chosen row where the money went by service, model, Bot and day. Person rows show only under the chosen 部门 or 组
  * (for a chosen person, the row they sit under), 50 to a page (`data.page`); `data.loose` lists the people the tree puts
  * under no 部门 or 组 row (no department or group known, or, for a viewer who does not see the company, a department
@@ -158,7 +163,7 @@ export function usageBody({base,range,ranges,span,data}){
  };
  const href=row=>row.kind==='person'?base+'/usage/person?'+query({id:row.account}):base+'/usage?'+query(row.kind==='company'?{}:{wallet:row.id});
  const link=changes=>base+'/usage?'+query({...data.focus&&data.focus.kind!=='company'?{wallet:data.focus.id}:{},...data.loose?{loose:'1'}:{},...changes});
- const fenCell=(value,off)=>`<span class="num${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
+ const fenCell=(value,off,cls='')=>`<span class="num${cls}${value?'':' off'}">${off?'':ledgerFen(value)}</span>`;
  const parents=new Map(),path=[];
  for(const row of data.rows){
   while(path.length&&path.at(-1).depth>=row.depth)path.pop();
@@ -178,21 +183,22 @@ export function usageBody({base,range,ranges,span,data}){
  const pages=pager({page:at.number,pages:at.pages,href:page=>link({page:page>1?String(page):null}),anchor:'usage-tree'});
  const lines=data.rows.filter(row=>shows(row)&&(row.kind!=='person'||onPage.has(row))).map(row=>{
   const on=data.focus?.id===row.id;
-  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}</a>
-<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
+  const face=row.kind==='person'?`<span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span>`:'';
+  return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}>${face}<b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}</a>
+${fenCell(row.spentFen,false,' spent')}<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.
  const retiredSeg=data.retiredCount?`<a class="note" href="${escape(link({state:data.retired?null:'disabled'}))}">${data.retired?'看正常账号':'已停用 '+data.retiredCount}</a>`:'';
  return `<div class="head"><h1>用量监控</h1><span class="sp"></span>${retiredSeg}${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
-<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
-${lines.length?`<div class="card" id="usage-tree"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div>${pages}${hint}</div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
+${focus?`<div class="ush"><h2>${escape(focus.label)}</h2></div>${ledgerStats(focus.wallet,data.spent,focus.kind==='company',ranges,range)}
+${data.services.length||data.models.length?breakdownCards(data)+dayChart(daySeries(span,data.days)):`<div class="card">${noData}</div>`}`:''}
+${lines.length?`<div class="card" id="usage-tree"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">已花</span><span class="num">可用余额</span><span class="num">冻结中</span><span class="num">收到</span></div>${lines.join('')}</div>${pages}${hint}</div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
 }
 
 /**
- * One person's usage (我的用量 for the person themself) from the money ledger: the wallet figures, a tile per service,
- * money and chat tokens per day, the models and Bots as bars, and the dramas the generation money went to.
+ * One person's usage (我的用量 for the person themself) from the money ledger: the wallet figures, the money by service,
+ * model and Bot as bars, money and chat tokens per day, and the dramas the generation money went to.
  * @param {{base:string,person:{id:string,name:string,department?:string},range:string,ranges:object[],span:{from:number,to:number},data:object,projects?:object[],recordsHref:string,backHref:string|null,quotaHref?:string|null,projectHref?:(name:string)=>string}} input Person, range and the ledger figures; `quotaHref` opens the person on 额度管理 (null for a viewer who does not manage 额度).
  * @returns {string} Page body.
  */
@@ -201,8 +207,7 @@ export function personBody({base,person,range,ranges,data,projects=[],recordsHre
  const top=projects[0]?.totalFen||1;
  const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
- const figures=()=>data.services.length||data.models.length?`${serviceTiles(data)}${personCharts(data.daily??[])}
-<div class="two-col">${barList('用了哪些模型',data.models,{color:item=>colorOf(item.units[0]?.kind),used:item=>usedText(item,{kind:'model',tokens:data.tokens})})}${barList('机器人',data.bots,{color:()=>'var(--k-other)',used:item=>usedText(item)})}</div>`:`<div class="card">${noData}</div>`;
+ const figures=()=>data.services.length||data.models.length?`${breakdownCards(data)}${personCharts(data.daily??[])}`:`<div class="card">${noData}</div>`;
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}
 <div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.disabled?'<span class="tag">已停用</span>':''}${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${quotaHref?`<a class="btn" href="${escape(quotaHref)}">额度</a>`:''}<a class="btn" href="${escape(recordsHref)}">生成记录</a>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}

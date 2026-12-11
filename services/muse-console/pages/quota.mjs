@@ -1,5 +1,5 @@
 /** People, balances and the personal grant confirmation in the console's shared layout. */
-import {escape,initial,number,pager,pill,seg,tint,yuan} from '../html.mjs';
+import {escape,initial,number,pager,pill,seg,tint,yuanCents} from '../html.mjs';
 import {creditPanel} from './credit.mjs';
 import {WALLET_STATES,filterQuotaPeople,walletWords} from '../quota-people.mjs';
 import {SPEND_RANGES} from '../views.mjs';
@@ -37,7 +37,7 @@ export const QUOTA_CSS=`
 .quota-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(hover:hover){.quota-stats a:hover,.quota-table tbody tr:hover{background:var(--head)}}
 @container(max-width:650px){
- .quota-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.quota-stats .stat{padding:11px 12px}.quota-stats .quota-pool{grid-column:1/-1}
+ .quota-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.quota-stats .stat{padding:11px 12px}.quota-page .quota-stats .stat:first-child{grid-column:auto}.quota-stats .quota-pool{grid-column:1/-1}
  .quota-page .bar.quota-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.quota-filters label,.quota-filter-actions{grid-column:1/-1}
  .quota-page .quota-filters input[type=search],.quota-page .quota-filters select{width:100%;min-width:0}
  .quota-table,.quota-table tbody{display:block}.quota-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -53,7 +53,7 @@ export const QUOTA_CSS=`
 
 // 额度 is the money a person received (owner 12-04); the ledger's mode says whether spending it all stops them.
 const MODE={record:['off','只记账','额度就是收到的钱，花完也不拦'],enforce:['ok','花完就停','额度就是收到的钱'],off:['off','没开启','当前不记账，也不拦截']};
-const money=fen=>fen===null||fen===undefined?'—':yuan(fen/100);
+const money=fen=>fen===null||fen===undefined?'—':yuanCents(fen/100);
 const field=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value??'')}">`;
 const account=row=>`<span class="who"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.label))}</span><span class="two"><b>${escape(row.label)}</b>${row.disabled?' <span class="tag">已停用</span>':''}<span>${escape(row.username)}</span></span></span>`;
 const place=row=>`${row.department} · ${row.team}`;

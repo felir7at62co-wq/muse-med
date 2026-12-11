@@ -97,8 +97,8 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  const html=creditBody({base:'/console',csrf:'tok',data,newId});
  assert.match(html,/现在只记账：花超了也没有人被拦住。/);assert.doesNotMatch(html,/花完就停/);
  assert.match(html,/&lt;丙&gt;/);assert.doesNotMatch(html,/<丙>/);
- assert.match(html,/语言模型 ¥0\.1250/);assert.match(html,/生图 ¥0\.8000/);
- for(const word of ['发出','冻结中','剩','能撑'])assert.match(html,new RegExp('>'+word+'<'));
+ assert.match(html,/语言模型 ¥0\.13/);assert.match(html,/生图 ¥0\.80/);
+ for(const word of ['发出','冻结中','可用余额','能撑'])assert.match(html,new RegExp('>'+word+'<'));
  assert.match(html,/>已花 · 本月</);assert.match(html,/制作和聊天两行|分制作和聊天/);
  assert.doesNotMatch(html,/name="quick"|name="give_from"/);assert.match(html,/name="take_to" value="d:d0"/);
  assert.match(html,/主人 · 开局/);assert.match(html,/aria-current="true"/);

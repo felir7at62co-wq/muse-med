@@ -3,7 +3,7 @@
  * viewer may move money on, and for one opened row where the money went and where it came from. Body only; the shell comes
  * from `layout` in html.mjs. Amounts are fen, typed in 元.
  */
-import {escape,yuan,time,pill,seg} from '../html.mjs';
+import {escape,yuan,yuanCents,time,pill,seg} from '../html.mjs';
 import {whoText} from '../who.mjs';
 import {SPEND_LINES,ROUNDING,MONEY_LABEL} from '../spent.mjs';
 import {SERVICES,serviceName} from '../credit-data.mjs';
@@ -16,11 +16,11 @@ export const CREDIT_CSS=`.crow{grid-template-columns:minmax(200px,1.6fr) repeat(
 .cpanel{padding:12px 16px 16px;border-top:.5px solid var(--line);display:grid;gap:14px;background:color-mix(in srgb,var(--card) 96%,var(--ink))}
 .cmove{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.cmove input{height:32px;padding:0 8px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;min-width:0}
 .cmove input[name=yuan]{width:110px;text-align:right}.cmove input[name=reason]{flex:1 1 160px}.cmove .btn{height:32px;padding:0 12px}
-.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start}
 .ct{width:100%;border-collapse:collapse;font-size:13px}.ct caption{text-align:left;font-size:12px;color:var(--ink2);padding-bottom:4px}.ct td,.ct th{padding:4px 6px 4px 0;text-align:left;font-weight:400;vertical-align:top}.ct td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.ct td.t{color:var(--ink2);white-space:nowrap}
 .cmode{margin:0}.csearch input{height:30px;width:130px;padding:0 10px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}`;
 
-const fen=value=>value===null||value===undefined?'—':yuan(value/100);
+const fen=value=>value===null||value===undefined?'—':yuanCents(value/100);
 const hidden=csrf=>`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
 const MODE={record:['off','只记账'],enforce:['ok','花完就停'],off:['off','没开启']};
 const MODE_TEXT={record:'现在只记账：花超了也没有人被拦住。',off:'额度没有开启：不记账，也不拦人。'};
@@ -62,7 +62,7 @@ export function creditPanel({base,csrf,focus,row,newId,values,at,isDisabled=()=>
   const by=(title,list,name=key=>escape(key??'—'))=>table(title,['','n'],list.slice(0,12).map(item=>[name(item.key),(item.estimated?'约 ':'')+fen(item.fen)]));
   parts.push(`<div class="cgrid">${[
    by('服务',[...focus.kinds].sort((a,b)=>b.fen-a.fen),key=>escape(serviceName(key))),
-   by('模型',focus.models),by('机器人',focus.bots,key=>escape(whoText(focus.label,key))),by('近14天',focus.days),
+   by('模型',focus.models),by('机器人',focus.bots,key=>escape(whoText(focus.label,key))),by('近14天',[...focus.days].sort((a,b)=>String(b.key).localeCompare(String(a.key)))),
   ].join('')}</div>`);
  }
  parts.push(`<div class="cgrid">${[
@@ -91,7 +91,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  const people=new URLSearchParams(query);people.set('view','people');
  const peopleHref=base+'/quota'+(people.size?'?'+people:'');
  // 已花 is the window's settled money from `spent.mjs`, the same figure the 用量 page prints as 合计 for the same row
- // and range. `剩` and `收到` stay wallet balances, which no range changes.
+ // and range. 可用余额 and 收到 stay wallet balances, which no range changes.
  const spentOf=row=>row.spentFen;
  const lines=data.rows.map(row=>{
   const focused=data.focus?.id===row.id;
@@ -116,7 +116,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 <p class="note cmode">已花按所选周期结算的钱，${escape(ROUNDING)}；个人详情里分${SPEND_LINES.made}和${SPEND_LINES.chat}两行，两行相加就是已花。</p>
 ${message}
-${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花 · ${MONEY_LABEL[data.range]??''}</span><span class="num">冻结中</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
+${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">可用余额</span><span class="num">已花 · ${MONEY_LABEL[data.range]??''}</span><span class="num">冻结中</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
 ${lines.join('')||`<div class="row" style="grid-template-columns:1fr"><span class="note">${data.q?'没有这样的名字':'没有可看的'}</span></div>`}</div></div>`}
 ${orphan}`;
 }
