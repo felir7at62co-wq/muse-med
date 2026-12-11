@@ -177,7 +177,7 @@ export function tasksBody(data){
  const overlay=form?`<div class="task-overlay">${form}</div>`:'';
  const notices=`${data.notice&&!state.open&&!state.new?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${data.undo&&!state.open?`<div class="notice gone" role="status"><span>${escape(data.undo.text)}</span><form method="post" action="${escape(base+'/tasks/undo')}">${hidden('csrf',data.csrf)}${hidden('batches',data.undo.batch)}${hidden('back',link({}))}<button class="btn ghost sm" type="submit">撤销</button></form></div>`:''}`;
  const workspace=`<div class="wm" data-task-workspace data-base="${escape(base)}" data-csrf="${escape(data.csrf)}" data-back="${escape(link({}))}">${toolbar(ctx)}${tableHtml(shown,ctx)}<p class="tt-foot">${state.q?'共找到 ':''}${number(shown.length)} 部</p></div>`;
- return `<style>${TASKS_CSS}</style>${head}${notices}${state.rail?`<div class="wr">${workspace}${rail(ctx)}</div>`:workspace}${overlay}<div class="tt-toast" role="status" aria-live="polite" data-task-toast hidden></div>${clientData(ctx,shown)}`;
+ return `<style>${TASKS_CSS}</style>${head}${notices}${state.rail?`<div class="wr">${workspace}${rail(ctx)}</div>`:workspace}${overlay}<div class="tt-toast" role="status" aria-live="polite" data-task-toast hidden></div>${clientData(ctx,shown)}${data.newProject??''}`;
 }
 
 // The rows the table shows: a search looks across every 分表; otherwise the chosen 分表, then the 筛选 choices, in the
@@ -219,10 +219,11 @@ const person=(id,nameOf,q)=>`<span class="tp">${av(id,nameOf,'mini')}${highlight
 const day=date=>`<time datetime="${escape(date)}">${escape(date.slice(5).replace('-','/'))}</time>`;
 const money=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const projectHref=(row,{base})=>base+'/project?p='+encodeURIComponent(row.facts.projectName);
-// 项目 (owner 12-11): 打开 when the viewer opens it, 建项目 when none is made yet (named after the row, on the 项目 page's
-// own form); a project another department keeps shows neither.
+// 项目 (owner 12-11): 打开 when the viewer opens it, 建项目 when none is made yet; a project another department keeps shows
+// neither. 建项目 opens the new-drama form (pages/project-new.mjs) with the row's 剧名 filled in, to be changed there.
+const newProjectButton=(row,label,cls)=>`<button class="${cls}" type="button" popovertarget="pj-new" data-pj-name="${escape(row.facts.projectName)}" data-pj-task="${row.task.id}">${label}</button>`;
 const projectCell=(row,ctx)=>row.facts.projectOpen?`<a class="tl" href="${escape(projectHref(row,ctx))}">${icon(GLYPH.arrow)}<span>打开</span></a>`
- :row.facts.projectMade?'':`<form class="pj" method="post" action="${escape(ctx.base+'/projects/new')}">${hidden('csrf',ctx.csrf)}${hidden('name',row.facts.projectName)}<button class="tb" type="submit">${icon(GLYPH.plus)}建项目</button></form>`;
+ :row.facts.projectMade?'':newProjectButton(row,icon(GLYPH.plus)+'建项目','tb');
 const scriptLink=(script,{base,state})=>`<a class="tl" href="${escape(base+'/scripts/'+script.id)}" title="${escape(script.title)}">${icon(GLYPH.doc)}<span>${highlightTaskText(script.title,state.q)}</span></a>`;
 function cellHtml(col,row,ctx){
  const {task,facts}=row,{nameOf,tags,state,base}=ctx,q=state.q;
@@ -368,8 +369,7 @@ ${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name=
 <div class="ar"><span>小说版权</span>${tagPicks('rights',form.rights,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>分表</span>${tagPicks('sheet',form.sheet,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>交付</span><div class="picks"><label class="np"><input type="checkbox" name="delivered" value="1"${form.delivered?' checked':''}>交付了</label></div></div>
-<div class="pf">${row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':`<button class="btn sm" type="submit" form="pjn${task.id}">创建项目</button>`}<button class="btn dark" type="submit">保存</button></div></form>
-${row.facts.projectMade?'':`<form id="pjn${task.id}" method="post" action="${escape(base+'/projects/new')}" hidden>${hidden('csrf',csrf)}${hidden('name',row.facts.projectName)}</form>`}
+<div class="pf">${row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':newProjectButton(row,'创建项目','btn sm')}<button class="btn dark" type="submit">保存</button></div></form>
 <div class="pf"><form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>
 ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/again')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<select name="style" aria-label="新的风格">${tags.sets.style.filter(tag=>tag.id!==task.style).map(tag=>`<option value="${tag.id}">${escape(tag.name)}</option>`).join('')}</select><button class="btn sm add" type="submit">${icon(GLYPH.plus)}同一份剧本再做一个风格</button></form>`:''}</div>
 </dialog>`;

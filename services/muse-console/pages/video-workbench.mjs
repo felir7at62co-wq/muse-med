@@ -14,16 +14,14 @@ import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
 import {projectHead} from './project-head.mjs';
 import {MAKING,versionsByShot,assetVersion} from '../video-workbench.mjs';
+import {videoModelName as modelName} from '../video-models.mjs';
 
-/** Display names of the video models; an id not listed shows as it is. */
-const MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'豆包视频 2.0','doubao-seedance-2-5-260628':'豆包视频 2.5','doubao-seedance-2-0-fast-260128':'2.0 快速版','doubao-seedance-2-5-flash-261115':'2.5 闪电版'});
 const KINDS=Object.freeze({character:'角色',scene:'场景',prop:'道具',poster:'海报'});
 const STATE_WORDS=Object.freeze({queued:'排队',running:'生成中',uncertain:'结果不明',done:'出了',failed:'没出来'});
 const STATE_CLASS=Object.freeze({queued:'s-run',running:'s-run',uncertain:'s-warn',done:'s-ok',failed:'s-bad'});
 /** The views of the tab, in order. */
 export const WORKBENCH_TABS=Object.freeze(['video','jobs']);
 
-const modelName=id=>MODEL_NAMES[id]??(typeof id==='string'&&id?id:'—');
 const fen=value=>Number.isFinite(value)?'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
 const sec=value=>Number.isFinite(value)?(Math.round(value*10)/10)+' 秒':'—';
 const hm=ms=>new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -61,11 +59,11 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有视频
  * @returns {string} Body HTML.
  */
 export function workbenchBody(data){
- const {base,name,tab,stage,me}=data;
+ const {base,name,tab,stage,me,row=null,edit=null}=data;
  const tabs=seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成');
  const main=data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
- return `<style>${WORKBENCH_CSS}</style>${projectHead({base,name,tab:'video',stage,me})}<div class="wb">
+ return `<style>${WORKBENCH_CSS}</style>${projectHead({base,name,tab:'video',stage,me,row,edit})}<div class="wb">
 ${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
 }
 

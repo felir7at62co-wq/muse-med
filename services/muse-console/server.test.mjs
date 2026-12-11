@@ -52,7 +52,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -114,7 +114,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
-  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{}}}));
+  ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{},...videoModels?{videoModels}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -1477,7 +1477,7 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
  try{
   const html=async path=>(await app.get('c',path)).text();
   const names=page=>[...page.matchAll(/<span class="pjnm"><b>([^<]*)<\/b>/g)].map(match=>match[1]);
-  const added=await app.post('c','/console/projects/new',{name:'刚建的剧',at:''});
+  const added=await app.post('c','/console/projects/new',{name:'刚建的剧',medium:'photorealistic',at:''});
   assert.equal(added.status,303);
   assert.equal(added.headers.get('location'),'/console/assets?p='+encodeURIComponent('刚建的剧'),'a new drama opens on its 资产');
   assert.match(await html(added.headers.get('location')),/还没有资产：在 Muse 里让它列出这部剧的资产/);
@@ -1507,8 +1507,8 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
   assert.ok(all.includes(`<a class="pjc" href="/console/assets?p=${encodeURIComponent('有海报的剧')}"><span class="pjcv"><img src="https://tos.test/${ref(1)}?thumb"`),'the poster is the cover');
   assert.deepEqual(names(await html('/console/projects?stage=1')),['刚建的剧']);
   assert.deepEqual(names(await html('/console/projects?stage=2')),['有海报的剧']);
-  for(const [name,why,words] of [['刚建的剧','exists','已经有这部剧了'],['  ','name','剧名不对，没有新建']]){
-   const refused=await app.post('c','/console/projects/new',{name,at:''});
+  for(const [name,why,words,medium='animation_3d'] of [['刚建的剧','exists','已经有这部剧了'],['  ','name','剧名不对，没有新建'],['又一部','medium','选一个剧种再新建','cartoon']]){
+   const refused=await app.post('c','/console/projects/new',{name,medium,at:''});
    assert.equal(refused.headers.get('location'),'/console/projects?e='+why);
    assert.ok((await html(refused.headers.get('location'))).includes(words));
   }
@@ -1517,7 +1517,7 @@ test('项目: one card per drama, newest first, searched and filtered by step; a
    ['成片','主角','海报','资产','精彩片段','剧本和简介','AI 工程文件','剪映工程截图','付费点','协议','AI 制作视频'],'the eleven of 12-11, in the order of the package');
   assert.match(page,/id="pdv-poster" aria-labelledby="pdv-tab-poster" hidden><div class="pdv-known"><a href="https:\/\/tos\.test\/[^"]+"/,'before the gateway keeps 交付 the poster shows as the console knows it');
   assert.match(page,/齐了 1 样，共 11 样/);
-  assert.doesNotMatch(page,/打包下载|<form/,'nothing to change or pack before the gateway keeps 交付');
+  assert.doesNotMatch(page.replace(/<form id="pj-set"[^]*?<\/form>/,''),/打包下载|<form/,'nothing to change or pack before the gateway keeps 交付 (the head\'s own model and 剧种 form aside)');
   assert.match(await html(delivery+'&d=agreement'),/id="pdv-agreement" aria-labelledby="pdv-tab-agreement"><p class="note">还没有<\/p>/);
   const script=/<script src="(\/console\/assets\/delivery\.js\?v=[0-9a-f]{10})"/.exec(page)?.[1];
   assert.ok(script,'the slider has its script');
@@ -2472,9 +2472,9 @@ test('任务表 holds each group\'s dramas (owner 12-11): 选中 adds a row and 
   assert.equal(row.via,'library');
   assert.equal(app.state.prepare("SELECT count(*) n FROM projects WHERE name='盛夏'").get().n,0,'selecting makes no project');
   const table=async()=>(await app.get('lead','/console/tasks?view=table')).text();
-  assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<td class="c-project"><form class="pj" method="post" action="/console/projects/new"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="name" value="盛夏"><button class="tb" type="submit">(?:<svg[^]*?</svg>)?建项目</button></form></td>`));
+  assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<td class="c-project"><button class="tb" type="button" popovertarget="pj-new" data-pj-name="盛夏" data-pj-task="${row.id}">(?:<svg[^]*?</svg>)?建项目</button></td>`));
   assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<button class="po dz" type="submit">(?:<svg[^]*?</svg>)?不做了，放回剧本库</button>`),'a row from 剧本库 goes back there');
-  assert.equal((await app.post('lead','/console/projects/new',{name:'盛夏'})).status,303);
+  assert.equal((await app.post('lead','/console/projects/new',{name:'盛夏',medium:'photorealistic',task:String(row.id)})).status,303);
   assert.match(await table(),new RegExp(`id="t${row.id}"[^]*?<td class="c-project"><a class="tl" href="/console/project\\?p=${encodeURIComponent('盛夏')}">(?:<svg[^]*?</svg>)?<span>打开</span></a></td>`),'the row opens the project made from it');
   // 删除: the row goes, the drama is free in the library again, and the table says so with 撤销.
   const gone=await app.post('lead',`/console/tasks/${row.id}/delete`,{back:'/console/tasks?view=table'});
@@ -3805,5 +3805,118 @@ test('交付 shows what the console knows when the gateway keeps none yet, and s
   assert.doesNotMatch(old,/action="\/console\/delivery"|data-up|class="notice"/,'an older gateway: nothing to change, nothing wrong');
   fail=new SourceError('unavailable',502);
   assert.match(await pageText(app,'c',href),/<p class="notice" role="status">交付暂时读不到，过一会儿再刷新<\/p>/);
+ }finally{await app.close();}
+});
+
+// Video projects at the gateway as the console reads and writes them; `keeps` says whether this gateway keeps 剧种.
+function fakeVideoProjects({keeps}){
+ const rows=[],calls=[],copy=row=>structuredClone(row);
+ const gateway={rows,calls,down:false,me:async()=>null,
+  projects:async()=>{if(gateway.down)throw new SourceError('unreachable');return rows.map(copy);},
+  project:async(cookie,id)=>({...copy(rows.find(item=>item.id===id)),episodes:[]}),
+  createProject:async(cookie,fields)=>{
+   calls.push(['create',cookie,fields]);
+   if(!keeps&&Object.hasOwn(fields,'visual_medium'))throw new SourceError('invalid',400);
+   const row={id:'pj_'+String(rows.length+1).padStart(16,'0'),owner:accounts[cookie],name:fields.name,defaults:fields.defaults??{},members:[],rev:1,...keeps?{visual_medium:fields.visual_medium??null}:{}};
+   rows.push(row);
+   return copy(row);
+  },
+  updateProject:async(cookie,id,rev,fields)=>{
+   calls.push(['update',cookie,id,rev,fields]);
+   const row=rows.find(item=>item.id===id);
+   if(row.owner!==accounts[cookie]&&!row.members.includes(accounts[cookie]))throw new SourceError('forbidden',403);
+   if(row.rev!==rev)throw new SourceError('conflict',409);
+   Object.assign(row,fields,{rev:rev+1});
+   return copy(row);
+  }};
+ return gateway;
+}
+const MODELS=[{id:'doubao-seedance-2-0-260128',name:'豆包视频 2.0',usable:true,reason:'',price:'¥0.80/秒',resolutions:['480p','720p']},
+ {id:'doubao-seedance-2-5-260628',name:'豆包视频 2.5',usable:false,reason:'供应商维护中',price:'',resolutions:null},{id:'doubao-seedance-2-0-fast-260128',name:'2.0 快速版',usable:true,reason:'',price:'',resolutions:['480p']}];
+
+test('a new drama asks 剧名, its video model and 剧种 (owner 12-11), kept on its video project at the gateway; a 任务表 row opens it under the 剧名 chosen; its head renames it with a double-click and changes the model',async()=>{
+ const asked=[],gateway=fakeVideoProjects({keeps:true});
+ gateway.rows.push({id:'pj_00000000000000a1',owner:'u3',name:'旧剧',defaults:{},members:[],rev:1,visual_medium:null});
+ const app=await serve({videoModels:{list:async cookie=>{asked.push(cookie);return MODELS;}},videoProjects:gateway});
+ try{
+  const html=async(who,path)=>(await app.get(who,path)).text();
+  const cards=await html('c','/console/projects');
+  assert.match(cards,/<form id="pj-new" class="pjpop pjform" popover method="post" action="\/console\/projects\/new">/);
+  assert.match(cards,/<select name="video" required><option value="doubao-seedance-2-0-260128" selected>豆包视频 2\.0 · ¥0\.80\/秒<\/option><option value="doubao-seedance-2-5-260628" disabled title="供应商维护中">豆包视频 2\.5 · 暂不可用<\/option><option value="doubao-seedance-2-0-fast-260128">2\.0 快速版<\/option><\/select>/,
+   'the usable models, the first one chosen, the unusable greyed out');
+  assert.match(cards,/<input type="radio" name="medium" value="photorealistic" required><span>仿真人<\/span><\/label><label><input type="radio" name="medium" value="animation_3d"><span>3D 动画<\/span>/,'剧种 is picked, none in advance');
+  await html('c','/console/projects');
+  assert.equal(asked.length,1,'the list is read once in ten minutes');
+  const unpicked=await app.post('lead','/console/projects/new',{name:'没选剧种',video:'doubao-seedance-2-0-260128'});
+  assert.equal(unpicked.headers.get('location'),'/console/projects?e=medium');
+  assert.equal(app.state.prepare("SELECT 1 FROM projects WHERE name='没选剧种'").get(),undefined);
+
+  // From a 任务表 row, with the 剧名 changed in the form: the row opens the drama; model and 剧种 go to the gateway only.
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const task=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
+  const made=await app.post('lead','/console/projects/new',{name:'盛夏的约定',video:'doubao-seedance-2-0-260128',medium:'animation_3d',task:String(task)});
+  assert.equal(made.headers.get('location'),'/console/assets?p='+encodeURIComponent('盛夏的约定'));
+  assert.equal(app.state.prepare('SELECT project FROM tasks WHERE id=?').get(task).project,'盛夏的约定');
+  assert.deepEqual(gateway.calls,[['create','lead',{name:'盛夏的约定',defaults:{model:'doubao-seedance-2-0-260128'},visual_medium:'animation_3d'}]]);
+  assert.deepEqual(app.state.prepare('PRAGMA table_info(projects)').all().map(column=>column.name).filter(name=>/video|medium/.test(name)),[],'the console keeps no copy');
+  assert.match((await html('lead','/console/tasks?view=table')),new RegExp(`id="t${task}"[^]*?<td class="c-project"><a class="tl" href="/console/project\\?p=${encodeURIComponent('盛夏的约定')}">`));
+
+  // The head: the 剧名 to double-click, what it is made with, and the form that changes that.
+  const assets='/console/assets?p='+encodeURIComponent('盛夏的约定'),head=await html('lead',assets);
+  const version=Number(/data-pj-version="(\d+)"/.exec(head)[1]);
+  assert.match(head,/<h1 class="pjrn" data-pj-rename="盛夏的约定" data-pj-version="\d+" data-pj-csrf="[^"]+" data-pj-action="\/console\/projects\/edit" title="双击改剧名">盛夏的约定<\/h1>/);
+  assert.match(head,/<button class="pjw" type="button" popovertarget="pj-set">豆包视频 2\.0 · 3D 动画<\/button>/);
+  assert.match(head,/<form id="pj-set" class="pjpop pjform" popover method="post" action="\/console\/projects\/made">/);
+  assert.match(head,/<script src="\/console\/assets\/project\.js\?v=[0-9a-f]{10}" defer><\/script>/);
+  const json=(who,fields)=>app.get(who,'/console/projects/edit',{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},
+   body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
+  const renamed=await json('lead',{name:'盛夏的约定',version:String(version),title:'盛夏之约'});
+  assert.equal(renamed.status,200);
+  assert.deepEqual(await renamed.json(),{version:version+1,label:'盛夏之约'});
+  const after=await html('lead',assets);
+  assert.match(after,/<title>盛夏之约 · 资产/);
+  assert.match(after,/data-pj-rename="盛夏的约定"[^>]*>盛夏之约<\/h1>/,'the name records join on stays');
+  assert.equal(gateway.rows.at(-1).name,'盛夏的约定','and so does the video project\'s');
+  assert.match(await html('lead','/console/projects?q='+encodeURIComponent('之约')),/<b>盛夏之约<\/b>/);
+  const stale=await json('lead',{name:'盛夏的约定',version:String(version),title:'别的'});
+  assert.equal(stale.status,409);
+  assert.match((await stale.json()).notice,/刚把《盛夏的约定》的剧名改成 盛夏之约/);
+
+  // The model and 剧种 change on the gateway project; a resolution the new model does not make goes.
+  gateway.rows.at(-1).defaults={model:'doubao-seedance-2-0-260128',resolution:'720p',seconds:5};
+  const set=await app.post('lead','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-fast-260128',medium:'photorealistic',back:assets});
+  assert.equal(set.headers.get('location'),assets);
+  assert.deepEqual(gateway.calls.at(-1),['update','lead',gateway.rows.at(-1).id,1,{defaults:{seconds:5,model:'doubao-seedance-2-0-fast-260128'},visual_medium:'photorealistic'}]);
+  assert.match(await html('lead',assets),/popovertarget="pj-set">2\.0 快速版 · 仿真人<\/button>/);
+  const unseen=await app.post('d','/console/projects/made',{name:'盛夏的约定',video:'doubao-seedance-2-0-260128',back:assets});
+  assert.equal(unseen.headers.get('location'),assets+'&pjn=missing','one who cannot open the drama changes nothing');
+  assert.equal(gateway.calls.length,2);
+
+  // A drama whose video project is someone else's: made in the console, and the page says the model was not kept.
+  const theirs=await app.post('lead','/console/projects/new',{name:'旧剧',video:'doubao-seedance-2-0-260128',medium:'photorealistic'});
+  assert.equal(theirs.headers.get('location'),'/console/assets?p='+encodeURIComponent('旧剧')+'&pjn=video_forbidden');
+  assert.match(await html('lead',theirs.headers.get('location')),/这部剧的视频项目只有建的人和成员能改/);
+  assert.match(await html('lead','/console/assets?p='+encodeURIComponent('旧剧')),/popovertarget="pj-set">视频模型未定 · 剧种未定<\/button>/);
+  // A gateway that cannot be read: the drama is made, and its head leaves the line out.
+  gateway.down=true;
+  const down=await app.post('lead','/console/projects/new',{name:'断网的剧',video:'doubao-seedance-2-0-260128',medium:'photorealistic'});
+  assert.equal(down.headers.get('location'),'/console/assets?p='+encodeURIComponent('断网的剧')+'&pjn=unsaved');
+  assert.doesNotMatch(await html('lead','/console/assets?p='+encodeURIComponent('断网的剧')),/class="pjw"|id="pj-set"/);
+ }finally{await app.close();}
+});
+
+test('a gateway that does not keep 剧种 yet: the forms leave it out and the model alone is kept',async()=>{
+ const gateway=fakeVideoProjects({keeps:false});
+ const app=await serve({videoModels:{list:async()=>MODELS},videoProjects:gateway});
+ try{
+  const cards=await (await app.get('lead','/console/projects')).text();
+  assert.doesNotMatch(cards,/name="medium"/);
+  const made=await app.post('lead','/console/projects/new',{name:'只有模型',video:'doubao-seedance-2-0-260128'});
+  assert.equal(made.headers.get('location'),'/console/assets?p='+encodeURIComponent('只有模型'));
+  assert.deepEqual(gateway.calls,[['create','lead',{name:'只有模型',defaults:{model:'doubao-seedance-2-0-260128'}}]]);
+  const head=await (await app.get('lead',made.headers.get('location'))).text();
+  assert.match(head,/popovertarget="pj-set">豆包视频 2\.0<\/button>/);
+  assert.doesNotMatch(head,/name="medium"/);
  }finally{await app.close();}
 });

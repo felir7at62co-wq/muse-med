@@ -21,7 +21,7 @@ export const MAKING=Object.freeze(['queued','running','uncertain']);
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -115,6 +115,29 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
   async updateShot(cookie,id,rev,fields,{origin:publicOrigin}){
    if(!Number.isSafeInteger(rev)||rev<1)throw new SourceError('invalid');
    return object(await write(cookie,'PATCH','/api/muse/video-projects/shots/'+need(id,'shot'),{rev,...fields},publicOrigin));
+  },
+  /**
+   * Make a video project, owned by the viewer.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{name:string,defaults?:object,visual_medium?:string|null}} fields The drama title and what it is made with.
+   * @param {{origin:string}} context The site's public origin.
+   * @returns {Promise<object>} The project.
+   */
+  async createProject(cookie,fields,{origin:publicOrigin}){
+   return object(await write(cookie,'POST','/api/muse/video-projects/projects',fields,publicOrigin,[201]));
+  },
+  /**
+   * Change a video project's fields; the owner and its members may.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id Project id.
+   * @param {number} rev The project's `rev` as read.
+   * @param {{defaults?:object,visual_medium?:string|null}} fields Fields to change.
+   * @param {{origin:string}} context The site's public origin.
+   * @returns {Promise<object>} The changed project.
+   */
+  async updateProject(cookie,id,rev,fields,{origin:publicOrigin}){
+   if(!Number.isSafeInteger(rev)||rev<1)throw new SourceError('invalid');
+   return object(await write(cookie,'PATCH','/api/muse/video-projects/projects/'+need(id,'project'),{rev,...fields},publicOrigin));
   },
   /**
    * Make a finished clip the one a shot uses.

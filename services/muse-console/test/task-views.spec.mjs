@@ -130,7 +130,7 @@ test('rows show full crew names, every 小说版权 tag, the newest draft and th
  assert.match(html,/<td class="c-cost sys num">¥123\.45<\/td>/);
  assert.match(html,/<td class="c-week"[^>]*>12月第三周<\/td>/);
  const fresh=rowOf(page({},[tomorrow],data),12);
- assert.match(fresh,/<form class="pj" method="post" action="\/console\/projects\/new"><input type="hidden" name="csrf" value="test"><input type="hidden" name="name" value="布景联稿"><button class="tb" type="submit">[\s\S]*建项目<\/button><\/form>/);
+ assert.match(fresh,/<button class="tb" type="button" popovertarget="pj-new" data-pj-name="布景联稿" data-pj-task="12">[\s\S]*建项目<\/button><\/td>/,'建项目 opens the new-drama form with the row\'s 剧名');
  assert.match(fresh,/<td class="c-draft sys"><\/td>/);
 });
 

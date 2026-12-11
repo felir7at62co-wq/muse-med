@@ -68,7 +68,7 @@ import {createKnowledgePages} from './knowledge-pages.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
- createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
+ createTaskRow,editableTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
 import {projectTableSchema,addStartedProject} from './project-table.mjs';
@@ -79,9 +79,11 @@ import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews,projectCovers,scriptOfProject} from './projects.mjs';
 import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
-import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject} from './project-data.mjs';
+import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject,editProjects,newerChangeWords} from './project-data.mjs';
 import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
 import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
+import {createVideoModelSource,madeOf,defaultsWith,MEDIUMS,MODEL_ID} from './video-models.mjs';
+import {projectNewForm,PROJECT_FORM_CSS} from './pages/project-new.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
 import {projectHead,projectTabHref} from './pages/project-head.mjs';
 import {assetView,projectAssetsPage,refChoices} from './pages/project-assets.mjs';
@@ -135,6 +137,7 @@ const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const DELIVERY=readFileSync(new URL('./assets/delivery.js',import.meta.url)),DELIVERY_VERSION=createHash('sha256').update(DELIVERY).digest('hex').slice(0,10);
 const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url)),TASK_TABLE_VERSION=createHash('sha256').update(TASK_TABLE).digest('hex').slice(0,10);
+const PROJECT_SCRIPT=readFileSync(new URL('./assets/project.js',import.meta.url)),PROJECT_SCRIPT_VERSION=createHash('sha256').update(PROJECT_SCRIPT).digest('hex').slice(0,10);
 const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
 const ASSET_RECORDS_PER_PAGE=60;
 const FEISHU_TASK_PATH='/tasks/feishu';
@@ -1032,10 +1035,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
-  const row=partial?null:projectRowOf(ctx,name);
-  const body=()=>workbenchBody({...data,base,stage:row?stageOfRow(row):null,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
+  const row=partial?null:projectRowOf(ctx,name),edit=await headEdit(ctx,row,'video',params);
+  const body=()=>workbenchBody({...data,base,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   if(partial){ownParts(res,url,body,{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 视频生成',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 视频生成',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -1151,7 +1154,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form,undo:goneNotice(ctx,rights,params.get('gone'))};
  }
  async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
-  const body=tasksBody(await taskPageData(ctx,params,{form,notice}));
+  const [data,models,videos]=await Promise.all([taskPageData(ctx,params,{form,notice}),videoModelsFor(ctx),videoProjectsOf(ctx)]);
+  const body=tasksBody({...data,newProject:`<style>${PROJECT_FORM_CSS}</style>${projectNewForm({base,csrf:data.csrf,models,mediums:mediumsKept(videos)})}<script src="${base}/assets/project.js?v=${PROJECT_SCRIPT_VERSION}" defer></script>`});
   const taskTableScript=base+'/assets/task-table.js?v='+TASK_TABLE_VERSION;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:taskTableScript}));
  }
@@ -1521,17 +1525,130 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const q=(params.get('q')??'').trim().slice(0,100),days=projectDays(params.get('from'),params.get('to'));
   const rows=madeOnDays(searchProjects(table.rows,q),days),stage=/^[1-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
   const covers=projectCovers(db,rows.map(row=>row.name)),links=await workbenchSign(ctx,[...covers.values()],'thumb');
+  const [models,videos]=await Promise.all([videoModelsFor(ctx),videoProjectsOf(ctx)]);
   picturePage(res,ctx,{active:'projects',title:'项目',body:projectCardsBody({base,rows,q,days,stage,covers:new Map([...covers].flatMap(([name,ref])=>links.has(ref)?[[name,links.get(ref)]]:[])),
-   csrf:formToken(secret,ctx.viewer.session),notice:{exists:'已经有这部剧了',name:'剧名不对，没有新建'}[params.get('e')]??'',connected:table.connected,now:ctx.now})});
+   csrf:formToken(secret,ctx.viewer.session),models,mediums:mediumsKept(videos),notice:NEW_PROJECT_WORDS[params.get('e')]??'',connected:table.connected,now:ctx.now})});
  }
+ const NEW_PROJECT_WORDS={exists:'已经有这部剧了',name:'剧名不对，没有新建',medium:'选一个剧种再新建',video:'视频模型不对，没有新建'};
+ // The video projects the viewer may read, null when the gateway cannot say; and whether that gateway keeps 剧种.
+ async function videoProjectsOf(ctx){
+  if(!sources.videoProjects)return null;
+  try{return await sources.videoProjects.projects(ctx.viewer.session);}
+  catch(error){if(error?.name!=='SourceError')throw error;return null;}
+ }
+ const mediumsKept=videos=>!!videos&&madeOf(videos,null).mediums;
+ // Write a drama's video model and 剧种 to its video project at the gateway (owner 12-11; the gateway is the one place they
+ // are kept): the project its pages show, made for the viewer when there is none. `video` undefined keeps the model, empty
+ // makes it 未定; `medium` undefined keeps 剧种 (also on a gateway that does not keep it), empty makes it 未定.
+ async function writeMade(ctx,name,videos,{video,medium}){
+  const source=sources.videoProjects,cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
+  const list=videos??await source.projects(cookie),project=pickProject(list,{name,viewer:ctx.me.id}),made=madeOf(list,project);
+  const keepsMedium=medium!==undefined&&made.mediums;
+  if(!project){
+   if(!video&&!(keepsMedium&&medium))return;
+   await source.createProject(cookie,{name,...video?{defaults:{model:video}}:{},...keepsMedium&&medium?{visual_medium:medium}:{}},origin);
+   return;
+  }
+  const fields={};
+  if(video!==undefined&&(video||null)!==made.video)fields.defaults=defaultsWith(made.defaults,video,await videoModelsFor(ctx));
+  if(keepsMedium&&Object.hasOwn(project,'visual_medium')&&(medium||null)!==made.medium)fields.visual_medium=medium||null;
+  if(Object.keys(fields).length)await source.updateProject(cookie,project.id,made.rev,fields,origin);
+ }
+ // The gateway's video models for the forms that make a drama or change its model, read at most once per viewer every ten
+ // minutes; null when the gateway cannot say, and the forms then offer 先不定.
+ const videoModelCache=new Map();
+ async function videoModelsFor(ctx){
+  if(!sources.videoModels)return null;
+  const hit=videoModelCache.get(ctx.me.id);
+  if(hit&&ctx.now-hit.at<600_000)return hit.models;
+  try{
+   const models=await sources.videoModels.list(ctx.viewer.session);
+   if(videoModelCache.size>=2000)videoModelCache.clear();
+   videoModelCache.set(ctx.me.id,{models,at:ctx.now});
+   return models;
+  }catch(error){if(error?.name!=='SourceError')throw error;return null;}
+ }
+ // A new drama (owner 12-11): 剧名, its video model and 剧种. The row goes into the project table; the model and 剧种 go to
+ // the drama's video project at the gateway, and when the gateway cannot take them the drama is made anyway and its page
+ // says so. From a 任务表 row (`task`), the row then opens the drama when its 剧名 was changed in the form and the viewer
+ // may change the row.
  async function projectNewPost(req,res,ctx){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  try{redirect(res,projectTabHref(base,addProject(ctx,{name:form.get('name')??'',via:'web'}).name,'assets'));}
+  const video=form.get('video')??'',medium=form.get('medium')??'',videos=await videoProjectsOf(ctx);
+  const refuse=why=>redirect(res,projectCardsHref(base,{e:why}));
+  if(video&&!MODEL_ID.test(video)){refuse('video');return;}
+  if(medium?!Object.hasOwn(MEDIUMS,medium):mediumsKept(videos)){refuse('medium');return;}
+  let made;
+  try{made=addProject(ctx,{name:form.get('name')??'',via:'web'});}
   catch(error){
    const why={project_exists:'exists',invalid_name:'name'}[error?.message];
    if(!why)throw error;
-   redirect(res,projectCardsHref(base,{e:why}));
+   refuse(why);
+   return;
   }
+  const id=Number(form.get('task'));
+  if(Number.isSafeInteger(id)&&id>0){
+   try{
+    const task=editableTaskRow(ctx,id);
+    if((task.project||task.title)!==made.name)saveTaskRow(ctx,{id,version:task.version,fields:{project:made.name}});
+   }catch(error){if(!error?.status)throw error;}
+  }
+  let unsaved='';
+  if(sources.videoProjects&&(video||medium)){
+   try{await writeMade(ctx,made.name,videos,{video,medium});}
+   catch(error){if(error?.name!=='SourceError')throw error;unsaved=madeRefusal(error);}
+  }
+  redirect(res,projectTabHref(base,made.name,'assets')+(unsaved?'&pjn='+unsaved:''));
+ }
+ // A drama's 剧名 (owner 12-11), from its head: JSON for assets/project.js, else back to the page. Only the 剧名 shown
+ // changes; the name records, asset cards, video projects and links join on stays.
+ const PROJECT_EDIT_FIELDS=['title'];
+ const projectBack=value=>{const text=String(value??'');return text.startsWith(base+'/')&&/^\/(assets|workbench|delivery|project)\?p=/.test(text.slice(base.length))&&!/[\s\\]/.test(text)?text:null;};
+ async function projectEditPost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const name=form.get('name')??'',json=String(req.headers.accept??'').includes('application/json');
+  const back=projectBack(form.get('back'))??projectTabHref(base,name,'assets');
+  const changes=Object.fromEntries(PROJECT_EDIT_FIELDS.filter(field=>form.has(field)).map(field=>[field,form.get(field)]));
+  const answer=(code,body)=>{
+   if(json){send(res,code,JSON.stringify(body),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
+   const url=new URL(back,'http://console.invalid');
+   if(body.code)url.searchParams.set('pjn',body.code);else url.searchParams.delete('pjn');
+   redirect(res,url.pathname+url.search);
+  };
+  if(!Object.keys(changes).length){answer(400,{code:'invalid',notice:PROJECT_EDIT_WORDS.invalid});return;}
+  try{
+   const saved=editProjects(ctx,{edits:[{name,version:Number(form.get('version')),changes}],via:'web'}).saved[0];
+   const row=projectRowOf(ctx,name);
+   answer(200,{version:saved.version,label:row?.label??name});
+  }catch(error){
+   const code={version_changed:'conflict',title_taken:'taken',forbidden:'forbidden',project_not_found:'missing',invalid_title:'invalid'}[error?.message];
+   if(!code)throw error;
+   answer(error.status??400,{code,notice:code==='conflict'?newerChangeWords(ctx,name):code==='taken'?`已经有一部叫《${error.title}》的剧，换一个剧名`:PROJECT_EDIT_WORDS[code]});
+  }
+ }
+ // A drama's video model and 剧种, from the line under its head, written to its video project at the gateway.
+ async function projectMadePost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const name=form.get('name')??'',row=projectRowOf(ctx,name),back=new URL(projectBack(form.get('back'))??projectTabHref(base,name,'assets'),'http://console.invalid');
+  const done=code=>{if(code)back.searchParams.set('pjn',code);else back.searchParams.delete('pjn');redirect(res,back.pathname+back.search);};
+  if(!row){done('missing');return;}
+  if(!row.mayEdit){done('forbidden');return;}
+  const video=form.has('video')?form.get('video'):undefined,medium=form.has('medium')?form.get('medium'):undefined;
+  if(video&&!MODEL_ID.test(video)||medium&&!Object.hasOwn(MEDIUMS,medium)||!sources.videoProjects){done('invalid');return;}
+  try{await writeMade(ctx,row.name,null,{video,medium});done('');}
+  catch(error){if(error?.name!=='SourceError')throw error;done(madeRefusal(error));}
+ }
+ const madeRefusal=error=>error.upstream===403?'video_forbidden':error.upstream===409?'video_conflict':'unsaved';
+ const PROJECT_EDIT_WORDS={conflict:'这部剧刚被别人改过，看一下再改',taken:'已经有一部剧叫这个名字，换一个剧名',forbidden:'你改不了这部剧',missing:'没有这部剧',invalid:'没改成：填的不对',
+  unsaved:'视频模型和剧种没记上，在剧名下面那行再选一次',video_forbidden:'这部剧的视频项目只有建的人和成员能改',video_conflict:'这部剧的视频设置刚被别人改过，看一下再改'};
+ // What a drama's head shows of what it is made with, and — for a viewer who may change the drama — what renaming it and
+ // changing its model and 剧种 take.
+ async function headEdit(ctx,row,tab,params){
+  if(!row)return null;
+  const videos=await videoProjectsOf(ctx),made=videos?madeOf(videos,pickProject(videos,{name:row.name,viewer:ctx.me.id})):null;
+  if(!row.mayEdit)return {made};
+  return {made,csrf:formToken(secret,ctx.viewer.session),models:await videoModelsFor(ctx),back:projectTabHref(base,row.name,tab),script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,
+   notice:PROJECT_EDIT_WORDS[params.get('pjn')]??''};
  }
  // The price on the 资产 tab's button: the next picture at the asset's frame with no references, asked of the gateway at
  // most once per viewer and frame every ten minutes, so the region's re-reads do not ask again.
@@ -1559,15 +1676,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
   const item=view.item,named=!!item&&item.kind!=='other';
   const choices=named?refChoices(shelf,item,generatedPictures(state)):[];
-  const [thumbs,fulls,uses,me,quoteFen]=await Promise.all([workbenchSign(ctx,[...view.thumbs,...choices.map(choice=>choice.ref)],'thumb'),workbenchSign(ctx,view.fulls,'full'),
-   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),named&&sources.images?assetButtonQuote(ctx,name,item):null]);
+  const [thumbs,fulls,uses,me,quoteFen,edit]=await Promise.all([workbenchSign(ctx,[...view.thumbs,...choices.map(choice=>choice.ref)],'thumb'),workbenchSign(ctx,view.fulls,'full'),
+   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),named&&sources.images?assetButtonQuote(ctx,name,item):null,headEdit(ctx,row,'assets',params)]);
   const script=scriptOfProject(state,name);
   const flow={episodes:script?.episodes_total??script?.episodes??row?.episodesPlanned??null,read:readProgress(cards,ctx.me.id)};
-  const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
+  const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me,row,edit})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
    pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
    flow,list:params.get('l')==='1',gen:named?{quoteFen,choices}:null})+below;
   if(partial){ownParts(res,url,body);return;}
-  picturePage(res,ctx,{active:'projects',title:name+' · 资产',body:body(),live:true});
+  picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body(),live:true});
  }
  // 交付 (owner 12-11): its files live on the gateway under the drama's video project, every version kept and one counting;
  // the console shows them and passes changes on. Bytes never pass through here: a browser uploads to the storage link the
@@ -1591,14 +1708,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const held=new Set(carded.flatMap(item=>item.versions.map(version=>version.ref)));
   const shelf=[...carded,...(found?.images.poster??[]).filter(item=>item.ref&&!held.has(item.ref)).map(item=>({name:'海报',kind:'poster',ratio:null,picked:1,versions:[{n:1,ref:item.ref}]}))];
   const script=scriptOfProject(state,name);
-  const [{project,items,error},me]=await Promise.all([deliveryOf(ctx,name),ownMoney(ctx)]);
+  const [{project,items,error},me,edit]=await Promise.all([deliveryOf(ctx,name),ownMoney(ctx),headEdit(ctx,row,'delivery',params)]);
   const view=deliveryView({items,episodes:script?.episodes_total??script?.episodes??row.episodesPlanned??null,shelf,script,nameOf:ctx.names.nameOf,admin:manages(ctx.scope),
    canWrite:project?project.owner===ctx.me.id||(Array.isArray(project.members)&&project.members.includes(ctx.me.id)):true});
   const refs=view.items.flatMap(item=>(view.live?item.offers:item.known).map(offer=>offer.ref)).filter(Boolean);
   const [thumbs,fulls]=await Promise.all([workbenchSign(ctx,refs,'thumb'),workbenchSign(ctx,refs,'full')]);
-  const body=projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
+  const body=projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me,row,edit})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
    pack:view.live&&project&&view.ready?packagePath(project.id):null,csrf:formToken(secret,ctx.viewer.session),notice:noteOf(ctx,params.get('n'))?.text??(error?'交付暂时读不到，过一会儿再刷新':null)});
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 交付',body,css:CSS,
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 交付',body,css:CSS,
    logo:base+'/assets/muse-logo.png',navScript,script:base+'/assets/delivery.js?v='+DELIVERY_VERSION}),undefined,{'content-security-policy':DELIVERY_CSP});
  }
  // A change to a drama's 交付. Forms come back to the tab with what went wrong; the page script's upload steps get JSON.
@@ -1642,6 +1759,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(RETIRED_QUOTA_WRITES.has(path))throw status('quota_retired',410);
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   if(path==='/projects/new'){await projectNewPost(req,res,ctx);return;}
+  if(path==='/projects/edit'){await projectEditPost(req,res,ctx);return;}
+  if(path==='/projects/made'){await projectMadePost(req,res,ctx);return;}
   if(path==='/assets/add'||path==='/assets/edit'||path==='/assets/remove'||path==='/assets/restore'||path==='/assets/undo'){await assetsPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   if(path==='/delivery'){await deliveryPost(req,res,ctx);return;}
@@ -1824,6 +1943,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname===base+'/assets/nav.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===NAV_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(NAV);return;}
    if(url.pathname===base+'/assets/task-table.js'&&req.method==='GET'){send(res,200,TASK_TABLE,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===TASK_TABLE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/project.js'&&req.method==='GET'){send(res,200,PROJECT_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_SCRIPT_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname===base+'/assets/delivery.js'&&req.method==='GET'){send(res,200,DELIVERY,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===DELIVERY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===ASSET_LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
@@ -2160,6 +2280,7 @@ async function main(){
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   delivery:createDeliverySource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   images:createImageSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  videoModels:createVideoModelSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   characters:createCharacterSource(),
   ...config.assetLibraryFile?{assetLibrary:await openAssetLibraryFile(config.assetLibraryFile,config.basePath,{cloudBacked:true})}:{},
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},

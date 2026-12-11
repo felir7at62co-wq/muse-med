@@ -20,7 +20,7 @@ const fail=(code,status,extra={})=>Object.assign(Error(code),{code,status,...ext
  * made when their first record was.
  * @param {object} ctx Request context.
  * @returns {{connected:boolean,unassigned:object|null,statuses:{id:number,name:string,color:string}[],rows:object[]}} Rows
- * with their fields, `group` and `company` (`{id,name}` or null), `steps` (剧本, 资产, 出片, 交付 reached), `overdue`,
+ * with their fields (`title` is the 剧名 shown when someone renamed the drama, else null; `label` is what pages show), `group` and `company` (`{id,name}` or null), `steps` (剧本, 资产, 出片, 交付 reached), `overdue`,
  * `episodesMade` (episodes with a video) of `episodesPlanned` (集数, else the script's, else null), `assetPictures` (asset
  * pictures made), `titles` (its script's title and the title that script was made from), `createdAt`, `lastAt`, `fen`
  * (money the viewer may see) and `mayEdit`.
@@ -38,7 +38,7 @@ export function projectTableOf(ctx){
   if(!opens({name:row.name,creator}))continue;
   const found=facts.get(row.name),person=row.owner??creator,group=person?groupOf(person):null;
   const status=row.status===null?null:choices.byId.get(row.status)??null,delivered=!!status&&DELIVERED_STATUS.includes(status.name);
-  rows.push({name:row.name,version:row.version,status,owner:row.owner,members:row.members,start:row.start,due:row.due,episodes:row.episodes,
+  rows.push({name:row.name,label:row.title??row.name,title:row.title,version:row.version,status,owner:row.owner,members:row.members,start:row.start,due:row.due,episodes:row.episodes,
    group:group===null?null:{id:group,name:place.groups.get(group)??ctx.names.nameOf(group)+'组'},
    company:person?placement.of(group??person).department:null,
    steps:[!!found?.script,!!found?.counts.assets,!!found?.counts.videos,delivered],overdue:!!row.due&&row.due<today&&!delivered,
@@ -53,7 +53,7 @@ export function projectTableOf(ctx){
 
 /**
  * The rows a search finds, on the 项目 page and in Muse alike (owner 12-11): each word of `q` is in the project's name or
- * in the title of its script or of the drama that script was made from, case ignored. An empty search finds every row.
+ * in its 剧名, or in the title of its script or of the drama that script was made from, case ignored. An empty search finds every row.
  * @param {object[]} rows From `projectTableOf`, in its order.
  * @param {string} q What was typed.
  * @returns {object[]} The rows found, in the same order.
@@ -61,7 +61,7 @@ export function projectTableOf(ctx){
 export function searchProjects(rows,q){
  const words=String(q??'').toLowerCase().split(/\s+/).filter(Boolean);
  if(!words.length)return rows;
- return rows.filter(row=>{const text=[row.name,...row.titles].join('\n').toLowerCase();return words.every(word=>text.includes(word));});
+ return rows.filter(row=>{const text=[row.name,row.title??'',...row.titles].join('\n').toLowerCase();return words.every(word=>text.includes(word));});
 }
 
 /**

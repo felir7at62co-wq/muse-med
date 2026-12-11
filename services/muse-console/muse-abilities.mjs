@@ -83,6 +83,8 @@ export const ROUTES={
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
  '/projects/new':{ability:'projects.add'},
+ '/projects/edit':{ability:'projects.edit'},
+ '/projects/made':{never:'一部剧出视频用的模型和剧种记在它的网关视频项目上，Muse 用 video_project 读写，不经过管理台。'},
  '/project':{ability:'projects.detail'},
  '/delivery':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
@@ -1099,9 +1101,10 @@ add({name:'tasks.restore',kind:'change',title:'任务表：恢复到一个改动
  commit:async(ctx,plan)=>({...taskActions.restoreTaskEntry(ctx,{batch:plan.batch,set:plan.set,task:plan.task})})});
 
 add({name:'projects.edit',kind:'change',title:'项目：改项目表',asker:'owner',card:false,
- summary:'改项目表的进度、负责人、成员、开工、交付日、集数。一次能改很多部，算一批，能整批撤回；有一部改不了就一部都不改。'
+ summary:'改项目表的进度、负责人、成员、开工、交付日、集数和剧名。一次能改很多部，算一批，能整批撤回；有一部改不了就一部都不改。'
+  +'改剧名只改页面上显示的名字（table.title），name 不变：生成时 project 照旧写 name。'
   +'每部带上 projects.list 里读到的 table.version，这期间别人改过就回 conflict，重新读了再改。'+PROJECT_DIRECT,
- args:{rows:'数组，每项 {name:剧名, version:读到的版本, fields:{status:进度名, owner:人的全名, members:[{name:人的全名, role:"编辑"、"生成" 或 "资产师"}], start:"2026-12-10", due:"2026-12-20", episodes:60}}。fields 里只写要改的；写空字符串是清掉；members 写改完以后的全部成员'},
+ args:{rows:'数组，每项 {name:剧名, version:读到的版本, fields:{status:进度名, owner:人的全名, members:[{name:人的全名, role:"编辑"、"生成" 或 "资产师"}], start:"2026-12-10", due:"2026-12-20", episodes:60, title:"新剧名"}}。fields 里只写要改的；写空字符串是清掉；members 写改完以后的全部成员'},
  plan:async(ctx,args)=>{
   const rows=Array.isArray(args.rows)?args.rows:[];
   if(!rows.length||rows.length>100)throw fail('invalid');
@@ -1112,7 +1115,8 @@ add({name:'projects.edit',kind:'change',title:'项目：改项目表',asker:'own
  commit:async(ctx,plan)=>({...projectTableCall(()=>editProjects(ctx,{edits:plan.edits,via:'muse'}))})});
 
 add({name:'projects.add',kind:'change',title:'项目：新建',asker:'owner',card:false,
- summary:'在项目表里新建一部还没出过图和视频的剧；出过的剧本来就在表里。'+PROJECT_DIRECT,
+ summary:'在项目表里新建一部还没出过图和视频的剧；出过的剧本来就在表里。这部剧出视频用的模型和剧种（主人 12-11 定的，网页上建项目要填）记在它的网关视频项目上'
+  +'（video_project 的 defaults.model 和 visual_medium），不在项目表里：建好后用 video_project 建或改同名的网关项目。'+PROJECT_DIRECT,
  args:{name:'剧名'},
  plan:async(ctx,args)=>{
   const name=typeof args.name==='string'?args.name.trim():'';
@@ -1329,7 +1333,7 @@ function departmentOf(ctx,value){
 }
 
 // One row of the project table with people and places by name.
-const tableRowOf=(ctx,row)=>({version:row.version,status:row.status?.name??null,owner:row.owner?ctx.names.nameOf(row.owner):null,
+const tableRowOf=(ctx,row)=>({version:row.version,title:row.label,status:row.status?.name??null,owner:row.owner?ctx.names.nameOf(row.owner):null,
  members:row.members.map(item=>({name:ctx.names.nameOf(item.id),role:item.role||null})),start:row.start,due:row.due,episodes:row.episodes,
  group:row.group?.name??null,company:row.company?.name??null,overdue:row.overdue,mayEdit:row.mayEdit});
 
@@ -1338,7 +1342,7 @@ function projectTableCall(run){
  try{return run();}
  catch(error){
   const code=String(error?.message??'');
-  if(['version_changed','project_exists','changed_since','already_undone'].includes(code))throw fail('conflict',code+(error.project?`：${error.project}`:''));
+  if(['version_changed','project_exists','changed_since','already_undone','title_taken'].includes(code))throw fail('conflict',code+(error.project?`：${error.project}`:''));
   if(code==='project_not_found'||code==='batch_not_found')throw fail('not_found',code);
   if(code==='forbidden')throw fail('forbidden',error.project);
   if(code==='unknown_person'||code==='ambiguous_person')throw fail('invalid',`${code}：${error.person}`);

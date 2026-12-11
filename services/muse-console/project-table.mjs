@@ -3,7 +3,10 @@
  * change, and an append-only change log with undo. It has no page yet: Muse reads and changes it through the projects.*
  * abilities. The task table's rows stay as they were and are not copied here.
  *
- * A row is named by the drama title Muse records with its generation jobs, so records join it by name. A drama with
+ * A row is named by the drama title Muse records with its generation jobs, so records join it by name; that name never
+ * changes. 剧名 (`title`) is what pages show when someone has renamed the drama (owner 12-11), so records, asset cards and
+ * links keep finding it. What a drama is made with (video model, 剧种) is kept on its video project at the gateway, not
+ * here. A drama with
  * records and no row gets one with every field empty (`addMissingProjects`), which the log does not list. Every change
  * runs in one transaction that appends to `project_log` and then changes `projects`; one save is one batch, however
  * many rows it covers, so it is undone as one. The log is never changed or deleted: an undo is a new batch that names
@@ -13,14 +16,14 @@
 import {transaction} from './state.mjs';
 
 /** The fields people change, with their names in the log. */
-export const PROJECT_FIELDS=Object.freeze({status:'进度',owner:'负责人',members:'成员',start:'开工',due:'交付',episodes:'集数'});
+export const PROJECT_FIELDS=Object.freeze({status:'进度',owner:'负责人',members:'成员',start:'开工',due:'交付',episodes:'集数',title:'剧名'});
 /** What a member does on a drama. */
 export const MEMBER_ROLES=Object.freeze(['编辑','生成','资产师']);
 /** 进度 values that mean the drama was delivered. */
 export const DELIVERED_STATUS=Object.freeze(['已交付','观测期','测出','爆量','未测出']);
 // The 进度 choices a new table starts with (design 12-10).
 const STATUS_SEED=[['待制作','gray'],['正在制作','blue'],['审核中','orange'],['修改中','orange'],['待交付','teal'],['已交付','green'],['观测期','olive'],['测出','green'],['爆量','rose'],['未测出','gray'],['拒审','red']];
-const COLUMNS={status:'status_tag',owner:'owner',members:'members_json',start:'start',due:'due',episodes:'episodes'};
+const COLUMNS={status:'status_tag',owner:'owner',members:'members_json',start:'start',due:'due',episodes:'episodes',title:'title'};
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 const NAME_MAX=100,EDITS_MAX=100,MEMBERS_MAX=30;
 
@@ -37,6 +40,8 @@ export function projectTableSchema(db){
    kind TEXT NOT NULL,field TEXT,before_json TEXT,after_json TEXT,undoes INTEGER);
   CREATE INDEX IF NOT EXISTS project_log_batch ON project_log(batch);
   CREATE INDEX IF NOT EXISTS project_log_project ON project_log(project,seq);`);
+ const have=new Set(db.prepare('PRAGMA table_info(projects)').all().map(column=>column.name));
+ if(!have.has('title'))db.exec('ALTER TABLE projects ADD COLUMN title TEXT');
  if(!db.prepare('SELECT 1 FROM project_tags LIMIT 1').get()){
   const insert=db.prepare("INSERT INTO project_tags(set_name,name,color,position) VALUES('status',?,?,?)");
   STATUS_SEED.forEach(([name,color],index)=>insert.run(name,color,index));
@@ -46,7 +51,7 @@ export function projectTableSchema(db){
 const fail=(code,status,extra={})=>Object.assign(Error(code),{code,status,...extra});
 const parse=text=>{if(text===null||text===undefined)return null;try{return JSON.parse(text);}catch{return null;}};
 const rowOf=row=>({name:row.name,status:row.status_tag,owner:row.owner,members:parse(row.members_json)??[],start:row.start,due:row.due,episodes:row.episodes,
- createdAt:row.created_at,createdBy:row.created_by,via:row.via,deletedAt:row.deleted_at,version:row.version});
+ title:row.title??null,createdAt:row.created_at,createdBy:row.created_by,via:row.via,deletedAt:row.deleted_at,version:row.version});
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 const stored=(field,value)=>field==='members'?JSON.stringify(value??[]):value;
 const isDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
@@ -109,7 +114,7 @@ export function addStartedProject(db,{name,creator,at}){
  * Check and normalise one field value.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {string} field Field name (PROJECT_FIELDS).
- * @param {unknown} value Choice id, account id, member list `{id,role}`, date or number; empty clears the field.
+ * @param {unknown} value Choice id, account id, member list `{id,role}`, date, number or 剧名; empty clears the field.
  * @param {(id:string)=>boolean} isPerson Who may be named.
  * @returns {unknown} The value to store; throws 400 `invalid_<field>` when it is not acceptable.
  */
@@ -132,6 +137,7 @@ export function cleanProjectValue(db,field,value,isPerson=()=>true){
  }
  if(field==='start'||field==='due'){if(empty)return null;if(!isDate(value)||value<'2020-01-01'||value>'2100-12-31')bad();return value;}
  if(field==='episodes'){if(empty)return null;const n=Number(value);if(!Number.isInteger(n)||n<0||n>10000)bad();return n;}
+ if(field==='title'){if(empty||typeof value==='string'&&!value.trim())return null;const text=String(value).trim();if(!nameOk(text))bad();return text;}
  throw fail('invalid_field',400);
 }
 
@@ -143,20 +149,24 @@ const writeLog=(db,{batch,at,actor,via,project,kind,field=null,before,after,undo
  * Add a drama by hand, before it has any record.
  * @param {import('node:sqlite').DatabaseSync} db State database.
  * @param {{name:string,actor:string,via?:'web'|'muse',now:number}} input Title, who adds it, from where and when.
- * @returns {{name:string,batch:number}} The row and its log batch; throws 409 `project_exists`.
+ * @returns {{name:string,batch:number}} The row and its log batch; throws 409 `project_exists` (also when another drama
+ * shows that 剧名) or 400 `invalid_name`.
  */
 export function createProject(db,{name,actor,via='web',now}){
  const title=String(name??'').trim();
  if(!nameOk(title))throw fail('invalid_name',400);
  return transaction(db,()=>{
-  if(getProject(db,title))throw fail('project_exists',409,{project:title});
+  if(getProject(db,title)||titleHolder(db,title))throw fail('project_exists',409,{project:title});
   db.prepare(`INSERT INTO projects(name,created_at,created_by,via) VALUES(?,?,?,?)
-   ON CONFLICT(name) DO UPDATE SET deleted_at=NULL,created_at=excluded.created_at,created_by=excluded.created_by,via=excluded.via,version=version+1`).run(title,now,actor,via);
+   ON CONFLICT(name) DO UPDATE SET deleted_at=NULL,title=NULL,created_at=excluded.created_at,created_by=excluded.created_by,via=excluded.via,version=version+1`).run(title,now,actor,via);
   const batch=nextBatch(db);
   writeLog(db,{batch,at:now,actor,via,project:title,kind:'new'});
   return {name:title,batch};
  });
 }
+
+// The live drama other than `except` that is named or shown as `text`, if any.
+const titleHolder=(db,text,except=null)=>db.prepare('SELECT name FROM projects WHERE deleted_at IS NULL AND (name=? OR title=?) AND name IS NOT ? LIMIT 1').get(text,text,except)?.name??null;
 
 /**
  * Change fields of one or several rows as one batch, each against the version its editor saw. Nothing is saved when any
@@ -174,7 +184,11 @@ export function saveProjects(db,{edits,actor,via='web',now,isPerson=()=>true}){
    const row=getProject(db,name);
    if(!row)throw fail('project_not_found',404,{project:name});
    if(row.version!==version)throw fail('version_changed',409,{project:name,row});
-   const clean=Object.entries(changes??{}).map(([field,value])=>[field,cleanProjectValue(db,field,value,isPerson)]);
+   const clean=Object.entries(changes??{}).map(([field,value])=>[field,cleanProjectValue(db,field,value,isPerson)])
+    // A 剧名 equal to the drama's own name is no rename; one another drama is named or shown as is refused.
+    .map(([field,value])=>[field,field==='title'&&value===name?null:value]);
+   const taken=clean.find(([field,value])=>field==='title'&&value!==null&&titleHolder(db,value,name));
+   if(taken)throw fail('title_taken',409,{project:name,title:taken[1]});
    const next={...row,...Object.fromEntries(clean)};
    if(next.start&&next.due&&next.due<next.start)throw fail('invalid_due',400,{project:name});
    const changed=clean.filter(([field,value])=>!same(row[field],value));
@@ -217,6 +231,7 @@ export function undoProjectBatch(db,{batch,actor,via='web',now,may}){
    }else{
     const before=parse(entry.before_json),after=parse(entry.after_json);
     if(!row||!same(row[entry.field],after))throw fail('changed_since',409,{project:name,field:entry.field});
+    if(entry.field==='title'&&before!==null&&titleHolder(db,before,name))throw fail('title_taken',409,{project:name,title:before});
     db.prepare(`UPDATE projects SET ${COLUMNS[entry.field]}=?,version=version+1 WHERE name=?`).run(stored(entry.field,before),name);
     writeLog(db,{batch:made,at:now,actor,via,project:name,kind:'set',field:entry.field,before:after,after:before,undoes:batch});
    }

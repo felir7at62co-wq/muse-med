@@ -80,3 +80,38 @@ test('a drama someone just started gets its row, and one already there keeps its
  assert.equal(addStartedProject(db,{name:'长'.repeat(101),creator:'u3',at:2}),0);
  assert.equal(addStartedProject(db,{name:'  ',creator:'u3',at:2}),0);
 });
+
+test('a drama made again after it was taken away shows its own name, not the 剧名 it had',()=>{
+ const db=fresh();
+ const {batch}=createProject(db,{name:'丙剧',actor:'u1',now:5});
+ saveProjects(db,{edits:[{name:'丙剧',version:getProject(db,'丙剧').version,changes:{title:'丙剧新名'}}],actor:'u1',now:6});
+ undoProjectBatch(db,{batch,actor:'u1',now:7,may:anyone});
+ assert.equal(getProject(db,'丙剧'),null);
+ createProject(db,{name:'丙剧',actor:'u1',now:8});
+ assert.equal(getProject(db,'丙剧').title,null);
+ assert.throws(()=>createProject(db,{name:' ',actor:'u1',now:9}),{message:'invalid_name'});
+});
+
+test('a rename changes the 剧名 shown and keeps the name records join on; no two dramas show the same 剧名',()=>{
+ const db=fresh();
+ const {saved:[first]}=saveProjects(db,{edits:[{name:'甲剧',version:1,changes:{title:' 新甲剧 '}}],actor:'u1',now:2});
+ assert.equal(getProject(db,'甲剧').title,'新甲剧');
+ assert.throws(()=>saveProjects(db,{edits:[{name:'乙剧',version:1,changes:{title:'新甲剧'}}],actor:'u1',now:3}),{message:'title_taken'});
+ assert.throws(()=>saveProjects(db,{edits:[{name:'乙剧',version:1,changes:{title:'甲剧'}}],actor:'u1',now:3}),{message:'title_taken'});
+ assert.throws(()=>createProject(db,{name:'新甲剧',actor:'u1',now:3}),{message:'project_exists'});
+ // Its own name back is no 剧名 of its own.
+ const {batch}=saveProjects(db,{edits:[{name:'甲剧',version:first.version,changes:{title:'甲剧'}}],actor:'u1',now:4});
+ assert.equal(getProject(db,'甲剧').title,null);
+ // Undoing gives 新甲剧 back unless another drama shows it by then.
+ const {saved:[other]}=saveProjects(db,{edits:[{name:'乙剧',version:1,changes:{title:'新甲剧'}}],actor:'u1',now:5});
+ assert.throws(()=>undoProjectBatch(db,{batch,actor:'u1',now:6,may:anyone}),{message:'title_taken'});
+ saveProjects(db,{edits:[{name:'乙剧',version:other.version,changes:{title:''}}],actor:'u1',now:7});
+ undoProjectBatch(db,{batch,actor:'u1',now:8,may:anyone});
+ assert.equal(getProject(db,'甲剧').title,'新甲剧');
+});
+
+test('a search finds a renamed drama by its new 剧名 and its old name',()=>{
+ const rows=[{name:'霸总的替身新娘',title:'替身新娘',titles:[]},{name:'乙剧',title:null,titles:[]}];
+ assert.deepEqual(searchProjects(rows,'替身').map(row=>row.name),['霸总的替身新娘']);
+ assert.deepEqual(searchProjects(rows,'霸总').map(row=>row.name),['霸总的替身新娘']);
+});
