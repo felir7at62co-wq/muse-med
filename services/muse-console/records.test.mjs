@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
-import {openRecords,summary,list,byAccount,byModel,byProvider,dailySeries,choices} from './records.mjs';
+import {openExport,rebuildDaily,dayStart,COLUMNS} from './export.mjs';
+import {openRecords,summary,list,countByDay,byAccount,byModel,byProvider,dailySeries,choices} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {generationsSchema,listJobs,jobTotals,jobChoices} from './generations.mjs';
 
@@ -53,6 +53,17 @@ test('list pages newest first and filters by status and account',()=>{
   assert.equal(second.next,null);
   assert.deepEqual(list(db,prices,{from:0,to:10_000,status:'failed'}).rows.map(row=>row.id),['b']);
   assert.deepEqual(list(db,prices,{from:0,to:10_000,accountIds:['u1'],status:'completed'}).rows.map(row=>row.id),['a']);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a numbered page counts its matches from the per-day table, or from the requests where that table cannot say',()=>{
+ const {dir,db}=fixture();
+ try{
+  const from=dayStart(0),count=filters=>list(db,prices,{from,to:10_000,limit:1,count:true,...filters}).total;
+  assert.deepEqual([{},{status:'failed'},{status:'active'},{status:'completed'},{accountIds:['u1']},{provider:'yunying'},{accountIds:[]},{from:2000}].map(count),[4,1,1,2,2,1,0,3]);
+  assert.equal(countByDay(db,{from,to:10_000,accountIds:['u1']}),2);
+  assert.equal(countByDay(db,{from,to:10_000,status:'completed'}),null,'the table does not keep this status');
+  assert.equal(countByDay(db,{from:2000,to:10_000}),null,'the range starts inside a day');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 

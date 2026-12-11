@@ -38,9 +38,9 @@ test('the top line names a broken connector to the viewer and an unpaid line to 
   await alerts.warm({session:'s2'});
   assert.equal(alertBanner('/console',alerts.of({session:'s2'},false)),'','nothing while all is well');
   now+=61_000;await alerts.warm({session:'s1'});assert.equal(calls,3,'read again after a minute');
-  const slow=createAlerts({connectors:{list:()=>new Promise(()=>{})},records:()=>db,now:()=>now,waitMs:20});
-  const started=Date.now();await slow.warm({session:'s3'});
-  assert.ok(Date.now()-started<1000,'a slow gateway does not hold the page');
+  const broken=createAlerts({connectors:{list:()=>{throw Error('down');}},records:()=>db,now:()=>now});
+  await broken.warm({session:'s3'});
+  assert.deepEqual(broken.of({session:'s3'},false).connectors,[],'a read that fails shows nothing and rejects nothing');
  }finally{close();}
 });
 

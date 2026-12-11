@@ -3,15 +3,16 @@
  * that expired or failed, and, for the owner and administrators, a model line whose latest call in the last 30 minutes
  * was refused for an unpaid balance. Each item says where to fix it. Nothing is shown while all is well.
  *
- * Connector states come from the gateway with the viewer's own sign-in and are kept a minute per viewer, so a page view
- * costs at most one short gateway call a minute; a slow gateway never holds the page longer than `waitMs`. The line
- * check is one bounded query over the console's own copy of the request log, kept a minute for everyone.
+ * Connector states come from the gateway with the viewer's own sign-in and are kept a minute per viewer, so a viewer's
+ * page views cost at most one gateway call a minute. No page waits for that call: a page shows what was last read, so a
+ * change shows from the viewer's next page. The line check is one bounded query over the console's own copy of the request
+ * log, kept a minute for everyone.
  */
 import {escape} from './html.mjs';
 import {CONNECTORS} from './connectors.mjs';
 
-/** How long an answer is reused, and the longest a page waits for the gateway. */
-export const ALERT_TTL_MS=60_000,ALERT_WAIT_MS=1500;
+/** How long an answer is reused. */
+export const ALERT_TTL_MS=60_000;
 /** The window a refused line is looked for in. */
 export const LINE_WINDOW_MS=30*60_000;
 
@@ -31,10 +32,12 @@ export function unpaidLines(db,{now,windowMs=LINE_WINDOW_MS}){
  * Alerts kept per viewer and refreshed in the background of page views.
  * A connector shows when it is expired or failed, when the expiry its token states has passed (as expired), or when that expiry
  * is less than `warnMs` away (`expiring`, with `expiresAt`); with `warnMs` 0 nothing shows before the expiry.
- * @param {{connectors?:{list(session:string):Promise<{id:string,state:string,expiresAt?:number|null}[]>}|null,records:()=>import('node:sqlite').DatabaseSync,now?:()=>number,ttlMs?:number,waitMs?:number,warnMs?:number}} deps Connector source (absent when the console has none), the export database, a clock and the warning lead time (default 0, no warning).
- * @returns {{warm(viewer:{session:string},admin:boolean):Promise<void>,of(viewer:{session:string},admin:boolean):{connectors:{id:string,name:string,state:string,expiresAt?:number}[],lines:{provider:string,at:number}[]}}} Alerts.
+ * @param {{connectors?:{list(session:string):Promise<{id:string,state:string,expiresAt?:number|null}[]>}|null,records:()=>import('node:sqlite').DatabaseSync,now?:()=>number,ttlMs?:number,warnMs?:number}} deps Connector source (absent when the console has none), the export database, a clock and the warning lead time (default 0, no warning).
+ * @returns {{warm(viewer:{session:string}):Promise<void>,of(viewer:{session:string},admin:boolean):{connectors:{id:string,name:string,state:string,expiresAt?:number}[],lines:{provider:string,at:number}[]}}} Alerts: `warm`
+ *  starts reading the viewer's connectors again when the last answer is a minute old and resolves once it is in, never
+ *  rejecting; `of` answers from what has been read so far.
  */
-export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_TTL_MS,waitMs=ALERT_WAIT_MS,warnMs=0}){
+export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_TTL_MS,warnMs=0}){
  const byViewer=new Map(),pending=new Map();
  let lines={at:0,value:[]};
  const names=new Map(CONNECTORS.map(item=>[item.id,item.name]));
@@ -52,7 +55,7 @@ export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_T
    if(hit&&now()-hit.at<ttlMs)return;
    let read=pending.get(viewer.session);
    if(!read){
-    read=connectors.list(viewer.session).then(states=>{
+    read=(async()=>connectors.list(viewer.session))().then(states=>{
      const at=now(),alert=item=>{
       const ends=item.state!=='none'&&item.state!=='expired'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;
       if(ends!==null&&ends<=at)return 'expired';
@@ -64,9 +67,7 @@ export function createAlerts({connectors=null,records,now=Date.now,ttlMs=ALERT_T
     }).catch(()=>{byViewer.set(viewer.session,{at:now(),value:hit?.value??[]});}).finally(()=>pending.delete(viewer.session));
     pending.set(viewer.session,read);
    }
-   let timer;
-   await Promise.race([read,new Promise(resolve=>{timer=setTimeout(resolve,waitMs);})]);
-   clearTimeout(timer);
+   await read;
   },
   of(viewer,admin){
    return {connectors:byViewer.get(viewer.session)?.value??[],lines:admin?readLines():[]};

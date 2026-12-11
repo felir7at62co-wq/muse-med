@@ -304,9 +304,10 @@ function navOf(ctx){
  * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,unitStates?:typeof serviceStates,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>,audit?:ReturnType<typeof createAuditLog>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, `knowledgePages` the markdown sources of the knowledge library (default the configured ones), and `audit` the journal of refused sign-ins and management actions (default standard output).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]}),audit=createAuditLog()}){
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]}),audit=createAuditLog(),pageLog=null}){
  // Each response says how long it waited for the gateway (Server-Timing), and spending totals are reused briefly.
- const timing=timeGateway(gateway,{now});
+ // `pageLog` takes one line per page with how long it took; main() writes it to the service log.
+ const timing=timeGateway(gateway,{now,log:pageLog});
  gateway=timing.gateway;
  const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
  const base=config.basePath;
@@ -1737,7 +1738,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     send(res,200,JSON.stringify(graphPayload(built.graph)),'application/json; charset=utf-8',{'cache-control':'no-store'});return;
    }
    const csrf=formToken(secret,viewer.session);
-   await alerts.warm(viewer);
+   // No page waits for the connectors: its banner shows what was last read about them, and they are asked again behind it.
+   void alerts.warm(viewer);
    if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/graph'});res.end();return;}
    if(path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/graph'){
@@ -2036,7 +2038,7 @@ async function main(){
    knowledgeSeen=version;
   }catch(error){console.error(JSON.stringify({level:'error',code:'knowledge_check_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule,knowledgePages});
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};

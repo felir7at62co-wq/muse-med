@@ -65,6 +65,22 @@ export function summary(db,prices,range){
  return {requests:Number(totals.requests??0),people:Number(totals.people??0),failed:Number(totals.failed??0),active:Number(totals.active??0),tokens:groups.reduce(addTokens,noTokens()),cost:priced(groups,prices)};
 }
 
+// The column of the per-day table that counts the requests of a status.
+const DAILY_COUNT=Object.freeze({'':'requests',failed:'failed',active:'active'});
+
+/**
+ * How many requests match, added up from the per-day table: counting a month of requests one by one takes seconds.
+ * @param {DatabaseSync} db Export database.
+ * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string,status?:string}} filters As `list` takes them, over a range that ends at a day's end or now.
+ * @returns {number|null} The count, or null when only the requests themselves can say: a status the table does not keep, or a range that starts inside a day.
+ */
+export function countByDay(db,filters){
+ const column=DAILY_COUNT[filters.status??''];
+ if(column===undefined||filters.from!==dayStart(filters.from))return null;
+ const {sql,params}=dailyWhere(filters);
+ return Number(db.prepare(`SELECT sum(${column}) n FROM daily WHERE ${sql}`).get(...params).n??0);
+}
+
 /**
  * One page of requests, newest first.
  * @param {DatabaseSync} db Export database.
@@ -83,7 +99,8 @@ export function list(db,prices,filters){
  const rows=db.prepare(`SELECT * FROM requests WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
  const page=rows.slice(0,limit).map(row=>({...row,failed:row.outcome==='failed'||Number(row.http_status)>=400,cost:prices.cost({...row})}));
  const last=page.at(-1);
- return {rows:page,next:rows.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:Number(db.prepare(`SELECT count(*) n FROM requests WHERE ${sql}${cursor}`).get(...params).n)}:{}};
+ const total=()=>(cursor?null:countByDay(db,filters))??Number(db.prepare(`SELECT count(*) n FROM requests WHERE ${sql}${cursor}`).get(...params).n);
+ return {rows:page,next:rows.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:total()}:{}};
 }
 
 /**

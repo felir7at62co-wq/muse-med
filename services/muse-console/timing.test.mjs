@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
 import {timeGateway,SUMMARY_REUSE_MS} from './timing.mjs';
 
 const fakeRes=()=>{
@@ -71,6 +73,31 @@ test('one session\'s spending totals are reused for 30 seconds, never across ses
  await timing.serve(res,async()=>{await timing.gateway.credit('s',month(clock));res.writeHead(200);});
  assert.match(res.head['server-timing'],/summary-reused;desc="1"/);
  assert.doesNotMatch(res.head['server-timing'],/gw-summary/,'a reused answer waited for nothing');
+});
+
+test('a page leaves one line with its time, the gateway wait and the database time, and nothing that names a person',async()=>{
+ const fake=held(),lines=[],db=new DatabaseSync(':memory:');
+ const timing=timeGateway(fake.gateway,{clock:fake.clock,log:line=>lines.push(JSON.parse(line))});
+ const answer=(method,url)=>Object.assign(new EventEmitter(),fakeRes(),{req:{method,url}});
+ const res=answer('GET','/console/records?range=month&kind=language&person=u3');
+ const done=timing.serve(res,async()=>{
+  await timing.gateway.viewer('cookie');
+  // Long enough in SQLite to show in whole milliseconds.
+  db.prepare('WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n LIMIT 300000) SELECT sum(x) total FROM n').get();
+  res.writeHead(200,{'content-type':'text/html; charset=utf-8'});
+ });
+ fake.at(40);fake.release('viewer');
+ await done;
+ fake.at(60);res.emit('finish');
+ assert.ok(lines[0].db_ms>=1,'the statement counts');
+ assert.deepEqual({...lines[0],db_ms:0},{level:'info',code:'page_time',path:'/console/records',range:'month',kind:'language',status:200,ms:60,gateway_ms:40,db_ms:0});
+ for(const [method,type] of [['GET','application/json'],['POST','text/html']]){
+  const other=answer(method,'/console/api');
+  await timing.serve(other,async()=>other.writeHead(200,{'content-type':type}));
+  other.emit('finish');
+ }
+ assert.equal(lines.length,1,'only a page is logged');
+ db.close();
 });
 
 test('outside a request nothing is timed or reused',async()=>{

@@ -2706,9 +2706,12 @@ test('a script page reads as three columns: the whole text in one go, the episod
 });
 
 test('every page carries the top line when the viewer\'s connector expired, and only then',async()=>{
- const connectors={list:async session=>session==='c'?[{id:'nexus',state:'expired'}]:[{id:'nexus',state:'ready'}],calls:async()=>({rows:[]})};
+ const connectors={list:session=>session==='own'?new Promise(()=>{}):Promise.resolve(session==='c'?[{id:'nexus',state:'expired'}]:[{id:'nexus',state:'ready'}]),calls:async()=>({rows:[]})};
  const app=await serve({connectors});
  try{
+  assert.equal((await app.get('own','/console/usage/person')).status,200,'a gateway that never answers holds no page');
+  // A viewer's first page starts the read; the pages after it show what it said.
+  await app.get('c','/console/usage/person');await app.get('d','/console/usage/person');
   assert.match(await (await app.get('c','/console/usage/person')).text(),/<main class="main"><div class="alert" role="alert">[^]*?消耗连接器过期了/);
   assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/class="alert"/);
  }finally{await app.close();}
@@ -3207,6 +3210,7 @@ test('the top line names the connector, what stops, and where to fix it; several
  const connectors={list:async()=>[{id:'nexus',state:'expired'},{id:'drama-shell',state:'failed'},{id:'jubian',state:'ready'}],save:async()=>({}),remove:async()=>{}};
  const app=await serve({connectors});
  try{
+  await app.get('c','/console/graph');
   const page=await (await app.get('c','/console/graph')).text();
   assert.match(page,/消耗连接器过期了/);
   assert.match(page,/按天读原剧消耗会停，数字停在最后一次读到的结果；出图、出片和转写照常/);
