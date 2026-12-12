@@ -909,3 +909,74 @@ test('a drama without a readable video project says so, and links visible videos
   assert.doesNotMatch(none,/去看这些视频/,'nothing is promised when there is no video');
  }
 });
+
+
+test('#58 failed originals without clips remain visible on ordinary project reads',async()=>{
+ const source=gatewayFake(),id='gj_'+'8'.repeat(24),reason='合成：片段未登记，这次没有出片，也没有扣钱';
+ source.clips=async()=>[];
+ source.episode=async()=>({id:EP,number:1,shots:[shot(4,{assets:[],latest:null,clips:0})]});
+ const originals=[];
+ source.failedJobs=async(cookie,name)=>{originals.push({cookie,name});return {items:[{job_id:id,kind:'video',state:'failed',project:NAME,episode:1,model:MODEL,
+  error:{kind:'interrupted',text:reason},cost:{fen:0,state:'exact'},finished_at:'2026-12-12T12:00:00.000Z'}],next:null};};
+ const app=await serve({videoProjects:source});
+ try{
+  const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.match(jobs,new RegExp(id));assert.match(jobs,/没出来/);assert.match(jobs,new RegExp(reason));assert.match(jobs,/¥0.00/);
+  assert.doesNotMatch(jobs,/还没有生成任务/);
+  const page=await (await app.page('c',HREF+'&ep=1')).text();
+  assert.match(page,/失败原单/);assert.match(page,/片段尚未登记/);assert.doesNotMatch(page,/<b>还没出<\/b>/);
+  assert.ok(page.includes('已登记片段'));assert.ok(!page.includes('本集 <b>¥0.00'));
+  assert.deepEqual(originals,[{cookie:'c',name:NAME},{cookie:'c',name:NAME}]);
+ }finally{await app.close();}
+});
+
+test('#58 a failed business receipt is shown as failed instead of returning to an empty shot',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));return {job_id:'gj_'+'8'.repeat(24),state:'failed'};};
+  const reply=await app.post('c',fields);assert.equal(reply.status,303);
+  assert.match(reply.headers.get('location'),/w=jobs/);
+  assert.equal(received.length,1);
+ }finally{await app.close();}
+});
+
+
+test('#58 the failed-original read is personal, bounded and refuses malformed pages',async()=>{
+ let bad=false;
+ const {fetch,calls}=fake(({url,init})=>{
+  assert.equal(init.method,'GET');assert.equal(init.headers.cookie,'synthetic=fixture');
+  assert.equal(url.searchParams.has('who'),false);
+  assert.deepEqual(Object.fromEntries(url.searchParams),{kind:'video',state:'failed',project:'合成原单',limit:'50'});
+  if(bad)return json({items:null,next:null});
+  return json({items:[{job_id:'gj_'+'8'.repeat(24),kind:'video',state:'failed',project:'合成原单'},
+   {job_id:'gj_'+'9'.repeat(24),kind:'video',state:'failed',project:'别的项目'}],next:'synthetic-next'});
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'synthetic',fetch});
+ const page=await source.failedJobs('fixture','合成原单');assert.equal(page.items.length,1);assert.equal(page.next,'synthetic-next');
+ bad=true;await assert.rejects(source.failedJobs('fixture','合成原单'),{code:'bad_response'});assert.equal(calls.length,2);
+});
+
+test('#58 a first clip-admission refusal opens the failure records without retrying generation',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));throw Object.assign(new SourceError('rejected',500,'clip_not_recorded'),{reason:'合成：片段未登记，这次没有出片，也没有扣钱'});};
+  const reply=await app.post('c',fields);assert.match(reply.headers.get('location'),/w=jobs/);assert.equal(received.length,1);
+  const page=await (await app.page('c',reply.headers.get('location'))).text();assert.ok(page.includes('合成：片段未登记，这次没有出片，也没有扣钱'));
+  assert.equal(received.length,1);
+  await app.post('c',fields);assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);
+ }finally{await app.close();}
+});
+
+
+test('#58 unreadable failed originals replace their old region and never imply zero cost',async()=>{
+ const source=gatewayFake();source.clips=async()=>[];
+ source.failedJobs=async()=>{throw new SourceError('forbidden',403);};
+ const app=await serve({videoProjects:source});
+ try{
+  const page=await (await app.page('c',HREF+'&w=jobs&part=wb')).text();
+  assert.ok(page.includes('data-live-reset="originals-unavailable"'));
+  assert.ok(page.includes('失败原单暂时读不到'));assert.ok(!page.includes('还没有生成任务'));assert.ok(!page.includes('¥0.00'));
+ }finally{await app.close();}
+});

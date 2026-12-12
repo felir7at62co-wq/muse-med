@@ -204,6 +204,20 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    */
   async job(cookie,id){return object(await call('GET','/api/muse/gen/jobs/'+need(id,'job'),{cookie:cookieHeader(cookieName,cookie)}));},
   /**
+   * The viewer's latest failed video originals under a project label, including admissions without a clip.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} project Project label, never another account selector.
+   * @returns {Promise<{items:object[],next:string|null}>} Up to fifty originals in the gateway's default time window; next indicates more records.
+   */
+  async failedJobs(cookie,project){
+   if(typeof project!=='string'||!project||project.length>100)throw new SourceError('invalid');
+   const query=new URLSearchParams({kind:'video',state:'failed',project,limit:'50'});
+   const page=object(await call('GET','/api/muse/gen/jobs?'+query,{cookie:cookieHeader(cookieName,cookie)}));
+   if(!Array.isArray(page.items)||page.items.length>50||!page.items.every(plain)||
+    !(page.next===null||typeof page.next==='string'&&page.next.length>0&&page.next.length<=1024))throw new SourceError('bad_response',200);
+   return {...page,items:page.items.filter(job=>typeof job.job_id==='string'&&ID.job.test(job.job_id)&&job.kind==='video'&&job.state==='failed'&&job.project===project)};
+  },
+  /**
    * A page of one account's running videos, under the same viewer check as a single job.
    * @param {string} cookie Viewer's session cookie value.
    * @param {string} who Account recorded on the clips.
@@ -412,6 +426,13 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  return rows;
 }
 
+async function failedOriginals(source,cookie,name){
+ // Older injected sources provide clip records only; the gateway-backed source always provides this read.
+ if(!source.failedJobs)return {items:[],next:null,error:null};
+ try{return {...await source.failedJobs(cookie,name),error:null};}
+ catch(error){if(error?.name!=='SourceError')throw error;return {items:[],next:null,error:'失败原单暂时读不到，请稍后刷新'};}
+}
+
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
  * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
@@ -419,7 +440,7 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
  */
 export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true,now}){
- const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,jobs:{clips:[],places:new Map(),byId:new Map()}};
+ const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null},jobs:{clips:[],places:new Map(),byId:new Map()}};
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
  if(!source){out.error='视频项目还没开';return out;}
  let full;
@@ -442,6 +463,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,span:places.length?places.length===1?String(places[0]):places[0]+'–'+places.at(-1):null,n:out.jobs.byId.get(clip.id)?.n??null});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
+  out.originals=await failedOriginals(source,cookie,name);
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);
   out.thumbs=await sign(refs,'thumb');
   return out;
@@ -451,6 +473,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  try{[out.episode,out.clips]=await Promise.all([source.episode(cookie,summary.id),source.clips(cookie,{episode:summary.id})]);}
  catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);out.episode=null;out.clips=[];return out;}
  out.clips=await clipsWithProgress(source,cookie,viewer,full.id,summary.id,now,out.clips);
+ if(!out.clips.length)out.originals=await failedOriginals(source,cookie,name);
  const refs=[...out.episode.shots.flatMap(shot=>shot.assets??[]),...out.clips.flatMap(clip=>clip.assets??[])].map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref).filter(Boolean);
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);

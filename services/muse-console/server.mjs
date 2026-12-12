@@ -1109,12 +1109,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const receiptOnly=saved.attempted;
     saved.attempted=true;
     attempted={requestId,saved};
-    await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen,...receiptOnly?{receipt_only:true}:{}},origin);
+    const result=await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen,...receiptOnly?{receipt_only:true}:{}},origin);
+    if(result.state==='failed'){redirect(res,back({w:'jobs',note:keepNote(ctx,'这笔原单未出片，请核对失败原因和已记录费用；核对原单不会重新生成')})+'#'+shot);return;}
    }
   }catch(error){
    if(checking&&!checking.saved.attempted&&videoConfirmations.get(checking.requestId)===checking.saved)videoConfirmations.delete(checking.requestId);
    const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
    if(op==='generate'&&error.detail==='quote_changed'){if(attempted)videoConfirmations.delete(attempted.requestId);confirmAgain(text);return;}
+   if(attempted&&error.detail==='clip_not_recorded'){redirect(res,back({w:'jobs',note:keepNote(ctx,text)})+'#'+shot);return;}
    if(attempted&&(error.detail==='receipt_missing'||error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
     attempted.saved.at=ctx.now;
     const note=keepNote(ctx,error.detail==='receipt_missing'?'暂未查到已受理原单，请稍后再核对；这不代表在途请求已被拒绝。重新生成须重新报价后确认':'暂时无法确认是否已提交。核对原单只读原号，不会发起生成或新的额度预留',{receiptId:attempted.requestId});

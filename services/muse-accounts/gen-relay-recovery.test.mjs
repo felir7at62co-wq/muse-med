@@ -175,3 +175,59 @@ test('a failed ledger recovery stops generation before dispatch and retries on t
   assert.equal(state.upstreamCalls,0);
  }finally{db.close();}
 });
+
+
+test('#58 authorized job reads retry only the original unfinished clip without another settlement',async t=>{
+ const state=await setup(t);state.relay.start();
+ const {row,clip,key}=seed(state);state.credit.genSettle(row,row);
+ const wallet=state.ledger.wallet('p:acct'),record=state.store.get(row.id),charge=state.ledger.charge('gen:acct:'+row.request_id);
+ let settlements=0;const settle=state.credit.genSettle;
+ state.credit.genSettle=(...args)=>{settlements++;return settle(...args);};
+ const db=new DatabaseSync(join(state.root,'projects','projects.sqlite'));
+ try{
+  db.exec("CREATE TRIGGER reject_clip_runtime BEFORE UPDATE ON clips BEGIN SELECT RAISE(ABORT, 'synthetic runtime clip failure'); END;");
+  assert.equal((await state.relay.read('job',{id:row.id},{id:'other'})).status,404);
+  assert.equal(state.projects.getClip(clip.id).state,'queued');
+  const first=await state.relay.read('job',{id:row.id},{id:'acct'});
+  assert.equal(first.status,200);assert.equal(first.value.state,'done');
+  assert.equal(state.projects.getClip(clip.id).state,'queued');
+  db.exec('DROP TRIGGER reject_clip_runtime');
+  const next=await state.relay.read('job',{id:row.id},{id:'acct'});
+  assert.equal(next.value.job_id,row.id);assert.equal(next.value.state,'done');
+  const repaired=state.projects.getClip(clip.id);assert.equal(repaired.state,'done');assert.deepEqual(repaired.media,{tos_key:key});
+  assert.equal(state.projects.getEpisode(state.episode.id).shots[0].chosen.id,clip.id);
+  await state.relay.read('job',{id:row.id},{id:'acct'});
+  assert.deepEqual(state.projects.getClip(clip.id),repaired);
+  assert.deepEqual(state.store.get(row.id),record);assert.deepEqual(state.ledger.charge('gen:acct:'+row.request_id),charge);
+  assert.deepEqual(state.ledger.wallet('p:acct'),wallet);assert.equal(settlements,0);assert.equal(state.upstreamCalls,0);
+ }finally{db.close();}
+});
+
+
+test('#58 read repair leaves foreign, missing-output and pending-admission records untouched',async t=>{
+ for(const fields of [{account_id:'other'},{kind:'image'},{outputs_json:'[]'},{outputs_json:JSON.stringify([{kind:'video',key:'muse-gen/out/202612/gj_000000000000000000000002/0.mp4'}])},{params_json:'{"clip_admission_pending":true}'}]){
+  await t.test(JSON.stringify(fields),async child=>{
+   const state=await setup(child);state.relay.start();const {row,clip}=seed(state,fields);
+   const before=state.projects.getClip(clip.id),wallet=state.ledger.wallet('p:acct');
+   const read=await state.relay.read('job',{id:row.id},{id:row.account_id});assert.equal(read.status,200);
+   assert.deepEqual(state.projects.getClip(clip.id),before);assert.deepEqual(state.ledger.wallet('p:acct'),wallet);assert.equal(state.upstreamCalls,0);
+  });
+ }
+});
+
+
+test('#58 read repair preserves a different version already chosen for the shot',async t=>{
+ const state=await setup(t);state.relay.start();const {row,clip}=seed(state);
+ const later=state.projects.insertClip({entrance:'ours',job_id:'gj_000000000000000000000002',account:'acct',project_id:state.project.id,episode_id:state.episode.id,shot_ids:[state.shot.id]});
+ state.projects.updateClip(later.id,{state:'done',media:{tos_key:'muse-gen/out/202612/gj_000000000000000000000002/0.mp4'}});
+ assert.equal(state.projects.getEpisode(state.episode.id).shots[0].chosen.id,later.id);
+ await state.relay.read('job',{id:row.id},{id:'acct'});
+ assert.equal(state.projects.getClip(clip.id).state,'done');assert.equal(state.projects.getEpisode(state.episode.id).shots[0].chosen.id,later.id);assert.equal(state.upstreamCalls,0);
+});
+
+
+test('#58 null parameter JSON does not invalidate an authorized final-job read',async t=>{
+ const state=await setup(t);state.relay.start();const {row,clip}=seed(state,{params_json:'null'});
+ const result=await state.relay.read('job',{id:row.id},{id:'acct'});
+ assert.equal(result.status,200);assert.equal(result.value.state,'done');assert.equal(state.projects.getClip(clip.id).state,'done');assert.equal(state.upstreamCalls,0);
+});
