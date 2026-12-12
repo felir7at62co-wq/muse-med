@@ -253,6 +253,14 @@ function who(clip,nameOf){
  return clip.via==='console'?`${person} 在管理台出的`:clip.entrance==='jubian'?`Muse 替${person}在剧变提交的`:`Muse 替${person}出的`;
 }
 
+function clipStateText(clip){
+ if(!Object.hasOwn(clip,'originalState'))return STATE_WORDS[clip.state]??clip.state;
+ if(clip.originalState==='done')return '原单已完成，片段待同步';
+ if(clip.originalState==='failed')return '原单已失败，片段待同步';
+ if(clip.originalState==='canceled')return '原单已取消，片段待同步';
+ return STATE_WORDS[clip.originalState]??'原单状态待核实';
+}
+
 function traceDrawer(data,clip,place){
  const {nameOf,now,assets:items,thumbs,clipsById}=data;
  const jb=clip.entrance==='jubian',m=clip.model??{};
@@ -264,7 +272,7 @@ function traceDrawer(data,clip,place){
   [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
  const old=clip.replaces?clipsById?.get(clip.replaces):null;
  const rows=[['入口',jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'],['任务号',task],['镜头',!clip.shots?.length?`<span class="wmiss">没对上：${escape(who(clip,nameOf))}</span>`:''],['模型',escape(model||'—')],['花费',escape(cost)],
-  ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.reason?' · '+escape(clip.reason):''}`],
+  ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.reason?' · '+escape(clip.reason):''}`],
   ['替换了',old?`第 ${old.n??'?'} 版（${escape(when(old.created_at,now))}，留着能换回）`:clip.replaces?`<span class="mono">${escape(clip.replaces)}</span>`:''],['片子',jb?'在剧变项目里，点开时去剧变取':'']]
   .filter(([,value])=>value).map(([label,value])=>`<dt>${label}</dt><dd>${value}</dd>`).join('');
  const ask=clip.ask?`<div class="wask">${escape(clip.ask)}</div>`:'';
@@ -290,15 +298,18 @@ function shotSpan(ids,shots){
 function jobsTab(data){
  const {jobs,nameOf,now,base,name}=data;
  const originals=data.originals?.items??[];
- const note=[data.why,data.originals?.error,data.originals?.next?'失败原单只读到最近一页，更早记录未读全':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('');
+ const unresolved=jobs.clips.some(clip=>Object.hasOwn(clip,'originalState')&&!['queued','running'].includes(clip.originalState));
+ const note=[data.why,data.originals?.error,data.originals?.next?'原单只读到最近一页，更早记录未读全':null,
+  unresolved?'状态未核实时，打开溯源复制原单号，在 Muse Bot 主理人中按号查询；查询不会重新出片或扣费。':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('');
  const reset=data.originals?.error?' data-live-reset="originals-unavailable"':'';
  if(!jobs.clips.length&&!originals.length)return `<div data-live-part="wb" data-live="video" data-live-every="30"${reset}>${note||'<p class="wnote">还没有生成任务</p>'}</div>`;
  const rows=jobs.clips.map(clip=>{
   const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
   const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
   const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
-  const state=`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
-  const cost=jb?jubianCost(clip):clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';
+  const state=`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
+  const known=Number.isSafeInteger(clip.cost_fen)&&clip.cost_fen>=0&&['exact','estimated'].includes(clip.cost_state);
+  const cost=jb?jubianCost(clip):clip.state==='done'||clip.state==='failed'?known?(clip.cost_state==='estimated'?'约 ':'')+fen(clip.cost_fen):'费用待核对':clip.cost_state==='unpriced'?'费用待核对':Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?'报价 '+fen(clip.quote_fen):'—';
   const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
   return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
  }).join('');

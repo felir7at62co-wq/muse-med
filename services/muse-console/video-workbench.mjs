@@ -205,17 +205,20 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
   async job(cookie,id){return object(await call('GET','/api/muse/gen/jobs/'+need(id,'job'),{cookie:cookieHeader(cookieName,cookie)}));},
   /**
    * The viewer's latest failed video originals under a project label, including admissions without a clip.
+   * A task-page refresh reads all states once so the gateway can reconcile finished originals before clips are read.
    * @param {string} cookie Viewer's session cookie value.
    * @param {string} project Project label, never another account selector.
-   * @returns {Promise<{items:object[],next:string|null}>} Up to fifty originals in the gateway's default time window; next indicates more records.
+   * @param {{refresh?:boolean}} [options] Read all states for clip reconciliation, without selecting another account.
+   * @returns {Promise<{items:object[],next:string|null,checked:object[]}>} Up to fifty originals in the gateway's default time window; failed items and, during refresh, the observed job states. Next indicates more records.
    */
-  async failedJobs(cookie,project){
+  async failedJobs(cookie,project,{refresh=false}={}){
    if(typeof project!=='string'||!project||project.length>100)throw new SourceError('invalid');
-   const query=new URLSearchParams({kind:'video',state:'failed',project,limit:'50'});
+   const query=new URLSearchParams({kind:'video',...refresh?{}:{state:'failed'},project,limit:'50'});
    const page=object(await call('GET','/api/muse/gen/jobs?'+query,{cookie:cookieHeader(cookieName,cookie)}));
    if(!Array.isArray(page.items)||page.items.length>50||!page.items.every(plain)||
     !(page.next===null||typeof page.next==='string'&&page.next.length>0&&page.next.length<=1024))throw new SourceError('bad_response',200);
-   return {...page,items:page.items.filter(job=>typeof job.job_id==='string'&&ID.job.test(job.job_id)&&job.kind==='video'&&job.state==='failed'&&job.project===project)};
+   const jobs=page.items.filter(job=>typeof job.job_id==='string'&&ID.job.test(job.job_id)&&job.kind==='video'&&job.project===project);
+   return {...page,items:jobs.filter(job=>job.state==='failed'),checked:refresh?jobs.filter(job=>[...MAKING,'done','failed','canceled'].includes(job.state)).map(job=>({job_id:job.job_id,state:job.state})):[]};
   },
   /**
    * A page of one account's running videos, under the same viewer check as a single job.
@@ -426,13 +429,17 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  return rows;
 }
 
-async function failedOriginals(source,cookie,name,{viewer,project,episode,clips}){
+function originalsWithoutClips(items,{viewer,project,episode,clips}){
  // A job label and episode number cannot identify an unrecorded clip's project or shot.
+ const episodes=new Set(project.episodes.map(item=>item.id));
+ const recorded=new Set(clips.filter(clip=>clip.entrance==='ours'&&clip.account===viewer&&clip.project_id===project.id&&episodes.has(clip.episode_id)).map(clip=>clip.job_id));
+ return items.filter(job=>!recorded.has(job.job_id)&&(!episode||!Number.isSafeInteger(job.episode)||job.episode<1||job.episode===episode.number));
+}
+
+async function failedOriginals(source,cookie,name,{refresh=false,...scope}){
  if(!source.failedJobs)return {items:[],next:null,error:null,incomplete:false};
  try{
-  const page=await source.failedJobs(cookie,name),episodes=new Set(project.episodes.map(item=>item.id));
-  const recorded=new Set(clips.filter(clip=>clip.entrance==='ours'&&clip.account===viewer&&clip.project_id===project.id&&episodes.has(clip.episode_id)).map(clip=>clip.job_id));
-  const items=page.items.filter(job=>!recorded.has(job.job_id)&&(!episode||!Number.isSafeInteger(job.episode)||job.episode<1||job.episode===episode.number));
+  const page=await source.failedJobs(cookie,name,{refresh}),items=originalsWithoutClips(page.items,scope);
   return {...page,items,error:null,incomplete:!!page.next};
  }catch(error){if(error?.name!=='SourceError')throw error;return {items:[],next:null,incomplete:false,error:'失败原单暂时读不到，请稍后刷新'};}
 }
@@ -456,8 +463,13 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  out.project=full;out.assets=assetsByName(cards,full.owner);
  const episodes=full.episodes??[];
  if(tab==='jobs'){
+  out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,clips:[],refresh:true});
   try{out.jobs.clips=await source.clips(cookie,{project:full.id});}catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
   const numbers=new Map(episodes.map(item=>[item.id,item.number]));
+  const checked=new Map((out.originals.checked??[]).map(job=>[job.job_id,job.state]));
+  out.jobs.clips=out.jobs.clips.map(clip=>clip.entrance==='ours'&&MAKING.includes(clip.state)?{...clip,
+   originalState:clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)?checked.get(clip.job_id)??null:null}:clip);
+  out.originals.items=originalsWithoutClips(out.originals.items,{viewer,project:full,clips:out.jobs.clips});
   const wanted=[...new Set(out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id))].filter(id=>numbers.has(id)).slice(0,12);
   const read=new Map((await Promise.all(wanted.map(async id=>[id,await quiet(source.episode(cookie,id))]))).filter(([,value])=>value));
   const versions=versionsByShot(out.jobs.clips);
@@ -467,7 +479,6 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,span:places.length?places.length===1?String(places[0]):places[0]+'–'+places.at(-1):null,n:out.jobs.byId.get(clip.id)?.n??null});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
-  out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,clips:out.jobs.clips});
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);
   out.thumbs=await sign(refs,'thumb');
   return out;

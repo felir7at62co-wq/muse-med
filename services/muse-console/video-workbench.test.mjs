@@ -957,6 +957,102 @@ test('#58 the failed-original read is personal, bounded and refuses malformed pa
  bad=true;await assert.rejects(source.failedJobs('fixture','合成原单'),{code:'bad_response'});assert.equal(calls.length,2);
 });
 
+test('#62 the task refresh reads all personal original states once within the existing page limit',async()=>{
+ const {fetch,calls}=fake(({url,init})=>{
+  assert.equal(init.method,'GET');assert.equal(init.headers.cookie,'synthetic=fixture');
+  assert.deepEqual(Object.fromEntries(url.searchParams),{kind:'video',project:'合成原单',limit:'50'});
+  return json({items:[
+   {job_id:'gj_'+hex(1),kind:'video',state:'done',project:'合成原单'},
+   {job_id:'gj_'+hex(2),kind:'video',state:'failed',project:'合成原单'},
+   {job_id:'gj_'+hex(3),kind:'video',state:'unknown',project:'合成原单'},
+   {job_id:'gj_'+hex(4),kind:'video',state:'done',project:'同名之外'},
+  ],next:'synthetic-next'});
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'synthetic',fetch});
+ const page=await source.failedJobs('fixture','合成原单',{refresh:true});
+ assert.deepEqual(page.items.map(job=>job.job_id),['gj_'+hex(2)]);
+ assert.deepEqual(page.checked,[{job_id:'gj_'+hex(1),state:'done'},{job_id:'gj_'+hex(2),state:'failed'}]);
+ assert.equal(page.next,'synthetic-next');assert.equal(calls.length,1);
+});
+
+test('#62 the tasks-only read reconciles its originals before loading clips and keeps the estimated amount',async()=>{
+ const source=gatewayFake(),events=[],made=clip(1,{state:'running',cost_fen:null,media:null});
+ source.job=async()=>assert.fail('no per-clip lookup is needed');
+ source.failedJobs=async(cookie,name,options)=>{
+  events.push(['originals',cookie,name,options]);
+  Object.assign(made,{state:'done',cost_fen:37,cost_state:'estimated'});
+  return {items:[],checked:[{job_id:made.job_id,state:'done'}],next:null};
+ };
+ source.clips=async(cookie,where)=>{events.push(['clips',cookie,where]);return [made];};
+ const app=await serve({videoProjects:source});
+ try{
+  for(const suffix of ['','&part=wb']){
+   const html=await (await app.page('c',HREF+'&w=jobs'+suffix)).text();
+   const row=html.match(new RegExp('<tr data-key="'+made.id+'">[\\s\\S]*?</tr>'))[0];
+   assert.match(row,/出了/);assert.match(row,/>约 ¥0.37<\/td>/);assert.doesNotMatch(row,/生成中/);
+   assert.match(html,/data-live-every="30"/);
+  }
+  assert.deepEqual(events,[1,2].flatMap(()=>[['originals','c',NAME,{refresh:true}],['clips','c',{project:PJ}]]));
+ }finally{await app.close();}
+});
+
+test('#62 unresolved original reads retain the exact job number and never claim the clip finished',async t=>{
+ for(const scenario of ['done','failed','missing','next',403,503])await t.test(String(scenario),async()=>{
+  const source=gatewayFake(),made=clip(1,{state:'running',cost_fen:null,media:null}),reads=[];
+  source.clips=async()=>[made];source.job=async()=>assert.fail('no extra original lookup');
+  source.failedJobs=async(cookie,name,options)=>{
+   reads.push({cookie,name,options});
+   if(typeof scenario==='number')throw new SourceError(scenario===403?'forbidden':'unavailable',scenario);
+   return {items:[],checked:['done','failed'].includes(scenario)?[{job_id:made.job_id,state:scenario}]:[],next:scenario==='next'?'older':null};
+  };
+  const app=await serve({videoProjects:source});
+  try{
+   const html=await (await app.page('c',HREF+'&w=jobs&part=wb')).text();
+   const row=html.match(new RegExp('<tr data-key="'+made.id+'">[\\s\\S]*?</tr>'))[0];
+   assert.match(row,scenario==='done'?/原单已完成，片段待同步/:scenario==='failed'?/原单已失败，片段待同步/:/原单状态待核实/);
+   assert.doesNotMatch(row,/生成中|出了/);assert.equal(made.state,'running');
+   assert.match(html,new RegExp(made.job_id));assert.match(html,/Muse Bot 主理人中按号查询/);
+   if(scenario==='next')assert.match(html,/更早记录未读全/);
+   assert.equal(reads.length,1);
+  }finally{await app.close();}
+ });
+});
+
+test('#62 personal original states never identify another account, project or episode by its label',async t=>{
+ for(const extra of [{account:'u4'},{project_id:'pj_'+hex(2)},{episode_id:'ep_'+hex(9)}])await t.test(JSON.stringify(extra),async()=>{
+  const source=gatewayFake(),made=clip(1,{state:'running',media:null,...extra});
+  source.clips=async()=>[made];
+  source.failedJobs=async()=>({items:[],checked:[{job_id:made.job_id,state:'done'}],next:null});
+  const app=await serve({videoProjects:source});
+  try{
+   const html=await (await app.page('c',HREF+'&w=jobs')).text();
+   assert.match(html,/原单状态待核实/);assert.doesNotMatch(html,/原单已完成，片段待同步/);
+  }finally{await app.close();}
+ });
+});
+
+test('#62 task amounts distinguish estimates, verified zero and unknown completed costs',async()=>{
+ const source=gatewayFake(),cases=[
+  {state:'done',cost_state:'estimated',cost_fen:37,label:'约 ¥0.37'},
+  {state:'done',cost_state:'exact',cost_fen:0,label:'¥0.00'},
+  {state:'failed',cost_state:'exact',cost_fen:0,label:'¥0.00'},
+  {state:'done',cost_state:null,cost_fen:0,label:'费用待核对'},
+  {state:'done',cost_state:'unpriced',cost_fen:37,label:'费用待核对'},
+  {state:'done',cost_state:'exact',cost_fen:null,label:'费用待核对'},
+  {state:'done',cost_state:'exact',cost_fen:-1,label:'费用待核对'},
+  {state:'failed',cost_state:'estimated',cost_fen:37.5,label:'费用待核对'},
+ ];
+ source.clips=async()=>cases.map((item,index)=>clip(index+1,{...item,shots:[]}));
+ const app=await serve({videoProjects:source});
+ try{
+  const html=await (await app.page('c',HREF+'&w=jobs')).text();
+  for(const [index,item]of cases.entries()){
+   const row=html.match(new RegExp('<tr data-key="'+C(index+1)+'">[\\s\\S]*?</tr>'))[0];
+   assert.ok(row.includes('<td class="num">'+item.label+'</td>'),item.label);
+  }
+ }finally{await app.close();}
+});
+
 test('#58 a first clip-admission refusal opens the failure records without retrying generation',async()=>{
  const app=await serve();
  try{
