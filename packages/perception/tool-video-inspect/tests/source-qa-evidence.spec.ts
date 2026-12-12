@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -126,6 +126,18 @@ it.each([
   await expect(f.verify({ ...f.binding, inspectionPath: copied })).rejects.toThrow('SOURCE_QA_REVIEW')
 })
 
+it('accepts a signed report after restoring the Session checkpoint with a different field order', async () => {
+  const f = await fixture({ decodedTime: 1.2 })
+  const events = f.session.snapshotEvents()
+  const restored = Session.create(f.session.id, events, f.session.header)
+  const projections = f.ctx.sessionProjections
+  projections.hydrate(restored, projections.checkpoint(f.session), events, SessionLogOffset(0))
+  const review = reviewsOf(f.readReviews, restored)[f.binding.mediaPath]
+  expect(review).toEqual(f.review)
+  expect(JSON.stringify(review)).not.toBe(JSON.stringify(f.review))
+  await expect(f.verifySourceQa(restored, f.binding, new AbortController().signal)).resolves.toBeUndefined()
+})
+
 it('allows a completed source whose recorded character comparison matches', async () => {
   const f = await fixture({ characterChecks: [
     { character: '周律师', reference_asset_id: '41', status: 'match', reason: '眉眼与正式参考一致' },
@@ -177,11 +189,18 @@ it('detects an artifact replaced during its bounded read', async () => {
   await expect(f.verify()).rejects.toThrow('SOURCE_QA_ARTIFACT')
 })
 
-it('rejects even a correctly hashed report whose bytes differ from the current observations', async () => {
-  const f = await fixture()
-  await appendFile(f.binding.inspectionPath, ' ')
-  await expect(f.verify({ ...f.binding, inspectionSha256: digest(await readFile(f.binding.inspectionPath)) }))
-    .rejects.toThrow('准确完整观察记录')
+it.each([
+  { description: 'invalid JSON', replace: (text: string) => text + '?' },
+  { description: 'changed observation', replace: (text: string) => text.replace('人物转头', '人物坐下') },
+])('rejects a correctly hashed report with $description', async ({ replace }) => {
+  const f = await fixture({ report: false })
+  const text = replace(reviewEvidenceJson(f.review))
+  const inspectionSha256 = digest(text)
+  await writeFile(f.binding.inspectionPath, text)
+  f.issue('video_inspect', { complete: true, path: f.binding.mediaPath, source_version: f.review.source_version,
+    review_id: f.review.id, observation_session_id: f.session.id, observation_report: f.binding.inspectionPath,
+    observation_report_sha256: inspectionSha256 })
+  await expect(f.verify({ ...f.binding, inspectionSha256 })).rejects.toThrow('准确完整观察记录')
 })
 
 it.each([false, true])('requires committed report issuance (tool still pending: %s)', async (pending) => {
@@ -318,7 +337,7 @@ it('rejects a copied or changed report even when its new hash is supplied', asyn
   await expect(f.verifyObservation({ ...f.observation, inspectionPath: copy })).rejects.toThrow('报告路径不是当前会话')
   await appendFile(f.observation.inspectionPath, ' ')
   await expect(f.verifyObservation({ ...f.observation, inspectionSha256: digest(await readFile(f.observation.inspectionPath)) }))
-    .rejects.toThrow('准确完整观察记录')
+    .rejects.toThrow('报告路径不是当前会话')
 })
 
 it('rejects changed media and a cancelled observation check', async () => {
