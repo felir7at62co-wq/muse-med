@@ -978,5 +978,8 @@ test('#58 unreadable failed originals replace their old region and never imply z
   const page=await (await app.page('c',HREF+'&w=jobs&part=wb')).text();
   assert.ok(page.includes('data-live-reset="originals-unavailable"'));
   assert.ok(page.includes('失败原单暂时读不到'));assert.ok(!page.includes('还没有生成任务'));assert.ok(!page.includes('¥0.00'));
+  const video=await (await app.page('c',HREF+'&ep=1&part=wb')).text();
+  const start=video.indexOf('id="'+S(4)+'"'),empty=video.slice(start,video.indexOf('</article>',start));
+  assert.ok(empty.includes('原单状态未核实'));assert.ok(!empty.includes('已有片段'));assert.ok(!empty.includes('还没出'));assert.ok(!empty.includes('出这一镜'));
  }finally{await app.close();}
 });

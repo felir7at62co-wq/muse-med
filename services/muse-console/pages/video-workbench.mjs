@@ -135,7 +135,7 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
  // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
- const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,!!data.originals?.items.length)}</div><div class="vm vhist">${vers}</div>`;
+ const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,!!data.originals?.items.length,!!data.originals?.error)}</div><div class="vm vhist">${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
@@ -149,8 +149,9 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
 const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
 
-function videoBox(base,clip,now,unknown=false,failedOriginal=false){
+function videoBox(base,clip,now,unknown=false,failedOriginal=false,unreadableOriginal=false){
  if(!clip&&failedOriginal)return '<div class="vbox"><div class="vst"><b>片段尚未登记</b><small>读到失败原单，请到生成任务核对</small></div></div>';
+ if(!clip&&unreadableOriginal)return '<div class="vbox"><div class="vst"><b>原单状态未核实</b><small>请稍后刷新核对</small></div></div>';
  if(!clip)return `<div class="vbox"><div class="vst"><b>${unknown?'片段状态未核实':'还没出'}</b>${unknown?'<small>已有片段，记录未读全</small>':''}</div></div>`;
  const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
  if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
