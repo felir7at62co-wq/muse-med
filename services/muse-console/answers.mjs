@@ -18,6 +18,7 @@ import {manages,canSee} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader,unconfirmedFinal,statusNote,versionsAfterFinal} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
+import {countScripts} from './scripts-count.mjs';
 import {categoryId} from './categories.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,groupOfReader,rightsOf,projectScope,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
@@ -120,6 +121,9 @@ function record(row,names){
   durationMs:row.finished_at===null||row.finished_at===undefined?null:Number(row.finished_at)-Number(row.started_at),yuan:null};
 }
 
+// What `total` of the script list counts, in the words the list's readers get (`scripts.count` gives the numbers behind it).
+const SCRIPTS_SCOPE='口径：每部剧一行，归档的剧不列（搜索 q 或按编号找时才出来）；剧壳、剧变正版下面的转写折在正版里，不单列（按「我交过的」或组筛选时才列）；shelf=library 不含储备栏里没人编辑过的稿，shelf=reserve 只有它们。各口径的数和按剧本库目录对账用 scripts.count。';
+
 /**
  * One answer per route name, taking the request context (`ctx.params` holds the query).
  *
@@ -191,7 +195,12 @@ export const answers={
    ...held(row.id)===null?{}:{exam:held(row.id)}}));
   // `brief` keeps what picks a script out of the list: which one it is, how far it is, and who has it (the rest is in scripts.read).
   const brief=({id,title,kind,episodes,state,status,reserve,hold,exam})=>({id,title,kind,episodes,state,status,reserve,hold:hold===null?null:{groupName:hold.groupName,who:hold.who},...exam===undefined?{}:{exam}});
-  return {stats:scriptStats(ctx.state,{shelf}),total:listing.total,rows:ctx.params.get('brief')==='1'?rows.map(brief):rows,next:listing.next};
+  return {stats:scriptStats(ctx.state,{shelf}),total:listing.total,scope:SCRIPTS_SCOPE,rows:ctx.params.get('brief')==='1'?rows.map(brief):rows,next:listing.next};
+ },
+ // 剧本库 totals under each way of counting, and the library lined up with the 剧本库 folder (scripts-count.mjs).
+ 'scripts/count'(ctx){
+  if(!ctx.readsScripts)throw fail('forbidden',403);
+  return countScripts(ctx.state,{library:ctx.library??null});
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;

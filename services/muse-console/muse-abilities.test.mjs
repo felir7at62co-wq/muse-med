@@ -390,6 +390,22 @@ function seedScript(state,{title='导出太慢',episodes=3}={}){
  return {id:Number(stored.id??row.id),version:Number(row.current_version)};
 }
 
+test('scripts.list says what its total counts, and scripts.count gives the numbers behind it',async()=>{
+ const fixture=await readFixture();
+ try{
+  seedScript(fixture.state(),{title:'数总数',episodes:2});
+  const reader=fixture.contextOfViewer('u3'),abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const listed=await abilities.get('scripts.list').run(reader,{limit:1});
+  assert.equal(typeof listed.total,'number');
+  assert.match(listed.scope,/口径：每部剧一行/);
+  const counted=await abilities.get('scripts.count').run(reader,{});
+  assert.equal(counted.counts.list,listed.total,'the count behind the total is the total');
+  assert.equal(counted.folders,null,'no folder copy, no comparison');
+  assert.match(counted.line,/^剧本库 \d+ 部，储备 \d+ 部，清单共 \d+ 部/);
+  assert.equal(abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{}}).has('scripts.count'),false,'only those who read scripts are offered it');
+ } finally{fixture.close();}
+});
+
 test('scripts.read gives each episode its 字数 (letters and digits, the production count) beside its Chinese characters and its whole length',async()=>{
  const fixture=await readFixture();
  try{

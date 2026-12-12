@@ -139,6 +139,7 @@ export const ROUTES={
  '/api/records/csv':{ability:'records.save'},
  '/api/script':{ability:'scripts.read'},
  '/api/scripts':{abilities:['scripts.list','scripts.hand_in']},
+ '/api/scripts/count':{ability:'scripts.count'},
  '/api/asset-cards':{never:'资产卡由 Host 的资产卡在每次变化后推送，不由模型写；Muse 读自己的卡用 muse_asset_card。'},
  '/api/releases':{never:'放行记录由 Host 的放行工具 transcribe_release 写入和读回，不由模型写；模型只调那个工具，写的人和时间由 Host 和管理台记。'},
  '/api/systems':{ability:'server.status'},
@@ -403,7 +404,7 @@ export function abilitiesFor(reach){
    +'`nextStep` 下一步（`key`：task 进任务、transcribe 接着转写、check 查稿定稿、adapt 改完定稿、rework 换梗或出片、assets 做资产、video 出片、more 接着出片、deliver 交付；`label` 是页面上的字；`task` 是去哪一行任务，看不到是 null；从任务行、项目和剧本状态推不出时整个是 null）、'
    +'`progress` 出片进度（`done` 出了视频的集数、`total` 总集数，不知道是 null；还没出视频是 null；剧本自己的集数不算进度）；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
    +'来源（`lineage.from`：`kind` 是 original 原创、purchase 商务购本或 drama 原剧（`title` 是原剧名，`workId` 是数据站作品编号），null 是还没写）；'
-   +'`lineage` 里另有再做的版本的 `method` 做法和 `parent` 上一版；带整体统计。'
+   +'`lineage` 里另有再做的版本的 `method` 做法和 `parent` 上一版；带整体统计。回包 `total` 的口径写在 `scope` 里；各口径的数和按剧本库目录对账用 scripts.count。'
    +'风格（`category`：manju 漫剧、ai AI 剧、real 真人剧，null 是未分，是我们按什么风格去做，和数据榜的大类同一套；`category_by` 是谁定的，system 是按默认风格记的，`category_inferred` 为 1 是 Muse 推断的）。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{q:'书名或作者里的字',cursor:'上一页的 next',limit:'一页几本，1–50，默认 50；回包 `total` 是一共几本',brief:'true 只回编号、书名、做法、集数、状态、在哪边和谁在做',
@@ -422,6 +423,12 @@ export function abilitiesFor(reach){
    +'正文一次最多 20 集，`from` 往后翻；每集带字数 `words`（不含标点，生产标准按它算；`han` 只数汉字、`chars` 含标点，都不是生产口径，不要拿它们对篇幅）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
    +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
+  add(twinRead('scripts/count',{name:'scripts.count',title:'剧本库：总数和对账',
+  summary:'剧本库一共几部，各种数法各是几：`counts.library` 剧本库一栏、`counts.reserve` 储备栏、`counts.list` 不分栏的清单（每部剧一行，归档的和折在剧壳、剧变正版下面的转写不算，这是页面和 scripts.list 的 `total`）、'
+   +'`counts.archived` 归档的、`counts.rows` 库里稿共几条；`bySource` 是这些稿来自剧本库目录、剧壳、剧变还是别处（管理台里新建或交上来的）。'
+   +'`folders` 是和云上剧本库目录的对账：`onDisk` 目录几个、`matched` 对上几个、`missing` 目录有库里没有的（`folder`、`title`、`reason` 是还没读进来还是里面没有分集稿）、`gone` 库里有目录没有的（`id`、`title`、`folder`），差集各最多列 100 条，`count` 是实际条数；管理台没有目录副本时 `folders` 是 null。'
+   +'`line` 是把这些写成一句话，晨报要总数直接抄它。',
+  args:{}}));
  }
  add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',
   summary:'生成任务：谁、什么模型、什么状态、哪部剧哪一集、开销、几个产出、失败原因；按自己的范围筛。金额单位是分。',
