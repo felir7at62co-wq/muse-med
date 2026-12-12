@@ -191,6 +191,9 @@ export async function readVideoSources(client: JubianClient, args: { script_id: 
         : result.status === 'none_found' ? '本次完整查询未找到此原卡的成功视频；这不是新生成授权，可继续查其他已知来源或报告缺少来源。'
           : '来源查询尚未完整核实，不能认定此卡从未生成；保留已有证据，继续只读核对，不因查询缺口重新生成。'
     if (!result.complete && result.sources.length) result.next += ' 查询覆盖不完整，其他历史结果仍未知。'
+    if (result.issues.includes('CROSS_EPISODE_HISTORY_UNKNOWN')) {
+      result.next += ' 未逐条读取未关联原卡的其它集任务，旧跨集来源仍未知；请通过原卡历史或已知原 task_id 只读核对。'
+    }
   }
   const finish = (): VideoSourceResult => {
     describe()
@@ -216,6 +219,8 @@ export async function readVideoSources(client: JubianClient, args: { script_id: 
   const linked = historyResponse === null ? null : page(historyResponse, true)
   let candidates: Row[] = linked?.rows ?? []
   const linkedComplete = linked !== null && linked.total !== null && linked.rows.length === linked.total
+  const linkedTaskIds = new Set(candidates.map(candidate => identity(taskIdOf(candidate))))
+  const cardEpisode = identity(card.episodeId)
   const ownerHints = new Map<number, number | null>()
   if (!linkedComplete) {
     result.coverage.history = 'project'
@@ -276,6 +281,13 @@ export async function readVideoSources(client: JubianClient, args: { script_id: 
     const listedOwner = ownerHint === undefined ? identity(candidate.storyboardId) : ownerHint
     if (listedOwner !== null && listedOwner !== args.storyboard_id) {
       if (result.coverage.history === 'card') issue('LINKED_CARD_MISMATCH')
+      continue
+    }
+    const candidateEpisode = identity(candidate.episodeId)
+    if (result.coverage.history === 'project' && listedOwner !== args.storyboard_id && !linkedTaskIds.has(taskId)
+      && cardEpisode !== null && candidateEpisode !== null && candidateEpisode !== cardEpisode) {
+      // Cards can move between episodes; skipping unrelated rows cannot establish complete history.
+      issue('CROSS_EPISODE_HISTORY_UNKNOWN')
       continue
     }
     result.coverage.tasks_found++

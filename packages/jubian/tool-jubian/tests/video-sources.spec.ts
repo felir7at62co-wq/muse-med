@@ -43,6 +43,7 @@ describe('native historical source proof', () => {
 
   it.each([
     { reason: 'the baseline original', result: base },
+    { reason: 'an explicitly unprocessed original', result: { ...base, hdCount: 0 } },
     { reason: 'an original also identified by its child row', result: base, childFields: { firstResultId: 99 } },
     { reason: 'ownership confirmed only by its child row', result: base, detailFields: { storyboardId: undefined } },
     { reason: 'the original field alone', result: { ...base, tosVideoUrl: undefined, originalVideoUrl: original } },
@@ -72,6 +73,7 @@ describe('native historical source proof', () => {
 
   it.each([
     { reason: 'an inconclusive original URL', result: { ...base, tosVideoUrl: undefined, lastTosVideoUrl: latest } },
+    { reason: 'processing counted without an independent derivative', result: { ...base, hdCount: 1 } },
     { reason: 'multiple competing result records', result: base, another: { ...base, firstResultId: 100 } },
     { reason: 'a mismatched child and result identity', result: base, childFields: { firstResultId: 100 } },
     { reason: 'an invalid result identity', result: { ...base, firstResultId: null }, childFields: { firstResultId: 99 } },
@@ -128,6 +130,81 @@ function includesText(value: string): unknown {
 }
 
 describe('card-bound existing source discovery', () => {
+  it('bounds a 121-task cross-episode fallback without claiming complete card history', async () => {
+    const inventory = Array.from({ length: 121 }, (_, index) => task(1000 + index,
+      { storyboardId: undefined, episodeId: 20 + index % 8 }))
+    const { client, calls } = fixture((path, body) => {
+      if (path === `/aigc/storyboard/${args.storyboard_id}`) return { id: args.storyboard_id, scriptId: args.script_id, episodeId: 12 }
+      if (path.includes('/byStoryboard/')) return { total: 121, rows: [] }
+      if (path.includes('/task/list?')) return { total: inventory.length,
+        rows: path.includes('pageNum=1') ? inventory.slice(0, 100) : inventory.slice(100) }
+      if (path.includes('/sub/list?')) return { total: 1,
+        rows: [child(88, { aigcVideoTaskId: body?.aigcVideoTaskId, storyboardId: undefined })] }
+      return inventory.find(row => path.endsWith(`/task/${String(row.id)}`))
+    })
+    const evidence = vi.fn()
+    expect(await readVideoSources(client, args, defaults, undefined, evidence)).toMatchObject({
+      status: 'unknown', complete: false, sources: [], tasks: [],
+      issues: ['CROSS_EPISODE_HISTORY_UNKNOWN'], coverage: { history: 'project', pages_read: 2, tasks_found: 0, tasks_checked: 0 } })
+    expect(calls).toHaveLength(4)
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+    expect(evidence).toHaveBeenCalledExactlyOnceWith([])
+  })
+
+  it.each([
+    { label: 'same card in an older episode', candidate: task(77, { episodeId: 13 }), linked: [] },
+    { label: 'linked history without a card ID in an older episode', candidate: task(77, { storyboardId: undefined, episodeId: 13 }),
+      linked: [task(77, { storyboardId: undefined, episodeId: 13 })] },
+    { label: 'linked card ownership conflicting with the project row', candidate: task(77, { storyboardId: 2165140, episodeId: 13 }),
+      linked: [task(77, { episodeId: 13 })], conflict: true },
+    { label: 'same episode without a card ID', candidate: task(77, { storyboardId: undefined, episodeId: 12 }), linked: [] },
+    { label: 'unknown episode without a card ID', candidate: task(77, { storyboardId: undefined }), linked: [] },
+    { label: 'invalid episode without a card ID', candidate: task(77, { storyboardId: undefined, episodeId: 0 }), linked: [] },
+  ])('still checks $label after skipping unrelated project rows', async ({ candidate, linked, conflict }) => {
+    const inventory = [...Array.from({ length: 120 }, (_, index) => task(1000 + index,
+      { storyboardId: undefined, episodeId: 20 })), candidate]
+    const { client, calls } = fixture((path) => {
+      if (path === `/aigc/storyboard/${args.storyboard_id}`) return { id: args.storyboard_id, scriptId: args.script_id, episodeId: '12' }
+      if (path.includes('/byStoryboard/')) return { total: 121, rows: linked }
+      if (path.includes('/task/list?')) return { total: 121,
+        rows: path.includes('pageNum=1') ? inventory.slice(0, 100) : inventory.slice(100) }
+      return undefined
+    })
+    const evidence = vi.fn()
+    const result = await readVideoSources(client, args, defaults, undefined, evidence)
+    expect(result).toMatchObject({ status: 'available', complete: false, sources: [{ task_id: 77, subtask_id: 88 }],
+      coverage: { history: 'project', tasks_found: 1, tasks_checked: 1 },
+      issues: conflict ? ['HISTORY_TASK_MISMATCH', 'CROSS_EPISODE_HISTORY_UNKNOWN'] : ['CROSS_EPISODE_HISTORY_UNKNOWN'] })
+    expect(result.next).toBe('已有成功视频可供提取：用 sources 中的原 task_id、subtask_id 和 video_url 下载并核对实际说话人；旧模型或分辨率不同不妨碍作为取样来源。 查询覆盖不完整，其他历史结果仍未知。 未逐条读取未关联原卡的其它集任务，旧跨集来源仍未知；请通过原卡历史或已知原 task_id 只读核对。')
+    expect(calls).toHaveLength(6)
+    expect(calls.filter(call => call.path.endsWith('/task/77'))).toHaveLength(1)
+    expect(evidence).toHaveBeenCalledExactlyOnceWith([])
+  })
+
+  it.each([undefined, 0])('does not narrow project tasks when the card episode is %s', async (episodeId) => {
+    const candidate = task(77, { storyboardId: undefined, episodeId: 13 })
+    const { client, calls } = fixture(path => path === `/aigc/storyboard/${args.storyboard_id}`
+      ? { id: args.storyboard_id, scriptId: args.script_id, episodeId }
+      : path.includes('/byStoryboard/') ? { total: 1, rows: [] }
+        : path.includes('/task/list?') ? { total: 1, rows: [candidate] } : undefined)
+    expect(await readVideoSources(client, args, defaults)).toMatchObject({ status: 'available', complete: true,
+      sources: [{ task_id: 77 }], issues: [], coverage: { tasks_checked: 1 } })
+    expect(calls.some(call => call.path.endsWith('/task/77'))).toBe(true)
+  })
+
+  it('keeps same-episode tasks unknown when detail and children cannot establish their card', async () => {
+    const candidate = task(77, { storyboardId: undefined, episodeId: 12 })
+    const { client, calls } = fixture(path => path === `/aigc/storyboard/${args.storyboard_id}`
+      ? { id: args.storyboard_id, scriptId: args.script_id, episodeId: 12 }
+      : path.includes('/byStoryboard/') ? { total: 1, rows: [] }
+        : path.includes('/task/list?') ? { total: 1, rows: [candidate] }
+          : path.endsWith('/task/77') ? candidate
+            : path.includes('/sub/list?') ? { total: 1, rows: [child(88, { storyboardId: undefined })] } : undefined)
+    expect(await readVideoSources(client, args, defaults)).toMatchObject({ status: 'unknown', complete: false,
+      sources: [], tasks: [], issues: ['CHILD_CARD_UNKNOWN', 'TASK_CARD_UNKNOWN'], coverage: { tasks_checked: 1 } })
+    expect(calls).toHaveLength(5)
+  })
+
   it('finds a legacy task in the unfiltered project fallback when the generation filter would omit it', async () => {
     const legacy = task(749810, { taskType: undefined })
     const { client, calls } = fixture(path => path.includes('/byStoryboard/') ? { total: 1, rows: [] }
