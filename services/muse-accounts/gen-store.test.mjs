@@ -4,6 +4,8 @@ import {mkdtemp,rm,stat,mkdir,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {realpathSync} from 'node:fs';
+import {Worker} from 'node:worker_threads';
+import {once} from 'node:events';
 import {openGenStore,codePointPrefix} from './gen-store.mjs';
 
 async function fresh(t,now){
@@ -13,6 +15,53 @@ async function fresh(t,now){
 }
 const job=(id,fields={})=>({id,account_id:'acct',request_id:'r-'+id,params_hash:'h',kind:'image',provider:'jubian',model:'m',status:'queued',cost_state:'estimated',created_at:1000,started_at:1000,
  prompt_preview:'p',prompt_head:'prompt '+id,units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:JSON.stringify({prompt:'secret prompt '+id}),carded:0,...fields});
+
+test('#43 independent SQLite workers admit one shared request and retain it after reopening',async t=>{
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-shared-request-')),workers=[],handles=[];
+ t.after(async()=>{await Promise.all(workers.map(worker=>worker.terminate()));for(const store of handles)store.close();await rm(root,{recursive:true,force:true});});
+ const file=join(root,'g','jobs.sqlite'),initial=await openGenStore(file);initial.close();
+ const requestId='wg-'+'a'.repeat(48),module=new URL('./gen-store.mjs',import.meta.url).href;
+ const code=`const {parentPort,workerData}=require('node:worker_threads');
+ (async()=>{const {openGenStore}=await import(workerData.module);const store=await openGenStore(workerData.file);
+ parentPort.once('message',()=>{const inserted=store.insert(workerData.job);const row=store.byRequest('acct',workerData.job.request_id);
+ store.close();parentPort.postMessage({inserted,id:row.id});parentPort.close();});parentPort.postMessage('ready');})();`;
+ const ready=[],exits=[];
+ for(let index=0;index<2;index++){
+  const worker=new Worker(code,{eval:true,workerData:{module,file,job:job('gj_worker_'+index,{request_id:requestId})}});
+  workers.push(worker);ready.push(once(worker,'message'));exits.push(once(worker,'exit'));
+ }
+ assert.deepEqual((await Promise.all(ready)).map(([value])=>value),['ready','ready']);
+ const outcomes=workers.map(worker=>once(worker,'message'));
+ for(const worker of workers)worker.postMessage('insert');
+ const results=(await Promise.all(outcomes)).map(([value])=>value);
+ assert.equal(results.filter(value=>value.inserted).length,1);
+ assert.equal(results[0].id,results[1].id);
+ assert.deepEqual((await Promise.all(exits)).map(([value])=>value),[0,0]);
+ const before=await openGenStore(file);handles.push(before);
+ const id=before.byRequest('acct',requestId).id;
+ before.update(id,{status:'uncertain',error_kind:'uncertain'});before.close();
+ const reopened=await openGenStore(file);handles.push(reopened);
+ assert.equal(reopened.byRequest('acct',requestId).id,id);
+ assert.equal(reopened.byRequest('acct',requestId).status,'uncertain');
+ assert.equal(reopened.insert(job('gj_retry',{request_id:requestId})),false,'reopening never makes the same request a second job');
+});
+
+test('#43 the prior workbench request is scoped by account, content and clip target, including a failed admission',async t=>{
+ const {store,file}=await fresh(t);
+ const fields={params_hash:'same-content',units_json:JSON.stringify({workbench_target:'target-a'})};
+ assert.equal(store.latestWorkbenchJobId('acct','same-content','target-a'),null);
+ store.insert(job('gj_z',{...fields}));
+ store.insert(job('gj_a',{...fields,status:'failed',params_json:'{}'}));
+ store.insert(job('gj_pending',{...fields,status:'failed',params_json:'{"clip_admission_pending":true}'}));
+ store.insert(job('gj_other_account',{...fields,account_id:'other'}));
+ store.insert(job('gj_other_content',{...fields,params_hash:'other-content'}));
+ store.insert(job('gj_other_target',{...fields,units_json:JSON.stringify({workbench_target:'target-b'})}));
+ store.insert(job('gj_legacy',{...fields,units_json:'not-json'}));
+ assert.equal(store.latestWorkbenchJobId('acct','same-content','target-a'),'gj_a','insertion order, including identical timestamps, determines the prior request');
+ store.close();
+ const reopened=await openGenStore(file);
+ try{assert.equal(reopened.latestWorkbenchJobId('acct','same-content','target-a'),'gj_a');}finally{reopened.close();}
+});
 
 test('creates a private directory and file, WAL journal, schema version 2',async t=>{
  const {root,file,store}=await fresh(t,()=>5);
@@ -109,7 +158,7 @@ test('recovery keeps the oldest queued jobs, refunds the rest, and marks unsent-
  store.insert(job('gj_q1',{created_at:1}));store.insert(job('gj_q2',{created_at:2}));store.insert(job('gj_q3',{created_at:3}));
  store.insert(job('gj_r1',{status:'running'}));store.insert(job('gj_r2',{status:'running',upstream_task_id:'task-1',kind:'video'}));
  clock=50;
- assert.deepEqual(store.recover({keepQueued:2,interrupted:'重启',uncertain:'不确定'}),{interrupted:1,uncertain:1});
+ assert.deepEqual(store.recover({queueTotal:2,queuePerAccount:2,interrupted:'重启',uncertain:'不确定'}),{interrupted:1,uncertain:1});
  assert.deepEqual(store.queued(10).map(row=>row.id),['gj_q1','gj_q2']);
  const refunded=store.get('gj_q3');assert.equal(refunded.status,'failed');assert.equal(refunded.cost_fen,0);assert.equal(refunded.cost_state,'exact');
  assert.doesNotMatch(refunded.params_json,/secret prompt/);
@@ -123,6 +172,45 @@ test('uploads are recorded per ref',async t=>{
  assert.deepEqual({...store.input('gi_1')},{ref:'gi_1',account_id:'acct',key:'muse-gen/in/202611/gi_1.png',kind:'image',mime:'image/png',bytes:10,sha256:'0'.repeat(64),created_at:7});
  assert.equal(store.input('gi_2'),undefined);
  store.close();assert.throws(()=>store.get('x'),/closed/);
+});
+
+test('recovery gives image and other submits separate pools but one allowance per person',async t=>{
+ const {store}=await fresh(t,()=>100);
+ for(const [id,kind,account] of [['i1','image','A'],['v1','video','A'],['i2','image','B'],['u1','upscale','B'],['e1','erase','C']]){
+  store.insert(job('gj_'+id,{kind,account_id:account,created_at:store.queued(10).length}));
+ }
+ assert.deepEqual(store.recover({queueTotal:2,queuePerAccount:2,interrupted:'重启',uncertain:'不确定'}),{interrupted:1,uncertain:0});
+ assert.deepEqual(store.queued(10).map(row=>row.id),['gj_i1','gj_v1','gj_i2','gj_u1']);
+ assert.equal(store.get('gj_e1').status,'failed');
+});
+
+test('recovery does not spend capacity on a job refused by the other admission limit',async t=>{
+ for(const [name,rows,queueTotal,queuePerAccount,kept] of [
+  ['account-full',[['z','image','A'],['a','image','A'],['b','image','B'],['v','video','C']],2,1,['z','b','v']],
+  ['pool-full',[['z','image','A'],['a','image','A'],['v','video','A'],['w','video','B']],1,2,['z','v']],
+  ['shared-person',[['z','image','A'],['v','video','A'],['w','video','B']],2,1,['z','w']],
+ ])await t.test(name,async child=>{
+  const {store}=await fresh(child,()=>100);
+  for(const [id,kind,account_id] of rows)store.insert(job('gj_'+id,{kind,account_id,created_at:1}));
+  const result=store.recover({queueTotal,queuePerAccount,interrupted:'重启',uncertain:'不确定'});
+  assert.equal(result.interrupted,rows.length-kept.length);
+  assert.deepEqual(store.queued(10).map(row=>row.id),kept.map(id=>'gj_'+id),'same timestamps retain insertion order');
+  assert.deepEqual(store.recover({queueTotal,queuePerAccount,interrupted:'重启',uncertain:'不确定'}),{interrupted:0,uncertain:0});
+ });
+});
+
+test('a recovery write failure rolls back every overflow and can be retried',async t=>{
+ const {store,file}=await fresh(t,()=>100);
+ for(const id of ['a','b','c'])store.insert(job('gj_'+id));
+ const {DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(file);
+ try{
+  db.exec("CREATE TRIGGER fail_second_overflow BEFORE UPDATE ON generations WHEN OLD.id='gj_c' BEGIN SELECT RAISE(ABORT,'synthetic recovery write failure'); END;");
+  assert.throws(()=>store.recover({queueTotal:1,queuePerAccount:1,interrupted:'重启',uncertain:'不确定'}),/synthetic recovery write failure/);
+  assert.deepEqual(store.queued(10).map(row=>row.id),['gj_a','gj_b','gj_c']);
+  for(const id of ['a','b','c'])assert.match(store.get('gj_'+id).params_json,/secret prompt/);
+  db.exec('DROP TRIGGER fail_second_overflow');
+  assert.deepEqual(store.recover({queueTotal:1,queuePerAccount:1,interrupted:'重启',uncertain:'不确定'}),{interrupted:2,uncertain:0});
+ }finally{db.close();}
 });
 
 test('code point prefixes never split a surrogate pair',()=>{

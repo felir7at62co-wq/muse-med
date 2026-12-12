@@ -74,6 +74,7 @@ export async function openGenStore(file,{now=Date.now}={}){
    try{if(lacksMicros())db.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER;');db.exec('COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
   }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
+  db.exec("CREATE INDEX IF NOT EXISTS generations_workbench_target ON generations(account_id,params_hash,CASE WHEN json_valid(units_json) THEN json_extract(units_json,'$.workbench_target') END);");
  }catch(error){db.close();throw error;}
 
  const insert=db.prepare(`INSERT INTO generations(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')}) ON CONFLICT(account_id,request_id) DO NOTHING`);
@@ -86,7 +87,7 @@ export async function openGenStore(file,{now=Date.now}={}){
   WHERE finished_at>=? AND status IN ('done','failed') AND COALESCE(error_kind,'')<>'interrupted'
    AND NOT CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.admission_pending'),0)=1 OR COALESCE(json_extract(params_json,'$.clip_admission_pending'),0)=1 ELSE 0 END
   GROUP BY kind,model,status,COALESCE(error_kind,'')`);
- const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at LIMIT ?");
+ const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at,rowid LIMIT ?");
  const insertInput=db.prepare('INSERT INTO generation_inputs(ref,account_id,key,kind,mime,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)');
  const inputByRef=db.prepare('SELECT * FROM generation_inputs WHERE ref=?');
  const insertPortrait=db.prepare('INSERT INTO portraits(char_id,sha256,key,mime,bytes,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(char_id) DO NOTHING');
@@ -130,6 +131,15 @@ export async function openGenStore(file,{now=Date.now}={}){
   get(id){live();return byId.get(id);},
   /** @param {string} accountId Account. @param {string} requestId Client request id. @returns {object|undefined} Row. */
   byRequest(accountId,requestId){live();return byRequest.get(accountId,requestId);},
+  /** Last finalized admission for this account, generation content and clip target, including failed admissions without a clip. Pending admission markers do not advance it.
+   * @param {string} accountId Payer.
+   * @param {string} paramsHash Generation identity.
+   * @param {string} targetHash Confirmed clip target identity.
+   * @returns {string|null} Last inserted job id, or null before an admission.
+   */
+  latestWorkbenchJobId(accountId,paramsHash,targetHash){
+   live();return db.prepare("SELECT id FROM generations WHERE account_id=? AND params_hash=? AND CASE WHEN json_valid(units_json) THEN json_extract(units_json,'$.workbench_target') END=? AND NOT CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.clip_admission_pending'),0)=1 OR COALESCE(json_extract(params_json,'$.admission_pending'),0)=1 ELSE 0 END ORDER BY rowid DESC LIMIT 1").get(accountId,paramsHash,targetHash)?.id??null;
+  },
   /** Read up to 120 jobs by id.
    * @param {string[]} ids Job ids.
    * @returns {Map<string,object>} Rows by id.
@@ -167,16 +177,29 @@ export async function openGenStore(file,{now=Date.now}={}){
    }
    return {rows,next:scanned>=scanLimit&&last?{createdAt:last.created_at,id:last.id}:null};
   },
-  /** Settle what a previous process left. Queued jobs were never sent: the oldest `keepQueued` stay queued for the caller to run again, the rest fail with a refund.
+  /** Settle what a previous process left. Never-sent jobs keep their order within the image and other-submit pools, each bounded by `queueTotal`.
+   * The combined per-account allowance is `queuePerAccount`; excess jobs fail at zero cost so the ledger releases their holds.
    * Running jobs without a provider task id may have reached a provider and become `uncertain`; their stored prompt is removed.
-   * @param {object} input `{keepQueued, interrupted, uncertain}`: queue capacity and the two error texts.
+   * @param {object} input `{queueTotal, queuePerAccount, interrupted, uncertain}`: admission limits and the two error texts.
    * @returns {{interrupted:number, uncertain:number}} Changed row counts.
    */
-  recover({keepQueued,interrupted,uncertain}){
+  recover({queueTotal,queuePerAccount,interrupted,uncertain}){
    live();const at=now();
-   const a=db.prepare("UPDATE generations SET status='failed',error_kind='interrupted',error_text=?,cost_fen=0,cost_state='exact',params_json=json_remove(params_json,'$.prompt'),finished_at=?,updated_at=? WHERE status='queued' AND id NOT IN (SELECT id FROM generations WHERE status='queued' ORDER BY created_at LIMIT ?)").run(interrupted,at,at,keepQueued).changes;
-   const b=db.prepare("UPDATE generations SET status='uncertain',error_kind='uncertain',error_text=?,params_json=json_remove(params_json,'$.prompt'),finished_at=?,updated_at=? WHERE status='running' AND upstream_task_id IS NULL").run(uncertain,at,at).changes;
-   return {interrupted:Number(a),uncertain:Number(b)};
+   const fail=db.prepare("UPDATE generations SET status='failed',error_kind='interrupted',error_text=?,cost_fen=0,cost_state='exact',params_json=json_remove(params_json,'$.prompt'),finished_at=?,updated_at=? WHERE id=? AND status='queued'");
+   const pools={image:0,submit:0},accounts=new Map();let interruptedCount=0;
+   db.exec('BEGIN IMMEDIATE;');
+   try{
+    const waiting=db.prepare("SELECT id,account_id,kind FROM generations WHERE status='queued' ORDER BY created_at,rowid").all();
+    for(const row of waiting){
+     const pool=row.kind==='image'?'image':'submit',used=accounts.get(row.account_id)??0;
+     if(pools[pool]>=queueTotal||used>=queuePerAccount){
+      interruptedCount+=Number(fail.run(interrupted,at,at,row.id).changes);
+     }else{pools[pool]++;accounts.set(row.account_id,used+1);}
+    }
+    const uncertainCount=db.prepare("UPDATE generations SET status='uncertain',error_kind='uncertain',error_text=?,params_json=json_remove(params_json,'$.prompt'),finished_at=?,updated_at=? WHERE status='running' AND upstream_task_id IS NULL").run(uncertain,at,at).changes;
+    db.exec('COMMIT;');
+    return {interrupted:interruptedCount,uncertain:Number(uncertainCount)};
+   }catch(error){db.exec('ROLLBACK;');throw error;}
   },
   /** @param {number} limit Maximum rows. @returns {object[]} Queued jobs, oldest first. */
   queued(limit){live();return queued.all(limit);},

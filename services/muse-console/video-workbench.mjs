@@ -13,6 +13,8 @@ import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/,job:/^gj_[0-9a-f]{8,64}$/};
 const REQUEST=/^[A-Za-z0-9_-]{1,64}$/;
 const MAX_EPISODE_SHOTS=500;
+// Two active pages refresh 30 times a minute together. Leave room in the viewer's 120 job reads for other tools.
+const PROGRESS_READS=3;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const need=(value,kind)=>{if(typeof value!=='string'||!ID[kind].test(value))throw new SourceError('invalid');return value;};
 /** Clip states that are still being made. */
@@ -36,7 +38,7 @@ export function checkedVideoQuote(quote,model){
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -170,7 +172,7 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * @param {string} cookie Viewer's session cookie value.
    * @param {object} job Video job fields (`model`, `prompt`, `duration_sec`, `resolution`, `ratio`, `refs`, `clip`); sound is the model's own.
    * @param {{origin:string}} context The site's public origin.
-   * @returns {Promise<{fen:number,cap_fen?:number|null,basis:string,model:string}>} Known quote, or a refusal when price or cap is invalid.
+   * @returns {Promise<{fen:number,cap_fen?:number|null,basis:string,model:string,previous_job_id?:string|null}>} Known quote, including the last same-account/content/target job; refuses an invalid price or cap.
    */
   async quote(cookie,job,{origin:publicOrigin}){
    return checkedVideoQuote(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin),job.model);
@@ -198,9 +200,24 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * One generation job the viewer may read, for its progress.
    * @param {string} cookie Viewer's session cookie value.
    * @param {string} id Job id (`gj_…`).
-   * @returns {Promise<{state:string,progress?:number}>} Job.
+   * @returns {Promise<{job_id:string,kind:string,state:string,progress?:number}>} Job with optional fractional progress.
    */
   async job(cookie,id){return object(await call('GET','/api/muse/gen/jobs/'+need(id,'job'),{cookie:cookieHeader(cookieName,cookie)}));},
+  /**
+   * A page of one account's running videos, under the same viewer check as a single job.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} who Account recorded on the clips.
+   * @param {string} [cursor] Opaque cursor from the preceding page for this account.
+   * @returns {Promise<{items:object[],next:string|null}>} Jobs and the next cursor, if any.
+   */
+  async runningVideos(cookie,who,cursor){
+   const query=new URLSearchParams({who,kind:'video',state:'running',limit:'50'});
+   if(cursor)query.set('cursor',cursor);
+   const page=object(await call('GET','/api/muse/gen/jobs?'+query,{cookie:cookieHeader(cookieName,cookie)}));
+   if(!Array.isArray(page.items)||page.items.length>50||!page.items.every(plain)||
+    !(page.next===null||typeof page.next==='string'&&page.next.length>0&&page.next.length<=1024))throw new SourceError('bad_response',200);
+   return page;
+  },
  };
 }
 
@@ -293,10 +310,66 @@ const unreadable=error=>{
  return '视频项目暂时读不到，请稍后再试';
 };
 
+/** Only matched running jobs contribute progress. Keep results local to this viewer and this refresh. */
+async function clipsWithProgress(source,cookie,viewer,clips){
+ const groups=new Map();
+ const rows=clips.map(clip=>{
+  if(clip.entrance!=='ours'||clip.state!=='running')return clip;
+  const row={...clip,progress:undefined,progressIssue:'missing'};
+  if(typeof clip.job_id!=='string'||!ID.job.test(clip.job_id))return row;
+  // Older clips without an account can only be looked up by their own job id.
+  const who=typeof clip.account==='string'&&clip.account?clip.account:Symbol();
+  if(!groups.has(who))groups.set(who,[]);
+  groups.get(who).push(row);
+  return row;
+ });
+ let queue=Array.from(groups,([who,group])=>({who,wanted:new Map(group.map(row=>[row.job_id,row]))}));
+ queue.sort((a,b)=>Number(b.who===viewer)-Number(a.who===viewer));
+ for(let left=PROGRESS_READS;left>0&&queue.length;left--){
+  const {who,wanted,cursor}=queue.shift();
+  const direct=!cursor&&wanted.size===1;
+  try{
+   const {items,next}=direct?{items:[await source.job(cookie,wanted.keys().next().value)]}:await source.runningVideos(cookie,who,cursor);
+   for(const job of items){
+    const row=wanted.get(job.job_id);
+    if(!row||job.kind!=='video'||job.state!=='running')continue;
+    if(job.progress!==undefined){
+     if(!Number.isFinite(job.progress)||job.progress<0||job.progress>1)continue;
+     row.progress=Math.round(job.progress*1000)/10;
+    }
+    row.progressIssue=null;
+    wanted.delete(job.job_id);
+   }
+   // Other owners get a turn before another page. Look up old jobs only if all remaining IDs fit.
+   if(wanted.size&&next&&next!==cursor)queue.push({who,wanted,cursor:next});
+   else if(!direct&&!next&&wanted.size+queue.length<left){
+    for(const entry of wanted)queue.push({who,wanted:new Map([entry])});
+   }
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   // A later page can revoke access to an owner or the entire sign-in during this very refresh.
+   if(error.upstream===403||error.code==='signin'){
+    const affected=error.code==='signin'?[...groups.values()].flat():groups.get(who);
+    for(const row of affected){row.progress=undefined;row.progressIssue='forbidden';}
+    if(error.upstream===403){
+     queue=queue.filter(group=>group.who!==who);
+     continue;
+    }
+   }
+   if(error.upstream===429){
+    for(const row of wanted.values())row.progressIssue='limited';
+    for(const group of queue)for(const row of group.wanted.values())row.progressIssue='limited';
+   }
+   if(error.upstream!==404)break;
+  }
+ }
+ return rows;
+}
+
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
  * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
- *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, a confirmation writer returning the request id, and whether to read the wallet.
+ *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, a writer returning the form confirmation id, and whether to read the wallet.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
  */
 export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true}){
@@ -331,10 +404,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  if(!summary)return out;
  try{[out.episode,out.clips]=await Promise.all([source.episode(cookie,summary.id),source.clips(cookie,{episode:summary.id})]);}
  catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);out.episode=null;out.clips=[];return out;}
- // How far our running clips are, from their generation jobs; a job the viewer may not read shows no percentage.
- const running=out.clips.filter(clip=>clip.entrance==='ours'&&clip.state==='running'&&clip.job_id).slice(0,12);
- const progress=await Promise.all(running.map(clip=>quiet(source.job(cookie,clip.job_id))));
- running.forEach((clip,index)=>{const value=progress[index]?.progress;if(Number.isFinite(value))clip.progress=Math.max(0,Math.min(100,value));});
+ out.clips=await clipsWithProgress(source,cookie,viewer,out.clips);
  const refs=[...out.episode.shots.flatMap(shot=>shot.assets??[]),...out.clips.flatMap(clip=>clip.assets??[])].map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref).filter(Boolean);
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
@@ -346,8 +416,8 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;
-   out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,job,selection,
-    quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
+   out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,latestClip:shot.latest?.id??null,
+    previousJob:quote.previous_job_id??null,job,selection,quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
   }
   catch(error){if(error?.name!=='SourceError')throw error;out.confirm.why=error.reason??'报不了价，请稍后再试';}
  }

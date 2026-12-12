@@ -15,6 +15,7 @@ import {putAssetCard} from './asset-cards.mjs';
 import {SourceError} from './sources.mjs';
 import {createVideoProjectsSource,pickProject,versionsByShot,assetVersion,videoJob,assetsByName} from './video-workbench.mjs';
 import {workbenchBody} from './pages/video-workbench.mjs';
+import {openGenStore} from '../muse-accounts/gen-store.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
@@ -138,7 +139,7 @@ function gatewayFake(){
    episodes:[{id:EP,number:1,shots:4,done:1,making:1,failed:1,seconds:20},{id:EP2,number:2,shots:0,done:0,making:0,failed:0,seconds:0}]};},
   async episode(cookie,id){calls.push(['episode',id]);return episode;},
   async clips(cookie,where){calls.push(['clips',where]);return clips;},
-  async job(){return {state:'running',progress:64};},
+  async job(cookie,id){return {job_id:id,kind:'video',state:'running',progress:0.64};},
   async clip(cookie,id){return clips.find(item=>item.id===id)??Promise.reject(new SourceError('not_found',404,'not_found'));},
   async media(cookie,id){calls.push(['media',id]);if(id===C(2))return {url:'https://tos.test/c2.mp4?sig'};if(id===C(5))return {jubian:{task_id:'1052131'}};throw new SourceError('not_found',404,'not_found');},
   async choose(cookie,shotId,clipId,context){calls.push(['choose',shotId,clipId,context.origin]);return {};},
@@ -149,14 +150,13 @@ function gatewayFake(){
  return source;
 }
 
-async function serve({now=Date.now}={}){
+async function serve({now=Date.now,videoProjects=gatewayFake()}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-workbench-'));
  openExport(join(dir,'export.sqlite')).close();
  const records=openRecords(join(dir,'export.sqlite')),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
  const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
- const videoProjects=gatewayFake();
  let signs=0;
  const media={async sign(cookie,refs){signs++;return new Map(refs.map(ref=>[ref,{url:'https://tos.test/'+ref+'.png?n='+signs,kind:'image'}]));}};
  putAssetCard(state,{account:'u3',now:1,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:1,state:'done',quote_fen:60,ref:'go_one'},{n:2,state:'done',quote_fen:60,ref:'go_two',jubian:{state:'done',asset_id:'88412'}}]},
@@ -267,7 +267,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
   const sent=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:requestId});
   assert.equal(sent.status,303);
   const submitted=app.videoProjects.calls.find(call=>call[0]==='submit')[1];
-  assert.equal(submitted.request_id,requestId,'the request id from the confirmation makes a second click the same job');
+  assert.match(submitted.request_id,/^wg-[0-9a-f]{48}$/,'the confirmed intent has a gateway request distinct from the form id');
   assert.equal(submitted.carded,true);
   const back=sent.headers.get('location');
   assert.match(back,/&confirm=sh_0000000000000004&note=/);
@@ -304,8 +304,8 @@ test('the submitted video still uses the settings displayed at confirmation',asy
  }finally{await app.close();}
 });
 
-async function confirmation(app,n=4){
- const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(n))).text();
+async function confirmation(app,n=4,who='c'){
+ const html=await (await app.page(who,HREF+'&ep=1&confirm='+S(n))).text();
  return {html,fields:{op:'generate',p:NAME,ep:'1',shot:S(n),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1]}};
 }
 
@@ -360,6 +360,159 @@ test('asset identity changes invalidate an unused quote even when its image refe
  });
 });
 
+test('#43 independent confirmations overlap across two console connections and admit one paid request',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-workbench-overlap-')),stores=[],apps=[];
+ t.after(async()=>{for(const app of apps)await app.close();for(const store of stores)store.close();rmSync(dir,{recursive:true,force:true});});
+ const file=join(dir,'gen','jobs.sqlite');
+ stores.push(await openGenStore(file),await openGenStore(file));
+ const source=gatewayFake(),received=[],holds=[];
+ let serial=0;
+ const submit=store=>async(cookie,job)=>{
+  received.push(structuredClone(job));
+  const id='gj_'+hex(++serial),account=tokens[cookie];
+  const inserted=store.insert({id,account_id:account,request_id:job.request_id,params_hash:'synthetic',kind:'video',provider:'synthetic',model:job.model,
+   status:'queued',carded:1,units_json:'{}',cost_state:'estimated',outputs_json:'[]',attempts_json:'[]',params_json:'{}',created_at:1});
+  if(inserted)holds.push({account,request:job.request_id,fen:job.expected_quote_fen});
+  return {job_id:store.byRequest(account,job.request_id).id,state:'queued'};
+ };
+ const sources=stores.map(store=>({...source,submit:submit(store)}));
+ for(const videoProjects of sources)apps.push(await serve({videoProjects}));
+ const forms=await Promise.all(apps.map(app=>confirmation(app)));
+ assert.notEqual(forms[0].fields.request_id,forms[1].fields.request_id,'the two confirmation forms remain independent');
+ let arrived=0,release;
+ const both=new Promise(resolve=>{release=resolve;});
+ for(const current of sources)current.episode=async(...args)=>{
+  const snapshot=structuredClone(await source.episode(...args));
+  if(++arrived===2)release();
+  await both;return snapshot;
+ };
+ const requests=apps.map((app,index)=>app.post('c',forms[index].fields));
+ try{
+  await Promise.race([both,...requests.map(request=>request.then(()=>{throw Error('a request ended before both snapshot reads');}))]);
+  const responses=await Promise.all(requests);
+  assert.deepEqual(responses.map(response=>response.status),[303,303]);
+  assert.equal(arrived,2,'both validations observed the same shot before either admission');
+  assert.equal(received.length,2,'both independent connections reached the admission boundary');
+  const distinct=new Set(received.map(job=>job.request_id)).size;
+  t.diagnostic(JSON.stringify({confirmationKeys:2,gatewayRequests:received.length,distinctRequestIds:distinct,holds:holds.length,heldFen:holds.reduce((sum,item)=>sum+item.fen,0),admission:'native SQLite, synthetic hold callback'}));
+  assert.equal(distinct,1,'the same unchanged generation intent has one gateway request id');
+  assert.equal(holds.length,1,'only one paid admission');
+ }finally{release();await Promise.allSettled(requests);}
+});
+
+test('#43 an old independent form must reconfirm, while a fresh form permits another alternative even with a chosen clip',async()=>{
+ const app=await serve();
+ try{
+  const forms=await Promise.all([confirmation(app,1),confirmation(app,1)]),jobs=new Map(),received=[];
+  const episode=await app.videoProjects.episode('c',EP),target=episode.shots[0];
+  app.videoProjects.submit=async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(!jobs.has(job.request_id)){
+    jobs.set(job.request_id,{job_id:'gj_'+hex(jobs.size+10),state:'queued'});
+    target.latest={id:C(jobs.size+10),state:'running'};
+   }
+   return jobs.get(job.request_id);
+  };
+  await app.post('c',forms[0].fields);
+  const stale=await app.post('c',forms[1].fields);
+  assert.match(stale.headers.get('location'),/&confirm=/);
+  assert.equal(received.length,1,'the staggered unsubmitted form never reaches the gateway');
+  const fresh=await confirmation(app,1);
+  await app.post('c',fresh.fields);
+  assert.equal(jobs.size,2,'a new confirmation after seeing the admitted clip permits deliberate regeneration');
+  assert.notEqual(received[0].request_id,received[1].request_id);
+  assert.equal(target.chosen_clip,C(2),'a chosen older alternative does not suppress future regeneration');
+  await app.post('c',forms[0].fields);
+  assert.deepEqual(received[2],received[0],'recovery of an attempted form retains its original payload and gateway request');
+  assert.equal(jobs.size,2);
+ }finally{await app.close();}
+});
+
+test('two fresh confirmations after repricing share one admission while invalidated old forms remain unusable',async t=>{
+ for(const price of [{fen:700,cap_fen:800},{fen:0,cap_fen:0}])await t.test(JSON.stringify(price),async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'muse-workbench-reprice-pair-')),stores=[],apps=[];
+  t.after(async()=>{for(const app of apps)await app.close();for(const store of stores)store.close();rmSync(dir,{recursive:true,force:true});});
+  const file=join(dir,'jobs.sqlite'),source=gatewayFake(),received=[],holds=[];
+  stores.push(await openGenStore(file),await openGenStore(file));
+  let quoted={fen:596,model:MODEL},serial=0;
+  const sources=stores.map(store=>({...source,quote:async()=>({...quoted}),submit:async(cookie,job)=>{
+   received.push(structuredClone(job));
+   const account=tokens[cookie],inserted=store.insert({id:'gj_'+hex(++serial),account_id:account,request_id:job.request_id,params_hash:'synthetic',kind:'video',provider:'synthetic',model:job.model,
+    status:'queued',carded:1,units_json:'{}',cost_state:'estimated',outputs_json:'[]',attempts_json:'[]',params_json:'{}',created_at:1});
+   if(inserted)holds.push(job.expected_quote_fen);
+   return {job_id:store.byRequest(account,job.request_id).id,state:'queued'};
+  }}));
+  for(const videoProjects of sources)apps.push(await serve({videoProjects}));
+  const old=await Promise.all(apps.map(app=>confirmation(app)));
+  quoted={...price,model:MODEL};
+  await Promise.all(apps.map((app,index)=>app.post('c',old[index].fields)));
+  assert.equal(received.length,0,'changed prices revoke both old confirmations before the gateway');
+  const fresh=await Promise.all(apps.map(app=>confirmation(app)));
+  assert.notEqual(fresh[0].fields.request_id,fresh[1].fields.request_id);
+  let arrived=0,release;
+  const both=new Promise(resolve=>{release=resolve;});
+  for(const current of sources)current.episode=async(...args)=>{
+   const snapshot=structuredClone(await source.episode(...args));if(++arrived===2)release();await both;return snapshot;
+  };
+  const pending=apps.map((app,index)=>app.post('c',fresh[index].fields));
+  try{
+   await Promise.race([both,...pending.map(request=>request.then(()=>{throw Error('a repriced submit ended before both validations');}))]);
+   await Promise.all(pending);
+  }finally{release();await Promise.allSettled(pending);}
+  assert.equal(received.length,2);assert.deepEqual(received[0],received[1]);assert.deepEqual(holds,[price.fen]);
+  quoted={fen:596,model:MODEL};
+  await Promise.all(apps.map((app,index)=>app.post('c',old[index].fields)));
+  assert.equal(received.length,2,'restoring a price does not reactivate either invalidated old form');
+ });
+});
+
+test('#43 different accounts, shots, revisions and confirmed parameters remain separate intents',async t=>{
+ for(const variant of ['account','shot','revision','parameters','reference','quote'])await t.test(variant,async()=>{
+  const app=await serve();
+  try{
+   const received=[];
+   app.videoProjects.submit=async(cookie,job)=>{received.push(job);return {job_id:'gj_'+hex(received.length),state:'queued'};};
+   const n=variant==='reference'?1:4,first=await confirmation(app,n);
+   await app.post('c',first.fields);
+   let who='c',nextShot=n,revision='4';
+   if(variant==='account'){
+    const project=app.videoProjects.project;
+    app.videoProjects.project=async(...args)=>({...await project(...args),members:['u4']});who='d';
+   }else if(variant==='shot')nextShot=3;
+   else if(variant==='revision'){
+    const episode=await app.videoProjects.episode('c',EP);episode.shots.find(item=>item.id===S(n)).rev=5;revision='5';
+   }else if(variant==='parameters'){
+    const project=app.videoProjects.project;
+    app.videoProjects.project=async(...args)=>{const current=await project(...args);return {...current,defaults:{...current.defaults,resolution:'1080p'}};};
+   }else if(variant==='reference')putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:2,
+    versions:[{n:2,state:'done',ref:'go_changed_reference',quote_fen:60}]}]}});
+   else app.videoProjects.quote=async()=>({fen:700,basis:'合成新报价',model:MODEL});
+   const second=await confirmation(app,nextShot,who);
+   await app.post(who,{...second.fields,rev:revision});
+   assert.equal(received.length,2);
+   assert.notEqual(received[0].request_id,received[1].request_id);
+  }finally{await app.close();}
+ });
+});
+
+test('#43 a fresh confirmation can regenerate after an admission failed without recording a clip',async()=>{
+ const app=await serve();
+ try{
+  let previous=null;const received=[];
+  app.videoProjects.quote=async()=>({fen:596,basis:'合成报价',model:MODEL,previous_job_id:previous});
+  app.videoProjects.submit=async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(previous===null){previous='gj_'+hex(20);throw new SourceError('timeout');}
+   return {job_id:'gj_'+hex(21),state:'queued'};
+  };
+  const first=await confirmation(app);await app.post('c',first.fields);
+  const second=await confirmation(app);await app.post('c',second.fields);
+  assert.notEqual(received[0].request_id,received[1].request_id,'an admitted order, including a known failed one, advances the next confirmation');
+  await app.post('c',first.fields);
+  assert.deepEqual(received[2],received[0],'the old unanswered form still retrieves its original request');
+ }finally{await app.close();}
+});
+
 test('changed video specifications require a fresh confirmation before any submit',async t=>{
  for(const defaults of [{resolution:'1080p'},{model:'doubao-seedance-2-5-260628'},{ratio:'16:9'},{seconds:8}]){
   await t.test(JSON.stringify(defaults),async()=>{
@@ -409,7 +562,7 @@ test('accepted video retries keep their confirmed payload and receipt after the 
   assert.equal((await app.post('c',fields)).status,303);
   assert.equal(received.length,2);
   assert.deepEqual(received[1],received[0]);
-  assert.equal(received[0].request_id,fields.request_id);
+  assert.match(received[0].request_id,/^wg-[0-9a-f]{48}$/);
   assert.equal(received[0].expected_quote_fen,596);
   assert.equal(received[0].resolution,'720p');
   assert.equal(received[0].clip.replaces,C(2));

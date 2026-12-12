@@ -137,8 +137,9 @@ function videoBox(base,clip,now){
  if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
  if(clip.state==='failed')return `<div class="vbox"><div class="vst"><b class="bad">没出来</b><small class="bad">${escape(clip.reason??'没有说原因')}</small></div></div>`;
  if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
- const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${Math.round(clip.progress)}" data-p="${Math.round(clip.progress)}%"></span>`:'';
- return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${STATE_WORDS[clip.state]}</b><small>已等 ${waited(now-clip.created_at)}</small></div></div>`;
+ const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${clip.progress}" data-p="${clip.progress}%"></span>`:'';
+ const issue=clip.progressIssue==='forbidden'?'进度未更新，暂无权限':clip.progressIssue==='limited'?'查询频繁，进度未更新':clip.progressIssue?'进度未更新，请稍后查看':'';
+ return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${STATE_WORDS[clip.state]}</b><small>已等 ${waited(now-clip.created_at)}</small>${issue?`<small>${issue}</small>`:''}</div></div>`;
 }
 
 function versionTile(data,shot,clip,{chosen,may}){

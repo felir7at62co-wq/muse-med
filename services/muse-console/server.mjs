@@ -1006,7 +1006,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   for(const [id,saved] of videoConfirmations)if(ctx.now-saved.at>600_000)videoConfirmations.delete(id);
   if(videoConfirmations.size>=2000)videoConfirmations.delete(videoConfirmations.keys().next().value);
   const id='wb-'+randomBytes(12).toString('hex');
-  videoConfirmations.set(id,{...confirmation,account:ctx.me.id,at:ctx.now,attempted:false});
+  // Independent forms for the same account and shot snapshot share the gateway request; a newly observed clip permits regeneration.
+  const generationRequestId='wg-'+createHash('sha256').update('workbench-generation\n'+JSON.stringify([ctx.me.id,confirmation])).digest('hex').slice(0,48);
+  videoConfirmations.set(id,{...confirmation,generationRequestId,account:ctx.me.id,at:ctx.now,attempted:false});
   return id;
  }
  const MEDIA_CSP=HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:; media-src 'self' https:");
@@ -1098,14 +1100,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
      const selection=target&&shotSelection(target,assets);
      const current=target&&videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
-     if(!saved.attempted&&(!target||target.rev!==saved.rev||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection))){
+     if(!saved.attempted&&(!target||target.rev!==saved.rev||(target.latest?.id??null)!==saved.latestClip||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection))){
       videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return;
      }
      if(!saved.attempted&&videoConfirmations.get(requestId)!==saved){confirmAgain('这份确认已失效，请查看新的确认单');return;}
      saved.attempted=true;
     }
     attempted={requestId,saved};
-    await source.submit(cookie,{...saved.job,request_id:requestId,expected_quote_fen:saved.quoteFen},origin);
+    await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen},origin);
    }
   }catch(error){
    if(checking&&!checking.saved.attempted&&videoConfirmations.get(checking.requestId)===checking.saved)videoConfirmations.delete(checking.requestId);

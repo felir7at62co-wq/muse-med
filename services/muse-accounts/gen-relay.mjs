@@ -315,6 +315,7 @@ const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
 const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen','confirm_portrait_fallback']);
+const generationIdentity=(kind,fields)=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
 
 function text(value,{max,required,name}){
  if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
@@ -664,7 +665,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const imageParams=ref=>ref.portrait?{ref:ref.ref,portrait:ref.portrait}:{ref:ref.ref,key:ref.key,mime:ref.mime,bytes:ref.bytes};
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},...fallback.length?{portraitFallback:fallback}:{},
-    units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
+    units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{},...clip?.via==='console'?{workbench_target:sha256(canonical(clip))}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
      ...first?{first_frame:imageParams(first)}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
   const muse=museReading(body,kind);
@@ -1082,8 +1083,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const requestId=plain(body)?body.request_id:undefined;
   // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,
   // episode) may differ on a retry of the same request_id; they never make it a different job.
-  const identity=fields=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
-  const hash=identity(body);
+  const hash=generationIdentity(kind,body);
   // Rows stored before this rule hashed everything except request_id, `carded` included; a retry still matches them with
   // `carded` as sent, flipped or absent.
   const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
@@ -1138,13 +1138,15 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
+ /** Workbench video quotes include the last same-account/content/target admission, even when its clip was not recorded. Quoting never reserves money. */
  async function quote(kind,req,session,answer){
   rate('quote',session.id,limits.quotesPerMinute);
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
-  const job=await prepare(kind,await readJson(req),session,{quote:true});
+  const body=await readJson(req),job=await prepare(kind,body,session,{quote:true});
   answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),...kind==='video'?{cap_fen:job.quote.capFen??null,cap_yuan:yuan(job.quote.capFen??null)}:{},
    ...job.sourceSeconds===undefined?{}:{source_seconds:job.sourceSeconds},basis:job.basis,model:job.model,
-   ...job.portraitFallback?{portrait_fallback:job.portraitFallback}:{}});
+   ...job.portraitFallback?{portrait_fallback:job.portraitFallback}:{},
+   ...job.units.workbench_target?{previous_job_id:store.latestWorkbenchJobId(session.id,generationIdentity(kind,body),job.units.workbench_target)}:{}});
  }
  async function estimate(req,session,answer){
   rate('estimate',session.id,60);
@@ -1387,7 +1389,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    for(const row of store.pendingAdmissions()){
     try{failAdmission(row);}catch(error){console.error(`[muse-gen] admission of job ${row.id} could not be recovered: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
    }
-   const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
+   const recovered=store.recover({queueTotal:limits.queueTotal,queuePerAccount:limits.queuePerAccount,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
    credit?.reconcileGenHolds((account,requestId)=>store.byRequest(account,requestId));
    for(const clip of videoProjects?.pendingOurClips()??[]){
     const row=store.get(clip.job_id);
@@ -1399,7 +1401,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     if(row.status==='uncertain'&&clip.state==='uncertain')continue;
     if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedClip(row.id,row);
    }
-   const queued=store.queued(limits.queueTotal);for(const row of queued)enqueue(row);
+   const queued=store.queued(2*limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask(limits.pollTracked);for(const row of running)watch(row,jitter());
    if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');
    timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();

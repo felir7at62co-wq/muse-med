@@ -1020,6 +1020,89 @@ test('concurrent generation requests cannot release the winning request hold',as
  });
 });
 
+test('#43 concurrent video receipts share one clip, upstream call and ledger charge',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ let s,projects;
+ t.after(async()=>{if(s)await s.relay.close();projects?.close();ledger.close();});
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-video-pair',from:'company',to:'p:acct',fen:10000,via:'console'});
+ projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ const project=projects.createProject({owner:'acct',name:'合成并发镜头'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头'});
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();let checked=0;
+ const stopList={async check(){if(++checked===2)entered.resolve();await release.promise;return null;}};
+ const jubian=fakeJubian({submit:async()=>({taskId:'cgt-synthetic-once'}),status:async()=>({state:'succeeded',resultUrl:'https://ark.example/synthetic.mp4',tokens:48038,durationSec:5})});
+ s=await setup(t,{credit,stopList,jubian,videoProjects:projects});
+ const body={request_id:'wg-'+'b'.repeat(48),model:'doubao-seedance-2-0-260128',prompt:'合成镜头',resolution:'480p',duration_sec:5,carded:true,
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],via:'console'}};
+ const quote=await s.call('POST','/api/muse/gen/video/quote',{body});
+ assert.equal(quote.body.previous_job_id,null);
+ const requests=[s.call('POST','/api/muse/gen/video',{body}),s.call('POST','/api/muse/gen/video',{body})];
+ try{
+  await Promise.race([entered.promise,...requests.map(request=>request.then(()=>{throw Error('a submit ended before both admission checks');}))]);release.resolve();
+  const answers=await Promise.all(requests);
+  assert.deepEqual(answers.map(answer=>answer.status),[202,202]);
+  assert.equal(answers[0].body.job_id,answers[1].body.job_id);
+  assert.equal((await s.call('POST','/api/muse/gen/video/quote',{body})).body.previous_job_id,answers[0].body.job_id);
+  const otherShot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头'});
+  const otherQuote=await s.call('POST','/api/muse/gen/video/quote',{body:{...body,clip:{...body.clip,shot_ids:[otherShot.id]}}});
+  assert.equal(otherQuote.body.previous_job_id,null,'a different shot with the same content has no prior request');
+  const done=await s.settled(answers[0].body.job_id);
+  assert.equal(done.state,'done');
+  assert.equal(jubian.calls.filter(call=>call.op==='submit').length,1);
+  assert.equal(projects.getEpisode(episode.id).shots[0].clips,1);
+  const wallet=ledger.wallet('p:acct');assert.equal(wallet.held,0);assert.ok(wallet.spent>0);
+  const receipt=await s.call('POST','/api/muse/gen/video',{body});
+  assert.equal(receipt.body.job_id,answers[0].body.job_id);
+  assert.deepEqual(ledger.wallet('p:acct'),wallet,'an original receipt is recovered without spending again');
+ }finally{release.resolve();await Promise.allSettled(requests);}
+});
+
+test('#43 a failed clip admission advances the quote receipt without holding money or sending upstream',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ let s;t.after(async()=>{if(s)await s.relay.close();projects.close();});
+ const project=projects.createProject({owner:'acct',name:'合成失败后重确认'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头'}),original=projects.insertClip;
+ const jubian=fakeJubian({submit:async()=>({taskId:'cgt-reconfirmed'}),status:async()=>({state:'succeeded',resultUrl:'https://ark.example/synthetic.mp4',tokens:48038})});
+ s=await setup(t,{jubian,videoProjects:projects});
+ const body={request_id:'wg-'+'c'.repeat(48),model:'doubao-seedance-2-0-260128',prompt:'合成镜头',resolution:'480p',duration_sec:5,carded:true,
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],via:'console'}};
+ projects.insertClip=()=>{throw Error('synthetic clip write refusal');};
+ const failed=await s.call('POST','/api/muse/gen/video',{body});assert.equal(failed.status,500);
+ assert.equal(projects.getEpisode(episode.id).shots[0].clips,0);
+ const first=s.store.byRequest('acct',body.request_id);assert.equal(first.status,'failed');
+ assert.equal((await s.call('POST','/api/muse/gen/video/quote',{body})).body.previous_job_id,first.id);
+ assert.equal(jubian.calls.filter(call=>call.op==='submit').length,0);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body})).body.job_id,first.id);
+ projects.insertClip=original;
+ const accepted=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'wg-'+'d'.repeat(48)}});
+ assert.equal(accepted.status,202);assert.notEqual(accepted.body.job_id,first.id);
+ assert.equal((await s.settled(accepted.body.job_id)).state,'done');
+ assert.equal(jubian.calls.filter(call=>call.op==='submit').length,1);
+});
+
+test('#43 an unanswered video request retrieves its paid receipt after rebuilding the gateway',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ let original,reopened;
+ t.after(async()=>{if(reopened)await reopened.relay.close();if(original)await original.relay.close();ledger.close();});
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-restart-video',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const jubian=fakeJubian({submit:input=>new Promise((resolve,reject)=>input.signal.addEventListener('abort',()=>reject(Object.assign(Error('synthetic abort'),{name:'AbortError'})),{once:true}))});
+ original=await setup(t,{credit,jubian});
+ const body={request_id:'wg-'+'e'.repeat(48),model:'doubao-seedance-2-0-260128',prompt:'合成未回号镜头',resolution:'480p',duration_sec:5,carded:true};
+ const accepted=await original.call('POST','/api/muse/gen/video',{body});assert.equal(accepted.status,202);
+ await waitFor(()=>jubian.calls.some(call=>call.op==='submit'));
+ await original.relay.close();
+ const wallet=ledger.wallet('p:acct');assert.ok(wallet.held>0);
+ const never=fakeJubian({submit:async()=>{assert.fail('an unknown request must not be sent again');}});
+ reopened=await setup(t,{credit,jubian:never,storeFile:join(original.root,'generations','generations.sqlite')});
+ const receipt=await reopened.call('POST','/api/muse/gen/video',{body});
+ assert.equal(receipt.status,202);assert.equal(receipt.body.job_id,accepted.body.job_id);assert.equal(receipt.body.state,'uncertain');
+ assert.deepEqual(ledger.wallet('p:acct'),wallet);
+ assert.equal(never.calls.filter(call=>call.op==='submit').length,0);
+ await reopened.relay.close();
+});
+
 test('a non-clip job that cannot enter the queue refunds only its own hold',async t=>{
  const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
