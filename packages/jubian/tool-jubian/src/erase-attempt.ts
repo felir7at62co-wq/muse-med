@@ -12,14 +12,27 @@ import { observeWatchTask } from './watch.ts'
 
 const attemptSchema = z.object({ key: z.string().min(1), model: z.string().min(1),
   gatewayJob: z.hash('sha256').optional(), jubianJob: z.number().int().positive().optional(),
+  rejectedResponseSha256: z.string().regex(/^sha256:[0-9a-f]{64}$/u).optional(),
   fallback: z.boolean().optional(), tried: z.array(z.string().min(1)).optional() })
 type Attempt = z.infer<typeof attemptSchema>
 
-/** Save an original-source attempt before transport, and its operation ID when the provider returns one. */
+// Exact pre-upgrade wire bytes from the rejection of the second EP11 P4 erasure attempt:
+// {"msg":"字幕位置信息不能为空","code":500}
+const LEGACY_MISSING_POSITION_RESPONSE_SHA = 'sha256:5cd4258e62775637c09b62795c4b19673378764163a2e763f9a69e716baad7d2'
+
+async function rejectedWithoutJob(ledger: JubianLedger, prior: Attempt): Promise<boolean> {
+  if (prior.gatewayJob !== undefined || prior.jubianJob !== undefined || prior.fallback === true) return false
+  const response = await ledger.find(prior.key)
+  return response?.method === 'erase_subtitle' && response.outcome === 'unknown'
+    && response.http_status === 200 && response.application_code === 500
+    && response.response_sha256 === (prior.rejectedResponseSha256 ?? LEGACY_MISSING_POSITION_RESPONSE_SHA)
+}
+
+/** Save an original-source attempt, its accepted operation ID or the digest of its definitive rejection. */
 export type RememberEraseAttempt = (origin: Omit<Attempt, 'key' | 'tried'>) => Promise<void>
 
 /**
- * Serialize alternate requests for the same original clip. An intent without a provider ID remains unresolved.
+ * Serialize alternate requests for the same original clip. An intent without a provider ID needs definitive rejection evidence.
  * @param ledger - Private Desktop ledger and receipt root.
  * @param client - Current authenticated Jubian client for read-only status.
  * @param gateway - Current account gateway used to query the original primary.
@@ -58,6 +71,8 @@ export async function withEraseAttempt<T>(ledger: JubianLedger, client: JubianCl
           signal ?? new AbortController().signal)
         succeeded = outcome?.status === 'succeeded'
         terminal = outcome !== undefined
+      } else {
+        terminal = await rejectedWithoutJob(ledger, prior)
       }
       if (!terminal || (typeof model === 'string' ? tried.has(model) : succeeded)) {
         throw new JubianError('CONTRACT_CHANGED', '该源片已有去字幕操作，请沿用原 key 核对原任务。新 key 不能重复受理或回到已用渠道。')
