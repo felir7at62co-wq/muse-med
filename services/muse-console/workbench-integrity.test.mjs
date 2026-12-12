@@ -37,3 +37,21 @@ test('#51 incomplete legacy summaries show unknown instead of offering an appare
  assert.match(card,/片段状态未核实|记录未读全/);assert.doesNotMatch(card,/还没出|出这一镜/);
  assert.equal(fixture.loads.clip,0);assert.equal(fixture.loads.gen,0);assert.equal(fixture.loads.writes,0);
 });
+
+test('an expired sign-in refuses regions, polling and media; a new sign-in still needs project access',async t=>{
+ const fixture=await integrityFixture({withdrawal:true});t.after(()=>fixture.close());
+ const media=fixture.origin+'/console/workbench/clip?id='+fixture.selected.id;
+ assert.equal((await fetch(fixture.origin+fixture.path)).status,200);
+ fixture.expire();
+ for(const path of [fixture.path+'&part=wb','/console/live?topics=video&since=0','/console/workbench/clip?id='+fixture.selected.id]){
+  const response=await fetch(fixture.origin+path,{redirect:'manual'});assert.equal(response.status,401);
+  const html=await response.text();assert.match(html,/请先登录/);assert.match(html,/href="\/account"/);assert.doesNotMatch(html,/合成镜头|class="vc|<video /);
+ }
+ fixture.withdraw();fixture.signIn();
+ assert.equal((await fetch(media,{redirect:'manual'})).status,404);
+ assert.doesNotMatch(await (await fetch(fixture.origin+fixture.path+'&part=wb')).text(),/<video |class="vc/);
+ fixture.restore();
+ assert.equal((await fetch(media,{redirect:'manual'})).status,302);
+ assert.match(await (await fetch(fixture.origin+fixture.path+'&part=wb')).text(),/<video /);
+ assert.equal(fixture.loads.gen,0);assert.equal(fixture.loads.writes,0);
+});

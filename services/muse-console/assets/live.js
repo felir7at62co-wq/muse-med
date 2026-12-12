@@ -5,6 +5,7 @@
 // changed itself, playing what it did) is left as it is until the attribute goes. Without this script, or while the stream cannot
 // connect (then it asks once a minute instead), the page stays as the server rendered it.
 // A region marked data-live-reset replaces its old content immediately and detaches its media when it becomes unavailable.
+// A 401 clears the account's page, stops media and ignores outstanding reads; the server's existing sign-in message replaces it.
 (()=>{
  'use strict';
  const self=document.currentScript;
@@ -146,6 +147,26 @@
   const max=Number(el.dataset.liveMax)||300;
   for(const row of rowsOf(el).slice(max))row.remove();
  }
+ function reset(el){
+  for(const media of el.querySelectorAll('video,audio')){
+   media.pause();media.removeAttribute('src');media.srcObject=null;
+   for(const source of media.querySelectorAll('source'))source.removeAttribute('src');
+   media.load();
+  }
+  el.replaceChildren();
+ }
+ async function signedOut(response){
+  if(stopped)return;
+  stop();reset(document.body);document.body.removeAttribute('class');
+  const notice=document.createElement('div'),title=document.createElement('h1');
+  notice.className='card msg';title.textContent='请先登录';notice.append(title);
+  document.title=title.textContent;document.body.append(notice);
+  try{
+   const template=document.createElement('template');template.innerHTML=await response.text();
+   const message=template.content.querySelector('.msg');
+   if(message)document.body.replaceChildren(message);
+  }catch(error){/* The definitive 401 still leaves the sign-in notice when its body cannot be read. */}
+ }
 
  // ---- Reading regions again ----
  function schedule(){
@@ -174,20 +195,16 @@
   for(const region of due){region.dirty=false;region.last=now;}
   try{
    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'}});
-   if(response.status===401){stop();return;}
+   if(stopped)return;
+   if(response.status===401){await signedOut(response);return;}
    if(!response.ok)throw Error('status '+response.status);
-   const template=document.createElement('template');template.innerHTML=await response.text();
+   const html=await response.text();
+   if(stopped)return;
+   const template=document.createElement('template');template.innerHTML=html;
    for(const incoming of template.content.querySelectorAll('[data-live-part]')){
     const region=due.find(item=>item.name===incoming.dataset.livePart);
     if(!region)continue;
-    if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset')){
-     for(const media of region.el.querySelectorAll('video,audio')){
-      media.pause();media.removeAttribute('src');media.srcObject=null;
-      for(const source of media.querySelectorAll('source'))source.removeAttribute('src');
-      media.load();
-     }
-     region.el.replaceChildren();
-    }
+    if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset'))reset(region.el);
     if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
     else morph(region.el,incoming);
    }
@@ -197,6 +214,7 @@
   }finally{busy=false;schedule();}
  }
  function changed(topic){
+  if(stopped)return;
   let any=false;
   for(const region of regions)if(region.topics.has(topic)){region.dirty=true;any=true;}
   if(any)schedule();
@@ -212,7 +230,7 @@
   stream.addEventListener('open',()=>{polls=0;clearInterval(polling);polling=null;});
   stream.addEventListener('error',()=>{
    // A refused stream (signed out, too many open, a restart in progress) closes for good: ask once a minute instead.
-   if(stream?.readyState!==EventSource.CLOSED)return;
+   if(stopped||stream?.readyState!==EventSource.CLOSED)return;
    stream=null;
    if(!polling)polling=setInterval(poll,60_000);
   });
@@ -223,9 +241,11 @@
   if(++polls%5===0){clearInterval(polling);polling=null;connect();return;}
   try{
    const response=await fetch(base+'/live?topics='+encodeURIComponent(topics)+'&since='+(since??0),{credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
-   if(response.status===401){stop();return;}
+   if(stopped)return;
+   if(response.status===401){await signedOut(response);return;}
    if(!response.ok)return;
    const answer=await response.json();
+   if(stopped)return;
    since=answer.at;
    for(const topic of answer.topics)changed(topic);
   }catch{/* offline for now: the next minute asks again */}

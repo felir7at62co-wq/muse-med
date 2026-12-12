@@ -41,7 +41,7 @@ export async function integrityFixture({withdrawal=false,omitSummaries=false}={}
   video=await openVideoProjectStore(join(root,'video','projects.sqlite'),{now:()=>clock++});
   const org=createOrganizationStore({path:join(root,'org.json')});
   org.update({administrator:true,organization:{departments:[]},members:['A','B','Z'].map(id=>({id,name:'合成'+id,departmentPaths:[]}))},Date.now());
-  const owner=withdrawal?'B':'A',name='合成选片与可见性',viewer='A';let allowed=true,serial=0;
+  const owner=withdrawal?'B':'A',name='合成选片与可见性',viewer='A';let allowed=true,signedIn=true,serial=0;
   const project=video.createProject({owner,name,defaults:{model:'doubao-seedance-2-0-260128',resolution:'480p'}});
   const episode=video.createEpisode({project_id:project.id,number:1});
   const shots=Array.from({length:13},(_,index)=>video.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头 '+(index+1)}));
@@ -75,12 +75,12 @@ export async function integrityFixture({withdrawal=false,omitSummaries=false}={}
   const source=createVideoProjectsSource({origin:backend,cookieName:'isolated',fetch:transport});
   const config={basePath:'/console',publicOrigin:'https://synthetic-console.invalid',services:[],loginPath:'/account',signIn:'feishu',roles:{owner:'Z',admins:[]},cookieName:'isolated',stopListFile:null,viewersFile:null};
   const app=createConsole({state,records:()=>records,org,secret:formSecret(state),config,prices:createPrices({version:'synthetic',currency:'CNY',rows:[]}),
-   gateway:{viewer:async()=>({state:'signed-in',account:{id:viewer,name:'合成A'},gatewayAdmin:false,session:'synthetic-session'})},sources:{videoProjects:source},segments:[]});
+   gateway:{viewer:async()=>signedIn?{state:'signed-in',account:{id:viewer,name:'合成A'},gatewayAdmin:false,session:'synthetic-session'}:{state:'anonymous',reason:'expired'}},sources:{videoProjects:source},segments:[]});
   let event=0;const streamReady=Promise.withResolvers();
   const notify=()=>{for(const stream of streams)stream.write('event: change\ndata: '+JSON.stringify({topic:'video',at:++event})+'\n\n');};
   server=createServer((req,res)=>{
    const path=new URL(req.url,'http://fixture').pathname;
-   if(path==='/console/live'){
+   if(path==='/console/live'&&signedIn&&String(req.headers.accept??'').includes('text/event-stream')){
     res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});streams.add(res);res.write('event: hello\ndata: '+JSON.stringify({at:event})+'\n\n');streamReady.resolve();req.on('close',()=>streams.delete(res));return;
    }
    void app(req,res);
@@ -88,7 +88,8 @@ export async function integrityFixture({withdrawal=false,omitSummaries=false}={}
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
   return {origin,path:'/console/workbench?p='+encodeURIComponent(name)+'&ep=1',selected,shots,loads,streamReady:streamReady.promise,
-   add201(){add(1);notify();},withdraw(){allowed=false;notify();},restore(){allowed=true;notify();},close,
+   add201(){add(1);notify();},withdraw(){allowed=false;notify();},restore(){allowed=true;notify();},
+   expire(){signedIn=false;notify();},signIn(){signedIn=true;},close,
    selectedSummary:()=>video.getEpisode(episode.id).shots[0]};
  }catch(error){await close();throw error;}
 }
