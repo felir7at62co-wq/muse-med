@@ -106,7 +106,7 @@ async function readPages<Row>(
       reduce(mapped as Record<string, unknown>, raw[index] as Record<string, unknown>)))
     if (collected.length >= page.total) return collected
     if (page.rows.length === 0) {
-      throw new JubianError('CONTRACT_CHANGED', `${path.split('?')[0] ?? path} ended at page ${String(pageNum)} with `
+      throw new JubianError('CONTRACT_CHANGED', `${path.replace(/\?.*$/u, '')} ended at page ${String(pageNum)} with `
         + `${String(collected.length)} of the ${String(page.total)} rows it declared; no comparison was made, so nothing is `
         + 'reported as dangling or unregistered. Run reconcile again later; one-by-one asset reads do not complete the list.')
     }
