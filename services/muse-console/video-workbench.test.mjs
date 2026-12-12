@@ -428,6 +428,35 @@ test('#43 an old independent form must reconfirm, while a fresh form permits ano
  }finally{await app.close();}
 });
 
+test('asset sync metadata does not split two already-validated identical generations',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-workbench-sync-pair-')),stores=[],apps=[],received=[],holds=[];
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();let serial=0;
+ t.after(async()=>{release.resolve();for(const app of apps)await app.close();for(const store of stores)store.close();rmSync(dir,{recursive:true,force:true});});
+ const file=join(dir,'jobs.sqlite'),source=gatewayFake();
+ stores.push(await openGenStore(file),await openGenStore(file));
+ for(const [index,store] of stores.entries()){
+  const videoProjects={...source,submit:async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(index===0){entered.resolve();await release.promise;}
+   const account=tokens[cookie],inserted=store.insert({id:'gj_'+hex(++serial),account_id:account,request_id:job.request_id,params_hash:'synthetic',kind:'video',provider:'synthetic',model:job.model,
+    status:'queued',carded:1,units_json:'{}',cost_state:'estimated',outputs_json:'[]',attempts_json:'[]',params_json:'{}',created_at:1});
+   if(inserted)holds.push(job.expected_quote_fen);
+   return {job_id:store.byRequest(account,job.request_id).id,state:'queued'};
+  }};
+  apps.push(await serve({videoProjects}));
+ }
+ const item=sync=>({id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:2,state:'done',ref:'go_two',quote_fen:60,jubian:{state:sync}}]});
+ putAssetCard(apps[0].state,{account:'u3',now:2,body:{project:NAME,items:[item('syncing')]}});
+ const first=await confirmation(apps[0],1),pending=apps[0].post('c',first.fields);
+ try{
+  await Promise.race([entered.promise,pending.then(()=>{throw Error('first generation ended before the gateway gate');})]);
+  putAssetCard(apps[1].state,{account:'u3',now:3,body:{project:NAME,items:[item('done')]}});
+  const second=await confirmation(apps[1],1);await apps[1].post('c',second.fields);
+  release.resolve();await pending;
+  assert.equal(received.length,2);assert.deepEqual(received[0],received[1]);assert.deepEqual(holds,[596]);
+ }finally{release.resolve();await pending;}
+});
+
 test('two fresh confirmations after repricing share one admission while invalidated old forms remain unusable',async t=>{
  for(const price of [{fen:700,cap_fen:800},{fen:0,cap_fen:0}])await t.test(JSON.stringify(price),async t=>{
   const dir=mkdtempSync(join(tmpdir(),'muse-workbench-reprice-pair-')),stores=[],apps=[];

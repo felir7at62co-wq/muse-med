@@ -1006,8 +1006,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   for(const [id,saved] of videoConfirmations)if(ctx.now-saved.at>600_000)videoConfirmations.delete(id);
   if(videoConfirmations.size>=2000)videoConfirmations.delete(videoConfirmations.keys().next().value);
   const id='wb-'+randomBytes(12).toString('hex');
-  // Independent forms for the same account and shot snapshot share the gateway request; a newly observed clip permits regeneration.
-  const generationRequestId='wg-'+createHash('sha256').update('workbench-generation\n'+JSON.stringify([ctx.me.id,confirmation])).digest('hex').slice(0,48);
+  // Asset-sync display facts guard confirmation but do not change what is generated or charged.
+  const {name,episode,shot,rev,latestClip,previousJob,job,quoteFen}=confirmation;
+  const generationRequestId='wg-'+createHash('sha256').update('workbench-generation\n'+JSON.stringify([ctx.me.id,{name,episode,shot,rev,latestClip,previousJob,job,quoteFen}])).digest('hex').slice(0,48);
   videoConfirmations.set(id,{...confirmation,generationRequestId,account:ctx.me.id,at:ctx.now,attempted:false});
   return id;
  }
