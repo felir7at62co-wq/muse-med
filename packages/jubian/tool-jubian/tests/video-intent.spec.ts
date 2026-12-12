@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -345,6 +345,7 @@ it('keeps the verified serial prefix when an earlier episode is presented again'
   const root = await ledger(), context = new Context(), actor = agentFixture('serial-representation-owner')
   const production = '按顺序完成《测试剧》第11至15集，使用剧变项目7241。实际付费生成已经授权。逐集交付。现在开始。'
   let current = paidVideoIntent.apply(blank(directory), input([production], 1))
+  expect(state('暂停', current).grant).toBeNull()
   function present(episode: number, seq: number) {
     const path = join(directory, '视频', `第${episode}集`, '01_可交付视频', `第${episode}集.mp4`)
     current = paidVideoIntent.apply(current, {
@@ -464,6 +465,56 @@ it('parses exact operator scopes and rejects invalid episode, pack and record bo
   for (const command of ['重试任务0', '重试任务9999999999999999999', '生成第0集', '生成第9999999999999999999集',
     '生成第9至8集', '生成第8至9999999999999999999集', '生成第8集第00镜', '生成第8集P9999999999999999999',
     '生成第8至9集第2镜']) expect(state(command).grant, command).toBeNull()
+})
+
+it('keeps exact card lists scoped to the named cards and their original project', async () => {
+  const root = await ledger()
+  for (const text of ['提交分镜卡123，456', '提交分镜卡123,456', '提交分镜卡123\n提交分镜卡456', '提交分镜卡#123、456、123']) {
+    const current = state(text)
+    expect(current.grant).toEqual({ kind: 'storyboards', ids: [123, 456] })
+    const pay = (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, projection(current), operator, target, root)
+    await expect(pay(board)).resolves.toBeUndefined()
+    await expect(pay({ ...board, storyboardId: 456, episode: 19 })).resolves.toBeUndefined()
+    await expect(pay({ ...board, storyboardId: 124 })).rejects.toThrow()
+    await expect(pay({ ...board, retryId: 123 })).rejects.toThrow()
+    await expect(pay({ ...board, scriptId: board.scriptId + 1 })).rejects.toThrow()
+  }
+})
+
+it('authorizes only explicitly listed episodes even when the operator asks for parallel processing', async () => {
+  const root = await ledger()
+  for (const [text, allowed] of [
+    ['生成第4集、第5集、第6集、第7集', [4, 5, 6, 7]],
+    ['生成第4集、第7集 并行处理', [4, 7]],
+    ['生成第4集 并行处理', [4]],
+  ] as const) {
+    const scope = projection(state(text))
+    const pay = (episode: number, retryId?: number) => assertPaidVideoIntent(ctx, scope, operator,
+      { ...board, episode, ...(retryId === undefined ? {} : { retryId }) }, root)
+    for (const episode of [3, 4, 5, 6, 7, 8]) {
+      if (allowed.some(id => id === episode)) await expect(pay(episode)).resolves.toBeUndefined()
+      else await expect(pay(episode)).rejects.toThrow()
+    }
+    if (allowed.length > 1) await expect(pay(4, 444)).rejects.toThrow()
+  }
+})
+
+it('rejects an episode list with exclusions, questions, range fragments, or incomplete conditions', () => {
+  for (const text of [
+    '生成第4集、第7集吗？', '生成第4集、第7集，并行处理吗？', '生成第4集、第7集，排除第7集',
+    '生成第4集、第7至9集', '生成第4集、第7集（预算够才提交）', '生成第4集、第7集，如果',
+    '生成第4集、', '生成第4集、第0集', '生成第4集、第9007199254740992集', '生成第4集 并行处理后再做第5集',
+  ]) expect(state(text).grant, text).toBeNull()
+})
+
+it('rejects an entire card list containing a condition, quote, cancellation or malformed ID', () => {
+  const prior = state('提交分镜卡123')
+  for (const text of [
+    '提交分镜卡123、456吗？', '“提交分镜卡123、456”', '如果可以，提交分镜卡123、456',
+    '提交分镜卡123\n先不要提交分镜卡456', '提交分镜卡123\n提交分镜卡456\n只做预览',
+    '提交分镜卡123、456元', '提交分镜卡123、0', '提交分镜卡123、-456', '提交分镜卡123、456.7',
+    '提交分镜卡123、9007199254740992', '提交分镜卡123、', '提交分镜卡123、重试原任务456',
+  ]) expect(state(text, prior).grant, text).toBeNull()
 })
 
 it('combines only a human-selected start and count and never expands an ordinal into a series', () => {
@@ -664,6 +715,61 @@ it('offers a Host confirmation only for exact same-project previews and binds ap
     [state('只预览'), board]] as [State, VideoPaymentTarget][]) {
     await expect(assertPaidVideoIntent(ui, projection(s), operator, target, root, approved)).rejects.toThrow('没有覆盖')
   }
+})
+
+it('binds a counted confirmation to four distinct cards in one project and honors a later stop', async () => {
+  const root = await ledger(), signal = new AbortController().signal
+  const current = state('改好的四张卡生成视频')
+  expect(current).toMatchObject({ grant: null, clarify: true, clarifyCount: 4 })
+  for (const text of ['改好的四张卡生成视频吗？', '改好的四张卡先只预览', '不要把改好的四张卡生成视频', '“改好的四张卡生成视频”']) {
+    expect(state(text, current)).toMatchObject({ grant: null, clarify: false })
+  }
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const cards = [123, 124, 125, 126].map(storyboardId => ({ ...board, storyboardId, key: `preview-${storyboardId}` }))
+  const approve = (targets: VideoPaymentTarget[]) => confirmImplicitVideoTargets(ui, projection(current), operator, targets, signal, root)
+  const mixed = [...cards.slice(1), { ...cards[0]!, scriptId: board.scriptId + 1 }]
+  const duplicate = [...cards.slice(1), { ...cards[1]!, key: 'changed-preview-of-same-card' }]
+  for (const invalid of [mixed, duplicate]) {
+    const [result] = await Promise.allSettled([approve(invalid)])
+    if (result.status === 'fulfilled') expect(result.value).toBeUndefined()
+    else expect(result.reason).toMatchObject({ code: 'INVALID_ARGUMENT' })
+  }
+  expect(ask).not.toHaveBeenCalled()
+  const [confirmed, repeated] = await Promise.all([approve(cards), approve([...cards].reverse())])
+  expect(confirmed?.keys).toEqual(new Set(cards.map(card => card.key)))
+  expect(repeated?.keys).toEqual(confirmed?.keys)
+  await expect(approve(cards.map(card => ({ ...card, estimatedCents: 999 })))).rejects.toThrow()
+  await expect(assertPaidVideoIntent(ui, projection(current), operator, cards[0]!, root, confirmed)).resolves.toBeUndefined()
+  await expect(assertPaidVideoIntent(ui, projection(state('暂停', current)), operator, cards[0]!, root, confirmed)).rejects.toThrow()
+  await expect(assertPaidVideoIntent(ui, projection(current), operator, { ...cards[0]!, key: 'regenerated-preview' }, root, confirmed)).rejects.toThrow()
+  expect(ask).toHaveBeenCalledTimes(1)
+})
+
+it('withholds a counted confirmation without durable storage, after a stop, or on a damaged receipt', async () => {
+  const root = await ledger(), current = state('改好的一张卡生成视频')
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context(), signal = new AbortController().signal
+  ui.provide('userQuestions', { ask })
+  const approve = (reader: ReturnType<typeof projection>, target = board, ledgerRoot?: string) =>
+    confirmImplicitVideoTargets(ui, reader, operator, [target], signal, ledgerRoot)
+  await expect(approve(projection(current))).resolves.toBeUndefined()
+  await expect(approve(projection(current), { ...board, retryId: 42 }, root)).resolves.toBeUndefined()
+  const stopped = state('暂停', current)
+  const changed = { stateOf: vi.fn().mockReturnValueOnce(current).mockReturnValue(stopped) }
+  await expect(approve(changed, board, root)).resolves.toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+
+  expect((await approve(projection(current), board, root))?.keys).toEqual(new Set([board.key]))
+  const directory = join(root, 'video-intent-batches')
+  const files = (await readdir(directory)).filter(name => name.endsWith('.json'))
+  expect(files).toHaveLength(1)
+  const receipt = join(directory, files[0]!)
+  await rm(receipt)
+  await mkdir(receipt)
+  await expect(approve(projection(current), board, root)).rejects.toMatchObject({ code: 'EISDIR' })
+  expect(ask).toHaveBeenCalledTimes(1)
 })
 
 it('binds natural named and final-script requests to the original project and exact episode', async () => {

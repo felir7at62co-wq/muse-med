@@ -58,6 +58,7 @@ async function host(options: {
   nestedProject?: boolean
   sharedWatch?: string
   requireVideoIntent?: boolean
+  videoBatchMaxItems?: number
   humanRequest?: string
   sharedLedger?: string
   numberedBoards?: boolean
@@ -134,7 +135,7 @@ async function host(options: {
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
+      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: options.videoBatchMaxItems ?? 2,
       sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
@@ -399,6 +400,20 @@ it.each([
   expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(expected.size)
 })
 
+it('submits a parallel episode list after a progress query without filling gaps in the list', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, humanRequest: '生成第4集、第7集 并行处理' })
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '目前进度如何？' }] }))
+  await f.agent.whenIdle()
+  for (const episode of [4, 5, 6, 7]) {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+    const plan = prepared.value as typeof f.plan
+    const result = await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+    expect(result.isError, `episode ${episode}`).toBe(episode === 5 || episode === 6)
+  }
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(2)
+})
+
 it('submits each of the fifty explicitly requested source episodes once and leaves episode 51 untouched', async () => {
   const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, sourceEpisodes: 50,
     humanRequest: '按定稿剧本制作第 1 至 50 集并交付' })
@@ -417,6 +432,93 @@ it('submits each of the fifty explicitly requested source episodes once and leav
       expect(written()).toBe(50)
     }
   }
+}, 60_000)
+
+async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
+  const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
+  expect(reply.isError, JSON.stringify(reply.content)).toBe(false)
+  const plan = reply.value as typeof f.plan
+  return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+}
+
+it.each([
+  '提交分镜卡1、201、202、106、107',
+  '提交分镜卡1\r\n提交分镜卡201\r\n提交分镜卡202\r\n提交分镜卡106\r\n提交分镜卡107',
+])('submits only the five cards named in one operator message: %s', async (humanRequest) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, sharedCanvas: true,
+    videoBatchMaxItems: 5, humanRequest: '先准备预览，不要提交' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const requested = [1, 201, 202, 106, 107]
+  const previews: Array<Awaited<ReturnType<typeof freezeForSubmit>>> = []
+  for (const id of requested) previews.push(await freezeForSubmit(f, id))
+  // Card 2 shares the first card's episode; the operator named only card 1.
+  const unlisted = await freezeForSubmit(f, 2)
+  const submit = (items: typeof previews) => f.invoke({ method: 'submit_video_batch', video_previews: items })
+  const paidWrites = () => f.requests.filter(request => request.method === 'PUT').length
+  expect((await submit(previews)).isError).toBe(true)
+  expect(paidWrites()).toBe(0)
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: humanRequest }] }))
+  await f.agent.whenIdle()
+  const mixed = await submit([...previews.slice(0, 4), unlisted])
+  expect(mixed.isError).toBe(true)
+  expect(paidWrites()).toBe(0)
+  expect(await f.ledger.records()).toHaveLength(0)
+
+  const sent = await submit(previews)
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  expect(sent.value).toMatchObject({ results: previews.map(item => ({ idempotency_key: item.idempotency_key, put_sent: true })) })
+  expect(paidWrites()).toBe(5)
+  const replay = await submit(previews)
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(paidWrites()).toBe(5)
+  expect((await f.ledger.records()).map(item => item.idempotency_key).sort()).toEqual(previews.map(item => item.idempotency_key).sort())
+  expect(ask).not.toHaveBeenCalled()
+}, 60_000)
+
+it.each([
+  { choice: '提交以上分镜生成视频（计费）', budget: '10', writes: 4 },
+  { choice: '仅保留预览', budget: '10', writes: 0 },
+  { choice: '提交以上分镜生成视频（计费）', budget: '2', writes: 0 },
+])('confirms the four edited cards once, honoring $choice and project budget $budget', async ({ choice, budget, writes }) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true,
+    videoBatchMaxItems: 8, humanRequest: '改好的四张卡生成视频' })
+  await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { [f.board.scriptId]: { limit: budget, unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  const ask = vi.fn(async (_input: { questions: readonly { question: string }[] }) => ({ answers: [{ selected: [choice] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const plans: Array<Awaited<ReturnType<typeof freezeForSubmit>>> = []
+  for (const id of [101, 102, 103, 104, 105, 106, 107, 108]) plans.push(await freezeForSubmit(f, id))
+  const submit = (items: typeof plans) => f.invoke({ method: 'submit_video_batch',
+    video_previews: items.map(item => ({ ...item, estimated_cost_cny: '1.00', estimate_basis: 'Fixture price per card' })) })
+  const paidWrites = () => f.requests.filter(request => request.method === 'PUT').length
+  const requested = plans.slice(0, 4)
+  for (const partial of [plans.slice(0, 1), plans.slice(0, 3), plans.slice(0, 5)]) {
+    const blocked = await submit(partial)
+    expect(blocked.isError).toBe(true)
+    expect(JSON.stringify(blocked.content)).toContain('整批')
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(paidWrites()).toBe(0)
+  const first = await submit(requested)
+  if (writes) expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(ask).toHaveBeenCalledTimes(1)
+  const questions = ask.mock.calls[0]![0].questions
+  expect(questions).toHaveLength(1)
+  const message = questions[0]!.question
+  for (const id of [101, 102, 103, 104]) expect(message).toContain(`分镜卡 ${id}`)
+  expect(message).toContain('预估合计 ¥4.00')
+  expect(paidWrites()).toBe(writes)
+  await submit(requested)
+  if (writes) {
+    const mixed = await submit([plans[0]!, plans[4]!])
+    expect(mixed.value).toHaveProperty('next', expect.stringContaining('105'))
+    expect(mixed.value).toMatchObject({ results: [{ put_sent: false }, { put_sent: false, recorded: false }] })
+  }
+  await submit(plans.slice(4))
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(paidWrites()).toBe(writes)
+  for (const preview of requested) expect(JSON.parse(await readFile(preview.preview_path, 'utf8'))).toBeTruthy()
 }, 60_000)
 
 it('authorizes only already prepared original previews in a shared provider canvas', async () => {

@@ -7,7 +7,9 @@ description: 仿真人剧变流水线公共能力：项目结构、唯一状态�
 
 对已有定稿的剧变项目续做时，若用户明确分配了原分工以外的集，先运行 `python -B scripts/episode_coverage.py <项目目录> register-scope <本次明确分配的集号...> --project-id <本次剧变项目号>`。用规范集号（第 1 集为 `01`）。它核对项目绑定和已拆分原文，只把本次分配追加进制作范围；重复登记可直接续跑。用户仅要求查单、报价、改卡或预览时保留原分工。登记成功后仍按该次制作指令、原单与预算核对付费范围。
 
-恢复已冻结的视频预览时，用 `jubian_storyboard check_video_scope` 逐包回读当前会话的制作范围。传每份预览的原 `preview_path` 和 `idempotency_key`，多包可传 `video_previews`。把历史回执用作已有进度和原请求键的依据。`covered` 说明当前制作指令覆盖此包，继续核对原订单、实时估价和预算，再按原键提交。`not_covered` 或 `unavailable` 时，保留预览并在当前任务回报具体缺项，其他能做的步骤继续。
+恢复已冻结的视频预览时，用 `jubian_storyboard check_video_scope` 只读核对当前会话的制作范围。传每份预览的原 `preview_path` 和 `idempotency_key`，同一项目的多张卡可一次传入 `video_previews`。把历史回执用作已有进度和原请求键的依据。`covered` 说明当前制作指令覆盖此包，继续核对原订单、实时估价和预算，再按原键提交。
+
+用户说「改好的四张卡生成视频」时，先核对本次改好的卡号，收齐四张冻结预览。缺项先免费准备。`not_covered` 的原因提示整批确认时，用 `submit_video_batch` 一次传齐原预览和原键，由用户在同一个确认框核对卡号、集数和预计费用。其余 `not_covered` 或 `unavailable` 按具体原因处理。仅告知改好、要求只预览或要求停止时，保留预览，不提交。
 
 pipeline_state.json 是唯一流程状态源，assets_manifest.json、matches 和 video manifest 是业务产物。所有状态原子写入；并行分片由总控统一合并。上游输入变化时只把受影响下游标为 stale。
 
