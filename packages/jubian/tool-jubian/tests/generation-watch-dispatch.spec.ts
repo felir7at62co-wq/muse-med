@@ -485,7 +485,7 @@ it.each([
     videoBatchMaxItems: 8, humanRequest: '改好的四张卡生成视频' })
   await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
     projects: { [f.board.scriptId]: { limit: budget, unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
-  const ask = vi.fn(async () => ({ answers: [{ selected: [choice] }] }))
+  const ask = vi.fn(async (_input: { questions: readonly { question: string }[] }) => ({ answers: [{ selected: [choice] }] }))
   f.ctx.provide('userQuestions', { ask })
   const plans: Array<Awaited<ReturnType<typeof freezeForSubmit>>> = []
   for (const id of [101, 102, 103, 104, 105, 106, 107, 108]) plans.push(await freezeForSubmit(f, id))
@@ -502,19 +502,18 @@ it.each([
   expect(paidWrites()).toBe(0)
   const first = await submit(requested)
   if (writes) expect(first.isError, JSON.stringify(first.content)).toBe(false)
-  for (const id of [101, 102, 103, 104]) expect(ask).toHaveBeenCalledWith(expect.objectContaining({
-    questions: [expect.objectContaining({ question: expect.stringContaining(String(id)) })],
-  }))
-  expect(ask).toHaveBeenCalledWith(expect.objectContaining({
-    questions: [expect.objectContaining({ question: expect.stringContaining('预估合计 ¥4.00') })],
-  }))
   expect(ask).toHaveBeenCalledTimes(1)
+  const questions = ask.mock.calls[0]![0].questions
+  expect(questions).toHaveLength(1)
+  const message = questions[0]!.question
+  for (const id of [101, 102, 103, 104]) expect(message).toContain(`分镜卡 ${id}`)
+  expect(message).toContain('预估合计 ¥4.00')
   expect(paidWrites()).toBe(writes)
   await submit(requested)
   if (writes) {
     const mixed = await submit([plans[0]!, plans[4]!])
-    expect(mixed.value).toMatchObject({ next: expect.stringContaining('105'),
-      results: [{ put_sent: false }, { put_sent: false, recorded: false }] })
+    expect(mixed.value).toHaveProperty('next', expect.stringContaining('105'))
+    expect(mixed.value).toMatchObject({ results: [{ put_sent: false }, { put_sent: false, recorded: false }] })
   }
   await submit(plans.slice(4))
   expect(ask).toHaveBeenCalledTimes(1)

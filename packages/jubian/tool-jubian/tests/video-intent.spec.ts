@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -345,6 +345,7 @@ it('keeps the verified serial prefix when an earlier episode is presented again'
   const root = await ledger(), context = new Context(), actor = agentFixture('serial-representation-owner')
   const production = '按顺序完成《测试剧》第11至15集，使用剧变项目7241。实际付费生成已经授权。逐集交付。现在开始。'
   let current = paidVideoIntent.apply(blank(directory), input([production], 1))
+  expect(state('暂停', current).grant).toBeNull()
   function present(episode: number, seq: number) {
     const path = join(directory, '视频', `第${episode}集`, '01_可交付视频', `第${episode}集.mp4`)
     current = paidVideoIntent.apply(current, {
@@ -743,6 +744,31 @@ it('binds a counted confirmation to four distinct cards in one project and honor
   await expect(assertPaidVideoIntent(ui, projection(current), operator, cards[0]!, root, confirmed)).resolves.toBeUndefined()
   await expect(assertPaidVideoIntent(ui, projection(state('暂停', current)), operator, cards[0]!, root, confirmed)).rejects.toThrow()
   await expect(assertPaidVideoIntent(ui, projection(current), operator, { ...cards[0]!, key: 'regenerated-preview' }, root, confirmed)).rejects.toThrow()
+  expect(ask).toHaveBeenCalledTimes(1)
+})
+
+it('withholds a counted confirmation without durable storage, after a stop, or on a damaged receipt', async () => {
+  const root = await ledger(), current = state('改好的一张卡生成视频')
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context(), signal = new AbortController().signal
+  ui.provide('userQuestions', { ask })
+  const approve = (reader: ReturnType<typeof projection>, target = board, ledgerRoot?: string) =>
+    confirmImplicitVideoTargets(ui, reader, operator, [target], signal, ledgerRoot)
+  await expect(approve(projection(current))).resolves.toBeUndefined()
+  await expect(approve(projection(current), { ...board, retryId: 42 }, root)).resolves.toBeUndefined()
+  const stopped = state('暂停', current)
+  const changed = { stateOf: vi.fn().mockReturnValueOnce(current).mockReturnValue(stopped) }
+  await expect(approve(changed, board, root)).resolves.toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+
+  expect((await approve(projection(current), board, root))?.keys).toEqual(new Set([board.key]))
+  const directory = join(root, 'video-intent-batches')
+  const files = (await readdir(directory)).filter(name => name.endsWith('.json'))
+  expect(files).toHaveLength(1)
+  const receipt = join(directory, files[0]!)
+  await rm(receipt)
+  await mkdir(receipt)
+  await expect(approve(projection(current), board, root)).rejects.toMatchObject({ code: 'EISDIR' })
   expect(ask).toHaveBeenCalledTimes(1)
 })
 
