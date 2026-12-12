@@ -186,12 +186,12 @@ interface ResolvedJsonlGeneration {
   readonly currentPath: string
 }
 
-/** One backend-owned historical preparation shared by its current callers. */
-interface MigrationPreparation {
+/** One backend-owned decode shared by callers of the same physical revision. */
+interface LogPreparation<T extends StoredLog> {
   readonly sourcePath: string
   readonly sourceRevision: PersistenceRevision
   readonly controller: AbortController
-  readonly promise: Promise<PreparedStoredLog>
+  readonly promise: Promise<T>
   settled: boolean
   waiters: number
 }
@@ -311,7 +311,9 @@ class JsonlSessionPersistence extends SessionPersistence {
    */
   private readonly coldLogMemo = new Map<SessionId, StoredLog>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
-  private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
+  private readonly migrationPreparations = new Map<SessionId, LogPreparation<PreparedStoredLog>>()
+  /** One joinable decode per selected current Session file revision. */
+  private readonly currentPreparations = new Map<SessionId, LogPreparation<CurrentStoredLog>>()
 
   constructor(ctx: Context, public config: Config, private readonly tracker: JsonlBackendTracker) {
     super(ctx)
@@ -572,32 +574,8 @@ class JsonlSessionPersistence extends SessionPersistence {
     if (selected.sourceVersion < SESSION_FORMAT_VERSION) {
       const sourceRevision = fileRevision(await stat(selected.sourcePath, { bigint: true }))
       signal?.throwIfAborted()
-      let preparation = this.migrationPreparations.get(id)
-      if (preparation === undefined
-        || preparation.sourcePath !== selected.sourcePath
-        || preparation.sourceRevision !== sourceRevision) {
-        const controller = new AbortController()
-        const promise = this.loadStoredMigration(id, selected, sourceRevision, controller.signal)
-        preparation = {
-          sourcePath: selected.sourcePath,
-          sourceRevision,
-          controller,
-          promise,
-          settled: false,
-          waiters: 0,
-        }
-        this.migrationPreparations.set(id, preparation)
-        const created = preparation
-        const release = (): void => {
-          created.settled = true
-          if (this.migrationPreparations.get(id) === created) {
-            this.migrationPreparations.delete(id)
-          }
-        }
-        void promise.then(release, release)
-      }
-      signal?.throwIfAborted()
-      return this.waitForPreparation(id, preparation, signal)
+      return this.readPreparedLog(this.migrationPreparations, id, selected.sourcePath, sourceRevision,
+        decodeSignal => this.loadStoredMigration(id, selected, sourceRevision, decodeSignal), signal)
     }
     if (selected.sourceVersion > SESSION_FORMAT_VERSION) {
       const header = await this.readGenerationHeader(selected, id, signal)
@@ -614,21 +592,7 @@ class JsonlSessionPersistence extends SessionPersistence {
         { kind: 'jsonl', path: selected.sourcePath },
       )
     }
-    const probe = fileRevision(await stat(selected.sourcePath, { bigint: true }))
-    const memoized = this.coldLogMemo.get(id)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
-      this.coldLogMemo.delete(id)
-      this.coldLogMemo.set(id, memoized)
-      return memoized
-    }
-    const current = await readStableJsonlFile(selected.sourcePath, signal)
-    return this.decodeStoredLog(
-      selected.sourcePath,
-      id,
-      current.bytes,
-      fileRevision(current.identity),
-      signal,
-    )
+    return this.readStoredLog(selected.sourcePath, id, signal)
   }
 
   /** Probe the memo and otherwise decode one historical generation under backend cancellation. */
@@ -654,12 +618,35 @@ class JsonlSessionPersistence extends SessionPersistence {
     return this.prepareStoredMigration(id, selected, signal)
   }
 
-  /** Await shared preparation for one caller and abort it only after its last waiter leaves. */
-  private async waitForPreparation(
+  /** Share one decode, cancelling it once no callers remain. */
+  private async readPreparedLog<T extends StoredLog>(
+    preparations: Map<SessionId, LogPreparation<T>>,
     id: SessionId,
-    preparation: MigrationPreparation,
+    path: string,
+    revision: PersistenceRevision,
+    load: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
-  ): Promise<PreparedStoredLog> {
+  ): Promise<T> {
+    let preparation = preparations.get(id)
+    if (preparation === undefined || preparation.sourcePath !== path || preparation.sourceRevision !== revision) {
+      const controller = new AbortController()
+      const promise = load(controller.signal)
+      const created: LogPreparation<T> = {
+        sourcePath: path,
+        sourceRevision: revision,
+        controller,
+        promise,
+        settled: false,
+        waiters: 0,
+      }
+      preparations.set(id, created)
+      const release = (): void => {
+        created.settled = true
+        if (preparations.get(id) === created) preparations.delete(id)
+      }
+      void promise.then(release, release)
+      preparation = created
+    }
     preparation.waiters += 1
     try {
       return await waitWithAbort(preparation.promise, signal)
@@ -667,9 +654,7 @@ class JsonlSessionPersistence extends SessionPersistence {
       preparation.waiters -= 1
       if (preparation.waiters === 0 && !preparation.settled) {
         /* v8 ignore else -- a newer selected source may already own this id's preparation slot. */
-        if (this.migrationPreparations.get(id) === preparation) {
-          this.migrationPreparations.delete(id)
-        }
+        if (preparations.get(id) === preparation) preparations.delete(id)
         preparation.controller.abort()
       }
     }
@@ -807,8 +792,11 @@ class JsonlSessionPersistence extends SessionPersistence {
       this.coldLogMemo.set(expectedId, memoized)
       return memoized
     }
-    const { bytes, identity } = await readStableJsonlFile(path, signal)
-    return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), signal)
+    signal?.throwIfAborted()
+    return this.readPreparedLog(this.currentPreparations, expectedId, path, probe, async (decodeSignal) => {
+      const { bytes, identity } = await readStableJsonlFile(path, decodeSignal)
+      return this.decodeStoredLog(path, expectedId, bytes, fileRevision(identity), decodeSignal)
+    }, signal)
   }
 
   /** Decode and memoize one already-stable current physical snapshot. */
