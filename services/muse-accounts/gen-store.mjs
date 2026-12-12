@@ -203,8 +203,10 @@ export async function openGenStore(file,{now=Date.now}={}){
   },
   /** @param {number} limit Maximum rows. @returns {object[]} Queued jobs, oldest first. */
   queued(limit){live();return queued.all(limit);},
-  /** @param {number} limit Maximum rows. @returns {object[]} Running jobs with a provider task id, oldest first. */
-  runningWithTask(limit){live();return running.all(limit);},
+  /** @param {number} [limit] Maximum rows; omitted returns every already accepted provider task.
+   * @returns {object[]} Running jobs with a provider task id, oldest first.
+   */
+  runningWithTask(limit){live();return running.all(limit===undefined?-1:limit);},
   /**
    * Finished jobs grouped for the measured model results (gen-stats.mjs). Jobs the gateway interrupted itself and refused admissions say
    * nothing about the model and are left out; a canceled or uncertain job has no known outcome.

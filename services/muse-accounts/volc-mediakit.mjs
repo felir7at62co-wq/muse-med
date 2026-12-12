@@ -141,7 +141,7 @@ export function createMediaKit(options){
    * A rejection is a failed poll, not a failed task: `not_found` (404; Jingliu treated 3 in a row as lost), `auth`, `throttled`, `unavailable`, `timeout`, `network`, `bad_response`.
    * @param kind `upscale|erase` (both use the same endpoint).
    * @param taskId Task id from the submit.
-   * @returns `{state, progress?, resultUrl?, resultExpiresAt?, durationSec?, error?, errorCode?}`; `resultUrl` is MediaKit's temporary link (valid ~24 h, copy it with TOS fetch, never log it); `durationSec` is the output duration; `progress` is 0–1 when MediaKit reports one.
+   * @returns `{state, unconfirmed?, progress?, resultUrl?, resultExpiresAt?, durationSec?, error?, errorCode?}`. An unfamiliar status, error or conflicting task ID marks the in-progress state `unconfirmed`. Copy the temporary `resultUrl` (valid ~24 h) with TOS fetch and never log it. `durationSec` is the output duration. `progress` is 0–1 when reported.
    */
   async status(kind,taskId){
    if(!Object.hasOwn(TOOLS,kind)||typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new MediaKitError('status','bad_request');
@@ -167,6 +167,7 @@ export function createMediaKit(options){
    if(FAILED.has(raw)){const errorCode=upstreamCodeOf(data);return {state:'failed',error:shortText(data)||raw,...errorCode?{errorCode}:{}};}
    if(!raw)throw new MediaKitError('status','bad_response',{status});
    out.state=QUEUED.has(raw)?'queued':'running';
+   if(data.error||(out.state==='running'&&raw!=='running')||(data.task_id!==undefined&&data.task_id!==taskId))out.unconfirmed=true;
    return out;
   },
  };

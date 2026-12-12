@@ -174,6 +174,16 @@ test('uploads are recorded per ref',async t=>{
  store.close();assert.throws(()=>store.get('x'),/closed/);
 });
 
+test('provider task lookup returns all accepted originals unless an explicit row limit is requested',async t=>{
+ const {store}=await fresh(t,()=>100);
+ for(let i=0;i<5;i++)store.insert(job('gj_running'+i,{kind:'video',status:'running',upstream_task_id:'task-'+i,created_at:i}));
+ store.insert(job('gj_unknown',{kind:'video',status:'running'}));
+ store.insert(job('gj_waiting',{kind:'video'}));
+ assert.deepEqual(store.runningWithTask(2).map(row=>row.id),['gj_running0','gj_running1']);
+ assert.deepEqual(store.runningWithTask().map(row=>row.id),Array.from({length:5},(_,i)=>'gj_running'+i));
+ assert.equal(store.get('gj_unknown').status,'running');
+});
+
 test('recovery gives image and other submits separate pools but one allowance per person',async t=>{
  const {store}=await fresh(t,()=>100);
  for(const [id,kind,account] of [['i1','image','A'],['v1','video','A'],['i2','image','B'],['u1','upscale','B'],['e1','erase','C']]){

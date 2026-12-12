@@ -1033,7 +1033,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:projectScope(ctx)}),
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,now:ctx.now,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:projectScope(ctx)}),
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
   // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
   if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}

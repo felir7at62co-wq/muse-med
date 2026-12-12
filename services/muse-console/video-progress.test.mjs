@@ -17,11 +17,12 @@ function view(clips,respond){
   calls.push(request);
   return respond(request,calls.length);
  }});
- const name='测试项目',shots=clips.map(c=>({id:c.shots[0],seconds:5,assets:[],latest:{id:c.id,state:c.state}}));
- const project={id:'p',name,owner:'a',episodes:[{id:'e',number:1,shots:shots.length,making:shots.length,seconds:5*shots.length,failed:0,done:0}]};
- const source={...gateway,projects:async()=>[project],project:async()=>project,episode:async()=>({id:'e',number:1,shots}),clips:async()=>clips};
- return {calls,async render(viewer='a',tab='video'){
-  const data=await workbenchData({source,name,viewer,cookie:viewer,tab,money:false,cards:[],sign:async()=>new Map()});
+ const name='测试项目';
+ const project={id:'p',name,owner:'a',episodes:[{id:'e',number:1,shots:clips.length,making:clips.length,seconds:5*clips.length,failed:0,done:0}]};
+ const episode=async()=>({...project.episodes[0],shots:clips.map(c=>({id:c.shots[0],seconds:5,assets:[],latest:{id:c.id,state:c.state}}))});
+ const source={...gateway,projects:async()=>[project],project:async()=>project,episode,clips:async()=>clips};
+ return {calls,project,async render(viewer='a',tab='video',now,cookie=viewer){
+  const data=await workbenchData({source,name,viewer,cookie,tab,now,money:false,cards:[],sign:async()=>new Map()});
   return workbenchBody({...data,base:'/console',nameOf:id=>id,now:61000,csrf:'fake'});
  }};
 }
@@ -79,9 +80,130 @@ test('two older tasks fit the remaining reads, but a refusal stops the account a
   assert.equal((html.match(/进度未更新，暂无权限/g)??[]).length,denied?3:0);
   assert.deepEqual([...html.matchAll(/data-p="([^"]+)"/g)].map(m=>m[1]),denied?[]:['10%','20%','40%']);
  }
- const outside=view([clip(1),clip(2),clip(3)],()=>page([]));
- assert.equal(((await outside.render()).match(/进度未更新/g)??[]).length,3);
- assert.equal(outside.calls.length,1);
+});
+
+const marks=html=>[...html.matchAll(/data-p="([^"]+)"/g)].map(m=>m[1]);
+const single=path=>Number.parseInt(path.split('_').at(-1),16);
+const readOne=({path})=>reply(video(single(path),single(path)/100));
+
+test('three tasks outside the list window get individual turns, even when the middle job is missing',async()=>{
+ for(const missing of [false,true]){
+  const app=view([clip(1),clip(2),clip(3)],req=>req.query.who?page([]):missing&&single(req.path)===2?reply({},404):readOne(req));
+  assert.deepEqual(marks(await app.render()),missing?['1%']:['1%','2%']);
+  assert.equal(app.calls.length,3);
+  assert.deepEqual(marks(await app.render()),['3%']);
+  assert.deepEqual(app.calls.slice(1).map(call=>single(call.path)),[1,2,3]);
+ }
+});
+
+test('a failed exact read ends this refresh without blocking later old jobs on the next one',async()=>{
+ for(const status of [429,503]){
+  const app=view([clip(1),clip(2),clip(3)],req=>req.query.who?page([]):single(req.path)===1?reply({},status):readOne(req));
+  for(let pass=0;pass<2;pass++){
+   const before=app.calls.length;
+   const failed=await app.render();
+   assert.deepEqual(marks(failed),[]);
+   assert.equal(app.calls.length-before,2);
+   if(status===429)assert.equal((failed.match(/查询频繁，进度未更新/g)??[]).length,3);
+   assert.deepEqual(marks(await app.render()),['2%','3%']);
+   assert.deepEqual(app.calls.slice(before+1).map(r=>single(r.path)),[1,2,3]);
+  }
+ }
+});
+
+test('four or five owners rotate across two tabs without sharing permission decisions',async()=>{
+ for(const total of [4,5]){
+  const clips=Array.from({length:total},(_,i)=>clip(i+1,'o'+i));
+  const app=view(clips,req=>req.cookie==='viewer=denied'&&single(req.path)===2?reply({},403):readOne(req));
+  for(let tick=0;tick<6;tick++){
+   const t=tick*4000,first=tick%2===0;
+   const [allowed,denied]=await Promise.all([app.render('x','video',t,'fresh'),app.render('x','video',t,'denied')]);
+   assert.deepEqual(marks(allowed),first?['1%','2%','3%']:total===4?['4%']:['4%','5%']);
+   assert.deepEqual(marks(denied),marks(allowed).filter(v=>v!=='2%'));
+   if(first)assert.match(denied,/进度未更新，暂无权限/);
+   assert.deepEqual(marks(await app.render('x','video',t+100,'again')),marks(allowed));
+  }
+  assert.equal(app.calls.length,total*3*3);
+ }
+});
+
+test('a fourth page continues only for this viewer, project and episode, with fresh authorization',async()=>{
+ const app=view([clip(1),clip(2)],({cookie,query})=>{
+  if(query.cursor==='four')return cookie==='viewer=revoked'?reply({},403):page([video(2,0.64)]);
+  if(query.cursor==='three')return page([video(1,0.75)],'four');
+  return page([],query.cursor?'three':'two');
+ });
+ const first=async viewer=>assert.deepEqual(marks(await app.render(viewer,'video',0)),['75%']);
+ await first('a');
+ await first('b');
+ app.project.id='p2';
+ await first('a');
+ app.project.id='p';
+ app.project.episodes[0].id='e2';
+ await first('a');
+ app.project.episodes[0].id='e';
+ assert.equal(app.calls.length,12);
+ const revoked=await app.render('a','video',4000,'revoked');
+ assert.deepEqual(marks(revoked),[]);
+ assert.equal((revoked.match(/暂无权限/g)??[]).length,2);
+ assert.deepEqual(marks(await app.render('a','video',4010,'restored')),['64%']);
+ assert.deepEqual(marks(await app.render('b','video',4000)),['64%']);
+ assert.deepEqual(app.calls.slice(12).map(req=>req.query.cursor),['four','four','four']);
+});
+
+test('an invalidated continuation defers exact reads without trusting the previous page',async()=>{
+ const app=view([clip(1),clip(2),clip(3)],req=>{
+  if(req.query.cursor)return reply({code:'cursor_mismatch'},400);
+  if(req.query.who)return page([video(1,0.1)],'older');
+  return readOne(req);
+ });
+ assert.deepEqual(marks(await app.render()),['10%']);
+ assert.equal(app.calls.length,2);
+ assert.deepEqual(marks(await app.render()),['2%','3%']);
+ assert.equal(app.calls.length,4);
+});
+
+test('new work cannot displace a waiting owner and a finished clip drops out before its turn',async()=>{
+ const clips=[clip(1),clip(2,'b'),clip(3,'c'),clip(4,'d'),clip(5,'e')];
+ const app=view(clips,readOne);
+ assert.deepEqual(marks(await app.render()),['1%','2%','3%']);
+ clips[3].state='failed';
+ clips.unshift(clip(6,'f'));
+ assert.deepEqual(marks(await app.render()),['5%']);
+ assert.deepEqual(app.calls.map(r=>single(r.path)),[1,2,3,5]);
+ assert.ok(marks(await app.render()).includes('6%'));
+});
+
+test('a long scan switches to exact ids, and waiting jobs of several owners all advance',async()=>{
+ const clips=[clip(1),clip(2),clip(3,'b'),clip(4,'b'),clip(5,'c'),clip(6,'d')];
+ let pages=0;
+ const app=view(clips,req=>{
+  if(req.query.who==='a')return page([],String(++pages));
+  if(req.query.who==='b')return page([]);
+  return single(req.path)===5?reply({},403):readOne(req);
+ });
+ const seen=[];
+ for(let i=0;i<4;i++){
+  const start=app.calls.length;
+  seen.push(...marks(await app.render()));
+  assert(app.calls.length-start<=3);
+ }
+ assert.deepEqual(seen.sort(),['1%','2%','3%','4%','6%']);
+ assert.equal(pages,4);
+ assert.equal(app.calls.length,11);
+});
+
+test('idle views expire, and only the most recent 512 unfinished views retain their position',async()=>{
+ const clips=[clip(1),clip(2,'b'),clip(3,'c'),clip(4,'d')];
+ const app=view(clips,readOne);
+ const read=async(viewer,now)=>marks(await app.render(viewer,'video',now));
+ const start=['1%','2%','3%'];
+ assert.deepEqual(await read('x',0),start);
+ assert.deepEqual(await read('x',60_000),start);
+ assert.deepEqual(await read('x',64_000),['4%']);
+ for(let n=0;n<=512;n++)await read('v'+n,68_000);
+ assert.deepEqual(await read('v512',72_000),['4%']);
+ assert.deepEqual(await read('v0',72_000),start);
 });
 
 test('authorization lost between pages clears already read percentages for the affected account',async()=>{

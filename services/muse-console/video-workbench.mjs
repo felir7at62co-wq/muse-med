@@ -312,29 +312,68 @@ const unreadable=error=>{
  return '视频项目暂时读不到，请稍后再试';
 };
 
+// Pending reads live only on this source. The two positions let tabs on the same four-second
+// update start together. Never retain cookies, permissions, clips or job responses.
+const pendingProgress=new WeakMap();
+const PROGRESS_VIEWS=512,PROGRESS_IDLE_MS=60_000,PROGRESS_JOBS=200;
+// Four list reads cover a full episode response when its jobs are together.
+const PROGRESS_PAGES=4;
+function progressTurn(source,key,now){
+ let views=pendingProgress.get(source);
+ if(!views){views=new Map();pendingProgress.set(source,views);}
+ const at=now??Date.now(),tick=now===undefined?null:Math.floor(now/4000);
+ // Requests can finish out of order, so insertion order alone does not give their age.
+ for(const [id,entry] of views)if(at-entry.at>=PROGRESS_IDLE_MS)views.delete(id);
+ const previous=views.get(key);
+ const start=tick!==null&&tick===previous?.tick?previous.start:previous?.next;
+ return {start,finish(next){
+  if(views.get(key)!==previous||previous?.at>at)return;
+  views.delete(key);
+  if(!next||(!next.length&&(!start?.length||tick===null)))return;
+  if(views.size>=PROGRESS_VIEWS)views.delete(views.keys().next().value);
+  views.set(key,{at,tick,start,next});
+ }};
+}
+
+/** Only still-running jobs of the same owner can continue. New arrivals join the next pass. */
+function progressQueue(groups,viewer,start){
+ const queue=[];
+ for(const step of start??[]){
+  const current=groups.get(step.who);
+  const ids=step.ids.filter(id=>current?.has(id));
+  if(ids.length)queue.push({...step,ids});
+ }
+ if(queue.length)return queue;
+ for(const [who,group] of groups)queue.push({who,ids:[...group.keys()]});
+ return queue.sort((a,b)=>Number(b.who===viewer)-Number(a.who===viewer));
+}
+
 /** Only matched running jobs contribute progress. Keep results local to this viewer and this refresh. */
-async function clipsWithProgress(source,cookie,viewer,clips){
+async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips){
  const groups=new Map();
  const rows=clips.map(clip=>{
   if(clip.entrance!=='ours'||clip.state!=='running')return clip;
   const row={...clip,progress:undefined,progressIssue:'missing'};
   if(typeof clip.job_id!=='string'||!ID.job.test(clip.job_id))return row;
-  // Older clips without an account can only be looked up by their own job id.
-  const who=typeof clip.account==='string'&&clip.account?clip.account:Symbol();
-  if(!groups.has(who))groups.set(who,[]);
-  groups.get(who).push(row);
+  // An older clip without an account gets its own direct lookup, never an account list.
+  const who=typeof clip.account==='string'&&REQUEST.test(clip.account)?clip.account:'#'+clip.job_id;
+  if(!groups.has(who))groups.set(who,new Map());
+  groups.get(who).set(row.job_id,row);
   return row;
  });
- let queue=Array.from(groups,([who,group])=>({who,wanted:new Map(group.map(row=>[row.job_id,row]))}));
- queue.sort((a,b)=>Number(b.who===viewer)-Number(a.who===viewer));
+ const turn=progressTurn(source,JSON.stringify([viewer,project,episode]),now);
+ const queue=progressQueue(groups,viewer,turn.start);
  for(let left=PROGRESS_READS;left>0&&queue.length;left--){
-  const {who,wanted,cursor}=queue.shift();
-  const direct=!cursor&&wanted.size===1;
+  const {who,ids,cursor,pages=0,byId}=queue.shift();
+  const group=groups.get(who);
+  const direct=byId||(!cursor&&ids.length===1);
+  const wanted=new Set(direct?[ids[0]]:ids);
+  let stop=false;
   try{
-   const {items,next}=direct?{items:[await source.job(cookie,wanted.keys().next().value)]}:await source.runningVideos(cookie,who,cursor);
+   const {items,next}=direct?{items:[await source.job(cookie,ids[0])]}:await source.runningVideos(cookie,who,cursor);
    for(const job of items){
-    const row=wanted.get(job.job_id);
-    if(!row||job.kind!=='video'||job.state!=='running')continue;
+    if(!wanted.has(job.job_id)||job.kind!=='video'||job.state!=='running')continue;
+    const row=group.get(job.job_id);
     if(job.progress!==undefined){
      if(!Number.isFinite(job.progress)||job.progress<0||job.progress>1)continue;
      row.progress=Math.round(job.progress*1000)/10;
@@ -342,39 +381,44 @@ async function clipsWithProgress(source,cookie,viewer,clips){
     row.progressIssue=null;
     wanted.delete(job.job_id);
    }
-   // Other owners get a turn before another page. Look up old jobs only if all remaining IDs fit.
-   if(wanted.size&&next&&next!==cursor)queue.push({who,wanted,cursor:next});
-   else if(!direct&&!next&&wanted.size+queue.length<left){
-    for(const entry of wanted)queue.push({who,wanted:new Map([entry])});
+   if(!direct&&wanted.size){
+    // Bound even an endless sequence of empty scan pages. Older jobs may be outside the list window.
+    const follow=next&&next!==cursor&&pages+1<PROGRESS_PAGES;
+    queue.push({who,ids:[...wanted],...follow?{cursor:next,pages:pages+1}:{byId:true}});
+    if(next&&next===cursor)break;
    }
   }catch(error){
    if(error?.name!=='SourceError')throw error;
-   // A later page can revoke access to an owner or the entire sign-in during this very refresh.
-   if(error.upstream===403||error.code==='signin'){
-    const affected=error.code==='signin'?[...groups.values()].flat():groups.get(who);
-    for(const row of affected){row.progress=undefined;row.progressIssue='forbidden';}
-    if(error.upstream===403){
-     queue=queue.filter(group=>group.who!==who);
-     continue;
-    }
+   if(error.code==='signin'){
+    for(const owner of groups.values())for(const row of owner.values()){row.progress=undefined;row.progressIssue='forbidden';}
+    turn.finish(null);
+    return rows;
    }
+   if(error.upstream===403){
+    for(const row of group.values()){row.progress=undefined;row.progressIssue='forbidden';}
+    continue;
+   }
+   if(cursor&&error.upstream===400)queue.push({who,ids,byId:true});
    if(error.upstream===429){
-    for(const row of wanted.values())row.progressIssue='limited';
-    for(const group of queue)for(const row of group.wanted.values())row.progressIssue='limited';
+    for(const id of ids)group.get(id).progressIssue='limited';
+    for(const step of queue)for(const id of step.ids)groups.get(step.who).get(id).progressIssue='limited';
    }
-   if(error.upstream!==404)break;
+   stop=error.upstream!==404;
   }
+  if(direct&&ids.length>1)queue.push({who,ids:ids.slice(1),byId:true});
+  if(stop)break;
  }
+ turn.finish(groups.size&&clips.length<=PROGRESS_JOBS?queue:null);
  return rows;
 }
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean}} input
- *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, a writer returning the form confirmation id, and whether to read the wallet.
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
+ *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, writer returning the form confirmation id, wallet flag and request time in ms. Without a time, each call advances one refresh.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true}){
+export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true,now}){
  const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,jobs:{clips:[],places:new Map(),byId:new Map()}};
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
  if(!source){out.error='视频项目还没开';return out;}
@@ -406,7 +450,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  if(!summary)return out;
  try{[out.episode,out.clips]=await Promise.all([source.episode(cookie,summary.id),source.clips(cookie,{episode:summary.id})]);}
  catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);out.episode=null;out.clips=[];return out;}
- out.clips=await clipsWithProgress(source,cookie,viewer,out.clips);
+ out.clips=await clipsWithProgress(source,cookie,viewer,full.id,summary.id,now,out.clips);
  const refs=[...out.episode.shots.flatMap(shot=>shot.assets??[]),...out.clips.flatMap(clip=>clip.assets??[])].map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref).filter(Boolean);
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);

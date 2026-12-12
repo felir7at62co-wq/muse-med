@@ -954,12 +954,14 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   catch(error){
    if(closed)return;
    const missing=error?.kind==='not_found'||error?.code==='not_found';
-   entry.notFound=missing?entry.notFound+1:0;entry.misses++;
+   if(missing)entry.notFound++;
+   entry.misses++;
    if(entry.notFound>=3){polls.delete(id);finish(row,params,failure(row,params,'lost'));return;}
    if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
    entry.due=now()+Math.min(limits.pollMs*2**Math.min(entry.misses,4),120000)+jitter();return;
   }
   if(state.state==='queued'||state.state==='running'){
+   if(!state.unconfirmed)entry.notFound=0;
    if(Number.isFinite(state.progress)){const progress=Math.round(Math.min(1,Math.max(0,state.progress))*1000)/1000;if(progress!==row.progress)store.update(id,{progress},['running']);}
    if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
    entry.due=now()+limits.pollMs+jitter();return;
@@ -1068,6 +1070,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(pollRunning>=limits.pollsInFlight)break;
    if(entry.busy||entry.due>time)continue;
    entry.busy=true;pollRunning++;
+   // Retain the same due/backoff record while yielding its position to the other accepted tasks.
+   polls.delete(id);polls.set(id,entry);
    track(poll(id,entry).catch(error=>{void error;console.error('[muse-gen] poll failed');}).finally(()=>{entry.busy=false;pollRunning--;}));
   }
  }
@@ -1405,8 +1409,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedClip(row.id,row);
    }
    const queued=store.queued(2*limits.queueTotal);for(const row of queued)enqueue(row);
-   const running=store.runningWithTask(limits.pollTracked);for(const row of running)watch(row,jitter());
-   if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');
+   const running=store.runningWithTask();for(const row of running)watch(row,jitter());
+   if(running.length>limits.pollTracked)console.error(`[muse-gen] restored ${running.length} accepted provider tasks above the admission threshold ${limits.pollTracked}; all retained for polling`);
    timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();
    return {...recovered,queued:queued.length,polling:running.length};
   },

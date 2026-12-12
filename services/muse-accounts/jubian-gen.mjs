@@ -198,7 +198,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
   /** Read one Seedance task.
    * @param {string} taskId Provider task id.
    * @param {object} [options] `{signal}`.
-   * @returns {Promise<{state:'queued'|'running'|'succeeded'|'failed', resultUrl?:string, tokens?:number, durationSec?:number, errorCode?:string}>} Task state.
+   * @returns {Promise<{state:'queued'|'running'|'succeeded'|'failed', unconfirmed?:true, resultUrl?:string, tokens?:number, durationSec?:number, errorCode?:string}>} A conflicting in-progress reply cannot confirm the requested task.
    * @throws {JubianGenError} `not_found` for an unknown task, or another classified failure.
    */
   async videoStatus(taskId,{signal}={}){
@@ -216,8 +216,10 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
     return {state:'succeeded',resultUrl:url,...tokens===undefined?{}:{tokens},...Number.isFinite(value.duration)&&value.duration>0?{durationSec:value.duration}:{}};
    }
    if(['failed','cancelled','canceled','expired'].includes(raw))return {state:'failed',...code?{errorCode:code}:{},...tokens===undefined?{}:{tokens}};
-   if(raw==='queued')return {state:'queued'};
-   if(raw==='running')return {state:'running'};
+   if(raw==='queued'||raw==='running'){
+    const conflict=value.success===false||value.error||(value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId);
+    return conflict?{state:raw,unconfirmed:true}:{state:raw};
+   }
    throw new JubianGenError('bad_response',{status:200});
   },
   /** Upload one portrait image (`POST /portrait/v1/portraits`, multipart field `file`). Uploading costs nothing; the same image from the same 剧变 account returns the same id

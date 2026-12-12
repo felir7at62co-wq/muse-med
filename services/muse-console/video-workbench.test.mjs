@@ -206,6 +206,35 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
  }finally{await app.close();}
 });
 
+test('workbench partial reads use the same position within a live update and repeat the viewer check',async()=>{
+ let time=1_800_000_000_000,denied=false;
+ const app=await serve({now:()=>time});
+ try{
+  const jobs=[1,2,3,4].map(n=>clip(n,{account:'maker'+n,shots:[S(n)],state:'running',media:null}));
+  const calls=[];
+  app.videoProjects.clips=async()=>jobs;
+  app.videoProjects.episode=async()=>({id:EP,number:1,shots:jobs.map((item,i)=>shot(i+1,{latest:{id:item.id,state:'running'}}))});
+  app.videoProjects.job=async(cookie,id)=>{
+   assert.equal(cookie,'c');
+   calls.push(id);
+   if(denied)throw new SourceError('forbidden',403);
+   return {job_id:id,kind:'video',state:'running',progress:Number(id.at(-1))/10};
+  };
+  const read=async()=>{
+   const res=await app.page('c',HREF+'&part=wb');
+   assert.equal(res.status,200);
+   return [...(await res.text()).matchAll(/data-p="([^"]+)"/g)].map(m=>m[1]);
+  };
+  assert.deepEqual(await read(),['10%','20%','30%']);
+  assert.deepEqual(await read(),['10%','20%','30%']);
+  time+=4000;
+  assert.deepEqual(await read(),['40%']);
+  denied=true;
+  assert.deepEqual(await read(),[]);
+  assert.deepEqual(calls,[1,2,3,1,2,3,4,4].map(n=>'gj_'+hex(n)));
+ }finally{await app.close();}
+});
+
 test('生成任务 lists every clip with its place, and a 剧变 clip that matched no shot says so',async()=>{
  const app=await serve();
  try{
@@ -871,12 +900,12 @@ test('出视频 says which shot goes without an asset picture, and still offers 
  for(const n of [2,3])assert.match(dialog(n),/name="op" value="generate"/,'it only says so');
 });
 
-test('a drama without a video project says so, and links the videos made outside one when there are any',()=>{
+test('a drama without a readable video project says so, and links visible videos outside one when there are any',()=>{
  const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,
   jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});
- assert.match(body(2),/这部剧还没有视频项目。直接生成的 2 条视频没有排进分集和镜头。 <a href="\/console\/project\?p=%E5%89%A7%20A&amp;view=overview">去看这些视频<\/a>/);
+ assert.match(body(2),/当前没有可读取的视频项目。直接生成的 2 条视频没有排进分集和镜头。 <a href="\/console\/project\?p=%E5%89%A7%20A&amp;view=overview">去看这些视频<\/a>/);
  for(const none of [body(0),body(undefined)]){
-  assert.match(none,/这部剧还没有视频项目。这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.match(none,/当前没有可读取的视频项目。这里只列当前登录可读取的网关视频项目，本机剪辑的视频要在桌面端打开。/);
   assert.doesNotMatch(none,/去看这些视频/,'nothing is promised when there is no video');
  }
 });

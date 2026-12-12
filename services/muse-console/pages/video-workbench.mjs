@@ -45,7 +45,7 @@ export function workbenchHref(base,name,view={}){
 }
 
 // The page shows the gateway's video projects only; videos generated outside one show on the drama's 总览, not here.
-const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有视频项目。${videos>0?`直接生成的 ${number(videos)} 条视频没有排进分集和镜头。 <a href="${escape(projectHref(base,name,'overview'))}">去看这些视频</a>`:'这里只列网关里登记过的视频项目，本机剪辑的视频要在桌面端打开。'}</p>`;
+const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的视频项目。${videos>0?`直接生成的 ${number(videos)} 条视频没有排进分集和镜头。 <a href="${escape(projectHref(base,name,'overview'))}">去看这些视频</a>`:'这里只列当前登录可读取的网关视频项目，本机剪辑的视频要在桌面端打开。'}</p>`;
 
 /**
  * The page body.
@@ -63,8 +63,10 @@ export function workbenchBody(data){
  const tabs=seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成');
  const main=data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
+ const content=tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`;
+ const unavailable=data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
  return `<style>${WORKBENCH_CSS}</style>${projectHead({base,name,tab:'video',stage,me,row,edit})}<div class="wb">
-${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
+${unavailable?`<div data-live-part="wb" data-live="video" data-live-every="30" data-live-reset="unavailable">${content}</div>`:content}</div>`;
 }
 
 // ---- 视频 ----
@@ -76,20 +78,34 @@ function videoTab(data){
  const summary=episodes.find(item=>item.id===episode?.id);
  const spent=clips.filter(clip=>clip.entrance==='ours').reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
  const making=(episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state));
- const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>本集 <b>${fen(spent)}</b></span></span>`:'';
+ const versions=versionsByShot(clips),incomplete=new Set((episode?.shots??[]).filter(shot=>historyIncomplete(shot,versions.get(shot.id)??[])).map(shot=>shot.id));
+ for(const id of incomplete)versions.set(id,(versions.get(id)??[]).map(clip=>({...clip,n:null})));
+ const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':'本集'} <b>${fen(spent)}</b></span></span>`:'';
  const eps=episodes.map(item=>{
   const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
   return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
  }).join('');
- const versions=versionsByShot(clips),may=mayWrite(project,data.viewer),numbered=new Map();
+ const may=mayWrite(project,data.viewer),numbered=new Map();
  for(const list of versions.values())for(const clip of list)if(!numbered.has(clip.id))numbered.set(clip.id,clip);
+ for(const id of incomplete)for(const clip of versions.get(id)??[])numbered.set(clip.id,clip);
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
- return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${sum}</div>
+ return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
 <div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
+
+function historyIncomplete(shot,versions){
+ const known=new Set(versions.map(clip=>clip.id));
+ return Number.isSafeInteger(shot.clips)&&shot.clips>versions.length||!!shot.chosen_clip&&!known.has(shot.chosen_clip)||!!shot.latest&&!known.has(shot.latest.id);
+}
+
+function summaryClip(value){
+ // Episode summaries are authoritative for playback but do not supply a complete trace or version ordinal.
+ return value&&/^cl_[0-9a-f]{16}$/.test(value.id)&&['ours','jubian'].includes(value.entrance)&&Object.hasOwn(STATE_WORDS,value.state)
+  ?{...value,n:null,summaryOnly:true}:null;
+}
 
 function promptHtml(text,assets,{items,thumbs}){
  const names=[...new Set(assets.map(item=>item.asset))].filter(Boolean).sort((a,b)=>b.length-a.length);
@@ -107,31 +123,34 @@ function promptHtml(text,assets,{items,thumbs}){
 
 function videoCard(data,{shot,index,versions,may}){
  const {base,project,assets:items,thumbs,now}=data;
- const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??null,latest=versions.at(-1)??null;
+ const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??
+  (shot.chosen?.id===shot.chosen_clip&&shot.chosen?.state==='done'?summaryClip(shot.chosen):null);
+ const latest=shot.latest?(versions.find(clip=>clip.id===shot.latest.id)??summaryClip(shot.latest)):versions.at(-1)??null;
  // The box shows the clip being made, or the latest failure, over the chosen one; otherwise the chosen one.
  const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed'&&!chosen)?latest:chosen??latest;
+ const unknown=!shown&&!!(shot.chosen_clip||shot.latest||shot.clips);
  const params={...project.defaults??{},...shot.params??{}};
  const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>${index+1}</h2><span>${sec(shot.seconds)}</span></div>
 ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</button>`:`<div class="vp">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</div>`}
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
  // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
- const middle=`<div class="vm vv">${videoBox(base,shown,now)}</div><div class="vm vhist">${vers}</div>`;
+ const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown)}</div><div class="vm vhist">${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
   const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没在资产卡'}</div>`;
  }).join('');
- const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may})}</div></div>`;
+ const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown})}</div></div>`;
  return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
 }
 
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
 const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
 
-function videoBox(base,clip,now){
- if(!clip)return '<div class="vbox"><div class="vst"><b>还没出</b></div></div>';
+function videoBox(base,clip,now,unknown=false){
+ if(!clip)return `<div class="vbox"><div class="vst"><b>${unknown?'片段状态未核实':'还没出'}</b>${unknown?'<small>已有片段，记录未读全</small>':''}</div></div>`;
  const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
  if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
  if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
@@ -143,11 +162,11 @@ function videoBox(base,clip,now){
 }
 
 function versionTile(data,shot,clip,{chosen,may}){
- const on=clip.id===chosen?.id,label=`第 ${clip.n} 版`;
+ const on=clip.id===chosen?.id,label=clip.n==null?'版本序号未读全':`第 ${clip.n} 版`,badge=clip.n??'?';
  const face=clip.state==='done'&&clip.entrance==='ours'?`<video src="${escape(mediaHref(data.base,clip))}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>`:'';
  const mark=clip.state==='done'?'':`<i class="vmark ${STATE_CLASS[clip.state]}"></i>`;
- if(!may||clip.state!=='done'||on)return `<span class="vtake" role="img" aria-label="${label}${on?'，在用':''}"${on?' aria-current="true"':''}>${face}${mark}<span>${clip.n}</span></span>`;
- return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="用${label}">${face}${mark}<span>${clip.n}</span></button></form>`;
+ if(!may||clip.state!=='done'||on)return `<span class="vtake" role="img" aria-label="${label}${on?'，在用':''}"${on?' aria-current="true"':''}>${face}${mark}<span>${badge}</span></span>`;
+ return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="${clip.n==null?'用这版':`用${label}`}">${face}${mark}<span>${badge}</span></button></form>`;
 }
 
 function jubianCost(clip){
@@ -157,18 +176,19 @@ function jubianCost(clip){
  return label+' '+fen(clip.cost_fen);
 }
 
-function actions(data,{shot,shown,chosen,versions,may}){
+function actions(data,{shot,shown,chosen,versions,may,unknown=false}){
  let cost='',go='';
  const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
- if(!shown)go=confirm('出这一镜');
+ if(!shown){if(unknown)cost='片段记录未读全';else go=confirm('出这一镜');}
  else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
  else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):shown.cost_state==='unpriced'?'费用待核对':Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
  else{
   const n=(versions.find(clip=>clip.id===shown.id)??shown).n;
-  cost=shown.entrance==='jubian'?`第 ${n} 版 · ${jubianCost(shown)}`:`第 ${n} 版 · ${shown.cost_state==='unpriced'?'费用待核对':(shown.cost_state==='estimated'?'约':'实付')+' '+fen(shown.cost_fen)}`;
+  const label=n==null?'版本序号未读全':`第 ${n} 版`;
+  cost=shown.entrance==='jubian'?`${label} · ${jubianCost(shown)}`:`${label} · ${shown.cost_state==='unpriced'||!Number.isFinite(shown.cost_fen)?'费用待核对':(shown.cost_state==='estimated'?'约':'实付')+' '+fen(shown.cost_fen)}`;
   go=confirm('再出一版');
  }
- const trace=shown?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:'';
+ const trace=shown&&!shown.summaryOnly?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:'';
  return `<span class="wcost">${escape(cost)}</span>${trace}${go}`;
 }
 

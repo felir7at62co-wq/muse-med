@@ -89,6 +89,12 @@ test('submit failures are classified and flagged uncertain only when a task may 
  assert.equal(error.status,400);assert.equal(error.upstreamCode,'InvalidParameter');assert.equal(error.requestId,'202605151452382EB49B08B360546311E7');assert.equal(error.op,'submitErase');
 });
 
+test('a fallback running state or conflicting error cannot confirm an original task',async()=>{
+ const {mk}=kit((_url,_init,n)=>json(200,n===1?{success:true,task_id:'t1',status:'unrecognized'}:{task_id:'t1',status:'pending',error:{code:'busy'}}));
+ assert.deepEqual(await mk.status('erase','t1'),{state:'running',unconfirmed:true});
+ assert.deepEqual(await mk.status('erase','t1'),{state:'queued',unconfirmed:true});
+});
+
 test('status maps running, queued and completed tasks and returns the result link and duration',async()=>{
  const replies=[
   {success:true,task_id:'t1',status:'running',created_at:1700484518},
@@ -99,7 +105,7 @@ test('status maps running, queued and completed tasks and returns the result lin
   {success:true,task_id:'t1',status:'completed',result:{}},
  ];
  const {mk,calls}=kit((_url,_init,n)=>json(200,replies[n-1]));
- assert.deepEqual(await mk.status('upscale','amk-tool-enhance-video-1703200'),{state:'running'});
+ assert.deepEqual(await mk.status('upscale','amk-tool-enhance-video-1703200'),{state:'running',unconfirmed:true});
  assert.equal(calls[0].url,`${BASE}/tasks/amk-tool-enhance-video-1703200`);assert.equal(calls[0].init.method,'GET');
  assert.equal(calls[0].init.body,undefined);assert.equal(calls[0].init.headers['content-type'],undefined);assert.equal(calls[0].init.headers.authorization,`Bearer ${apiKey}`);
  assert.deepEqual(await mk.status('erase','t1'),{state:'queued'});

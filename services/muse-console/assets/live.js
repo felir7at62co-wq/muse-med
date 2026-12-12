@@ -4,6 +4,7 @@
 // With `prefers-reduced-motion: reduce` everything changes at once. A row carrying `data-live-keep` (a row the page just
 // changed itself, playing what it did) is left as it is until the attribute goes. Without this script, or while the stream cannot
 // connect (then it asks once a minute instead), the page stays as the server rendered it.
+// A region marked data-live-reset replaces its old content immediately and detaches its media when it becomes unavailable.
 (()=>{
  'use strict';
  const self=document.currentScript;
@@ -179,6 +180,14 @@
    for(const incoming of template.content.querySelectorAll('[data-live-part]')){
     const region=due.find(item=>item.name===incoming.dataset.livePart);
     if(!region)continue;
+    if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset')){
+     for(const media of region.el.querySelectorAll('video,audio')){
+      media.pause();media.removeAttribute('src');media.srcObject=null;
+      for(const source of media.querySelectorAll('source'))source.removeAttribute('src');
+      media.load();
+     }
+     region.el.replaceChildren();
+    }
     if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
     else morph(region.el,incoming);
    }
