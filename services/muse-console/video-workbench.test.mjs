@@ -39,7 +39,7 @@ test('reads and writes carry the viewer cookie, writes the public origin, and re
  assert.equal(calls[1].init.headers.origin,'https://m.test','the gateway refuses a write without its public Origin');
  assert.deepEqual(JSON.parse(calls[1].init.body),{rev:2,prompt:'新'});
  await assert.rejects(source.choose('tok',S(1),C(1),{origin:'https://m.test'}),{code:'rejected',detail:'not_done',reason:'这条片子还没出好'});
- await assert.rejects(source.submit('tok',{request_id:'wb-'+'a'.repeat(24),model:'m'},{origin:'https://m.test'}),{upstream:402,detail:'quota_exhausted',reason:'这一单要 ¥60.00，你只剩 ¥10.00'});
+ await assert.rejects(source.submit('tok',{request_id:'wb-'+'a'.repeat(24),model:'m',expected_quote_fen:6000},{origin:'https://m.test'}),{upstream:402,detail:'quota_exhausted',reason:'这一单要 ¥60.00，你只剩 ¥10.00'});
  await assert.rejects(source.media('tok',C(1)),{code:'bad_response'},'only https links are passed on');
  await assert.rejects(source.episode('tok','../x'),{code:'invalid'});
  await assert.rejects(source.updateShot('tok',S(1),0,{},{origin:'x'}),{code:'invalid'});
@@ -67,6 +67,17 @@ test('the Console reads all pages of a large episode and surfaces a stale contin
  await assert.rejects(source.episode('tok',EP),{upstream:409,detail:'stale',reason:'这一集刚改过，请从第一页重新读取镜头'});
 });
 
+test('the video gateway adapter refuses unknown or malformed confirmation prices before submission',async()=>{
+ const {fetch,calls}=fake(()=>json({job_id:'gj_'+hex(9),state:'queued'}));
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'synthetic',fetch});
+ for(const expected_quote_fen of [undefined,null,-1,1.5,'596',Number.MAX_SAFE_INTEGER+1]){
+  await assert.rejects(source.submit('fixture',{request_id:'wb-'+'a'.repeat(24),model:MODEL,expected_quote_fen},{origin:'https://m.test'}),{code:'invalid'});
+ }
+ assert.equal(calls.length,0);
+ await source.submit('fixture',{request_id:'wb-'+'a'.repeat(24),model:MODEL,expected_quote_fen:0},{origin:'https://m.test'});
+ assert.equal(calls.length,1);
+});
+
 test('a drama shows the viewer own project of its name first, then the newest one the viewer reads',()=>{
  const list=[{id:'a',name:'剧',owner:'u4'},{id:'b',name:'剧',owner:'u3'},{id:'c',name:'别的',owner:'u3',jubian_script_id:7}];
  assert.equal(pickProject(list,{name:'剧',viewer:'u3'}).id,'b');
@@ -82,10 +93,12 @@ test('versions count per shot from the oldest clip, and a span clip is a version
  assert.deepEqual(versions.get(S(2)).map(clip=>[clip.id,clip.n]),[[C(2),1],[C(3),2]]);
 });
 
-test('an asset version comes from the card: the one the shot names when made, else the one in use',()=>{
+test('an explicit asset version never falls back; an unbound shot uses the card selection',()=>{
  const item={name:'沈知意',picked:2,versions:[{n:1,state:'done',ref:'go_a'},{n:2,state:'done',ref:'go_b',jubian:{state:'done'}},{n:3,state:'failed'}]};
  assert.deepEqual(assetVersion(item,1),{n:1,ref:'go_a',jubian:false});
- assert.deepEqual(assetVersion(item,3),{n:2,ref:'go_b',jubian:true});
+ assert.equal(assetVersion(item,3),null);
+ assert.deepEqual(assetVersion(item),{n:2,ref:'go_b',jubian:true});
+ assert.deepEqual(assetVersion(item,null),{n:2,ref:'go_b',jubian:true});
  assert.equal(assetVersion(undefined,1),null);
  const cards=[{account:'u4',items:[{name:'沈知意',from:'u4'}]},{account:'u3',items:[{name:'沈知意',from:'u3'},{name:'婚房',from:'u3'}]}];
  assert.deepEqual([...assetsByName(cards,'u3')].map(([key,value])=>[key,value.from]),[['沈知意','u3'],['婚房','u3']],'the project owner card comes first');
@@ -130,7 +143,7 @@ function gatewayFake(){
   async media(cookie,id){calls.push(['media',id]);if(id===C(2))return {url:'https://tos.test/c2.mp4?sig'};if(id===C(5))return {jubian:{task_id:'1052131'}};throw new SourceError('not_found',404,'not_found');},
   async choose(cookie,shotId,clipId,context){calls.push(['choose',shotId,clipId,context.origin]);return {};},
   async updateShot(cookie,id,rev,fields){calls.push(['edit',id,rev,fields]);if(rev!==4)throw Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});return {};},
-  async quote(cookie,job){calls.push(['quote',job]);return {fen:596,basis:'估算',model:MODEL};},
+  async quote(cookie,job){calls.push(['quote',job]);return {fen:596,basis:'估算',model:job.model};},
   async submit(cookie,job){calls.push(['submit',job]);throw Object.assign(new SourceError('rejected',402,'quota_exhausted'),{reason:'这一单要 ¥5.96，你只剩 ¥1.00'});},
  };
  return source;
@@ -296,6 +309,57 @@ async function confirmation(app,n=4){
  return {html,fields:{op:'generate',p:NAME,ep:'1',shot:S(n),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1]}};
 }
 
+test('explicit shot versions must be available before a quote or confirmation is offered',async t=>{
+ for(const version of [3,0,'2'])await t.test(String(version),async()=>{
+  const app=await serve();
+  try{
+   const episode=await app.videoProjects.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意',version}];
+   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(1))).text();
+   assert.match(html,/指定.*版本|指定.*版/);
+   assert.doesNotMatch(html,/name="op" value="generate"/);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='quote').length,0);
+   await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(1),rev:'4',request_id:'wb-'+'f'.repeat(24)});
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+  }finally{await app.close();}
+ });
+});
+
+test('unknown video prices and invalid caps cannot create a submit confirmation',async t=>{
+ const prices=[{fen:null,cap_fen:null},{fen:null,cap_fen:800},{fen:'596'},{fen:-1},{fen:1.5},{fen:Number.MAX_SAFE_INTEGER+1},
+  {fen:596,cap_fen:'800'},{fen:596,cap_fen:500},{fen:596,cap_fen:-1},{fen:596,cap_fen:600.5},{fen:596,model:'another-model'}];
+ for(const price of prices)await t.test(JSON.stringify(price),async()=>{
+  const app=await serve();
+  try{
+   app.videoProjects.quote=async()=>({model:MODEL,...price});
+   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+   assert.match(html,/报价|费用|上限/);
+   assert.doesNotMatch(html,/name="op" value="generate"/);
+   await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:'wb-'+'f'.repeat(24)});
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+  }finally{await app.close();}
+ });
+});
+
+test('asset identity changes invalidate an unused quote even when its image reference and shot revision stay the same',async t=>{
+ for(const change of ['version','id','category','missing'])await t.test(change,async()=>{
+  const app=await serve();
+  try{
+   const {fields}=await confirmation(app,1);
+   const item={id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:2,state:'done',quote_fen:60,ref:'go_two',jubian:{state:'done',asset_id:'88412'}}]};
+   if(change==='version'){
+    const episode=await app.videoProjects.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意',version:3}];
+    item.versions.push({...item.versions[0],n:3});
+   }
+   if(change==='id')item.id='a-new';
+   if(change==='category')item.category='prop';
+   if(change==='missing')item.versions=[];
+   putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[item]}});
+   await app.post('c',fields);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+  }finally{await app.close();}
+ });
+});
+
 test('changed video specifications require a fresh confirmation before any submit',async t=>{
  for(const defaults of [{resolution:'1080p'},{model:'doubao-seedance-2-5-260628'},{ratio:'16:9'},{seconds:8}]){
   await t.test(JSON.stringify(defaults),async()=>{
@@ -359,13 +423,114 @@ test('a changed gateway quote shows the new price and asks for a new confirmatio
   app.videoProjects.submit=async(cookie,job)=>{received.push(job);throw Object.assign(new SourceError('conflict',409,'quote_changed'),{reason:'价格变了，请看一眼新的报价再确认'});};
   app.videoProjects.quote=async()=>({fen:700,basis:'新报价',model:MODEL});
   const response=await app.post('c',fields);
-  assert.equal(received[0].expected_quote_fen,596);
+  assert.equal(received.length,0,'a changed quote is refused before the first paid endpoint call');
   const html=await (await app.page('c',response.headers.get('location').split('#')[0])).text();
-  assert.match(html,/价格变了，请看一眼新的报价再确认/);
+  assert.match(html,/报价或费用上限已变化/);
   assert.match(html,/¥7.00/);
   assert.match(html,/name="op" value="generate"/);
   assert.doesNotMatch(html,new RegExp('name="request_id" value="'+fields.request_id+'"'));
  }finally{await app.close();}
+});
+
+test('explicit free and known-price confirmations keep their amounts and duplicate submissions keep one receipt',async t=>{
+ for(const price of [{fen:0,cap_fen:0},{fen:0},{fen:596,cap_fen:650},{fen:596}])await t.test(JSON.stringify(price),async()=>{
+  const app=await serve();
+  try{
+   app.videoProjects.quote=async()=>({model:MODEL,...price});
+   const {html,fields}=await confirmation(app),received=[],jobs=new Map();
+   assert.match(html,price.fen===0?/免费 · ¥0\.00/:/预计费用/);
+   if(price.cap_fen!=null)assert.match(html,new RegExp('费用上限</dt><dd class="amt">¥'+(price.cap_fen/100).toFixed(2).replace('.','\\.')));
+   app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));if(!jobs.has(job.request_id))jobs.set(job.request_id,{job_id:'gj_'+hex(9),state:'queued'});return jobs.get(job.request_id);};
+   const replies=await Promise.all([app.post('c',{...fields,expected_quote_fen:'0',cap_fen:'0'}),app.post('c',fields)]);
+   assert.ok(replies.every(reply=>reply.status===303));assert.equal(jobs.size,1);
+   assert.equal(received.length,2);assert.deepEqual(received[0],received[1]);assert.equal(received[0].expected_quote_fen,price.fen);
+  }finally{await app.close();}
+ });
+});
+
+test('a cap change or unavailable price invalidates the old confirmation until a new quote is reviewed',async t=>{
+ for(const price of [{fen:596,cap_fen:700},{fen:null,cap_fen:null},{fen:596,cap_fen:'650'}])await t.test(JSON.stringify(price),async()=>{
+  const app=await serve();
+  try{
+   const valid=async()=>({fen:596,cap_fen:650,model:MODEL});app.videoProjects.quote=valid;
+   const {fields}=await confirmation(app),received=[];
+   app.videoProjects.submit=async(cookie,job)=>{received.push(job);return {job_id:'gj_'+hex(9),state:'queued'};};
+   app.videoProjects.quote=async()=>({model:MODEL,...price});
+   await app.post('c',fields);assert.equal(received.length,0);
+   app.videoProjects.quote=valid;
+   await app.post('c',fields);assert.equal(received.length,0,'restoring the old price does not restore an invalidated approval');
+   const fresh=await confirmation(app);assert.notEqual(fresh.fields.request_id,fields.request_id);
+   await app.post('c',fresh.fields);assert.equal(received.length,1);assert.equal(received[0].expected_quote_fen,596);
+  }finally{await app.close();}
+ });
+});
+
+test('重新报价 only reads a new price and creates a new confirmation after an unavailable quote recovers',async()=>{
+ const app=await serve();
+ try{
+  app.videoProjects.quote=async()=>({fen:null,cap_fen:null,model:MODEL});
+  const refused=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+  const retry=/<a class="btn go" href="([^"]+)">重新报价<\/a>/.exec(refused)?.[1].replaceAll('&amp;','&');
+  assert.ok(retry);assert.doesNotMatch(refused,/name="op" value="generate"/);
+  app.videoProjects.quote=async()=>({fen:596,cap_fen:650,model:MODEL});
+  const fresh=await (await app.page('c',retry)).text();
+  assert.match(fresh,/预计费用[\s\S]*¥5\.96[\s\S]*费用上限[\s\S]*¥6\.50/);
+  assert.match(fresh,/name="op" value="generate"/);
+  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+ }finally{await app.close();}
+});
+
+test('a gateway repricing after the last check preserves its reason and revokes the rejected confirmation',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{received.push(job);app.videoProjects.quote=async()=>({fen:700,model:MODEL});throw Object.assign(new SourceError('conflict',409,'quote_changed'),{reason:'价格变了，请看一眼新的报价再确认'});};
+  const reply=await app.post('c',fields);
+  assert.equal(received[0].expected_quote_fen,596);
+  const html=await (await app.page('c',reply.headers.get('location').split('#')[0])).text();
+  assert.match(html,/价格变了，请看一眼新的报价再确认/);assert.match(html,/¥7\.00/);
+  await app.post('c',fields);assert.equal(received.length,1);
+ }finally{await app.close();}
+});
+
+test('reference changes while a price read is pending invalidate all concurrent copies of the old confirmation',async()=>{
+ const app=await serve();
+ let release,first,timer;
+ try{
+  const {fields}=await confirmation(app,1),received=[];
+  const entered=new Promise((resolve,reject)=>{first=()=>{clearTimeout(timer);resolve();};timer=setTimeout(()=>reject(Error('price preflight was not reached')),10000);}),blocked=new Promise(resolve=>{release=resolve;});
+  const quote=app.videoProjects.quote;let count=0;
+  app.videoProjects.quote=async(...args)=>{if(++count===1){first();await blocked;}return quote(...args);};
+  app.videoProjects.submit=async(cookie,job)=>{received.push(job);return {job_id:'gj_'+hex(9),state:'queued'};};
+  const pending=app.post('c',fields);
+  await entered;
+  const item={id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:2,state:'done',quote_fen:60,ref:'go_changed',jubian:{state:'done',asset_id:'88412'}}]};
+  putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[item]}});
+  await app.post('c',fields);
+  item.versions[0].ref='go_two';putAssetCard(app.state,{account:'u3',now:3,body:{project:NAME,items:[item]}});
+  release();await pending;
+  assert.equal(received.length,0);
+ }finally{clearTimeout(timer);release?.();await app.close();}
+});
+
+test('an explicit available version survives a different card selection while an unbound selection needs its new quote',async t=>{
+ for(const bound of [true,false])await t.test(String(bound),async()=>{
+  const app=await serve();
+  try{
+   const episode=await app.videoProjects.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意',...bound?{version:2}:{}}];
+   const {fields}=await confirmation(app,1),received=[];
+   app.videoProjects.submit=async(cookie,job)=>{received.push(job);return {job_id:'gj_'+hex(9),state:'queued'};};
+   putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:1,versions:[
+    {n:1,state:'done',quote_fen:60,ref:'go_one'},{n:2,state:'done',quote_fen:60,ref:'go_two',jubian:{state:'done',asset_id:'88412'}}]}]}});
+   await app.post('c',fields);
+   if(bound){assert.equal(received.length,1);assert.deepEqual(received[0].refs,['go_two']);}
+   else{
+    assert.equal(received.length,0);
+    const fresh=await confirmation(app,1);assert.notEqual(fresh.fields.request_id,fields.request_id);
+    await app.post('c',fresh.fields);assert.equal(received.length,1);assert.deepEqual(received[0].refs,['go_one']);
+   }
+  }finally{await app.close();}
+ });
 });
 
 test('an unanswered submit offers the original request and never re-quotes it during refresh',async()=>{

@@ -19,6 +19,21 @@ const need=(value,kind)=>{if(typeof value!=='string'||!ID[kind].test(value))thro
 export const MAKING=Object.freeze(['queued','running','uncertain']);
 
 /**
+ * Validate the known price used by a console confirmation, including an optional gateway cap.
+ * @param {object} quote Gateway quote; zero is an explicit free price, not an unknown amount.
+ * @param {string} model Exact model in the confirmed job.
+ * @returns {object} The quote, unchanged; throws `SourceError` when the price or supplied cap cannot be trusted.
+ */
+export function checkedVideoQuote(quote,model){
+ const amount=value=>Number.isSafeInteger(value)&&value>=0;
+ if(!plain(quote)||!amount(quote.fen)||typeof quote.model!=='string'||quote.model!==model||
+  quote.cap_fen!=null&&(!amount(quote.cap_fen)||quote.cap_fen<quote.fen)){
+  throw Object.assign(new SourceError('bad_response',200),{reason:'费用或上限暂不可核实，请重新报价'});
+ }
+ return quote;
+}
+
+/**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
  * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
@@ -155,22 +170,20 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * @param {string} cookie Viewer's session cookie value.
    * @param {object} job Video job fields (`model`, `prompt`, `duration_sec`, `resolution`, `ratio`, `refs`, `clip`); sound is the model's own.
    * @param {{origin:string}} context The site's public origin.
-   * @returns {Promise<{fen:number|null,basis:string,model:string}>} Quote.
+   * @returns {Promise<{fen:number,cap_fen?:number|null,basis:string,model:string}>} Known quote, or a refusal when price or cap is invalid.
    */
   async quote(cookie,job,{origin:publicOrigin}){
-   const quote=object(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin));
-   if(quote.fen!==null&&(!Number.isSafeInteger(quote.fen)||quote.fen<0))throw new SourceError('bad_response',200);
-   return quote;
+   return checkedVideoQuote(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin),job.model);
   },
   /**
    * Submit one video job; the gateway holds its quote first, and the same `request_id` never makes a second job.
    * @param {string} cookie Viewer's session cookie value.
-   * @param {object} job Confirmed video job with `request_id`, `carded: true` and `expected_quote_fen`.
+   * @param {object} job Confirmed video job with `request_id`, `carded: true` and a known non-negative integer `expected_quote_fen`.
    * @param {{origin:string}} context The site's public origin.
    * @returns {Promise<{job_id:string,state:string}>} The accepted job.
    */
   async submit(cookie,job,{origin:publicOrigin}){
-   if(typeof job?.request_id!=='string'||!REQUEST.test(job.request_id))throw new SourceError('invalid');
+   if(typeof job?.request_id!=='string'||!REQUEST.test(job.request_id)||!Number.isSafeInteger(job.expected_quote_fen)||job.expected_quote_fen<0)throw new SourceError('invalid');
    const body=object(await write(cookie,'POST','/api/muse/gen/video',job,publicOrigin,[200,202]));
    if(typeof body.job_id!=='string'||!ID.job.test(body.job_id))throw new SourceError('bad_response',200);
    return body;
@@ -229,15 +242,33 @@ export function assetsByName(cards,owner){
 }
 
 /**
- * The version of an asset a shot uses: the version it names when that one is made, else the version in use on the card.
+ * The made version a shot explicitly names; only an unbound shot uses the card's current or newest made version.
  * @param {object|undefined} item Card item.
  * @param {number|null|undefined} version Version the shot names.
- * @returns {{n:number,ref:string|null,jubian:boolean}|null} Version number, picture reference and whether it is in the 剧变 asset library; null when the card has no made version.
+ * @returns {{n:number,ref:string|null,jubian:boolean}|null} Selected version facts, or null when the requested version is unavailable.
  */
 export function assetVersion(item,version){
  const made=(item?.versions??[]).filter(entry=>entry.state==='done');
- const shown=made.find(entry=>entry.n===version)??made.find(entry=>entry.n===item?.picked)??made.at(-1);
+ const shown=version==null?made.find(entry=>entry.n===item?.picked)??made.at(-1):made.find(entry=>entry.n===version);
  return shown?{n:shown.n,ref:shown.ref??null,jubian:shown.jubian?.state==='done'}:null;
+}
+
+/**
+ * Collect effective asset identities without using a fallback for an explicit unavailable version.
+ * @param {object} shot Current gateway shot.
+ * @param {Map<string,object>} assets The visible drama's asset items.
+ * @returns {object[]} Ordered private selection facts; throws before quoting or submitting an unavailable explicit version.
+ */
+export function shotSelection(shot,assets){
+ return (shot.assets??[]).map(use=>{
+  const item=assets.get(use.asset),version=assetVersion(item,use.version);
+  if(use.version!=null&&!version?.ref){
+   const which=Number.isSafeInteger(use.version)&&use.version>0?`第 ${use.version} 版`:'版本';
+   throw Object.assign(new SourceError('invalid'),{reason:`「${String(use.asset).slice(0,100)}」指定的${which}图片不可用，请核对后重新报价`});
+  }
+  return {asset:use.asset,requested:use.version??null,id:item?.id??null,category:item?.category??null,
+   version:version?.n??null,ref:version?.ref??null,jubian:version?.jubian??false};
+ });
 }
 
 /**
@@ -311,9 +342,12 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
   const job=videoJob({project:full,episode:out.episode,shot,refs:shotRefs(shot,out.assets),replaces:shot.chosen_clip??shot.latest?.id??null});
   out.confirm={shot:shot.id,seconds:job.duration_sec,job};
   try{
-   const quote=await source.quote(cookie,job,{origin});
+   const selection=shotSelection(shot,out.assets);
+   out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
+   const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;
-   out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,job,quoteFen:quote.fen});
+   out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,job,selection,
+    quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
   }
   catch(error){if(error?.name!=='SourceError')throw error;out.confirm.why=error.reason??'报不了价，请稍后再试';}
  }

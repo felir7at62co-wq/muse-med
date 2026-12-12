@@ -108,7 +108,7 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf,assetLabels} from './asset-cards.mjs';
-import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,assetsByName,pickProject} from './video-workbench.mjs';
+import {createVideoProjectsSource,workbenchData,videoJob,shotRefs,shotSelection,checkedVideoQuote,assetsByName,pickProject} from './video-workbench.mjs';
 import {createDeliverySource,packagePath,noDelivery} from './delivery-source.mjs';
 import {DELIVERY_ITEMS,deliveryView,deliveryText} from './delivery-data.mjs';
 import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
@@ -1072,7 +1072,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
   const confirmAgain=text=>redirect(res,back({confirm:shot,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
-  let attempted=null;
+  let attempted=null,checking=null;
   try{
    if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
    else if(op==='edit'){
@@ -1088,21 +1088,29 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     if(String(saved.rev)!==form.get('rev')){confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;}
     if(!saved.attempted){
+     checking={requestId,saved};
+     const quote=checkedVideoQuote(await source.quote(cookie,saved.job,origin),saved.job.model);
+     if(!saved.attempted&&(quote.fen!==saved.quoteFen||(quote.cap_fen??null)!==saved.quoteCapFen)){
+      videoConfirmations.delete(requestId);confirmAgain('报价或费用上限已变化，请查看新的确认单');return;
+     }
      const [full,episode]=await Promise.all([source.project(cookie,saved.job.clip.project_id),source.episode(cookie,saved.job.clip.episode_id)]);
      const target=episode.shots.find(item=>item.id===shot);
      const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
+     const selection=target&&shotSelection(target,assets);
      const current=target&&videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
-     if(!saved.attempted&&(!target||target.rev!==saved.rev||JSON.stringify(current)!==JSON.stringify(saved.job))){
-      confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;
+     if(!saved.attempted&&(!target||target.rev!==saved.rev||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection))){
+      videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return;
      }
+     if(!saved.attempted&&videoConfirmations.get(requestId)!==saved){confirmAgain('这份确认已失效，请查看新的确认单');return;}
      saved.attempted=true;
     }
     attempted={requestId,saved};
     await source.submit(cookie,{...saved.job,request_id:requestId,expected_quote_fen:saved.quoteFen},origin);
    }
   }catch(error){
+   if(checking&&!checking.saved.attempted&&videoConfirmations.get(checking.requestId)===checking.saved)videoConfirmations.delete(checking.requestId);
    const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
-   if(op==='generate'&&error.detail==='quote_changed'){confirmAgain(text);return;}
+   if(op==='generate'&&error.detail==='quote_changed'){if(attempted)videoConfirmations.delete(attempted.requestId);confirmAgain(text);return;}
    if(attempted&&(error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
     attempted.saved.at=ctx.now;
     const note=keepNote(ctx,'暂时无法确认是否已提交。重试会沿用原单，最多生成一个任务',{receiptId:attempted.requestId});

@@ -3,8 +3,8 @@
  * 视频 lists one episode's shots as video cards of one fixed height, each in three fixed parts: the prompt with its assets
  * and line (left), the video with its versions (middle; every state, a failure's reason included, shows inside the video
  * box) and the parameters, asset previews and actions (right). 溯源 and the prompt editor open over the page, so nothing
- * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's. The confirmation of a video says when the
- * shot goes without an asset picture; it does not hold the video back.
+ * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's. The confirmation warns about an unbound
+ * asset without a picture; an unavailable explicitly named version blocks confirmation.
  *
  * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open by their
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
@@ -53,7 +53,7 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">这部剧还没有视频
  *  console path prefix, drama title, view (`video|jobs`), the drama's step (`stageOfRow`, or null), the viewer's form token
  *  and account, the video project (null when the drama has none), the shown episode with its shots, its clips with their
  *  trace, card items by asset name, signed picture links by result reference, the viewer's own money
- *  (`{left_fen,total_fen}` or null), the confirmation of one shot (`{shot, job, quote?, why?, requestId}` or null), a
+ *  (`{left_fen,total_fen}` or null), the confirmation of one shot (`{shot, job, assets?, quote?, why?, requestId?}` or null), a
  *  refusal to show, an unresolved submit with its original retry, whether a refusal permits a new confirmation, the
  *  生成任务 rows (`{clips, places}`), a sentence when the gateway could not be read, names and the clock.
  * @returns {string} Body HTML.
@@ -186,12 +186,14 @@ function confirmVeil(data){
  const back=workbenchHref(base,name,{ep:episode.number})+'#'+shot.id;
  const why=confirm.why??data.why;
  const quote=confirm.quote;
+ const references=confirm.assets?.map(item=>`${item.asset} · ${item.version==null?'未绑定图片':`第 ${item.version} 版`}`).join('、');
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
-<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd>${references?`<dt>参考图</dt><dd>${escape(references)}</dd>`:''}${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
  const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
   ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
- const bare=bareNote(shot,index,data.assets);
- return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
+ const retry=confirm.why?`<a class="btn go" href="${escape(workbenchHref(base,name,{ep:episode.number,confirm:shot.id})+'#'+shot.id)}">重新报价</a>`:'';
+ const bare=confirm.why?'':bareNote(shot,index,data.assets);
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
 }
 
 // What the confirmation says when a shot goes without an asset picture: it names none, or an asset it names has none yet.
@@ -354,8 +356,8 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wam{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:.5px solid var(--line)}.wam i{width:32px;height:32px;border-radius:7px;flex:none;overflow:hidden;background:var(--hover)}.wam i img{width:100%;height:100%;object-fit:cover;display:block}
 .wam .two{display:flex;flex-direction:column}.wam b{font-weight:550}.wam span span,.wam .wid{color:var(--ink2);font-size:12px}
 .wveil{position:fixed;inset:0;background:var(--veil);display:flex;align-items:center;justify-content:center;z-index:7}
-.wconfirm{width:360px;max-width:calc(100vw - 32px);border-radius:16px;background:var(--card);border:.5px solid var(--rim);box-shadow:0 20px 60px -10px rgba(0,0,0,.35);padding:18px}
-.wconfirm h3{margin:0 0 12px;font-size:15px}.wconfirm dl{display:grid;grid-template-columns:56px 1fr;gap:8px 12px;margin:0 0 14px}.wconfirm dt{color:var(--ink2)}.wconfirm dd{margin:0}
+.wconfirm{width:360px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;border-radius:16px;background:var(--card);border:.5px solid var(--rim);box-shadow:0 20px 60px -10px rgba(0,0,0,.35);padding:18px}
+.wconfirm h3{margin:0 0 12px;font-size:15px}.wconfirm dl{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 12px;margin:0 0 14px}.wconfirm dt{color:var(--ink2)}.wconfirm dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}

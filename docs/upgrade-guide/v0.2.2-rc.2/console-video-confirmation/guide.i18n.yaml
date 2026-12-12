@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/console-video-confirmation/guide.md
+/:
+  en: 0855973d85f5e6d3
+  zh: 7fc02a4eba638a22
+/console-video-confirmations-retain-the-chosen-version-and-a-known-price:
+  en: b0dc141fe4665e4d
+  zh: 14e5279c2e999919
+/console-video-confirmations-retain-the-chosen-version-and-a-known-price/change:
+  en: 9f0327520aa9e7b6
+  zh: 1f00db62264a56ba
+/console-video-confirmations-retain-the-chosen-version-and-a-known-price/migration:
+  en: c0ab838073f7593c
+  zh: 3f63ff40acb9d885
