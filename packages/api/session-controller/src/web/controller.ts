@@ -38,41 +38,55 @@ export class WebController {
     using assistantListener = request.assistantStream === true
       ? streams.bind(sessionId, signal, queue)
       : undefined
-    using observation = await this.historyController.usingObservation({ sessionId, projection: true }, signal)
-      .catch((error: unknown) => {
-        if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(request.address)
-        throw error
-      })
-    validateObservationAddress(request.address, observation)
-    let opening: SessionFollowFrame = {
-      type: 'snapshot',
-      header: { ...observation.header },
-      projections: projections(observation),
-      ...history(observation, spec),
+    // Keep the read lease and first frame out of the suspended follower.
+    yield await this.prepareOpening(spec, request.activate, signal, listener, assistantListener)
+    yield* queue.items()
+  }
+
+  private async prepareOpening(
+    spec: ReturnType<typeof resolveHistoryRequest>,
+    activate: boolean | undefined,
+    signal: AbortSignal,
+    listener: EventListener,
+    assistantListener: ReturnType<HistoryController['streamsListener']['bind']> | undefined,
+  ): Promise<Extract<SessionFollowFrame, { type: 'snapshot' }>> {
+    let opening: Extract<SessionFollowFrame, { type: 'snapshot' }>
+    let promotion: SessionObservation | undefined
+    {
+      using observation = await this.historyController.usingObservation({
+        sessionId: addressId(spec.address), projection: true,
+      }, signal)
+        .catch((error: unknown) => {
+          if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(spec.address)
+          throw error
+        })
+      validateObservationAddress(spec.address, observation)
+      opening = {
+        type: 'snapshot',
+        header: { ...observation.header },
+        projections: projections(observation),
+        ...history(observation, spec),
+      }
+      listener.setCursor(opening.cursor)
+      if (assistantListener !== undefined) {
+        const { baseline: assistantStream, ordinal } = assistantListener.snapshot()
+        opening = { ...opening, assistantStream }
+        assistantListener.setOrdinalCut(ordinal)
+      }
+      if (activate === true && !signal.aborted
+        && observation.header.origin !== 'subagent' && observation.source === 'prepared') {
+        promotion = observation.retain()
+      }
     }
-    listener.setCursor(opening.cursor)
-    if (assistantListener !== undefined) {
-      const { baseline: assistantStream, ordinal } = assistantListener.snapshot()
-      opening = { ...opening, assistantStream }
-      assistantListener.setOrdinalCut(ordinal)
-    }
-    // Increments come from the queue, so the opening ends this lease in every branch;
-    // activation continues on its own retained lease. Promotion starts before the opening is
-    // delivered, so a consumer that stops after the snapshot still gets the activation it asked for.
-    if (request.activate === true && !signal.aborted
-      && observation.header.origin !== 'subagent' && observation.source === 'prepared') {
-      const promotion = observation.retain()
-      observation[Symbol.dispose]()
+    // Activation owns a separate lease and starts before the first frame reaches the caller.
+    if (promotion !== undefined) {
       try {
         this.promote(promotion)
       } catch (error: unknown) {
         promotion[Symbol.dispose]()
         throw error
       }
-    } else {
-      observation[Symbol.dispose]()
     }
-    yield opening
-    yield* queue.items()
+    return opening
   }
 }
