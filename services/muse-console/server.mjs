@@ -71,6 +71,7 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
  createTaskRow,editableTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,takeCandidate,collectCandidates,candidatesDue,startedOf} from './candidates.mjs';
+import {createProductionFolders} from './production-folders.mjs';
 import {projectTableSchema,addStartedProject} from './project-table.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS,markOf,choicesOf} from './script-origins.mjs';
 import {CATEGORIES,DEFAULT_CATEGORIES,categoryLabels} from './categories.mjs';
@@ -313,12 +314,12 @@ function navOf(ctx){
  * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,unitStates?:typeof serviceStates,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>,knowledgePages?:ReturnType<typeof createKnowledgePages>,audit?:ReturnType<typeof createAuditLog>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), `feishuSchedule` supplies the optional Feishu task table, `knowledgePages` the markdown sources of the knowledge library (default the configured ones), and `audit` the journal of refused sign-ins and management actions (default standard output).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]}),audit=createAuditLog(),pageLog=null}){
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,production=null,door=null,unitStates=serviceStates,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null,knowledgePages=createKnowledgePages({sources:config.knowledgeSources??[]}),audit=createAuditLog(),pageLog=null}){
  // Each response says how long it waited for the gateway (Server-Timing), and spending totals are reused briefly.
  // `pageLog` takes one line per page with how long it took; main() writes it to the service log.
  const timing=timeGateway(gateway,{now,log:pageLog});
  gateway=timing.gateway;
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,production,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
  const base=config.basePath;
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION;
  const assetLibraryScript=base+'/assets/asset-library.js?v='+ASSET_LIBRARY_VERSION;
@@ -1134,7 +1135,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
  function buildCandidatesNow(){
-  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now(),segments,exams:Boolean(config.examFile),perLine:config.candidatesPerLine})
+  candidateBuild??=collectCandidates({state,records,data:sources.data??null,production,now:now(),segments,exams:Boolean(config.examFile),perLine:config.candidatesPerLine})
    .then(result=>{console.log(JSON.stringify({level:'info',code:'candidates_built',day:result.day,rows:result.rows,gaps:result.gaps}));return result;})
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;
@@ -2327,6 +2328,7 @@ async function main(){
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;
+ const production=config.productionRoot?createProductionFolders({root:config.productionRoot}):null;
  const shellLibrary=config.shellImportRoot?createFolderLibrary({root:config.shellImportRoot,shell:true}):null;
  const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;
  const collector=door?createCollector({door,db:state}):null;
@@ -2344,7 +2346,7 @@ async function main(){
    knowledgeSeen=version;
   }catch(error){console.error(JSON.stringify({level:'error',code:'knowledge_check_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,production,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(config.candidates===false||!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};

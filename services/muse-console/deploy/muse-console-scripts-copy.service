@@ -6,7 +6,10 @@ Type=oneshot
 # The cloud Muse keeps its workspace private (folders 0700, files 0600). The console gets a copy of the delivered scripts
 # only, owned by root and readable by the muse-console group; symbolic links and hidden files are not copied.
 ExecStartPre=/usr/bin/install -d -o root -g muse-console -m 2750 /var/lib/muse-console/scripts
+ExecStartPre=/usr/bin/install -d -o root -g muse-console -m 2750 /var/lib/muse-console/production
 ExecStart=/usr/bin/rsync --recursive --times --perms --delete --delete-excluded --exclude=.* --no-links --chown=root:muse-console --chmod=D2750,F0640 /var/lib/muse-cloud/workspace/剧本库/ /var/lib/muse-console/scripts/
+# 转写生产: the names of its folders only, one level deep and empty, so the console can tell which dramas are being transcribed.
+ExecStart=/usr/bin/rsync --dirs --delete --delete-excluded --include=*/ --exclude=* --no-links --chown=root:muse-console --chmod=D2750 /var/lib/muse-cloud/workspace/转写生产/ /var/lib/muse-console/production/
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=10min

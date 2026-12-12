@@ -52,7 +52,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null}={}){
+async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null,production=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -113,7 +113,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},...production?{production}:{},
   ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...agentConnections?{agentConnections}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{},...videoModels?{videoModels}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -627,6 +627,22 @@ test('候选 for Muse keeps A 线\'s 剧种, 受众 and the station\'s marks, a 
   assert.equal(rows['番茄改编'].marks.line,'B','a confirmed Fanqie IP is marked for B 线');
   assert.doesNotMatch(await (await app.get('own','/console/tasks?view=candidates')).text(),/真人剧|漫剧剧/,'no page shows the list');
  }finally{await app.close();}
+});
+
+test('候选 for Muse marks and places what is made, by 转写生产 when the console has it, and names the gap when it has not',async()=>{
+ const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+ const rows=[{line:'A',key:'A:hongguo:2',title:'剧二',data:{workId:'hongguo:2',qualified:true,unmet:[],fanqieIp:'none',collection:2,dramaGenre:'真人'}},
+  {line:'A',key:'A:hongguo:1',title:'剧一',data:{workId:'hongguo:1',qualified:true,unmet:[],fanqieIp:'none',collection:1,dramaGenre:'真人'}}];
+ const read=async options=>{
+  const app=await serve(options);
+  try{
+   saveCandidates(app.state,{day,gaps:[],now:Date.now(),rows});
+   const answer=await (await app.get(null,'/console/api/tasks/candidates?line=A',{headers:{'x-muse-account-token':'own'}})).json();
+   return {order:answer.lines.A.map(row=>[row.title,row.made,row.position]),gaps:answer.gaps};
+  }finally{await app.close();}
+ };
+ assert.deepEqual(await read({production:{list:()=>[{title:'云上改过的名字',workId:'2'}]}}),{order:[['剧一',null,1],['剧二','转写中',2]],gaps:[]});
+ assert.deepEqual(await read({}),{order:[['剧二',null,1],['剧一',null,2]],gaps:['production']});
 });
 
 test('with 候选 archived its data route says so, its form routes answer 404 and Muse is not offered its abilities',async()=>{

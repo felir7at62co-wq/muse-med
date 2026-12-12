@@ -194,6 +194,7 @@ export function loadConfig(env=process.env){
   knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
+  productionRoot:optionalPath(env,'MUSE_CONSOLE_PRODUCTION_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
   downloadRoot:optionalPath(env,'MUSE_CONSOLE_DOWNLOAD_ROOT'),
   // 受众分组 file (segments.mjs); unset uses segments.json beside the console.

@@ -6,7 +6,7 @@ import {originsSchema,setTags} from './script-origins.mjs';
 import {createTask,deleteTask,tasksSchema} from './tasks.mjs';
 import {examsSchema,addExam,openExam} from './exams.mjs';
 import {openState} from './state.mjs';
-import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
+import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS,producingIndex,madeOf} from './candidates.mjs';
 
 const PER_LINE=30;
 
@@ -90,7 +90,7 @@ test('a day is stored once, keeps who started what, and old days go',()=>{
  const list=candidatesOf(db);
  assert.equal(list.day,'2026-11-30');
  assert.deepEqual(list.gaps,[]);
- assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',task],[2,'一',null]],'a rebuild keeps the start');
+ assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'一',null],[2,'二',task]],'a rebuild keeps the start, and a started row goes after the fresh ones');
  assert.deepEqual(list.lines.C,[]);
  assert.deepEqual(Object.keys(candidatesOf(db,{line:'A'}).lines),['A']);
  saveCandidates(db,{day:dayOf(now+(KEEP_DAYS+1)*86_400_000),rows:[],gaps:[],now:now+(KEEP_DAYS+1)*86_400_000});
@@ -270,4 +270,64 @@ test('with the exam file set, a held family leaves every line and the kept lists
  openExam(owner,{id:learn.id});
  await collectCandidates({perLine:PER_LINE,state:db,records,data,now:now+2,exams:true});
  assert.deepEqual(keys().A,[[1,'A:w']],'an open 学习 entry holds nothing');
+});
+
+test('a drama in 转写生产 is found by its work number even when its folder was renamed, and by title otherwise',()=>{
+ const find=producingIndex([{title:'怪她太会撒娇',workId:'7562061259307224088'},{title:'千山暮雪',workId:'7673709754065112088'},{title:' ',workId:'7000000000000000009'}]);
+ assert.equal(find('hongguo:7562061259307224088','平台上改过的名字').title,'怪她太会撒娇');
+ assert.equal(find('hongguo:1','千山暮雪').workId,'7673709754065112088','the title finds one whose number is not the station\'s');
+ assert.equal(find('hongguo:1','另一部'),null);
+ assert.equal(find(null,null),null);
+ assert.equal(find('hongguo:2',''),null,'a folder with no usable name is never matched by an empty title');
+ assert.equal(madeOf({}),null);
+ assert.deepEqual([madeOf({base:{},producing:{}}),madeOf({producing:{}}),madeOf({started:{}}),madeOf({taken:{}})],['已入库','转写中','已开工','已开工']);
+});
+
+test('a drama in 转写生产 goes after the fresh ones before the line is cut',()=>{
+ const db=fresh();
+ const marked=(id,score)=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},marks:{line:'A',genre:'真人',score}}});
+ const producing=producingIndex([{title:'剧22',workId:'22'}]);
+ const rows=producing&&buildCandidates({perLine:2,now,library:libraryRows(db),spend:null,douyin:null,books:[],producing,hits:[marked(11,50),marked(22,99),marked(33,40)]}).rows;
+ assert.deepEqual(rows.map(row=>row.title),['剧11','剧33'],'the made drama is the one cut, though it scores highest');
+ assert.equal(rows.length,2);
+});
+
+test('what is made is read again when a list is read: the library, a live task and 转写生产 mark a drama and place it after the rest of its 剧种',()=>{
+ const db=fresh();
+ const marked=(id,score,genre='真人')=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},marks:{line:'A',genre,score}}});
+ const day=dayOf(now);
+ const built=buildCandidates({perLine:PER_LINE,now,library:libraryRows(db),spend:null,douyin:null,books:[book('b1','书一',5)],hits:[marked(11,90),marked(22,80),marked(33,70),marked(44,60),marked(55,50,'漫剧')]});
+ saveCandidates(db,{day,rows:built.rows,gaps:[],now});
+ const order=list=>list.lines.A.map(row=>[row.position,row.title,row.made]);
+ assert.deepEqual(order(candidatesOf(db)),[[1,'剧11',null],[2,'剧22',null],[3,'剧33',null],[4,'剧44',null],[5,'剧55',null]],'nothing is made when the list is built');
+ // After the build: 剧11 reaches the library, 剧22 is in 转写生产 under another name, a candidate of 剧33 is started.
+ handIn(db,{body:{title:'剧11',kind:'transcribe',drama:{title:'剧11',platform:'hongguo',workId:'hongguo:11'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const production={list:()=>[{title:'云上改过的名字',workId:'22'}]};
+ const {id:task}=createTask(db,{actor:'u2',fields:{title:'剧33'},now});
+ takeCandidate(db,{day,key:'A:hongguo:33',actor:'u2',task,now});
+ const list=candidatesOf(db,{production});
+ assert.deepEqual(order(list),[[1,'剧44',null],[2,'剧11','已入库'],[3,'剧22','转写中'],[4,'剧33','已开工'],[5,'剧55',null]],'made ones go after the fresh one of their 剧种, 漫剧 stays after 真人');
+ assert.equal(list.lines.A[1].base.title,'剧11');
+ assert.deepEqual(list.lines.A[2].producing,{title:'云上改过的名字',workId:'22'});
+ assert.equal(list.lines.A[3].started,null,'a row\'s own start is its `taken`, not `started`');
+ assert.equal(list.lines.B[0].made,null);
+ assert.deepEqual(list.gaps,[]);
+ // Without the reader nothing is learned about 转写生产; a reader that is not set up is a gap.
+ assert.equal(order(candidatesOf(db)).find(row=>row[1]==='剧22')[2],null);
+ assert.deepEqual(candidatesOf(db,{production:null}).gaps,['production']);
+ assert.deepEqual(candidatesOf(db,{production:null,line:'C'}).gaps,[],'no A 线 asked, nothing to miss');
+ // The task is deleted: 剧33 is fresh again and takes its old place.
+ deleteTask(db,{id:task,actor:'u2',now});
+ assert.deepEqual(order(candidatesOf(db,{production})),[[1,'剧33',null],[2,'剧44',null],[3,'剧11','已入库'],[4,'剧22','转写中'],[5,'剧55',null]]);
+});
+
+test('a list built with 转写生产 keeps what it found, and a library script of a book marks it too',()=>{
+ const db=fresh();
+ handIn(db,{body:{title:'书一',kind:'transcribe',drama:{title:'书一',platform:'fanqie',workId:'fanqie:b1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const built=buildCandidates({perLine:PER_LINE,now,library:libraryRows(db),spend:null,douyin:null,books:[book('fanqie:b1','书一',5)],producing:producingIndex([{title:'剧22',workId:'22'}]),
+  hits:[{work:{id:'hongguo:22',title:'剧22',tags:[]},evaluation:{qualified:true,collection:{value:1000}}}]});
+ saveCandidates(db,{day:dayOf(now),rows:built.rows,gaps:[],now});
+ const list=candidatesOf(db);
+ assert.deepEqual([list.lines.A[0].made,list.lines.A[0].producing?.workId],['转写中','22']);
+ assert.equal(list.lines.B[0].made,'已入库');
 });

@@ -11,7 +11,10 @@
  *
  * Every row says whether the library already has a script of that drama, and an A 线 row also says whether a candidate of
  * it was started on any kept list with its task still live. A 线 lists dramas nobody has made yet first: such a made drama
- * goes after every other drama of its 剧种 (or of its line when the station has no marks) before the per-line cut (`perLine`). Spend is the gateway's per-drama total (the
+ * goes after every other drama of its 剧种 (or of its line when the station has no marks) before the per-line cut (`perLine`).
+ * What is made is read again every time a list is read (`candidatesOf`), not only when it was built at 08:30: the library, the
+ * task table and 转写生产 (`production-folders.mjs`, when `MUSE_CONSOLE_PRODUCTION_ROOT` is set) are checked at that moment,
+ * each A 线 row says which (`made`: 已入库, 转写中 or 已开工), and the made ones are placed after the others again. Spend is the gateway's per-drama total (the
  * export database's copy of `drama_spend`, with the day it runs through); per-day spend (网关线) is a slot until that line
  * delivers it. 抖音日增 and 在涨 come from the station's daily topic reading (`/api/douyin-topic/latest`, 视频线 第 7 项);
  * a station without it falls back to the difference between two days' readings when the station read the topic again. A missing input is named in `gaps` rather
@@ -86,6 +89,51 @@ export function libraryIndex(library){
 }
 
 /**
+ * The dramas in 转写生产 as one lookup: by the platform's work number first, so a folder renamed after the drama's first
+ * transcription still matches, and then by title.
+ * @param {{title:string,workId:string}[]} folders The folders (`createProductionFolders().list()`).
+ * @returns {(workId:string|null|undefined,title:string|null|undefined)=>{title:string,workId:string}|null} Lookup; the work number is the part of a station id (`hongguo:7301928`) after the colon.
+ */
+export function producingIndex(folders){
+ const byWork=new Map(),byTitle=new Map();
+ for(const folder of folders){
+  const key=norm(folder.title);
+  byWork.set(folder.workId,folder);
+  if(key&&!byTitle.has(key))byTitle.set(key,folder);
+ }
+ return (workId,title)=>{
+  const number=typeof workId==='string'?workId.split(':').pop():'';
+  return (number&&byWork.get(number))||byTitle.get(norm(title))||null;
+ };
+}
+
+/**
+ * What says a drama is already made, the strongest first.
+ * @param {{base?:object|null,producing?:object|null,started?:object|null,taken?:object|null}} row A candidate row's own fields.
+ * @returns {'已入库'|'转写中'|'已开工'|null} 已入库 when the library has a script of it, 转写中 when it is in 转写生产, 已开工 when a candidate of it was started and its task is live; null when nothing says so.
+ */
+export const madeOf=row=>row.base?'已入库':row.producing?'转写中':row.started||row.taken?'已开工':null;
+
+// A row `buildCandidates` sends to B 线 (the station's mark, or a confirmed Fanqie IP) and lists last.
+const sentToB=data=>data.marks?.line==='B'||data.fanqieIp==='confirmed';
+
+/**
+ * A 线 rows with the made ones after the rest of their group, in the order they were stored: the group is the 剧种 when the
+ * rows carry the station's marks (each 剧种 is cut on its own), and the line otherwise; rows sent to B 线 stay at the end.
+ * @param {{made:string|null,dramaGenre?:string|null,marks?:object|null,fanqieIp?:string,position:number}[]} rows A 线 rows in stored order.
+ * @returns {object[]} The rows, numbered again from 1 in the new order.
+ */
+function madeLast(rows){
+ const marked=rows.some(row=>row.marks),groups=new Map();
+ for(const row of rows){
+  const key=sentToB(row)?'B':'A'+(marked?'|'+(row.dramaGenre??''):'');
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(row);
+ }
+ return [...groups.values()].flatMap(group=>[...group.filter(row=>!row.made),...group.filter(row=>row.made)]).map((row,index)=>({...row,position:index+1}));
+}
+
+/**
  * The 对照考试名单's families that still hold (every entry not yet open) as one check for candidate rows:
  * a row is held when its library script, or the library's script of its drama, is one a family holds, when a family reaches
  * its data station work id, or when a family holds its title's drama key.
@@ -126,17 +174,17 @@ export function audienceOf(segments,{title,tags,category=null,platform,observedA
 
 /**
  * Build one day's candidate lists from what the sources answered. Pure: the same inputs give the same rows.
- * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,started?:Map<string,{by:string,at:number,task:number}>,skip?:((row:object)=>boolean)|null,now:number,segments?:object|null,perLine:number}} input
+ * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,started?:Map<string,{by:string,at:number,task:number}>,producing?:((workId:string,title:string)=>object|null)|null,skip?:((row:object)=>boolean)|null,now:number,segments?:object|null,perLine:number}} input
  *   `hits` the 爆款选片 board's items (null when the station did not answer), `books` Fanqie board rows `{position,work}`,
  *   `library` script rows with their origin, `spend` a drama's total spend by `dramaKey` of its title (`spendMap`), `douyin` the daily curve's
  *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `started` the
- *   candidates started on kept lists by key (`startedOf`), `skip` the held rows of the 对照考试名单 (`examSkip`), which
+ *   candidates started on kept lists by key (`startedOf`), `producing` the lookup of dramas in 转写生产 (`producingIndex`; none when the folder is not set), `skip` the held rows of the 对照考试名单 (`examSkip`), which
  *   leave their line before it is cut, `segments` the
  *   audience groups (segments.mjs) every row is placed in, `perLine` the rows kept per line and per 剧种 in A 线. `spend_split` (the share of spend by channel) stays null until
  *   per-channel spend reaches the export database.
  * @returns {{rows:{line:string,key:string,title:string,data:object}[],gaps:string[]}} Rows in each line's order, and what was missing.
  */
-export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),started=new Map(),skip=null,now,segments=null,perLine}){
+export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),started=new Map(),producing=null,skip=null,now,segments=null,perLine}){
  if(!Number.isSafeInteger(perLine)||perLine<1)throw TypeError('perLine must be a positive whole number');
  const gaps=[],base=libraryIndex(library),rows=[];
  if(!hits)gaps.push('hits');
@@ -161,15 +209,15 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
    douyin:check||curve?{state:check?.state??'pass',hashtagId,topic:hashtagId===(check?.hashtagId??null)?check?.topicName??null:null,
     views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
-   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),started:started.get(key)??null,
+   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),started:started.get(key)??null,producing:producing?.(work.id,work.title)??null,
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
    spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[]),marks:marksOf(evaluation?.marks)}};
   if(!skip?.(drama))dramas.push(drama);
  }
  for(const drama of dramas)drama.data.dramaGenre=genreOf(drama.data);
  const older=(a,b)=>b.data.qualified-a.data.qualified||(b.data.douyin?.delta??-1)-(a.data.douyin?.delta??-1)||(b.data.collection??-1)-(a.data.collection??-1)||a.title.localeCompare(b.title);
- const toB=drama=>drama.data.marks?.line==='B'||drama.data.fanqieIp==='confirmed';
- const made=drama=>drama.data.base||drama.data.started?1:0;
+ const toB=drama=>sentToB(drama.data);
+ const made=drama=>madeOf(drama.data)?1:0;
  if(dramas.some(drama=>drama.data.marks)){
   // With the station's marks (换梗方案 第 8 项): each 剧种 on its own by the station's score, never compared across 剧种,
   // up to perLine each, made dramas after the rest of their 剧种; a confirmed Fanqie IP goes to B 线 and is listed after them.
@@ -266,12 +314,13 @@ export function startedOf(db){
 }
 
 /**
- * The newest list on or before a day.
+ * The newest list on or before a day. What is made is read again now (`freshen`), so a drama that reached the library, a
+ * task or 转写生产 after the 08:30 build is marked and placed after the others.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{day?:string,line?:string,category?:string}} [query] Beijing date (default the newest list), one line, and one 风格 (`manju`, `ai`, `real`, or `unset` for the rows with none; `categoryOfCandidate`).
- * @returns {{day:string|null,builtAt:number|null,gaps:string[],days:string[],lines:Record<string,{position:number,key:string,title:string,taken:{by:string,at:number,task:number|null}|null,[field:string]:unknown}[]>}} The list.
+ * @param {{day?:string,line?:string,category?:string,production?:{list:()=>{title:string,workId:string}[]}|null}} [query] Beijing date (default the newest list), one line, one 风格 (`manju`, `ai`, `real`, or `unset` for the rows with none; `categoryOfCandidate`), and the 转写生产 reader: left out keeps what the build stored in each row's `producing`, `null` (no folder set up) clears it and adds `production` to the gaps of a list that has A 线.
+ * @returns {{day:string|null,builtAt:number|null,gaps:string[],days:string[],lines:Record<string,{position:number,key:string,title:string,taken:{by:string,at:number,task:number|null}|null,made?:string|null,[field:string]:unknown}[]>}} The list.
  */
-export function candidatesOf(db,{day,line,category}={}){
+export function candidatesOf(db,{day,line,category,production}={}){
  const days=db.prepare('SELECT day FROM candidate_days ORDER BY day DESC LIMIT 14').all().map(row=>row.day);
  const chosen=day?db.prepare('SELECT day,built_at,gaps_json FROM candidate_days WHERE day<=? ORDER BY day DESC LIMIT 1').get(day):db.prepare('SELECT day,built_at,gaps_json FROM candidate_days ORDER BY day DESC LIMIT 1').get();
  const lines=Object.fromEntries(Object.keys(LINES).filter(id=>!line||id===line).map(id=>[id,[]]));
@@ -280,8 +329,27 @@ export function candidatesOf(db,{day,line,category}={}){
   if(!lines[row.line])continue;
   lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:takenOf(row)});
  }
+ freshen(db,lines,production);
  if(category)for(const id of Object.keys(lines))lines[id]=lines[id].filter(row=>{const own=categoryOfCandidate(db,row,id);return category==='unset'?own===null:own===category;});
- return {day:chosen.day,builtAt:chosen.built_at,gaps:JSON.parse(chosen.gaps_json),days,lines};
+ const gaps=JSON.parse(chosen.gaps_json);
+ return {day:chosen.day,builtAt:chosen.built_at,gaps:production===null&&lines.A&&!gaps.includes('production')?[...gaps,'production']:gaps,days,lines};
+}
+
+// What is made, read again when a list is read: the library's script of the drama, the started candidates whose task is live
+// (a row's own start is `taken`, not `started`), and the dramas in 转写生产. Only A 线 rows get 转写生产 and are placed again.
+function freshen(db,lines,production){
+ if(!lines.A?.length&&!lines.B?.length)return;
+ const base=libraryIndex(libraryRows(db)),started=startedOf(db),folders=production?producingIndex(production.list()):null;
+ for(const row of [...lines.A??[],...lines.B??[]]){
+  row.base=base(row.workId,row.title);
+  if(row.key.startsWith('A:')){
+   const live=started.get(row.key)??null;
+   row.started=live&&row.taken&&live.task===row.taken.task&&live.at===row.taken.at?null:live;
+   row.producing=production===undefined?row.producing??null:folders?folders(row.workId,row.title):null;
+  }
+  row.made=madeOf(row);
+ }
+ if(lines.A)lines.A=madeLast(lines.A);
 }
 
 // 风格 (owner 12-07) of a candidate row, in the data board's 大类 ids: A 线's 剧种 (the station's mark, else the 形态 its tags say), a library
@@ -374,13 +442,13 @@ const CLIP_READ_CONCURRENCY=6;
 
 /**
  * Read the sources and store today's lists. Each source that fails is a gap; the list is still written.
- * @param {{state:import('node:sqlite').DatabaseSync,records:()=>import('node:sqlite').DatabaseSync,data:object|null,douyin?:(()=>Promise<Map<string,object>>)|null,now:number,segments?:object|null,exams?:boolean,perLine:number}} input
+ * @param {{state:import('node:sqlite').DatabaseSync,records:()=>import('node:sqlite').DatabaseSync,data:object|null,douyin?:(()=>Promise<Map<string,object>>)|null,production?:{list:()=>{title:string,workId:string}[]}|null,now:number,segments?:object|null,exams?:boolean,perLine:number}} input
  *   Stores, the data station reader (`createDataSource`; read on its socket as CANDIDATE_VIEWER), the Douyin daily curve
- *   reader once the station has one, the time, the audience groups, and whether the 对照考试名单 applies (true when the
+ *   reader once the station has one, the 转写生产 folder reader (`createProductionFolders`; none when `MUSE_CONSOLE_PRODUCTION_ROOT` is not set), the time, the audience groups, and whether the 对照考试名单 applies (true when the
  *   console writes the gateway's exam file), and rows per line (and per 剧种 in A 线; `candidatesPerLine` of config.mjs).
  * @returns {Promise<{day:string,rows:number,gaps:string[]}>} What was stored.
  */
-export async function collectCandidates({state,records,data,douyin=null,now,segments=null,exams=false,perLine}){
+export async function collectCandidates({state,records,data,douyin=null,production=null,now,segments=null,exams=false,perLine}){
  const viewer=CANDIDATE_VIEWER,day=dayOf(now);
  const quiet=async(code,read)=>{try{return await read();}catch(error){console.error(JSON.stringify({level:'warn',code,reason:String(error?.code??error?.message??'').slice(0,60)}));return null;}};
  const station=data?.socket?data:null;
@@ -411,7 +479,7 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
  const skip=exams&&listExams(state).length?examSkip(state,{records:records()}):null;
- const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,started:startedOf(state),skip,now,segments,perLine});
+ const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,started:startedOf(state),producing:production?producingIndex(production.list()):null,skip,now,segments,perLine});
  if(!station)built.gaps.unshift('station');
  if(station?.douyinClips){
   const dramas=built.rows.filter(row=>row.line==='A'&&typeof row.data.workId==='string');

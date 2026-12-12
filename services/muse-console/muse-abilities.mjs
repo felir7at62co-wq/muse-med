@@ -379,7 +379,7 @@ export function abilitiesFor(reach){
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
    +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。数据站收抖音切片后，A 线的行带 `clips`：切片条数、总赞、热评条数和「观众在说」（`audience.text`，`stale` 为真表示之后又有新评论）。每行带剧本库有没有这部（`base`）、'
    +'有没有人已经开工（`taken`）；A 线的行还带 `started`：留着的候选单（近 30 天）里最近一次开工、任务还在的（by、at、task），没有是 null。'
-   +'A 线没人做的排前面：`base` 或 `started` 有值的，排到本剧种（没有主编选题标记时是整条 A 线）最后，所以每个剧种的位置（管理台设的行数，默认 50）先给没人做的。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
+   +'A 线没人做的排前面：`base` 或 `started` 有值的，排到本剧种（没有主编选题标记时是整条 A 线）最后，所以每个剧种的位置（管理台设的行数，默认 50）先给没人做的。已做的每次读单时现算，不等第二天拼单：A 线每行带 `made`（已入库、转写中、已开工，都没有是 null）和 `producing`（在云上转写生产目录里的那部，作品号相同的改名版也算，没有是 null），排序也按这个重排；有 `made` 的就是已经有了或有人在做，别再选。`gaps` 里有 `production` 表示管理台还没接上转写生产，这时 `made` 只看剧本库和任务表。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
    +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
    +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、'
    +'A 线还带数据站的主编选题标记 `marks`（旧评估没有，是 null）：`genre` 剧种（真人、漫剧、AI，A 线按剧种分开、每个剧种按 `score` 从高到低排，不跨剧种比分）、'

@@ -225,13 +225,13 @@ export const answers={
   // 风格 (owner 12-07): the data board's 大类, by id or by the name Muse writes; `unset` keeps the rows with none.
   const asked_category=(ctx.params.get('category')??'').trim(),category=asked_category===''?undefined:asked_category==='unset'?'unset':categoryId(asked_category)??undefined;
   if(asked_category!==''&&category===undefined)throw fail('invalid_category',400);
-  const list=candidatesOf(ctx.state,{day,line});
+  const list=candidatesOf(ctx.state,{day,line,production:ctx.production??null});
   const folded=text=>String(text).normalize('NFKC').toLowerCase();
   const wanted=row=>(query===''||folded(row.title).includes(folded(query)))
    &&(work===''||[row.workId,row.scriptId,row.key].some(id=>id!==undefined&&id!==null&&String(id)===work));
   const asked=query!==''||work!==''||category!==undefined;
   const all=Object.values(list.lines).reduce((total,rows)=>total+rows.length,0);
-  const styled=category===undefined?list.lines:candidatesOf(ctx.state,{day,line,category}).lines;
+  const styled=category===undefined?list.lines:candidatesOf(ctx.state,{day,line,category,production:ctx.production??null}).lines;
   const kept=Object.fromEntries(Object.entries(styled).map(([id,rows])=>[id,asked?rows.filter(wanted):rows]));
   const matched=Object.values(kept).reduce((total,rows)=>total+rows.length,0);
   // The common 受众 (`groups`, main ones first in the file), so a reader never needs the file: `audience_segment` is the
