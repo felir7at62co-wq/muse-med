@@ -1,8 +1,8 @@
 /** Immutable episode identities, strict execution records and mutable state observations. */
-import { constants, type BigIntStats, type Stats } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { readEpisodeDigest } from './episode-digest.ts'
+import { openEpisodeInput, readEpisodeDigest } from './episode-digest.ts'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/cordis'
@@ -203,7 +203,7 @@ export const executionDrainSchema = z.discriminatedUnion('result', [
   z.strictObject({ ...drainBase, result: z.enum(['cancelled', 'failed']) }),
 ])
 
-async function readEpisodeHandle(file: FileHandle, opened: Stats, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+async function readEpisodeHandle(file: FileHandle, opened: BigIntStats, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
   const buffer = Buffer.alloc(maxBytes + 1)
   let count = 0
   while (count < buffer.length) {
@@ -212,8 +212,8 @@ async function readEpisodeHandle(file: FileHandle, opened: Stats, maxBytes: numb
     if (read.bytesRead === 0) break
     count += read.bytesRead
   }
-  const after = await file.stat()
-  if (count > maxBytes || count !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+  const after = await file.stat({ bigint: true })
+  if (count > maxBytes || BigInt(count) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs) {
     throw new Error('Episode journal changed or exceeded its budget')
   }
   signal?.throwIfAborted()
@@ -237,15 +237,16 @@ export class EpisodeJournalReplacementError extends Error {
 export async function readEpisodeBytes(path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | undefined> {
   signal?.throwIfAborted()
   let before
-  try { before = await lstat(path) } catch (error) {
+  try { before = await lstat(path, { bigint: true }) } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
     throw error
   }
-  if (!before.isFile() || before.size > maxBytes) throw new Error('Episode journal must be a bounded regular file')
+  const sizeLimit = BigInt(maxBytes)
+  if (!before.isFile() || before.size > sizeLimit) throw new Error('Episode journal must be a bounded regular file')
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    const opened = await file.stat()
-    if (!opened.isFile() || opened.size > maxBytes) {
+    const opened = await file.stat({ bigint: true })
+    if (!opened.isFile() || opened.size > sizeLimit) {
       throw new Error('Episode journal changed while opening')
     }
     if (opened.dev !== before.dev || opened.ino !== before.ino) throw new EpisodeJournalReplacementError()
@@ -280,8 +281,8 @@ export async function readEpisodeStateSnapshot(path: string, maxBytes: number, s
       throw error
     }
     try {
-      const opened = await file.stat()
-      if (!opened.isFile() || opened.size > maxBytes) throw new Error('Episode state must be a bounded regular file')
+      const opened = await file.stat({ bigint: true })
+      if (!opened.isFile() || opened.size > BigInt(maxBytes)) throw new Error('Episode state must be a bounded regular file')
       bytes = await readEpisodeHandle(file, opened, maxBytes, signal)
     } finally { await file.close() }
   }
@@ -313,10 +314,7 @@ function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
  * @returns Exact SHA, byte count and current file version, without the provider download ceiling.
  */
 export async function hashEpisodeFile(path: string, signal: AbortSignal): Promise<EpisodeFileVersion> {
-  signal.throwIfAborted()
-  const before = await lstat(path, { bigint: true })
-  if (!before.isFile()) throw new Error('Episode input must be a regular file')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const { file, before } = await openEpisodeInput(path, signal)
   try {
     const opened = await file.stat({ bigint: true })
     if (!opened.isFile() || !sameFileVersion(before, opened)) {
