@@ -318,10 +318,10 @@ it('answers a check with the same reminders, sends nothing, and needs no title',
   const cwd = await workspace()
   const gapped = await setup({ reviews: reviewedAll({ '第1集.md': 'missing' }, ['第2集.md']) })
   const draft = await run(gapped.ctx, { check: true, episodes: refine.episodes }, cwd)
-  expect(draft.value).toMatchObject({ state: 'checked', reminders: ['隔离评审（continuity）核过：第 2 集；没有有效复核：第 1 集（没复核过）'], review: { isolated: [2], without: [1] } })
+  expect(draft.value).toMatchObject({ state: 'checked', reminders: ['复核：有效 1 集，有问题 0 集，未核 1 集；隔离评审（continuity）核过：第 2 集；没有有效复核：第 1 集（没复核过）'], review: { isolated: [2], without: [1] } })
   expect((draft.value as { guidance: string }).guidance).toContain('这次只问了，什么都没交')
   const final = await run(gapped.ctx, { check: true, final: true, episodes: refine.episodes }, cwd)
-  expect((final.value as { reminders: string[] }).reminders).toEqual(['隔离评审（continuity）核过：第 2 集；没有有效复核：第 1 集（没复核过）', '定稿：第 2 集只做了局部复核（跨集接缝、重复情节或一段行），要对整个文件复核'])
+  expect((final.value as { reminders: string[] }).reminders).toEqual(['复核：有效 1 集，有问题 0 集，未核 1 集；隔离评审（continuity）核过：第 2 集；没有有效复核：第 1 集（没复核过）', '定稿：第 2 集只做了局部复核（跨集接缝、重复情节或一段行），要对整个文件复核'])
   const clean = await setup()
   expect((await run(clean.ctx, { check: true, episodes: refine.episodes }, cwd)).value).toMatchObject({ reminders: [], guidance: '每一集都有有效的复核。这次只问了，什么都没交。' })
   // Without episodes it states the rules; without a working folder it says so; a missing file is named.
@@ -390,7 +390,7 @@ it('keeps the reminders and who allowed the hand-in with the version, and sends 
   const gapped = await setup({ reviews: reviewedAll({ '第2集.md': 'missing' }) })
   await run(gapped.ctx, { ...refine, allowedBy: '番茄主编' }, cwd)
   expect(gapped.client.handIn.mock.calls[0]![0]).toMatchObject({
-    allowedBy: '番茄主编', reminders: ['隔离评审（continuity）核过：第 1 集；没有有效复核：第 2 集（没复核过）'],
+    allowedBy: '番茄主编', reminders: ['复核：有效 1 集，有问题 0 集，未核 1 集；隔离评审（continuity）核过：第 1 集；没有有效复核：第 2 集（没复核过）'],
   })
   // Reminders without a name go in as they are; a long name and long reminders are cut.
   await run(gapped.ctx, { ...refine, title: '再来一本', allowedBy: 'x'.repeat(300) }, cwd)
@@ -412,6 +412,19 @@ it('says which episodes the isolated review covers in short spans', async () => 
   const outcome = text(await run(f.ctx, { check: true, episodes }, cwd))
   expect(outcome).toContain('隔离评审（continuity）核过：第 1–3、5 集；没有有效复核：第 4 集（复核后改过）、第 6 集（复核有没解决的问题）')
   expect(outcome).toContain('"review":{"isolated":[1,2,3,5],"without":[4,6]}')
+})
+
+it('counts the reviews and names every episode without one, grouped by reason, however long the script', async () => {
+  const cwd = await workspace()
+  for (let index = 3; index <= 15; index++) await writeFile(join(cwd, '精修', `第${index}集.md`), `# 第${index}集\n\n场1 日 内\n甲：好。\n`)
+  const gaps: Record<string, ScriptFileReview['gap']> = { '第3集.md': 'issues', '第15集.md': 'stale' }
+  for (let index = 4; index <= 14; index++) gaps[`第${index}集.md`] = 'missing'
+  const f = await setup({ reviews: reviewedAll(gaps) })
+  const episodes = Array.from({ length: 15 }, (_, index) => ({ order: index + 1, file: `精修/第${index + 1}集.md` }))
+  const outcome = text(await run(f.ctx, { check: true, episodes }, cwd))
+  expect(outcome).toContain('复核：有效 2 集，有问题 1 集，未核 12 集；隔离评审（continuity）核过：第 1–2 集；'
+    + '没有有效复核：第 3 集（复核有没解决的问题）、第 4–14 集（没复核过）、第 15 集（复核后改过）')
+  expect(outcome).not.toContain(' 等 ')
 })
 
 it('hands in files from a configured folder outside the working folder, and from nowhere else', async () => {

@@ -156,8 +156,20 @@ function remindersOf(reviews: readonly ScriptFileReview[] | null, orderOf: Reado
   const isolated = reviews.filter(review => review.reviewed).map(numberOf).sort((x, y) => x - y)
   const without = missing.map(numberOf).sort((x, y) => x - y)
   if (missing.length > 0) {
-    const named = missing.slice(0, 12).map(review => `第 ${numberOf(review)} 集（${GAPS[review.gap ?? 'missing']}）`)
-    out.push(`隔离评审（continuity）核过：${isolated.length === 0 ? '没有' : spans(isolated)}；没有有效复核：${named.join('、')}${missing.length > 12 ? ` 等 ${missing.length} 集` : ''}`)
+    // Three counts first, then every episode without a valid review, in spans grouped by reason: a long script is
+    // named whole, not cut after a dozen episodes.
+    const byGap = new Map<ScriptReviewGap, number[]>()
+    for (const review of missing) {
+      const gap = review.gap ?? 'missing'
+      const orders = byGap.get(gap)
+      if (orders === undefined) byGap.set(gap, [numberOf(review)])
+      else orders.push(numberOf(review))
+    }
+    const named = [...byGap].map(([gap, orders]) => ({ first: Math.min(...orders), text: `${spans(orders)}（${GAPS[gap]}）` }))
+      .sort((x, y) => x.first - y.first).map(group => group.text)
+    const issues = byGap.get('issues')?.length ?? 0
+    out.push(`复核：有效 ${isolated.length} 集，有问题 ${issues} 集，未核 ${missing.length - issues} 集；`
+      + `隔离评审（continuity）核过：${isolated.length === 0 ? '没有' : spans(isolated)}；没有有效复核：${named.join('、')}`)
   }
   if (final) {
     if (!whole) out.push('定稿：这次没有交整部（scope 写了 episodes）')
