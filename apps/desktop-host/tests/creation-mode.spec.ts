@@ -178,6 +178,8 @@ it('mounts a PTC-only creation persona and a complete creative tool union withou
     expect(SHORT_DRAMA_GUIDANCE).toContain('中文项目默认中文；用户指定语言时遵循指定')
     expect(SHORT_DRAMA_GUIDANCE).toContain('用户要求原文作为提示词时保留原文')
     expect(SHORT_DRAMA_GUIDANCE).toContain('语言选择是创作指导，不拦截生图')
+    expect(SHORT_DRAMA_GUIDANCE).toContain('muse_production adopt_existing')
+    expect(SHORT_DRAMA_GUIDANCE).toContain('不为补清单重跑apply、改卡或重新付费')
     expect(SHORT_DRAMA_GUIDANCE).toContain('优先使用 drama_render 的 subtitles → prepare → render')
     expect(SHORT_DRAMA_GUIDANCE).toContain('手写 ASS、FFmpeg 命令或旧脚本')
     expect(SHORT_DRAMA_GUIDANCE).toContain('同一时间线和 prepare 返回的实际字幕候选')
