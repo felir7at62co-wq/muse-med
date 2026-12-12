@@ -12,14 +12,17 @@
  * @module @deepseek-ai/dsh-tool-episode-render/verify
  */
 
+import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { z } from 'zod'
 import { fileSha256 } from './cache.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { readVideoBans } from './video.ts'
 import { DEFAULT_DELIVERY, deliveryRenderSettings, MIN_BITRATE_BPS } from './delivery.ts'
 import { firstStreamOfType, frameRateOf, mediaFactsOf, probeMedia } from './ffmpeg.ts'
 import { buildReport, NO_TAIL_FRAME, type ReportInput } from './report.ts'
-import { sourceRecordPathFor, readSourceRecord } from './source-record.ts'
+import { sourceRecordPathFor, readSourceRecord, type DeliverySourceRecord } from './source-record.ts'
+import { summarizeSourcePictureResolution, type SourcePictureObservation } from './source-picture-resolution.ts'
 import { readSubtitleCues } from './subtitles.ts'
 import { assertBodyOnlyAnimation, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { readTimeline } from './timeline.ts'
@@ -436,15 +439,13 @@ async function videoBanChecks(input: VerifyInput, shots: readonly number[]): Pro
  *
  * A render receipt binds its episode, output location, and reviewed file bytes.
  * @param input - The resolved verify call.
+ * @param recorded - The sidecar of this output, if present.
  * @returns The source record verdict for this delivery.
- * @throws {Error} When the sidecar exists but cannot be read as a record.
  */
-async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
-  const path = sourceRecordPathFor(input.output)
-  const recorded = await readSourceRecord(path)
+async function sourceRecordCheck(input: VerifyInput, recorded: DeliverySourceRecord | undefined): Promise<RenderCheck> {
   if (recorded === undefined) {
     return verdict('output_source_record', 'warning', false,
-      `这份成片没有来源清单（${path} 不存在）`,
+      `这份成片没有来源清单（${sourceRecordPathFor(input.output)} 不存在）`,
       '无法证明当前文件就是当初检查过的那个。请重跑 render（它会写出清单），'
       + '再对此文件跑 verify；在那之前不要把这份成片的检查结论当作对当前文件生效。')
   }
@@ -471,6 +472,43 @@ async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
     + `当前文件 sha256=${current.slice(0, 16)}…`,
     '成片字节与来源清单不符：同一路径上的文件已经被换过，清单里那些检查与审核不再对应当前文件。'
     + '请对当前文件重新跑 render 与审核，不要用旧结论交付。')
+}
+
+const sourcePictureBindings = z.array(z.object({ shot: z.number().int().positive(), sha256: z.hash('sha256') }))
+
+async function matchesPreparedPicture(path: string, sha256: string): Promise<boolean> {
+  return relative(path, await realpath(path)) === '' && (await stat(path)).isFile() && await fileSha256(path) === sha256
+}
+
+/** Measure the prepared file only while its current bytes still match the delivery's source digest. */
+async function readPreparedPicture(input: VerifyInput, shot: number, sha256: string): Promise<SourcePictureObservation> {
+  try {
+    const { videoDir } = episodePaths(await realpath(input.project), input.episode)
+    const path = resolve(videoDir, shotFileName(shot))
+    if (!await matchesPreparedPicture(path, sha256)) return { shot }
+    const picture = firstStreamOfType(await probeMedia(input.toolkit, path), 'video')
+    if (!await matchesPreparedPicture(path, sha256)) return { shot }
+    return { shot, width: picture?.width ?? 0, height: picture?.height ?? 0 }
+  } catch {
+    return { shot }
+  }
+}
+
+/** The output dimensions say nothing about the prepared shots it consumed. */
+async function sourcePictureCheck(input: VerifyInput, shots: readonly number[], videos: unknown, minimum: number): Promise<RenderCheck> {
+  const parsed = sourcePictureBindings.safeParse(videos)
+  const digests = new Map(parsed.data?.map(row => [row.shot, row.sha256]))
+  const selectedShots = new Set(shots)
+  const bound = parsed.success && digests.size === parsed.data.length && digests.size === selectedShots.size
+    && /^\d{2,}$/u.test(input.episode)
+  const sources: SourcePictureObservation[] = []
+  for (const shot of selectedShots) {
+    const sha256 = bound ? digests.get(shot) : undefined
+    sources.push(sha256 === undefined ? { shot } : await readPreparedPicture(input, shot, sha256))
+  }
+  const result = summarizeSourcePictureResolution(sources, minimum)
+  return verdict('source_picture_resolution', 'warning', result.ok, result.detail,
+    '请核对当前成片对应的入剪文件和来源记录。可检查本集同镜头已有的高分辨率来源。')
 }
 
 /** Everything one `verify` call needs. */
@@ -514,12 +552,13 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
       settings: deliveryRenderSettings(input.settings, policy.delivery), delivery: policy.delivery,
       cues, directory: episodePaths(input.project, input.episode).cacheDir })
     : undefined
+  const shots = timeline.clips.map(clip => clip.shot)
   const checks: RenderCheck[] = [
     ...(layout === undefined ? [] : subtitleVisualChecks(layout.report)),
     ...deliveryChecks(media, expectedDurationSeconds, policy.delivery),
     ...avStreamClockChecks(probed, timeline.bodyEndSeconds),
     ...await decodeChecks(input.toolkit, input.output, media.durationSeconds),
-    ...await videoBanChecks(input, timeline.clips.map(clip => clip.shot)),
+    ...await videoBanChecks(input, shots),
     verdict('black_frames', 'failure', longestSeconds(black) < BLACK_FAILURE_SECONDS,
       describeSegments(black),
       `检出持续 ${String(BLACK_FAILURE_SECONDS)} 秒以上的黑场。`
@@ -535,8 +574,15 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
       describeSegments(silence),
       `检出持续 ${String(SILENCE_WARNING_SECONDS)} 秒以上的静音，未达失败线但值得确认是否符合这集的节奏。`),
     ...subtitleChecks(cues, timeline.bodyEndSeconds, media.durationSeconds),
-    await sourceRecordCheck(input),
   ]
+  const recorded = await readSourceRecord(sourceRecordPathFor(input.output))
+  const sourceRecord = await sourceRecordCheck(input, recorded)
+  checks.push(sourceRecord)
+  const minimum = policy.delivery.min_source_short_edge_px
+  if (minimum !== undefined) {
+    const videos = recorded?.delivery_inputs?.videos
+    checks.push(await sourcePictureCheck(input, shots, sourceRecord.ok ? videos : undefined, minimum))
+  }
   const sources = new Map<number, string>()
   const reportInput: ReportInput = {
     method: 'verify',
