@@ -10,7 +10,7 @@
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {realpathSync,readFileSync} from 'node:fs';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
@@ -343,7 +343,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    return url.pathname+url.search;
   }catch{return null;}
  };
- const page=(res,ctx,{active,title,body,code=200,headers})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),undefined,headers);
+ // An account/role comparison for rendered pages, never an authentication or form token; no session value enters it.
+ const liveBody=(body,ctx)=>{
+  const marker=createHmac('sha256',secret).update('muse-console-page\0').update(JSON.stringify([ctx.me.id,ctx.scope.role])).digest('hex');
+  return body.replace(/(<[a-z][^>]*\bdata-live-part="[^"]+"[^>]*)(>)/g,(_,open,end)=>open+' data-live-context="'+marker+'"'+end);
+ };
+ const page=(res,ctx,{active,title,body,code=200,headers})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:liveBody(body,ctx),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),undefined,headers);
 
  const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
 
@@ -452,7 +457,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const key=(manages(ctx.scope)?'all':ctx.me.id)+'\n'+url.pathname+'?'+[...url.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0).map(pair=>pair.join('=')).join('&');
   const html=fragments.get(key,()=>regionsOf(render(names),names));
   if(!html){send(res,404,'','text/html; charset=utf-8');return;}
-  send(res,200,html);
+  send(res,200,liveBody(html,ctx));
  }
  // 风格 (owner 12-07): the names on the library and the candidate list are the data station's own (`/api/rank/options`), read again at
  // most every ten minutes and whenever the 数据榜 page reads them; until then, and when the station cannot be asked, the station's defaults.
@@ -987,7 +992,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   });
  }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:liveBody(body,ctx),css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 工作台 ----
@@ -1044,8 +1049,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }:null;
   const row=partial?null:projectRowOf(ctx,name),edit=await headEdit(ctx,row,'video',params);
   const body=()=>workbenchBody({...data,base,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
-  if(partial){ownParts(res,url,body,{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 视频生成',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
+  if(partial){ownParts(res,ctx,url,body,{'content-security-policy':MEDIA_CSP});return;}
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 视频生成',body:liveBody(body(),ctx),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -1532,9 +1537,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // Live regions that hold forms are rendered for this viewer alone, past the shared fragment cache: each form carries the
  // viewer's own form token.
- function ownParts(res,url,render,headers){
+ function ownParts(res,ctx,url,render,headers){
   const names=[...new Set((url.searchParams.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);
-  send(res,200,regionsOf(render(),names),'text/html; charset=utf-8',headers);
+  send(res,200,liveBody(regionsOf(render(),names),ctx),'text/html; charset=utf-8',headers);
  }
  async function projectCardsPage(res,ctx,params){
   const table=projectTableOf(ctx),db=ctx.records();
@@ -1731,7 +1736,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me,row,edit})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
    pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
    flow,list:params.get('l')==='1',gen:named?{quoteFen,choices}:null})+below;
-  if(partial){ownParts(res,url,body);return;}
+  if(partial){ownParts(res,ctx,url,body);return;}
   picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body(),live:true});
  }
  // 交付 (owner 12-11): its files live on the gateway under the drama's video project, every version kept and one counting;

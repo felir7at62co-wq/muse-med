@@ -17,7 +17,8 @@
  // A region may change its own pace with what it shows (the 工作台 asks every 4 seconds while a video is being made).
  const every=region=>1000*Math.max(1,Number(region.el.dataset.liveEvery)||2);
  const topics=[...new Set(regions.flatMap(region=>[...region.topics]))].sort().join(',');
- let since=null,timer=null,busy=false,stopped=false,stream=null,polling=null,polls=0,hiddenAt=null;
+ const pageContext=nodes[0].dataset.liveContext??null;
+ let since=null,timer=null,busy=false,stopped=false,stream=null,polling=null,polls=0,hiddenAt=null,epoch=0,checking=false,approved=null;
 
  // ---- Changing the page ----
  const leaving=new WeakSet(),rolls=new WeakMap();
@@ -167,6 +168,52 @@
    if(message)document.body.replaceChildren(message);
   }catch(error){/* The definitive 401 still leaves the sign-in notice when its body cannot be read. */}
  }
+ function canonical(){
+  const url=new URL(location.href);url.hash='';
+  for(const name of ['part','after','ids','confirm','note'])url.searchParams.delete(name);
+  return url.href;
+ }
+ function uncertain(){
+  stop();reset(document.body);document.body.removeAttribute('class');
+  const notice=document.createElement('div'),title=document.createElement('h1'),link=document.createElement('a');
+  notice.className='card msg';title.textContent='页面状态暂时无法核实';link.className='btn';link.textContent='重新打开';link.href=canonical();
+  notice.append(title,link);document.title=title.textContent;document.body.append(notice);
+ }
+ function replaceAccount(){
+  stop();reset(document.body);document.title='Muse 管理台';location.replace(canonical());
+ }
+ function sameContext(template){
+  const parts=[...template.content.querySelectorAll('[data-live-part]')];
+  if(!pageContext||!parts.length||parts.some(part=>!part.dataset.liveContext)){uncertain();return false;}
+  if(parts.some(part=>part.dataset.liveContext!==pageContext)){replaceAccount();return false;}
+  return true;
+ }
+ function dismissConfirmations(){
+  epoch++;
+  for(const dialog of document.querySelectorAll('.wveil')){
+   for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+   dialog.remove();
+  }
+ }
+ // Existing hidden form fields confirm the same session and editable workbench, without copying a token into a marker.
+ function canConfirm(incoming,form){
+  const token=form.querySelector('input[name="csrf"]')?.value;
+  const fields=[...incoming.querySelectorAll('form input[name="csrf"]')];
+  return !!token&&fields.length>0&&fields.every(field=>field.value===token);
+ }
+ function applyRegions(template,due,asked){
+  for(const incoming of template.content.querySelectorAll('[data-live-part]')){
+   const region=due.find(item=>item.name===incoming.dataset.livePart);
+   if(!region)continue;
+   if(region.name==='wb'){
+    const confirmation=document.querySelector('.wveil[aria-labelledby="wconfirm"] form');
+    if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset')||confirmation&&!canConfirm(incoming,confirmation))dismissConfirmations();
+   }
+   if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset'))reset(region.el);
+   if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
+   else morph(region.el,incoming);
+  }
+ }
 
  // ---- Reading regions again ----
  function schedule(){
@@ -193,21 +240,17 @@
    asked.set(region,open);
   }
   for(const region of due){region.dirty=false;region.last=now;}
+  const started=epoch;
   try{
    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'}});
    if(stopped)return;
    if(response.status===401){await signedOut(response);return;}
+   if(started!==epoch)return;
    if(!response.ok)throw Error('status '+response.status);
    const html=await response.text();
-   if(stopped)return;
+   if(stopped||started!==epoch)return;
    const template=document.createElement('template');template.innerHTML=html;
-   for(const incoming of template.content.querySelectorAll('[data-live-part]')){
-    const region=due.find(item=>item.name===incoming.dataset.livePart);
-    if(!region)continue;
-    if(incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset'))reset(region.el);
-    if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
-    else morph(region.el,incoming);
-   }
+   if(sameContext(template))applyRegions(template,due,asked);
   }catch{
    // The page keeps what it shows; the region is read again on its next turn.
    for(const region of due)region.dirty=true;
@@ -239,18 +282,56 @@
   if(stopped||document.hidden)return;
   // Every fifth minute the stream is tried again.
   if(++polls%5===0){clearInterval(polling);polling=null;connect();return;}
+  const started=epoch;
   try{
    const response=await fetch(base+'/live?topics='+encodeURIComponent(topics)+'&since='+(since??0),{credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
    if(stopped)return;
    if(response.status===401){await signedOut(response);return;}
+   if(started!==epoch)return;
    if(!response.ok)return;
    const answer=await response.json();
-   if(stopped)return;
+   if(stopped||started!==epoch)return;
    since=answer.at;
    for(const topic of answer.topics)changed(topic);
   }catch{/* offline for now: the next minute asks again */}
  }
  function stop(){stopped=true;clearTimeout(timer);clearInterval(polling);stream?.close();stream=null;}
+ document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form===approved){approved=null;return;}
+  if(form.tagName!=='FORM'||!form.closest('.wveil[aria-labelledby="wconfirm"]')||form.querySelector('input[name="op"]')?.value!=='generate')return;
+  event.preventDefault();
+  if(stopped||checking)return;
+  const started=epoch,submitter=event.submitter;checking=true;
+  if(submitter)submitter.disabled=true;
+  form.setAttribute('aria-busy','true');
+  try{
+   const url=new URL(location.href);url.hash='';url.searchParams.set('part','wb');
+   const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'}});
+   if(stopped)return;
+   if(response.status===401){await signedOut(response);return;}
+   if(started!==epoch)return;
+   if(!response.ok)throw Error('status '+response.status);
+   const html=await response.text();
+   if(stopped||started!==epoch)return;
+   const template=document.createElement('template');template.innerHTML=html;
+   if(!sameContext(template))return;
+   const incoming=template.content.querySelector('[data-live-part="wb"]');
+   if(!incoming||incoming.hasAttribute('data-live-reset')||!canConfirm(incoming,form)){
+    dismissConfirmations();applyRegions(template,regions,new Map());return;
+   }
+   if(!form.isConnected)return;
+   if(submitter)submitter.disabled=false;
+   approved=form;
+   try{form.requestSubmit(submitter?.form===form?submitter:undefined);}finally{approved=null;}
+  }catch(error){
+   if(!stopped&&started===epoch){
+    dismissConfirmations();
+    const notice=document.createElement('p');notice.className='wnote';notice.setAttribute('role','alert');notice.textContent='当前身份或项目权限暂时无法核实，请重新打开确认';
+    regions.find(region=>region.name==='wb')?.el.prepend(notice);
+   }
+  }finally{checking=false;form.removeAttribute('aria-busy');}
+ },true);
  // A page out of sight for half a minute gives its stream back and catches up when it is looked at again.
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden){hiddenAt=Date.now();setTimeout(()=>{if(document.hidden&&hiddenAt!==null&&Date.now()-hiddenAt>=29_000){stream?.close();stream=null;}},30_000);return;}
