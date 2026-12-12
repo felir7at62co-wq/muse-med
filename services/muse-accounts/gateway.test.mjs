@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import {EventEmitter} from 'node:events';
 import {mkdtemp,writeFile,rm,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -9,6 +10,39 @@ import {openStore} from './store.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const listen=s=>new Promise(r=>s.listen(0,'127.0.0.1',()=>r(`http://127.0.0.1:${s.address().port}`)));
+test('a failed write while rejecting an upgrade closes only that connection',async t=>{
+ const {createAccountServer}=await import('./gateway.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'muse-upgrade-rejection-'));
+ let server;
+ t.after(async()=>{
+  if(server?.listening){
+   server.closeAllConnections();
+   await new Promise(resolve=>server.close(resolve));
+  }
+  await rm(dir,{recursive:true,force:true});
+ });
+ const store=await openStore(join(dir,'accounts'));
+ server=createAccountServer({store,publicOrigin:'https://muse.test'});
+ const base=await listen(server);
+ const upgrade=server.listeners('upgrade')[0];
+ const socket=new EventEmitter();
+ Object.assign(socket,{remoteAddress:'127.0.0.1',writable:true,destroyed:false});
+ let reply;
+ socket.end=value=>{reply=value;};
+ socket.destroy=()=>{socket.destroyed=true;};
+ const request={url:'/ws',headers:{},socket};
+ await upgrade(request,socket,Buffer.alloc(0));
+ assert.match(reply,/^HTTP\/1\.1 401 /);
+ const writeError=Object.assign(Error('Socket closed before the reply was written'),{code:'EPIPE'});
+ assert.doesNotThrow(()=>socket.emit('error',writeError));
+ assert.equal(socket.destroyed,true);
+ reply=undefined;
+ await upgrade(request,socket,Buffer.alloc(0));
+ assert.equal(reply,undefined);
+ const response=await fetch(base+'/login');
+ assert.equal(response.status,200);
+ await response.text();
+});
 test('desktop model session rejection is distinct from origin and provider policy',async t=>{
  const {createAccountServer}=await import('./gateway.mjs');const dir=await mkdtemp(join(tmpdir(),'muse-model-auth-'));
  const store=await openStore(join(dir,'accounts'));await store.create('editor','pw');
