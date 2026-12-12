@@ -1105,18 +1105,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
       videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return;
      }
      if(!saved.attempted&&videoConfirmations.get(requestId)!==saved){confirmAgain('这份确认已失效，请查看新的确认单');return;}
-     saved.attempted=true;
     }
+    const receiptOnly=saved.attempted;
+    saved.attempted=true;
     attempted={requestId,saved};
-    await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen},origin);
+    await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen,...receiptOnly?{receipt_only:true}:{}},origin);
    }
   }catch(error){
    if(checking&&!checking.saved.attempted&&videoConfirmations.get(checking.requestId)===checking.saved)videoConfirmations.delete(checking.requestId);
    const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
    if(op==='generate'&&error.detail==='quote_changed'){if(attempted)videoConfirmations.delete(attempted.requestId);confirmAgain(text);return;}
-   if(attempted&&(error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
+   if(attempted&&(error.detail==='receipt_missing'||error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
     attempted.saved.at=ctx.now;
-    const note=keepNote(ctx,'暂时无法确认是否已提交。重试会沿用原单，最多生成一个任务',{receiptId:attempted.requestId});
+    const note=keepNote(ctx,error.detail==='receipt_missing'?'暂未查到已受理原单，请稍后再核对；这不代表在途请求已被拒绝。重新生成须重新报价后确认':'暂时无法确认是否已提交。核对原单只读原号，不会发起生成或新的额度预留',{receiptId:attempted.requestId});
     redirect(res,back({note})+'#'+shot);return;
    }
    redirect(res,back(op==='generate'?{confirm:shot,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;

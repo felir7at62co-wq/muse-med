@@ -189,7 +189,7 @@ function confirmVeil(data){
  const quote=confirm.quote;
  const references=confirm.assets?.map(item=>`${item.asset} · ${item.version==null?'未绑定图片':`第 ${item.version} 版`}`).join('、');
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
-<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd>${references?`<dt>参考图</dt><dd>${escape(references)}</dd>`:''}${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
  const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
   ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
  const retry=confirm.why?`<a class="btn go" href="${escape(workbenchHref(base,name,{ep:episode.number,confirm:shot.id})+'#'+shot.id)}">重新报价</a>`:'';
@@ -212,7 +212,7 @@ function generateForm(data,{episode,shot,rev,requestId},label){
 function receiptVeil(data){
  if(!data.receipt)return '';
  const jobs=workbenchHref(data.base,data.name,{w:'jobs'});
- const form=data.receipt.retry?generateForm(data,data.receipt.retry,'重试原单'):'';
+ const form=data.receipt.retry?generateForm(data,data.receipt.retry,'核对原单'):'';
  const message=form?data.why:'暂时无法确认是否已提交，请先查看生成任务';
  return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wreceipt"><div class="wconfirm"><h3 id="wreceipt">提交结果待确认</h3><p class="wwhy" role="alert">${escape(message)}</p><div class="acts"><a class="btn" href="${escape(jobs)}">查看生成任务</a>${form}</div></div></div>`;
 }

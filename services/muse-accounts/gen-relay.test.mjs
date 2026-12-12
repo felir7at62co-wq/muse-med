@@ -1103,6 +1103,71 @@ test('#43 an unanswered video request retrieves its paid receipt after rebuildin
  await reopened.relay.close();
 });
 
+test('video receipt-only requests recover originals but never admit a missing, refused or foreign request',async t=>{
+ let refuse=true,holds=0;
+ const credit={genHold:()=>refuse?{reason:'合成额度拒绝',left_fen:0,quota_kind:'test'}:(holds++,null),genSettle(){},reconcileGenHolds(){}};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-readonly'}),status:async()=>({state:'queued'})});
+ const s=await setup(t,{credit,jubian,start:false});
+ const body={request_id:'receipt-only',model:'doubao-seedance-2-0-260128',prompt:'合成原单',resolution:'480p',duration_sec:5,carded:true};
+ const read=changes=>s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true,...changes}});
+ assert.equal((await read()).body.code,'receipt_missing');assert.equal(holds,0);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body})).status,402);
+ assert.equal(s.store.byRequest('acct',body.request_id),undefined);
+ refuse=false;
+ assert.equal((await read()).status,404);assert.equal(holds,0);
+ const accepted=await s.call('POST','/api/muse/gen/video',{body});assert.equal(accepted.status,202);assert.equal(holds,1);
+ assert.equal((await read()).body.job_id,accepted.body.job_id);
+ const {createHash}=await import('node:crypto'),raw=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{
+  const legacy=Object.fromEntries(Object.entries(body).filter(([key])=>key!=='request_id').sort(([a],[b])=>a.localeCompare(b)));
+  raw.prepare('UPDATE generations SET params_hash=? WHERE id=?').run(createHash('sha256').update('video\n'+JSON.stringify(legacy)).digest('hex'),accepted.body.job_id);
+ }finally{raw.close();}
+ const before=s.store.byRequest('acct',body.request_id);
+ jubian.configured=()=>false;
+ const recovered=await read();assert.equal(recovered.status,202);assert.equal(recovered.body.job_id,accepted.body.job_id);
+ assert.deepEqual(s.store.byRequest('acct',body.request_id),before);assert.equal(holds,1);
+ assert.equal((await read({prompt:'不同的实际内容'})).status,409);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{account:'other',body:{...body,receipt_only:true}})).status,404);
+ for(const value of [false,1,'true'])assert.equal((await read({receipt_only:value})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'receipt-only',prompt:'合成',receipt_only:true}})).status,400);
+ assert.equal(holds,1);
+});
+
+test('receipt-only lookup before a concurrent admission completes cannot create it or prevent later recovery',async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();let holds=0;
+ const stopList={check:async()=>{entered.resolve();await release.promise;return null;}};
+ const credit={genHold:()=>{holds++;return null;},genSettle(){},reconcileGenHolds(){}};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-pending'}),status:async()=>({state:'queued'})});
+ const s=await setup(t,{stopList,credit,jubian,start:false});
+ const body={request_id:'in-flight-receipt',model:'doubao-seedance-2-0-260128',prompt:'合成在途',resolution:'480p',duration_sec:5,carded:true};
+ const pending=s.call('POST','/api/muse/gen/video',{body});
+ try{
+  await Promise.race([entered.promise,pending.then(()=>{throw Error('admission ended before its gate');})]);
+  const missing=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+  assert.equal(missing.status,404);assert.equal(holds,0);assert.equal(s.store.byRequest('acct',body.request_id),undefined);
+  release.resolve();const accepted=await pending;
+  const recovered=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+  assert.equal(recovered.body.job_id,accepted.body.job_id);assert.equal(holds,1);
+ }finally{release.resolve();await pending;}
+});
+
+test('video reference overflow uses the configured model capacity before pricing or admission',async t=>{
+ for(const maxImages of [0,2,9])await t.test(String(maxImages),async t=>{
+  const models=validateGenModels({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,maxImages})}});
+  const s=await setup(t,{models,start:false});
+  const refs=Array.from({length:maxImages+1},(_,i)=>'gi_'+String(i+1).padStart(24,'0'));
+  for(const ref of refs)s.store.addInput({ref,account_id:'acct',key:'synthetic/'+ref,kind:'image',mime:'image/png',bytes:32,sha256:'a'.repeat(64)});
+  const body={request_id:'too-many-pictures',model:models.video.models.keys().next().value,prompt:'合成引用',resolution:'480p',duration_sec:5,carded:true,refs};
+  for(const path of ['/api/muse/gen/video/quote','/api/muse/gen/video']){
+   const reply=await s.call('POST',path,{body:path.endsWith('/quote')?(({request_id:_request,...job})=>job)(body):body});
+   assert.equal(reply.status,400);assert.match(reply.body.reason,new RegExp('最多参考 '+maxImages+' 张'));assert.match(reply.body.reason,/减少参考图后重新报价/);
+  }
+  assert.equal(s.store.byRequest('acct',body.request_id),undefined);assert.equal(s.jubian.calls.length,0);
+  const quote=await s.call('POST','/api/muse/gen/video/quote',{body:{...(({request_id:_request,...job})=>job)(body),refs:refs.slice(0,maxImages)}});
+  assert.equal(quote.status,200);
+ });
+});
+
 test('a non-clip job that cannot enter the queue refunds only its own hold',async t=>{
  const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true,migrate:true});
  const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});

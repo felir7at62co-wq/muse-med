@@ -20,6 +20,7 @@ import {openGenStore} from '../muse-accounts/gen-store.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
 const hex=n=>String(n).padStart(16,'0');
+const generationFields=({receipt_only:_receipt,...job})=>job;
 const PJ='pj_'+hex(1),EP='ep_'+hex(1),EP2='ep_'+hex(2),S=n=>'sh_'+hex(n),C=n=>'cl_'+hex(n);
 
 test('reads and writes carry the viewer cookie, writes the public origin, and refusals keep the gateway sentence',async()=>{
@@ -423,7 +424,7 @@ test('#43 an old independent form must reconfirm, while a fresh form permits ano
   assert.notEqual(received[0].request_id,received[1].request_id);
   assert.equal(target.chosen_clip,C(2),'a chosen older alternative does not suppress future regeneration');
   await app.post('c',forms[0].fields);
-  assert.deepEqual(received[2],received[0],'recovery of an attempted form retains its original payload and gateway request');
+  assert.equal(received[2].receipt_only,true);assert.deepEqual(generationFields(received[2]),received[0],'recovery of an attempted form retains its original payload and gateway request');
   assert.equal(jobs.size,2);
  }finally{await app.close();}
 });
@@ -538,7 +539,7 @@ test('#43 a fresh confirmation can regenerate after an admission failed without 
   const second=await confirmation(app);await app.post('c',second.fields);
   assert.notEqual(received[0].request_id,received[1].request_id,'an admitted order, including a known failed one, advances the next confirmation');
   await app.post('c',first.fields);
-  assert.deepEqual(received[2],received[0],'the old unanswered form still retrieves its original request');
+  assert.equal(received[2].receipt_only,true);assert.deepEqual(generationFields(received[2]),received[0],'the old unanswered form still retrieves its original request');
  }finally{await app.close();}
 });
 
@@ -590,7 +591,7 @@ test('accepted video retries keep their confirmed payload and receipt after the 
   episode.shots[0].chosen_clip=C(9);episode.shots[0].rev++;
   assert.equal((await app.post('c',fields)).status,303);
   assert.equal(received.length,2);
-  assert.deepEqual(received[1],received[0]);
+  assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);
   assert.match(received[0].request_id,/^wg-[0-9a-f]{48}$/);
   assert.equal(received[0].expected_quote_fen,596);
   assert.equal(received[0].resolution,'720p');
@@ -625,7 +626,7 @@ test('explicit free and known-price confirmations keep their amounts and duplica
    app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));if(!jobs.has(job.request_id))jobs.set(job.request_id,{job_id:'gj_'+hex(9),state:'queued'});return jobs.get(job.request_id);};
    const replies=await Promise.all([app.post('c',{...fields,expected_quote_fen:'0',cap_fen:'0'}),app.post('c',fields)]);
    assert.ok(replies.every(reply=>reply.status===303));assert.equal(jobs.size,1);
-   assert.equal(received.length,2);assert.deepEqual(received[0],received[1]);assert.equal(received[0].expected_quote_fen,price.fen);
+   assert.equal(received.length,2);assert.deepEqual(received.map(generationFields),[received[0],received[0]]);assert.equal(received.filter(job=>!job.receipt_only).length,1);assert.equal(received[0].expected_quote_fen,price.fen);
   }finally{await app.close();}
  });
 });
@@ -727,7 +728,7 @@ test('an unanswered submit offers the original request and never re-quotes it du
   const response=await app.post('c',fields),back=response.headers.get('location').split('#')[0];
   const html=await (await app.page('c',back)).text();
   assert.match(html,/提交结果待确认/);
-  assert.match(html,/重试原单/);
+  assert.match(html,/核对原单/);
   assert.match(html,new RegExp('name="request_id" value="'+fields.request_id+'"'));
   const quotes=app.videoProjects.calls.filter(call=>call[0]==='quote').length;
   await app.page('c',back+'&part=wb');
@@ -735,7 +736,7 @@ test('an unanswered submit offers the original request and never re-quotes it du
   const project=app.videoProjects.project;
   app.videoProjects.project=async()=>{const p=await project();return {...p,defaults:{...p.defaults,resolution:'1080p'}};};
   assert.equal((await app.post('c',fields)).status,303);
-  assert.deepEqual(received[1],received[0]);
+  assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);
   assert.equal(jobs.size,1);
  }finally{await app.close();}
 });
@@ -749,6 +750,57 @@ test('confirmation identifiers belong to their viewer and expire without a submi
   now+=600001;await app.post('c',fields);
   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
  }finally{await app.close();}
+});
+
+test('a rejected or unanswered old confirmation can only look up its original after the first dispatch',async t=>{
+ for(const upstream of [400,401,402,403,404,409,429,503])await t.test(String(upstream),async()=>{
+  const app=await serve();
+  try{
+   const episode=await app.videoProjects.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意'}];
+   const {fields}=await confirmation(app,1),received=[],jobs=new Map();let reject=true;
+   app.videoProjects.submit=async(cookie,job)=>{
+    received.push(structuredClone(job));
+    if(job.receipt_only){if(jobs.has(job.request_id))return jobs.get(job.request_id);throw new SourceError('not_found',404,'receipt_missing');}
+    if(reject)throw new SourceError('rejected',upstream,'synthetic_refusal');
+    const receipt={job_id:'gj_'+hex(9),state:'queued'};jobs.set(job.request_id,receipt);return receipt;
+   };
+   await app.post('c',fields);reject=false;
+   putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:1,versions:[{n:1,state:'done',ref:'go_one'}]}]}});
+   const fresh=await confirmation(app,1);
+   const old=await app.post('c',fields);
+   assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);assert.equal(jobs.size,0);
+   const missing=await (await app.page('c',old.headers.get('location').split('#')[0])).text();
+   assert.match(missing,/暂未查到|在途/);assert.match(missing,/核对原单/);
+   await app.post('c',fresh.fields);assert.equal(jobs.size,1);assert.deepEqual(received.at(-1).refs,['go_one']);
+   await app.post('c',fields);assert.equal(jobs.size,1);assert.equal(received.at(-1).receipt_only,true);
+  }finally{await app.close();}
+ });
+});
+
+test('an absent receipt stays query-only across 503 then 429 and can later recover an in-flight original',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];let receipt=null;
+  app.videoProjects.submit=async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(received.length===1)throw new SourceError('unavailable',503);
+   assert.equal(job.receipt_only,true);
+   if(received.length===2)throw new SourceError('rate_limited',429);
+   if(!receipt)throw new SourceError('not_found',404,'receipt_missing');
+   return receipt;
+  };
+  await app.post('c',fields);await app.post('c',fields);await app.post('c',fields);
+  receipt={job_id:'gj_'+hex(9),state:'queued'};
+  await app.post('c',fields);
+  assert.equal(received.length,4);assert(received.slice(1).every(job=>job.receipt_only));
+  assert(received.every(job=>JSON.stringify(generationFields(job))===JSON.stringify(received[0])));
+ }finally{await app.close();}
+});
+
+test('the video job forwards all distinct image references without a fixed nine-picture truncation',()=>{
+ const refs=Array.from({length:10},(_,i)=>'go_'+i);
+ const input={project:{id:PJ,name:NAME,defaults:{model:MODEL}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'合成',seconds:5},refs:[...refs,refs[0]]};
+ assert.deepEqual(videoJob(input).refs,refs);
 });
 
 test('an unpriced failed video remains pending reconciliation in its card, trace and job list',async()=>{

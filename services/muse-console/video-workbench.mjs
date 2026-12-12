@@ -178,11 +178,11 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    return checkedVideoQuote(await write(cookie,'POST','/api/muse/gen/video/quote',job,publicOrigin),job.model);
   },
   /**
-   * Submit one video job; the gateway holds its quote first, and the same `request_id` never makes a second job.
+   * Dispatch a confirmed video once, or only retrieve its existing receipt; the lookup never admits a missing job.
    * @param {string} cookie Viewer's session cookie value.
-   * @param {object} job Confirmed video job with `request_id`, `carded: true` and a known non-negative integer `expected_quote_fen`.
+   * @param {object} job Confirmed video job with `request_id`, `carded: true` and a known `expected_quote_fen`; `receipt_only: true` retrieves an existing original without admitting a job.
    * @param {{origin:string}} context The site's public origin.
-   * @returns {Promise<{job_id:string,state:string}>} The accepted job.
+   * @returns {Promise<{job_id:string,state:string}>} Original job receipt and its recorded state.
    */
   async submit(cookie,job,{origin:publicOrigin}){
    if(typeof job?.request_id!=='string'||!REQUEST.test(job.request_id)||!Number.isSafeInteger(job.expected_quote_fen)||job.expected_quote_fen<0)throw new SourceError('invalid');
@@ -290,15 +290,17 @@ export function shotSelection(shot,assets){
 
 /**
  * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
- * defaults; its clip is recorded as asked for in the console.
+ * defaults; distinct references are forwarded whole for the gateway's configured capacity check before pricing.
+ * Its clip is recorded as asked for in the console.
  * @param {{project:object,episode:object,shot:object,refs:string[],replaces?:string|null}} input Project, episode, shot, the gateway result references of its asset pictures, and the clip it replaces.
  * @returns {object} Body for the quote and submit calls, without `request_id`.
  */
 export function videoJob({project,episode,shot,refs,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
  const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
+ const pictures=[...new Set(refs)];
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
-  ...refs.length?{refs:refs.slice(0,9)}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
+  ...pictures.length?{refs:pictures}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
   clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console'}};
 }
 

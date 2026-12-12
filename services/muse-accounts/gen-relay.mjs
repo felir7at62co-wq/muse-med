@@ -314,7 +314,7 @@ const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
-const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen','confirm_portrait_fallback']);
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen','confirm_portrait_fallback','receipt_only']);
 const generationIdentity=(kind,fields)=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
 
 function text(value,{max,required,name}){
@@ -653,6 +653,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
    if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
    if(typeof audio!=='boolean'||audio&&!entry.audio)throw invalid('这个模型不支持出声音');
+   if(Array.isArray(body.refs)&&body.refs.length>entry.maxImages)throw invalid(`此模型最多参考 ${entry.maxImages} 张图片，这一镜有 ${body.refs.length} 张；请减少参考图后重新报价`);
    const refs=await resolveRefs(body.refs,session,'image',entry.maxImages,ref=>resolveVideoRef(ref,session));
    const first=body.first_frame===undefined?undefined:await resolveVideoRef(body.first_frame,session);
    if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
@@ -1081,19 +1082,21 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   rate('submit:'+kind,session.id,kind==='image'?limits.imageSubmitsPerMinute:60);
   const body=await readJson(req);
   const requestId=plain(body)?body.request_id:undefined;
+  if(body?.receipt_only!==undefined&&(kind!=='video'||body.receipt_only!==true))throw invalid('receipt_only 仅用于核对视频原单');
   // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,
   // episode) may differ on a retry of the same request_id; they never make it a different job.
   const hash=generationIdentity(kind,body);
   // Rows stored before this rule hashed everything except request_id, `carded` included; a retry still matches them with
   // `carded` as sent, flipped or absent.
   const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
-   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'&&key!=='expected_quote_fen'))))):[];
+   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'&&key!=='expected_quote_fen'&&key!=='receipt_only'))))):[];
   const same=row=>row.params_hash===hash||legacy.includes(row.params_hash);
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
    const existing=store.byRequest(session.id,requestId);
    if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
   }
+  if(body?.receipt_only===true)throw new HttpError(404,'receipt_missing','暂未查到已受理原单，请稍后核对；重新生成须重新报价后确认');
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,body,session,{quote:false});
   const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
