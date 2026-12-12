@@ -80,7 +80,7 @@ function videoTab(data){
  const making=(episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state));
  const versions=versionsByShot(clips),incomplete=new Set((episode?.shots??[]).filter(shot=>historyIncomplete(shot,versions.get(shot.id)??[])).map(shot=>shot.id));
  for(const id of incomplete)versions.set(id,(versions.get(id)??[]).map(clip=>({...clip,n:null})));
- const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error?'已登记片段':'本集'} <b>${fen(spent)}</b></span></span>`:'';
+ const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error||data.originals?.incomplete?'已登记片段':'本集'} <b>${fen(spent)}</b></span></span>`:'';
  const eps=episodes.map(item=>{
   const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
   return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
@@ -91,7 +91,7 @@ function videoTab(data){
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
  return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
-<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.items.length?'<p class="wnote bad" role="status">读到失败原单，片段记录未读到；请在生成任务核对原因和已记录费用</p>':data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?'<p class="wnote bad" role="status">失败原单与本集镜头的对应关系未核实，请在生成任务核对</p>':''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
@@ -128,31 +128,36 @@ function videoCard(data,{shot,index,versions,may}){
  const latest=shot.latest?(versions.find(clip=>clip.id===shot.latest.id)??summaryClip(shot.latest)):versions.at(-1)??null;
  // The box shows the clip being made, or the latest failure, over the chosen one; otherwise the chosen one.
  const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed'&&!chosen)?latest:chosen??latest;
- const unknown=!shown&&!!(shot.chosen_clip||shot.latest||shot.clips||data.originals?.error);
+ const originalIssue=!shown&&!shot.chosen_clip&&!shot.latest&&!shot.clips&&!versions.length
+  ?data.originals?.error?'unreadable':data.originals?.incomplete?'incomplete':data.originals?.items.length?'unmapped':null:null;
+ const unknown=!shown&&!!(shot.chosen_clip||shot.latest||shot.clips||originalIssue);
  const params={...project.defaults??{},...shot.params??{}};
  const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>${index+1}</h2><span>${sec(shot.seconds)}</span></div>
 ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</button>`:`<div class="vp">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</div>`}
 <div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
  // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
- const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,!!data.originals?.items.length,!!data.originals?.error)}</div><div class="vm vhist">${vers}</div>`;
+ const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,originalIssue)}</div><div class="vm vhist">${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shot.assets??[]).map(item=>{
   const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没在资产卡'}</div>`;
  }).join('');
- const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown})}</div></div>`;
+ const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
  return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
 }
 
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
 const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
 
-function videoBox(base,clip,now,unknown=false,failedOriginal=false,unreadableOriginal=false){
- if(!clip&&failedOriginal)return '<div class="vbox"><div class="vst"><b>片段尚未登记</b><small>读到失败原单，请到生成任务核对</small></div></div>';
- if(!clip&&unreadableOriginal)return '<div class="vbox"><div class="vst"><b>原单状态未核实</b><small>请稍后刷新核对</small></div></div>';
- if(!clip)return `<div class="vbox"><div class="vst"><b>${unknown?'片段状态未核实':'还没出'}</b>${unknown?'<small>已有片段，记录未读全</small>':''}</div></div>`;
+function videoBox(base,clip,now,unknown=false,originalIssue=null){
+ if(!clip&&originalIssue){
+  const title=originalIssue==='unmapped'?'原单归属未核实':originalIssue==='incomplete'?'原单记录未读全':'原单状态未核实';
+  const help=originalIssue==='unmapped'?'未确认对应镜头，请在生成任务核对':'请稍后刷新核对';
+  return `<div class="vbox"><div class="vst"><b>${title}</b><small>${help}</small></div></div>`;
+ }
+ if(!clip)return `<div class="vbox"><div class="vst"><b>${unknown?'片段状态未核实':'暂无片段记录'}</b>${unknown?'<small>已有片段，记录未读全</small>':''}</div></div>`;
  const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
  if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
  if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
@@ -178,10 +183,10 @@ function jubianCost(clip){
  return label+' '+fen(clip.cost_fen);
 }
 
-function actions(data,{shot,shown,chosen,versions,may,unknown=false}){
+function actions(data,{shot,shown,chosen,versions,may,unknown=false,originalIssue=null}){
  let cost='',go='';
  const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
- if(!shown){if(unknown)cost='片段记录未读全';else go=confirm('出这一镜');}
+ if(!shown){if(unknown){if(!originalIssue)cost='片段记录未读全';}else go=confirm('出这一镜');}
  else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
  else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):shown.cost_state==='unpriced'?'费用待核对':Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
  else{
@@ -284,8 +289,7 @@ function shotSpan(ids,shots){
 
 function jobsTab(data){
  const {jobs,nameOf,now,base,name}=data;
- const recorded=new Set(jobs.clips.map(clip=>clip.job_id));
- const originals=(data.originals?.items??[]).filter(job=>!recorded.has(job.job_id));
+ const originals=data.originals?.items??[];
  const note=[data.why,data.originals?.error,data.originals?.next?'失败原单只读到最近一页，更早记录未读全':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('');
  const reset=data.originals?.error?' data-live-reset="originals-unavailable"':'';
  if(!jobs.clips.length&&!originals.length)return `<div data-live-part="wb" data-live="video" data-live-every="30"${reset}>${note||'<p class="wnote">还没有生成任务</p>'}</div>`;

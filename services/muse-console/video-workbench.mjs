@@ -426,11 +426,15 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  return rows;
 }
 
-async function failedOriginals(source,cookie,name){
- // Older injected sources provide clip records only; the gateway-backed source always provides this read.
- if(!source.failedJobs)return {items:[],next:null,error:null};
- try{return {...await source.failedJobs(cookie,name),error:null};}
- catch(error){if(error?.name!=='SourceError')throw error;return {items:[],next:null,error:'失败原单暂时读不到，请稍后刷新'};}
+async function failedOriginals(source,cookie,name,{viewer,project,episode,clips}){
+ // A job label and episode number cannot identify an unrecorded clip's project or shot.
+ if(!source.failedJobs)return {items:[],next:null,error:null,incomplete:false};
+ try{
+  const page=await source.failedJobs(cookie,name),episodes=new Set(project.episodes.map(item=>item.id));
+  const recorded=new Set(clips.filter(clip=>clip.entrance==='ours'&&clip.account===viewer&&clip.project_id===project.id&&episodes.has(clip.episode_id)).map(clip=>clip.job_id));
+  const items=page.items.filter(job=>!recorded.has(job.job_id)&&(!episode||!Number.isSafeInteger(job.episode)||job.episode<1||job.episode===episode.number));
+  return {...page,items,error:null,incomplete:!!page.next};
+ }catch(error){if(error?.name!=='SourceError')throw error;return {items:[],next:null,incomplete:false,error:'失败原单暂时读不到，请稍后刷新'};}
 }
 
 /**
@@ -440,7 +444,7 @@ async function failedOriginals(source,cookie,name){
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
  */
 export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true,now}){
- const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null},jobs:{clips:[],places:new Map(),byId:new Map()}};
+ const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()}};
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
  if(!source){out.error='视频项目还没开';return out;}
  let full;
@@ -463,7 +467,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,span:places.length?places.length===1?String(places[0]):places[0]+'–'+places.at(-1):null,n:out.jobs.byId.get(clip.id)?.n??null});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
-  out.originals=await failedOriginals(source,cookie,name);
+  out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,clips:out.jobs.clips});
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);
   out.thumbs=await sign(refs,'thumb');
   return out;
@@ -473,7 +477,9 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  try{[out.episode,out.clips]=await Promise.all([source.episode(cookie,summary.id),source.clips(cookie,{episode:summary.id})]);}
  catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);out.episode=null;out.clips=[];return out;}
  out.clips=await clipsWithProgress(source,cookie,viewer,full.id,summary.id,now,out.clips);
- if(!out.clips.length)out.originals=await failedOriginals(source,cookie,name);
+ const recordedShots=new Set(out.clips.filter(clip=>clip.project_id===full.id&&clip.episode_id===out.episode.id).flatMap(clip=>clip.shots??[]));
+ if(out.episode.shots.some(shot=>!shot.chosen_clip&&!shot.latest&&!shot.clips&&!recordedShots.has(shot.id)))
+  out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,episode:out.episode,clips:out.clips});
  const refs=[...out.episode.shots.flatMap(shot=>shot.assets??[]),...out.clips.flatMap(clip=>clip.assets??[])].map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref).filter(Boolean);
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
