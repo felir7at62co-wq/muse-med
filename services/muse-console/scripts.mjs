@@ -340,7 +340,14 @@ export function parseShellInfo(text){
 // Episode files are `第N集.md` with the number padded to three digits or not padded at all.
 const orderOf=name=>{const match=/^第(\d{1,5})集\.md$/.exec(name);return match&&Number(match[1])>0?Number(match[1]):null;};
 const plainDir=path=>{try{const stat=lstatSync(path);return stat.isDirectory()&&!stat.isSymbolicLink()?stat:null;}catch{return null;}};
-const newest=(path,since)=>{let latest=since;try{for(const name of readdirSync(path)){try{latest=Math.max(latest,lstatSync(join(path,name)).mtimeMs);}catch{/* removed while listing: its folder time already changed */}}}catch{/* unreadable folder: keep the folder time */}return latest;};
+// The newest time among the folder's own entries and those of its `episodes/` folder.
+const newest=(path,since)=>{
+ let latest=since;
+ for(const dir of [path,join(path,'episodes')]){
+  try{for(const name of readdirSync(dir)){try{latest=Math.max(latest,lstatSync(join(dir,name)).mtimeMs);}catch{/* removed while listing: its folder time already changed */}}}catch{/* unreadable or absent folder: keep the time so far */}
+ }
+ return latest;
+};
 function readSmall(path,max){
  let stat;
  try{stat=lstatSync(path);}catch{return null;}
@@ -350,7 +357,7 @@ function readSmall(path,max){
 }
 
 /**
- * Read-only view of the folder library `<root>/<剧名>/{说明.json|README.md,第N集.md}`.
+ * Read-only view of the folder library `<root>/<剧名>/{说明.json|README.md,第N集.md}`, whose `第N集.md` may instead be in the drama's `episodes/` folder when none is at the top.
  * @param {{root:string,now?:()=>number,ttlMs?:number,maxDramas?:number,shell?:boolean}} options Library root, clock, cache lifetime (default 10 minutes), cap on listed dramas, and whether this is the 剧壳 import folder (its `说明.json` follows `parseShellInfo`, files may be up to 2 MB, no README fallback).
  * @returns {{list:()=>{folder:string,info:object|null,mtime:number}[],orders:(folder:string)=>number[]|null,episodes:(folder:string,from:number,count:number)=>{order:number,title:string,content:string,chars:number}[]|null}} `list` reads only the first level (directories, no symlinks, no dot names) and is cached, newest first; `orders` returns the usable episode numbers (regular files up to 200 KB); `episodes` returns up to 20 episodes with order >= from, read on demand (unreadable files are skipped). Unknown folder names give null.
  */
@@ -380,14 +387,19 @@ export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=20
   if(!known(folder))return null;
   return [...files(folder).keys()].sort((a,b)=>a-b);
  }
- // Order to file name; when both `第1集.md` and `第001集.md` exist, the padded name wins.
- function files(folder){
-  const usable=name=>{try{const stat=lstatSync(join(root,folder,name));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=episodeMax;}catch{return false;}};
+ // Order to file path inside the folder, from `sub` ('' is the folder itself); when both `第1集.md` and `第001集.md` exist, the padded name wins.
+ function filesIn(folder,sub){
+  const usable=path=>{try{const stat=lstatSync(join(root,folder,path));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=episodeMax;}catch{return false;}};
   const map=new Map();
   let names=[];
-  try{names=readdirSync(join(root,folder));}catch{return map;}
-  for(const name of names){const order=orderOf(name);if(order!==null&&usable(name)&&(map.get(order)?.length??0)<name.length)map.set(order,name);}
+  try{names=readdirSync(join(root,folder,sub));}catch{return map;}
+  for(const name of names){const order=orderOf(name),path=join(sub,name);if(order!==null&&usable(path)&&(map.get(order)?.length??0)<path.length)map.set(order,path);}
   return map;
+ }
+ // The episodes sit at the top of the folder, or in its `episodes/` folder when there are none at the top; a whole-drama file beside them is not read.
+ function files(folder){
+  const top=filesIn(folder,'');
+  return top.size||!plainDir(join(root,folder,'episodes'))?top:filesIn(folder,'episodes');
  }
  function episodes(folder,from,count){
   if(!known(folder))return null;

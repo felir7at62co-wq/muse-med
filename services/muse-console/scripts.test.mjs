@@ -47,6 +47,28 @@ function folders(){
  return {root,outside};
 }
 
+test('a folder with no episode file at the top is read from its episodes folder, and the whole-drama file beside them is left alone',()=>{
+ const root=tmp();
+ try{
+  mkdirSync(join(root,'甲','episodes'),{recursive:true});
+  writeFileSync(join(root,'甲','《甲》第1-2集.md'),'合订本'.repeat(20));
+  writeFileSync(join(root,'甲','episodes','第1集.md'),'一');writeFileSync(join(root,'甲','episodes','第002集.md'),'二二');
+  mkdirSync(join(root,'乙','episodes'),{recursive:true});
+  writeFileSync(join(root,'乙','第1集.md'),'顶层');writeFileSync(join(root,'乙','episodes','第1集.md'),'子目录');writeFileSync(join(root,'乙','episodes','第2集.md'),'子目录二');
+  mkdirSync(join(root,'丙'));writeFileSync(join(root,'丙','《丙》第1-2集.md'),'只有合订本');
+  const lib=createFolderLibrary({root});
+  assert.deepEqual(lib.orders('甲'),[1,2]);
+  assert.deepEqual(lib.episodes('甲',0,20).map(item=>[item.order,item.content]),[[1,'一'],[2,'二二']]);
+  assert.deepEqual(lib.orders('乙'),[1],'what is at the top wins whole; the two folders are never mixed');
+  assert.equal(lib.episodes('乙',0,20)[0].content,'顶层');
+  assert.deepEqual(lib.orders('丙'),[],'a whole-drama file alone is no episode');
+  // A change inside episodes/ moves the folder's time, so the next copy reads it again.
+  const later=new Date(Date.now()+3_600_000);
+  utimesSync(join(root,'甲','episodes','第1集.md'),later,later);
+  assert.ok(createFolderLibrary({root}).list().find(row=>row.folder==='甲').mtime>=later.getTime()-1000);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('folder library lists first level only, caches, and reads episodes safely',()=>{
  const {root,outside}=folders();
  try{
