@@ -494,7 +494,9 @@ it.each([
   const paidWrites = () => f.requests.filter(request => request.method === 'PUT').length
   const requested = plans.slice(0, 4)
   for (const partial of [plans.slice(0, 1), plans.slice(0, 3), plans.slice(0, 5)]) {
-    expect((await submit(partial)).isError).toBe(true)
+    const blocked = await submit(partial)
+    expect(blocked.isError).toBe(true)
+    expect(JSON.stringify(blocked.content)).toContain('整批')
   }
   expect(ask).not.toHaveBeenCalled()
   expect(paidWrites()).toBe(0)
@@ -509,6 +511,11 @@ it.each([
   expect(ask).toHaveBeenCalledTimes(1)
   expect(paidWrites()).toBe(writes)
   await submit(requested)
+  if (writes) {
+    const mixed = await submit([plans[0]!, plans[4]!])
+    expect(mixed.value).toMatchObject({ next: expect.stringContaining('105'),
+      results: [{ put_sent: false }, { put_sent: false, recorded: false }] })
+  }
   await submit(plans.slice(4))
   expect(ask).toHaveBeenCalledTimes(1)
   expect(paidWrites()).toBe(writes)
