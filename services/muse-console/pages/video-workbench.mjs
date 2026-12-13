@@ -49,8 +49,9 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的
 
 /**
  * The page body.
- * @param {object} data `{base, name, tab, stage, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, jobs, error, nameOf, now}`:
- *  console path prefix, drama title, view (`video|jobs`), the drama's step (`stageOfRow`, or null), the viewer's form token
+ * @param {object} data `{base, name, tab, projectVisible, stage, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, jobs, error, nameOf, now}`:
+ *  console path prefix, drama title, view (`video|jobs`), whether the current gateway or scoped local records authorize the project name,
+ *  the drama's step (`stageOfRow`, or null), the viewer's form token
  *  and account, the video project (null when the drama has none), the shown episode with its shots, its clips with their
  *  trace, card items by asset name, signed picture links by result reference, the viewer's own money
  *  (`{left_fen,total_fen}` or null), the confirmation of one shot (`{shot, job, assets?, quote?, why?, requestId?}` or null), a
@@ -60,13 +61,18 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的
  */
 export function workbenchBody(data){
  const {base,name,tab,stage,me,row=null,edit=null}=data;
- const tabs=seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
-  {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成');
- const main=data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
- const content=tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`;
- const unavailable=data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
- return `<style>${WORKBENCH_CSS}</style>${projectHead({base,name,tab:'video',stage,me,row,edit})}<div class="wb">
-${unavailable?`<div data-live-part="wb" data-live="video" data-live-every="30" data-live-reset="unavailable">${content}</div>`:content}</div>`;
+ const visible=data.projectVisible===true;
+ const title=visible?(row?.label??name)+' · 视频生成 · Muse 管理台':'视频生成 · Muse 管理台';
+ const head=visible?projectHead({base,name,tab:'video',stage,me,row,edit}):`<div class="head"><h1>视频生成</h1><span class="sp"></span><a class="btn" href="${escape(base+'/projects')}">回项目</a></div>`;
+ const tabs=visible?seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
+  {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成'):'';
+ const main=!visible||data.error?`<p class="wnote" role="alert">${escape(data.error??'当前没有可读取的视频项目')}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
+ const content=visible&&tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`${tabs?`<div class="wbar">${tabs}</div>`:''}${main}`;
+ const unavailable=!visible||data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
+ const making=!unavailable&&(tab==='jobs'?data.jobs.clips.some(clip=>MAKING.includes(clip.state)):(data.episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state)));
+ const reset=unavailable?'unavailable':tab==='jobs'&&data.originals?.error?'originals-unavailable':null;
+ const dialogs=!unavailable&&tab==='video'?confirmVeil(data)+receiptVeil(data):'';
+ return `<style>${WORKBENCH_CSS}</style><div class="wb"><div data-live-part="wb" data-live="video" data-live-every="${making?4:30}" data-workbench-visible="${visible}" data-workbench-title="${escape(title)}"${reset?` data-live-reset="${reset}"`:''}><div data-key="workbench-head" data-live-keep>${head}</div>${content}</div>${dialogs}</div>`;
 }
 
 // ---- 视频 ----
@@ -77,7 +83,6 @@ function videoTab(data){
  if(!episodes.length)return `<div class="wbar"><!--tabs--></div><p class="wnote">还没有分集</p>`;
  const summary=episodes.find(item=>item.id===episode?.id);
  const spent=clips.filter(clip=>clip.entrance==='ours').reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
- const making=(episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state));
  const versions=versionsByShot(clips),incomplete=new Set((episode?.shots??[]).filter(shot=>historyIncomplete(shot,versions.get(shot.id)??[])).map(shot=>shot.id));
  for(const id of incomplete)versions.set(id,(versions.get(id)??[]).map(clip=>({...clip,n:null})));
  const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error||data.originals?.incomplete?'已登记片段':'本集'} <b>${fen(spent)}</b></span></span>`:'';
@@ -90,8 +95,8 @@ function videoTab(data){
  for(const id of incomplete)for(const clip of versions.get(id)??[])numbered.set(clip.id,clip);
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
- return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
-<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?`<p class="wnote bad" role="status">${data.originals.items.some(job=>!job.clip_target)?'失败原单与本集镜头的对应关系未核实，请在生成任务核对':'有失败原单尚未登记片段，请在生成任务核对'}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
+ return `<div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?`<p class="wnote bad" role="status">${data.originals.items.some(job=>!job.clip_target)?'失败原单与本集镜头的对应关系未核实，请在生成任务核对':'有失败原单尚未登记片段，请在生成任务核对'}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
@@ -309,8 +314,7 @@ function jobsTab(data){
  const unresolved=jobs.clips.some(clip=>Object.hasOwn(clip,'originalState')&&!['queued','running'].includes(clip.originalState));
  const note=[data.why,data.originals?.error,data.originals?.next?'原单只读到最近一页，更早记录未读全':null,
   unresolved?'状态未核实时，打开溯源复制原单号，在 Muse Bot 主理人中按号查询；查询不会重新出片或扣费。':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('');
- const reset=data.originals?.error?' data-live-reset="originals-unavailable"':'';
- if(!jobs.clips.length&&!originals.length)return `<div data-live-part="wb" data-live="video" data-live-every="30"${reset}>${note||'<p class="wnote">还没有生成任务</p>'}</div>`;
+ if(!jobs.clips.length&&!originals.length)return note||'<p class="wnote">还没有生成任务</p>';
  const rows=jobs.clips.map(clip=>{
   const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
   const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
@@ -327,9 +331,8 @@ function jobsTab(data){
   const place=jobs.places.get(job.job_id),at=place?`${escape(place.episode)} · ${escape(place.span)}<br><span class="wmiss">片段未登记</span>`:`${Number.isSafeInteger(job.episode)?job.episode+' · ':''}<span class="wmiss">片段未读到</span>`;
   return `<tr data-key="original-${escape(job.job_id)}"><td>${escape(when(Date.parse(job.finished_at??job.started_at),now))}</td><td>${escape(nameOf(data.viewer))}</td><td><span class="wtag us">我们</span></td><td>${at}</td><td>${escape(modelName(job.model))}</td><td class="num">—</td><td><span class="bad">没出来</span></td><td class="num">${escape(paid)}</td><td><div style="min-width:240px;max-width:320px;white-space:normal;overflow-wrap:anywhere">${escape(job.error?.text??'原单失败，未读到失败原因')}<br><span class="mono">${escape(job.job_id)}</span></div></td></tr>`;
  }).join('');
- const making=jobs.clips.some(clip=>MAKING.includes(clip.state));
  const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined);}).join('');
- return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"${reset}>${note}<div class="wscroll"><table class="wtable"><thead><tr><th>时间</th><th>人</th><th>入口</th><th>集 · 镜</th><th>模型</th><th class="num">秒</th><th>状态</th><th class="num">花费</th><th></th></tr></thead><tbody>${rows}${originalRows}</tbody></table></div>${traces}</div>`;
+ return `${note}<div class="wscroll"><table class="wtable"><thead><tr><th>时间</th><th>人</th><th>入口</th><th>集 · 镜</th><th>模型</th><th class="num">秒</th><th>状态</th><th class="num">花费</th><th></th></tr></thead><tbody>${rows}${originalRows}</tbody></table></div>${traces}`;
 }
 
 /** Styles of the workbench page, inlined after the console's shared styles. */

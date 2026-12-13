@@ -172,6 +172,40 @@ async function serve({now=Date.now,videoProjects=gatewayFake()}={}){
 }
 const HREF='/console/workbench?p='+encodeURIComponent(NAME);
 
+test('unreadable and unregistered project URLs show a neutral workbench without echoing their names',async t=>{
+ for(const scenario of ['revoked','other-viewer','unregistered'])await t.test(scenario,async()=>{
+  const app=await serve();
+  try{
+   const who=scenario==='other-viewer'?'d':'c';
+   const name=scenario==='unregistered'?'M06-unverified-URL-name':NAME;
+   app.videoProjects.projects=async()=>{if(scenario==='revoked')throw new SourceError('forbidden',403);return [];};
+   const url='/console/workbench?'+new URLSearchParams({p:name,ep:'1',confirm:S(4)});
+   for(const partial of [false,true]){
+    const response=await app.page(who,url+(partial?'&part=wb':'')),html=await response.text();
+    assert.equal(response.status,200);assert.doesNotMatch(html,new RegExp(name));assert(!html.includes(encodeURIComponent(name)));
+    assert.match(html,/href="\/console\/projects"[^>]*>回项目<\/a>/);
+    assert.match(html,/data-workbench-visible="false"/);assert.match(html,/data-workbench-title="视频生成 · Muse 管理台"/);
+    assert.doesNotMatch(html,/aria-label="项目"|<article class="vc|<video\b|wconfirm"|wreceipt"/);
+    if(!partial)assert.match(html,/<title>视频生成 · Muse 管理台<\/title>/);
+   }
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit'||call[0]==='quote').length,0);
+  }finally{await app.close();}
+ });
+});
+
+test('a locally authorized asset project without videos retains its legitimate start page and partial read',async()=>{
+ const app=await serve();
+ try{
+  app.videoProjects.projects=async()=>[];
+  for(const partial of [false,true]){
+   const html=await (await app.page('c',HREF+(partial?'&part=wb':''))).text();
+   assert.match(html,new RegExp(NAME));assert.match(html,/data-workbench-visible="true"/);
+   assert.match(html,/aria-label="项目"/);assert.match(html,/当前没有可读取的视频项目/);
+   assert.doesNotMatch(html,/<article class="vc|name="op" value="generate"/);
+  }
+ }finally{await app.close();}
+});
+
 test('视频 shows each shot as one card: prompt, video with versions and every state in the box, parameters and assets',async()=>{
  const app=await serve();
  try{
@@ -314,7 +348,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
 test('a finished 剧变 clip shows 在剧变 in the box and opens through the console address',()=>{
  const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:1,done:1,making:0,failed:0,seconds:5}]};
  const done={...clip(7,{entrance:'jubian',via:'muse',job_id:null,jubian:{task_id:'9',script_id:'42'},media:null,cost_fen:1434,cost_state:'exact'})};
- const html=workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots:[shot(1,{chosen_clip:C(7)})]},clips:[done],
+ const html=workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots:[shot(1,{chosen_clip:C(7)})]},clips:[done],
   assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
  assert.match(html,/<a class="vst vgo" href="\/console\/workbench\/clip\?id=cl_0000000000000007" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"><\/i><b>在剧变<\/b>/);
  assert.match(html,/第 1 版 · 剧变实付 ¥14.34/);
@@ -1038,7 +1072,7 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  const clips=cases.map(({state,cost_state,cost_fen},index)=>clip(index+1,{
   shots:[shots[index].id],entrance:'jubian',jubian:{task_id:String(index+1)},state,cost_state,cost_fen,media:null,
  }));
- const html=workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips,
+ const html=workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips,
   assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
  assert.deepEqual([...html.matchAll(/<span class="wcost">([^<]*)<\/span>/g)].map(match=>match[1]),cases.map(item=>item.card));
  assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
@@ -1048,7 +1082,7 @@ test('出视频 says which shot goes without an asset picture, and still offers 
  const project={id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:3,done:0,making:0,failed:0,seconds:15}]};
  const shots=[shot(1),shot(2,{assets:[]}),shot(3,{assets:[{asset:'沈知意',version:2},{asset:'婚房',version:1}]})];
  const assets=new Map([['沈知意',{name:'沈知意',picked:2,versions:[{n:2,state:'done',ref:'go_a'}]}],['婚房',{name:'婚房',versions:[]}]]);
- const dialog=n=>workbenchBody({base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips:[],assets,thumbs:new Map(),me:null,
+ const dialog=n=>workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips:[],assets,thumbs:new Map(),me:null,
   confirm:{shot:S(n),seconds:5,job:{model:'m'},quote:{fen:100},requestId:'wb-1'},why:null,nameOf:id=>id,now:0});
  assert.doesNotMatch(dialog(1),/class="wbare"/,'a shot whose assets all have a picture says nothing');
  assert.match(dialog(2),/<p class="wbare">第 2 镜没挂资产图<\/p>/);
@@ -1057,7 +1091,7 @@ test('出视频 says which shot goes without an asset picture, and still offers 
 });
 
 test('a drama without a readable video project says so, and links visible videos outside one when there are any',()=>{
- const body=overviewVideos=>workbenchBody({base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,
+ const body=overviewVideos=>workbenchBody({projectVisible:true,base:'/console',name:'剧 A',tab:'video',csrf:'t',viewer:'u3',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,
   jobs:{clips:[],places:new Map(),byId:new Map()},error:null,nameOf:()=>null,now:0,overviewVideos});
  assert.match(body(2),/当前没有可读取的视频项目。直接生成的 2 条视频没有排进分集和镜头。 <a href="\/console\/project\?p=%E5%89%A7%20A&amp;view=overview">去看这些视频<\/a>/);
  for(const none of [body(0),body(undefined)]){

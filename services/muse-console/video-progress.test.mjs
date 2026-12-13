@@ -23,7 +23,7 @@ function view(clips,respond){
  const source={...gateway,projects:async()=>[project],project:async()=>project,episode,clips:async()=>clips};
  return {calls,project,async render(viewer='a',tab='video',now,cookie=viewer){
   const data=await workbenchData({source,name,viewer,cookie,tab,now,money:false,cards:[],sign:async()=>new Map()});
-  return workbenchBody({...data,base:'/console',nameOf:id=>id,now:61000,csrf:'fake'});
+  return workbenchBody({...data,projectVisible:!!data.project&&!data.error,base:'/console',nameOf:id=>id,now:61000,csrf:'fake'});
  }};
 }
 
