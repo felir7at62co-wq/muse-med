@@ -866,6 +866,47 @@ test('重新报价 uses a fresh GET read with the selected seconds, recovering a
  });
 });
 
+test('a changed form duration cannot spend the old price while an independent old confirmation remains valid',async()=>{
+ const app=await serve(),received=[],quotes=[];
+ try{
+  app.videoProjects.quote=async(_,job)=>{quotes.push(job.duration_sec);return {model:MODEL,fen:job.duration_sec===6?37:47};};
+  app.videoProjects.submit=async(_,job)=>{received.push(job);return {job_id:'gj_'+hex(99),state:'queued'};};
+  const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4)+'&seconds=6')).text();
+  const fields={op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1],seconds:'7'};
+  const refused=await app.post('c',fields);assert.equal(refused.status,303);assert.equal(received.length,0);assert.deepEqual(quotes,[6]);
+  assert.equal(new URL(refused.headers.get('location'),'https://muse.test').searchParams.get('seconds'),'7');
+  const notice=await (await app.page('c',refused.headers.get('location'))).text();assert.match(notice,/时长已更改，请先查看费用再确认/);assert.doesNotMatch(notice,/name="op" value="generate"/);
+  await app.post('c',{...fields,seconds:'6'});assert.equal(received.length,1);assert.equal(received[0].duration_sec,6);assert.equal(received[0].expected_quote_fen,37);
+ }finally{await app.close();}
+});
+
+test('a legal generation default is confirmed as quoted and an attempted form only recovers its original fields',async()=>{
+ const app=await serve(),received=[];
+ try{
+  app.videoProjects.submit=async(_,job)=>{received.push(job);return {job_id:'gj_'+hex(97),state:'queued'};};
+  const {fields}=await confirmation(app);
+  await app.post('c',{...fields,seconds:'5'});assert.equal(received.length,1);assert.equal(received[0].duration_sec,5);assert.equal(received[0].receipt_only,undefined);
+  await app.post('c',{...fields,seconds:'7'});assert.equal(received.length,2);assert.equal(received[1].duration_sec,5);assert.equal(received[1].receipt_only,true);
+  assert.equal(received[1].request_id,received[0].request_id);assert.equal(received[1].expected_quote_fen,received[0].expected_quote_fen);
+ }finally{await app.close();}
+});
+
+test('a quoted form reprices by redirecting without exposing its token or submitting, then confirms the newly read fee',async()=>{
+ const app=await serve(),received=[],quotes=[];
+ try{
+  app.videoProjects.quote=async(_,job)=>{quotes.push(job.duration_sec);return {model:MODEL,fen:job.duration_sec===6?37:47};};
+  app.videoProjects.submit=async(_,job)=>{received.push(job);return {job_id:'gj_'+hex(98),state:'queued'};};
+  const first=await (await app.page('c',HREF+'&ep=1&confirm='+S(4)+'&seconds=6')).text();
+  const fields={op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(first)[1],seconds:'7'};
+  const denied=await app.post('c',{...fields,requote:'1',csrf:'invalid'});assert.equal(denied.status,403);assert.deepEqual(quotes,[6]);
+  const next=await app.post('c',{...fields,requote:'1'});assert.equal(next.status,303);assert.deepEqual(quotes,[6]);assert.equal(received.length,0);
+  const address=next.headers.get('location');assert.doesNotMatch(address,/csrf|request_id/);assert.equal(new URL(address,'https://muse.test').searchParams.get('seconds'),'7');
+  const html=await (await app.page('c',address)).text();assert.deepEqual(quotes,[6,7]);assert.match(html,/¥0\.47/);
+  const request_id=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
+  await app.post('c',{...fields,request_id});assert.equal(received.length,1);assert.equal(received[0].duration_sec,7);assert.equal(received[0].expected_quote_fen,47);
+ }finally{await app.close();}
+});
+
 test('a gateway repricing after the last check preserves its reason and revokes the rejected confirmation',async()=>{
  const app=await serve();
  try{

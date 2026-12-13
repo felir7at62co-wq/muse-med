@@ -240,13 +240,13 @@ function confirmVeil(data){
  const quote=confirm.quote;
  const references=confirm.assets?.map(item=>`${item.asset} · ${item.version==null?'未绑定图片':`第 ${item.version} 版`}`).join('、');
  const durations=confirm.durations??[],value=confirm.requestedSeconds;
+ const mayConfirm=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain),formId=mayConfirm?'wgenerate-'+shot.id:null;
  const options=(durations.includes(value)?'':`<option value="" selected disabled>${value===undefined?'选择秒数':escape(sec(value))+' · 请改选'}</option>`)+durations.map(seconds=>`<option value="${seconds}"${seconds===value?' selected':''}>${seconds} 秒</option>`).join('');
  const query=`<input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="confirm" value="${shot.id}">`;
- const duration=durations.length?`<form id="wquote-${shot.id}" class="wduration" method="get" action="${escape(base)}/workbench">${query}<select name="seconds" required aria-label="生成时长">${options}</select><button class="btn sm">${confirm.why?'重新报价':'查看费用'}</button></form>`:escape(sec(value));
+ const duration=durations.length?(formId?`<div class="wduration"><select name="seconds" form="${formId}" required aria-label="生成时长">${options}</select><button class="btn sm" type="submit" form="${formId}" name="requote" value="1">查看费用</button></div>`:`<form id="wquote-${shot.id}" class="wduration" method="get" action="${escape(base)}/workbench">${query}<select name="seconds" required aria-label="生成时长">${options}</select><button class="btn sm">${confirm.why?'重新报价':'查看费用'}</button></form>`):escape(sec(value));
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
 <dt>生成时长</dt><dd>${duration}</dd><dt>模型支持</dt><dd>${escape(confirm.durationLimit??'暂不可核实')}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
- const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
-  ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
+ const form=mayConfirm?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId,formId},'确认'):'';
  const retry=confirm.why&&!durations.length?`<form method="get" action="${escape(base)}/workbench">${query}${value===undefined?'':`<input type="hidden" name="seconds" value="${escape(String(value))}">`}<button class="btn">重新读取</button></form>`:'';
  const bare=confirm.why?'':bareNote(shot,index,data.assets);
  return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
@@ -260,8 +260,8 @@ function bareNote(shot,index,items){
  return without.length?`第 ${index+1} 镜的${without.map(asset=>`「${asset}」`).join('')}还没有图`:'';
 }
 
-function generateForm(data,{episode,shot,rev,requestId},label){
- return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode}"><input type="hidden" name="shot" value="${shot}"><input type="hidden" name="rev" value="${rev}"><input type="hidden" name="request_id" value="${escape(requestId)}"><button class="btn go">${label}</button></form>`;
+function generateForm(data,{episode,shot,rev,requestId,formId},label){
+ return `<form${formId?` id="${formId}"`:''} method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode}"><input type="hidden" name="shot" value="${shot}"><input type="hidden" name="rev" value="${rev}"><input type="hidden" name="request_id" value="${escape(requestId)}"><button class="btn go">${label}</button></form>`;
 }
 
 function receiptVeil(data){

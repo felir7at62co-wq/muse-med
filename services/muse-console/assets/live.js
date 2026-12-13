@@ -208,7 +208,7 @@
    let accessChanged=false;
    if(region.name==='wb'){
     accessChanged=incoming.dataset.workbenchVisible!==undefined&&incoming.dataset.workbenchVisible!==region.el.dataset.workbenchVisible;
-    const confirmation=document.querySelector('.wveil[aria-labelledby="wconfirm"] form');
+    const confirmation=document.querySelector('.wveil[aria-labelledby="wconfirm"] form[method="post"] input[name="op"][value="generate"]')?.form;
     if(accessChanged||incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset')||confirmation&&!canConfirm(incoming,confirmation))dismissConfirmations();
     if(accessChanged)document.title=incoming.dataset.workbenchTitle;
    }
@@ -299,12 +299,31 @@
   }catch{/* offline for now: the next minute asks again */}
  }
  function stop(){stopped=true;clearTimeout(timer);clearInterval(polling);stream?.close();stream=null;}
+ function quotedDuration(form){
+  const select=form.closest('.wveil[aria-labelledby="wconfirm"]')?.querySelector('.wduration select[name="seconds"]');
+  return !select||select.value===[...select.options].find(option=>option.defaultSelected)?.value;
+ }
+ function durationChanged(form){
+  const dialog=form.closest('.wveil[aria-labelledby="wconfirm"]'),changed=!quotedDuration(form);
+  let notice=dialog.querySelector('[data-quote-notice]');
+  if(changed&&!notice){notice=document.createElement('p');notice.className='wwhy';notice.dataset.quoteNotice='';notice.setAttribute('role','alert');notice.textContent='时长已更改，显示的费用尚未更新，请先查看费用';dialog.querySelector('.acts').before(notice);}
+  if(notice)notice.hidden=!changed;
+  for(const button of form.querySelectorAll('button'))button.disabled=changed||form.getAttribute('aria-busy')==='true';
+  return changed;
+ }
+ document.addEventListener('change',event=>{
+  if(!event.target.matches('.wveil[aria-labelledby="wconfirm"] .wduration select[name="seconds"]'))return;
+  const form=event.target.closest('.wveil').querySelector('form[method="post"] input[name="op"][value="generate"]')?.form;
+  if(form)durationChanged(form);
+ });
  document.addEventListener('submit',async event=>{
   const form=event.target;
   if(form===approved){approved=null;return;}
   if(form.tagName!=='FORM'||!form.closest('.wveil[aria-labelledby="wconfirm"]')||form.querySelector('input[name="op"]')?.value!=='generate')return;
+  if(event.submitter?.name==='requote')return;
   event.preventDefault();
   if(stopped||checking)return;
+  if(durationChanged(form))return;
   const started=epoch,submitter=event.submitter;checking=true;
   if(submitter)submitter.disabled=true;
   form.setAttribute('aria-busy','true');
@@ -324,6 +343,7 @@
     dismissConfirmations();applyRegions(template,regions,new Map());return;
    }
    if(!form.isConnected)return;
+   if(durationChanged(form))return;
    if(submitter)submitter.disabled=false;
    approved=form;
    try{form.requestSubmit(submitter?.form===form?submitter:undefined);}finally{approved=null;}

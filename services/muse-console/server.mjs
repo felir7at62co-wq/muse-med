@@ -1084,6 +1084,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const source=sources.videoProjects,op=form.get('op'),name=(form.get('p')??'').trim().slice(0,100),ep=/^\d{1,4}$/.test(form.get('ep')??'')?Number(form.get('ep')):undefined,shot=form.get('shot')??'';
   if(!source||!name||!/^sh_[0-9a-f]{16}$/.test(shot)||!['choose','edit','generate'].includes(op))throw status('invalid_workbench',400);
   const back=(view={})=>workbenchHref(base,name,{ep,...view});
+  if(op==='generate'&&form.get('requote')==='1'){
+   redirect(res,back({confirm:shot,seconds:Number(form.get('seconds'))}));return;
+  }
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
   const confirmAgain=text=>redirect(res,back({confirm:shot,seconds:checking?.saved.seconds,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
@@ -1102,6 +1105,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      confirmAgain('这份确认已过期，请查看现在的参数和报价');return;
     }
     if(String(saved.rev)!==form.get('rev')){confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;}
+    if(!saved.attempted&&form.has('seconds')&&Number(form.get('seconds'))!==saved.job.duration_sec){
+     redirect(res,back({confirm:shot,seconds:Number(form.get('seconds')),note:keepNote(ctx,'时长已更改，请先查看费用再确认')}));return;
+    }
     if(!saved.attempted){
      checking={requestId,saved};
      // Check before pricing and again after its wait; no awaited price read may follow the final input/permission read.
