@@ -1,12 +1,6 @@
 /**
- * The generation MCP door (`POST /api/muse/mcp`): Muse's generation service for any agent a person connected by signing
- * in (agent-oauth.mjs). Owner, 12-11: generation moves to the server and opens over MCP, so every agent uses the same door
- * and a server update needs no client release. This first step is read-only: models and prices, the person's own jobs and
- * outputs, and their money. Nothing here submits a generation or moves money.
- *
- * Tools only: their names, parameters and descriptions live in `TOOLS` below and clients read them on connect. Each tool
- * answers through the same code as the HTTP route of the same name (`relay.read`, `credit.me`), so the door adds no second
- * set of permissions, limits or figures.
+ * Read-only MCP (`POST /api/muse/mcp`). The gateway contributes only services enabled at this site. Each connection
+ * sees the instructions and tools its owner approved. Generation reads still use `relay.read` and `credit.me`.
  *
  * The wire follows the MCP specification (modelcontextprotocol.io), Streamable HTTP with plain JSON answers:
  *   * a request answers `application/json`; a notification answers 202 with no body; GET and DELETE answer 405, the
@@ -22,7 +16,7 @@
  * saying why, and the 401 names where an agent signs in (agent-oauth.mjs `doorChallenge`). An `Origin` header that is not
  * this site answers 403.
  */
-import {DEFAULT_SCOPE} from './agent-access.mjs';
+import {AGENT_SCOPES,DEFAULT_SCOPE,KNOWLEDGE_SCOPE} from './agent-access.mjs';
 import {doorChallenge} from './agent-oauth.mjs';
 
 const MODERN='2026-07-28';
@@ -36,7 +30,7 @@ const LIST_TTL_MS=300000,CALLS_PER_MINUTE=120;
 const PARSE_ERROR=-32700,INVALID_REQUEST=-32600,METHOD_NOT_FOUND=-32601,INVALID_PARAMS=-32602,HEADER_MISMATCH=-32020,UNSUPPORTED_VERSION=-32022;
 
 const SERVER_INFO=Object.freeze({name:'muse-gen',title:'Muse 生成服务',version:'1.0.0'});
-/** The working method every client gets with the tool list. Clients cut long instructions (Claude Code at 4096 characters), so this stays short. */
+/** The instructions for generation reads. Clients cut long instructions (Claude Code at 4096 characters), so this stays short. */
 export const INSTRUCTIONS=[
  '这是 Muse 生成服务（出图、出视频）的门。你是某个人用飞书登录后连上来的，查到的都是这个人自己的东西。',
  '',
@@ -57,7 +51,13 @@ const JOB_STATES=['queued','running','done','failed','canceled','uncertain'],JOB
 class ToolRefusal extends Error{
  constructor(code,reason){super(code);this.code=code;this.reason=reason;}
 }
-const refuse=(code,reason)=>new ToolRefusal(code,reason);
+/**
+ * Refuse a tool call with a safe, actionable reason.
+ * @param {string} code Public error code.
+ * @param {string} reason Explanation for the caller.
+ * @returns {Error} Refusal recognized by the MCP handler.
+ */
+export const refuse=(code,reason)=>new ToolRefusal(code,reason);
 // A read's HTTP-shaped answer as a tool value: any status but 200 is a refusal with the route's own code and reason.
 const settled=outcome=>{
  if(outcome.status===200)return outcome.value;
@@ -70,7 +70,8 @@ function checked(args,schema){
  for(const key of schema.required??[])if(args[key]===undefined)throw refuse('invalid_request',`缺少参数 ${key}`);
  for(const [key,value] of Object.entries(args)){
   const rule=schema.properties[key];
-  const ok=rule.type==='string'?typeof value==='string'&&value.length<=(rule.maxLength??Infinity)&&(!rule.enum||rule.enum.includes(value))
+  const ok=rule.type==='string'?typeof value==='string'&&value.length>=(rule.minLength??0)&&value.length<=(rule.maxLength??Infinity)
+   &&(!rule.enum||rule.enum.includes(value))&&(!rule.pattern||new RegExp(rule.pattern).test(value))
    :rule.type==='integer'?Number.isSafeInteger(value)&&value>=(rule.minimum??-Infinity)&&value<=(rule.maximum??Infinity)
    :rule.type==='boolean'?typeof value==='boolean':false;
   if(!ok)throw refuse('invalid_request',`参数 ${key} 不对：${rule.description}`);
@@ -140,8 +141,28 @@ const TOOLS=[
   },
  },
 ];
-const LISTED=Object.freeze(TOOLS.map(({name,title,description,inputSchema,annotations})=>Object.freeze({name,title,description,inputSchema,annotations})));
-const BY_NAME=new Map(TOOLS.map(tool=>[tool.name,tool]));
+// Discovery and dispatch share a table. A contribution cannot reuse an existing name or inherit a different scope.
+function catalog(relay,contributions){
+ const groups=[],byName=new Map();
+ if(contributions.some(group=>group.scope===DEFAULT_SCOPE))throw Error('Extra tools cannot use the default generation scope');
+ for(const {scope,note,tools} of [...relay?.read?[{scope:DEFAULT_SCOPE,note:INSTRUCTIONS,tools:TOOLS}]:[],...contributions]){
+  if(!Object.hasOwn(AGENT_SCOPES,scope)||!tools.length)throw Error('Invalid MCP contribution');
+  const listed=tools.map(({name,title,description,inputSchema,annotations,run,scope:required=scope})=>{
+   if(byName.has(name)||required!==scope)throw Error('Duplicate MCP tool or mismatched scope: '+name);
+   byName.set(name,{scope,inputSchema,run});
+   return {name,title,description,inputSchema,annotations};
+  });
+  groups.push({scope,note,listed});
+ }
+ if(!groups.length)throw Error('The MCP door needs an enabled service');
+ const cache=contributions.length?{ttlMs:0,cacheScope:'private'}:{ttlMs:LIST_TTL_MS,cacheScope:'public'};
+ return {byName,cache,initialScope:groups[0].scope,forCaller(scopes){
+  const visible=groups.filter(group=>scopes.has(group.scope));
+  const showKnowledge=visible.some(group=>group.scope===KNOWLEDGE_SCOPE);
+  const info=showKnowledge?{...SERVER_INFO,title:visible.length>1?'Muse 生成服务与公司知识':'Muse 公司知识'}:SERVER_INFO;
+  return {info,instructions:visible.map(group=>group.note).join('\n\n'),tools:visible.flatMap(group=>group.listed)};
+ }};
+}
 
 // An `Mcp-Name` header value: plain, or `=?base64?<base64 of the UTF-8 name>?=` for names a header cannot carry.
 function headerName(value){
@@ -151,13 +172,14 @@ function headerName(value){
 
 /**
  * Create the door.
- * @param {object} options `{access, accounts, relay, credit?, publicOrigin, now?, onWarn?}`: the connection store
+ * @param {object} options `{access, accounts, relay?, credit?, publicOrigin, contributions?, now?, onWarn?}`: the connection store
  *  (agent-access.mjs `verify`), the account store, the generation relay (gen-relay.mjs `read`), the money routes
- *  (credit-http.mjs `me`; without them a balance reads null), and this site's origin.
+ *  (credit-http.mjs `me`; without them a balance reads null), this site's origin and enabled read-only contributions.
  * @returns {(request:{method:string, headers:object, body:string})=>Promise<{status:number, headers:object, body:string|null}>} The handler.
  */
-export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date.now,onWarn=()=>{}}){
- if(!access||!accounts||!relay)throw Error('The MCP door needs the agent connections, the accounts and the generation relay');
+export function createGenMcp({access,accounts,relay,credit,publicOrigin,contributions=[],now=Date.now,onWarn=()=>{}}){
+ if(!access||!accounts)throw Error('The MCP door needs the agent connections and the accounts');
+ const catalogOf=catalog(relay,contributions);
  const json={'content-type':'application/json; charset=utf-8','cache-control':'no-store'};
  const out=(status,value,extra={})=>({status,headers:{...json,...extra},body:value===null?null:JSON.stringify(value)});
  const result=(id,value)=>({jsonrpc:'2.0',id,result:value});
@@ -175,11 +197,10 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date
 
  /** Run one tool. @returns {Promise<object>} A `tools/call` result without `resultType`. @throws {Error} `unknownTool` for a name not in the table. */
  async function call(name,args,context){
-  const tool=BY_NAME.get(name);
+  const tool=catalogOf.byName.get(name);
   if(!tool)throw Object.assign(Error('Unknown tool'),{unknownTool:true});
   const failed=(code,reason)=>({content:[{type:'text',text:JSON.stringify({code,reason})}],structuredContent:{code,reason},isError:true});
-  // A tool names the scope it needs with `scope`; the read tools need the default one.
-  const scope=tool.scope??DEFAULT_SCOPE;
+  const {scope}=tool;
   if(!context.scopes.has(scope))throw Object.assign(Error('Insufficient scope'),{insufficientScope:scope});
   if(!admit(context.grantId))return failed('rate_limited','查得太快了，请过一分钟再试');
   try{
@@ -202,10 +223,10 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date
   if(headerVersion!==MODERN)return unsupported(id,String(headerVersion).slice(0,40));
   if(headerMethod!==message.method)return out(400,fault(id,HEADER_MISMATCH,'Header mismatch: the Mcp-Method header does not match the method in the body'));
   const done=value=>out(200,result(id,{resultType:'complete',...value}));
-  if(message.method==='server/discover')return done({supportedVersions:SUPPORTED,capabilities:{tools:{}},_meta:{[META_SERVER]:SERVER_INFO},instructions:INSTRUCTIONS,ttlMs:LIST_TTL_MS,cacheScope:'public'});
+  if(message.method==='server/discover')return done({supportedVersions:SUPPORTED,capabilities:{tools:{}},_meta:{[META_SERVER]:context.discovery.info},instructions:context.discovery.instructions,...catalogOf.cache});
   if(message.method==='tools/list'){
    if(params.cursor!==undefined)return out(200,fault(id,INVALID_PARAMS,'Invalid params: this list has one page and issues no cursor'));
-   return done({tools:LISTED,ttlMs:LIST_TTL_MS,cacheScope:'public'});
+   return done({tools:context.discovery.tools,...catalogOf.cache});
   }
   if(message.method==='tools/call'){
    const name=params.name;
@@ -223,12 +244,12 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date
   const id=message.id,params=plain(message.params)?message.params:{};
   if(message.method==='initialize'){
    const requested=params.protocolVersion;
-   return out(200,result(id,{protocolVersion:HANDSHAKE.includes(requested)?requested:HANDSHAKE[0],capabilities:{tools:{}},serverInfo:SERVER_INFO,instructions:INSTRUCTIONS}));
+   return out(200,result(id,{protocolVersion:HANDSHAKE.includes(requested)?requested:HANDSHAKE[0],capabilities:{tools:{}},serverInfo:context.discovery.info,instructions:context.discovery.instructions}));
   }
   if(message.method==='ping')return out(200,result(id,{}));
   if(message.method==='tools/list'){
    if(params.cursor!==undefined)return out(200,fault(id,INVALID_PARAMS,'Invalid params: this list has one page and issues no cursor'));
-   return out(200,result(id,{tools:LISTED}));
+   return out(200,result(id,{tools:context.discovery.tools}));
   }
   if(message.method==='tools/call'){
    if(typeof params.name!=='string')return out(200,fault(id,INVALID_PARAMS,'Invalid params: params.name is required'));
@@ -244,7 +265,8 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date
   const token=/^Bearer ([A-Za-z0-9_-]{1,200})$/.exec(String(headers.authorization??''))?.[1];
   const holder=token===undefined?null:access.verify(token,accounts);
   // The 401 tells an agent where to sign in (agent-oauth.mjs); it does not say why a credential was refused.
-  if(!holder)return out(401,{code:'unauthorized',reason:'还没有登录，或者登录已经失效。请在智能体里重新连接 Muse，用飞书登录。'},{'www-authenticate':doorChallenge(publicOrigin,token===undefined?{}:{error:'invalid_token'})});
+  const unauthorized=()=>out(401,{code:'unauthorized',reason:'还没有登录，或者登录已经失效。请在智能体里重新连接 Muse，用飞书登录。'},{'www-authenticate':doorChallenge(publicOrigin,{scope:catalogOf.initialScope,error:token===undefined?undefined:'invalid_token'})});
+  if(!holder)return unauthorized();
   if(method!=='POST')return {status:405,headers:{allow:'POST','cache-control':'no-store'},body:null};
   if(typeof body!=='string'||body.length>MCP_MAX_BODY)return out(413,fault(null,INVALID_REQUEST,'Request too large'));
   let message;
@@ -255,14 +277,21 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,now=Date
   if(message.id===undefined||message.id===null)return {status:202,headers:{'cache-control':'no-store'},body:null};
   if(!['string','number'].includes(typeof message.id))return out(400,fault(null,INVALID_REQUEST,'Invalid JSON-RPC request'));
   if(message.params!==undefined&&!plain(message.params))return out(400,fault(message.id,INVALID_PARAMS,'Invalid params: params must be an object'));
-  const context={grantId:holder.grantId,scopes:holder.scopes,session:{id:holder.account.id},relay,credit};
+  const context={grantId:holder.grantId,scopes:holder.scopes,account:{id:holder.account.id},session:{id:holder.account.id},relay,credit,
+   discovery:catalogOf.forCaller(holder.scopes)};
   const version=headers['mcp-protocol-version'];
   const marked=headers['mcp-method']!==undefined||message.params?._meta?.[META_VERSION]!==undefined;
   try{
-   if(message.method!=='initialize'&&(marked||version===MODERN))return await modern({...message,params:message.params??{}},headers,context);
-   // A version header this door does not know, on a request without the modern marks: neither era can serve it.
-   if(message.method!=='initialize'&&version!==undefined&&!HANDSHAKE.includes(version))return unsupported(message.id,String(version).slice(0,40));
-   return await handshake(message,context);
+   const current=message.method!=='initialize'&&(marked||version===MODERN);
+   if(!current&&message.method!=='initialize'&&version!==undefined&&!HANDSHAKE.includes(version))return unsupported(message.id,String(version).slice(0,40));
+   const answer=current?await modern({...message,params:message.params??{}},headers,context):await handshake(message,context);
+   // A private read can outlive the permission that started it. Recheck before releasing its contents.
+   const permission=message.method==='tools/call'&&catalogOf.byName.get(message.params?.name)?.scope;
+   if(permission&&permission!==DEFAULT_SCOPE&&answer.status===200){
+    const active=access.verify(token,accounts);
+    if(!active||active.grantId!==holder.grantId||active.account.id!==holder.account.id||!active.scopes.has(permission))return unauthorized();
+   }
+   return answer;
   }catch(error){
    // The connection was not allowed what this tool needs: the agent asks the person again, for that scope.
    if(error.insufficientScope)return out(403,{code:'insufficient_scope',reason:'这个连接没有被允许做这件事，请在智能体里重新连接 Muse'},{'www-authenticate':doorChallenge(publicOrigin,{error:'insufficient_scope',scope:error.insufficientScope})});

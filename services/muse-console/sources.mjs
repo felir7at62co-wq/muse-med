@@ -721,9 +721,9 @@ export function createAgentConnectionsSource({origin,cookieName,fetch:request=gl
  const when=value=>Number.isSafeInteger(value)&&value>0;
  return {
   /**
-   * The viewer's connected agents, last used first.
+   * The viewer's connected agents, last used first. Older gateways omit the scope of the grant.
    * @param {string} cookie Viewer's session cookie value.
-   * @returns {Promise<{items:{id:string,agent:string,connectedAt:number,lastUsedAt:number|null}[],mcpUrl:string|null}|null>} The connections and
+   * @returns {Promise<{items:{id:string,agent:string,scope:string|null,connectedAt:number,lastUsedAt:number|null}[],mcpUrl:string|null}|null>} The connections and
    * the door's address, or null when the door is not on or the gateway has none.
    */
   async list(cookie){
@@ -733,7 +733,7 @@ export function createAgentConnectionsSource({origin,cookieName,fetch:request=gl
    if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
    const url=typeof body.mcp_url==='string'&&/^https?:\/\/[^\s"'<>]{1,300}$/.test(body.mcp_url)?body.mcp_url:null;
    return {mcpUrl:url,items:body.items.filter(item=>record(item)&&typeof item.id==='string'&&/^[0-9a-f]{12}$/.test(item.id)&&typeof item.agent==='string'&&when(item.connected_at)).slice(0,50)
-    .map(item=>({id:item.id,agent:item.agent.slice(0,80).trim()||'智能体',connectedAt:item.connected_at,lastUsedAt:when(item.last_used_at)?item.last_used_at:null}))};
+    .map(item=>({id:item.id,agent:item.agent.slice(0,80).trim()||'智能体',scope:typeof item.scope==='string'?item.scope:null,connectedAt:item.connected_at,lastUsedAt:when(item.last_used_at)?item.last_used_at:null}))};
   },
   /**
    * Disconnect one of the viewer's agents; its credentials stop working at once.

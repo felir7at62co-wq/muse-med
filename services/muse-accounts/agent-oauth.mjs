@@ -1,5 +1,5 @@
 /**
- * How an outside agent signs in to the generation MCP door (`/api/muse/mcp`, gen-mcp.mjs): the MCP authorization flow
+ * How an outside agent signs in to the MCP door (`/api/muse/mcp`, gen-mcp.mjs): the MCP authorization flow
  * (modelcontextprotocol.io, "Authorization": OAuth 2.1 with PKCE), served by the gateway itself.
  *
  * Owner, 12-11: a person types only the door's address into the agent; the agent opens a browser page here, the person
@@ -20,7 +20,7 @@
  * for an agent live in memory: a gateway restart drops them and the agent starts over.
  */
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
-import {AGENT_SCOPES,DEFAULT_SCOPE,mayConnectAgents} from './agent-access.mjs';
+import {AGENT_SCOPES,DEFAULT_SCOPE,KNOWLEDGE_SCOPE,mayConnectAgents} from './agent-access.mjs';
 
 /** The door's path; the resource every credential is issued for is this site's origin followed by it. */
 export const MCP_PATH='/api/muse/mcp';
@@ -65,26 +65,29 @@ function sameRedirect(registered,presented){
  return !!a&&!!b&&a.loopback&&b.loopback&&a.url.hostname===b.url.hostname&&a.url.pathname===b.url.pathname&&a.url.search===b.url.search;
 }
 
-// The scopes a request is offered: the ones it asked for that exist, else the default.
-function offered(scope){
- const asked=[...new Set((scope??'').split(' '))].filter(name=>Object.hasOwn(AGENT_SCOPES,name));
- return (asked.length?asked:[DEFAULT_SCOPE]).join(' ');
+// A missing or unrecognized scope can only select the original generation reads.
+function offered(scope,enabled){
+ const asked=new Set((scope??'').split(' ').filter(name=>Object.hasOwn(AGENT_SCOPES,name)));
+ if(!asked.size)asked.add(DEFAULT_SCOPE);
+ return enabled.filter(name=>asked.has(name)).join(' ');
 }
 
 /**
  * Create the sign-in routes.
- * @param {object} options `{access, accounts, publicOrigin, session, originOK, rate, form, reply, page, escape, feishuEnabled, mayConnect?, now?, random?}`:
+ * @param {object} options `{access, accounts, publicOrigin, session, originOK, rate, form, reply, page, escape, scopes?, feishuEnabled?, mayConnect?, now?, random?}`:
  *  the connection store (agent-access.mjs), the account store, this site's origin, and the gateway's own helpers: `session(req)`
- *  reads the browser sign-in, `originOK(req,true)` holds for a same-origin POST, `rate(req,type,limit)` counts per address and
+ *  reads the browser account and its session token, `originOK(req,true)` holds for a same-origin POST, `rate(req,type,limit)` counts per address and
  *  minute, `form(req,max)` reads a form body, `reply(res,status,text,headers)` answers, `page(title,body,true)` renders a site
- *  page and `escape` escapes HTML. `feishuEnabled` says whether `/auth/feishu/start` exists.
+ *  page and `escape` escapes HTML. `scopes` names the enabled reads (default: generation only). `feishuEnabled` says whether `/auth/feishu/start` exists.
  * @returns {{handle(req:object,res:object,path:string):Promise<boolean>, returnPath(id:unknown):string|undefined, resource:string}}
  *  `handle` answers the routes above and returns false for any other path; `returnPath` is where a finished Feishu sign-in
  *  goes back to for a waiting request, or undefined when the id is not one.
  */
-export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
+export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,scopes=[DEFAULT_SCOPE],feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
  if(!access||!accounts||!publicOrigin)throw Error('The agent sign-in needs the connection store, the accounts and the public origin');
  const resource=publicOrigin+MCP_PATH;
+ const enabled=[...new Set(scopes)];
+ if(!enabled.length||enabled.some(scope=>!Object.hasOwn(AGENT_SCOPES,scope)))throw Error('Invalid MCP consent scopes');
  // Requests waiting for a person, codes waiting for an agent, and codes already traded (a second trade ends that connection).
  const waiting=new Map(),codes=new Map(),spent=new Map();
  const key=value=>digest(value).toString('hex');
@@ -92,7 +95,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
  const find=id=>{prune();return typeof id==='string'&&ID.test(id)?waiting.get(id):undefined;};
  const json=(res,status,value,extra={})=>reply(res,status,JSON.stringify(value),{'content-type':'application/json; charset=utf-8',...extra});
  const refuse=(res,status,error,description)=>json(res,status,{error,error_description:description});
- const show=(res,status,body)=>reply(res,status,page('MUSE',body,true),pageHeaders);
+ const show=(res,status,body,headers=pageHeaders)=>reply(res,status,page('MUSE',body,true),headers);
  const problem=(res,status,message)=>show(res,status,`<h1>智能体没有连上</h1><p>${message}</p>`);
  const single=(fields,name)=>{const values=fields.getAll(name);return values.length===1?values[0]:values.length===0?undefined:null;};
  // The address the browser goes back to the agent at, with the answer and this issuer (RFC 9207).
@@ -123,10 +126,12 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   const target=single(fields,'resource'),scope=single(fields,'scope');
   if(target===null||target!==undefined&&target!==resource){fail('invalid_target','resource must be '+resource);return;}
   if(scope===null){fail('invalid_request','scope must appear once');return;}
+  const permission=offered(scope,enabled);
+  if(!permission){fail('invalid_scope','ask for a supported read scope');return;}
   prune();
   if(waiting.size>=MAX_WAITING){problem(res,503,'现在发起连接的人太多，请过几分钟再回到智能体里重新连接。');return;}
   const id=random(32).toString('base64url');
-  waiting.set(id,{client,redirectUri,state,challenge,scope:offered(scope),expiresAt:now()+REQUEST_TTL_MS});
+  waiting.set(id,{client,redirectUri,state,challenge,scope:permission,expiresAt:now()+REQUEST_TTL_MS});
   forward(res,'/oauth/authorize?request='+id,'正在打开连接智能体的页面。','继续');
  }
 
@@ -141,21 +146,34 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   }
   const target=redirectTarget(request.redirectUri),host=escape(target.url.host);
   const where=target.loopback?`你这台电脑上的程序（<strong>${host}</strong>）。这台电脑上别的程序也可能用这个名字，只有你刚刚自己在智能体里点了连接，才点允许。`:`网站 <strong>${host}</strong>。不认识这个网站就点拒绝。`;
-  const can=request.scope.split(' ').map(name=>`<li>${escape(AGENT_SCOPES[name])}</li>`).join('');
-  show(res,200,`<h1>允许这个智能体连接 Muse 吗？</h1><p>它自己报的名字：<strong>${agent}</strong></p><p>允许后会回到：${where}</p><p>允许后它能替你（${escape(current.account.username)}）：</p><ul>${can}</ul>`
-   +`<form action="/oauth/authorize" method="post"><input type="hidden" name="request" value="${id}"><button name="decision" value="allow">允许</button> <button name="decision" value="deny">拒绝</button></form>`
-   +'<small>连上以后想断开：在智能体里退出 Muse 这个连接。</small>');
+  const permissions=request.scope.split(' '),knowledge=permissions.includes(KNOWLEDGE_SCOPE);
+  // Only the sign-in shown on the latest confirmation page can answer it.
+  if(typeof current.token!=='string'||!current.token){problem(res,403,'请重新登录后再连接智能体。');return;}
+  request.review={id:current.account.id,revision:current.account.revision,login:digest(current.token),nonce:random(32).toString('base64url')};
+  const review=`<input type="hidden" name="review" value="${request.review.nonce}">`;
+  const allow=knowledge?(permissions.length>1?'允许以上两项':'允许读取公司知识'):'允许';
+  const can=permissions.map(name=>`<li>${escape(AGENT_SCOPES[name])}</li>`).join('');
+  // A no-referrer form POST arrives with Origin: null. Send just the origin on this same-site form, never the request URL.
+  show(res,200,`<h1>允许这个智能体连接 Muse 吗？</h1><p style="overflow-wrap:anywhere">它自己报的名字：<strong>${agent}</strong></p><p style="overflow-wrap:anywhere">允许后会回到：${where}</p><p style="overflow-wrap:anywhere">允许后它能替你（${escape(current.account.username)}）：</p><ul>${can}</ul>`
+   +`<form action="/oauth/authorize" method="post" style="display:grid;gap:8px"><input type="hidden" name="request" value="${id}">${review}<button style="min-height:42px" name="decision" value="allow">${allow}</button> <button style="min-height:42px" name="decision" value="deny">拒绝</button></form>`
+   +(knowledge?'<small>可随时在管理台「我的电脑」里断开这个智能体。断开后它不能再通过这条连接读取资料，已读内容不会被收回。</small>':'<small>连上以后想断开：在智能体里退出 Muse 这个连接。</small>'),
+   {...pageHeaders,'referrer-policy':'strict-origin'});
  }
 
  async function decide(req,res){
   if(!originOK(req,true)){reply(res,403);return;}
-  const fields=await form(req,MAX_BODY),id=fields.get('request'),request=find(id);
+  const fields=await form(req,MAX_BODY),id=single(fields,'request'),request=find(id);
   // Consumed before anything else, so one page answers once.
   if(request)waiting.delete(id);
   if(!request){problem(res,410,'这次连接请求已经过期或已经回答过。请回到智能体里重新连接。');return;}
   const current=session(req);
   if(!current||!mayConnect(current.account)){problem(res,403,'登录已经失效。请回到智能体里重新连接。');return;}
-  if(fields.get('decision')!=='allow'){forward(res,back(request.redirectUri,{error:'access_denied',state:request.state}),'已拒绝，这个智能体没有连上。','回到智能体');return;}
+  const review=request.review;
+  if(!review||single(fields,'review')!==review.nonce||review.id!==current.account.id||review.revision!==current.account.revision
+    ||typeof current.token!=='string'||!timingSafeEqual(review.login,digest(current.token))){
+   problem(res,403,'授权页面或登录账号已变。请回到智能体里重新连接，核对账号和读取范围。');return;
+  }
+  if(single(fields,'decision')!=='allow'){forward(res,back(request.redirectUri,{error:'access_denied',state:request.state}),'已拒绝，这个智能体没有连上。','回到智能体');return;}
   const code=random(32).toString('base64url');
   codes.set(key(code),{clientId:request.client.id,redirectUri:request.redirectUri,challenge:request.challenge,scope:request.scope,accountId:current.account.id,revision:current.account.revision,expiresAt:now()+CODE_TTL_MS});
   access.touchClient(request.client.id);
@@ -209,15 +227,15 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   if(!client){refuse(res,503,'temporarily_unavailable','registration is full; try again later');return;}
   // Whatever the agent asked for, it is registered as a public client: no secret, PKCE at the token endpoint.
   json(res,201,{client_id:client.id,client_id_issued_at:Math.floor(client.created_at/1000),client_name:client.name,redirect_uris:client.redirectUris,
-   token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:Object.keys(AGENT_SCOPES).join(' ')});
+   token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:enabled.join(' ')});
  }
 
- const resourceMetadata={resource,authorization_servers:[publicOrigin],scopes_supported:Object.keys(AGENT_SCOPES),bearer_methods_supported:['header'],resource_name:'Muse'};
+ const resourceMetadata={resource,authorization_servers:[publicOrigin],scopes_supported:enabled,bearer_methods_supported:['header'],resource_name:'Muse'};
  const serverMetadata={issuer:publicOrigin,authorization_endpoint:publicOrigin+'/oauth/authorize',token_endpoint:publicOrigin+'/oauth/token',
   registration_endpoint:publicOrigin+'/oauth/register',revocation_endpoint:publicOrigin+'/oauth/revoke',
   response_types_supported:['code'],response_modes_supported:['query'],grant_types_supported:['authorization_code','refresh_token'],
   code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],revocation_endpoint_auth_methods_supported:['none'],
-  scopes_supported:Object.keys(AGENT_SCOPES),authorization_response_iss_parameter_supported:true};
+  scopes_supported:enabled,authorization_response_iss_parameter_supported:true};
 
  return {
   resource,

@@ -67,7 +67,7 @@ export async function answerApi(req,res,{path,params,deps,headers}){
   if(viewer.state==='anonymous'){refuse(viewer.reason);return;}
   // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
   const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
-  const allowed=knowledge?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')
+  const allowed=knowledge?allowKnowledgeRead(deps,viewer.account.id,bot)
    :allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'');
   if(!allowed){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const ctx={...contextOf(viewer,deps),params,bot};
@@ -209,6 +209,17 @@ function allow(deps,account,bucket){
 }
 // Requests per minute by bucket; `allow` is called with the key each bucket counts by (an account, or an account and a Bot).
 const LIMITS={'':RATE_PER_MINUTE,releases:RELEASES_PER_MINUTE,knowledge:KNOWLEDGE_PER_MINUTE,'knowledge-bot':KNOWLEDGE_PER_BOT_PER_MINUTE};
+/**
+ * Charge native and connected readers to the same account window and the caller's Bot window.
+ * @param {{now:Function}} deps Console clock.
+ * @param {string} account Verified account id.
+ * @param {string|null} bot Caller label, or null for an unlabelled read.
+ * @returns {boolean} Whether both windows allow this read.
+ */
+export function allowKnowledgeRead(deps,account,bot){
+ return allow(deps,account,'knowledge')&&allow(deps,account+'\n'+(bot??''),'knowledge-bot');
+}
+
 const KNOWLEDGE_READS=/^muse\/abilities\/knowledge\.(list|read|links)$/;
 
 // Match the ability name as answerMuse decodes it. That handler rejects malformed names after authentication.

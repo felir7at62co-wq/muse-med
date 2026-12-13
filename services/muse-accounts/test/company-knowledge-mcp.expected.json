@@ -1,0 +1,90 @@
+{
+  "instructions": "公司方法和参考文档来自管理台，仅读取全员可见的内容。先用 company_knowledge_search({skills:true}) 查看专业方法的用途和适用场景，再按需要用 company_knowledge_read 读正文。目录不含正文，查到方法不代表已使用。目录或正文换版后应重新查找。",
+  "tools": [
+    {
+      "name": "company_knowledge_search",
+      "title": "查找公司知识",
+      "description": "查找公司全员可读文档。专业方法目录带 skillCatalog:true，列出名称、用途、页 ID 和版本。续页保留原筛选条件，遇 knowledge_changed 时从头查。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "标题、路径、摘要或正文里的字"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-z0-9_-]+$",
+            "description": "列表 sources 中的来源 ID"
+          },
+          "doc_from": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "下一页位置，填上次的 docsNext"
+          },
+          "expected_docs_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "续页时填上次的 docsSha256，核对可见目录版本"
+          },
+          "skills": {
+            "type": "boolean",
+            "description": "true 只列专业方法，根据 summary 选择要读的正文。默认查全部公司文档"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "company_knowledge_read",
+      "title": "阅读公司知识",
+      "description": "按页 ID 读取管理台当前正文、来源和版本。more 不为空时可以续读。受限或版本不符时不能使用该页。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string",
+            "pattern": "^doc-[A-Za-z0-9_-]+$",
+            "minLength": 5,
+            "maxLength": 544,
+            "description": "查找返回的文档 ID"
+          },
+          "from": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "正文下一段，填上一段的 more"
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "使用专业方法或续读时必填，保持目录或首段返回的 sha256"
+          },
+          "expected_skill": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "读专业方法时填目录的 skill，续读时保持不变"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

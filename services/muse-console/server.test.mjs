@@ -1358,7 +1358,7 @@ test('我的电脑 lists the account\'s connected computers, the cloud Muse firs
 
 test('我的电脑 lists the agents connected through the MCP door while it is on, each with 断开 (owner 12-11)',async()=>{
  const now=Date.now(),calls=[];
- let items=[{id:'3f9a1c0b7e2d',agent:'Claude Code',connectedAt:now-3*86_400_000,lastUsedAt:now-180_000},{id:'0a0a0a0a0a0a',agent:'<Codex>',connectedAt:now-86_400_000,lastUsedAt:null}];
+ let items=[{id:'3f9a1c0b7e2d',agent:'Claude Code',scope:'gen.read',connectedAt:now-3*86_400_000,lastUsedAt:now-180_000},{id:'0a0a0a0a0a0a',agent:'<Codex>',connectedAt:now-86_400_000,lastUsedAt:null}];
  const agentConnections={list:async cookie=>{calls.push(['list',cookie]);return {items,mcpUrl:'https://muse.test/api/muse/mcp'};},
   disconnect:async(cookie,id,origin)=>{calls.push(['disconnect',cookie,id,origin]);if(id==='ffffffffffff')throw new SourceError('not_found',404,'not_found');if(id==='eeeeeeeeeeee')throw new SourceError('rate_limited',429);
    const gone=items.find(item=>item.id===id);items=items.filter(item=>item.id!==id);return {id,agent:gone.agent};}};
@@ -1366,9 +1366,9 @@ test('我的电脑 lists the agents connected through the MCP door while it is o
  try{
   const html=await (await app.get('c','/console/computers')).text();
   assert.match(html,/<span>智能体<\/span><span>连上<\/span><span>最后用<\/span>/);
-  assert.match(html,/<b title="Claude Code">Claude Code<\/b>\n<span class="tm" data-l="连上">[^<]+<\/span><span class="tm" data-l="最后用">3 分钟前<\/span>/);
-  assert.match(html,/<b title="&lt;Codex&gt;">&lt;Codex&gt;<\/b>[^]*?data-l="最后用">还没用过</,'the agent\'s own name is shown as text');
-  assert.match(html,/<form method="post" action="\/console\/computers\/disconnect"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="id" value="3f9a1c0b7e2d"><button class="btn" aria-label="断开 Claude Code">断开<\/button><\/form>/);
+  assert.match(html,/<b class="nm" dir="auto">Claude Code<\/b><span class="granted">已授权查看模型与价格、我的生成任务与成品、余额与额度<\/span><\/span>\n<span class="tm" data-l="连上">[^<]+<\/span><span class="tm" data-l="最后用">3 分钟前<\/span>/);
+  assert.match(html,/<b class="nm" dir="auto">&lt;Codex&gt;<\/b><span class="granted">授权范围未知<\/span>[^]*?data-l="最后用">还没用过</,'the agent\'s own name is shown as text');
+  assert.match(html,/<form method="post" action="\/console\/computers\/disconnect"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="id" value="3f9a1c0b7e2d"><button class="btn" aria-label="断开 Claude Code，已授权查看模型与价格、我的生成任务与成品、余额与额度">断开<\/button><\/form>/);
   const gone=await app.post('c','/console/computers/disconnect',{id:'3f9a1c0b7e2d'});
   assert.equal(gone.status,303);
   assert.deepEqual(calls.find(call=>call[0]==='disconnect'),['disconnect','c','3f9a1c0b7e2d',PUBLIC],'with the viewer\'s own session and the site\'s origin');
@@ -1389,12 +1389,38 @@ test('我的电脑 lists the agents connected through the MCP door while it is o
  try{assert.match(await (await down.get('c','/console/computers')).text(),/连着的智能体现在读不到/,'and the computers still show when the agents cannot be read');}finally{await down.close();}
 });
 
+test('我的电脑 distinguishes same-name grants and keeps old or unknown permissions disconnected from service availability',async()=>{
+ const scopes=['gen.read','knowledge.read','gen.read knowledge.read','knowledge.read gen.read',undefined,'gen.read extra','',null,['gen.read'],'<script>invented</script>'];
+ const items=scopes.map((scope,i)=>({id:String(i).padStart(12,'0'),agent:'同名助手',scope,connected_at:1797000000000,last_used_at:null}));
+ const calls=[];
+ const agentConnections=createAgentConnectionsSource({origin:'http://gw.test',cookieName:'muse',fetch:async(url,init)=>{
+  calls.push([url,init.method,init.headers.cookie]);
+  return Response.json({items,mcp_url:null});
+ }});
+ const app=await serve({computers:{list:async()=>[]},agentConnections});
+ try{
+  const html=await (await app.get('c','/console/computers')).text();
+  assert.deepEqual(calls,[['http://gw.test/api/muse/agent-connections','GET','muse=c']]);
+  const rows=html.split('<div class="row pa">').slice(1);
+  assert.equal(rows.length,items.length);
+  const gen='查看模型与价格、我的生成任务与成品、余额与额度',knowledge='读取公司知识';
+  const labels=['已授权'+gen,'已授权'+knowledge,'已授权'+knowledge+'，'+gen,'已授权'+knowledge+'，'+gen];
+  for(const [i,row] of rows.entries()){
+   const label=labels[i]??'授权范围未知';
+   assert.ok(row.includes('<span class="granted">'+label+'</span>'));
+   assert.ok(row.includes('name="id" value="'+items[i].id+'"'));
+   assert.ok(row.includes('aria-label="断开 同名助手，'+label+'"'));
+   assert.doesNotMatch(row,/name="scope"|gen\.read|knowledge\.read|invented/);
+  }
+ }finally{await app.close();}
+});
+
 test('the agent connections are read and disconnected with the viewer\'s own cookie; a door that is not on lists nothing',async()=>{
  const seen=[];
  const answer=(status,body)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
  let next=answer(200,{items:[{id:'3f9a1c0b7e2d',agent:' Claude Code ',connected_at:1797000000000,last_used_at:null},{id:'NOT-AN-ID',agent:'x',connected_at:1}],mcp_url:'https://muse.test/api/muse/mcp'});
  const source=createAgentConnectionsSource({origin:'http://gw.test',cookieName:'muse',fetch:async(url,init)=>{seen.push([url,init.method,init.headers.cookie,init.headers.origin]);return next;}});
- assert.deepEqual(await source.list('abc'),{mcpUrl:'https://muse.test/api/muse/mcp',items:[{id:'3f9a1c0b7e2d',agent:'Claude Code',connectedAt:1797000000000,lastUsedAt:null}]});
+ assert.deepEqual(await source.list('abc'),{mcpUrl:'https://muse.test/api/muse/mcp',items:[{id:'3f9a1c0b7e2d',agent:'Claude Code',scope:null,connectedAt:1797000000000,lastUsedAt:null}]});
  next=answer(503,{code:'mcp_not_configured'});
  assert.equal(await source.list('abc'),null);
  next=answer(404,{code:'not_found'});

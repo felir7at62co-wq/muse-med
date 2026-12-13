@@ -16,9 +16,10 @@ const meta={'io.modelcontextprotocol/protocolVersion':version,'io.modelcontextpr
 
 /** Exercise one temporary connection and its live access changes. No listener, polling or submission is started.
  * @param {Function} run Receives a request function, synthetic targets, revocation actions and a read-side effects check.
+ * @param {{scope?:string,contributions?:object[]}} options Enabled reads and the permissions granted by this person.
  * @returns {Promise<unknown>} Value returned by the reader, after its stores close.
  */
-export async function withRegisteredJobs(run){
+export async function withRegisteredJobs(run,{scope='gen.read',contributions=[]}={}){
  const dir=await mkdtemp(join(tmpdir(),'mcp-jobs-')),file=join(dir,'generations.sqlite');
  let relay,store,projects,access;
  try{
@@ -28,12 +29,12 @@ export async function withRegisteredJobs(run){
   access=createAgentAccessStore(new DatabaseSync(':memory:'),{now});
   const user={id:'ann',revision:1,disabled:false,feishuIdentities:[{appId:'cli_test',openId:'ou_ann'}]};
   const agent=access.registerClient({name:'test agent',redirectUris:['http://127.0.0.1/callback']});
-  const token=access.connect(user,agent.id,'gen.read').access;
+  const token=access.connect(user,agent.id,scope).access;
   const effects=[],refuse=kind=>()=>{effects.push(kind);throw Error('Unexpected '+kind);};
   relay=createGenRelay({store,videoProjects:projects,now,
    jubian:{configured:()=>true,listModels:refuse('catalog'),submitVideo:refuse('submit'),videoStatus:refuse('poll')},
    pricing:{video:refuse('quote')},tos:{presignGet:refuse('link')},credit:{genHold:refuse('hold'),genSettle:refuse('settle')}});
-  const handle=createGenMcp({access,accounts:{get:id=>id===user.id?user:undefined},relay,publicOrigin:'https://muse.test',now});
+  const handle=createGenMcp({access,accounts:{get:id=>id===user.id?user:undefined},relay,contributions,publicOrigin:'https://muse.test',now});
   const project=projects.createProject({name:'synthetic',owner:'bob',members:[user.id]});
   const episode=projects.createEpisode({project_id:project.id,number:1});
   function seed(n,account,at,progress){

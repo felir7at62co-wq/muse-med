@@ -1,8 +1,8 @@
 /**
- * Agent access: what the generation MCP door (`/api/muse/mcp`, gen-mcp.mjs) admits an outside agent on.
+ * Agent access: what the MCP door (`/api/muse/mcp`, gen-mcp.mjs) admits an outside agent on.
  *
  * Owner, 12-11: an agent connects by signing in, with Feishu, in the browser page the agent opens; nobody copies a token.
- * The sign-in flow (agent-oauth.mjs) ends in a connection: one person allowed one registered agent a scope. A connection
+ * The sign-in flow (agent-oauth.mjs) ends in a connection: one person allowed a registered agent specific reads. A connection
  * carries credentials the agent keeps and the person never sees: an access credential (`maa_…`, an hour) sent on every
  * request, and a refresh credential (`mar_…`) that buys the next pair and is replaced each time it is used.
  *
@@ -16,8 +16,13 @@ import {dirname,isAbsolute} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 
 const SCHEMA_VERSION=1;
-/** What a connection may do, by scope, in the words the allow page shows. Later steps add scopes here. */
-export const AGENT_SCOPES=Object.freeze({'gen.read':'查看模型和价格、你自己的生成任务和成品、余额和额度（只能看，不能生成，不花钱）'});
+/** Only an explicit request and the person's consent can grant company reads. */
+export const KNOWLEDGE_SCOPE='knowledge.read';
+/** Consent text for each permission. The site advertises only the services it enabled. */
+export const AGENT_SCOPES=Object.freeze({
+ 'gen.read':'查看模型和价格、你自己的生成任务和成品、余额和额度（只能看，不能生成，不花钱）',
+ [KNOWLEDGE_SCOPE]:'查找、阅读公司全员可见的专业方法和参考文档。不能改写，不能读取个人、部门或考试限制的内容。',
+});
 /** The scope a request that names none, or none we know, is offered. */
 export const DEFAULT_SCOPE='gen.read';
 /** An access credential lives an hour; the agent renews it with its refresh credential. */
@@ -75,7 +80,7 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
   grant:db.prepare('SELECT id,account_id,revision,client_id,scope,created_at,last_used_at,expires_at,revoked_at FROM agent_grants WHERE id=?'),
   live:db.prepare('SELECT id FROM agent_grants WHERE account_id=? AND revision=? AND revoked_at IS NULL AND expires_at>? ORDER BY COALESCE(last_used_at,created_at) DESC,id DESC'),
   byAccount:db.prepare('SELECT g.id,g.revision,g.scope,g.created_at,g.last_used_at,g.expires_at,g.revoked_at,c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.account_id=? ORDER BY g.created_at DESC,g.id DESC LIMIT ?'),
-  shown:db.prepare('SELECT g.id,g.created_at,g.last_used_at,c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.account_id=? AND g.revision=? AND g.revoked_at IS NULL AND g.expires_at>? ORDER BY COALESCE(g.last_used_at,g.created_at) DESC,g.id DESC LIMIT ?'),
+  shown:db.prepare('SELECT g.id,g.scope,g.created_at,g.last_used_at,c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.account_id=? AND g.revision=? AND g.revoked_at IS NULL AND g.expires_at>? ORDER BY COALESCE(g.last_used_at,g.created_at) DESC,g.id DESC LIMIT ?'),
   nameOf:db.prepare('SELECT c.name AS client_name FROM agent_grants g LEFT JOIN agent_clients c ON c.id=g.client_id WHERE g.id=? AND g.account_id=?'),
   useGrant:db.prepare('UPDATE agent_grants SET last_used_at=? WHERE id=?'),
   extendGrant:db.prepare('UPDATE agent_grants SET last_used_at=?,expires_at=? WHERE id=?'),
@@ -198,11 +203,11 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
    * counts from when it was made), never with a credential. Connections ended by the person, by the agent, by ending
    * every sign-in of the account, or by 30 unused days are left out, and an account that may not connect agents has none.
    * @param {{id:string, revision:number}} account The person's account.
-   * @returns {{id:string, agent:string, connected_at:number, last_used_at:number|null}[]} Live connections; `agent` is the name the agent registered with, text from outside.
+   * @returns {{id:string, agent:string, connected_at:number, last_used_at:number|null, scope:string}[]} Live connections with the scope approved for each grant. The agent supplies its own name.
    */
   live(account){
    if(!mayConnect(account))return [];
-   return q.shown.all(account.id,account.revision,now(),MAX_CONNECTIONS).map(row=>({id:row.id,agent:row.client_name??NO_NAME,connected_at:row.created_at,last_used_at:row.last_used_at??null}));
+   return q.shown.all(account.id,account.revision,now(),MAX_CONNECTIONS).map(row=>({id:row.id,agent:row.client_name??NO_NAME,connected_at:row.created_at,last_used_at:row.last_used_at??null,scope:row.scope}));
   },
   /**
    * One of the account's own connections by id, live or ended, as long as the store still keeps it.

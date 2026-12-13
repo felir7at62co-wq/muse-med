@@ -79,6 +79,13 @@ function dataSocket(env){
  return value;
 }
 
+/** The gateway's private company-knowledge socket. @param {Record<string,string|undefined>} env Environment. @returns {string|null} Absolute path or null. */
+function companyKnowledgeSocket(env){
+ const value=optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOCKET');
+ if(value!==null&&Buffer.byteLength(value)>100)fail('MUSE_CONSOLE_KNOWLEDGE_SOCKET must be at most 100 bytes');
+ return value;
+}
+
 /**
  * 公司图's extra kinds named in MUSE_CONSOLE_GRAPH_EXTRA (comma-separated `bots`, `skills`); none by default (owner 12-02:
  * 「bot,技能可以先不搞」).
@@ -190,6 +197,7 @@ export function loadConfig(env=process.env){
   examGuardFile:optionalPath(env,'MUSE_CONSOLE_EXAM_GUARD_FILE'),
   graphExtras:graphExtras(env),
   // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
+  companyKnowledgeSocket:companyKnowledgeSocket(env),
   knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),
   knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
