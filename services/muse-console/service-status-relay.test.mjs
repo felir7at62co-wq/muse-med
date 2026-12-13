@@ -10,12 +10,12 @@ import {createConsole,STATE_SCHEMAS} from './server.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {createPrices} from './prices.mjs';
 import {openState,formSecret} from './state.mjs';
-import {createMediaSource} from './sources.mjs';
+import {createMediaSource,SourceError} from './sources.mjs';
 import {createMediaStatusSource} from './service-status.mjs';
 
 const JOB='gj_'+'b'.repeat(24),REF='go_'+'b'.repeat(24)+'_0',COOKIE='test-session',NOW=Date.parse('2026-12-13T12:00:00Z');
 
-async function fixture(t,{kind='video',status='done',old=false,legacy=false}={}){
+async function fixture(t,{kind='video',status='done',old=false,legacy=false,throttled=false,retryAfter}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-status-relay-'));
  let state,relay,server;
  t.after(async()=>{if(server?.listening)await new Promise(resolve=>server.close(resolve));await relay?.close();state?.close();rmSync(dir,{recursive:true,force:true});});
@@ -45,6 +45,7 @@ async function fixture(t,{kind='video',status='done',old=false,legacy=false}={})
  const config={basePath:'/console',gatewayOrigin:'http://synthetic.invalid',publicOrigin:'https://synthetic.invalid',cookieName:COOKIE,roles:{owner:'synthetic-admin',admins:[]}};
  const options={origin:config.gatewayOrigin,cookieName:COOKIE,fetch:upstream,capacityEnabled:false,timeoutMs:1000};
  const source=createMediaStatusSource(options);
+ if(throttled)source.lookup=async()=>{throw Object.assign(new SourceError('rate_limited',429),retryAfter===undefined?{}:{retryAfter});};
  server=createServer(createConsole({config,gateway:createGatewayReader(options),state,secret:formSecret(state),org:{current:()=>null},
   prices:createPrices({version:'synthetic',currency:'CNY',rows:[]}),sources:{mediaStatus:source,media:createMediaSource(options)}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -122,4 +123,14 @@ test('exact reads reject incompatible filters and hide missing or non-media jobs
   assert.doesNotMatch(JSON.stringify(answer.value),/synthetic-owner|synthetic-model|synthetic-result/);
  }
  assert.deepEqual(f.events,[]);
+});
+
+test('web and Agent retain the original id and reported retry seconds without doing more work',async t=>{
+ for(const retryAfter of [17,0,undefined])await t.test(String(retryAfter),async t=>{
+  const f=await fixture(t,{kind:'erase',throttled:true,retryAfter}),answer=await f.twin();
+  assert.deepEqual(answer.lookup,{id:JOB,status:'unavailable',task:null,error:{code:'rate_limited',retryAfter:retryAfter??null}});
+  const page=await (await f.browser('/service-status?job='+JOB)).text();
+  assert.match(page,retryAfter===17?/17 秒后按原号再查/:retryAfter===0?/可立即按原号再查/:/稍后按原号再查/);
+  assert.deepEqual(f.events,[]);
+ });
 });

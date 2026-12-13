@@ -65,7 +65,11 @@ export function createMediaStatusSource({origin,cookieName,capacityEnabled,fetch
 
 async function readFact(call){
  try{return {status:'ready',value:await call()};}
- catch(error){if(error instanceof SourceError)return {status:'unavailable',value:null};throw error;}
+ catch(error){
+  if(error instanceof SourceError)return {status:'unavailable',value:null,
+   ...error.code==='rate_limited'&&error.upstream===429?{error:{code:'rate_limited',retryAfter:count(error.retryAfter)}}:{}};
+  throw error;
+ }
 }
 
 const notConnected=()=>({status:'not_connected',value:null});
@@ -73,7 +77,7 @@ const notConnected=()=>({status:'not_connected',value:null});
 /**
  * Assemble the status shown in the console and returned to the Agent. A failed read leaves its facts unknown.
  * @param {{sources:object,viewer:{session:string},params:URLSearchParams}} ctx Current viewer and service-status query.
- * @returns {Promise<{media:{capacity:object,recent:object,lookup:object|null}}>} Reads distinguish not_connected, unavailable and ready (including an empty list). A task lookup leaves recent as not_requested. No capacity or provider acceptance is inferred from job state.
+ * @returns {Promise<{media:{capacity:object,recent:object,lookup:object|null}}>} Reads distinguish not_connected, unavailable and ready (including an empty list). A rate-limited read carries error.code and nullable retryAfter seconds; a lookup retains these with the original id and leaves recent as not_requested. No capacity or provider acceptance is inferred from job state.
  */
 export async function serviceStatusData(ctx){
  const source=ctx.sources.mediaStatus,session=ctx.viewer.session;
@@ -84,13 +88,14 @@ export async function serviceStatusData(ctx){
   return {media:{capacity,recent,lookup:null}};
  }
  const id=job.slice(0,64);
- let status='invalid',task=null;
+ let status='invalid',task=null,error;
  if(JOB.test(job)){
   const result=source?await readFact(()=>source.lookup(session,job)):notConnected();
   status=result.status!=='ready'?result.status:result.value===null?'not_found':'found';
   task=result.value;
+  error=result.error;
  }
- return {media:{capacity:await readCapacity,recent:{status:'not_requested',value:null},lookup:{id,status,task}}};
+ return {media:{capacity:await readCapacity,recent:{status:'not_requested',value:null},lookup:{id,status,task,...error?{error}:{}}}};
 }
 
 /**

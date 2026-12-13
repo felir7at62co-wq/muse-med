@@ -9,7 +9,7 @@ import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS} from './server.mjs';
 import {createMediaStatusSource,serviceStatusData} from './service-status.mjs';
 import {loadConfig} from './config.mjs';
-import {createMediaSource} from './sources.mjs';
+import {createMediaSource,SourceError} from './sources.mjs';
 import {formSecret,openState} from './state.mjs';
 import {serviceStatusBody} from './pages/service-status.mjs';
 
@@ -229,4 +229,23 @@ test('malformed exact lookup replies stay unavailable and never use the general 
   assert.equal(data.media.lookup.status,'unavailable');assert.equal(data.media.lookup.task,null);
   assert.equal(requests.length,1);assert.equal(requests[0].pathname,'/api/muse/gen/jobs');
  }
+});
+
+test('only reported rate-limit seconds accompany unavailable facts and their existing inline messages',async()=>{
+ for(const retryAfter of [23,0,undefined,-1,1.5,'23',Number.MAX_SAFE_INTEGER+1]){
+  const limited=async()=>{throw Object.assign(new SourceError('rate_limited',429),retryAfter===undefined?{}:{retryAfter});};
+  const source={capacity:limited,recent:limited,lookup:limited};
+  const ctx={sources:{mediaStatus:source},viewer:{session:OWNER},params:new URLSearchParams({job:JOB})};
+  const data=await serviceStatusData(ctx),known=Number.isSafeInteger(retryAfter)&&retryAfter>=0?retryAfter:null;
+  assert.deepEqual(data.media.lookup,{id:JOB,status:'unavailable',task:null,error:{code:'rate_limited',retryAfter:known}});
+  assert.deepEqual(data.media.capacity,{status:'unavailable',value:null,error:{code:'rate_limited',retryAfter:known}});
+  const page=serviceStatusBody({base:'/console',data});
+  assert.match(page,known===23?/23 秒后按原号再查/:known===0?/可立即按原号再查/:/稍后按原号再查/);
+  assert.doesNotMatch(page,/名额已满|未受理|自动重投/);
+  const list=await serviceStatusData({...ctx,params:new URLSearchParams()});
+  assert.deepEqual(list.media.recent,{status:'unavailable',value:null,error:{code:'rate_limited',retryAfter:known}});
+  assert.match(serviceStatusBody({base:'/console',data:list}),/刷新再查/);
+ }
+ const failed=await serviceStatusData({sources:{mediaStatus:{lookup:async()=>{throw Object.assign(new SourceError('unavailable',503),{retryAfter:23});}}},viewer:{session:OWNER},params:new URLSearchParams({job:JOB})});
+ assert.deepEqual(failed.media.lookup,{id:JOB,status:'unavailable',task:null});
 });

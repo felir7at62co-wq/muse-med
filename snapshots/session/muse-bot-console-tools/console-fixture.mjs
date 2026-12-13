@@ -1,6 +1,7 @@
 /** Record the shipped console tools against one deterministic console answer. */
 import assert from 'node:assert/strict'
 import { serviceStatusData } from '../../../services/muse-console/service-status.mjs'
+import { SourceError } from '../../../services/muse-console/sources.mjs'
 import { importSnapshotModule } from '../muse-fixture-import.mjs'
 
 const [{ mountMuseConsoleTools }, { mountMuseScriptFetch }, { mountMuseScriptHandIn }] = await Promise.all([
@@ -54,9 +55,12 @@ const card = '认领剧本：出走的夏天\n现在没人认领，认领以后�
 export function apply(ctx) {
   const client = {
     abilities: async () => abilities,
-    ability: async (name) => name === 'services.status'
-      ? { version: 2, at: 0, do: name, result: await serviceStatusData({ sources: {}, viewer: { session: 'snapshot-own-session' }, params: new URLSearchParams() }) }
-      : answers[name] ?? {},
+    ability: async (name, args = {}) => {
+      if (name !== 'services.status') return answers[name] ?? {}
+      const limited = async () => { throw Object.assign(new SourceError('rate_limited', 429), { retryAfter: 17 }) }
+      const sources = args.job ? { mediaStatus: { lookup: limited } } : {}
+      return { version: 2, at: 0, do: name, result: await serviceStatusData({ sources, viewer: { session: 'snapshot-own-session' }, params: new URLSearchParams(args) }) }
+    },
     prepare: async (name) => ({ state: 'prepared', token: 'plan-1', ability: name, card, expiresInMs: 600_000 }),
     commit: async (token) => ({ state: 'done', at: 0, ability: 'scripts.claim', result: { token, claim: { account: 'u0', name: '主理人' } } }),
     recordsCsv: async () => ({ body: null }),
@@ -86,6 +90,9 @@ export function apply(ctx) {
       const status = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-5', name: 'muse_console_read', arguments: JSON.stringify({ do: 'services.status' }) }], signal: new AbortController().signal, agent: exec.agent })
       assert.match(JSON.stringify(status), /not_connected/)
       assert.doesNotMatch(JSON.stringify(status), /\"available\":0/)
+      const limited = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-6', name: 'muse_console_read', arguments: JSON.stringify({ do: 'services.status', args: { job: 'gj_' + 'a'.repeat(24) } }) }], signal: new AbortController().signal, agent: exec.agent })
+      assert.match(JSON.stringify(limited), /rate_limited/)
+      assert.match(JSON.stringify(limited), /retryAfter.{0,4}17\b/)
       assert.ok(list !== undefined && read !== undefined)
       assert.match(JSON.stringify(knowledge), /番茄小说 IP 剧只上红果/)
       return { abilities: 'listed', tasks: 'read', knowledge: 'rule-platform@2' }

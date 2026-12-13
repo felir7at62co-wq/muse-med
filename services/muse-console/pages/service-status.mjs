@@ -35,9 +35,17 @@ function facts(items){
  return `<dl class="service-facts">${items.map(([label,value])=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
 }
 
+function retryMessage(read,{original=false}={}){
+ if(read.error?.code!=='rate_limited')return null;
+ const seconds=read.error.retryAfter,action=original?'按原号再查':'刷新再查';
+ if(seconds===0)return `查询太频繁，可立即${action}`;
+ return Number.isSafeInteger(seconds)&&seconds>0?`查询太频繁，请在 ${number(seconds)} 秒后${action}`:`查询太频繁，请稍后${action}`;
+}
+
 function capacityPanel(read){
  if(read.status!=='ready'){
-  const message=read.status==='not_connected'?'共享容量尚未接入，仍可查看我的任务':'暂时查不到共享容量，仍可查看我的任务';
+  const limited=retryMessage(read);
+  const message=limited?'共享容量'+limited+'；仍可查看我的任务':read.status==='not_connected'?'共享容量尚未接入，仍可查看我的任务':'暂时查不到共享容量，仍可查看我的任务';
   return `<p class="note" role="status">${escape(message)}</p>`;
  }
  const capacity=read.value;
@@ -62,7 +70,7 @@ function taskActivity(task){
 
 function taskList(url,read){
  if(read.status==='not_connected')return '<div class="card service-task-message note" role="status">任务查询尚未接入</div>';
- if(read.status!=='ready')return '<div class="card service-task-message note" role="status">暂时读不到任务，请刷新重试</div>';
+ if(read.status!=='ready')return `<div class="card service-task-message note" role="status">${escape(retryMessage(read)??'暂时读不到任务，请刷新重试')}</div>`;
  const recent=read.value;
  if(recent.length===0)return '<div class="card service-task-message note">没有去字幕或转高清任务</div>';
  const rows=recent.map(task=>`<div class="service-task-row" role="listitem">
@@ -74,7 +82,7 @@ function taskList(url,read){
 
 function taskDetails(url,lookup){
  const messages={not_found:'没有找到你可查看的媒体任务',not_connected:'任务查询尚未接入',unavailable:'暂时读不到任务，请刷新重试',invalid:'任务编号格式不对，请检查提交回执'};
- if(!lookup.task)return `<div class="card service-task-message note" role="status">${escape(messages[lookup.status]??'任务状态未知')}</div>`;
+ if(!lookup.task)return `<div class="card service-task-message note" role="status">${escape(retryMessage(lookup,{original:true})??messages[lookup.status]??'任务状态未知')}</div>`;
  const task=lookup.task,queue=task.media_queue;
  const accepted=queue.provider_accepted===true?'已受理':queue.provider_accepted===false?'未受理':'未知';
  const items=[['火山受理',accepted],['任务记录时间',shownTime(task.started_at)]];
