@@ -189,7 +189,7 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
   assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
   assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
-  assert.match(html,/<b>还没出<\/b>/);
+  assert.match(html,/<b>暂无片段记录<\/b>/);
   assert.match(html,/<em>剧变<\/em><\/i><b>沈知意<\/b>第 2 版/);
   assert.match(html,/第 2 版 · 实付 ¥4.97/);
   assert.match(html,/报价 ¥4.97 · 已占住额度/);
@@ -908,4 +908,261 @@ test('a drama without a readable video project says so, and links visible videos
   assert.match(none,/当前没有可读取的视频项目。这里只列当前登录可读取的网关视频项目，本机剪辑的视频要在桌面端打开。/);
   assert.doesNotMatch(none,/去看这些视频/,'nothing is promised when there is no video');
  }
+});
+
+
+test('#58 failed originals without clips stay visible with unverified shot attribution',async()=>{
+ const source=gatewayFake(),id='gj_'+'8'.repeat(24),reason='合成：片段未登记，这次没有出片，也没有扣钱';
+ source.clips=async()=>[];
+ source.episode=async()=>({id:EP,number:1,shots:[shot(4,{assets:[],latest:null,clips:0})]});
+ const originals=[];
+ source.failedJobs=async(cookie,name)=>{originals.push({cookie,name});return {items:[{job_id:id,kind:'video',state:'failed',project:NAME,episode:1,model:MODEL,
+  error:{kind:'interrupted',text:reason},cost:{fen:0,state:'exact'},finished_at:'2026-12-12T12:00:00.000Z'}],next:null};};
+ const app=await serve({videoProjects:source});
+ try{
+  const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.match(jobs,new RegExp(id));assert.match(jobs,/没出来/);assert.match(jobs,new RegExp(reason));assert.match(jobs,/¥0.00/);
+  assert.doesNotMatch(jobs,/还没有生成任务/);
+  const page=await (await app.page('c',HREF+'&ep=1')).text();
+  assert.match(page,/失败原单/);assert.match(page,/原单归属未核实/);assert.doesNotMatch(page,/<b>还没出<\/b>/);
+  assert.ok(page.includes('已登记片段'));assert.ok(!page.includes('本集 <b>¥0.00'));
+  assert.deepEqual(originals,[{cookie:'c',name:NAME},{cookie:'c',name:NAME}]);
+ }finally{await app.close();}
+});
+
+test('#58 a failed business receipt is shown as failed instead of returning to an empty shot',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));return {job_id:'gj_'+'8'.repeat(24),state:'failed'};};
+  const reply=await app.post('c',fields);assert.equal(reply.status,303);
+  assert.match(reply.headers.get('location'),/w=jobs/);
+  assert.equal(received.length,1);
+ }finally{await app.close();}
+});
+
+
+test('#58 the failed-original read is personal, bounded and refuses malformed pages',async()=>{
+ let bad=false;
+ const {fetch,calls}=fake(({url,init})=>{
+  assert.equal(init.method,'GET');assert.equal(init.headers.cookie,'synthetic=fixture');
+  assert.equal(url.searchParams.has('who'),false);
+  assert.deepEqual(Object.fromEntries(url.searchParams),{kind:'video',state:'failed',project:'合成原单',limit:'50'});
+  if(bad)return json({items:null,next:null});
+  return json({items:[{job_id:'gj_'+'8'.repeat(24),kind:'video',state:'failed',project:'合成原单'},
+   {job_id:'gj_'+'9'.repeat(24),kind:'video',state:'failed',project:'别的项目'}],next:'synthetic-next'});
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'synthetic',fetch});
+ const page=await source.failedJobs('fixture','合成原单');assert.equal(page.items.length,1);assert.equal(page.next,'synthetic-next');
+ bad=true;await assert.rejects(source.failedJobs('fixture','合成原单'),{code:'bad_response'});assert.equal(calls.length,2);
+});
+
+test('#62 the task refresh reads all personal original states once within the existing page limit',async()=>{
+ const {fetch,calls}=fake(({url,init})=>{
+  assert.equal(init.method,'GET');assert.equal(init.headers.cookie,'synthetic=fixture');
+  assert.deepEqual(Object.fromEntries(url.searchParams),{kind:'video',project:'合成原单',limit:'50'});
+  return json({items:[
+   {job_id:'gj_'+hex(1),kind:'video',state:'done',project:'合成原单'},
+   {job_id:'gj_'+hex(2),kind:'video',state:'failed',project:'合成原单'},
+   {job_id:'gj_'+hex(3),kind:'video',state:'unknown',project:'合成原单'},
+   {job_id:'gj_'+hex(4),kind:'video',state:'done',project:'同名之外'},
+  ],next:'synthetic-next'});
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'synthetic',fetch});
+ const page=await source.failedJobs('fixture','合成原单',{refresh:true});
+ assert.deepEqual(page.items.map(job=>job.job_id),['gj_'+hex(2)]);
+ assert.deepEqual(page.checked,[{job_id:'gj_'+hex(1),state:'done'},{job_id:'gj_'+hex(2),state:'failed'}]);
+ assert.equal(page.next,'synthetic-next');assert.equal(calls.length,1);
+});
+
+test('#62 the tasks-only read reconciles its originals before loading clips and keeps the estimated amount',async()=>{
+ const source=gatewayFake(),events=[],made=clip(1,{state:'running',cost_fen:null,media:null});
+ source.job=async()=>assert.fail('no per-clip lookup is needed');
+ source.failedJobs=async(cookie,name,options)=>{
+  events.push(['originals',cookie,name,options]);
+  Object.assign(made,{state:'done',cost_fen:37,cost_state:'estimated'});
+  return {items:[],checked:[{job_id:made.job_id,state:'done'}],next:null};
+ };
+ source.clips=async(cookie,where)=>{events.push(['clips',cookie,where]);return [made];};
+ const app=await serve({videoProjects:source});
+ try{
+  for(const suffix of ['','&part=wb']){
+   const html=await (await app.page('c',HREF+'&w=jobs'+suffix)).text();
+   const row=html.match(new RegExp('<tr data-key="'+made.id+'">[\\s\\S]*?</tr>'))[0];
+   assert.match(row,/出了/);assert.match(row,/>约 ¥0.37<\/td>/);assert.doesNotMatch(row,/生成中/);
+   assert.match(html,/data-live-every="30"/);
+  }
+  assert.deepEqual(events,[1,2].flatMap(()=>[['originals','c',NAME,{refresh:true}],['clips','c',{project:PJ}]]));
+ }finally{await app.close();}
+});
+
+test('#62 unresolved original reads retain the exact job number and never claim the clip finished',async t=>{
+ for(const scenario of ['done','failed','missing','next',403,503])await t.test(String(scenario),async()=>{
+  const source=gatewayFake(),made=clip(1,{state:'running',cost_fen:null,media:null}),reads=[];
+  source.clips=async()=>[made];source.job=async()=>assert.fail('no extra original lookup');
+  source.failedJobs=async(cookie,name,options)=>{
+   reads.push({cookie,name,options});
+   if(typeof scenario==='number')throw new SourceError(scenario===403?'forbidden':'unavailable',scenario);
+   return {items:[],checked:['done','failed'].includes(scenario)?[{job_id:made.job_id,state:scenario}]:[],next:scenario==='next'?'older':null};
+  };
+  const app=await serve({videoProjects:source});
+  try{
+   const html=await (await app.page('c',HREF+'&w=jobs&part=wb')).text();
+   const row=html.match(new RegExp('<tr data-key="'+made.id+'">[\\s\\S]*?</tr>'))[0];
+   assert.match(row,scenario==='done'?/原单已完成，片段待同步/:scenario==='failed'?/原单已失败，片段待同步/:/原单状态待核实/);
+   assert.doesNotMatch(row,/生成中|出了/);assert.equal(made.state,'running');
+   assert.match(html,new RegExp(made.job_id));assert.match(html,/Muse Bot 主理人中按号查询/);
+   if(scenario==='next')assert.match(html,/更早记录未读全/);
+   assert.equal(reads.length,1);
+  }finally{await app.close();}
+ });
+});
+
+test('#62 personal original states never identify another account, project or episode by its label',async t=>{
+ for(const extra of [{account:'u4'},{project_id:'pj_'+hex(2)},{episode_id:'ep_'+hex(9)}])await t.test(JSON.stringify(extra),async()=>{
+  const source=gatewayFake(),made=clip(1,{state:'running',media:null,...extra});
+  source.clips=async()=>[made];
+  source.failedJobs=async()=>({items:[],checked:[{job_id:made.job_id,state:'done'}],next:null});
+  const app=await serve({videoProjects:source});
+  try{
+   const html=await (await app.page('c',HREF+'&w=jobs')).text();
+   assert.match(html,/原单状态待核实/);assert.doesNotMatch(html,/原单已完成，片段待同步/);
+  }finally{await app.close();}
+ });
+});
+
+test('#62 task amounts distinguish estimates, verified zero and unknown completed costs',async()=>{
+ const source=gatewayFake(),cases=[
+  {state:'done',cost_state:'estimated',cost_fen:37,label:'约 ¥0.37'},
+  {state:'done',cost_state:'exact',cost_fen:0,label:'¥0.00'},
+  {state:'failed',cost_state:'exact',cost_fen:0,label:'¥0.00'},
+  {state:'done',cost_state:null,cost_fen:0,label:'费用待核对'},
+  {state:'done',cost_state:'unpriced',cost_fen:37,label:'费用待核对'},
+  {state:'done',cost_state:'exact',cost_fen:null,label:'费用待核对'},
+  {state:'done',cost_state:'exact',cost_fen:-1,label:'费用待核对'},
+  {state:'failed',cost_state:'estimated',cost_fen:37.5,label:'费用待核对'},
+ ];
+ source.clips=async()=>cases.map((item,index)=>clip(index+1,{...item,shots:[]}));
+ const app=await serve({videoProjects:source});
+ try{
+  const html=await (await app.page('c',HREF+'&w=jobs')).text();
+  for(const [index,item]of cases.entries()){
+   const row=html.match(new RegExp('<tr data-key="'+C(index+1)+'">[\\s\\S]*?</tr>'))[0];
+   assert.ok(row.includes('<td class="num">'+item.label+'</td>'),item.label);
+  }
+ }finally{await app.close();}
+});
+
+test('#58 a first clip-admission refusal opens the failure records without retrying generation',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));throw Object.assign(new SourceError('rejected',500,'clip_not_recorded'),{reason:'合成：片段未登记，这次没有出片，也没有扣钱'});};
+  const reply=await app.post('c',fields);assert.match(reply.headers.get('location'),/w=jobs/);assert.equal(received.length,1);
+  const page=await (await app.page('c',reply.headers.get('location'))).text();assert.ok(page.includes('合成：片段未登记，这次没有出片，也没有扣钱'));
+  assert.equal(received.length,1);
+  await app.post('c',fields);assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);
+ }finally{await app.close();}
+});
+
+
+test('#58 unreadable failed originals replace their old region and never imply zero cost',async()=>{
+ const source=gatewayFake();source.clips=async()=>[];
+ source.failedJobs=async()=>{throw new SourceError('forbidden',403);};
+ const app=await serve({videoProjects:source});
+ try{
+  const page=await (await app.page('c',HREF+'&w=jobs&part=wb')).text();
+  assert.ok(page.includes('data-live-reset="originals-unavailable"'));
+  assert.ok(page.includes('失败原单暂时读不到'));assert.ok(!page.includes('还没有生成任务'));assert.ok(!page.includes('¥0.00'));
+  const video=await (await app.page('c',HREF+'&ep=1&part=wb')).text();
+  const start=video.indexOf('id="'+S(4)+'"'),empty=video.slice(start,video.indexOf('</article>',start));
+  assert.ok(empty.includes('原单状态未核实'));assert.ok(!empty.includes('已有片段'));assert.ok(!empty.includes('还没出'));assert.ok(!empty.includes('出这一镜'));
+ }finally{await app.close();}
+});
+
+
+function originalScopeFixture({mixed=false,items,next=null,refusal}={}){
+ const source=gatewayFake(),failedId='gj_'+'8'.repeat(24),reads=[];
+ const pending={job_id:failedId,kind:'video',state:'failed',project:NAME,episode:1,model:MODEL,error:{kind:'interrupted',text:'合成第一集原单未落片'},cost:{fen:0,state:'exact'}};
+ source.project=async()=>({id:PJ,owner:'u3',name:NAME,members:[],ratio:'9:16',defaults:{model:MODEL,resolution:'720p'},episodes:[
+  {id:EP,number:1,shots:2,done:mixed?1:0,making:0,failed:0,seconds:10},{id:EP2,number:2,shots:1,done:0,making:0,failed:0,seconds:5}]});
+ source.episode=async(cookie,id)=>({id,number:id===EP?1:2,shots:id===EP?[shot(1,{assets:[],latest:null,clips:0,chosen_clip:null}),shot(2,{assets:[],latest:mixed?{id:C(2),state:'done'}:null,clips:mixed?1:0,chosen_clip:mixed?C(2):null})]:[shot(3,{episode_id:EP2,assets:[],latest:null,clips:0,chosen_clip:null})]});
+ source.clips=async()=>mixed?[clip(2,{shots:[S(2)],state:'done'})]:[];
+ source.failedJobs=async(cookie,name)=>{reads.push({cookie,name});if(refusal)throw new SourceError(refusal===403?'forbidden':'unavailable',refusal);return {items:items??[pending],next};};
+ return {source,pending,reads};
+}
+const scopeCard=(html,id)=>{const start=html.indexOf('id="'+id+'"');return html.slice(start,html.indexOf('</article>',start));};
+
+test('#60 episode and shot attribution never spreads an unrecorded original to an untried episode',async()=>{
+ const f=originalScopeFixture(),app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=2')).text(),card=scopeCard(html,S(3));
+  assert.ok(card.includes('暂无片段记录'));assert.ok(!card.includes('读到失败原单'));assert.ok(!card.includes('片段尚未登记'));assert.ok(!html.includes('对应关系未核实'));
+  assert.deepEqual(f.reads,[{cookie:'c',name:NAME}]);
+ }finally{await app.close();}
+});
+
+test('#60 an unrelated completed clip cannot hide an unresolved original on another shot',async()=>{
+ const f=originalScopeFixture({mixed:true}),app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1')).text(),empty=scopeCard(html,S(1)),done=scopeCard(html,S(2));
+  assert.ok(empty.includes('原单归属未核实'));assert.ok(!empty.includes('片段记录未读全'));assert.ok(!empty.includes('还没出'));assert.ok(!empty.includes('片段尚未登记'));assert.ok(!empty.includes('出这一镜'));
+  assert.ok(done.includes('workbench/clip?id='+C(2)));assert.ok(!done.includes('原单归属未核实'));
+  assert.deepEqual(f.reads,[{cookie:'c',name:NAME}]);
+ }finally{await app.close();}
+});
+
+
+test('#60 an unrecorded original cannot identify either of two empty shots by prompt',async()=>{
+ const f=originalScopeFixture();f.pending.prompt_preview='第1镜，@沈知意 走进来';
+ const app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1')).text();
+  for(const id of [S(1),S(2)]){
+   const card=scopeCard(html,id);assert.ok(card.includes('原单归属未核实'));assert.ok(!card.includes('片段尚未登记'));assert.ok(!card.includes('出这一镜'));
+  }
+  assert.equal(f.source.calls.filter(call=>['quote','submit','choose','edit'].includes(call[0])).length,0);
+ }finally{await app.close();}
+});
+
+test('#60 a registered failed clip identifies only its actual shot',async()=>{
+ const f=originalScopeFixture();
+ f.source.clips=async()=>[clip(1,{job_id:f.pending.job_id,account:'u3',shots:[S(1)],state:'failed',reason:'合成确切失败片段',cost_fen:0,media:null})];
+ const app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1')).text(),failed=scopeCard(html,S(1)),empty=scopeCard(html,S(2));
+  assert.ok(failed.includes('没出来'));assert.ok(failed.includes('合成确切失败片段'));assert.ok(!failed.includes('原单归属未核实'));
+  assert.ok(empty.includes('暂无片段记录'));assert.ok(!empty.includes('原单归属未核实'));assert.ok(!html.includes('对应关系未核实'));
+ }finally{await app.close();}
+});
+
+test('#60 a truncated first page cannot establish that another episode has no original',async()=>{
+ const items=Array.from({length:50},(_,index)=>({job_id:'gj_'+String(index+1).padStart(24,'0'),kind:'video',state:'failed',project:NAME,episode:2,model:MODEL,cost:{fen:0,state:'exact'}}));
+ const f=originalScopeFixture({items,next:'synthetic-continuation'}),app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1')).text();
+  for(const id of [S(1),S(2)]){
+   const card=scopeCard(html,id);assert.ok(card.includes('原单记录未读全'));assert.ok(!card.includes('暂无片段记录'));assert.ok(!card.includes('出这一镜'));
+  }
+  assert.equal(f.reads.length,1);
+ }finally{await app.close();}
+});
+
+test('#60 an original without an episode stays unattributed rather than being assigned by position',async()=>{
+ const f=originalScopeFixture();f.pending.episode=null;
+ const app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=2')).text();assert.ok(scopeCard(html,S(3)).includes('原单归属未核实'));
+ }finally{await app.close();}
+});
+
+test('#60 unreadable originals keep empty shots unknown beside an existing completed clip',async t=>{
+ for(const refusal of [403,503])await t.test(String(refusal),async()=>{
+  const f=originalScopeFixture({mixed:true,refusal}),app=await serve({videoProjects:f.source});
+  try{
+   const html=await (await app.page('c',HREF+'&ep=1')).text(),empty=scopeCard(html,S(1)),done=scopeCard(html,S(2));
+   assert.ok(empty.includes('原单状态未核实'));assert.ok(!empty.includes('已有片段'));assert.ok(!empty.includes('暂无片段记录'));assert.ok(!empty.includes('出这一镜'));
+   assert.ok(done.includes('workbench/clip?id='+C(2)));assert.equal(f.reads.length,1);
+  }finally{await app.close();}
+ });
 });

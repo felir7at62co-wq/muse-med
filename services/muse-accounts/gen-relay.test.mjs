@@ -1494,3 +1494,32 @@ test('videoModels lists every video model with the durations, resolutions and ra
  listed[0].durations.push(99);
  assert.ok(!s.relay.videoModels()[0].durations.includes(99),'callers get copies');
 });
+
+
+test('#58 a terminal clip write recovers through the original receipt without new paid work',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ let s;t.after(async()=>{if(s)await s.relay.close();projects.close();});
+ const project=projects.createProject({owner:'acct',name:'合成原单终态'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'合成原单镜头'});
+ let blocked=true,holds=0,settles=0;
+ const write=projects.updateClip;projects.updateClip=(id,fields)=>{if(blocked&&fields.state==='done')throw Error('synthetic final clip write');return write(id,fields);};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-original'}),status:async()=>({state:'succeeded',resultUrl:'https://synthetic.invalid/clip.mp4',tokens:48038})});
+ const credit={genHold(){holds++;return null;},genSettle(){settles++;},reconcileGenHolds(){}};
+ s=await setup(t,{jubian,credit,videoProjects:projects});
+ const body={request_id:'synthetic-original',model:'doubao-seedance-2-0-260128',prompt:'合成原单镜头',resolution:'480p',duration_sec:5,carded:true,
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],via:'muse'}};
+ const first=await s.call('POST','/api/muse/gen/video',{body});assert.equal(first.status,202);
+ const id=first.body.job_id;
+ await waitFor(()=>s.store.get(id).status==='done');
+ assert.equal(projects.clipByJob(id).state,'running');assert.equal(holds,1);assert.equal(settles,1);
+ const before={supplier:jubian.calls.length,copies:s.tos.fetches.length,record:s.store.get(id)};
+ blocked=false;
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+id,{account:'other'})).status,403);
+ assert.equal(projects.clipByJob(id).state,'running');
+ const receipt=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+ assert.equal(receipt.status,202);assert.equal(receipt.body.job_id,id);assert.equal(receipt.body.state,'done');
+ const repaired=projects.clipByJob(id);assert.equal(repaired.state,'done');
+ await s.job(id);await s.call('GET','/api/muse/gen/jobs');
+ assert.deepEqual(projects.clipByJob(id),repaired);assert.deepEqual(s.store.get(id),before.record);
+ assert.equal(jubian.calls.length,before.supplier);assert.equal(s.tos.fetches.length,before.copies);assert.equal(holds,1);assert.equal(settles,1);
+});

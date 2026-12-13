@@ -782,6 +782,15 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...['estimated','exact','unpriced','refunded'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
  }
+ // Authorized reads retry only the existing unfinished clip from its own recorded terminal job.
+ function reconcileFinishedClip(row,knownClip){
+  if(row.kind!=='video'||!['done','failed','canceled','uncertain'].includes(row.status)||parse(row.params_json,{})?.clip_admission_pending===true)return;
+  try{
+   const clip=knownClip??videoProjects?.clipByJob(row.id);
+   if(!clip||clip.account!==row.account_id||!['queued','running','uncertain'].includes(clip.state)||row.status==='uncertain'&&clip.state==='uncertain')return;
+   syncFinishedClip(row.id,row);
+  }catch(error){console.error(`[muse-video-projects] clip of job ${row.id} could not be reconciled: ${String(error?.code??error?.name??'error').slice(0,80)}`);}
+ }
  // `price_version` in `fields` names the price the cost used; it labels the ledger charge and is not a job column.
  function finish(row,params,fields){
   const final={cost_fen:row.cost_fen,cost_state:row.cost_state,...fields},at=now(),{price_version:priceVersion,...recorded}=final;void priceVersion;
@@ -1098,7 +1107,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
    const existing=store.byRequest(session.id,requestId);
-   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
+   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
   }
   if(body?.receipt_only===true)throw new HttpError(404,'receipt_missing','暂未查到已受理原单，请稍后核对；重新生成须重新报价后确认');
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
@@ -1120,7 +1129,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
    ...clip?CLIP_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,params_json:clip?'{"clip_admission_pending":true}':'{"admission_pending":true}'};
-  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   if(clip){
    try{videoProjects.insertClip(clip);}catch(error){
     console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
@@ -1195,6 +1204,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!row)throw new HttpError(404,'not_found','没有这条生成记录');
   if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
   if((row.kind==='video'||row.kind==='image')&&row.error_kind==='upstream_unavailable')await jubianCatalog();
+  reconcileFinishedClip(row);
   answer(200,jobView(row,{list:false}));
  }
  async function listJobs(search,session,answer){
@@ -1223,6 +1233,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const match=row=>(!params.state||row.status===params.state)&&(!params.kind||row.kind===params.kind)&&(!project||row.project===project)&&(!q||String(row.prompt_head??'').toLowerCase().includes(q));
   const page=store.list({accountId:who,from,to,before,match,limit,scanLimit:limits.scanLimit});
   const next=page.next?Buffer.from(JSON.stringify({c:page.next.createdAt,i:page.next.id,f:filters,from,to})).toString('base64url'):null;
+  for(const row of page.rows)reconcileFinishedClip(row);
   answer(200,{items:page.rows.map(row=>jobView(row,{list:true})),next,window:{from:iso(from),to:iso(to)}});
  }
  async function media(req,session,answer){
@@ -1388,7 +1399,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};
   },
   /** Recover jobs, settle held final costs and restore our unfinished clips before starting generation.
-   * Clip write failures remain logged and retry on the next startup. A ledger failure prevents dispatch.
+   * Clip write failures remain logged and retry on authorized job/receipt reads or startup, without settling or copying again. A ledger failure prevents dispatch.
    * @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts.
    * @throws {Error} Job or ledger recovery fails.
    */
@@ -1404,9 +1415,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
      console.error('[muse-video-projects] clip '+clip.id+' recovery skipped a missing or mismatched job');
      continue;
     }
-    if(parse(row.params_json,{}).clip_admission_pending===true)continue;
-    if(row.status==='uncertain'&&clip.state==='uncertain')continue;
-    if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedClip(row.id,row);
+    reconcileFinishedClip(row,clip);
    }
    const queued=store.queued(2*limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask();for(const row of running)watch(row,jitter());
