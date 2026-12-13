@@ -81,3 +81,32 @@ test('read shows an account only its own jobs, even one it may see through the H
  assert.deepEqual((await s.relay.read('jobs',{},{id:'lead'})).value.items,[]);
  assert.equal((await s.relay.read('job',{id},{id:'member'})).value.job_id,id);
 });
+
+test('M04 original reads expose local video submission stages without supplier ids or new actions',async t=>{
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-stage-')),store=await openGenStore(join(root,'jobs.sqlite'));
+ const effects={submit:0,poll:0,hold:0,settle:0};
+ const relay=createGenRelay({store,pricing:{},jubian:{configured:()=>false,submitVideo(){effects.submit++;throw Error('no submit');},videoStatus(){effects.poll++;throw Error('no poll');}},
+  credit:{genHold(){effects.hold++;throw Error('no hold');},genSettle(){effects.settle++;throw Error('no settlement');}},limits:{closeWaitMs:100}});
+ const ids=['submitting','tracking','queued','done'].map((name,index)=>{
+  const id='gj_'+String(index+1).padStart(24,'0'),at=Date.now();
+  store.insert({id,account_id:'qa-a',request_id:'stage-'+index,params_hash:'synthetic',kind:'video',provider:'jubian',model:DEFAULT_GEN_MODELS.video.models[0].id,
+   status:index<2?'running':name,project:'合成提交阶段',carded:1,quote_fen:223,cost_fen:0,cost_state:'exact',units_json:'{}',params_json:'{}',outputs_json:'[]',attempts_json:'[]',created_at:at,started_at:at,finished_at:name==='done'?at:null});
+  if(name==='tracking')store.update(id,{upstream_task_id:'private-synthetic-provider-id'});
+  return id;
+ });
+ const before=ids.map(id=>store.get(id));
+ const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://fixture').pathname,session:{id:req.headers['x-account']??'qa-a',token:'synthetic'}});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await relay.close();await rm(root,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port;
+ for(const [index,id]of ids.entries()){
+  const response=await fetch(base+'/api/muse/gen/jobs/'+id);assert.equal(response.status,200);const job=await response.json();
+  assert.equal(job.submission,index===0?'submitting':index===1?'tracking':undefined);
+  assert.ok(!JSON.stringify(job).includes('private-synthetic-provider-id'));
+ }
+ const listed=await (await fetch(base+'/api/muse/gen/jobs?kind=video')).json();assert.equal(listed.items.length,4);
+ assert.equal(listed.items.find(row=>row.job_id===ids[1]).submission,'tracking');
+ assert.ok(!JSON.stringify(listed).includes('private-synthetic-provider-id'));
+ assert.equal((await fetch(base+'/api/muse/gen/jobs/'+ids[1],{headers:{'x-account':'qa-b'}})).status,403);
+ assert.deepEqual(ids.map(id=>store.get(id)),before);assert.deepEqual(effects,{submit:0,poll:0,hold:0,settle:0});
+});

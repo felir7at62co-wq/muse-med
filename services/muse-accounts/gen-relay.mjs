@@ -791,7 +791,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    // The same request can succeed on another try; the gateway does not resend it itself.
    if(row.error_kind==='upstream_text_reply')error.retryable=true;
   }
-  return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
+  return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,
+   ...row.kind==='video'&&row.status==='running'?{submission:row.upstream_task_id?'tracking':'submitting'}:{},
+   ...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
    ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,...target?{clip_target:target}:{},cost:costView(row),
    ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
    started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};

@@ -11,7 +11,7 @@ export const GEN_KINDS=Object.freeze(['image','video','upscale','erase']);
 const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json',
  'quote_fen','cost_fen','cost_micros','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
 const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_micros','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
-const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
+const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,upstream_task_id,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
 
 /** First code points of a text, never cutting a surrogate pair.
  * @param {string} text Source text.

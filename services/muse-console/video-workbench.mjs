@@ -200,7 +200,7 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    * One generation job the viewer may read, for its progress.
    * @param {string} cookie Viewer's session cookie value.
    * @param {string} id Job id (`gj_…`).
-   * @returns {Promise<{job_id:string,kind:string,state:string,progress?:number}>} Job with optional fractional progress.
+   * @returns {Promise<{job_id:string,kind:string,state:string,progress?:number,submission?:'submitting'|'tracking'}>} Job with optional fractional progress and the gateway's local video submission stage.
    */
   async job(cookie,id){return object(await call('GET','/api/muse/gen/jobs/'+need(id,'job'),{cookie:cookieHeader(cookieName,cookie)}));},
   /**
@@ -218,7 +218,8 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    if(!Array.isArray(page.items)||page.items.length>50||!page.items.every(plain)||
     !(page.next===null||typeof page.next==='string'&&page.next.length>0&&page.next.length<=1024))throw new SourceError('bad_response',200);
    const jobs=page.items.filter(job=>typeof job.job_id==='string'&&ID.job.test(job.job_id)&&job.kind==='video'&&job.project===project);
-   return {...page,items:jobs.filter(job=>job.state==='failed'),checked:refresh?jobs.filter(job=>[...MAKING,'done','failed','canceled'].includes(job.state)).map(job=>({job_id:job.job_id,state:job.state})):[]};
+   return {...page,items:jobs.filter(job=>job.state==='failed'),checked:refresh?jobs.filter(job=>[...MAKING,'done','failed','canceled'].includes(job.state)).map(job=>({job_id:job.job_id,state:job.state,
+    ...['submitting','tracking'].includes(job.submission)?{submission:job.submission}:{}})):[]};
   },
   /**
    * A page of one account's running videos, under the same viewer check as a single job.
@@ -375,7 +376,7 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  const groups=new Map();
  const rows=clips.map(clip=>{
   if(clip.entrance!=='ours'||clip.state!=='running')return clip;
-  const row={...clip,progress:undefined,progressIssue:'missing'};
+  const row={...clip,submission:undefined,progress:undefined,progressIssue:'missing'};
   if(typeof clip.job_id!=='string'||!ID.job.test(clip.job_id))return row;
   // An older clip without an account gets its own direct lookup, never an account list.
   const who=typeof clip.account==='string'&&REQUEST.test(clip.account)?clip.account:'#'+clip.job_id;
@@ -400,6 +401,7 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
      if(!Number.isFinite(job.progress)||job.progress<0||job.progress>1)continue;
      row.progress=Math.round(job.progress*1000)/10;
     }
+    if(['submitting','tracking'].includes(job.submission))row.submission=job.submission;
     row.progressIssue=null;
     wanted.delete(job.job_id);
    }
@@ -412,12 +414,12 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
   }catch(error){
    if(error?.name!=='SourceError')throw error;
    if(error.code==='signin'){
-    for(const owner of groups.values())for(const row of owner.values()){row.progress=undefined;row.progressIssue='forbidden';}
+    for(const owner of groups.values())for(const row of owner.values()){row.submission=undefined;row.progress=undefined;row.progressIssue='forbidden';}
     turn.finish(null);
     return rows;
    }
    if(error.upstream===403){
-    for(const row of group.values()){row.progress=undefined;row.progressIssue='forbidden';}
+    for(const row of group.values()){row.submission=undefined;row.progress=undefined;row.progressIssue='forbidden';}
     continue;
    }
    if(cursor&&error.upstream===400)queue.push({who,ids,byId:true});
@@ -487,9 +489,10 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
   out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,clips:[],refresh:true});
   try{out.jobs.clips=await source.clips(cookie,{project:full.id});}catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
   const numbers=new Map(episodes.map(item=>[item.id,item.number]));
-  const checked=new Map((out.originals.checked??[]).map(job=>[job.job_id,job.state]));
+  const checked=new Map((out.originals.checked??[]).map(job=>[job.job_id,job]));
   out.jobs.clips=out.jobs.clips.map(clip=>clip.entrance==='ours'&&MAKING.includes(clip.state)?{...clip,
-   originalState:clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)?checked.get(clip.job_id)??null:null}:clip);
+   ...clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)?
+    {originalState:checked.get(clip.job_id)?.state??null,submission:checked.get(clip.job_id)?.submission}:{originalState:null,submission:undefined}}:clip);
   out.originals.items=originalsWithoutClips(out.originals.items,{viewer,project:full,clips:out.jobs.clips});
   const wanted=[...new Set([...out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id),
    ...out.originals.items.flatMap(job=>job.clip_target?[job.clip_target.episode_id]:[])])].filter(id=>numbers.has(id)).slice(0,12);

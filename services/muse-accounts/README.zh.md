@@ -182,6 +182,8 @@ acquire 返回 busy 时还带 blocked_since（卡住回执的 updated_at，毫�
 
 管理台写停用名单 `MUSE_QUOTA_BLOCKED_FILE`（默认 `/var/lib/muse-console/quota/blocked.json`）和查看名单 `MUSE_GEN_VIEWERS_FILE`（默认 `/var/lib/muse-console/access/viewers.json`）；网关按修改时间最多每 30 秒重读一次。停用名单坏了保留上一份好的；超过十分钟没更新，在 `MUSE_QUOTA_STALE_OPEN=on`（默认）时当作空名单，设为 `off` 时继续生效。名单里可选的 `quotas`（`{<账号>: {quota_fen, used_fen}}`，本期设了额度的每个人）供 `GET /api/muse/gen/quota`（每分钟 60 次）使用，回答已登录本人的 `{period, month, limit_fen, used_fen, left_fen, unpriced, enforced, blocked, reason?, as_of, stale}`：没设额度或没有名单时金额为 null，`left_fen` 最小为 0，`used_fen` 比最新的任务晚一个管理台复制周期。`unpriced` 是没定价的调用次数，`used_fen` 不含它们；当前名单带 `quotas` 时 `enforced` 为 true，管理台只在拦截开着时写 `quotas`。`quotas` 每项里不认识的键一律忽略。名单里有本人的金额时，生成提交的 402 `quota_exhausted` 也带上 `limit_fen` 和 `left_fen`。停用项的 `reason` 原样显示；可选的 `kind`（`unallocated` 或 `used_up`）和 `lead_name`（最多 40 字）以 `quota_kind`、`lead_name` 出现在这个 402 和额度接口里，两者的其他取值一律忽略。聊天从不查这份名单，改由额度账本限制（见「额度账本」）。供应商因为没钱拒绝（402 或额度不足的回答）时改回 503 `{error: {code: "upstream_unavailable"}}`，不说成个人额度。看别人的记录、任务和媒体要过查看名单（`all`，或 `sees[看的人]`）；名单缺失、损坏或超过一小时没更新时只认本人。
 
+进行中视频原单的读取可带可选字段 `submission: submitting|tracking`：网关正在提交、尚未记录服务方任务号，或已取号并在跟踪。这只表达网关已知的本地阶段，不证明服务方实际运行。字段不返回服务方任务号，不改变任务、费用或权限规则，非进行中视频不带此字段；旧客户端可忽略。
+
 ## 额度账本
 
 每一笔花钱的调用都受同一本个人账限制（主人 12-01）：两个模型转发里的聊天，出图、出视频、画质提升、字幕擦除任务，转写和联网搜索。`MUSE_CREDIT_DB`（默认是账号文件旁的 `credit/credit.sqlite`，目录 0700，文件 0600，WAL；设为空则关闭账本）记钱包（`company`、`d:<飞书部门>`、`g:<组长>`、`p:<账号>`）、划拨和每次调用一笔扣费，单位是百万分之一元。只有网关进程会升级账本结构、跑一次性补写，每项补写在 `meta` 表里记一个标记；其他加载 `credit-store.mjs` 的进程（例如注册送额度进程）打开账本时什么都不写，账本版本比代码旧就拒绝打开。每次写入最多等五秒，等别的连接放开写锁。开关文件 `MUSE_CREDIT_MODE_FILE`（默认 `credit/mode.json`，内容 `{"mode":"off"|"record"|"enforce"}`，最多每 30 秒重读一次；文件不存在就是 `off`）不用重启就能切换：`record` 只记不拦，`enforce` 还会拦。

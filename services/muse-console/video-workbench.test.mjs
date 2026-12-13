@@ -221,12 +221,12 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
   assert.match(html,/<span class="vtake" role="img" aria-label="第 2 版，在用" aria-current="true">/);
   assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
-  assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
+  assert.match(html,/data-p="64%"[\s\S]*?<b>服务方进度未核实<\/b><small>已等 /,'a legacy running job keeps its percentage without inventing a supplier stage');
   assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
   assert.match(html,/<b>暂无片段记录<\/b>/);
   assert.match(html,/<\/i><b>沈知意<\/b>第 2 版/);
-  assert.match(html,/第 2 版 · 实付 ¥4.97/);
-  assert.match(html,/报价 ¥4.97 · 已占住额度/);
+  assert.match(html,/第 2 版 · 已记录 ¥4.97/);
+  assert.match(html,/报价 ¥4.97 · 预占中/);
   assert.match(html,/<aside class="wdr" id="tr-cl_0000000000000002"[\s\S]*?第 1 集 · 镜头 1 · 第 2 版[\s\S]*?替换了<\/dt><dd>第 1 版/,'溯源 says which version it replaced');
   assert.match(html,/<div class="wask">当时引用：第 1 集 · 镜头 1\n冷一点<\/div>/);
   assert.match(html,/data-live-part="wb" data-live="video" data-live-every="4"/,'a page with a clip being made re-reads every 4 seconds');
@@ -1401,4 +1401,63 @@ test('M02 a reordered multi-shot original lists exact current positions without 
   const html=await (await app.page('c',HREF+'&w=jobs')).text();
   assert.match(html,/1 · 1、3<br><span class="wmiss">片段未登记/);assert.ok(!html.includes('1–3'));
  }finally{await app.close();}
+});
+
+test('M04 shot costs show recorded charges, estimates, verified zero and refunds without inventing a zero',async()=>{
+ const cases=[
+  {state:'failed',cost_state:'estimated',cost_fen:14,text:'暂记约 ¥0.14'},
+  {state:'failed',cost_state:'exact',cost_fen:14,text:'已记录 ¥0.14'},
+  {state:'failed',cost_state:'exact',cost_fen:0,text:'已记录 ¥0.00 · 未扣费'},
+  {state:'failed',cost_state:'refunded',cost_fen:0,text:'已退回'},
+  {state:'failed',cost_state:'unpriced',cost_fen:null,text:'费用待核对'},
+  {state:'failed',cost_state:null,cost_fen:0,text:'费用待核对'},
+  {state:'done',cost_state:'estimated',cost_fen:37,text:'暂记约 ¥0.37'},
+ ];
+ const source=gatewayFake();
+ source.clips=async()=>cases.map((item,index)=>clip(index+1,{...item,shots:[S(index+1)],quote_fen:223}));
+ source.episode=async()=>({id:EP,number:1,shots:cases.map((item,index)=>shot(index+1,{assets:[],latest:{id:C(index+1),state:item.state}}))});
+ const app=await serve({videoProjects:source});
+ try{
+  const html=await (await app.page('c',HREF)).text();
+  for(const [index,item]of cases.entries()){
+   const start=html.indexOf('id="'+S(index+1)+'"'),card=html.slice(start,html.indexOf('</article>',start));
+   assert.ok(card.includes(item.text),item.text);
+   if(item.text==='费用待核对')assert.doesNotMatch(card,/¥0.00|已退回/);
+   if(item.state==='failed')assert.doesNotMatch(card,/按实际扣/);
+  }
+  const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
+  const row=jobs.match(new RegExp('<tr data-key="'+C(1)+'">[\\s\\S]*?</tr>'))[0];
+  assert.match(row,/>约 ¥0.14<\/td>/,'the existing task amount stays unchanged');
+ }finally{await app.close();}
+});
+
+test('M04 only authorized current original reads distinguish submission from tracking',async t=>{
+ for(const submission of ['submitting','tracking',undefined,'not-a-stage'])await t.test(String(submission),async()=>{
+  const source=gatewayFake(),made=clip(1,{state:'running',quote_fen:223,media:null});
+  source.clips=async()=>[made];source.episode=async()=>({id:EP,number:1,shots:[shot(1,{assets:[],latest:{id:made.id,state:'running'}})]});
+  source.job=async()=>({job_id:made.job_id,kind:'video',state:'running',submission,progress:0.1});
+  source.failedJobs=async()=>({items:[],checked:[{job_id:made.job_id,state:'running',submission:['submitting','tracking'].includes(submission)?submission:undefined}],next:null});
+  const app=await serve({videoProjects:source});
+  try{
+   const words=submission==='submitting'?'提交中，等待服务方回执':submission==='tracking'?'已取号，跟踪中':'服务方进度未核实';
+   for(const suffix of ['', '&w=jobs']){
+    const html=await (await app.page('c',HREF+suffix)).text();assert.ok(html.includes(words));assert.doesNotMatch(html,/<b>生成中<\/b>/);
+   }
+   source.job=async()=>{throw new SourceError('forbidden',403);};
+   const denied=await (await app.page('c',HREF)).text();assert.match(denied,/服务方进度未核实/);assert.doesNotMatch(denied,/已取号，跟踪中/);
+  }finally{await app.close();}
+ });
+});
+
+test('M04 episode totals keep estimated or unknown clip costs explicit',async t=>{
+ for(const [state,fen,expected]of [['estimated',14,'约 ¥0.14'],['exact',0,'¥0.00'],['unpriced',null,'费用待核对'],[null,0,'费用待核对']])await t.test(String(state),async()=>{
+  const source=gatewayFake();source.clips=async()=>[clip(1,{state:'failed',cost_state:state,cost_fen:fen,quote_fen:223})];
+  source.episode=async()=>({id:EP,number:1,shots:[shot(1,{assets:[],latest:{id:C(1),state:'failed'}})]});
+  const app=await serve({videoProjects:source});
+  try{
+   const html=await (await app.page('c',HREF)).text(),summary=html.match(/<span class="wsum">[\s\S]*?<\/div>/)[0];
+   assert.ok(summary.includes('<b>'+expected+'</b>'));
+   if(expected==='费用待核对')assert.doesNotMatch(summary,/¥0.00/);
+  }finally{await app.close();}
+ });
 });

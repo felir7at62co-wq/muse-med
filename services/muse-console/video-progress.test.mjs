@@ -231,7 +231,7 @@ test('a rate limit ends this refresh, preserving verified progress and the remai
  const html=await app.render();
  assert.equal(app.calls.length,2);
  assert.equal((html.match(/查询频繁，进度未更新/g)??[]).length,2);
- assert.equal((html.match(/<b>生成中<\/b><small>已等/g)??[]).length,3);
+ assert.equal((html.match(/<b>服务方进度未核实<\/b><small>已等/g)??[]).length,3);
  assert.match(html,/data-p="64%"/);
  limited=false;
  const restored=await app.render();
@@ -251,7 +251,7 @@ test('a missing, malformed or mismatched result cannot supply a percentage',asyn
   const html=await app.render();
   assert.equal(app.calls.length,1);
   assert.match(html,pattern);
-  assert.match(html,/<b>生成中<\/b><small>已等/);
+  assert.match(html,/<b>服务方进度未核实<\/b><small>已等/);
   assert.doesNotMatch(html,/data-p=/);
  }
 });

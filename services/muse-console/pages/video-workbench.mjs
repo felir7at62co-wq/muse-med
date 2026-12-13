@@ -82,10 +82,12 @@ function videoTab(data){
  const episodes=project.episodes??[];
  if(!episodes.length)return `<div class="wbar"><!--tabs--></div><p class="wnote">还没有分集</p>`;
  const summary=episodes.find(item=>item.id===episode?.id);
- const spent=clips.filter(clip=>clip.entrance==='ours').reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
+ const ourClips=clips.filter(clip=>clip.entrance==='ours');
+ const spent=ourClips.reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
+ const spentText=ourClips.every(knownCost)?(ourClips.some(clip=>clip.cost_state==='estimated')?'约 ':'')+fen(spent):'费用待核对';
  const versions=versionsByShot(clips),incomplete=new Set((episode?.shots??[]).filter(shot=>historyIncomplete(shot,versions.get(shot.id)??[])).map(shot=>shot.id));
  for(const id of incomplete)versions.set(id,(versions.get(id)??[]).map(clip=>({...clip,n:null})));
- const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error||data.originals?.incomplete?'已登记片段':'本集'} <b>${fen(spent)}</b></span></span>`:'';
+ const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error||data.originals?.incomplete?'已登记片段':'本集'} <b>${escape(spentText)}</b></span></span>`:'';
  const eps=episodes.map(item=>{
   const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
   return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
@@ -177,7 +179,7 @@ function videoBox(base,clip,now,unknown=false,originalIssue=null){
  if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
  const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${clip.progress}" data-p="${clip.progress}%"></span>`:'';
  const issue=clip.progressIssue==='forbidden'?'进度未更新，暂无权限':clip.progressIssue==='limited'?'查询频繁，进度未更新':clip.progressIssue?'进度未更新，请稍后查看':'';
- return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${STATE_WORDS[clip.state]}</b><small>已等 ${waited(now-clip.created_at)}</small>${issue?`<small>${issue}</small>`:''}</div></div>`;
+ return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${escape(clipStateText(clip))}</b><small>已等 ${waited(now-clip.created_at)}</small>${issue?`<small>${issue}</small>`:''}</div></div>`;
 }
 
 function versionTile(data,shot,clip,{chosen,may}){
@@ -195,16 +197,25 @@ function jubianCost(clip){
  return label+' '+fen(clip.cost_fen);
 }
 
+function knownCost(clip){return Number.isSafeInteger(clip.cost_fen)&&clip.cost_fen>=0&&['exact','estimated'].includes(clip.cost_state);}
+
+function recordedCost(clip){
+ if(clip.cost_state==='refunded')return '已退回';
+ if(!knownCost(clip))return '费用待核对';
+ if(clip.cost_state==='estimated')return '暂记约 '+fen(clip.cost_fen);
+ return '已记录 '+fen(clip.cost_fen)+(clip.cost_fen===0?' · 未扣费':'');
+}
+
 function actions(data,{shot,shown,chosen,versions,may,unknown=false,originalIssue=null}){
  let cost='',go='';
  const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
  if(!shown){if(unknown){if(!originalIssue)cost='片段记录未读全';}else go=confirm('出这一镜');}
- else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
- else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):shown.cost_state==='unpriced'?'费用待核对':Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
+ else if(MAKING.includes(shown.state))cost=shown.entrance==='jubian'?jubianCost(shown):Number.isSafeInteger(shown.quote_fen)&&shown.quote_fen>=0?`报价 ${fen(shown.quote_fen)} · 预占中`:'费用与预占待核对';
+ else if(shown.state==='failed'){cost=shown.entrance==='jubian'?jubianCost(shown):recordedCost(shown);go=confirm('再试');}
  else{
   const n=(versions.find(clip=>clip.id===shown.id)??shown).n;
   const label=n==null?'版本序号未读全':`第 ${n} 版`;
-  cost=shown.entrance==='jubian'?`${label} · ${jubianCost(shown)}`:`${label} · ${shown.cost_state==='unpriced'||!Number.isFinite(shown.cost_fen)?'费用待核对':(shown.cost_state==='estimated'?'约':'实付')+' '+fen(shown.cost_fen)}`;
+  cost=shown.entrance==='jubian'?`${label} · ${jubianCost(shown)}`:`${label} · ${recordedCost(shown)}`;
   go=confirm('再出一版');
  }
  const trace=shown&&!shown.summaryOnly?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:originalIssue==='targeted'?`<a class="btn sm" href="${escape(workbenchHref(data.base,data.name,{w:'jobs'}))}">核对原单</a>`:'';
@@ -267,7 +278,9 @@ function who(clip,nameOf){
 }
 
 function clipStateText(clip){
- if(!Object.hasOwn(clip,'originalState'))return STATE_WORDS[clip.state]??clip.state;
+ const state=Object.hasOwn(clip,'originalState')?clip.originalState:clip.state;
+ if(state==='running'&&clip.entrance==='ours')return clip.submission==='submitting'?'提交中，等待服务方回执':clip.submission==='tracking'?'已取号，跟踪中':'服务方进度未核实';
+ if(!Object.hasOwn(clip,'originalState'))return STATE_WORDS[state]??state;
  if(clip.originalState==='done')return '原单已完成，片段待同步';
  if(clip.originalState==='failed')return '原单已失败，片段待同步';
  if(clip.originalState==='canceled')return '原单已取消，片段待同步';
@@ -282,7 +295,7 @@ function traceDrawer(data,clip,place){
  const task=jb?`剧变任务 <span class="mono">${escape(clip.jubian?.task_id??'—')}</span>${clip.jubian?.storyboard_id?` · 分镜卡 <span class="mono">${escape(clip.jubian.storyboard_id)}</span>`:''}`:`<span class="mono">${escape(clip.job_id??'—')}</span>`;
  const model=[jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):'',m.ratio??'',Number.isFinite(m.seconds??clip.seconds)?sec(m.seconds??clip.seconds):''].filter(Boolean).join(' · ');
  const cost=jb?`${jubianCost(clip)} · 不占我们的额度`:
-  [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.cost_state==='unpriced'?'费用待核对':clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
+  [Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?`报价 ${fen(clip.quote_fen)}`:'',MAKING.includes(clip.state)?Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?'额度预占中':'费用与预占待核对':recordedCost(clip),`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
  const old=clip.replaces?clipsById?.get(clip.replaces):null;
  const rows=[['入口',jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'],['任务号',task],['镜头',!clip.shots?.length?`<span class="wmiss">没对上：${escape(who(clip,nameOf))}</span>`:''],['模型',escape(model||'—')],['花费',escape(cost)],
   ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.reason?' · '+escape(clip.reason):''}`],
@@ -320,7 +333,7 @@ function jobsTab(data){
   const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
   const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
   const state=`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
-  const known=Number.isSafeInteger(clip.cost_fen)&&clip.cost_fen>=0&&['exact','estimated'].includes(clip.cost_state);
+  const known=knownCost(clip);
   const cost=jb?jubianCost(clip):clip.state==='done'||clip.state==='failed'?known?(clip.cost_state==='estimated'?'约 ':'')+fen(clip.cost_fen):'费用待核对':clip.cost_state==='unpriced'?'费用待核对':Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?'报价 '+fen(clip.quote_fen):'—';
   const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
   return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
