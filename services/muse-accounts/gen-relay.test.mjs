@@ -1600,3 +1600,52 @@ test('#58 a terminal clip write recovers through the original receipt without ne
  assert.deepEqual(projects.clipByJob(id),repaired);assert.deepEqual(s.store.get(id),before.record);
  assert.equal(jubian.calls.length,before.supplier);assert.equal(s.tos.fetches.length,before.copies);assert.equal(holds,1);assert.equal(settles,1);
 });
+
+test('M02 failed clip admission retains its checked IDs across reads and restart without another hold or dispatch',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ t.after(()=>projects.close());
+ const project=projects.createProject({owner:'acct',name:'演示·镜头归属'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shots=[1,2].map(()=>projects.createShot({episode_id:episode.id,seconds:5,prompt:'同一句演示画面'}));
+ const target={project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id]};
+ const jubian=fakeJubian(),s=await setup(t,{jubian,videoProjects:projects});
+ const body={request_id:'m02-original',project:project.name,episode:1,model:'doubao-seedance-2-0-260128',prompt:'同一句演示画面',
+  resolution:'480p',duration_sec:5,carded:true,clip:{...target,via:'console'}};
+ const insert=projects.insertClip;
+ projects.insertClip=()=>{throw Error('synthetic clip admission failure');};
+ try{assert.equal((await s.call('POST','/api/muse/gen/video',{body})).status,500);}finally{projects.insertClip=insert;}
+ const row=s.store.byRequest('acct',body.request_id);
+ assert.equal(row.status,'failed');assert.equal(projects.clipByJob(row.id),undefined);
+ assert.deepEqual(JSON.parse(row.units_json).clip_target,target);
+ assert.deepEqual((await s.job(row.id)).clip_target,target);
+ assert.deepEqual((await s.call('GET','/api/muse/gen/jobs?kind=video')).body.items[0].clip_target,target);
+ assert.deepEqual((await s.relay.read('job',{id:row.id},{id:'acct'})).value.clip_target,target);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body})).body.job_id,row.id);
+ assert.equal(s.store.list({accountId:'acct',from:0,to:Date.now()+1000,limit:50,match:()=>true}).rows.length,1);
+ await s.relay.close();
+ const reopened=await setup(t,{storeFile:join(s.root,'generations','generations.sqlite'),jubian,videoProjects:projects});
+ assert.deepEqual((await reopened.job(row.id)).clip_target,target);
+ assert.equal((await reopened.relay.read('jobs',{}, {id:'acct'})).value.items[0].clip_target.shot_ids[0],shots[0].id);
+ assert.equal(projects.listClips({episode_id:episode.id}).length,0);
+ assert.equal(jubian.calls.length,0,'no submit, poll, image registration or other supplier operation');
+ assert.equal((await reopened.job(row.id)).cost.fen,0);
+});
+
+test('M02 a readable original does not disclose target IDs after project membership is revoked',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ t.after(()=>projects.close());
+ const project=projects.createProject({owner:'creator',members:['acct'],name:'演示·成员项目'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'演示画面'});
+ const target={project_id:project.id,episode_id:episode.id,shot_ids:[shot.id]},id='gj_000000000000000000000063';
+ const s=await setup(t,{videoProjects:projects,viewers:{canSee:async(viewer,owner)=>viewer==='lead'&&owner==='acct'}});
+ assert.equal(s.store.insert({id,account_id:'acct',request_id:'m02-membership',params_hash:'fixture',kind:'video',provider:'jubian',model:'fixture',status:'failed',carded:0,
+  cost_fen:0,cost_state:'exact',units_json:JSON.stringify({clip_target:target}),params_json:'{}',outputs_json:'[]',attempts_json:'[]',created_at:Date.now()}),true);
+ assert.deepEqual((await s.job(id)).clip_target,target);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+id,{account:'stranger'})).status,403);
+ assert.equal((await s.job(id,'lead')).clip_target,undefined,'job hierarchy does not imply visibility of a different project owner');
+ projects.updateProject(project.id,project.rev,{members:[]});
+ const own=await s.job(id);assert.equal(own.job_id,id);assert.equal(own.clip_target,undefined);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs?kind=video')).body.items[0].clip_target,undefined);
+ assert.equal((await s.relay.read('job',{id},{id:'acct'})).value.clip_target,undefined);
+ assert.equal((await s.relay.read('job',{id},{id:'lead'})).status,404,'MCP keeps its existing own-account scope');
+ assert.equal(s.jubian.calls.length,0);
+});

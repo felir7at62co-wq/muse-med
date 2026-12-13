@@ -10,6 +10,7 @@ import {creditLabels} from './credit-labels.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
 import {VideoProjectError} from './video-projects-store.mjs';
+import {generationClipTarget} from './video-projects-access.mjs';
 
 /** Logical image model: a request without a model gets the first available model of the table's `image.chain` that supports its ratio,
  * count and references, chosen once at submit. No other model is tried when that one fails (owner 12-07: the agent, not the gateway,
@@ -699,7 +700,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const imageParams=ref=>ref.portrait?{ref:ref.ref,portrait:ref.portrait}:{ref:ref.ref,key:ref.key,mime:ref.mime,bytes:ref.bytes};
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},...fallback.length?{portraitFallback:fallback}:{},
-    units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{},...clip?.via==='console'?{workbench_target:sha256(canonical(clip))}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
+    units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{},
+     ...clip?{clip_target:{project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shot_ids}}:{},
+     ...clip?.via==='console'?{workbench_target:sha256(canonical(clip))}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
      ...first?{first_frame:imageParams(first)}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
   const muse=museReading(body,kind);
@@ -774,7 +777,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   for(const [id,entry] of table){if(id===model||ids&&!ids.has(id)||entry.unavailable||heldUntil(id)!==null||health.get(id)?.status==='failing')continue;out.push({id,price:kind==='video'?videoPrice(id):imagePrice(entry),status:healthView(id).status,...entry.quality?{quality:entry.quality}:{},stats:statsOf(kind,id)});}
   return out;
  }
- function jobView(row,{list}){
+ async function jobView(row,{list,viewer}){
+  const target=await generationClipTarget(row,{store:videoProjects,viewers,viewer});
   const outputs=parse(row.outputs_json,[]).filter(item=>plain(item)&&!item.gone).map(item=>({ref:item.ref,kind:item.kind,...Number.isFinite(item.w)?{w:item.w}:{},...Number.isFinite(item.h)?{h:item.h}:{},...Number.isFinite(item.sec)?{sec:item.sec}:{}}));
   const attempts=parse(row.attempts_json,[]);
   let error;
@@ -785,7 +789,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(row.error_kind==='upstream_text_reply')error.retryable=true;
   }
   return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
-   ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,cost:costView(row),
+   ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,...target?{clip_target:target}:{},cost:costView(row),
    ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
    started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};
  }
@@ -1255,7 +1259,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
   if((row.kind==='video'||row.kind==='image')&&row.error_kind==='upstream_unavailable')await jubianCatalog();
   reconcileFinishedClip(row);
-  answer(200,jobView(row,{list:false}));
+  answer(200,await jobView(row,{list:false,viewer:session.id}));
  }
  async function listJobs(search,session,answer){
   rate('jobs',session.id,limits.jobReadsPerMinute);
@@ -1284,7 +1288,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const page=store.list({accountId:who,from,to,before,match,limit,scanLimit:limits.scanLimit});
   const next=page.next?Buffer.from(JSON.stringify({c:page.next.createdAt,i:page.next.id,f:filters,from,to})).toString('base64url'):null;
   for(const row of page.rows)reconcileFinishedClip(row);
-  answer(200,{items:page.rows.map(row=>jobView(row,{list:true})),next,window:{from:iso(from),to:iso(to)}});
+  answer(200,{items:await Promise.all(page.rows.map(row=>jobView(row,{list:true,viewer:session.id}))),next,window:{from:iso(from),to:iso(to)}});
  }
  async function media(req,session,answer){
   rate('media',session.id,120);

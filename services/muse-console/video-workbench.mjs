@@ -429,11 +429,27 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  return rows;
 }
 
+// Only the gateway's checked IDs identify a target; labels and prompt text never do.
+function originalTarget(value){
+ if(!plain(value)||typeof value.project_id!=='string'||!ID.project.test(value.project_id)||
+  typeof value.episode_id!=='string'||!ID.episode.test(value.episode_id)||!Array.isArray(value.shot_ids)||
+  !value.shot_ids.length||value.shot_ids.length>30||value.shot_ids.some(id=>typeof id!=='string'||!ID.shot.test(id))||
+  new Set(value.shot_ids).size!==value.shot_ids.length)return null;
+ return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:[...value.shot_ids]};
+}
+
 function originalsWithoutClips(items,{viewer,project,episode,clips}){
- // A job label and episode number cannot identify an unrecorded clip's project or shot.
  const episodes=new Set(project.episodes.map(item=>item.id));
  const recorded=new Set(clips.filter(clip=>clip.entrance==='ours'&&clip.account===viewer&&clip.project_id===project.id&&episodes.has(clip.episode_id)).map(clip=>clip.job_id));
- return items.filter(job=>!recorded.has(job.job_id)&&(!episode||!Number.isSafeInteger(job.episode)||job.episode<1||job.episode===episode.number));
+ return items.flatMap(({clip_target:value,...job})=>{
+  if(recorded.has(job.job_id))return [];
+  let target=originalTarget(value);
+  if(target&&target.project_id!==project.id)return [];
+  if(target&&episode&&target.episode_id!==episode.id)return [];
+  if(target&&(!episodes.has(target.episode_id)||episode&&target.shot_ids.some(id=>!episode.shots.some(shot=>shot.id===id))))target=null;
+  if(!target&&episode&&Number.isSafeInteger(job.episode)&&job.episode>0&&job.episode!==episode.number)return [];
+  return [{...job,...target?{clip_target:target}:{}}];
+ });
 }
 
 async function failedOriginals(source,cookie,name,{refresh=false,...scope}){
@@ -470,13 +486,20 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
   out.jobs.clips=out.jobs.clips.map(clip=>clip.entrance==='ours'&&MAKING.includes(clip.state)?{...clip,
    originalState:clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)?checked.get(clip.job_id)??null:null}:clip);
   out.originals.items=originalsWithoutClips(out.originals.items,{viewer,project:full,clips:out.jobs.clips});
-  const wanted=[...new Set(out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id))].filter(id=>numbers.has(id)).slice(0,12);
+  const wanted=[...new Set([...out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id),
+   ...out.originals.items.flatMap(job=>job.clip_target?[job.clip_target.episode_id]:[])])].filter(id=>numbers.has(id)).slice(0,12);
   const read=new Map((await Promise.all(wanted.map(async id=>[id,await quiet(source.episode(cookie,id))]))).filter(([,value])=>value));
   const versions=versionsByShot(out.jobs.clips);
   for(const list of versions.values())for(const clip of list)if(!out.jobs.byId.has(clip.id))out.jobs.byId.set(clip.id,clip);
   for(const clip of out.jobs.clips){
    const shots=read.get(clip.episode_id)?.shots??[],places=(clip.shots??[]).map(id=>shots.findIndex(shot=>shot.id===id)+1).filter(n=>n>0).sort((a,b)=>a-b);
    out.jobs.places.set(clip.id,{episode:numbers.get(clip.episode_id)??null,span:places.length?places.length===1?String(places[0]):places[0]+'–'+places.at(-1):null,n:out.jobs.byId.get(clip.id)?.n??null});
+  }
+  for(const job of out.originals.items){
+   const target=job.clip_target,shots=read.get(target?.episode_id)?.shots;
+   if(!target||!shots)continue;
+   const places=target.shot_ids.map(id=>shots.findIndex(shot=>shot.id===id)+1).sort((a,b)=>a-b);
+   if(places.every(n=>n>0))out.jobs.places.set(job.job_id,{episode:numbers.get(target.episode_id),span:places.join('、')});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
   const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);

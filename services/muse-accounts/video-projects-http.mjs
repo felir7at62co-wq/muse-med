@@ -10,6 +10,7 @@
  * A project's `defaults` must be values the video models offer (`checkVideoDefaults`).
  */
 import {VideoProjectError,checkVideoDefaults} from './video-projects-store.mjs';
+import {readableVideoProject} from './video-projects-access.mjs';
 
 const PREFIX='/api/muse/video-projects/';
 const MAX_BODY=1024*1024;
@@ -53,8 +54,7 @@ const revOf=(body,params)=>{const rev=body.rev??(params.has('rev')?Number(params
 export function createVideoProjectsHttp({store,viewers,presign,jubianLink,pictures,videoModels}){
  const checked=fields=>'defaults' in fields?{...fields,defaults:checkVideoDefaults(fields.defaults,videoModels)}:fields;
  async function readable(projectId,viewer){
-  const project=store.projectRow(projectId);
-  if(!store.mayWrite(project,viewer)&&!await viewers?.canSee(viewer,project.owner))throw refuse('not_found','没有这个项目',404);
+  await readableVideoProject(store,viewers,projectId,viewer);
  }
  function writable(projectId,viewer){
   const row=store.projectRow(projectId);

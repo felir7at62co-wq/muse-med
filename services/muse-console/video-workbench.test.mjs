@@ -1166,3 +1166,49 @@ test('#60 unreadable originals keep empty shots unknown beside an existing compl
   }finally{await app.close();}
  });
 });
+
+test('M02 exact failed-original target blocks only that shot, even when both prompts match',async()=>{
+ const f=originalScopeFixture();f.pending.clip_target={project_id:PJ,episode_id:EP,shot_ids:[S(1)]};
+ const app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1')).text(),first=scopeCard(html,S(1)),next=scopeCard(html,S(2));
+  assert.ok(first.includes('读到失败原单'));assert.ok(first.includes('对应本镜，片段尚未登记'));assert.ok(first.includes('核对原单'));assert.ok(!first.includes('出这一镜'));
+  assert.ok(next.includes('暂无片段记录'));assert.ok(next.includes('出这一镜'));assert.ok(!html.includes('对应关系未核实'));
+  const tasks=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.match(tasks,/1 · 1<br><span class="wmiss">片段未登记/);assert.ok(tasks.includes(f.pending.job_id));
+  assert.equal(f.source.calls.filter(call=>['quote','submit','choose','edit'].includes(call[0])).length,0);
+ }finally{await app.close();}
+});
+
+test('M02 same-name project IDs and episode IDs override unverified display labels',async t=>{
+ for(const target of [{project_id:'pj_'+hex(2),episode_id:EP,shot_ids:[S(1)]},{project_id:PJ,episode_id:EP2,shot_ids:[S(3)]}])await t.test(JSON.stringify(target),async()=>{
+  const f=originalScopeFixture();f.pending.clip_target=target;f.pending.episode=1;
+  const app=await serve({videoProjects:f.source});
+  try{
+   const html=await (await app.page('c',HREF+'&ep=1')).text();
+   for(const id of [S(1),S(2)]){const card=scopeCard(html,id);assert.ok(card.includes('出这一镜'));assert.ok(!card.includes('原单归属未核实'));}
+  }finally{await app.close();}
+ });
+});
+
+test('M02 malformed targets and an additional legacy original keep empty shots protected',async t=>{
+ for(const extra of [null,{project_id:PJ,episode_id:EP,shot_ids:['not-a-shot']},{project_id:PJ,episode_id:EP,shot_ids:[S(9)]}])await t.test(JSON.stringify(extra),async()=>{
+  const pending={job_id:'gj_'+hex(7),state:'failed',episode:1,clip_target:extra};
+  const f=originalScopeFixture({items:[pending,{job_id:'gj_'+hex(8),state:'failed',episode:1,clip_target:{project_id:PJ,episode_id:EP,shot_ids:[S(1)]}}]});
+  const app=await serve({videoProjects:f.source});
+  try{
+   const html=await (await app.page('c',HREF+'&ep=1')).text();
+   for(const id of [S(1),S(2)]){const card=scopeCard(html,id);assert.ok(card.includes('原单归属未核实'));assert.ok(!card.includes('出这一镜'));}
+  }finally{await app.close();}
+ });
+});
+
+test('M02 a reordered multi-shot original lists exact current positions without inventing the middle shot',async()=>{
+ const f=originalScopeFixture();f.pending.clip_target={project_id:PJ,episode_id:EP,shot_ids:[S(1),S(2)]};
+ f.source.episode=async()=>({id:EP,number:1,shots:[1,3,2].map(n=>shot(n,{episode_id:EP,assets:[],latest:null,clips:0,chosen_clip:null}))});
+ const app=await serve({videoProjects:f.source});
+ try{
+  const html=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.match(html,/1 · 1、3<br><span class="wmiss">片段未登记/);assert.ok(!html.includes('1–3'));
+ }finally{await app.close();}
+});

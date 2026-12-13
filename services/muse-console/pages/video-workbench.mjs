@@ -91,7 +91,7 @@ function videoTab(data){
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
  const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
  return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
-<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?'<p class="wnote bad" role="status">失败原单与本集镜头的对应关系未核实，请在生成任务核对</p>':''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?`<p class="wnote bad" role="status">${data.originals.items.some(job=>!job.clip_target)?'失败原单与本集镜头的对应关系未核实，请在生成任务核对':'有失败原单尚未登记片段，请在生成任务核对'}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}${receiptVeil(data)}`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
@@ -128,8 +128,9 @@ function videoCard(data,{shot,index,versions,may}){
  const latest=shot.latest?(versions.find(clip=>clip.id===shot.latest.id)??summaryClip(shot.latest)):versions.at(-1)??null;
  // The box shows the clip being made, or the latest failure, over the chosen one; otherwise the chosen one.
  const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed'&&!chosen)?latest:chosen??latest;
+ const originals=(data.originals?.items??[]).filter(job=>!job.clip_target||job.clip_target.shot_ids.includes(shot.id));
  const originalIssue=!shown&&!shot.chosen_clip&&!shot.latest&&!shot.clips&&!versions.length
-  ?data.originals?.error?'unreadable':data.originals?.incomplete?'incomplete':data.originals?.items.length?'unmapped':null:null;
+  ?data.originals?.error?'unreadable':data.originals?.incomplete?'incomplete':originals.some(job=>!job.clip_target)?'unmapped':originals.length?'targeted':null:null;
  const unknown=!shown&&!!(shot.chosen_clip||shot.latest||shot.clips||originalIssue);
  const params={...project.defaults??{},...shot.params??{}};
  const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>${index+1}</h2><span>${sec(shot.seconds)}</span></div>
@@ -153,8 +154,8 @@ const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
 
 function videoBox(base,clip,now,unknown=false,originalIssue=null){
  if(!clip&&originalIssue){
-  const title=originalIssue==='unmapped'?'原单归属未核实':originalIssue==='incomplete'?'原单记录未读全':'原单状态未核实';
-  const help=originalIssue==='unmapped'?'未确认对应镜头，请在生成任务核对':'请稍后刷新核对';
+  const title=originalIssue==='targeted'?'读到失败原单':originalIssue==='unmapped'?'原单归属未核实':originalIssue==='incomplete'?'原单记录未读全':'原单状态未核实';
+  const help=originalIssue==='targeted'?'对应本镜，片段尚未登记':originalIssue==='unmapped'?'未确认对应镜头，请在生成任务核对':'请稍后刷新核对';
   return `<div class="vbox"><div class="vst"><b>${title}</b><small>${help}</small></div></div>`;
  }
  if(!clip)return `<div class="vbox"><div class="vst"><b>${unknown?'片段状态未核实':'暂无片段记录'}</b>${unknown?'<small>已有片段，记录未读全</small>':''}</div></div>`;
@@ -195,7 +196,7 @@ function actions(data,{shot,shown,chosen,versions,may,unknown=false,originalIssu
   cost=shown.entrance==='jubian'?`${label} · ${jubianCost(shown)}`:`${label} · ${shown.cost_state==='unpriced'||!Number.isFinite(shown.cost_fen)?'费用待核对':(shown.cost_state==='estimated'?'约':'实付')+' '+fen(shown.cost_fen)}`;
   go=confirm('再出一版');
  }
- const trace=shown&&!shown.summaryOnly?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:'';
+ const trace=shown&&!shown.summaryOnly?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:originalIssue==='targeted'?`<a class="btn sm" href="${escape(workbenchHref(data.base,data.name,{w:'jobs'}))}">核对原单</a>`:'';
  return `<span class="wcost">${escape(cost)}</span>${trace}${go}`;
 }
 
@@ -316,7 +317,8 @@ function jobsTab(data){
  const originalRows=originals.map(job=>{
   const cost=job.cost,known=Number.isSafeInteger(cost?.fen)&&cost.fen>=0&&['exact','estimated'].includes(cost.state);
   const paid=known?(cost.state==='estimated'?'约 ':'')+fen(cost.fen):'费用待核对';
-  return `<tr data-key="original-${escape(job.job_id)}"><td>${escape(when(Date.parse(job.finished_at??job.started_at),now))}</td><td>${escape(nameOf(data.viewer))}</td><td><span class="wtag us">我们</span></td><td>${Number.isSafeInteger(job.episode)?job.episode+' · ':''}<span class="wmiss">片段未读到</span></td><td>${escape(modelName(job.model))}</td><td class="num">—</td><td><span class="bad">没出来</span></td><td class="num">${escape(paid)}</td><td><div style="min-width:240px;max-width:320px;white-space:normal;overflow-wrap:anywhere">${escape(job.error?.text??'原单失败，未读到失败原因')}<br><span class="mono">${escape(job.job_id)}</span></div></td></tr>`;
+  const place=jobs.places.get(job.job_id),at=place?`${escape(place.episode)} · ${escape(place.span)}<br><span class="wmiss">片段未登记</span>`:`${Number.isSafeInteger(job.episode)?job.episode+' · ':''}<span class="wmiss">片段未读到</span>`;
+  return `<tr data-key="original-${escape(job.job_id)}"><td>${escape(when(Date.parse(job.finished_at??job.started_at),now))}</td><td>${escape(nameOf(data.viewer))}</td><td><span class="wtag us">我们</span></td><td>${at}</td><td>${escape(modelName(job.model))}</td><td class="num">—</td><td><span class="bad">没出来</span></td><td class="num">${escape(paid)}</td><td><div style="min-width:240px;max-width:320px;white-space:normal;overflow-wrap:anywhere">${escape(job.error?.text??'原单失败，未读到失败原因')}<br><span class="mono">${escape(job.job_id)}</span></div></td></tr>`;
  }).join('');
  const making=jobs.clips.some(clip=>MAKING.includes(clip.state));
  const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined);}).join('');
