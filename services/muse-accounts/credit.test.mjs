@@ -746,3 +746,25 @@ test('overlapping zero-output refund batches use the remaining amount at each wr
  assert.equal(second.correct({correctionId:'manual-extra',chargeKey:'chat:old',micros:-1,reason:'explicit correction'}),-1);
  assert.equal(first.wallet('p:ann').spent,-1);
 });
+
+test('M02 legacy private video targets never enter billed units; prices, quantities and original receipts stay unchanged',()=>{
+ const {store,credit}=setup();
+ try{
+  give(credit,'p:ann',100,'m02-legacy-target');
+  const target={project_id:'pj_0000000000000001',episode_id:'ep_0000000000000001',shot_ids:['sh_0000000000000001']};
+  const publicUnits={seconds:12,tokens:50638,resolution:'480p',upstream_request_id:'m02-legacy-fixture'};
+  for(const source of ['row','fields']){
+   const requestId='m02-target-'+source,json=JSON.stringify({...publicUnits,clip_target:target});
+   const row={account_id:'ann',request_id:requestId,kind:'video',model:'seedance',units_json:source==='row'?json:'{}'};
+   const fields={status:'done',cost_fen:233,cost_state:'exact',...source==='fields'?{units_json:json}:{}};
+   const before=JSON.stringify({row,fields});
+   assert.equal(credit.genHold({account:'ann',requestId,kind:'video',model:'seedance',quoteFen:300}),null);
+   credit.genSettle(row,fields);
+   const charge=store.charge('gen:ann:'+requestId);
+   assert.deepEqual(charge.units,publicUnits);assert.equal(charge.micros,2330000);assert.equal(charge.basis,'list');
+   assert.equal(JSON.stringify({row,fields}),before,'the original row and completion fields are not rewritten');
+   assert.doesNotMatch(JSON.stringify(charge),/clip_target|pj_0000000000000001|ep_0000000000000001|sh_0000000000000001/);
+  }
+  assert.equal(store.wallet('p:ann').held,0);assert.equal(store.wallet('p:ann').spent,4660000);
+ }finally{store.close();}
+});
