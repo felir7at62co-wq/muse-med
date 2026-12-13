@@ -107,6 +107,10 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 `ds-bot/` 中的 DS Bot 源码是产品的 Bot 工作区。默认构建通过[桌面兼容层](compatibility/muse-bot-desktop.mjs)打包它：兼容层只接受已评审的版本和 Muse 自己的组合补丁，并去掉上游的网页搜索组件、`bin/` 诊断脚本和 `@deepseek-ai/dsh-web` 对等依赖。[`MUSE_SOURCE.json`](ds-bot/MUSE_SOURCE.json) 列出 Muse 改动的文件及原因。
 
+停止主会话时，同时中断关联工作，无需等待子任务确认取消。查看运行中的分段时，聚焦停止按钮后按回车或用鼠标点击都能停止，在输入框按回车不会追加消息。工具调用出错、整轮失败或取消都会打断定时任务的连续空转计数。
+
+Muse 付款请求仅限登录本人答复。退出或重新登录会撤回待付卡、清除收件箱中的金额并使已排队的答复失效。刷新同一次登录不会撤卡，普通提问继续保留。配对设备和远程客户端看不到付款卡，收件箱计数也不包含付款项。
+
 仓库中的 `client.js` 由 Muse 的 `src/client` 生成，供链接源码的环境使用。打包时会在临时目录重新生成。`pnpm run verify-plugin-clients` 属于 hygiene、静态 CI 和 check-all 聚合检查，它在链接工具链依赖的全新副本中，分别重新生成 ds-bot 的 `client.js`、`office.js`、生成的更新说明和 deep-view 的 `client.js`，仓库中的文件不一致时失败；此时用同一套依赖在该插件中运行 `npm run build` 并提交结果。`pnpm --dir third_party/plugins/toolchain run test:bot` 检查兼容层和打包结果。Bot 数据位于 Harness 主目录的 `bot` 目录；此前 Muse Bot 留在 `muse-bot` 中的数据保持原样，不做迁移。
 
 通过客户端 ID 元数据文档登录的连接器出示的是上游的 `https://dsbot.app/oauth/client.json`，因此授权页显示 DS Bot。[`muse-oauth-client.json`](compatibility/muse-oauth-client.json) 是 Muse 自己的文档。将它原样部署到其 `client_id` 地址后，在[组合补丁](ds-bot/cordis.patch.yml)和桌面兼容层的 Bot 行中把 `oauthClientDocument` 设为该地址。此后新的登录使用它；此前已登录的连接器继续用登录时的文档刷新。

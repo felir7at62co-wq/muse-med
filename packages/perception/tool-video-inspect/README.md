@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`video_inspect` probes local video or returns a bounded set of decoded frames to an image-capable model. `video_ocr` recognizes visible text from bounded local frame batches without invoking a model or cloud speech service. Both preserve source presentation timestamps and version evidence.
+`video_inspect` probes local video or returns a bounded set of decoded frames to an image-capable model. `video_ocr` recognizes visible text from bounded local frame batches without invoking a model or cloud speech service. Both preserve source presentation timestamps and version evidence. `video_audio_clip` extracts a local source-audio interval for playback without sending an audio or speech request.
 
 ## Table of Contents
 
@@ -95,6 +95,8 @@ Creation deployments can enable `trustedEvidence` (default false). A real `metad
 
 ## Execution and storage
 
+`video_audio_clip` uses the same filesystem permissions, subprocess sandbox, slots and cancellation owner as video inspection. It accepts a source path, start/end source seconds and an optional expected `source_version`; every extraction rechecks source readability and version before returning. `maxAudioClipSeconds` defaults to 30 seconds and `maxAudioClipBytes` to 8 MiB for the complete WAV. The first audio track is decoded to 48 kHz 16-bit PCM while retaining one or two channels; more channels fail explicitly. The result retains the requested interval, measured first source-audio timestamp, actual duration, SHA-256 and durable WAV attachment. No source file is changed and no partial attachment is returned after a failed version check. Existing finished-render listening receipts and checks are independent.
+
 Reads resolve through `ctx.fs`; probes and decoders execute through `ctx.subprocess` under the current Session file policy. Confined execution requires an available sandbox provider. FFmpeg accepts only local file and pipe protocols. Source size, encoded image area (`maxSourcePixels`, default 33,177,600), duration, frame dimensions, complete image bytes, process deadlines and concurrent inspections are deployment-configurable. `maxConcurrent` bounds the decoding work of every Session and video tool of one plugin instance together. A slot is held only around decoding: a scan, frame extraction, OCR, sampling, and the whole call of `video_contact_sheet` or `image_contact_sheet`. The grid pages of a complete review (`contact_sheet: true`) are composed from frames already extracted, after the slot is released, so they never wait for one. Probing metadata, reading and recording (`status`, `observe`, `events`, `timeline`, `compare`, `revisit`, `close`, `reopen`) and a `next` batch whose images are all cached never wait for a slot. An `observe` that continues into the next batch keeps its recorded observations and draws the batch only from a slot that is free at once; when none is, it says to call `next` later instead of waiting. A scan records its new review only after it holds a slot, so a busy or cancelled wait leaves the review you were reading unchanged. Its default `0` sizes the pool by the host: a quarter of the CPUs that Node reports as available to the process, from 2 to 8, and no more than one slot per 2 GiB of the memory available to the process; the Muse short-drama presets let `MUSE_VIDEO_SLOTS` set it per host. Memory is checked whenever a slot would be handed out, for the whole Host process, so it also bounds inspections of other Agents' plugin instances: when the JavaScript heap in use passes `maxHeapRatio` of its limit (default 0.8) or resident memory passes `maxMemoryRatio` of the memory available to the process (default 0.7), a new call is refused at once with a `VIDEO_INSPECT_LOW_MEMORY` error that gives the numbers, the running inspections and the advice to call again later and to run 3 to 4 sub-agents with video work at once; waiting callers keep waiting and are served once memory falls below the limits. The start of a shortage is logged as a warning. `0` turns either check off. When every slot is busy, a caller waits in arrival order for up to `slotWaitMs` (default 120000; `0` fails at once). A caller still unserved gets a `VIDEO_INSPECT_BUSY` error that gives its place in the queue, the estimated wait from recent run times, the tools holding slots now, the advice to call again and the advice not to replace the tool with raw FFmpeg frames. The place is kept for `slotTicketMs` (default 180000), so calling again continues the wait; a freed slot goes to the earliest caller that is waiting and never stays idle for one that is away. A holder that reports no activity for `slotStaleMs` (default 600000; every media command start, output chunk and end counts as activity) or whose Session ended loses its slot, is aborted and logged as a warning. Short-drama deployments set `slotWaitMs` to 300000, because scans decode whole episodes with FFmpeg while parallel transcription workers would otherwise receive busy errors for ordinary batches. Cancellation and plugin removal stop a waiting caller. Each command awaits process-range termination, including cancellation and failure. Removing the plugin cancels and awaits its active inspections.
 
 For `windows-native`, the packaged `scripts/ocr_bridge.ps1` receives bounded base64 JPEG JSON through stdin. It creates one Windows OCR engine per batch and returns bounded JSON through stdout; it does not use predictable temporary images, shell interpolation, network access or runtime installation. The fixed packaged script uses process-scoped `ExecutionPolicy Bypass` so the application never changes the machine or user policy. Explicit language selection fails closed when that recognizer is unavailable. Source mutation aborts publication, output paths must be distinct and inside the workspace, and existing files are never replaced.
@@ -122,6 +124,20 @@ The Host-only `resolveTrustedVideoEvidence` export matches an imported manifest 
 An observation without a saved Host-issued receipt requires live registration evidence; unloading or restarting requires inspection again. The Host can supply a saved observation receipt to the same helper before or after episode acceptance, with no current Session required. Recovery reads the original Session through `sessionQuery`, verifies real video-tool results and successful execution ancestry, and reconstructs the later model's image-containing input before checking current source versions, manifests and attachments. It does not rerun media commands or a model. Missing original logs or changed files block recovery. The receipt relies on trusted Host Session storage, rather than a signature resistant to administrator changes to that storage. The exported `TRUSTED_VIDEO_INSPECTION_RECEIPT` parser validates file fields; parsing alone establishes no trust.
 
 ## Model Experience
+
+### The `video_audio_clip` tool
+
+#### What the model sees
+
+The deferred tool describes source-audio extraction and playback. It returns `status=replay_only`, `listening_verified=false`, `paid_request=false`, source/version/time evidence and a file attachment. Its result states “仅供回听，未听到。此文件不会作为音频输入送给当前模型。” The ordinary model request receives the attachment's text handle rather than audio bytes. Opening or returning the file does not establish that anyone listened or recognized a sound.
+
+#### Token effect
+
+Discovery loads one definition; results add bounded metadata and a file handle. WAV bytes are stored as an attachment and add no native audio input to the ordinary request. No ASR, model or paid request is made.
+
+#### KV Cache effect
+
+Discovery introduces the definition through the existing tool-loading mechanism. Each result appends source/version metadata and the attachment handle without rewriting earlier messages.
 
 ### The `video_inspect` tool
 
@@ -180,6 +196,8 @@ The schema adds a fixed request cost. A result adds one image per page (nine cel
 The result appends without rewriting earlier messages. The fixed schema changes the reusable request prefix; page images add visual input to later requests until the ordinary image offload policy applies.
 
 ## Known Limitations and Deferred Work
+
+- Source playback is not automatic listening. A separately authorized and billed audio route is required for model listening; this tool neither selects nor calls one. Missing audio samples do not prove silence, and extraction does not classify sound sources or count events.
 
 - Sampled frames can miss short actions, transitions and lip movement. Inspect uncertain timecodes and additional intervals; sampling does not establish complete video coverage.
 - Sampled OCR can miss short-lived, stylized, moving or low-contrast subtitles. Even `complete` plus `no_text_detected` describes the planned samples, not mathematical proof that the video contains no subtitles. A user-facing workflow must keep fallback decisions explicit.

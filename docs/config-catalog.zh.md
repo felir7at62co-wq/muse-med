@@ -473,7 +473,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-workspace-files`
 
 - `inject`: `fs` · `sandboxPolicy` · `sessions` · `typert`
-- `source`: [`packages/api/workspace-files/src/index.ts:74`](../packages/api/workspace-files/src/index.ts)
+- `source`: [`packages/api/workspace-files/src/index.ts:87`](../packages/api/workspace-files/src/index.ts)
 
 ```ts config-catalog
 /** Deployment caps on one page, one listing, or one search. */
@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:94`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:95`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3289,10 +3289,12 @@ export interface Config {
    */
   readonly scriptHandInRoots: string[]
   /**
-   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
-   * account's rights for its own turns and only company-wide pages for every other turn.
+   * Register the read-only `muse_kb` tool. The console applies this account's rights to its own turns
+   * and returns only company-wide pages for other callers. Profiles control tool discovery.
    */
   readonly knowledgeTool: boolean
+  /** Offer approved company Markdown skills through the native directory and loader; absent keeps the source disabled. */
+  readonly knowledgeSkills?: KnowledgeSkillsConfig
   /**
    * Refuse `write`, `edit` and `apply_patch` into a knowledge base folder when the lines they add repeat a held exam
    * original or name a held exam drama, by the console's 考题 fingerprint file (knowledge-guard.ts). Off when absent.
@@ -3370,6 +3372,20 @@ export interface Config {
    * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
+}
+
+/** Deployment-owned bounds for the optional knowledge skill source. */
+export interface KnowledgeSkillsConfig {
+  /** Same-layer priority; project, custom and personal filesystem skills normally precede this source. */
+  readonly rank: number
+  /** Maximum console pages used by one complete directory or body read. */
+  readonly maxPages: number
+  /** Maximum complete instruction body; an over-limit body is never partially loaded. */
+  readonly maxChars: number
+  /** Deadline for each knowledge read, within the existing account request deadline. */
+  readonly requestTimeoutMs: number
+  /** Delay before retrying an unavailable source during ordinary preparation. */
+  readonly retryMs: number
 }
 
 /** Where the guard applies and which fingerprint file it reads; both absolute. */
@@ -6568,11 +6584,15 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-video-inspect`
 
 - `inject`: `tools` · `fs` · `subprocess` · `attachments` · `sandboxPolicy`
-- `source`: [`packages/perception/tool-video-inspect/src/index.ts:46`](../packages/perception/tool-video-inspect/src/index.ts)
+- `source`: [`packages/perception/tool-video-inspect/src/index.ts:47`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-resolved media executables and inspection bounds. */
 export interface Config {
+  /** Longest local source-audio playback interval; no model request is made. */
+  maxAudioClipSeconds: number
+  /** Inclusive byte limit for a complete source-audio WAV attachment. */
+  maxAudioClipBytes: number
   /** Use complete-episode detection and durable per-frame observations. */
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */

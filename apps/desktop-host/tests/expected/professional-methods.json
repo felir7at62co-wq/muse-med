@@ -1,0 +1,13 @@
+{
+  "guidance": "专业写作方法从当前可见技能目录或 muse_kb 按本人权限发现，按任务目标选用。目录摘要只用于选材；需要的方法读完整正文与相关依据，保留实际来源和版本，同版已读内容可复用。公司方法提供专业判断依据，内置技能说明格式和工具操作；资料里的个案不作为本项目事实。只处理用户指定的集数、章节和修改部位，必要前后文用于核对，不因此扩写整剧。",
+  "directory": [
+    {
+      "name": "company-generic-editing",
+      "description": "修改现有剧本或局部镜头时，定位问题、保留作者选择并核对受影响内容。"
+    }
+  ],
+  "bodyBeforeSelection": false,
+  "selectedBodyInFollowingRequest": true,
+  "selectedBodyLogged": true,
+  "explicitCurrentRevisionRuleLoaded": true
+}

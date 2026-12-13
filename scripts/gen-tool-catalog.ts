@@ -460,9 +460,15 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-video-inspect',
     dir: 'tool-video-inspect',
-    source: 'packages/perception/tool-video-inspect/src/index.ts',
+    source: {
+      video_inspect: 'packages/perception/tool-video-inspect/src/index.ts',
+      video_ocr: 'packages/perception/tool-video-inspect/src/index.ts',
+      video_contact_sheet: 'packages/perception/tool-video-inspect/src/index.ts',
+      image_contact_sheet: 'packages/perception/tool-video-inspect/src/index.ts',
+      video_audio_clip: 'packages/perception/tool-video-inspect/src/audio-clip.ts',
+    },
     requires: ['ctx.tools', 'ctx.fs', 'ctx.subprocess', 'ctx.attachments', 'ctx.sandboxPolicy', 'FFmpeg and FFprobe'],
-    writes: ['tool/call', 'tool/result with timestamped image attachments', 'optional project-relative JSON manifest'],
+    writes: ['tool/call', 'tool/result with timestamped image or playback file attachments', 'optional project-relative JSON manifest'],
     shippedNames: ['video_source_review'],
     async mount(ctx) {
       await ctx.plugin(LocalSubprocessRuntime)

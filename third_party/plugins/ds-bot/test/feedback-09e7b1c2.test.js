@@ -171,3 +171,41 @@ test('a bad schedule fails loud at load', () => {
   assert.throws(() => host({ minutes: [0] }), /autoRetryMinutes/)
   assert.throws(() => host({ minutes: 'often' }), /autoRetryMinutes/)
 })
+
+test('Stop cancels the running Bot even while a subagent interruption is still pending', async (t) => {
+  const { rt, emit, stop } = host()
+  t.after(stop)
+  let finishChild
+  const childPending = new Promise(resolve => { finishChild = resolve })
+  const reasons = []
+  const child = { id: 'child', session: { header: { parentSession: 'b', origin: 'subagent' } } }
+  rt.ctx.get = name => name === 'agents' ? { list: () => [child] } : { interrupt: () => childPending }
+  rt.resolveAgent = async () => ({ cancel: reason => reasons.push(reason) })
+  emit('b', 'turn/start', { turn: 1 })
+  let stopping
+  try {
+    let acknowledged = false
+    stopping = rt.stopChat('b').then(result => {
+      acknowledged = result
+      return result
+    })
+    await tick()
+    assert.deepEqual(reasons, [{ kind: 'user' }])
+    assert.equal(acknowledged, true)
+  } finally {
+    finishChild()
+    await stopping
+  }
+  assert.equal(await stopping, true)
+})
+
+test('a scheduled turn that exhausts request retries never schedules a fresh user turn', async t => {
+  const { rt, emit, delivered, stop } = host()
+  t.after(stop)
+  turn(emit, 'b', 1, { kind: 'schedule' }, failed('SERVER', 503))
+  await tick()
+  assert.equal(rt.state.bots.b.autoRetry, undefined)
+  assert.equal(delivered.some(job => job.role === 'continue'), false)
+  turn(emit, 'b', 2, typed, failed('SERVER', 503))
+  assert.equal(rt.state.bots.b.autoRetry.tries, 1)
+})

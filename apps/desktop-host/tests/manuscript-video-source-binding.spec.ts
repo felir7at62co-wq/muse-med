@@ -483,11 +483,12 @@ it('finds disappearing per-episode original and ASR files after presentation and
   await mkdir(join(f.root, '.muse', 'video-observations'), { recursive: true })
   const asr = JSON.stringify([{ start: 0, end: 1, text: '钥匙在这里' }])
   for (const episode of [1, 2]) {
-    const video = join(f.root, '原片', `episode-${episode}.mp4`)
+    const video = join(f.root, '原片', episode === 1 ? 'clip.mp4' : `episode-${episode}.mp4`)
     await writeFile(video, `source episode ${episode}`)
     const target = await f.ctx.fs.resolve(video, { cwd: f.root, signal })
     await writeFile(join(f.root, '.muse', 'video-observations', `report-${episode}.json`), JSON.stringify({
-      path: target.displayPath, source_version: (await f.ctx.fs.stat(target, signal))?.version, scan_complete: true,
+      path: target.displayPath, episode: String(episode),
+      source_version: (await f.ctx.fs.stat(target, signal))?.version, scan_complete: true,
       frames: [{ id: 'F00001', observation: { visible: '甲把钥匙放在桌上' } }],
     }))
     await writeFile(join(f.root, `asr-${episode}.json`), asr)
@@ -533,4 +534,6 @@ it('finds disappearing per-episode original and ASR files after presentation and
   await rename(join(f.root, '原片', 'episode-3.mp4'), join(f.root, '原片', 'episode-2.mp4'))
   await writeFile(join(f.root, 'asr-1.json'), asr)
   expect(await completeResumed()).not.toContain('转写覆盖检查所用的原始 ASR 文件')
+  await writeFile(join(f.root, '原片', 'clip.mp4'), 'a different source at the same path')
+  expect(await completeResumed()).toContain('第1集原片目录里找不到这一集，请核对')
 })

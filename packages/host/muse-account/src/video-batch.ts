@@ -26,8 +26,6 @@ const ESTIMATE_ITEMS = 200
 const WRITE_DELAY_MS = 1000
 /** Rows `list` and `activity` return. */
 const LIST_LIMIT = 20
-/** Longest shot the gateway accepts, in seconds. */
-const MAX_SHOT_SECONDS = 60
 
 const token = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 /** A reference to a portrait: `portrait:<id>`; the gateway sends it to 剧变 as `portrait://<id>`. */
@@ -322,14 +320,22 @@ export function videoParamsProblem(models: readonly MuseGenerationModel[], param
 }
 
 /**
- * The shortest and longest shot a model takes, from the lengths the gateway lists for it.
- * @param models - The gateway's video models.
- * @param id - The model.
- * @returns The range, or undefined when the gateway lists no lengths.
+ * Check a generation choice without changing it. Only a consecutive list describes a range.
+ * @param model - Selected gateway model.
+ * @param offered - Whole seconds the model accepts, if reported.
+ * @param seconds - Chosen generation length.
+ * @param source - The setting or shot to identify in a refusal.
+ * @throws MuseGenerationError When the choice is unsupported or the gateway omitted the options.
  */
-export function videoDurationRange(models: readonly MuseGenerationModel[], id: string): { min: number; max: number } | undefined {
-  const durations = models.find(entry => entry.id === id)?.durations
-  return durations === undefined || durations.length === 0 ? undefined : { min: Math.min(...durations), max: Math.max(...durations) }
+export function checkVideoSeconds(model: string, offered: readonly number[] | undefined, seconds: number, source: string): void {
+  if (offered === undefined || offered.length === 0) {
+    throw new MuseGenerationError('invalid-input', `${model} 的可选整数秒数未知。${source}为 ${seconds} 秒，暂时无法核对。`)
+  }
+  if (Number.isSafeInteger(seconds) && offered.includes(seconds)) return
+  const values = [...new Set(offered)].sort((a, b) => a - b)
+  const first = Math.min(...values), last = Math.max(...values)
+  const options = first !== last && last - first + 1 === values.length ? `${first}–${last}` : values.join('、')
+  throw new MuseGenerationError('invalid-input', `${model} 每镜可选 ${options} 秒（整数），${source}为 ${seconds} 秒。`)
 }
 
 /**
@@ -979,7 +985,7 @@ export class MuseVideoBatches {
     const names: ReadonlyArray<[keyof MuseVideoBatchParams, string]> = [['model', '模型'], ['resolution', '清晰度'], ['ratio', '画幅']]
     const changes = names.filter(([key]) => record.params[key] !== saved.params[key])
       .map(([key, name]) => `${name} ${shown(saved.params[key])} → ${shown(record.params[key])}`)
-    if (changes.length > 0) await this.checkParams(record, signal)
+    if (changes.length > 0 || shotsOf(record).some(({ shot }) => shot.state === 'queued')) await this.checkParams(record, signal)
     await this.price(record, shot => shot.state === 'queued', signal)
     return this.draft(record, saved.revision, changes)
   }
@@ -996,15 +1002,18 @@ export class MuseVideoBatches {
   }
 
   /**
-   * Save a confirmed draft as running and start its runner.
+   * Recheck unsent shots after confirmation, then save and run the batch.
    * @param draft - A draft from `plan`, `edit` or `replan` the person confirmed.
    * @param origin - The confirming conversation and its working folder.
+   * @param signal - Cancellation while checking the current model.
    * @returns The batch's view at its start.
    */
-  async start(draft: MuseVideoBatchDraft, origin: MuseVideoBatchOrigin): Promise<MuseVideoBatchView> {
+  async start(draft: MuseVideoBatchDraft, origin: MuseVideoBatchOrigin, signal?: AbortSignal): Promise<MuseVideoBatchView> {
     if (draft.needsFolder && draft.record.cwd === null && origin.cwd === undefined) {
       throw new MuseGenerationError('invalid-input', '需要在一个有工作目录的对话里使用本机文件。')
     }
+    if (draft.pending.shots > 0) await this.checkParams(draft.record, signal)
+    signal?.throwIfAborted()
     const record = this.commit(draft)
     const now = new Date().toISOString()
     if (draft.base === undefined || draft.record.state === 'awaiting') record.started_at = now
@@ -1074,10 +1083,7 @@ export class MuseVideoBatches {
     }
     const duration = plan.duration_sec ?? (seconds === 'script' ? undefined : seconds)
     if (duration === undefined) {
-      throw new MuseGenerationError('invalid-input', `${where}没有时长：照镜头脚本填 duration_sec，或在视频参数里定一个固定秒数。`)
-    }
-    if (!(duration > 0 && duration <= MAX_SHOT_SECONDS)) {
-      throw new MuseGenerationError('invalid-input', `${where}的时长要在 0–${MAX_SHOT_SECONDS} 秒之间。`)
+      throw new MuseGenerationError('invalid-input', `${where}没有时长。video_settings get 列出每个模型可选的整数秒数，可填 duration_sec 或设置固定秒数。`)
     }
     const reference = (value: string) => {
       if (!token.test(value)) throw new MuseGenerationError('invalid-input', `${where}的参考编号格式不对。`)
@@ -1103,11 +1109,10 @@ export class MuseVideoBatches {
     const models = await this.models(signal)
     const problem = videoParamsProblem(models, record.params)
     if (problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
-    const range = videoDurationRange(models, record.params.model)
-    if (range === undefined) return
-    const outside = shotsOf(record).find(({ shot }) => shot.state === 'queued' && (shot.duration_sec < range.min || shot.duration_sec > range.max))
-    if (outside !== undefined) {
-      throw new MuseGenerationError('invalid-input', `${record.params.model} 每镜 ${range.min}–${range.max} 秒，「${outside.episode.episode}」的「${outside.shot.shot}」是 ${outside.shot.duration_sec} 秒。`)
+    const { model } = record.params
+    const offered = models.find(entry => entry.id === model)?.durations
+    for (const { episode, shot } of shotsOf(record)) {
+      if (shot.state === 'queued') checkVideoSeconds(model, offered, shot.duration_sec, `「${episode.episode}」的「${shot.shot}」`)
     }
   }
 

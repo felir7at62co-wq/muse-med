@@ -269,8 +269,9 @@
         feedbackTools: true
         # The console's own ability list, and two-step changes the person confirms on a card.
         consoleTools: true
-        # muse_kb in every Bot's tool list: knowledge reads with this account's rights (owner 12-04).
+        # The knowledge tool stays discoverable even when the console lacks a versioned company directory.
         knowledgeTool: true
+        knowledgeSkills: !!js "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '1' ? {} : undefined"
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
@@ -372,6 +373,7 @@
           video_inspect: [抽帧, 看视频, 查看画面, 切镜, 运镜, 动作观察]
           video_contact_sheet: [视频接触表, 缩略图总览, 视频画面总览, 拼图预览]
           audio_transcribe: [语音识别, 台词转写, 音频转文字, 听视频]
+          video_audio_clip: [原片回听, 原声片段, 复听, 核听, 声响, 听音]
           video_ocr: [字幕识别, 画面文字, 提取字幕]
           manuscript_revision: [稿件版本, 原稿对照, 修改对比, 剧本差异, 精修核对, 重复剧情, 重复剧集, 剧情衔接, 跨集衔接, 前后矛盾, 连续性审校]
           source_recover: [恢复来源, 原始工具结果, 回读历史工具, 完整读取]
@@ -442,8 +444,8 @@
             tools: [read, read_image, write, edit, apply_patch, glob, grep, bash, pwsh, skill, present, working_directory]
           - id: video-understanding
             title: 视频理解与转写
-            description: 查看视频画面、抽帧、识别对白和字幕。
-            tools: [video_inspect, video_contact_sheet, audio_transcribe, video_ocr]
+            description: 查看视频画面、抽帧、识别对白和字幕，提取原声片段供回听。
+            tools: [video_inspect, video_contact_sheet, video_audio_clip, audio_transcribe, video_ocr]
           - id: screenplay
             title: 剧本与分镜
             description: 整理剧本、编写镜头脚本并对照来源证据。
@@ -461,9 +463,9 @@
             description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），存用户在对话里发来的连接器 token 或给用户出 token 填写卡，在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
             tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, muse_connector_token, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
-            title: 技能、MCP 与项目资料
-            description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。
-            tools: [source_recover, skill_catalog, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
+            title: 技能、公司知识库与项目资料
+            description: 按当前权限查公司知识库和方法依据，管理技能与版本，读取已连接的 MCP 资源与项目资料。
+            tools: [muse_kb, source_recover, skill_catalog, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
           - id: coordination
             title: 子任务与跟进
             description: 委派子任务、查看执行状态、管理后台工作并安排定时跟进。

@@ -25,6 +25,7 @@ import {
 } from '../../link.js'
 import { BROWSER_ALLOWED } from '../shared/browser-endpoints.js'
 import { computerOnlyError, unclassifiedRemoteError } from '../shared/remote-endpoints.js'
+import { remoteInbox } from './inbox.js'
 
 const FILE = 'phone.json'
 const SERVER = /^wss?:\/\/[^\s/?#@]+(\/[^\s?#]*)?$/i
@@ -165,6 +166,8 @@ export function remoteState(state, { browser = false } = {}) {
       next = { ...next, work: { ...next.work, approvals } }
     }
   }
+  const inbox = remoteInbox(next.inbox)
+  if (inbox !== next.inbox) next = { ...next, inbox }
   return next
 }
 

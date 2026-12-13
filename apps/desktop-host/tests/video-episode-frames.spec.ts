@@ -26,21 +26,89 @@ async function fixture() {
   for (const name of ['剧 001.mp4', '剧 002.mp4', '剧 003.mp4', '剧 004.mp4', 'extra/剧 005.mov', '剧 006.mp4', '剧 006.mkv', 'notes.txt']) {
     await writeFile(join(root, 'videos', name), name)
   }
-  async function report(name: string, video: string, options: { complete?: boolean; recorded?: number; version?: string } = {}) {
+  async function report(name: string, video: string,
+    options: { complete?: boolean; recorded?: number; version?: string; episode?: string } = {}) {
     const target = await ctx.fs.resolve(join(root, 'videos', video), { cwd: root, signal })
     const version = options.version ?? (await ctx.fs.stat(target, signal))?.version
     const frames = ['F00001', 'F00002'].map((id, index) => ({ id, time: index,
       ...index < (options.recorded ?? 2) ? { observation: { visible: `${video} 第${index + 1}帧：人物伸手`, change: '无' } } : {} }))
     await writeFile(join(root, '.muse', 'video-observations', name), JSON.stringify({ id: name, path: target.displayPath,
-      episode: video, source_version: version, scan_complete: options.complete ?? true, frames }, null, 2))
+      episode: options.episode ?? video, source_version: version, scan_complete: options.complete ?? true, frames }, null, 2))
   }
   return { root, ctx, report }
 }
 
-it('reads episode numbers from the last digit run of a video name', () => {
+it('reads episode numbers before a separate trailing version tag', () => {
   expect(videoEpisodeNumber('万物有声鉴宝天骄 014.mp4')).toBe(14)
   expect(videoEpisodeNumber('episode-0034.mp4')).toBe(34)
   expect(videoEpisodeNumber('预告.mp4')).toBeUndefined()
+  expect(videoEpisodeNumber('n01-v2.mp4')).toBe(1)
+  expect(videoEpisodeNumber('剧 0014_V03.MOV')).toBe(14)
+  expect(videoEpisodeNumber('clip-v2.mp4')).toBeUndefined()
+  expect(videoEpisodeNumber('clip.mp4')).toBeUndefined()
+  expect(videoEpisodeNumber('TV2.mp4')).toBe(2)
+})
+
+it('requires a current explicit report label for an unnumbered source, even with a single file and a team record', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, 'videos', 'raw', 'frames'), { recursive: true })
+  await writeFile(join(f.root, 'videos', 'raw', 'clip.mp4'), 'one')
+  await writeFile(join(f.root, 'videos', 'raw', 'frames', '第1集-逐帧记录.md'), '时长 3 秒\n| 时间 | 画面 |\n|---|---|\n| 0 | 开场 |')
+  const frames = async () => (await videoEpisodeFrames(f.ctx.fs, f.root, 'videos/raw', [1], limits, signal)).episodes[0]
+  expect(await frames()).toEqual({ episode: 1, state: 'no_video' })
+  await f.report('default.json', 'raw/clip.mp4')
+  await f.report('range.json', 'raw/clip.mp4', { episode: '第1集与第2集' })
+  await f.report('stale.json', 'raw/clip.mp4', { episode: '第1集', version: 'previous' })
+  await f.report('elsewhere.json', '剧 001.mp4', { episode: '1' })
+  expect(await frames()).toEqual({ episode: 1, state: 'no_video' })
+  await f.report('current.json', 'raw/clip.mp4', { episode: 'EP01', recorded: 1 })
+  expect(await frames()).toMatchObject({ episode: 1, state: 'incomplete', recorded: 1 })
+  await f.report('complete.json', 'raw/clip.mp4', { episode: '第一集' })
+  expect(await frames()).toMatchObject({ episode: 1, state: 'complete', recorded: 2 })
+  await writeFile(join(f.root, 'videos', 'raw', 'clip.mp4'), 'different source bytes')
+  expect(await frames()).toEqual({ episode: 1, state: 'no_video' })
+})
+
+it('uses the manuscript heading number for Chinese digits and leaves an uncertain label unassigned', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, 'videos', 'raw'))
+  await writeFile(join(f.root, 'videos', 'raw', 'clip.mp4'), 'one')
+  await f.report('unclear.json', 'raw/clip.mp4', { episode: '第一百二集' })
+  const states = async () => (await videoEpisodeFrames(f.ctx.fs, f.root, 'videos/raw', [2, 102], limits, signal))
+    .episodes.map(episode => episode.state)
+  expect(await states()).toEqual(['no_video', 'no_video'])
+  await f.report('explicit.json', 'raw/clip.mp4', { episode: '第一〇二集' })
+  expect(await states()).toEqual(['no_video', 'complete'])
+})
+
+it('keeps competing files and contradictory current labels ambiguous, including labels outside the requested set', async () => {
+  const f = await fixture()
+  const states = async () => (await videoEpisodeFrames(f.ctx.fs, f.root, 'videos', [1, 7, 8], limits, signal))
+    .episodes.map(episode => episode.state)
+  for (const name of ['a', 'b']) {
+    await writeFile(join(f.root, 'videos', name + '.mp4'), name)
+    await f.report(name + '.json', name + '.mp4', { episode: '7' })
+  }
+  await writeFile(join(f.root, 'videos', 'c.mp4'), 'c')
+  await f.report('c.json', 'c.mp4', { episode: '8' })
+  await f.report('c-old.json', 'c.mp4', { episode: '9', version: 'previous' })
+  expect(await states()).toEqual(['not_viewed', 'ambiguous_video', 'complete'])
+  await f.report('c-other.json', 'c.mp4', { episode: '9' })
+  await f.report('a-other.json', 'a.mp4', { episode: '1' })
+  expect(await states()).toEqual(['ambiguous_video', 'ambiguous_video', 'ambiguous_video'])
+})
+
+it('keeps a version suffix out of the episode index and rejects an explicit label that contradicts the file', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'videos', 'n07-v8.mp4'), 'revised')
+  const states = async () => (await videoEpisodeFrames(f.ctx.fs, f.root, 'videos', [7, 8], limits, signal))
+    .episodes.map(episode => episode.state)
+  await f.report('version.json', 'n07-v8.mp4')
+  expect(await states()).toEqual(['complete', 'no_video'])
+  await f.report('conflict.json', 'n07-v8.mp4', { episode: '8' })
+  expect(await states()).toEqual(['ambiguous_video', 'ambiguous_video'])
+  expect((await videoEpisodeFrames(f.ctx.fs, f.root, 'videos', [8], limits, signal)).episodes)
+    .toEqual([{ episode: 8, state: 'ambiguous_video' }])
 })
 
 it('classifies complete, incomplete, stale, unviewed, missing and ambiguous episodes', async () => {

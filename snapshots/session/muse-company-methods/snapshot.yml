@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-company-methods
+profile: headless
+composition: muse-company-methods
+recording: authored
+header:
+  class: muse-company-methods
+  pin: true
+writerOutput: true

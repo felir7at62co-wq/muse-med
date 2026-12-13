@@ -1,7 +1,7 @@
 import { call } from './api.js'
 import { isHex, inkText, paintCss } from './inks.js'
 import { DEFAULT_MASK, SHAPES, markupCache, maskOf } from './characters.js'
-import { createSource, EMPTY_ROSTER, indexRoster } from './sources.js'
+import { clearLoginPayments, createSource, EMPTY_ROSTER, indexRoster } from './sources.js'
 import { teamActions } from './team-actions.js'
 import { themeCss, shellTokens, registry, registerShape, registerTheme, allThemes, layoutOf, effectsOf, widthOf, flatWidthOf } from './themes.js'
 import { readSkinSurfaceVars, writeSkinSurfaceVars } from './skin.js'
@@ -797,8 +797,14 @@ export function apply(ctx) {
     }
     read()
     const off = scope.remote.$on('muse-account/session-changed', () => {
+      // Ignore outstanding replies from the previous login, including a delayed state poll.
+      applied = ++pulls
+      liveKey = undefined
+      workKey = ''
+      clearLoginPayments(roster, work)
       ui.set(state => (state.museUser ? { ...state, museUser: '' } : state))
       read()
+      void pull().catch(quietly('refresh approvals'))
     })
     scope.effect(() => () => { live = false; museAccount = null; off() }, 'ds-bot: muse account name')
     scope.effect(() => {

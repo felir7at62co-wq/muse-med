@@ -131,6 +131,7 @@ const botPeerFixtureScenarios = new Set([
   'muse-browser-handoff-flush-recovery',
   'muse-bot-company-status',
   'muse-bot-learning-privacy',
+  'muse-bot-payment-login',
   'muse-generative-cards',
   'muse-im-send-file',
   'muse-resident-question',

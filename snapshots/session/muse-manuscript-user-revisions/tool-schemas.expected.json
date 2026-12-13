@@ -337,7 +337,7 @@
           },
           "video_dir": {
             "type": "string",
-            "description": "视频转剧本delivery：本剧原片所在目录，文件名里带集号。程序逐集核对剧本格式和看帧报告，按事实生成标签并返回逐集事实表video_check。"
+            "description": "视频转剧本 delivery 填原片目录。集号取自文件名（忽略末尾的 -v2 等版本号）或同版 video_inspect 的明确集号。无编号原片首次 scan 时用 episode 标明。缺失或冲突时请核对，逐集格式和看帧结果见 video_check。"
           },
           "note": {
             "type": "string",
@@ -857,6 +857,36 @@
           "goal_id",
           "revision",
           "action"
+        ]
+      }
+    },
+    {
+      "name": "video_audio_clip",
+      "description": "从当前有权读取的原视频第一条音轨提取一个原声片段，返回可回听的 WAV、来源版本、实际声音起止和摘要。仅供回听，未听到；不调用 ASR 或音频模型，不发出付费请求，也不判定声源、次数或因果。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "原视频路径。"
+          },
+          "start_seconds": {
+            "type": "number",
+            "description": "原片时间轴开始秒数，包含该时刻；须非负。"
+          },
+          "end_seconds": {
+            "type": "number",
+            "description": "原片时间轴结束秒数，不含该时刻；范围须在片内且不超过 30 秒。"
+          },
+          "source_version": {
+            "type": "string",
+            "description": "已知的来源版本；提供时须与当前原片一致。"
+          }
+        },
+        "required": [
+          "file_path",
+          "start_seconds",
+          "end_seconds"
         ]
       }
     },

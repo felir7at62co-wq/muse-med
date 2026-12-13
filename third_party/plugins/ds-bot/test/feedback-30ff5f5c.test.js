@@ -52,13 +52,14 @@ async function start(config = {}) {
   }
   let n = 0
   // One scheduled round: the delivery, the Bot's tool calls and text, the end of the turn.
-  const round = async ({ tools = ['read'], text = '没有在产工作区，跳过。', reason = { kind: 'completed' } } = {}) => {
+  const round = async ({ tools = ['read'], text = '没有在产工作区，跳过。', reason = { kind: 'completed' }, toolError = false } = {}) => {
     n += 1
     const messageId = `m-${n}`
     task.lastDelivery = { messageId, deliveredAt: new Date().toISOString(), scheduledAt: new Date().toISOString(), targetSessionId: 'patrol' }
     emit('turn/start', { turn: n })
     emit('user/message', { id: messageId, content: [{ type: 'text', text: 'reminder_prompt_json: "巡检"' }], source: { kind: 'schedule' } })
     emit('assistant/message', { message: { content: [...tools.map((name, i) => ({ type: 'tool-call', id: `c${n}-${i}`, name, arguments: '{}' })), { type: 'text', text }] } })
+    if (toolError) emit('tool/result', { turn: n, message: { toolName: 'read', toolCallId: `c${n}-0`, isError: true, content: [] } })
     emit('turn/end', { turn: n, reason })
     for (let tries = 0; tries < 20; tries += 1) await new Promise(resolve => setTimeout(resolve, 5))
   }
@@ -76,6 +77,18 @@ test('failed and cancelled scheduled turns neither count as quiet nor pause a ta
   assert.equal(task.status, 'active')
   assert.deepEqual(edits, [])
   assert.deepEqual(rt.state.scheduleQuiet, {})
+})
+
+test('a failed read interrupts quiet rounds even when the turn completes', async (t) => {
+  const { rt, task, edits, delivered, round, stop } = await start({ scheduleQuietRemindRounds: 2, scheduleQuietPauseRounds: 2 })
+  t.after(stop)
+  await round()
+  await round({ toolError: true })
+  assert.deepEqual(rt.state.scheduleQuiet, {})
+  await round()
+  assert.equal(task.status, 'active')
+  assert.deepEqual(edits, [])
+  assert.deepEqual(delivered, [])
 })
 
 test('three quiet rounds tell the task\'s own Bot once, and it decides; the task keeps running', async (t) => {

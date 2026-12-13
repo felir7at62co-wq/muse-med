@@ -11,13 +11,15 @@ Host 等待应用收尾完成并通过 IPC 送达关闭确认后，才显式退�
 
 Host 为内置插件覆盖项提供文件 URL，使 Loader 可以从 Windows 和 POSIX 安装路径导入插件，包括含空格与非 ASCII 字符的路径。
 
-## 普通会话与保留数据
+## Muse Bot 与保留数据
 
-Desktop 打开普通会话，保持归档的 Bot 状态不变。内置 Bot 界面、长期记忆服务和手机控制入口停用；保留的文件不会自动成为会话记忆。恢复与 profile 备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+Desktop 打开 Muse Bot。DS Bot 插件为主理人、普通 Bot 和群内成员使用 `short-drama-v2`。已归档的 `muse-bot` 配置保持停用，保留文件不会自动成为会话记忆。恢复与 profile 备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
 
 工作区存储保留独占内核所有者和单独的后继目录。迁移已有旧存储字节时，必须在来源捕获和发布前确认其他 Desktop Host 已退出。没有来源文档的新 profile 可在独立 Host 运行时初始化；实际 JSON 后端必须在发布前再次确认同一路径仍无来源。来源出现、路径变化或读取失败都会拒绝初始化。独立实例仍不支持共享同一个 home。
 
 搬迁含有已迁移工作区存储及旧版 `workspace.json` 的 Harness home 时，退出所有 Desktop Host，搬迁整个 home，包括 `storages` 和 Session 日志。迁移回执记录的上一个存储目录必须已经移走。Desktop 确认其他 Desktop Host 已退出后，检查后继目录旁的 `workspace.json` 是否为普通文件且校验值与回执一致。校验通过后，回执记录新的规范路径，保留校验值和所有权标识。工作区记录、成员身份和项目路径继续由后继存储提供。每份存储只使用一个活动 home，较早的副本留作备份。
+
+Desktop Host 在 `tool_search` 的 `knowledge` 分类提供[公司知识只读工具](../../packages/host/muse-account/README.zh.md)。要让 Bot 看见共享方法摘要，先在[管理台](../../services/muse-console/README.zh.md)配置获准的 `skillDirectories`，确认公司技能目录带有 `docsSha256`，再以 `MUSE_COMPANY_KNOWLEDGE_SKILLS=1` 启动 Desktop。其他值保持目录关闭。Agent 按需用 `skill` 读正文，用 `muse_kb` 核对依据。下一次启动时移除该设置即可停止新目录读取，已送入会话的内容仍留在历史中。
 
 账号插件不再启动 Muse 知识库 MCP 子进程。用户配置的 MCP 连接、飞书和项目文件保持独立；账号与云端数据的保留方式见[知识库移除指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.zh.md)。
 
@@ -65,6 +67,8 @@ Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。�
 短剧预设会在上下文压缩后恢复当前的素材绑定、对白精修或 Word 导出技能。加载下一个任务技能会切换本会话的阶段。[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)
 
 ## 稿件记号
+
+稿件插件仅在已经授权读取的完整文本中，结合现有场次、对白解析器、人物表及每个非空行，能确定全为普通剧本结构时建议按原行显示。混合说明、示例、代码、格式内容和不完整文本保持原有预览及手选纯文本入口。这项有界显示检查不读历史或额外正文，不产生稿件身份、复核范围、交付标签或权限。
 
 Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记），并记着稿子里哪些句子是用户亲手写的。
 
@@ -166,6 +170,8 @@ Session 协调插件已归档：产品不再挂载它，不再打开主会话，
 
 ## 统一编导 Agent
 
+写作装配通过当前可见技能目录或只读 `muse_kb` 发现公司专业方法，按需读取所选完整方法与必要依据，保留来源和版本；不注入整库正文，不把创建目标设为开写前提。工作限于用户指定的集数、章节和修改部位。本轮明确修订优先于旧表达，其余作者选择保留，只有无法解决的实质冲突才需澄清。视频操作说明分别保留 ASR、OCR、字幕、原音、动作观察与真实切点及其未核范围。公司内容与授权仍由所配置的知识来源负责。
+
 Muse 新任务使用同一个短剧编导 Agent，处理写作、改稿、转写与视频制作。旧 editing 预设在已有会话中解析到同一组合，无需改写日志。`short-drama-v2` 是默认预设，所有 DS Bot 对话都运行在它上面：工具与 `short-drama` 相同，系统提示词只保留约一千字的工作方式，短剧制作、剧本格式与交付规则改为仅该预设可见的技能（`craft-skills/`），并增加 `muse-script-refine` 精修技能和 `muse-retrope` 换梗技能（照一部已有的剧换题材写新剧）。它的系统提示词不写机器：`machine-context` 在预设挂载时、以及 `refreshIntervalMs` 之后的第一次请求时，经 `shell` 服务执行一条只读命令，把系统、执行 Agent 命令的 shell 名称和配置的命令名，作为运行时上下文 `muse:machine` 交给模型；它不读取主机名、登录用户和主目录，因为每一项都会发给模型供应商。`~/.ssh/config` 直接声明的主机别名（不读取 Include 引入的文件，也不试连）只在部署设置 `MUSE_MACHINE_SSH_HOSTS=1` 时加入，云主机的 Bot 要连主人的 Mac，所以云主机这样设置；`/Volumes`、`/mnt`、`/media` 下的目录只在设置 `MUSE_MACHINE_VOLUMES=1` 时加入。部署用环境变量 `MUSE_MACHINE_NOTE` 描述这台机器；探测失败或结果不完整时保留上一次的结果，不让请求失败，Windows 的 shell 只报告这句描述。`ps` 无法运行时（例如在 macOS Seatbelt 沙箱里），探测改用 `$0` 得出 shell 名称；仍然得不出时记录一条警告。每一步之前，会话里较早的 `muse:machine` 描述如果含有当前配置不会报告的信息，例如旧版本写入的主机名、登录用户和主目录，就用当前描述替换，替换方式与工具结果修剪相同，带影子计价；会话日志保留原事件。`short-drama` 是把这些规则常驻在提示词里的旧预设，仍可选，已有会话继续在它上面运行。启动前设置环境变量 `MUSE_DEFAULT_PRESET=short-drama` 可让本次启动的非 Bot 新会话用旧预设做对比；取值必须在 `selectablePresets` 内，否则启动失败，Bot 仍使用 DS Bot 配置的预设。产品隐藏 Agent 预设设置页、模式选择器及会话模式标签，同时隐藏插件创建菜单、插件管理导航和页面。自动授权审查、实验性检查器与语音输入均不加入默认 profile。统一预设通过现有[子代理运行时](../../packages/subagent/subagent/README.zh.md)支持全新上下文与继承对话的子代理，并提供追问、列表与中断工具。新建短剧执行根会话通过 `delegation-policy.teamByDefault` 默认启用官方 [Agent Team](../../packages/team/agent-team/README.zh.md) 共享任务板；已保存的团队选择在重载后保留，不被覆盖。既有团队开关可以关闭或重新启用任务板。复杂任务按需使用任务板、依赖关系和普通子代理消息，简单请求不要求创建队员。子代理继承父级模型与创作预设，委派权限遵循运行时策略，并排除提醒工具。Host 设置保留默认一层深度和八个活跃可续接子代理的容量。workflow 与计划模式工具仍不加入，产品关闭计划界面。
 
 `short-drama-v2` 和 `short-drama` 挂载 `file-history`。文件工具读过或写过的每个文件，都会复制到 `$DSH_HOME/file-history` 下为该会话工作目录保留的目录（`MUSE_FILE_HISTORY_DIR` 可改这个根目录，设为空或没有产品主目录时不开启），放在工作区之外，文件列表、git 和改动摘要都看不到；工具改写前的内容也会留一份；内容相同只复制一次，每个文件保留最近 20 份，一个目录最多 1 GiB，根目录下所有目录合计最多 5 GiB，超出时先删最旧的。文件工具的写入记在写入会话名下，从工具声明要写时就算。`bash`、`pwsh` 命令用重定向或 `tee` 写的文件发生改动，命令运行中或返回后一分钟内，记在这条命令的会话名下；命令里的相对路径从开头 `cd` 进的目录算起。否则，一个或多个 `bash`、`pwsh`、`run_code` 调用运行期间发现的改动记在这些会话名下；其余改动不记会话。每次工具调用之后，如果某个文件已和会话上次读写时不一致，会话会收到一行提示，每个文件一行：`<文件>：该文件已被 Bot X 于 T 改写；你上次看到的版本留在 <副本>`，写明是另一个会话（用它所属 Bot 的名字，不写会话号；不属于任何 Bot 的会话叫「其他会话」）、运行中的命令，还是其他程序；会话自己、它的上级或下级做的改动不提示。改动发现时有多个会话的命令在跑，这一行列出它们（前 5 个写 Bot 名字，其余会话合并计数），并标出读提示的会话自己；写入方是其他程序时，这一行写明没有会话的命令对得上、可能是后台命令。每条提示末尾提醒「改这些文件先重读再写」，不是要会话停手。文件已不存在时，提示里的「改写」换成「删除或移走」；会话上次读时文件还不存在、现在有了，换成「创建」，不附副本。这一行作为 `muse-file-history` 提示记入会话日志。不拦任何写入，复制失败也不会让写入失败。命令写入只能对同一个 Host 进程里文件工具碰过的文件、或 `bash`、`pwsh` 命令里写到的文件发现（命令里不是选项、变量、通配符或网址、且是工作目录内已存在文件的每个词，都算碰过；只记文件签名，不复制内容）；后台命令超过这一分钟之后的写入不记会话。
@@ -193,6 +199,8 @@ Muse 忙碌时，Enter 和发送按钮默认插话，Cmd/Ctrl+Enter 将消息排
 ## 创作模式
 
 `creation` 预设将编辑与短剧的原生工具合并到 PTC `run_code`，由一个模型执行，不提供委派、工作流模型或团队工具。现有预设与 `short-drama` 默认值保持可用。此模式使用隔离的创作与 Office 技能目录，同时转发用户、项目和显式自定义目录中的文件技能。其他运行时／插件编写贡献仅在名称属于已审核目录时可见。名单内技能的项目或全局同名覆盖仍沿 Host 注册表的通常优先级；名称目录不认证指令正文来源。后续工具注册仍受已审核白名单约束，包括 Agent 自身作用域的贡献。
+
+隔离创作目录也转发当前 Agent 作用域中的公司方法，保留来源正文、元信息及用户／项目优先级，不用缓存的全局目录补入公司候选。原有 `muse_kb` 可经 PTC 按同一授权读取相关页；无关管理台工具仍不在创作白名单中。
 
 创作预设只补入媒体操作与收据说明；分场格式和返稿差异使用共用编辑系统段。
 
@@ -229,7 +237,7 @@ Host 默认值和 `standard`、`ptc`、`cordis`、`short-drama`、`main-session`
 
 视频稿件通过 `manuscript_revision delivery` 显式声明 `source_mode: "video"`。已复核交付将已通过的来源凭据与既有文字审校绑定到实际稿件；Host 在登记时及 `present` 前后复验依据与版本。成功加载 `video-to-screenplay` 或调用明确来源审校动作，会保留本轮已知来源要求，省略字段不能绕过。来源与文字问题互不清除；证据未知或问题未解决时可用明确草稿并说明缺口，不能宣称已修复。同版本、同实际范围的凭据可复用；材料变化时核对受影响范围，不主动重跑整剧。导出后的最终文件字节仍须绑定，不能假定 Markdown 凭据自动转给 Word。标签只标注实际正文行和原片秒范围内抽样原帧、保存 ASR 的核对，不认证全片或原音。
 
-视频来源文件登记时另给 `video_dir`，即本剧原片目录，文件名里带集号。Host 按共用剧本格式逐个检查 `第N集` 段落：场次行带日/夜（或明确的 `日夜待核`）与内/外，每个场次下一行是 `人物：`，每集至少一行 `▲` 动作，说话人在本场人物行内，不用 `某人`、`男主` 之类占位名，集尾不以光秃的 `【下集钩子】` 结束，时间写成秒数小于 60 的 `分:秒`、范围前小后大。这些问题从不拒绝登记：标签写明受影响的集，`video_check.format_errors` 逐行列出要改的地方；日夜待核、场次行写成日／夜以外的时段（如傍晚、清晨，应按光线归成日或夜、原说法记入核对单）、单人包揽台词、连续多集同一单场次、场次无动作和无法归类的行作为提醒返回。随后逐集读取由 `video_inspect` 写出的 `.muse/video-observations` 看帧报告，范围是工作区和剧目录一侧（原片目录及其上至多 `videoEpisodeReportAncestors` 层，分集代理在剧目录里工作时报告就在这里），不论哪个会话写的。报告归属由完整报告顶层的 `path` 字段确定，相对路径以其所在工作区为准；只有对应编号原片当前版本的报告扫描完成、且每帧都有观察记录，该集才算完整。团队自己写的逐帧记录也采信：同样这些文件夹里的 `frames/第N集-逐帧记录.md` 或 `frames/000N-逐帧记录.md`，抬头写原片和时长，表格每帧一行并填写原片时间；有序号列时用单独的时间列。没有完整报告的集，记录抬头写的是这一集原片（或没写原片），且各行时间从开头起 `videoEpisodeTeamRecordMaxGapSeconds` 内开始、中间不超过这个间隔、最后一帧不晚于抬头时长且相差不超过 `videoEpisodeTeamRecordTailSeconds`，就算完整；否则算没看完，标签写明记录从哪里起没覆盖。这类集在标签里注明 `按团队逐帧记录，未经工具核验`，因为记录是团队的说法，Host 只核时间。草稿与已复核标签都写明这些看帧事实，每个文件附带逐集计数 `video_check`。以草稿模式登记的视频文件，若各集看帧完整且没有格式错误，标签写成 `转写完成：…；未做独立来源与语义复核` 而不是 `草稿：…`，因为仅缺独立审校不使完成的转写变成草稿。带视频来源要求的任务里 `update_goal complete` 成功时，结果会列出仍缺的部分：已 present 且未改动、覆盖连续集号并包含所有单独交付过的集的 `.docx`，这些集的完整看帧记录，以及每集对仍为当前版本的稿件跑过的 `transcript_coverage`。目标收尾时也会复核已登记的原片目录，以及当前稿覆盖检查所登记的原始 ASR JSON。文件缺失或改动时会列出对应集号。其他导出的文字原稿或云端归档需要单独对账。引导 agent 能补则补、补不了如实汇报；不拒绝任何操作。`formatDominantSpeakerMinLines`、`formatDominantSpeakerShare`、`formatRepeatedSceneEpisodes`、`formatMaxMessages`、`videoEpisodeMaxFiles`、`videoEpisodeMaxReports`（每个报告文件夹）、`videoEpisodeMaxReportBytes` 和 `videoEpisodeReportAncestors`、`videoEpisodeTeamRecordMaxGapSeconds` 和 `videoEpisodeTeamRecordTailSeconds` 默认分别为 8、0.9、12、20、4,000、5,000、16 MiB、3、5 秒和 5 秒；超出扫描上限时直接失败，不截断。
+视频稿登记时用 `video_dir` 指定原片目录。文件名末尾的版本号不参与集号识别，`n01-v2.mp4` 属于第 1 集。无编号原片在首次 `video_inspect` 扫描时用 `episode` 明确标集，当前会话或保存的报告须与原片路径、版本一致。仅有一个文件或用路径作默认标签都不能确定集号。缺少对应原片时返回 `no_video`，多份候选或集号冲突时返回 `ambiguous_video`，应核对原片目录和集号再登记。Host 按共用剧本格式逐个检查 `第N集` 段落：场次行带日/夜（或明确的 `日夜待核`）与内/外，每个场次下一行是 `人物：`，每集至少一行 `▲` 动作，说话人在本场人物行内，不用 `某人`、`男主` 之类占位名，集尾不以光秃的 `【下集钩子】` 结束，时间写成秒数小于 60 的 `分:秒`、范围前小后大。这些问题从不拒绝登记：标签写明受影响的集，`video_check.format_errors` 逐行列出要改的地方；日夜待核、场次行写成日／夜以外的时段（如傍晚、清晨，应按光线归成日或夜、原说法记入核对单）、单人包揽台词、连续多集同一单场次、场次无动作和无法归类的行作为提醒返回。随后逐集读取由 `video_inspect` 写出的 `.muse/video-observations` 看帧报告，范围是工作区和剧目录一侧（原片目录及其上至多 `videoEpisodeReportAncestors` 层，分集代理在剧目录里工作时报告就在这里），不论哪个会话写的。报告归属由完整报告顶层的 `path` 字段确定，相对路径以其所在工作区为准；对应原片当前版本的报告须已完成扫描、至少有一帧且每帧都有观察记录，才算完整。有编号的原片也可采用团队逐帧记录。同样这些文件夹里的 `frames/第N集-逐帧记录.md` 或 `frames/000N-逐帧记录.md`，抬头写原片和时长，表格每帧一行并填写原片时间；有序号列时用单独的时间列。没有完整报告的集，记录抬头写的是这一集原片（或没写原片），且各行时间从开头起 `videoEpisodeTeamRecordMaxGapSeconds` 内开始、中间不超过这个间隔、最后一帧不晚于抬头时长且相差不超过 `videoEpisodeTeamRecordTailSeconds`，就算完整；否则算没看完，标签写明记录从哪里起没覆盖。这类集在标签里注明 `按团队逐帧记录，未经工具核验`，因为记录是团队的说法，Host 只核时间。草稿与已复核标签都写明这些看帧事实，每个文件附带逐集计数 `video_check`。以草稿模式登记的视频文件，若各集看帧完整且没有格式错误，标签写成 `转写完成：…；未做独立来源与语义复核` 而不是 `草稿：…`，因为仅缺独立审校不使完成的转写变成草稿。带视频来源要求的任务里 `update_goal complete` 成功时，结果会列出仍缺的部分：已 present 且未改动、覆盖连续集号并包含所有单独交付过的集的 `.docx`，这些集的完整看帧记录，以及每集对仍为当前版本的稿件跑过的 `transcript_coverage`。目标收尾时也会复核已登记的原片目录，以及当前稿覆盖检查所登记的原始 ASR JSON。文件缺失或改动时会列出对应集号。其他导出的文字原稿或云端归档需要单独对账。引导 agent 能补则补、补不了如实汇报；不拒绝任何操作。`formatDominantSpeakerMinLines`、`formatDominantSpeakerShare`、`formatRepeatedSceneEpisodes`、`formatMaxMessages`、`videoEpisodeMaxFiles`、`videoEpisodeMaxReports`（每个报告文件夹）、`videoEpisodeMaxReportBytes` 和 `videoEpisodeReportAncestors`、`videoEpisodeTeamRecordMaxGapSeconds` 和 `videoEpisodeTeamRecordTailSeconds` 默认分别为 8、0.9、12、20、4,000、5,000、16 MiB、3、5 秒和 5 秒；超出扫描上限时直接失败，不截断。
 
 草稿工具的已记录提示会提醒新建与恢复的 Agent，在导入同一集剪映草稿前完成有剧情依据的 BGM。缺少配乐或误传对白／音乐审查混音时，返回的候选会增加配乐待完成提示，不删除候选也不增加审批。确实不加音乐时，请求写 `music_decision: "none"` 和非空 `decision_reason`，并省略 `bgm`；旧渲染配置不能代替本次决定。Windows 适配器在创建项目之前用 .NET 计算 CLI 摘要，不依赖 PowerShell 可选的文件哈希命令。实际轨道回读和听校仍分别核验。
 

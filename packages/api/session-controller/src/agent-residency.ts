@@ -4,7 +4,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -42,7 +42,7 @@ interface ResidentAgent {
  */
 export class AgentResidency {
   private readonly resident = new Map<SessionId, ResidentAgent>()
-  private readonly evictions = new Map<SessionId, Promise<void>>()
+  private readonly evictions = new Map<SessionId, { session: Session; settled: Promise<void> }>()
   private sweeping: Promise<void> | undefined
   private stopped = false
   private evictedCount = 0
@@ -104,7 +104,16 @@ export class AgentResidency {
    * @returns a Promise fulfilled once that Agent left the registry, or undefined when none is leaving.
    */
   settled(sessionId: SessionId): Promise<void> | undefined {
-    return this.evictions.get(sessionId)
+    return this.evictions.get(sessionId)?.settled
+  }
+
+  /**
+   * Identify the departing Session even if a replacement reuses its id.
+   * @param session - instance leaving the live registry.
+   * @returns whether this sweep is releasing that exact instance for later resume.
+   */
+  isEvicting(session: Session): boolean {
+    return this.evictions.get(session.id)?.session === session
   }
 
   /**
@@ -161,13 +170,13 @@ export class AgentResidency {
       return false
     }
     if (activity.length > 0 || this.stopped || entry.lastUsed !== observed || !this.quiet(entry)) return false
-    // runMaintenance starts its task synchronously after claiming the idle phase, so the
-    // disposal is assigned on return and no input arrives between the check above and it.
-    let disposal!: Promise<void>
+    const disposal = Promise.withResolvers<void>()
     try {
       void agent.runMaintenance(() => {
         this.resident.delete(agent.id)
-        disposal = entry.handle.dispose()
+        // Disposal listeners can resolve this id before dispose() returns.
+        this.evictions.set(agent.id, { session: agent.session, settled: disposal.promise })
+        disposal.resolve(this.disposeIdle(entry.handle))
         return Promise.resolve()
       })
     } catch (error: unknown) {
@@ -175,12 +184,18 @@ export class AgentResidency {
       void error
       return false
     }
-    const tracked = disposal.catch((error: unknown) => {
-      this.ctx.logger.warn(`session-controller: disposing idle Agent "${agent.id}" failed: ${errorChain(error)}`)
-    }).finally(() => { this.evictions.delete(agent.id) })
-    this.evictions.set(agent.id, tracked)
-    await tracked
+    await disposal.promise
     return true
+  }
+
+  private async disposeIdle(handle: AgentHandle): Promise<void> {
+    try {
+      await handle.dispose()
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`session-controller: disposing idle Agent "${handle.agent.id}" failed: ${errorChain(error)}`)
+    } finally {
+      this.evictions.delete(handle.agent.id)
+    }
   }
 
   /** Whether the entry's Agent is live, idle, and holds no pending or delegated work. */

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { apply } from '../index.js'
 import { RelayTransport, RpcClient, SecureTransport, deviceIdFor, generateKeyPair, parsePairingUri, randomToken } from '../link.js'
-// Muse vendors only the plugin directory, so upstream's relay server (../../link/server)
-// may be absent; Muse ships no Phone page. Without it the phone tests are skipped.
-const relay = await import('../../link/server/server.ts').catch(() => null)
+// Muse vendors the plugin only. An integration run may point to upstream's local relay fixture.
+const relaySource = process.env.DS_BOT_TEST_RELAY
+const relay = relaySource === undefined
+  ? await import('../../link/server/server.ts').catch(() => null)
+  : await import(pathToFileURL(relaySource).href)
 const NO_RELAY = relay === null && 'upstream relay server sources are not vendored'
 import { fakeContext } from './fake-ctx.js'
 import { remoteState } from '../src/host/phone.js'
@@ -29,6 +32,7 @@ after(() => server?.close())
 
 function open(home) {
   const ctx = fakeContext()
+  ctx.workspaceRegistry = { get: () => undefined }
   const register = ctx.connection.fetch.register
   ctx.connection.fetch.register = (route) => { ctx.route = route; return register(route) }
   apply(ctx, { home, github: false })
@@ -48,7 +52,7 @@ async function until(read, check) {
 function phone(offer, hello, keys = generateKeyPair(), token = randomToken()) {
   const self = { deviceId: deviceIdFor(keys.publicKey), ...keys }
   const relay = new RelayTransport(offer.server, { deviceId: self.deviceId, identityKey: self.publicKey, accessToken: token, targetDeviceId: offer.hostDeviceId })
-  const secure = new SecureTransport(relay, self, { deviceId: offer.hostDeviceId, identityKey: offer.hostKey }, { hello, handshakeTimeoutMs: 2_000 })
+  const secure = new SecureTransport(relay, self, { deviceId: offer.hostDeviceId, identityKey: offer.hostKey }, { hello })
   const client = new RpcClient(secure, 5_000)
   after(() => client.close())
   return { client, keys, token }
@@ -76,6 +80,24 @@ test('a phone pairs with the QR code and calls the same endpoints as the window'
   const state = await link.client.rpc('bot', { endpoint: 'state', payload: {} })
   assert.equal(state.ok, true)
   assert.deepEqual(state.value.bots.map(bot => bot.name), ['Chief'])
+  const [requestApproval] = desk.ctx.listeners.get('approval/request')
+  const charge = requestApproval({
+    agent: desk.ctx.scopeAgent('m1'), toolName: 'image_generate', reason: 'Generate an image',
+    money: true, signal: new AbortController().signal,
+  }, () => new Promise(() => {}))
+  const owner = await desk.call('state', {})
+  const money = owner.value.work.approvals.find(approval => approval.money === true)
+  assert.ok(money)
+  assert.ok(owner.value.inbox.items.some(item => item.ref === money.id))
+  const pairedState = await link.client.rpc('bot', { endpoint: 'state', payload: {} })
+  assert.ok(!pairedState.value.work.approvals.some(approval => approval.id === money.id))
+  assert.ok(!pairedState.value.inbox.items.some(item => item.ref === money.id))
+  assert.equal((await link.client.rpc('bot', {
+    endpoint: 'approval-answer', payload: { id: money.id, choice: 'allow' },
+  })).error.code, 'bot/refused')
+  assert.equal((await desk.call('approval-answer', { id: money.id, choice: 'reject' })).ok, true)
+  assert.equal(await charge, 'rejected')
+
   const refused = await link.client.rpc('bot', { endpoint: 'phone-pair', payload: {} })
   assert.equal(refused.error.code, 'bot/refused')
 
@@ -166,4 +188,43 @@ test('a paired device never gets a money card', () => {
   const state = { work: { approvals: [{ id: 'ask', botId: 'b1' }, { id: 'pay', botId: 'b1', money: true }] } }
   assert.deepEqual(remoteState(state).work.approvals.map(entry => entry.id), ['ask'])
   assert.deepEqual(remoteState(state, { browser: true }).work.approvals.map(entry => entry.id), ['ask'])
+})
+
+test('paired phones and browsers cannot opt into IM-only Antigravity artifacts (#2405)', { skip: NO_RELAY }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsb-phone-artifacts-'))
+  const home = join(root, 'data')
+  const artifactDir = join(root, '.gemini', 'antigravity-cli', 'brain', 'turn')
+  mkdirSync(home)
+  mkdirSync(artifactDir, { recursive: true })
+  writeFileSync(join(artifactDir, 'plot.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  writeFileSync(join(home, 'state.json'), JSON.stringify({
+    ...TEAM,
+    bots: { m1: { ...TEAM.bots.m1, model: 'local-antigravity/default' } },
+  }))
+  const desk = open(home)
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const previousHome = process.env[homeKey]
+  process.env[homeKey] = root
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env[homeKey]
+    else process.env[homeKey] = previousHome
+    await desk.ctx.dispose()
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  })
+
+  await desk.call('phone-set', { server: server.url, on: true })
+  await until(() => desk.call('state', {}), state => state.value.phone.status === 'online')
+  for (const key of ['uri', 'browserUri']) {
+    const paired = await desk.call('phone-pair', {})
+    const offer = parsePairingUri(paired.value.pairing[key])
+    const { client } = phone(offer, { pairingCode: offer.code })
+    await client.connect()
+    const result = await client.rpc('bot', {
+      endpoint: 'markdown-image',
+      payload: { sessionId: 'm1', path: '~/.gemini/antigravity-cli/brain/turn/plot.png', allowAgentArtifacts: true },
+    })
+    assert.equal(result.error?.code, 'bot/forbidden', `${key}: ${result.error?.message}`)
+    assert.equal(result.error?.message, 'Image outside workspace', key)
+    await client.close()
+  }
 })

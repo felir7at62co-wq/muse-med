@@ -2033,6 +2033,7 @@ var JA = {
   "Only on this computer; the account's total quota is on the gateway": "このコンピューターでのみ有効。アカウント全体の上限はゲートウェイ側です",
   "Answered elsewhere or withdrawn": "別の場所で回答済み、または取り下げ",
   "Withdrawn": "取り下げ済み",
+  "Replaced by a newer card": "新しいカードに置き換え済み",
   "Paused after {n} rounds with no output": "{n} 回続けて成果がなかったため一時停止",
   "Monitoring task": "監視タスク",
   "Waiting for an answer": "回答待ち",
@@ -5142,6 +5143,7 @@ var KO = {
   "Only on this computer; the account's total quota is on the gateway": "이 컴퓨터에서만 적용됩니다. 계정 전체 한도는 게이트웨이에 있습니다",
   "Answered elsewhere or withdrawn": "다른 곳에서 답변했거나 철회됨",
   "Withdrawn": "철회됨",
+  "Replaced by a newer card": "새 카드로 대체됨",
   "Paused after {n} rounds with no output": "{n}회 연속 결과가 없어 일시 중지됨",
   "Monitoring task": "모니터링 작업",
   "Waiting for an answer": "답변 대기 중",
@@ -8253,6 +8255,7 @@ var ES = {
   "Only on this computer; the account's total quota is on the gateway": "Solo en este ordenador; el límite total de la cuenta está en la pasarela",
   "Answered elsewhere or withdrawn": "Respondido en otro lugar o retirado",
   "Withdrawn": "Retirada",
+  "Replaced by a newer card": "Sustituida por una tarjeta más reciente",
   "Waiting for an answer": "Esperando una respuesta",
   "1 question waiting for your answer": "1 pregunta espera tu respuesta",
   "Feishu settings": "Ajustes de Feishu",
@@ -11319,6 +11322,7 @@ var FR = {
   "Only on this computer; the account's total quota is on the gateway": "Uniquement sur cet ordinateur ; le plafond total du compte est sur la passerelle",
   "Answered elsewhere or withdrawn": "Répondu ailleurs ou retiré",
   "Withdrawn": "Retirée",
+  "Replaced by a newer card": "Remplacée par une carte plus récente",
   "Paused after {n} rounds with no output": "En pause après {n} tours sans résultat",
   "Monitoring task": "Tâche de surveillance",
   "Waiting for an answer": "En attente d’une réponse",
@@ -14430,6 +14434,7 @@ var DE = {
   "Only on this computer; the account's total quota is on the gateway": "Nur auf diesem Computer; das Gesamtlimit des Kontos liegt auf dem Gateway",
   "Answered elsewhere or withdrawn": "Anderswo beantwortet oder zurückgezogen",
   "Withdrawn": "Zurückgezogen",
+  "Replaced by a newer card": "Durch eine neuere Karte ersetzt",
   "Waiting for an answer": "Wartet auf eine Antwort",
   "1 question waiting for your answer": "1 Frage wartet auf deine Antwort",
   "Feishu settings": "Feishu-Einstellungen",
@@ -16748,6 +16753,7 @@ var ZH = {
   Dismissed: "已关闭",
   "Answered elsewhere or withdrawn": "已在别处答复或已撤回",
   "Withdrawn": "已撤回",
+  "Replaced by a newer card": "已被新卡取代",
   "Waiting for an answer": "等用户回答",
   "1 question waiting for your answer": "1 个问题等你回答",
   "Answered by message": "已用消息回答",
@@ -18648,6 +18654,17 @@ function maskOf(shape) {
 }
 var DEFAULT_MASK = maskOf(FALLBACK_SHAPE);
 
+// src/shared/inbox.js
+var INBOX_GROUPS = ["decide", "fix", "suggest"];
+function summarizeInbox(items) {
+  const counts2 = Object.fromEntries(INBOX_GROUPS.map((group) => [group, items.filter((item) => item.group === group).length]));
+  return { count: items.length, counts: counts2, items };
+}
+function withoutMoneyInbox(inbox) {
+  if (!Array.isArray(inbox?.items) || !inbox.items.some((item) => item.money === true)) return inbox;
+  return summarizeInbox(inbox.items.filter((item) => item.money !== true));
+}
+
 // src/client/sources.js
 function createSource(initial) {
   let value = initial;
@@ -18667,6 +18684,15 @@ function createSource(initial) {
       for (const listener of [...listeners3]) listener();
     }
   };
+}
+function clearLoginPayments(roster, work) {
+  const clear = (state) => state?.approvals?.some((item) => item.money) ? { ...state, approvals: state.approvals.filter((item) => !item.money) } : state;
+  work.set(clear);
+  roster.set((state) => {
+    const inbox = withoutMoneyInbox(state.inbox);
+    const next = clear(state.work);
+    return inbox === state.inbox && next === state.work ? state : { ...state, inbox, work: next };
+  });
 }
 var EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, views: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, connectorRequests: {}, mailRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false };
 var isMainOf = (roster, id) => id !== void 0 && (roster.mainBotIds ?? []).includes(id);
@@ -25077,7 +25103,7 @@ function SelectMenu({
   const openIntent = (0, import_react11.useRef)(null);
   const typeahead = (0, import_react11.useRef)({ query: "", at: 0 });
   const [place, setPlace] = (0, import_react11.useState)(null);
-  const [shownPlace, leaving] = useLinger(place, MENU_EXIT_MS);
+  const [shownPlace, leaving2] = useLinger(place, MENU_EXIT_MS);
   const isOpen = place !== null;
   const tick = useViewport(isOpen);
   const [resizeTick, setResizeTick] = (0, import_react11.useState)(0);
@@ -25308,7 +25334,7 @@ function SelectMenu({
       "aria-label": ariaLabel,
       "aria-labelledby": ariaLabelledby,
       "data-compact": variant === "compact" ? "" : void 0,
-      "data-leaving": leaving ? "" : void 0,
+      "data-leaving": leaving2 ? "" : void 0,
       style: shownPlace
     }, (0, import_react11.createElement)("div", { ref: list, className: "bt-sel-list", role: "none" }, menuContent)), portalTarget) : null
   );
@@ -26405,7 +26431,7 @@ var Caret = () => (0, import_react14.createElement)("svg", { className: "bt-mode
 function useAnchoredMenu() {
   const [anchor, setAnchor] = (0, import_react14.useState)(null);
   const [place, setPlace] = (0, import_react14.useState)(null);
-  const [shownPlace, leaving] = useLinger(place, MENU_EXIT_MS2);
+  const [shownPlace, leaving2] = useLinger(place, MENU_EXIT_MS2);
   const button = (0, import_react14.useRef)(null);
   const menu = (0, import_react14.useRef)(null);
   const tick = useViewport();
@@ -26448,7 +26474,7 @@ function useAnchoredMenu() {
     const below = viewBottom() - rect.bottom;
     setPlace(below >= 260 || below >= rect.top ? { left, width, top: rect.bottom + 4, maxHeight: below - 16, "--bt-origin": "top right" } : { left, width, bottom: viewBottom() - rect.top + 4, maxHeight: rect.top - 16, "--bt-origin": "bottom right" });
   }, [anchor, tick]);
-  return { isOpen: place !== null, shownPlace, leaving, button, menu, open, close };
+  return { isOpen: place !== null, shownPlace, leaving: leaving2, button, menu, open, close };
 }
 function useInlineMenu() {
   const [isOpen, setOpen] = (0, import_react14.useState)(false);
@@ -26608,7 +26634,7 @@ function ModelMenu(props) {
   return props.inline ? (0, import_react14.createElement)(InlineModelMenu, props) : (0, import_react14.createElement)(PopupModelMenu, props);
 }
 function PopupModelMenu({ bot, roster, actions, run: run2, wide = false, onPick, onPickAuto, onPickEffort, withEfforts = true }) {
-  const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
+  const { isOpen, shownPlace, leaving: leaving2, button, menu, open, close } = useAnchoredMenu();
   const picker = useModelPicker({ bot, roster, actions, run: run2, onPick, onPickAuto, onPickEffort, withEfforts });
   const { manage, hasEfforts } = picker;
   const toggle = () => {
@@ -26629,7 +26655,7 @@ function PopupModelMenu({ bot, roster, actions, run: run2, wide = false, onPick,
     modelTrigger(picker, { wide, button, isOpen, onClick: toggle }),
     shownPlace ? (0, import_react_dom2.createPortal)((0, import_react14.createElement)(
       "div",
-      { ref: menu, className: `bt-menu bt-model-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": modelMenuLabel(bot), style: shownPlace, "data-leaving": leaving || void 0 },
+      { ref: menu, className: `bt-menu bt-model-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": modelMenuLabel(bot), style: shownPlace, "data-leaving": leaving2 || void 0 },
       modelScroll(picker, pick2, () => {
         close();
         picker.chooseAuto();
@@ -27049,7 +27075,7 @@ function presetRow(row, current2, pick2) {
   );
 }
 function AgentPresetMenu({ value, presets = null, error = "", onRefresh, onPick, wide = false, disabled = false }) {
-  const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
+  const { isOpen, shownPlace, leaving: leaving2, button, menu, open, close } = useAnchoredMenu();
   const state = presetState(value, presets);
   const rows2 = presetRows(value, presets);
   const current2 = state.id;
@@ -27083,7 +27109,7 @@ function AgentPresetMenu({ value, presets = null, error = "", onRefresh, onPick,
     role: "menu",
     "aria-label": t("Agent preset"),
     style: shownPlace,
-    "data-leaving": leaving || void 0
+    "data-leaving": leaving2 || void 0
   }, children);
   return (0, import_react15.createElement)(
     import_react15.Fragment,
@@ -28297,7 +28323,7 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
   const menu = (0, import_react16.useRef)(null);
   const search = (0, import_react16.useRef)(null);
   const [place, setPlace] = (0, import_react16.useState)(null);
-  const [shownPlace, leaving] = useLinger(place, FONT_MENU_EXIT_MS);
+  const [shownPlace, leaving2] = useLinger(place, FONT_MENU_EXIT_MS);
   const [query, setQuery] = (0, import_react16.useState)("");
   const [activeIdx, setActiveIdx] = (0, import_react16.useState)(0);
   const [resizeTick, setResizeTick] = (0, import_react16.useState)(0);
@@ -28492,7 +28518,7 @@ function FontField({ label, value, kind = "ui", save, fonts = [], load }) {
       {
         ref: menu,
         className: popupClass,
-        "data-leaving": leaving ? "" : void 0,
+        "data-leaving": leaving2 ? "" : void 0,
         style: shownPlace
       },
       (0, import_react16.createElement)(
@@ -33586,7 +33612,7 @@ function jumpToQuestion(id, tries = 20) {
   card.setAttribute("data-bt-flash", "");
   setTimeout(() => card.removeAttribute("data-bt-flash"), 1400);
 }
-var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : closed === "elsewhere" ? "Answered elsewhere or withdrawn" : closed === "withdrawn" ? "Withdrawn" : "Dismissed");
+var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : closed === "elsewhere" ? "Answered elsewhere or withdrawn" : closed === "withdrawn" ? "Withdrawn" : closed === "superseded" ? "Replaced by a newer card" : "Dismissed");
 var JUST_ANSWERED_TTL = 2e3;
 var justAnswered = /* @__PURE__ */ new Map();
 var answerKey = (kind, id) => `${kind}:${id}`;
@@ -33632,21 +33658,21 @@ function useAnswerMorph(cardRef, kind, id) {
 }
 function useFoldCard(cardRef, bodyRef, hasDetail) {
   const [open, setOpen] = (0, import_react24.useState)(false);
-  const [leaving, setLeaving] = (0, import_react24.useState)(false);
+  const [leaving2, setLeaving] = (0, import_react24.useState)(false);
   const foldTopRef = (0, import_react24.useRef)(44);
   useMorph(cardRef, open);
   (0, import_react24.useLayoutEffect)(() => {
     if (open && bodyRef.current) foldTopRef.current = bodyRef.current.offsetTop;
   }, [open, hasDetail]);
   (0, import_react24.useEffect)(() => {
-    if (open || !leaving) return void 0;
+    if (open || !leaving2) return void 0;
     if (reducedMotion() || typeof setTimeout !== "function") {
       setLeaving(false);
       return void 0;
     }
     const timer = setTimeout(() => setLeaving(false), 150);
     return () => clearTimeout(timer);
-  }, [open, leaving]);
+  }, [open, leaving2]);
   const toggle = () => {
     if (!hasDetail) return;
     if (open && bodyRef.current) foldTopRef.current = bodyRef.current.offsetTop;
@@ -33663,8 +33689,8 @@ function useFoldCard(cardRef, bodyRef, hasDetail) {
   };
   return {
     open,
-    showBody: (open || leaving) && hasDetail,
-    leaving: !open && leaving && hasDetail,
+    showBody: (open || leaving2) && hasDetail,
+    leaving: !open && leaving2 && hasDetail,
     foldTop: foldTopRef.current,
     toggle,
     onCardClick
@@ -35506,7 +35532,7 @@ function CharacterGrid({ look, hasPhoto = false, onShape, onColor }) {
     }, (0, import_react33.createElement)("span", { style: { background: paintCss(color) } }))))
   );
 }
-function AvatarEditor({ bot, room: room2, actions, run: run2, onClose, leaving = false }) {
+function AvatarEditor({ bot, room: room2, actions, run: run2, onClose, leaving: leaving2 = false }) {
   const look = room2 ? { image: room2.avatar?.image } : lookOf(bot);
   const [tab, setTab] = (0, import_react33.useState)(room2 || look.image ? "upload" : "bot");
   const [over2, setOver] = (0, import_react33.useState)(false);
@@ -35544,7 +35570,7 @@ function AvatarEditor({ bot, room: room2, actions, run: run2, onClose, leaving =
   const glide2 = useGlide(tab, { syncKey: `${t("Bot")}:${t("Upload")}:${t("Library")}` });
   return (0, import_react33.createElement)(
     "div",
-    { ref, className: "bt-avedit", role: "dialog", "aria-label": t("Avatar editor"), "data-leaving": leaving || void 0 },
+    { ref, className: "bt-avedit", role: "dialog", "aria-label": t("Avatar editor"), "data-leaving": leaving2 || void 0 },
     (0, import_react33.createElement)(
       "div",
       { className: "bt-avedit-top" },
@@ -36971,7 +36997,7 @@ function ReplyGuide({ box, active }) {
   (0, import_react36.useLayoutEffect)(() => {
     if (menu) (pop.current?.querySelector("[aria-current=true]") ?? pop.current?.querySelector("button"))?.focus();
   }, [menu]);
-  const [shown, leaving] = useLinger(view, 120);
+  const [shown, leaving2] = useLinger(view, 120);
   if (!shown || !scroller) return null;
   const cached = cachedHeadings.current;
   const cache = cached && cached.node === box.current && cached.headings.every((el) => el.isConnected) ? cached : null;
@@ -36990,7 +37016,7 @@ function ReplyGuide({ box, active }) {
   return (0, import_react_dom5.createPortal)(
     (0, import_react36.createElement)(
       "div",
-      { className: "bt-reading", "data-leaving": leaving || void 0, style: { top: shown.top, left: shown.left, maxWidth: shown.maxWidth } },
+      { className: "bt-reading", "data-leaving": leaving2 || void 0, style: { top: shown.top, left: shown.left, maxWidth: shown.maxWidth } },
       outline.length === 0 ? (0, import_react36.createElement)("button", { type: "button", className: "bt-reading-start", onClick: toStart }, (0, import_react36.createElement)(ArrowUpIcon), t("Start of reply")) : [
         (0, import_react36.createElement)("button", { key: "start", type: "button", className: "bt-reading-up", "aria-label": t("Back to the start of this reply"), title: t("Back to the start of this reply"), onClick: toStart }, (0, import_react36.createElement)(ArrowUpIcon)),
         (0, import_react36.createElement)("button", {
@@ -37011,7 +37037,7 @@ function ReplyGuide({ box, active }) {
           }
         }, (0, import_react36.createElement)("span", { className: "bt-reading-label" }, label), (0, import_react36.createElement)(ChevronDownIcon))
       ],
-      menu && !leaving ? (0, import_react36.createElement)("div", {
+      menu && !leaving2 ? (0, import_react36.createElement)("div", {
         ref: pop,
         className: "bt-menu bt-reading-menu",
         role: "menu",
@@ -39812,13 +39838,13 @@ function dockModel(sessionId, roster, work) {
     doing: `${t("in {name}", { name: first.room.name })} · ${workPhrase(first.doing)}…${groups.length > 1 ? ` +${groups.length - 1}` : ""}`
   };
 }
-function Face({ bot, ask, state, seat, leaving }) {
+function Face({ bot, ask, state, seat, leaving: leaving2 }) {
   return (0, import_react41.createElement)("span", {
     className: "bt-mw-face",
     "data-ask": ask || void 0,
     "data-bot": seat === void 0 ? void 0 : bot.id,
-    "data-leaving": leaving || void 0,
-    style: leaving ? { "--bt-team-seat": seat } : void 0
+    "data-leaving": leaving2 || void 0,
+    style: leaving2 ? { "--bt-team-seat": seat } : void 0
   }, (0, import_react41.createElement)(BotMark, { bot, size: 20, state: ask ? "alert" : state }));
 }
 function useFitWidth(inner, key) {
@@ -39846,7 +39872,7 @@ function GroupDock({ sessionId, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
   const work = useWork((value) => value);
   const live = dockModel(sessionId, roster, work);
-  const [kept, leaving] = useLinger(live ? JSON.stringify(live) : null, DOCK_EXIT_MS);
+  const [kept, leaving2] = useLinger(live ? JSON.stringify(live) : null, DOCK_EXIT_MS);
   const model = kept ? JSON.parse(kept) : null;
   const inner = (0, import_react41.useRef)(null);
   const width = useFitWidth(inner, kept);
@@ -39856,10 +39882,10 @@ function GroupDock({ sessionId, useRoster, useWork, actions }) {
   const open = () => model.open.details ? actions.showDetails(model.open.details) : actions.openSession(model.open.session);
   return (0, import_react41.createElement)(
     "div",
-    { className: "bt-mw-dock", "data-leaving": leaving || void 0 },
+    { className: "bt-mw-dock", "data-leaving": leaving2 || void 0 },
     (0, import_react41.createElement)(
       "button",
-      { type: "button", className: "bt-mw-pill", "aria-label": label, onClick: open, disabled: leaving, style: width ? { width } : void 0 },
+      { type: "button", className: "bt-mw-pill", "aria-label": label, onClick: open, disabled: leaving2, style: width ? { width } : void 0 },
       (0, import_react41.createElement)(
         "span",
         { ref: inner, className: "bt-mw-pill-in" },
@@ -39938,7 +39964,7 @@ function TeamDock({ self, useRoster, useWork, actions }) {
   const last = (0, import_react41.useRef)(live);
   if (busy) last.current = live;
   const { asking, working } = last.current;
-  const [kept, leaving] = useLinger(busy ? self.id : null, DOCK_EXIT_MS);
+  const [kept, leaving2] = useLinger(busy ? self.id : null, DOCK_EXIT_MS);
   const [open, setOpen] = (0, import_react41.useState)(false);
   const [card, setCard] = (0, import_react41.useState)(null);
   const detailId = (0, import_react41.useId)();
@@ -39992,7 +40018,7 @@ function TeamDock({ self, useRoster, useWork, actions }) {
   if (!kept) return null;
   return (0, import_react41.createElement)(
     "div",
-    { className: "bt-mw-dock bt-team-dock", "data-leaving": leaving || void 0 },
+    { className: "bt-mw-dock bt-team-dock", "data-leaving": leaving2 || void 0 },
     (0, import_react41.createElement)(
       "div",
       {
@@ -40016,7 +40042,7 @@ function TeamDock({ self, useRoster, useWork, actions }) {
           "aria-label": open ? t("Collapse") : label,
           "aria-expanded": open,
           "aria-controls": detailId,
-          disabled: leaving,
+          disabled: leaving2,
           onClick: () => setOpen((value) => !value)
         },
         (0, import_react41.createElement)(
@@ -40527,7 +40553,7 @@ function PendingLearning({ sessionId, useRoster, actions }) {
   const settledIds = (bot === void 0 ? [] : roster.learningSettled?.[bot.id] ?? []).map((entry) => entry.id);
   const [open, setOpen] = (0, import_react43.useState)(false);
   const root = (0, import_react43.useRef)(null);
-  const [shown, leaving] = useLinger(open, 120);
+  const [shown, leaving2] = useLinger(open, 120);
   (0, import_react43.useEffect)(() => {
     setOpen(false);
   }, [sessionId, proposals.length === 0]);
@@ -40560,17 +40586,17 @@ function PendingLearning({ sessionId, useRoster, actions }) {
       (0, import_react43.createElement)("span", { className: "bt-learning-dot", "aria-hidden": true }),
       (0, import_react43.createElement)("span", { className: "bt-learning-pending-label" }, t("Awaiting approval"), ` · ${proposals.length}`)
     ),
-    shown ? (0, import_react43.createElement)(PendingLearningPanel, { proposals, actions, onFailure, onResolved, leaving, close: () => {
+    shown ? (0, import_react43.createElement)(PendingLearningPanel, { proposals, actions, onFailure, onResolved, leaving: leaving2, close: () => {
       setOpen(false);
       root.current?.querySelector("button")?.focus();
     } }) : null
   );
 }
-function PendingLearningPanel({ proposals, actions, onFailure, onResolved, close, leaving }) {
+function PendingLearningPanel({ proposals, actions, onFailure, onResolved, close, leaving: leaving2 }) {
   useEscape(close);
   return (0, import_react43.createElement)(
     "div",
-    { className: "bt-learning-pending-panel", "data-leaving": leaving || void 0, role: "region", "aria-label": t("Awaiting approval") },
+    { className: "bt-learning-pending-panel", "data-leaving": leaving2 || void 0, role: "region", "aria-label": t("Awaiting approval") },
     proposals.map((proposal) => (0, import_react43.createElement)(ProposalCard, {
       key: proposal.id,
       proposal,
@@ -41135,6 +41161,7 @@ function TriageCard({ item, gone, roster, actions, hooks, itemRef }) {
   );
 }
 var GONE_MS = 900;
+var leaving = (items, ids) => items.filter((item) => !item.money && !ids.has(item.id));
 function useLeaving2(items) {
   const [gone, setGone] = (0, import_react44.useState)(() => /* @__PURE__ */ new Map());
   const last = (0, import_react44.useRef)(items);
@@ -41143,7 +41170,7 @@ function useLeaving2(items) {
     for (const timer of timers.current) clearTimeout(timer);
   }, []);
   const ids = new Set(items.map((item) => item.id));
-  const leftNow = last.current.filter((item) => !ids.has(item.id));
+  const leftNow = leaving(last.current, ids);
   const effective = (() => {
     const back = [...gone.keys()].filter((id) => ids.has(id));
     if (back.length === 0 && leftNow.length === 0) return gone;
@@ -41154,7 +41181,7 @@ function useLeaving2(items) {
   })();
   (0, import_react44.useEffect)(() => {
     const currentIds = new Set(items.map((item) => item.id));
-    const left = last.current.filter((item) => !currentIds.has(item.id));
+    const left = leaving(last.current, currentIds);
     last.current = items;
     setGone((current2) => {
       const back = [...current2.keys()].filter((id) => currentIds.has(id));
@@ -42487,7 +42514,7 @@ var shortAddress = (url) => String(url ?? "").replace(/^https?:\/\//i, "").repla
 var tabLabel = (page) => page.title || shortAddress(page.url) || t("New tab");
 function PanelMenu({ items, className, "aria-label": label }) {
   const [open, setOpen] = (0, import_react51.useState)(false);
-  const [shown, leaving] = useLinger(open, 120);
+  const [shown, leaving2] = useLinger(open, 120);
   const wrap2 = (0, import_react51.useRef)(null);
   const button = (0, import_react51.useRef)(null);
   (0, import_react51.useEffect)(() => {
@@ -42524,7 +42551,7 @@ function PanelMenu({ items, className, "aria-label": label }) {
     }, (0, import_react51.createElement)(DotsIcon)),
     shown ? (0, import_react51.createElement)(
       "div",
-      { className: "bt-pmenu-pop", role: "menu", "data-leaving": leaving || void 0 },
+      { className: "bt-pmenu-pop", role: "menu", "data-leaving": leaving2 || void 0 },
       items.map((item, index) => item.sep ? (0, import_react51.createElement)("span", { key: `sep-${index}`, className: "bt-pmenu-sep", role: "separator" }) : (0, import_react51.createElement)("button", {
         key: item.key,
         type: "button",
@@ -42765,7 +42792,7 @@ function PanelStrip({ bot, group, subject, view, tab, terminals, files, onTab, i
     (0, import_react51.createElement)("button", { type: "button", className: "bt-icon-btn bt-ptab-close", "aria-label": t("Close panel"), title: t("Close panel"), onClick: () => actions.closePanel() }, (0, import_react51.createElement)(CloseIcon3))
   );
 }
-function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, hold }) {
+function BrowserView({ bot, tabId, leaving: leaving2, landed, actions, useBrowserPages, hold }) {
   const page = useBrowserPages((pages) => pages[tabId ?? ""]) ?? EMPTY_PAGE;
   const frame2 = (0, import_react51.useRef)(null);
   const input = (0, import_react51.useRef)(null);
@@ -42780,7 +42807,7 @@ function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, ho
     flowRef.current = typeof next === "function" ? next(flowRef.current) : next;
     setFlow(flowRef.current);
   };
-  const showGuest = landed && !leaving && !covered && Boolean(page.url) && !page.error && flow === null;
+  const showGuest = landed && !leaving2 && !covered && Boolean(page.url) && !page.error && flow === null;
   (0, import_react51.useEffect)(() => {
     const update = () => {
       const panel = frame2.current?.getBoundingClientRect();
@@ -42842,7 +42869,7 @@ function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, ho
   };
   (0, import_react51.useLayoutEffect)(() => {
     const element = frame2.current;
-    if (!element || leaving || !tabId) {
+    if (!element || leaving2 || !tabId) {
       void actions.browserShow(null);
       return void 0;
     }
@@ -42865,7 +42892,7 @@ function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, ho
       observer.disconnect();
       window.removeEventListener("resize", schedule);
     };
-  }, [tabId, showGuest, leaving]);
+  }, [tabId, showGuest, leaving2]);
   (0, import_react51.useEffect)(() => {
     setDraft(null);
     if (landed && !page.url) input.current?.focus();
@@ -43133,7 +43160,7 @@ function ImportCard({ flow, page, busy, onApply, onCancel, onCloseAndImport, onD
     )
   ));
 }
-function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTRIES, leaving, room: room2, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
+function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTRIES, leaving: leaving2, room: room2, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
   const bot = roster.byId[pane.id];
   const canBrowse = Boolean(bot && roster.browser === true && actions.browserShow);
   const sideChats = bot ? sideChatsOf(roster, bot.id) : [];
@@ -43171,9 +43198,9 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
     const switched = settling && shownView.current !== view;
     shownView.current = view;
     if (switched) chatRoom.hold(true);
-    chatRoom.setRight(leaving || overlay ? null : panelWidth);
+    chatRoom.setRight(leaving2 || overlay ? null : panelWidth);
     if (switched) chatRoom.hold(false);
-  }, [view, panelWidth, leaving, overlay]);
+  }, [view, panelWidth, leaving2, overlay]);
   (0, import_react51.useEffect)(() => () => {
     chatRoom.setRight(null);
     chatRoom.hold(false);
@@ -43207,8 +43234,8 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
     if (pane.view === "side" && sideChat === void 0) actions.setPanelView("details");
   }, [pane.view, sideChat]);
   (0, import_react51.useEffect)(() => {
-    if (view !== "browser" || leaving) void actions.browserShow?.(null);
-  }, [view, leaving]);
+    if (view !== "browser" || leaving2) void actions.browserShow?.(null);
+  }, [view, leaving2]);
   (0, import_react51.useEffect)(() => () => {
     void actions.browserShow?.(null);
   }, []);
@@ -43255,7 +43282,7 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
     };
   };
   const switchView = (next) => {
-    if (next === view || leaving) return;
+    if (next === view || leaving2) return;
     beginSwitch(next);
     actions.setPanelView(next);
   };
@@ -43275,7 +43302,7 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
   (0, import_react51.useLayoutEffect)(() => {
     const note = intent.current;
     intent.current = null;
-    const current2 = note !== null && note.next === view && note.id === pane.id && performance.now() - note.at < INTENT_MS && !instant && !leaving && !reducedMotion();
+    const current2 = note !== null && note.next === view && note.id === pane.id && performance.now() - note.at < INTENT_MS && !instant && !leaving2 && !reducedMotion();
     if (!current2) {
       flight.finish();
       return;
@@ -43288,11 +43315,11 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
     flight.begin({ panel: root.current, end: note.end, node: note.node, from: note.from });
   }, [view, pane.id]);
   (0, import_react51.useLayoutEffect)(() => {
-    if (instant || leaving) flight.finish();
-  }, [instant, leaving]);
+    if (instant || leaving2) flight.finish();
+  }, [instant, leaving2]);
   (0, import_react51.useEffect)(() => flight.finish, []);
   const startResize = (event) => {
-    if (event.button !== 0 || leaving || overlay) return;
+    if (event.button !== 0 || leaving2 || overlay) return;
     event.preventDefault();
     const panel = root.current;
     const grip = event.currentTarget;
@@ -43348,8 +43375,8 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
       className: "bt-panel",
       "data-view": view,
       "aria-label": view === "browser" && bot ? t("{name}'s browser", { name: bot.name }) : view === "side" ? t("Side chat") : t("Conversation details"),
-      "data-leaving": leaving || void 0,
-      "aria-hidden": leaving || void 0,
+      "data-leaving": leaving2 || void 0,
+      "aria-hidden": leaving2 || void 0,
       "data-settling": settling || void 0,
       "data-instant": instant || void 0,
       "data-dragging": dragging || void 0,
@@ -43359,12 +43386,12 @@ function BotPanel({ pane, roomy = false, terminals = NO_ENTRIES, files = NO_ENTR
         if (event.target === event.currentTarget) setLanded(true);
       }
     },
-    leaving || overlay ? null : (0, import_react51.createElement)("div", { className: "bt-panel-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize panel"), onPointerDown: startResize }),
+    leaving2 || overlay ? null : (0, import_react51.createElement)("div", { className: "bt-panel-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize panel"), onPointerDown: startResize }),
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? (0, import_react_dom8.createPortal)((0, import_react51.createElement)("div", { className: "bt-drag-shield", "aria-hidden": true }), document.body) : null,
     hasStrip ? (0, import_react51.createElement)(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, terminals, files: bot === void 0 ? NO_ENTRIES : files, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
-    view === "browser" && bot ? (0, import_react51.createElement)(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold }) : view === "side" && sideChat ? (0, import_react51.createElement)("div", { key: `side:${sideChat.id}`, className: "bt-panel-view" }, (0, import_react51.createElement)(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions })) : (0, import_react51.createElement)(
+    view === "browser" && bot ? (0, import_react51.createElement)(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving: leaving2, landed: landed && !settling, actions, useBrowserPages, hold }) : view === "side" && sideChat ? (0, import_react51.createElement)("div", { key: `side:${sideChat.id}`, className: "bt-panel-view" }, (0, import_react51.createElement)(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions })) : (0, import_react51.createElement)(
       "div",
       { key: `details:${pane.id}:${pane.renaming ? "rename" : ""}:${pane.tab ?? ""}`, className: "bt-panel-view" },
       (0, import_react51.createElement)(DetailsDrawer, {
@@ -43521,7 +43548,7 @@ var import_react_dom9 = require("react-dom");
 var folderName = (path2) => String(path2).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || String(path2);
 var Tick = ({ on }) => (0, import_react52.createElement)("span", { className: "bt-model-tick", "aria-hidden": true }, on ? (0, import_react52.createElement)(CheckIcon) : null);
 function FolderMenu({ value, group = false, team = false, adding = false, actions, run: run2, onPick, wide = false, disabled = false }) {
-  const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
+  const { isOpen, shownPlace, leaving: leaving2, button, menu, open, close } = useAnchoredMenu();
   const [info, setInfo] = (0, import_react52.useState)(null);
   const [view, setView] = (0, import_react52.useState)("list");
   const [draft, setDraft] = (0, import_react52.useState)("");
@@ -43649,7 +43676,7 @@ function FolderMenu({ value, group = false, team = false, adding = false, action
     ),
     shownPlace ? (0, import_react_dom9.createPortal)((0, import_react52.createElement)(
       "div",
-      { ref: menu, className: `bt-menu bt-model-menu bt-folder-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": adding ? t("Extra folders") : team ? t("Team workspace") : t("Working folder"), style: shownPlace, "data-leaving": leaving || void 0 },
+      { ref: menu, className: `bt-menu bt-model-menu bt-folder-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": adding ? t("Extra folders") : team ? t("Team workspace") : t("Working folder"), style: shownPlace, "data-leaving": leaving2 || void 0 },
       shownView,
       problem ? (0, import_react52.createElement)("div", { className: "bt-folder-error", role: "alert" }, problem) : null
     ), document.body) : null
@@ -44294,7 +44321,7 @@ function EntryRow({ entry, remove, pin, layer, openMove }) {
     }, confirming ? t("Remove") : (0, import_react55.createElement)(TrashIcon))
   );
 }
-function MoveMenu({ menuRef, moving, view, move, leaving }) {
+function MoveMenu({ menuRef, moving, view, move, leaving: leaving2 }) {
   const { entry, box } = moving;
   const here = view.keys[entry.scope];
   const item = (key, label) => (0, import_react55.createElement)("button", { key, type: "button", role: "menuitem", onClick: () => move(entry, key) }, (0, import_react55.createElement)("span", { className: "bt-menu-label" }, label));
@@ -44304,7 +44331,7 @@ function MoveMenu({ menuRef, moving, view, move, leaving }) {
   };
   return (0, import_react55.createElement)(
     "div",
-    { ref: menuRef, className: "bt-menu bt-mem-move", role: "menu", "aria-label": t("Move to…"), style: box, "data-leaving": leaving || void 0 },
+    { ref: menuRef, className: "bt-menu bt-mem-move", role: "menu", "aria-label": t("Move to…"), style: box, "data-leaving": leaving2 || void 0 },
     here === "team" ? null : item("team", t("Team memory")),
     list("bot", t("Bots")),
     list("group", t("Group chats"))
@@ -44517,7 +44544,7 @@ function useNow(every) {
   }, [every]);
   return now;
 }
-function MemoryDialog({ owner, actions, leaving = false }) {
+function MemoryDialog({ owner, actions, leaving: leaving2 = false }) {
   const { view, error, load, show: show2 } = useMemoryView(owner.id, actions);
   const [page, setPage] = (0, import_react55.useState)("summary");
   const [menu, setMenu] = (0, import_react55.useState)(false);
@@ -44534,7 +44561,7 @@ function MemoryDialog({ owner, actions, leaving = false }) {
   const inputRef = (0, import_react55.useRef)(null);
   const now = useNow(3e4);
   const close = (0, import_react55.useCallback)(() => actions.closeMemory(), []);
-  useEscape(close, !leaving);
+  useEscape(close, !leaving2);
   useMenuDismiss(menu, menuRef, dotsRef, () => setMenu(false));
   useMenuDismiss(moveOpen, moveRef, moveAnchor, () => setMoveOpen(false));
   (0, import_react55.useEffect)(() => {
@@ -44647,7 +44674,7 @@ function MemoryDialog({ owner, actions, leaving = false }) {
   const busy = answer?.pending === true;
   return (0, import_react55.createElement)(
     "div",
-    { className: "bt-mem-layer", "data-leaving": leaving || void 0 },
+    { className: "bt-mem-layer", "data-leaving": leaving2 || void 0 },
     (0, import_react55.createElement)("div", { className: "bt-scrim bt-mem-scrim", onMouseDown: close }),
     (0, import_react55.createElement)(
       "div",
@@ -45626,26 +45653,26 @@ var EXIT_MS = 900;
 var ROOM = ringRoom({ width: 64, height: 64 });
 var AVATAR_TOP = 16;
 function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
-  const { row, overflow, leaving } = item;
+  const { row, overflow, leaving: leaving2 } = item;
   const label = row?.label ?? t("and {count} more tasks", { count: overflow });
   const state = row?.state;
   const status = state === "paused" ? t("Paused") : state === "running" ? t("Run in progress") : state === "stopping" ? t("Stopping…") : void 0;
   const [body] = useLinger(children, reducedEffects() ? 0 : SPRING_SHAPE.duration);
   (0, import_react58.useEffect)(() => {
-    if (!leaving) return void 0;
+    if (!leaving2) return void 0;
     const timer = setTimeout(() => expire(item), EXIT_MS);
     return () => clearTimeout(timer);
-  }, [expire, item, leaving]);
+  }, [expire, item, leaving2]);
   return (0, import_react58.createElement)(
     "div",
-    { className: "bt-thoughts-thought", "data-thought": item.key ?? "", "data-state": state, "data-leaving": leaving || void 0 },
+    { className: "bt-thoughts-thought", "data-thought": item.key ?? "", "data-state": state, "data-leaving": leaving2 || void 0 },
     (0, import_react58.createElement)(
       "div",
       {
         className: "bt-thoughts-slot",
         "data-open": expanded || void 0,
         "data-overlay": Boolean(body) || void 0,
-        "data-leaving": leaving || void 0
+        "data-leaving": leaving2 || void 0
       },
       (0, import_react58.createElement)(
         "div",
@@ -45656,13 +45683,13 @@ function Thought({ item, expanded, panelId, panel, open, close, expire, children
             type: "button",
             className: "bt-thoughts-chip",
             "data-state": state,
-            "data-leaving": leaving || void 0,
-            disabled: leaving || void 0,
-            "aria-hidden": leaving || void 0,
-            "aria-expanded": leaving ? void 0 : expanded,
+            "data-leaving": leaving2 || void 0,
+            disabled: leaving2 || void 0,
+            "aria-hidden": leaving2 || void 0,
+            "aria-expanded": leaving2 ? void 0 : expanded,
             "aria-controls": expanded ? panelId : void 0,
-            "aria-label": leaving || status === void 0 ? void 0 : `${label} · ${status}`,
-            title: leaving ? void 0 : label,
+            "aria-label": leaving2 || status === void 0 ? void 0 : `${label} · ${status}`,
+            title: leaving2 ? void 0 : label,
             onClick: (event) => open(item.key, event.currentTarget)
           },
           state === void 0 ? null : (0, import_react58.createElement)("span", { className: "bt-thoughts-dot", "aria-hidden": true }),
@@ -46453,13 +46480,13 @@ function GroupOverview({ room: room2, roster, actions, usage: usage2, useWork, o
 var DetailsCard = ({ children }) => (0, import_react61.createElement)("div", { className: "bt-set-card bt-dsec" }, children);
 function LookPicker({ bot, actions, run: run2, children }) {
   const [editing, setEditing] = (0, import_react61.useState)(false);
-  const [shown, leaving] = useLinger(editing, 120);
+  const [shown, leaving2] = useLinger(editing, 120);
   const close = (0, import_react61.useCallback)(() => setEditing(false), []);
   return (0, import_react61.createElement)(
     "div",
     { className: "bt-avatar-anchor bt-drawer-look" },
     (0, import_react61.createElement)("button", { type: "button", className: "bt-avatar-trigger", "aria-label": t("Edit Bot avatar"), "aria-expanded": editing, onClick: () => setEditing((value) => !value) }, children),
-    shown ? (0, import_react61.createElement)(AvatarEditor, { bot, actions, run: run2, onClose: close, leaving }) : null
+    shown ? (0, import_react61.createElement)(AvatarEditor, { bot, actions, run: run2, onClose: close, leaving: leaving2 }) : null
   );
 }
 function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals = NO_TERMINALS2, files = NO_FILES2, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot }) {
@@ -46944,8 +46971,8 @@ function ActivityIndicator({ sessionId, useRoster, useSessionStatus, useLive, us
   const [phase, setPhase] = (0, import_react63.useState)(null);
   const endedAt = (0, import_react63.useRef)(0);
   const shift = (0, import_react63.useRef)(null);
-  const leaving = (0, import_react63.useRef)(false);
-  leaving.current = phase !== null && !visible;
+  const leaving2 = (0, import_react63.useRef)(false);
+  leaving2.current = phase !== null && !visible;
   (0, import_react63.useEffect)(() => {
     if (visible) {
       setPhase("in");
@@ -46972,7 +46999,7 @@ function ActivityIndicator({ sessionId, useRoster, useSessionStatus, useLive, us
   (0, import_react63.useEffect)(() => {
     if (!running) actions.clearLive(sessionId);
   }, [running, sessionId]);
-  useRowEntrances(() => leaving.current || Date.now() - endedAt.current < 300);
+  useRowEntrances(() => leaving2.current || Date.now() - endedAt.current < 300);
   const host = useRunningHost(running || moveAt !== 0);
   if (!host || phase === null || !shown) return null;
   const showBgAction = bot !== void 0 && moveAt === 0 && bgInfo !== void 0 && typeof actions?.moveToBackground === "function";
@@ -47752,10 +47779,10 @@ function useListGlide(listRef, layout, key) {
   }, [layout, key]);
 }
 var dragRoom = ({ left, width }, viewport) => left === "open" ? width : viewport < RAIL_MIN_WINDOW ? 0 : RAIL_WIDTH;
-function LeftColumn({ mode, width, onGrip, leaving, children }) {
+function LeftColumn({ mode, width, onGrip, leaving: leaving2, children }) {
   return (0, import_react_dom12.createPortal)((0, import_react65.createElement)(
     "div",
-    { className: "bt-leftcol", "data-left": mode, "data-leaving": leaving || void 0, "aria-hidden": leaving || void 0, style: { width: `${width}px` } },
+    { className: "bt-leftcol", "data-left": mode, "data-leaving": leaving2 || void 0, "aria-hidden": leaving2 || void 0, style: { width: `${width}px` } },
     children,
     (0, import_react65.createElement)("div", { className: "bt-leftcol-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize sidebar"), title: t("Resize sidebar"), onPointerDown: onGrip })
   ), document.body);
@@ -47870,7 +47897,7 @@ function TeamSidebar(props) {
   });
   const [drag, setDrag] = (0, import_react65.useState)(null);
   const mode = drag?.left ?? layout.left;
-  const [held, leaving] = useLinger(mode === "hidden" ? null : mode, SPRING_SHAPE.duration);
+  const [held, leaving2] = useLinger(mode === "hidden" ? null : mode, SPRING_SHAPE.duration);
   const shown = held ?? mode;
   const wideContent = shown !== "rail";
   const updated = useSessions((list) => {
@@ -48226,13 +48253,13 @@ function TeamSidebar(props) {
     failureInChat ? (0, import_react_dom12.createPortal)((0, import_react65.createElement)("div", { className: "bt-boot-surface" }, noMain), document.body) : null,
     // A column the shell's shortcut hid in a wide window keeps its edge at the window's left: dragging it
     // brings the column back, to the rail or open, the one way its layout changes.
-    shown !== "hidden" ? (0, import_react65.createElement)(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content) : frameSnap.viewport >= RAIL_MIN_WINDOW ? (0, import_react65.createElement)(LeftColumn, { mode: "hidden", width: 0, onGrip: startDrag, leaving: false }, null) : null
+    shown !== "hidden" ? (0, import_react65.createElement)(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving: leaving2 }, content) : frameSnap.viewport >= RAIL_MIN_WINDOW ? (0, import_react65.createElement)(LeftColumn, { mode: "hidden", width: 0, onGrip: startDrag, leaving: false }, null) : null
   );
 }
 function UpdateButton({ useUpdate, actions }) {
   const update = useUpdate((value) => value);
   const [open, setOpen] = (0, import_react65.useState)(false);
-  const [shown, leaving] = useLinger(open, 120);
+  const [shown, leaving2] = useLinger(open, 120);
   const [box, setBox] = (0, import_react65.useState)(null);
   const [error, setError] = (0, import_react65.useState)("");
   const [dshError, setDshError] = (0, import_react65.useState)("");
@@ -48298,7 +48325,7 @@ function UpdateButton({ useUpdate, actions }) {
     }, (0, import_react65.createElement)(CloudDownloadIcon, { done: phase === "installed" || phase === "updated" }), phase === "failed" || dshPhase === "failed" ? (0, import_react65.createElement)("span", { className: "bt-update-dot", "aria-hidden": true }) : null),
     shown && box ? (0, import_react_dom12.createPortal)((0, import_react65.createElement)(
       "div",
-      { className: "bt-update-pop", role: "dialog", "aria-label": update?.available || phase !== "idle" ? t("DS Bot update") : t("DSH update"), style: box, "data-leaving": leaving || void 0 },
+      { className: "bt-update-pop", role: "dialog", "aria-label": update?.available || phase !== "idle" ? t("DS Bot update") : t("DSH update"), style: box, "data-leaving": leaving2 || void 0 },
       update?.available || phase !== "idle" ? (0, import_react65.createElement)(
         import_react65.Fragment,
         null,
@@ -52470,7 +52497,7 @@ function stateText2(conn, status) {
 var Dot = ({ state }) => (0, import_react71.createElement)("span", { className: "bt-im-dot", "data-state": state, "aria-hidden": true });
 var Tick2 = ({ on }) => (0, import_react71.createElement)("span", { className: "bt-model-tick", "aria-hidden": true }, on ? (0, import_react71.createElement)(CheckIcon) : null);
 function TargetMenu({ value, roster, rooms = false, fallback, follows = false, unbound = false, label, onPick, onFollow, disabled = false }) {
-  const { isOpen, shownPlace, leaving, button, menu, open, close } = useAnchoredMenu();
+  const { isOpen, shownPlace, leaving: leaving2, button, menu, open, close } = useAnchoredMenu();
   const bot = value?.botId !== void 0 ? roster.bots.find((entry) => entry.id === value.botId) : void 0;
   const room2 = value?.roomId !== void 0 ? roster.rooms.find((entry) => entry.id === value.roomId) : void 0;
   const following = fallback !== void 0 && value === null && follows;
@@ -52501,7 +52528,7 @@ function TargetMenu({ value, roster, rooms = false, fallback, follows = false, u
     ),
     shownPlace ? (0, import_react_dom13.createPortal)((0, import_react71.createElement)(
       "div",
-      { ref: menu, className: `bt-menu bt-model-menu bt-im-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": label, style: shownPlace, "data-leaving": leaving || void 0 },
+      { ref: menu, className: `bt-menu bt-model-menu bt-im-menu${shownPlace.bottom !== void 0 ? " bt-menu-up" : ""}`, role: "menu", "aria-label": label, style: shownPlace, "data-leaving": leaving2 || void 0 },
       fallback !== void 0 ? (0, import_react71.createElement)(
         "button",
         { type: "button", role: "menuitemradio", "aria-checked": following, onClick: () => {
@@ -55075,7 +55102,7 @@ function signInExpiry(result, announced) {
 }
 function ErrorToast({ useUi, actions }) {
   const toast = useUi((state) => state.toast);
-  const [leaving, setLeaving] = (0, import_react76.useState)(false);
+  const [leaving2, setLeaving] = (0, import_react76.useState)(false);
   const [paused, setPaused] = (0, import_react76.useState)(false);
   (0, import_react76.useEffect)(() => {
     if (!toast) return void 0;
@@ -55084,22 +55111,22 @@ function ErrorToast({ useUi, actions }) {
     return void 0;
   }, [toast?.token]);
   (0, import_react76.useEffect)(() => {
-    if (!toast || paused || leaving) return void 0;
+    if (!toast || paused || leaving2) return void 0;
     const fade = setTimeout(() => setLeaving(true), TOAST_MS);
     return () => clearTimeout(fade);
-  }, [toast?.token, paused, leaving]);
+  }, [toast?.token, paused, leaving2]);
   (0, import_react76.useEffect)(() => {
-    if (!toast || !leaving) return void 0;
+    if (!toast || !leaving2) return void 0;
     const gone = setTimeout(() => actions.dismissToast(toast.token), 190);
     return () => clearTimeout(gone);
-  }, [toast?.token, leaving]);
+  }, [toast?.token, leaving2]);
   if (!toast) return null;
   return (0, import_react76.createElement)(
     "div",
     {
       className: "bt-toast",
       role: "alert",
-      "data-leaving": leaving || void 0,
+      "data-leaving": leaving2 || void 0,
       onMouseEnter: () => setPaused(true),
       onMouseLeave: () => setPaused(false),
       onFocus: () => setPaused(true),
@@ -56812,17 +56839,17 @@ function MainBotsSection({ roster, actions, run: run2 }) {
     ) : null
   );
 }
-function BotsPage({ roster, actions, run: run2, leaving }) {
+function BotsPage({ roster, actions, run: run2, leaving: leaving2 }) {
   const [restoring, setRestoring] = (0, import_react82.useState)(null);
   const pending = (0, import_react82.useRef)(null);
   (0, import_react82.useEffect)(() => {
-    if (leaving) setRestoring(null);
+    if (leaving2) setRestoring(null);
     return () => {
       pending.current = null;
     };
-  }, [leaving]);
+  }, [leaving2]);
   const open = async (bot) => {
-    if (pending.current !== null || leaving) return;
+    if (pending.current !== null || leaving2) return;
     if (bot.hidden) {
       const request = {};
       pending.current = request;
@@ -56925,7 +56952,7 @@ function partAt(box) {
 var SCROLL_KEYS = /* @__PURE__ */ new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 var reducedMotion2 = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 var OWN_HEAD_PARTS = /* @__PURE__ */ new Set(["groups", "schedules", "capabilities", "feedback"]);
-function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false, dsh }) {
+function SettingsDialog({ page, id, roster, actions, useUpdate, leaving: leaving2 = false, dsh }) {
   const [error, setError] = (0, import_react82.useState)("");
   const [palette, setPalette] = (0, import_react82.useState)(false);
   const [advancedToken, setAdvancedToken] = (0, import_react82.useState)(0);
@@ -56942,14 +56969,14 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
     }
     close();
   }, [palette, close]);
-  useEscape(onEscape, !leaving);
+  useEscape(onEscape, !leaving2);
   const paletteRef = (0, import_react82.useRef)(palette);
   paletteRef.current = palette;
   const openPalette = (0, import_react82.useCallback)(() => {
     setPalette(true);
   }, []);
   (0, import_react82.useEffect)(() => {
-    if (leaving || typeof window === "undefined") return void 0;
+    if (leaving2 || typeof window === "undefined") return void 0;
     const mac = isMac();
     const onKeyDown = (event) => {
       if (event.defaultPrevented || event.repeat || isImeComposing(event) || isShortcutRecording()) return;
@@ -56963,7 +56990,7 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [leaving, openPalette]);
+  }, [leaving2, openPalette]);
   const [jump, setJump] = (0, import_react82.useState)(0);
   const go = (0, import_react82.useCallback)((nextPage, nextId) => {
     setJump((count) => count + 1);
@@ -57177,7 +57204,7 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
       case "local-agents":
         return (0, import_react82.createElement)(LocalAgentsPage, { run: run2, Section: SetSection, Row: SetRow });
       case "bots":
-        return (0, import_react82.createElement)(BotsPage, { roster, actions, run: run2, leaving });
+        return (0, import_react82.createElement)(BotsPage, { roster, actions, run: run2, leaving: leaving2 });
       case "groups":
         return (0, import_react82.createElement)(GroupsPage, { roster, actions, run: run2 });
       case "schedules":
@@ -57281,7 +57308,7 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
   };
   return (0, import_react82.createElement)(
     "div",
-    { className: "bt-settings-layer", "data-leaving": leaving || void 0 },
+    { className: "bt-settings-layer", "data-leaving": leaving2 || void 0 },
     (0, import_react82.createElement)("div", { className: "bt-scrim", onMouseDown: close }),
     (0, import_react82.createElement)(
       "div",
@@ -57356,7 +57383,7 @@ function SettingsDialog({ page, id, roster, actions, useUpdate, leaving = false,
         ) : null
       ),
       (0, import_react82.createElement)("button", { type: "button", className: "bt-settings-close", "aria-label": t("Close settings"), onClick: close }, (0, import_react82.createElement)(CloseIcon)),
-      palette && !leaving ? (0, import_react82.createElement)(SettingsPalette, {
+      palette && !leaving2 ? (0, import_react82.createElement)(SettingsPalette, {
         roster,
         extra,
         dsh,
@@ -58006,7 +58033,7 @@ function SettingsShell(props) {
   };
   const indicator = useConnectionView(connection);
   const installing = update.presentation?.phase === "installing";
-  const [kept, leaving] = useLinger(settings, DIALOG_EXIT_MS);
+  const [kept, leaving2] = useLinger(settings, DIALOG_EXIT_MS);
   const showing = Boolean(kept);
   (0, import_react84.useEffect)(() => showing ? actions.holdSettingsLook?.() : void 0, [showing]);
   (0, import_react84.useLayoutEffect)(() => holdSeat?.(), []);
@@ -58057,7 +58084,7 @@ function SettingsShell(props) {
       actions,
       useUi,
       useUpdate,
-      leaving,
+      leaving: leaving2,
       dsh: { sections, items, renderSlot }
     }), document.body) : null,
     step !== void 0 ? renderSlot("settings.onboarding", {
@@ -59171,7 +59198,7 @@ function ComposerPlus({ sessionId, inputActions, useInput, useRoster, useWork, a
   const enterToSend = sendsOnEnter(roster.prefs);
   const bgInfo = useWork?.((work) => work.canBackground?.[sessionId]);
   const [open, setOpen] = (0, import_react86.useState)(null);
-  const [shown, leaving] = useLinger(open, 120);
+  const [shown, leaving2] = useLinger(open, 120);
   const button = (0, import_react86.useRef)(null);
   const menu = (0, import_react86.useRef)(null);
   const tick = useViewport(Boolean(shown));
@@ -59298,7 +59325,7 @@ function ComposerPlus({ sessionId, inputActions, useInput, useRoster, useWork, a
         role: "menu",
         "aria-label": t("Add"),
         style: place ?? {},
-        "data-leaving": leaving || void 0
+        "data-leaving": leaving2 || void 0
       },
       shown.files ? (0, import_react86.createElement)("button", { type: "button", role: "menuitem", onClick: attach }, (0, import_react86.createElement)(PaperclipIcon), (0, import_react86.createElement)("span", { className: "bt-menu-label" }, t("Add files"))) : null,
       canReference ? (0, import_react86.createElement)("button", { type: "button", role: "menuitem", onMouseDown: keepComposerFocus, onClick: reference }, (0, import_react86.createElement)(ChatsIcon), (0, import_react86.createElement)("span", { className: "bt-menu-label" }, t("Reference a chat"))) : null,
@@ -61287,10 +61314,10 @@ var PALETTE_EXIT_MS = 160;
 function CommandPalette({ start, token, roster, actions, useSessions }) {
   const [query, setQuery] = (0, import_react93.useState)(start ?? "");
   const [cursor, setCursor] = (0, import_react93.useState)(0);
-  const [leaving, setLeaving] = (0, import_react93.useState)(false);
+  const [leaving2, setLeaving] = (0, import_react93.useState)(false);
   const wanted = query.trim().toLowerCase();
   const close = () => {
-    if (leaving) return;
+    if (leaving2) return;
     setLeaving(true);
     setTimeout(() => actions.closePalette(token), PALETTE_EXIT_MS);
   };
@@ -61423,14 +61450,14 @@ ${shown}`, { axis: "y", ...QUICK_EDGES });
     listRef.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [active, query]);
   const choose = (row) => {
-    if (!row || leaving) return;
+    if (!row || leaving2) return;
     void Promise.resolve(row.run()).catch((error) => actions.reportError(error, "menu"));
     close();
   };
   let index = -1;
   return (0, import_react93.createElement)(
     "div",
-    { className: "bt-palette-layer", "data-leaving": leaving || void 0 },
+    { className: "bt-palette-layer", "data-leaving": leaving2 || void 0 },
     (0, import_react93.createElement)("div", { className: "bt-backdrop", onMouseDown: close }),
     (0, import_react93.createElement)(
       "div",
@@ -61590,12 +61617,12 @@ function GroupSearch({ room: room2, roster, token, actions }) {
   const [error, setError] = (0, import_react94.useState)(null);
   const [moreError, setMoreError] = (0, import_react94.useState)(null);
   const [picked, setPicked] = (0, import_react94.useState)(null);
-  const [leaving, setLeaving] = (0, import_react94.useState)(false);
+  const [leaving2, setLeaving] = (0, import_react94.useState)(false);
   const input = (0, import_react94.useRef)(null);
   const generation = (0, import_react94.useRef)(0);
   const moreCall = (0, import_react94.useRef)(null);
   const close = () => {
-    if (leaving) return;
+    if (leaving2) return;
     setLeaving(true);
     setTimeout(() => actions.closeGroupSearch(token), EXIT_MS2);
   };
@@ -61709,7 +61736,7 @@ function GroupSearch({ room: room2, roster, token, actions }) {
   ) : null;
   return (0, import_react94.createElement)(
     "div",
-    { className: "bt-palette-layer", "data-leaving": leaving || void 0 },
+    { className: "bt-palette-layer", "data-leaving": leaving2 || void 0 },
     (0, import_react94.createElement)("div", { className: "bt-backdrop", onMouseDown: close }),
     (0, import_react94.createElement)(
       "div",
@@ -62243,7 +62270,7 @@ var roleTagOf = (role) => {
 };
 function ExchangeDialog({ pair, paneLeft, roster, actions, useWork }) {
   const [entries2, setEntries] = (0, import_react97.useState)(null);
-  const [leaving, setLeaving] = (0, import_react97.useState)(false);
+  const [leaving2, setLeaving] = (0, import_react97.useState)(false);
   const useReadWork = useWork ?? useNullWork;
   const pausedAll = useReadWork((state) => state.paused ?? EMPTY2);
   const pausedHere = pausedAll.filter((item) => item.from === pair[0] && item.to === pair[1] || item.from === pair[1] && item.to === pair[0]);
@@ -62253,7 +62280,7 @@ function ExchangeDialog({ pair, paneLeft, roster, actions, useWork }) {
     if (entries2 !== null && atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [entries2, pausedHere.length]);
   const close = () => {
-    if (leaving) return;
+    if (leaving2) return;
     setLeaving(true);
     setTimeout(() => actions.closeOverlay(), SHEET_EXIT_MS);
   };
@@ -62286,7 +62313,7 @@ function ExchangeDialog({ pair, paneLeft, roster, actions, useWork }) {
   let lastDay = 0;
   return (0, import_react97.createElement)(
     "div",
-    { className: "bt-pane bt-exchange", style: { left: paneLeft }, "data-leaving": leaving || void 0 },
+    { className: "bt-pane bt-exchange", style: { left: paneLeft }, "data-leaving": leaving2 || void 0 },
     (0, import_react97.createElement)(
       "div",
       { className: "bt-dialog", role: "dialog", "aria-label": t("Bot exchange") },
@@ -62980,8 +63007,8 @@ function sectionMoveItems(entry, roster, actions) {
     }]
   ].filter(Boolean);
 }
-function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
-  useEscape(() => actions.closeMenu(), !leaving, { priority: ESCAPE_PRIORITY.MENU });
+function ContextMenu({ menu, roster, actions, useWork, leaving: leaving2 = false }) {
+  useEscape(() => actions.closeMenu(), !leaving2, { priority: ESCAPE_PRIORITY.MENU });
   const ref = (0, import_react99.useRef)(null);
   const trigger = (0, import_react99.useRef)(typeof document === "undefined" ? null : document.activeElement);
   (0, import_react99.useEffect)(() => {
@@ -63000,7 +63027,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   }, []);
   const [place, setPlace] = (0, import_react99.useState)({ left: menu.x, top: menu.y });
   const [confirmation, setConfirmation] = (0, import_react99.useState)(null);
-  const confirming = confirmation === menu && !leaving;
+  const confirming = confirmation === menu && !leaving2;
   const askedAt = (0, import_react99.useRef)(0);
   const keys = (0, import_react99.useRef)(null);
   keys.current ??= heldKeys();
@@ -63010,7 +63037,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     if (!box) return;
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) });
   }, [menu.x, menu.y, tick, confirming]);
-  if (menu.kind === "section" || menu.kind === "section-add") return (0, import_react99.createElement)(SectionMenu, { menu, roster, actions, leaving });
+  if (menu.kind === "section" || menu.kind === "section-add") return (0, import_react99.createElement)(SectionMenu, { menu, roster, actions, leaving: leaving2 });
   const bot = roster.byId[menu.id];
   const room2 = roster.roomsById[menu.id];
   const entry = bot ?? room2;
@@ -63059,7 +63086,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   ].map((group) => group.filter(Boolean)).filter((group) => group.length > 0);
   return (0, import_react99.createElement)(
     "div",
-    { ref, className: "bt-menu", role: "menu", "aria-label": t("{name} actions", { name: bot?.name ?? room2.name }), style: place, "data-leaving": leaving || void 0 },
+    { ref, className: "bt-menu", role: "menu", "aria-label": t("{name} actions", { name: bot?.name ?? room2.name }), style: place, "data-leaving": leaving2 || void 0 },
     groups.map((group, index) => (0, import_react99.createElement)(
       import_react99.Fragment,
       { key: index },
@@ -63069,7 +63096,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
         key: itemKey ?? label,
         type: "button",
         role: "menuitem",
-        disabled: leaving,
+        disabled: leaving2,
         className: danger ? "bt-danger" : void 0,
         ...itemKey === "delete-bot" ? { onKeyDown: keys.current.onKeyDown, onKeyUp: keys.current.onKeyUp } : {},
         onClick: (event) => {
@@ -63080,7 +63107,7 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
     ))
   );
 }
-function SectionMenu({ menu, roster, actions, leaving }) {
+function SectionMenu({ menu, roster, actions, leaving: leaving2 }) {
   const ref = (0, import_react99.useRef)(null);
   const trigger = (0, import_react99.useRef)(typeof document === "undefined" ? null : document.activeElement);
   (0, import_react99.useEffect)(() => {
@@ -63108,7 +63135,7 @@ function SectionMenu({ menu, roster, actions, leaving }) {
     ];
     return (0, import_react99.createElement)(
       "div",
-      { ref, className: "bt-menu bt-sec-add-menu", role: "menu", "aria-label": t("Add to {name}", { name: sec.name }), style: place, "data-leaving": leaving || void 0 },
+      { ref, className: "bt-menu bt-sec-add-menu", role: "menu", "aria-label": t("Add to {name}", { name: sec.name }), style: place, "data-leaving": leaving2 || void 0 },
       (0, import_react99.createElement)("button", {
         type: "button",
         role: "menuitem",
@@ -63166,7 +63193,7 @@ function SectionMenu({ menu, roster, actions, leaving }) {
   };
   return (0, import_react99.createElement)(
     "div",
-    { ref, className: "bt-menu", role: "menu", "aria-label": t("{name} actions", { name: sec.name }), style: place, "data-leaving": leaving || void 0 },
+    { ref, className: "bt-menu", role: "menu", "aria-label": t("{name} actions", { name: sec.name }), style: place, "data-leaving": leaving2 || void 0 },
     (0, import_react99.createElement)("button", {
       type: "button",
       role: "menuitem",
@@ -64507,7 +64534,7 @@ function ReadOnlyDock({ sessionId, useUi, useRoster, actions }) {
     if (card === null || card === void 0) return void 0;
     const onKey = (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
-        event.preventDefault();
+        if (!root.current?.contains(event.target)) event.preventDefault();
         event.stopImmediatePropagation();
       }
     };
@@ -66136,8 +66163,13 @@ function apply(ctx) {
     };
     read();
     const off = scope.remote.$on("muse-account/session-changed", () => {
+      applied = ++pulls;
+      liveKey = void 0;
+      workKey = "";
+      clearLoginPayments(roster, work);
       ui.set((state) => state.museUser ? { ...state, museUser: "" } : state);
       read();
+      void pull().catch(quietly("refresh approvals"));
     });
     scope.effect(() => () => {
       live2 = false;

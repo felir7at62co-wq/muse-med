@@ -183,11 +183,12 @@ export class MuseConsoleClient {
    * @param name - Ability name from the list.
    * @param args - Its arguments.
    * @param labels - The Bot the read is for, so a grading Bot reads scripts under exam.
+   * @param signal - Optional caller cancellation, in addition to the account deadline and disposal.
    * @returns The console's own answer.
    */
-  async ability(name: string, args: Record<string, unknown>, labels: MuseCallLabels = {}): Promise<unknown> {
+  async ability(name: string, args: Record<string, unknown>, labels: MuseCallLabels = {}, signal?: AbortSignal): Promise<unknown> {
     const found = queryOf(args)
-    return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined, 'muse/', labels)
+    return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined, 'muse/', labels, signal)
   }
 
   /**
@@ -293,8 +294,11 @@ export class MuseConsoleClient {
     return { token, timeout, signal: AbortSignal.any([this.stop.signal, timeout]) }
   }
 
-  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {}): Promise<unknown> {
-    const { token, timeout, signal } = await this.signedIn()
+  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {}, callerSignal?: AbortSignal): Promise<unknown> {
+    callerSignal?.throwIfAborted()
+    const { token, timeout, signal: accountSignal } = await this.signedIn()
+    callerSignal?.throwIfAborted()
+    const signal = callerSignal === undefined ? accountSignal : AbortSignal.any([accountSignal, callerSignal])
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.
       const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/${prefix}${path}`, this.origin), {
@@ -320,6 +324,7 @@ export class MuseConsoleClient {
       if (JSON.stringify(value).includes(token)) throw new MuseConsoleError('invalid-response')
       return value
     } catch (error) {
+      if (callerSignal?.aborted) throw callerSignal.reason
       if (error instanceof MuseConsoleError) throw error
       throw new MuseConsoleError(timeout.aborted ? 'timeout' : 'unavailable')
     }

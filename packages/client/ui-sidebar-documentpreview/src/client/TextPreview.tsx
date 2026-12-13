@@ -85,7 +85,13 @@ export function TextPreview({
     const fallback = definitions.find(definition => definition.id === PLAIN_BODY_ID)
     return fallback === undefined ? matched : [...matched, fallback]
   }, [definitions, file.path, unviewable])
-  const selected = candidates.find(candidate => candidate.id === state?.rendererId) ?? candidates[0]
+  const suggested = candidates[0]?.loading === 'text-pages' && state?.mode !== 'bytes-complete'
+    && state?.mode !== 'renderer' && meta.status === 'live' && meta.failure === undefined && state?.eof
+    && state.version === meta.value?.version && state.presentation?.kind === 'source-lines'
+    && state.presentation.file.sessionId === file.sessionId && state.presentation.file.path === file.path
+    && state.presentation.absolutePath === meta.value?.absolutePath
+    ? candidates.find(candidate => candidate.id === PLAIN_BODY_ID) : undefined
+  const selected = candidates.find(candidate => candidate.id === state?.rendererId) ?? suggested ?? candidates[0]
   const mode = selected?.loading
   const contentRendererId = mode === 'renderer' ? selected?.id : undefined
   const current = (state?.mode ?? 'text-pages') === mode && state?.contentRendererId === contentRendererId ? state : undefined
@@ -160,6 +166,8 @@ export function TextPreview({
   useEffect(() => {
     const body = scrollportRef.current
     if (current === undefined || body === null || current.revision === navigation.revision) return
+    if (line !== undefined && mode === 'text-pages' && selected?.sourceLines !== true && state?.rendererId === undefined
+      && current.version === undefined && current.failure === undefined && canRead) return
     if (line === undefined || mode !== 'text-pages' || selected?.sourceLines !== true) {
       actions.navigated(tab.id, navigation.revision)
       return
@@ -179,7 +187,7 @@ export function TextPreview({
     actions.scrolled(tab.id, body.scrollTop)
   }, [
     navigation.revision, line, loadedThrough, current?.eof, current?.loading, current?.failure, started,
-    selected?.id, mode, file, canRead, meta.value?.version,
+    selected?.id, state?.rendererId, mode, file, canRead, meta.value?.version,
   ])
 
   const rendererReload = useCallback((): void => {

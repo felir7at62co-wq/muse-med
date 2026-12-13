@@ -78,6 +78,7 @@
     "src/console.ts",
     "src/console-tools.ts",
     "src/knowledge-tool.ts",
+    "src/knowledge-skills.ts",
     "src/knowledge-guard.ts",
     "src/script-fetch.ts",
     "src/script-hand-in.ts",
@@ -94,6 +95,9 @@
   "references": [
     {
       "path": "../../core/tools"
+    },
+    {
+      "path": "../../skill/skill"
     },
     {
       "path": "../../core/agent"

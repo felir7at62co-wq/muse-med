@@ -529,6 +529,83 @@ describe('TextPreview — navigation and view', () => {
     return rendererProps(h, navigation, [markdown, CODE_DEFINITION, PLAIN_DEFINITION], true)
   }
 
+  it('uses a current complete source-line suggestion without recording a choice and respects manual Markdown', async () => {
+    const result = page(1, ['scene', 'action', 'speech'], true)
+    if (!result.ok) throw new Error('fixture')
+    const h = harness({ 1: { ok: true, value: { ...result.value, presentation: 'source-lines' } } })
+    const view = render(<TextPreview {...markdownProps(h, { revision: 1 })} />)
+    await waitFor(() => { expect(view.container.querySelectorAll('[data-textpreview-line]').length).toBe(3) })
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.rendererId).toBeUndefined()
+    act(() => { h.instance.actions.selected(TAB_ID, 'markdown') })
+    await settle()
+    expect(view.container.querySelector('[data-test-no-lines]')).not.toBeNull()
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.rendererId).toBe('markdown')
+  })
+
+  it('honors the original line navigation after the first page selects source-line display', async () => {
+    const result = page(1, ['scene', 'action', 'speech'], true)
+    if (!result.ok) throw new Error('fixture')
+    const h = harness({ 1: { ok: true, value: { ...result.value, presentation: 'source-lines' } } })
+    const view = render(<TextPreview {...markdownProps(h, { params: { line: 3 }, revision: 1 })} />)
+    await waitFor(() => { expect(target(view.container)).toBe('3') })
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.revision).toBe(1)
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.rendererId).toBeUndefined()
+  })
+
+  it.each([
+    'dsh-resource://file/session/s-1/work/other.md',
+    'dsh-resource://file/session/s-2/work/notes.md',
+  ])('does not reuse a display suggestion for another file or Session even at the same version: %s', async (address) => {
+    const result = page(1, ['scene', 'speech'], true)
+    if (!result.ok) throw new Error('fixture')
+    const h = harness()
+    h.instance.actions.page(TAB_ID, { ...result.value, presentation: 'source-lines' }, { sessionId: SESSION, path: PATH })
+    const props = markdownProps(h, { revision: 1 })
+    const view = render(<TextPreview {...props} useTabInfo={() => {
+      const context = props.useTabInfo()
+      return { ...context, tab: { ...context.tab, contentId: address } }
+    }} />)
+    await settle()
+    expect(view.container.querySelector('[data-textpreview-plain]')).toBeNull()
+    expect(view.container.querySelector('[data-test-no-lines]')).not.toBeNull()
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.rendererId).toBeUndefined()
+  })
+
+  it('retires a display suggestion when metadata resolves the same address to another absolute path', async () => {
+    const result = page(1, ['scene', 'speech'], true)
+    if (!result.ok) throw new Error('fixture')
+    const h = harness()
+    h.instance.actions.page(TAB_ID, { ...result.value, presentation: 'source-lines' }, { sessionId: SESSION, path: PATH })
+    h.useResource.mockReturnValue({ status: 'live', value: { absolutePath: '/changed/notes.md', version: 'v1' }, failure: undefined })
+    const view = render(<TextPreview {...markdownProps(h, { revision: 1 })} />)
+    await settle()
+    expect(view.container.querySelector('[data-textpreview-plain]')).toBeNull()
+    expect(view.container.querySelector('[data-test-no-lines]')).not.toBeNull()
+  })
+
+  it('retires an automatic suggestion when the observed version or access metadata no longer matches', async () => {
+    const result = page(1, ['scene', 'speech'], true)
+    if (!result.ok) throw new Error('fixture')
+    const h = harness({ 1: { ok: true, value: { ...result.value, presentation: 'source-lines' } } })
+    const props = markdownProps(h, { revision: 1 })
+    const view = render(<TextPreview {...props} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-textpreview-plain]')).not.toBeNull() })
+    h.script(1, page(1, ['# Ordinary note'], true, 'v2'))
+    h.setVersion('v2')
+    view.rerender(<TextPreview {...props} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-test-no-lines]')).not.toBeNull() })
+    h.script(1, { ok: true, value: { ...result.value, presentation: 'source-lines' } })
+    h.setVersion('v1')
+    view.rerender(<TextPreview {...props} />)
+    await waitFor(() => { expect(view.container.querySelector('[data-textpreview-plain]')).not.toBeNull() })
+    const denied = failure('remote-access/denied', { action: 'workspaceFiles/stat', reason: 'no-allow' })
+    if (denied.ok) throw new Error('fixture')
+    h.setFailure(denied.error)
+    view.rerender(<TextPreview {...props} />)
+    expect(view.container.querySelector('[data-test-no-lines]')).not.toBeNull()
+    expect(h.instance.getSnapshot().byTab[TAB_ID]?.rendererId).toBeUndefined()
+  })
+
   it.each([['Code', 'code'], ['Plain text', PLAIN_BODY_ID]])(
     'answers a line navigation in Markdown without moving, and switching to %s does not jump later',
     async (_name, rendererId) => {

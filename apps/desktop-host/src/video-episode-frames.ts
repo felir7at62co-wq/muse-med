@@ -1,11 +1,13 @@
 /**
- * Per-episode frame-observation status of one source-video folder, read from durable `video_inspect` reports. A report
+ * Match source files to episodes by filename or a current `video_inspect` label, then check saved observations. A report
  * belongs to the video it names, not to the Session that wrote it: reports are looked for in the owning Session's
  * workspace and beside the drama (the source folder and its parent folders, where a sub-agent working in the drama
  * folder keeps them), and match a video by its resolved file and current version.
  */
 import { basename, dirname, join } from 'node:path'
 import type { FileSystem, FsTarget, FsTargetKey } from '@deepseek-ai/dsh-fs'
+import type { VideoReviewSummary } from '@deepseek-ai/dsh-tool-video-inspect'
+import { sourceEpisodeNumber } from './manuscript-materials.ts'
 import { parseTeamFrameRecord, teamRecordCoverage, teamRecordEpisode, type TeamFrameRecord } from './team-frame-records.ts'
 import { z } from 'zod'
 
@@ -31,9 +33,9 @@ export interface VideoEpisodeFrameLimits {
  * `incomplete` — a current report lacks scan completion or a frame observation;
  * `stale` — reports exist only for another version of the video;
  * `not_viewed` — no report names the video;
- * a team frame record (`frames/第N集-逐帧记录.md` beside the drama) naming the video makes an episode without a complete
+ * a team frame record (`frames/第N集-逐帧记录.md` beside the drama) for a numbered video makes an episode without a complete
  * report `complete` when its times cover the stated duration, and `incomplete` otherwise;
- * `no_video` / `ambiguous_video` — the folder has zero or several videos numbered as this episode.
+ * `no_video` / `ambiguous_video` — no video can be linked to the episode, or files or explicit labels conflict.
  */
 export type EpisodeFrameState = 'complete' | 'incomplete' | 'stale' | 'not_viewed' | 'no_video' | 'ambiguous_video'
 
@@ -50,7 +52,7 @@ export interface EpisodeFrameStatus {
   note?: string
 }
 
-/** Folder-level result; `videos` counts the numbered source videos found. */
+/** Folder-level result; `videos` counts source files with a filename number or an explicit current label, once each. */
 export interface VideoEpisodeFrames {
   video_dir: string
   videos: number
@@ -59,31 +61,42 @@ export interface VideoEpisodeFrames {
 
 /** Filesystem operations the check needs; the Host `ctx.fs` provides them. */
 export type VideoEpisodeFs = Pick<FileSystem, 'resolve' | 'stat' | 'listDir' | 'readText' | 'readByteRange'>
+type SourceLabels = Readonly<Record<string, Pick<VideoReviewSummary, 'path' | 'episode' | 'source_version'>>>
 
 const VIDEO_EXTENSION = /\.(?:mp4|mov|m4v|mkv|webm|avi|flv|ts)$/iu
 const MAX_DEPTH = 3
 const HEAD_BYTES = 4096
-const reportSchema = z.object({ path: z.string().min(1), source_version: z.string(), scan_complete: z.boolean(),
+const reportSchema = z.object({ path: z.string().min(1), episode: z.string().optional(),
+  source_version: z.string(), scan_complete: z.boolean(),
   frames: z.array(z.object({ id: z.string(), observation: z.object({ visible: z.string() }).nullish() })) })
+  .transform(({ path, episode, source_version, scan_complete, frames }) => ({
+    path, source_version, scan_complete, episode: sourceEpisodeNumber(episode),
+    frames: frames.length, recorded: frames.filter(frame => (frame.observation?.visible.trim().length ?? 0) > 0).length,
+  }))
 type Report = z.infer<typeof reportSchema>
+interface EpisodeSource {
+  video: FsTarget
+  numbered: boolean
+  current: Report[]
+  stale: boolean
+}
 
 function failure(code: string, reason: string): Error {
   return Object.assign(new Error(`${code}: ${reason}`), { code })
 }
 
 /**
- * Episode number of a source video file: the last digit run in its name without extension.
+ * Read the last digit run before the extension and any separate trailing version tag.
  * @param name - File basename such as `剧名 014.mp4` or `episode-0034.mp4`.
- * @returns The positive episode number, or undefined when the name carries no digits.
+ * @returns The positive episode number, or undefined when only a version or no episode is given.
  */
 export function videoEpisodeNumber(name: string): number | undefined {
-  const digits = name.replace(VIDEO_EXTENSION, '').match(/\d+/gu)?.at(-1)
-  const value = digits === undefined ? undefined : Number(digits)
-  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined
+  const stem = name.replace(VIDEO_EXTENSION, '').replace(/(?:^|[-_.\s])v\d+(?:\.\d+)*$/iu, '')
+  return sourceEpisodeNumber(stem.match(/\d+/gu)?.at(-1))
 }
 
 async function videosIn(fs: VideoEpisodeFs, root: FsTarget, limits: VideoEpisodeFrameLimits, signal: AbortSignal) {
-  const videos = new Map<number, FsTarget[]>()
+  const videos: { video: FsTarget; episode: number | undefined }[] = []
   const queue: { target: FsTarget; depth: number }[] = [{ target: root, depth: 0 }]
   let visited = 0
   while (queue.length > 0) {
@@ -96,8 +109,7 @@ async function videosIn(fs: VideoEpisodeFs, root: FsTarget, limits: VideoEpisode
       }
       if (entry.type === 'directory' && next.depth + 1 < MAX_DEPTH) queue.push({ target: entry.target, depth: next.depth + 1 })
       if (entry.type !== 'file' || !VIDEO_EXTENSION.test(entry.name)) continue
-      const episode = videoEpisodeNumber(entry.name)
-      if (episode !== undefined) videos.set(episode, [...videos.get(episode) ?? [], entry.target])
+      videos.push({ video: entry.target, episode: videoEpisodeNumber(entry.name) })
     }
   }
   return videos
@@ -133,12 +145,20 @@ async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, li
   return found
 }
 
+/** The prefix only filters reads. Binding always uses the validated top-level fields of the complete report. */
+function headerString(literal: string | undefined): string | undefined {
+  if (literal === undefined) return undefined
+  let value: unknown
+  try { value = JSON.parse(literal) } catch (error) { if (error instanceof SyntaxError) return undefined; throw error }
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
 /**
  * Reports naming the wanted videos, by video identity. A report's path is resolved against the folder that owns its
  * `.muse` directory. The parsed report's top-level path identifies the video.
  */
-async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wanted: ReadonlySet<FsTargetKey>,
-  limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<Map<FsTargetKey, Report[]>> {
+async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, sources: ReadonlyMap<FsTargetKey, number | undefined>,
+  episodes: ReadonlySet<number>, limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<Map<FsTargetKey, Report[]>> {
   const result = new Map<FsTargetKey, Report[]>()
   for (const { owner, folder } of await reportFolders(fs, cwd, root, limits, signal)) {
     const entries = (await fs.listDir(folder, signal)).filter(entry => entry.type === 'file' && entry.name.endsWith('.json'))
@@ -150,20 +170,22 @@ async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wante
       const size = entry.size ?? (await fs.stat(entry.target, signal))?.size
       if (size === undefined || size > limits.videoEpisodeMaxReportBytes) continue
       const head = new TextDecoder().decode(await fs.readByteRange(entry.target, { offset: 0, length: Math.min(size, HEAD_BYTES) }, signal))
-      const literal = /"path"\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(head)?.[1]
-      if (literal === undefined) continue
-      let path: unknown
-      try { path = JSON.parse(literal) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
-      if (typeof path !== 'string' || path === '') continue
+      const path = headerString(/"path"\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(head)?.[1])
+      if (!path) continue
       const video = (await fs.resolve(path, { cwd: owner, signal })).targetKey
-      if (!wanted.has(video)) continue
+      if (!sources.has(video)) continue
+      const fileNumber = sources.get(video)
+      if (fileNumber !== undefined && !episodes.has(fileNumber)) {
+        const label = sourceEpisodeNumber(headerString(/"episode"\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(head)?.[1]))
+        if (label === undefined || !episodes.has(label)) continue
+      }
       let parsed: unknown
       const text = await fs.readText(entry.target, signal)
       try { parsed = JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
       const report = reportSchema.safeParse(parsed)
       if (!report.success) continue
       const reportVideo = report.data.path === path ? video : (await fs.resolve(report.data.path, { cwd: owner, signal })).targetKey
-      if (wanted.has(reportVideo)) result.set(reportVideo, [...result.get(reportVideo) ?? [], report.data])
+      if (sources.has(reportVideo)) result.set(reportVideo, [...result.get(reportVideo) ?? [], report.data])
     }
   }
   return result
@@ -194,8 +216,41 @@ async function teamRecordsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, e
   return result
 }
 
-function observed(report: Report): number {
-  return report.frames.filter(frame => (frame.observation?.visible.trim().length ?? 0) > 0).length
+/** A current Session scan can identify a file before its report is saved. Only saved observations count for coverage. */
+async function episodeSources(fs: VideoEpisodeFs, cwd: string, root: FsTarget, episodes: ReadonlySet<number>,
+  limits: VideoEpisodeFrameLimits, signal: AbortSignal, scans: SourceLabels) {
+  const sources = await videosIn(fs, root, limits, signal)
+  const fileNumbers = new Map(sources.map(({ video, episode }) => [video.targetKey, episode]))
+  const reports = await reportsFor(fs, cwd, root, fileNumbers, episodes, limits, signal)
+  const byEpisode = new Map<number, EpisodeSource | 'ambiguous_video'>()
+  let videos = 0
+  for (const { video, episode } of sources) {
+    const all = reports.get(video.targetKey) ?? []
+    const scan = scans[video.displayPath]
+    const version = all.length === 0 && !scan ? undefined : (await fs.stat(video, signal))?.version
+    const current = all.filter(report => report.source_version === version)
+    const labels = new Set(current.flatMap(report => report.episode === undefined ? [] : [report.episode]))
+    if (scan?.path === video.displayPath && scan.source_version === version) {
+      const label = sourceEpisodeNumber(scan.episode)
+      if (label !== undefined) labels.add(label)
+    }
+    if (episode !== undefined) labels.add(episode)
+    if (labels.size === 0) continue
+    videos += 1
+    for (const label of labels) {
+      if (labels.size > 1 || byEpisode.has(label)) {
+        byEpisode.set(label, 'ambiguous_video')
+        continue
+      }
+      const eligible = episode === undefined ? current.filter(report => report.episode === label) : current
+      byEpisode.set(label, { video, numbered: episode !== undefined, current: eligible, stale: all.length > 0 && current.length === 0 })
+    }
+  }
+  return { videos, byEpisode }
+}
+
+function completeReport(report: Report): boolean {
+  return report.scan_complete && report.frames > 0 && report.recorded === report.frames
 }
 
 /** A folder name without punctuation, symbols or spaces: the characters a retyped path most often drops or adds. */
@@ -233,24 +288,21 @@ async function sourceFolder(fs: VideoEpisodeFs, cwd: string, videoDir: string, s
  * @param fs - Host filesystem service of the owning Session.
  * @param cwd - Session workspace; reports are read from its `.muse/video-observations` folder and from the same folder
  * beside the drama (the source folder and its parents), whichever Session wrote them.
- * @param videoDir - Folder holding this drama's source videos, numbered by episode in their file names.
+ * @param videoDir - Folder holding source videos identified by file name or explicit current observation label.
  * @param episodes - Episode numbers present in the delivered manuscript.
  * @param limits - Folder, report and parent-folder scan bounds; exceeding a count fails instead of truncating.
  * @param signal - Caller cancellation.
- * @returns Folder identity, numbered-video count and one state per requested episode.
+ * @param scans - Owning Session's current scans by canonical path. Omit for folder and saved-report evidence alone.
+ * @returns Folder identity, identified video count and one state per requested episode.
  */
 export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoDir: string, episodes: readonly number[],
-  limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<VideoEpisodeFrames> {
+  limits: VideoEpisodeFrameLimits, signal: AbortSignal, scans: SourceLabels = {}): Promise<VideoEpisodeFrames> {
   const root = await sourceFolder(fs, cwd, videoDir, signal)
-  const videos = await videosIn(fs, root, limits, signal)
-  const wanted = new Set(episodes.flatMap((episode) => {
-    const only = videos.get(episode)
-    return only?.length === 1 && only[0] !== undefined ? [only[0].targetKey] : []
-  }))
-  const reports = await reportsFor(fs, cwd, root, wanted, limits, signal)
-  const records = await teamRecordsFor(fs, cwd, root, new Set(episodes), limits, signal)
+  const requested = new Set(episodes)
+  const { byEpisode, videos } = await episodeSources(fs, cwd, root, requested, limits, signal, scans)
+  const records = await teamRecordsFor(fs, cwd, root, requested, limits, signal)
   const bounds = { maxGapSeconds: limits.videoEpisodeTeamRecordMaxGapSeconds, tailSeconds: limits.videoEpisodeTeamRecordTailSeconds }
-  // A team record naming another file is not about this video; one naming no file is taken as this episode's.
+  // A source basename in a team record carries no version and cannot identify an unnumbered original.
   const teamRecord = (episode: number, video: FsTarget): EpisodeFrameStatus | undefined => {
     const name = basename(video.displayPath)
     const own = (records.get(episode) ?? []).filter(record => record.source === undefined || basename(record.source) === name)
@@ -263,25 +315,22 @@ export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoD
   }
   const statuses: EpisodeFrameStatus[] = []
   for (const episode of episodes) {
-    const matches = videos.get(episode) ?? []
-    const video = matches[0]
-    if (matches.length !== 1 || video === undefined) {
-      statuses.push({ episode, state: matches.length === 0 ? 'no_video' : 'ambiguous_video' })
+    const match = byEpisode.get(episode)
+    if (match === undefined || match === 'ambiguous_video') {
+      statuses.push({ episode, state: match ?? 'no_video' })
       continue
     }
-    const version = (await fs.stat(video, signal))?.version
-    const all = reports.get(video.targetKey) ?? []
-    const current = all.filter(report => report.source_version === version)
-    const best = current.toSorted((a, b) => Number(b.scan_complete) - Number(a.scan_complete) || observed(b) - observed(a))[0]
-    const team = teamRecord(episode, video)
+    const { video, current, numbered, stale } = match
+    const best = current.toSorted((a, b) => Number(completeReport(b)) - Number(completeReport(a))
+      || Number(b.scan_complete) - Number(a.scan_complete) || b.recorded - a.recorded)[0]
+    const team = numbered ? teamRecord(episode, video) : undefined
     if (best === undefined) {
-      statuses.push(team ?? { episode, state: all.length > 0 ? 'stale' : 'not_viewed', video: video.displayPath })
+      statuses.push(team ?? { episode, state: stale ? 'stale' : 'not_viewed', video: video.displayPath })
       continue
     }
-    const recorded = observed(best)
-    const complete = best.scan_complete && recorded === best.frames.length
+    const complete = completeReport(best)
     statuses.push(!complete && team?.state === 'complete' ? team : { episode, state: complete ? 'complete' : 'incomplete',
-      video: video.displayPath, frames: best.frames.length, recorded })
+      video: video.displayPath, frames: best.frames, recorded: best.recorded })
   }
-  return { video_dir: root.displayPath, videos: [...videos.values()].reduce((sum, list) => sum + list.length, 0), episodes: statuses }
+  return { video_dir: root.displayPath, videos, episodes: statuses }
 }

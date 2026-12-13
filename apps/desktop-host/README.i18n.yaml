@@ -8,12 +8,12 @@
 /muse-desktop-host:
   en: 8e0edce5605fe276
   zh: 5305ac6e62960cd9
-/muse-desktop-host/ordinary-sessions-and-retained-data:
-  en: f2d97e925f1a207d
-  zh: d83b3addaee06555
+/muse-desktop-host/muse-bot-and-retained-data:
+  en: af848de3ebc5014d
+  zh: 953877335f0eb543
 /muse-desktop-host/manuscript-marks:
-  en: 88ad7a39dd765070
-  zh: 3b21e532553ab234
+  en: 8dd87722123af116
+  zh: 7bf695342dd5eefb
 /muse-desktop-host/user-skill-directories:
   en: 04b276ac6f3e80a2
   zh: 4593124d58cad3e0
@@ -27,17 +27,17 @@
   en: 5647b15b2e1b7cdf
   zh: c55ce807be1a8545
 /muse-desktop-host/unified-creative-agent:
-  en: a314303b90887b37
-  zh: c2597425ae61ab59
+  en: c654abcd744dd039
+  zh: 30fd29e75648a17c
 /muse-desktop-host/creation-mode:
-  en: 2ae327fce63d10f9
-  zh: ab714e3241f37bef
+  en: 86ccc00883f39612
+  zh: 59790c3423b30247
 /muse-desktop-host/compaction-defaults:
   en: 90f1fbd492594ad3
   zh: dfdb463cc4e49618
 /muse-desktop-host/video-screenplay-delivery:
-  en: e64f59a2fbe0d10d
-  zh: c8d86829ec68f92a
+  en: 15d57f2a2c2b289e
+  zh: fa9eec34038659a4
 /muse-desktop-host/edit-card:
   en: 3da22e0ec4b5ef78
   zh: e31ff37a7e8315e2

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Config } from './manuscript-revisions.ts'
 import { isManuscript, readManuscript } from './manuscript-document.ts'
+import { sourceEpisodeNumber } from './manuscript-materials.ts'
 import { MANUSCRIPT_PREAMBLE_EPISODE, manuscriptScenes, manuscriptTextHash, type ManuscriptScene } from './manuscript-scenes.ts'
 import { manuscriptEndingCue, manuscriptFormatReferenceText, manuscriptPresentationEvidence } from './manuscript-presentation.ts'
 import { manuscriptDeliveryIntent } from './manuscript-task-intent.ts'
@@ -192,18 +193,7 @@ export function manuscriptDeclaredOutputs(messages: readonly Message[], cwd: str
  * @returns A decimal label when the complete input is recognized; otherwise undefined.
  */
 export function manuscriptEpisodeNumber(value: string): string | undefined {
-  const label = /^(?:第\s*)?([\d一二三四五六七八九十百零〇]+)(?:\s*集)?$/u.exec(value.trim())?.[1]
-    ?? /^EP\s*0*(\d+)$/iu.exec(value.trim())?.[1]
-  if (label === undefined) return undefined
-  if (/^\d+$/u.test(label)) return String(Number(label))
-  const digits = '零一二三四五六七八九', units: Record<string, number> = { 十: 10, 百: 100 }
-  let result = 0, digit = 0
-  for (const symbol of label.replaceAll('〇', '零')) {
-    const unit = units[symbol]
-    if (unit !== undefined) { result += (digit || 1) * unit; digit = 0 }
-    else { const next = digits.indexOf(symbol); if (next < 0) return undefined; digit = next }
-  }
-  return String(result + digit)
+  return sourceEpisodeNumber(value)?.toString()
 }
 
 function normalizedSpeech(value: string): string { return value.replace(/[^\p{L}\p{N}]/gu, '') }

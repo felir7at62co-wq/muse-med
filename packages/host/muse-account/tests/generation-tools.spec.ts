@@ -938,3 +938,35 @@ it('marks an estimated cost as an estimate in short rows and in the call summary
   f.client.job.mockResolvedValue({ ...estimated, state: 'running', outputs: [] })
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-3' })).notes).toEqual(['本次冻结中 ¥0.40，还没结算（按报价估算）'])
 })
+
+it('returns checked native target IDs in short and full lists and single-job reads without submitting work', async () => {
+  const f = await fixture()
+  const target = { project_id: brandString<import('../src/generation-types.ts').MuseVideoProjectId>('pj_0000000000000001'),
+    episode_id: brandString<import('../src/generation-types.ts').MuseVideoEpisodeId>('ep_0000000000000001'),
+    shot_ids: [brandString<import('../src/generation-types.ts').MuseVideoShotId>('sh_0000000000000001')] }
+  const job: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-63'), kind: 'video', state: 'failed',
+    outputs: [], project: '演示同名项目', episode: 1, clip_target: target, cost: { fen: 0, state: 'exact' } }
+  f.client.job.mockResolvedValue(job)
+  expect((await f.call('generation_job', { action: 'get', job_id: 'job-63' })).job).toMatchObject({ clip_target: target })
+  for (const full of [false, true]) {
+    f.client.list.mockResolvedValue({ items: [job], next: null })
+    const listed = await f.call('generation_job', { action: 'list', full })
+    expect(listed.items).toEqual([expect.objectContaining({ clip_target: target })])
+  }
+  const { clip_target: _target, ...legacy } = job
+  f.client.list.mockResolvedValue({ items: [legacy], next: null })
+  expect((await f.call('generation_job', { action: 'list' })).items).toEqual([expect.not.objectContaining({ clip_target: target })])
+  expect(f.client.submit).not.toHaveBeenCalled()
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.upload).not.toHaveBeenCalled()
+})
+
+it('M04 keeps video submission stages in compact tool rows', async () => {
+  const f = await fixture()
+  f.client.job.mockImplementation(async id => ({ job_id: id, kind: 'video', state: 'running',
+    submission: 'tracking', outputs: [] }))
+  const result = await f.call('generation_job', { action: 'get', job_ids: ['job-1', 'job-2'] })
+  expect(result).toMatchObject({ jobs: [{ job_id: 'job-1', state: 'running', submission: 'tracking' },
+    { job_id: 'job-2', state: 'running', submission: 'tracking' }] })
+  expect(JSON.stringify(result)).not.toContain('supplier_task')
+})

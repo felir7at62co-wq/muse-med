@@ -460,7 +460,8 @@ Host Remote file reads and workspace directory observations over the composed fi
  * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
  * @param range - the line window; omitted fields take the page defaults.
  * @param signal - caller cancellation.
- * @returns the page, the file's version at the stat before it, and whether it reaches the last line.
+ * @returns The bounded page and preceding file version; a complete first page can also carry a display suggestion
+ * when the file version remains unchanged after its providers return.
  */
 @Remote async read( workspaceFileScope: WorkspaceFileScope, path: string, range: WorkspaceFileRange, signal: AbortSignal, ): Promise<WorkspaceFileText>
 
@@ -753,4 +754,29 @@ Cancel or settle archive follow-up work before making a Session available again.
 ```
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
+
+<a id="workspace-files-events"></a>
+
+### `workspace-files/*` events
+
+<a id="workspace-filespresentation--waterfall"></a>
+
+#### `workspace-files/presentation` — waterfall
+
+Suggest a reversible display for one authorized complete text read, without further reads or mutations. Every listener delegates to next; the suggestion conveys no identity or review evidence.
+
+```ts cordis-catalog
+/**
+ * Suggest a reversible display for one authorized complete text read, without further reads or mutations.
+ * Every listener delegates to next; the suggestion conveys no identity or review evidence.
+ * @mode waterfall
+ * @param scope - Authorized Session file scope.
+ * @param page - Complete first text page within the existing read caps.
+ * @param signal - Initiating read cancellation.
+ * @param next - Remaining display providers.
+ */
+'workspace-files/presentation'(scope: WorkspaceFileScope, page: WorkspaceFileText, signal: AbortSignal, next: () => Promise<WorkspaceFileText['presentation']>): Promise<WorkspaceFileText['presentation']>
+```
+
+Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
 <!-- END GENERATED cordis-surface -->

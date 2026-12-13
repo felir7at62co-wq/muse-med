@@ -36,13 +36,13 @@ const allowed = new Set(CREATION_SKILL_NAMES)
 const userSources = new Set(['custom', 'user-muse', 'user-dsh', 'user-agents', 'project-muse', 'project-dsh', 'project-agents'])
 const forwardingChanges = new WeakSet<Context>()
 
-/** Forward approved resources and skills selected by the user's configured directories. */
+/** Select approved global resources and the user's configured directories. */
 function available(skill: Pick<SkillSummary, 'name' | 'source'>): boolean {
-  return allowed.has(skill.name) || userSources.has(skill.source)
+  return skill.source !== 'company' && (allowed.has(skill.name) || userSources.has(skill.source))
 }
 
 /**
- * Forward approved global Skills and exact Agent-selected market releases into the isolated creation registry.
+ * Forward approved global Skills and the Agent's company methods and selected market releases into the isolated registry.
  * @param ctx - Context in the creation-skills isolated realm.
  */
 export function apply(ctx: Context): void {
@@ -60,17 +60,17 @@ export function apply(ctx: Context): void {
         const catalog = await source.snapshot({ cwd: options.cwd, signal: options.signal })
         const scoped = await source.snapshot(options)
         const selected = new Map(catalog.skills.filter(available).map(skill => [skill.name, skill]))
-        for (const skill of scoped.skills) if (skill.source === 'muse-market') selected.set(skill.name, skill)
+        for (const skill of scoped.skills) if (skill.source === 'muse-market' || skill.source === 'company') selected.set(skill.name, skill)
         const candidates: SkillCandidate[] = [...selected.values()].map(skill => ({
           ...skill, provider: 'muse-creation', rank: BUNDLED_SKILL_RANK, locator: skill.name,
         }))
         return { candidates, complete: catalog.complete && scoped.complete }
       },
       async get(candidate, options) {
-        const market = candidate.source === 'muse-market'
-        if (!market && !available(candidate)) return undefined
-        const skill = await source.get(candidate.name, market ? options : { cwd: options.cwd, signal: options.signal })
-        if (skill === undefined || (market ? skill.source !== 'muse-market' : !available(skill))) return undefined
+        const scoped = candidate.source === 'muse-market' || candidate.source === 'company'
+        if (!scoped && !available(candidate)) return undefined
+        const skill = await source.get(candidate.name, scoped ? options : { cwd: options.cwd, signal: options.signal })
+        if (skill === undefined || (scoped ? skill.source !== candidate.source : !available(skill))) return undefined
         return { ...skill, provider: 'muse-creation' }
       },
     }

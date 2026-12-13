@@ -9,7 +9,7 @@ import { entryListProblem, type PresetDefinition } from '@deepseek-ai/dsh-agent-
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import yaml from 'js-yaml'
 import { chromium, type Browser } from 'playwright'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
   captureStableAria, compareOrRefreshGolden, fixtureUserPrompts, launchWebScaffold,
   recordFixture, watchConsole, webSnapshotMode,
@@ -46,6 +46,9 @@ async function fixtureOverlay(): Promise<{ root: string; path: string }> {
       await writeFile(join(directory, 'SKILL.md'), `---\n${yaml.dump(entry)}---\nHistorical file-reference fixture metadata.\n`)
     }
     await writeFile(path, yaml.dump([{
+      id: 'session-controller',
+      config: { idleSweepIntervalMs: 100 },
+    }, {
       id: 'preset-standard',
       config: {
         ...definition,
@@ -65,7 +68,7 @@ async function fixtureOverlay(): Promise<{ root: string; path: string }> {
   }
 }
 
-it('replays workspace file drag and touch menu references without uploading or sending the draft', async () => {
+it('keeps dragged and menu-added references editable through idle eviction and sends them once', async () => {
   const prompt = fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))[0]!
   const overlay = await fixtureOverlay()
   const scaffold = await launchWebScaffold({
@@ -117,21 +120,40 @@ it('replays workspace file drag and touch menu references without uploading or s
     const sessionBeforeSend = scaffold.ctx.agents.list().find(agent => agent.session.header.cwd === cwd)?.session
     if (sessionBeforeSend === undefined) throw new Error('connected workspace has no Session')
     expect(sessionBeforeSend.snapshotEvents().filter(event => event.type === 'user/message')).toEqual([])
+    const editor = await input.elementHandle()
     const draft = await captureStableAria(page, '[data-composer-input]', scaffold.workspaceCwd)
+    const now = Date.now
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + 30 * 60_000)
+    try {
+      await expect.poll(() => scaffold.ctx.sessions.get(sessionBeforeSend.id) === sessionBeforeSend,
+        { timeout: 10_000 }).toBe(false)
+    } finally {
+      clock.mockRestore()
+    }
+    expect(await input.evaluate((current, original) => current === original, editor)).toBe(true)
+    expect(await input.isEditable()).toBe(true)
+    await page.keyboard.insertText('!')
+    await expect.poll(() => input.innerText()).toContain('!')
+    await input.press('Backspace')
+    const after = await captureStableAria(page, '[data-composer-input]', scaffold.workspaceCwd)
+    expect(after).toBe(draft)
 
     await page.setViewportSize({ width: 1280, height: 900 })
     const settled = scaffold.whenTurnSettled()
     await input.press('Enter')
     const sessionId = await settled
+    expect(sessionId).toBe(sessionBeforeSend.id)
     const session = scaffold.ctx.agents.get(sessionId)?.session
     if (session === undefined) throw new Error('reference turn has no Session')
+    expect(session).not.toBe(sessionBeforeSend)
+    expect(session.snapshotEvents().filter(event => event.type === 'session/end-seed')).toHaveLength(1)
     const user = session.snapshotEvents().flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user' ? [event.data] : [])
     expect(user).toHaveLength(1)
     expect(user[0]!.content).toEqual([{ type: 'text', text: prompt }])
     await page.getByText('REFERENCES_READY', { exact: true }).waitFor()
     if (MODE === 'record') await recordFixture(scaffold, sessionId, FIXTURE)
     if (MODE !== 'record') {
-      await compareOrRefreshGolden(join(DIR, 'ui.expected.md'), `## Draft references\n\n${draft}`, MODE)
+      await compareOrRefreshGolden(join(DIR, 'ui.expected.md'), `## Draft references\n\n${after}`, MODE)
     }
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])

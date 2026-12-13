@@ -3,7 +3,7 @@
 // answers going to the host through the client's real actions (team-actions.js).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSource } from '../src/client/sources.js'
+import { clearLoginPayments, createSource } from '../src/client/sources.js'
 import { teamActions } from '../src/client/team-actions.js'
 import { openHost } from './inbox-team.js'
 import { loadClientBundle, makeStatefulReact } from './stateful-react.js'
@@ -192,6 +192,48 @@ test('answering an item directly in the list settles it in the host and leaves a
   }
   assert.equal(rowOf(tree, 'mail:mail-1'), undefined)
   assert.equal(rt.inboxView().items.some(item => item.id === 'mail:mail-1'), false)
+})
+
+test('a login change clears private amounts locally before a new poll, including counts and the last full snapshot', async (t) => {
+  const { ctx, roster, refresh, draw } = await openPage(t)
+  const [request] = ctx.listeners.get('approval/request')
+  const answer = request({
+    agent: { id: 'writer', session: { id: 'writer' } }, toolName: 'video_generate', money: true, reason: 'Total ¥9.12',
+  }, () => new Promise(() => {}))
+  await refresh()
+  const before = roster.getSnapshot()
+  const work = createSource(before.work)
+  assert.match(textOf(draw()), /¥9\.12/)
+  clearLoginPayments(roster, work)
+  const after = roster.getSnapshot()
+  assert.deepEqual(work.getSnapshot().approvals, [])
+  assert.deepEqual(after.work.approvals, [])
+  assert.equal(after.inbox.count, before.inbox.count - 1)
+  assert.equal(after.inbox.counts.decide, before.inbox.counts.decide - 1)
+  assert.equal(after.inbox.counts.fix, before.inbox.counts.fix)
+  assert.doesNotMatch(textOf(draw()), /¥9\.12/)
+  assert.ok(rowOf(draw(), 'question:q-own'))
+  clearLoginPayments(roster, work)
+  assert.equal(roster.getSnapshot(), after)
+  ctx.emit('muse-account/session-changed')
+  assert.equal(await answer, 'cancelled')
+})
+
+test('a withdrawn payment leaves no amount in the inbox during the usual handled strip', async (t) => {
+  const { ctx, draw, refresh } = await openPage(t)
+  const [request] = ctx.listeners.get('approval/request')
+  const answer = request({
+    agent: { id: 'writer', session: { id: 'writer' } }, toolName: 'video_generate', money: true, reason: 'Total ¥3.17',
+  }, () => new Promise(() => {}))
+  await refresh()
+  assert.match(textOf(draw()), /¥3\.17/)
+  ctx.emit('muse-account/session-changed')
+  assert.equal(await answer, 'cancelled')
+  await refresh()
+  const tree = draw()
+  assert.doesNotMatch(textOf(tree), /¥3\.17/)
+  assert.ok(rowOf(tree, 'question:q-own'))
+  assert.equal(rows(draw()).some(row => row.props['data-item-id'].startsWith('approval:')), false)
 })
 
 test('an approval is answered directly in the list without opening a second view', async (t) => {

@@ -145,6 +145,15 @@ export class ApiSessionAgentController {
   }
 
   /**
+   * Check whether a disposed Session should stay in the Client list.
+   * @param session - instance leaving the live registry.
+   * @returns whether the controller is evicting its idle Agent.
+   */
+  isEvicting(session: Session): boolean {
+    return this.residency.isEvicting(session)
+  }
+
+  /**
    * Configure Session and Agent lookups for Typert, and start following owned Agents for idle eviction.
    */
   initialize(): void {

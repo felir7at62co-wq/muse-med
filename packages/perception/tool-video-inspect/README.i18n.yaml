@@ -9,8 +9,8 @@
   en: 38f2d3aa2b875353
   zh: fbf02e9565317673
 /deepseek-ai-dsh-tool-video-inspect/summary:
-  en: f45299d638ce9d64
-  zh: 40332cbf23682483
+  en: f750a0cbb5213fc5
+  zh: 49f7269c0ba026a2
 /deepseek-ai-dsh-tool-video-inspect/table-of-contents:
   en: a440c3eca6422a79
   zh: b1dbab00189814be
@@ -18,11 +18,23 @@
   en: 9f4c93f17dd80117
   zh: 774fd16dbd845ddb
 /deepseek-ai-dsh-tool-video-inspect/execution-and-storage:
-  en: d82a2032c2fd0e36
-  zh: e5947db29a4b5bc8
+  en: ee40fca75c037e6f
+  zh: 3a146a0d9a7f00d0
 /deepseek-ai-dsh-tool-video-inspect/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-audio-clip-tool:
+  en: 7be85d94cf2c19fa
+  zh: 4b9675ff7ff10a65
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-audio-clip-tool/what-the-model-sees:
+  en: ae6e413c72c6eb9f
+  zh: dd1957058d55a617
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-audio-clip-tool/token-effect:
+  en: 85d4e86a7ee8a54b
+  zh: e6515113d13a634a
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-audio-clip-tool/kv-cache-effect:
+  en: 76d40848869962f5
+  zh: 49265ec8ea8ea315
 /deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-inspect-tool:
   en: 167e93c1788aca02
   zh: 0c726724bca89a00
@@ -72,8 +84,8 @@
   en: 20f39b734c9dae9b
   zh: a8a8287757436dbf
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work:
-  en: cae85ec67a87ce7f
-  zh: 8e6ed3ba52389410
+  en: 613e2685fa2666f6
+  zh: ef1a181eff113473
 /deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work/dev-note:
   en: 97ce504aefb8bdbc
   zh: 51f43403a3db8aca

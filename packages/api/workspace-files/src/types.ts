@@ -50,6 +50,8 @@ export interface WorkspaceFileRange {
 
 /** One page of a workspace text file as a Client reads it. */
 export interface WorkspaceFileText extends WorkspaceFileStat {
+  /** Optional display suggestion for this complete, version-bound text; grants no identity, review or access. */
+  readonly presentation?: 'source-lines'
   /** First line of the page, as requested. */
   readonly offset: number
   /**

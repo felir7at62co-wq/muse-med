@@ -10,6 +10,7 @@ import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import { createRuntime } from '../index.js'
 import * as pluginEntry from '../plugin.js'
 import { API_VERSION, CAPABILITIES } from '../src/host/mobile.js'
+import { remoteState } from '../src/host/phone.js'
 import { RPC_NAMESPACE, createRemoteService, feedEvents, install as installRemote, plain } from '../src/host/remote.js'
 import { fakeContext } from './fake-ctx.js'
 
@@ -726,11 +727,20 @@ test('dsBot Remote RPC refuses Always allow and subagent parent image reads, str
   const feedListeners = new Set()
   const approval = { id: 'ap-1', botId: 'b1', sessionId: 'b1', tool: 'write', answerable: true, alwaysAllow: { kind: 'extra-dir', dirs: ['/tmp/ext'], scope: 'bot' } }
   const money = { id: 'ap-2', botId: 'b1', sessionId: 'b1', tool: 'image_generate', answerable: true, money: true }
+  const question = { id: 'question:q-1', kind: 'question', group: 'decide', ref: 'q-1' }
+  const inbox = {
+    items: [question, { id: 'approval:ap-2', kind: 'approval', group: 'decide', ref: money.id, money: true }],
+    count: 2, counts: { decide: 2, fix: 0, suggest: 0 },
+  }
+  const remoteInbox = { items: [question], count: 1, counts: { decide: 1, fix: 0, suggest: 0 } }
+  assert.deepEqual(remoteState({ inbox }).inbox, remoteInbox)
+  assert.deepEqual(remoteState({ inbox }, { browser: true }).inbox, remoteInbox)
+  assert.equal(inbox.count, 2)
   const rt = {
     async channelCall(endpoint, payload) {
       called.push({ endpoint, payload })
       if (endpoint === 'state') {
-        return { ok: true, value: { revision: 1, phone: { pairing: 'secret' }, work: { approvals: [approval, money] } } }
+        return { ok: true, value: { revision: 1, phone: { pairing: 'secret' }, work: { approvals: [approval, money] }, inbox } }
       }
       return { ok: true, value: true }
     },
@@ -798,6 +808,7 @@ test('dsBot Remote RPC refuses Always allow and subagent parent image reads, str
   assert.equal(stateReply.value.value.work.approvals[0].alwaysAllow, undefined)
   // Muse: a money card is answered only in the owner's own Muse, so a Remote client never gets it.
   assert.deepEqual(stateReply.value.value.work.approvals.map(entry => entry.id), ['ap-1'])
+  assert.deepEqual(stateReply.value.value.inbox, remoteInbox)
 
   // 4. `dsBot/feed` strips `alwaysAllow` on `live` events and drops `jobs` events.
   const ctrl = new AbortController()
@@ -807,12 +818,13 @@ test('dsBot Remote RPC refuses Always allow and subagent parent image reads, str
   assert.equal(first.value.event, 'hello')
   for (const listener of feedListeners) {
     listener('jobs', { sessionId: 'b1', jobId: 'job-1' })
-    listener('live', { phone: { pairing: 'secret' }, work: { approvals: [approval] } })
+    listener('live', { phone: { pairing: 'secret' }, work: { approvals: [approval, money] }, inbox })
   }
   const next = await iter.next()
   assert.equal(next.value.event, 'live')
   assert.equal(next.value.data.phone.pairing, undefined)
   assert.equal(next.value.data.work.approvals[0].alwaysAllow, undefined)
+  assert.deepEqual(next.value.data.inbox, remoteInbox)
   ctrl.abort()
   await assert.rejects(() => iter.next(), error => error?.code === 'gateway/cancelled')
 })

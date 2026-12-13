@@ -10,7 +10,9 @@
 //   suggest — proposals that stop nothing.
 // Inside a group the item that has waited longest comes first.
 
-export const INBOX_GROUPS = ['decide', 'fix', 'suggest']
+import { INBOX_GROUPS, summarizeInbox } from '../shared/inbox.js'
+
+export { INBOX_GROUPS, withoutMoneyInbox as remoteInbox } from '../shared/inbox.js'
 const GROUP_OF = {
   approval: 'decide', question: 'decide', view: 'decide', secret: 'decide', connector: 'decide', mail: 'decide',
   computer: 'decide', handoff: 'decide', goal: 'decide',
@@ -205,11 +207,7 @@ export function install(rt) {
       .sort((a, b) => order(a) - order(b) || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   }
 
-  const inboxView = () => {
-    const items = collect()
-    const counts = Object.fromEntries(INBOX_GROUPS.map(group => [group, items.filter(item => item.group === group).length]))
-    return { count: items.length, counts, items }
-  }
+  const inboxView = () => summarizeInbox(collect())
 
   // New items, for notifications: the ids already shown are remembered, and the first
   // look after start only learns them, so a restart does not announce the old ones.

@@ -6057,7 +6057,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async read( workspaceFileScope: WorkspaceFileScope, path: string, range: WorkspaceFileRange, signal: AbortSignal, ): Promise<WorkspaceFileText>',
         description: 'Read one page of lines from a UTF-8 file readable by the filesystem backend.',
         parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'absolute path or path relative to the workspace root; files outside it are allowed.' }, { name: 'range', description: 'the line window; omitted fields take the page defaults.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'the page, the file\'s version at the stat before it, and whether it reaches the last line.',
+        returns: 'The bounded page and preceding file version; a complete first page can also carry a display suggestion when the file version remains unchanged after its providers return.',
       },
       {
         signature: '@Remote async readBytes( workspaceFileScope: WorkspaceFileScope, path: string, options: WorkspaceByteReadOptions, signal: AbortSignal, ): Promise<WorkspaceFileBytes>',
@@ -6349,8 +6349,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',
-    summary: 'A Session left the live Host registry.',
-    description: 'A Session left the live Host registry.',
+    summary: 'A Session left the live Host registry outside idle eviction.',
+    description: 'A Session left the live Host registry outside idle eviction. Idle eviction keeps the row listed through `api-session/added` with `agentAvailable: false`.',
     parameters: [{ name: 'sessionId', description: 'removed Session identity.' }],
   },
   {
@@ -7024,6 +7024,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed.',
     description: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed. A listener that must wait awaits that operation, then calls `next()`; every other listener calls `next()` at once. A rejection fails this access and leaves the recorded directory unchanged; it is not a fallback.',
     parameters: [{ name: 'request', description: 'owner, requested path (null validates the current directory), and the access\'s cancellation.' }, { name: 'next', description: 'perform validation and commit.' }],
+  },
+  {
+    name: 'workspace-files/presentation',
+    mode: 'waterfall',
+    signature: '\'workspace-files/presentation\'(scope: WorkspaceFileScope, page: WorkspaceFileText, signal: AbortSignal, next: () => Promise<WorkspaceFileText[\'presentation\']>): Promise<WorkspaceFileText[\'presentation\']>',
+    summary: 'Suggest a reversible display for one authorized complete text read, without further reads or mutations.',
+    description: 'Suggest a reversible display for one authorized complete text read, without further reads or mutations. Every listener delegates to next; the suggestion conveys no identity or review evidence.',
+    parameters: [{ name: 'scope', description: 'Authorized Session file scope.' }, { name: 'page', description: 'Complete first text page within the existing read caps.' }, { name: 'signal', description: 'Initiating read cancellation.' }, { name: 'next', description: 'Remaining display providers.' }],
   },
   {
     name: 'workspace/session-activity',
@@ -13155,7 +13163,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceFileText',
-    declaration: 'export interface WorkspaceFileText extends WorkspaceFileStat {\n    readonly offset: number;\n    readonly text: string;\n    readonly lines: number;\n    readonly eof: boolean;\n}',
+    declaration: 'export interface WorkspaceFileText extends WorkspaceFileStat {\n    readonly presentation?: \'source-lines\';\n    readonly offset: number;\n    readonly text: string;\n    readonly lines: number;\n    readonly eof: boolean;\n}',
   },
   {
     name: 'WorkspaceFileWatchFrame',

@@ -14,6 +14,22 @@ export type MuseGenerationRef = Branded<'MuseGenerationRef'>
 /** Gateway ID (`c_…`) of a face image registered as a 剧变 portrait; a video names it as `portrait:<id>` in `refs` or `first_frame`. */
 export type MusePortraitId = Branded<'MusePortraitId'>
 
+/** Native video project identity; independent of its editable display name. */
+export type MuseVideoProjectId = Branded<'MuseVideoProjectId'>
+
+/** Native video episode identity; independent of its episode number. */
+export type MuseVideoEpisodeId = Branded<'MuseVideoEpisodeId'>
+
+/** Native video shot identity; independent of its prompt and current position. */
+export type MuseVideoShotId = Branded<'MuseVideoShotId'>
+
+/** Originally checked video target, readable only with current project permission; absence means unknown. */
+export interface MuseGenerationClipTarget {
+  readonly project_id: MuseVideoProjectId
+  readonly episode_id: MuseVideoEpisodeId
+  readonly shot_ids: readonly MuseVideoShotId[]
+}
+
 /** Paid operations relayed by the gateway. */
 export type MuseGenerationKind = 'image' | 'video' | 'upscale' | 'erase'
 
@@ -49,6 +65,10 @@ export interface MuseGenerationJob {
   readonly request_id?: MuseGenerationRequestId | undefined
   readonly kind: MuseGenerationKind
   readonly state: MuseGenerationState
+  /** Running video's local submission stage; tracking confirms receipt of a supplier task ID.
+   * It does not assert supplier execution. Older gateways omit this field.
+   */
+  readonly submission?: 'submitting' | 'tracking' | undefined
   /** Fraction from 0 to 1, present only when the supplier reports progress. */
   readonly progress?: number | undefined
   /** `hint` names the logical image model after a named image model's supplier failed; `alternatives` lists other video models. */
@@ -65,6 +85,8 @@ export interface MuseGenerationJob {
   readonly project?: string | null | undefined
   readonly purpose?: MuseGenerationPurpose | null | undefined
   readonly episode?: number | null | undefined
+  /** Checked target IDs, not a registered clip or proof that a video was made. */
+  readonly clip_target?: MuseGenerationClipTarget | undefined
   readonly cost?: MuseGenerationCost | undefined
   /** Channels tried before the one that produced the result. */
   /** `possible_double_charge` marks an attempt whose supplier may have charged although it gave no result. */

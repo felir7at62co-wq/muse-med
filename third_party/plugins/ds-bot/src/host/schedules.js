@@ -237,6 +237,7 @@ export function install(rt) {
       }
       return
     }
+    if (event.type === 'tool/result' && event.data?.message?.isError === true) round.quiet = false
     if (event.type === 'turn/end') {
       pendingRounds.delete(id)
       void settleRound(id, round.messageId, event.data?.reason?.kind === 'completed' && round.quiet && round.text <= QUIET_TEXT)

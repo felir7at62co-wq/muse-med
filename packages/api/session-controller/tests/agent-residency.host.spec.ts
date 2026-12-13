@@ -425,16 +425,14 @@ describe('Session Controller idle eviction configuration', () => {
     }
   })
 
-  it('evicts an idle Session created through the Remote owner and resumes it for the next prompt', async () => {
+  it('keeps the Session listed through the default idle sweep and resumes it once on the next prompt', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     const { ctx, root } = await host()
     const adapter = new MockAdapter([textResponse('one'), textResponse('two')])
     ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
     const controller = await createSessionTestController(ctx, {
       defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
       cwd: root,
-      idleAgentTtlMs: 20,
-      idleSweepIntervalMs: 5,
-      maxResidentAgents: 4,
     })
     await mountAgentLoopTestHarness(ctx)
     const { sessionId } = await controller.create({ cwd: root })
@@ -442,15 +440,65 @@ describe('Session Controller idle eviction configuration', () => {
       sessionId, requestId: requestId as SessionRequestId, mode: 'queue', content: [{ type: 'text', text: requestId }],
     }, new AbortController().signal)
     const first = ctx.agents.get(sessionId)!
+    const selection = { provider: 'mock', model: 'saved-selection' }
+    first.model.select(selection)
     await prompt('first')
     await first.whenIdle()
-    await disposalOf(ctx, sessionId)
+    const updates: (boolean | 'removed')[] = []
+    ctx.on('api-session/added', (summary) => {
+      if (summary.sessionId === sessionId) updates.push(summary.agentAvailable)
+    })
+    ctx.on('api-session/removed', (id) => {
+      if (id === sessionId) updates.push('removed')
+    })
+    const gone = disposalOf(ctx, sessionId)
+    await vi.advanceTimersByTimeAsync(30 * 60_000 - 1)
+    expect(ctx.agents.get(sessionId)).toBe(first)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await gone).toBe(first)
+    expect(ctx.sessions.get(sessionId)).toBeUndefined()
+    expect(updates).toEqual([false])
+    expect(adapter.requests).toHaveLength(1)
 
     await prompt('second')
     const second = ctx.agents.get(sessionId)!
     expect(second).not.toBe(first)
     await second.whenIdle()
-    expect(adapter.requests).toHaveLength(2)
+    expect(updates.at(-1)).toBe(true)
+    expect(second.model.current()).toMatchObject(selection)
+    const events = second.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'session/end-seed')).toHaveLength(1)
+    expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(2)
+    expect(adapter.requests.map(request => request.model)).toEqual([selection.model, selection.model])
     expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('first')
+  })
+
+  it('publishes a real removal even when a replacement leaves during eviction of the same id', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const { ctx, root } = await host()
+    const controller = await createSessionTestController(ctx, {
+      defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
+      cwd: root,
+      idleAgentTtlMs: 0,
+      idleSweepIntervalMs: 5,
+      maxResidentAgents: 1,
+    })
+    await mountAgentLoopTestHarness(ctx)
+    const { sessionId } = await controller.create({ cwd: root })
+    const original = title(ctx.agents.get(sessionId)!)
+    await controller.create({ cwd: root })
+    const removals: SessionId[] = []
+    ctx.on('api-session/removed', (id) => { removals.push(id) })
+    ctx.on('session/disposed', (session) => {
+      if (session !== original.session) return
+      const replacement = ctx.sessions.prepare(sessionId, { meta: { cwd: root } })
+      const detach = ctx.sessions.enter(replacement)
+      ctx.sessions.announce(replacement)
+      detach()
+    })
+    const gone = disposalOf(ctx, sessionId)
+    await vi.advanceTimersByTimeAsync(5)
+    await gone
+    expect(removals).toEqual([sessionId])
   })
 })

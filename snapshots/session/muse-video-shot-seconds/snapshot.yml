@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-video-shot-seconds
+profile: headless
+composition: muse-video-shot-seconds
+recording: authored
+header:
+  class: muse-video-shot-seconds
+  pin: true
+  systemPromptSource: muse-bot-console-tools

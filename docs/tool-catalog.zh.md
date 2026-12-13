@@ -31,7 +31,7 @@
 | `@deepseek-ai/dsh-tool-episode-subtitles` | `episode_subtitles` | `ctx.tools`、`ctx.systemPrompt`、`ctx.museAccount`、`ctx.subprocess`、PATH 中（或已配置）的 FFmpeg 与 FFprobe、带 pypinyin 0.55.0 的 Python（source 或 pythonPath） | `tool/call`、`tool/result`，`transcript/packs`、`transcript/jobs` 与 `transcript/shots`，`editing/<集>-shots.json`，`editing/<集>.srt` 及其第 2 版 `.clock.json`，`subtitles/<集>.state.json`、`.review.json` 与 `.decisions.json` | - | `build` 把没有转写缓存的镜头拼成少量云端上传，再把字词按镜头拆回，用随包的纠正规则对照锁定剧本纠正，并按实测时长排布时钟；用相同参数重复调用，直到不再是 `waiting`。`review` 分页列出待核处，并在不新转写的情况下应用 `heard`、`script` 或 `drop` 选择。 |
 | `@deepseek-ai/dsh-tool-drama-tos-upload` | `drama_tos_upload` | `ctx.tools`、TOS 访问密钥的凭据引用、可访问火山引擎 TOS 的网络 | `tool/call`、`tool/result`，`download-video-date/{platform}/{date}/{work_id}/` 下的公开 TOS 对象，`remove_local` 为 true 时删除本地文件 | - | 可选包：只由云端转写部署组合，并由它提供凭据引用。 |
 | `@deepseek-ai/dsh-tool-hit-queue` | `drama_hit_queue` | `ctx.tools`、数据站服务令牌的凭据引用、可访问数据站服务接口的网络 | `tool/call`、`tool/result`，数据站转写任务状态 | - | 可选包：只由云端转写部署组合。每个被派出的工人自己领取作品，主会话路由器不调用它。 |
-| `@deepseek-ai/dsh-tool-video-inspect` | `image_contact_sheet`, `video_contact_sheet`, `video_inspect` | `ctx.tools`, `ctx.fs`, `ctx.subprocess`, `ctx.attachments`, `ctx.sandboxPolicy`, `FFmpeg and FFprobe` | `tool/call`, `tool/result with timestamped image attachments`, `optional project-relative JSON manifest` | - | Video observations cover only the reported sampled frames and time ranges. Use audio_transcribe separately for timed speech; sampling never submits a paid transcription. |
+| `@deepseek-ai/dsh-tool-video-inspect` | `image_contact_sheet`, `video_audio_clip`, `video_contact_sheet`, `video_inspect`, `video_ocr` | `ctx.tools`, `ctx.fs`, `ctx.subprocess`, `ctx.attachments`, `ctx.sandboxPolicy`, `FFmpeg and FFprobe` | `tool/call`, `tool/result 带时间戳的图像或回听文件附件`, `可选的项目相对路径 JSON 清单` | `video_source_review` | 默认的 video_inspect 保留元数据和抽样操作。创作预设启用 sourceReviewCompanion，另用 video_source_review 提供完整的 scan、next 和 observe，原有抽样和受信回执继续有效。视频观察只覆盖记录中的抽样画面和时间范围。带时间的语音转写另用 audio_transcribe，抽样不会提交付费转写。 |
 | `@deepseek-ai/dsh-tool-executor-ptc` | `run_code` | `ctx.workingDirectory (Agent executions)`、`ctx.tools`、`ctx.ptcRuntime`、`ctx.systemPrompt` | `tool/call`、`one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`、`tool/result` | - | PTC 执行器只向模型公开 run_code，并在运行时语言生成的 SDK 中声明其他可见能力。程序绑定按提交顺序进入共享的受守卫工具流水线；并行安全的函数体最多重叠 maxParallelSubCalls 个，嵌套结果保持与外层程序关联。最终超时时间与 maxSubCallsPerMinute 决定调用总额度；超限会终止程序。 |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`、`ctx.systemPrompt`、`ctx.agents`、`ctx.userQuestions (execution time, opportunistic)` | `tool/call`、`plan/mode inactive on an approved review`、`tool/result` | - | 规划未激活时，exit_plan_mode 仍保留在面向模型的 schema 中，这样状态转换不会在规划策略变更之外额外造成工具目录变动。其执行路径会拒绝规划模式之外的调用；在规划模式下，它通过用户交互 seam 提交计划（批准／根据反馈继续规划），批准后会在步骤边界记录规划模式已停用。 |
 | `@deepseek-ai/dsh-tool-bash` | `bash` | `ctx.workingDirectory`、`ctx.tools`、`ctx.shell`、`ctx.systemPrompt`、`ctx.shellEnv`、`ctx.jobs for run_in_background and the job-backed foreground path` | `tool/call`、`tool/result` | - | bash 工具是 bash 执行器 seam 面向模型的消费方。组合中有 job 注册表时，每次调用一启动就注册到通用 `ctx.jobs` 运行时，并通过 `job_*` 工具（来自 `@deepseek-ai/dsh-tool-jobs`）收集／停止；没有注册表或 `enableRunInBackground: false` 时，工具注册不带 `run_in_background` 参数的纯前台 schema。 |
@@ -2581,6 +2581,41 @@ View many local images at once as labelled grid pages, to check a batch of gener
 ```
 
 来源： [`packages/perception/tool-video-inspect/src/index.ts`](../packages/perception/tool-video-inspect/src/index.ts)
+
+### `video_audio_clip`
+
+从当前有权读取的原视频第一条音轨提取一个原声片段，返回可回听的 WAV、来源版本、实际声音起止和摘要。仅供回听，未听到；不调用 ASR 或音频模型，不发出付费请求，也不判定声源、次数或因果。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "原视频路径。"
+    },
+    "start_seconds": {
+      "type": "number",
+      "description": "原片时间轴开始秒数，包含该时刻；须非负。"
+    },
+    "end_seconds": {
+      "type": "number",
+      "description": "原片时间轴结束秒数，不含该时刻；范围须在片内且不超过 30 秒。"
+    },
+    "source_version": {
+      "type": "string",
+      "description": "已知的来源版本；提供时须与当前原片一致。"
+    }
+  },
+  "required": [
+    "file_path",
+    "start_seconds",
+    "end_seconds"
+  ]
+}
+```
+
+来源： [`packages/perception/tool-video-inspect/src/audio-clip.ts`](../packages/perception/tool-video-inspect/src/audio-clip.ts)
 
 ### `video_contact_sheet`
 

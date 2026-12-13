@@ -4,10 +4,11 @@ import { vi } from 'vitest'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
 import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationModels, MuseGenerationRef } from '../src/generation-types.ts'
 
+const seconds = Array.from({ length: 12 }, (_, index) => index + 4)
 export const MODELS: MuseGenerationModels = { image: { models: [] }, upscale: null, erase: null, video: { models: [
   { id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available', resolutions: ['480p', '720p'],
-    ratios: ['9:16', '16:9'], durations: [4, 15] },
-  { id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' },
+    ratios: ['9:16', '16:9'], durations: seconds },
+  { id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available', durations: seconds },
 ] } }
 export const PARAMS = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16' } as const
 

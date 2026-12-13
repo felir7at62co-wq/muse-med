@@ -304,6 +304,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'webserver': 'web-server.md',
   'workflow': 'workflow.md',
   'workspace': 'workspace.md',
+  'workspace-files': 'workspace.md',
   'working-directory': 'working-directory.md',
   'worktree': 'worktrees.md',
 }

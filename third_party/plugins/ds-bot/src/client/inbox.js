@@ -271,13 +271,15 @@ function TriageCard({ item, gone, roster, actions, hooks, itemRef }) {
 // An answered item shows a quiet Handled strip for a brief grace period before leaving
 // so the next item does not jump away under the pointer.
 const GONE_MS = 900
+// A payment can disappear because the person signed out. Its summary contains the amount.
+const leaving = (items, ids) => items.filter(item => !item.money && !ids.has(item.id))
 function useLeaving(items) {
   const [gone, setGone] = useState(() => new Map())
   const last = useRef(items)
   const timers = useRef(new Set())
   useEffect(() => () => { for (const timer of timers.current) clearTimeout(timer) }, [])
   const ids = new Set(items.map(item => item.id))
-  const leftNow = last.current.filter(item => !ids.has(item.id))
+  const leftNow = leaving(last.current, ids)
   const effective = (() => {
     const back = [...gone.keys()].filter(id => ids.has(id))
     if (back.length === 0 && leftNow.length === 0) return gone
@@ -288,7 +290,7 @@ function useLeaving(items) {
   })()
   useEffect(() => {
     const currentIds = new Set(items.map(item => item.id))
-    const left = last.current.filter(item => !currentIds.has(item.id))
+    const left = leaving(last.current, currentIds)
     last.current = items
     // One that is back (its answer failed) is not leaving any more.
     setGone((current) => {

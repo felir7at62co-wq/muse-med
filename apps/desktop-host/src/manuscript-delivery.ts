@@ -595,7 +595,8 @@ function episodeRanges(episodes: readonly number[]): string {
 
 const FRAME_STATE_TEXT: Record<z.infer<typeof frameStateSchema>, string> = {
   complete: '已逐帧看完并记录', incomplete: '有帧未看或未记录', stale: '看帧记录对应的是旧版原片', not_viewed: '没有看帧记录',
-  no_video: '原片目录里找不到这一集', ambiguous_video: '原片目录里这一集有多个文件', unchecked: '未核对画面',
+  no_video: '原片目录里找不到这一集，请核对 video_dir 和集号。无编号原片需在 video_inspect 首次 scan 时用 episode 标明集号',
+  ambiguous_video: '有多份候选原片或集号冲突，请核对原片文件名和同版 video_inspect 的 episode', unchecked: '未核对画面',
 }
 
 /** Incomplete team frame records the label names one by one. */
@@ -842,7 +843,7 @@ export class ManuscriptDelivery {
    * @param agent - Owning Session; no other Session's receipts are consulted.
    * @param signal - Caller cancellation.
    * @param sourceMode - Video requires independent source review in addition to text review; absence preserves any known task requirement.
-   * @param videoDir - Video-sourced deliveries: this drama's source folder, whose file names carry episode numbers;
+   * @param videoDir - Video-sourced deliveries: source folder indexed by file names and explicit current report labels;
    * absent leaves frames unchecked.
    * @returns File hashes and exact descriptions required by present; this does not present a file. Video-sourced files
    * also carry per-episode format and frame facts, which their labels state without refusing the declaration.
