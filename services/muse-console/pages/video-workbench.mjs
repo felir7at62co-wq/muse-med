@@ -86,7 +86,8 @@ export function workbenchBody(data){
  const tabs=visible&&!manual?seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成'):'';
  const main=!visible||data.error?`<p class="wnote" role="alert">${escape(data.error??'当前没有可读取的视频项目')}</p>`:!data.project?noProject(base,name,data.overviewVideos):manual?manualResult(data):tab==='jobs'?jobsTab(data):videoTab(data);
- const content=visible&&tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`${tabs?`<div class="wbar">${tabs}</div>`:''}${main}`;
+ const fresh=tabs&&data.project&&!data.error?'<div class="wfresh" data-key="workbench-freshness" data-workbench-read-status role="status" aria-live="polite" aria-atomic="true"></div>':'';
+ const content=visible&&tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs+fresh):`${tabs?`<div class="wbar">${tabs}${fresh}</div>`:''}${main}`;
  const unavailable=!visible||data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
  const making=!unavailable&&(tab==='jobs'?data.jobs.clips.some(clip=>MAKING.includes(clip.state)):(data.episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state)));
  const reset=unavailable?'unavailable':tab==='jobs'&&data.originals?.error?'originals-unavailable':null;
@@ -409,6 +410,8 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 @media (prefers-color-scheme:dark){.wb{--ink3:rgba(242,242,242,.4);--jb:#b598ff;--jbsoft:rgba(181,152,255,.16);--veil:rgba(0,0,0,.55);--warn:#f0b84a}}
 .wb .sp{flex:1}
 .wbar{display:flex;align-items:center;gap:12px;margin:12px 0;min-height:36px;flex-wrap:wrap}
+.wfresh{margin-left:auto;display:flex;flex:0 0 256px;flex-direction:column;align-items:flex-end;justify-content:center;gap:0;min-height:32px;color:var(--ink2);font-size:11px;line-height:16px}.wfresh:empty{visibility:hidden}.wfresh strong{color:var(--amber);font-size:12px;font-weight:500}.wfresh time{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.wbar:has(.wfresh){row-gap:4px}.wfresh{order:5;flex-basis:100%;flex-direction:column;align-items:flex-start;justify-content:center;gap:0;min-height:32px}}
 .wsum{display:flex;gap:6px 14px;align-items:center;color:var(--ink2);font-size:12px;white-space:nowrap;flex-wrap:wrap}.wsum b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;margin:0 2px}
 .wdot{display:inline-block;width:7px;height:7px;border-radius:50%;vertical-align:1px;margin-right:5px}.wdot.ok{background:var(--green)}.wdot.run{background:var(--accent)}.wdot.bad{background:var(--danger)}
 .wbody{display:flex;gap:16px;align-items:flex-start}

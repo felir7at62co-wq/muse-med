@@ -218,6 +218,7 @@ Run `node --test` in this directory with Node 22.12 or later.
 
 `node fixtures/project-preview.mjs` starts the console on sample data on this machine (`127.0.0.1:47620` unless `PORT` says otherwise); open the address it prints to click through 项目, 资产, 视频生成 and 交付. A picture made on 资产 is answered by a stand-in a few seconds later; nothing reaches the gateway.
 
+
 ## Recorded generation status
 
 Original-job reads, video and task workbench tabs, the generation record page and `generations.list` retain the gateway's [provider observations](../muse-accounts/README.md#recorded-provider-observations). The workbench uses its existing per-viewer read budget and ACL; a forbidden or unperformed read exposes no cached private phase. A shared project clip alone grants no access to its owner's detailed job.
@@ -241,3 +242,5 @@ Terminal record rows keep their existing success, failure or other lifecycle lab
 The media record list alone uses a stacked row in a narrow container and retains a table when wide. It formats the platform recording times with the existing Beijing time (UTC+8) formatter; they are not the viewer device time. A percentage older than the phase record is labeled as previous progress with its own time. Missing progress stays unverified. Language rows, queries, permissions, links and refresh intervals are unchanged.
 
 Video cards and record rows share the recorded-progress decision. A ring requires a confirmed running provider phase and a progress recording time no earlier than that phase. Other recorded percentages are labeled 上次进度 with their original time, or 时间未知; missing values say 进度未核实. Rings name their recent, non-live meaning for assistive technology. Terminal, uncertain and unauthorized states do not revive historical progress. Workbench notes use the same platform Beijing time as record rows; stored milliseconds stay unchanged. Equal phase and progress times are shown once, while earlier progress keeps its own separate time. These display checks do not change raw values, timestamps, queries or quote inputs. Fixed Beijing time formatters are shared without personal data; timestamp text is reused only within one synchronous render.
+
+A failed automatic workbench region read retains the current view with a compact notice and its last successful page-read time in Beijing time. The time belongs to this browser document, not provider progress. A valid workbench response clears the notice; an incomplete region does not advance the successful-read time. Sign-out, an unverified identity and project withdrawal retain their existing clear-and-stop or unavailable-region behavior. Read pacing, filters, prices and generation actions are unchanged.

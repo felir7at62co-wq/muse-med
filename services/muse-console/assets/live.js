@@ -13,7 +13,7 @@
  if(!self||!nodes.length||!window.fetch||!window.EventSource)return;
  const base=new URL(self.src,location.href).pathname.replace(/\/assets\/live\.js$/,'');
  const still=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden;
- const regions=nodes.map(el=>({el,name:el.dataset.livePart,topics:new Set(el.dataset.live.split(',')),last:0,dirty:false}));
+ const regions=nodes.map(el=>({el,name:el.dataset.livePart,topics:new Set(el.dataset.live.split(',')),last:0,dirty:false,readAt:Date.now(),readView:readView()}));
  // A region may change its own pace with what it shows (the 工作台 asks every 4 seconds while a video is being made).
  const every=region=>1000*Math.max(1,Number(region.el.dataset.liveEvery)||2);
  const topics=[...new Set(regions.flatMap(region=>[...region.topics]))].sort().join(',');
@@ -222,7 +222,22 @@
    if(accessChanged||incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset'))reset(region.el,accessChanged?null:region.el.querySelector('[data-key="workbench-head"]'));
    if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
    else morph(region.el,incoming);
+   region.readAt=Date.now();region.readView=readView();
   }
+ }
+
+ // Page-read times belong to this document and view, never to provider progress or persistent storage.
+ const readClock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+ function readView(){const url=new URL(location.href);url.hash='';for(const key of ['part','after','ids'])url.searchParams.delete(key);return url.href;}
+ function failedRead(region,view){
+  if(region.name!=='wb'||stopped||readView()!==view||region.readView!==view)return;
+  const slot=document.querySelector('[data-workbench-read-status]');
+  if(!slot||slot.closest('[data-live-part]')!==region.el)return;
+  const text=readClock.format(new Date(region.readAt)),label='页面上次成功读取（北京） ';
+  if(slot.textContent==='数据暂未更新 '+label+text)return;
+  const title=document.createElement('strong'),meta=document.createElement('span'),time=document.createElement('time');
+  title.textContent='数据暂未更新';meta.textContent=label;time.dateTime=new Date(region.readAt).toISOString();time.textContent=text;meta.append(time);
+  slot.replaceChildren(title,document.createTextNode(' '),meta);
  }
 
  // ---- Reading regions again ----
@@ -250,7 +265,7 @@
    asked.set(region,open);
   }
   for(const region of due){region.dirty=false;region.last=now;}
-  const started=epoch;
+  const started=epoch,view=readView();
   try{
    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'}});
    if(stopped)return;
@@ -260,10 +275,13 @@
    const html=await response.text();
    if(stopped||started!==epoch)return;
    const template=document.createElement('template');template.innerHTML=html;
-   if(sameContext(template))applyRegions(template,due,asked);
-  }catch{
-   // The page keeps what it shows; the region is read again on its next turn.
-   for(const region of due)region.dirty=true;
+   if(sameContext(template)){
+    if(due.some(region=>region.name==='wb')&&!template.content.querySelector('[data-live-part="wb"]'))throw Error('workbench region missing');
+    applyRegions(template,due,asked);
+   }
+  }catch(error){
+   // An unreadable response retains this view's data and discloses its last successful page read.
+   for(const region of due){region.dirty=true;if(!stopped&&started===epoch)failedRead(region,view);}
   }finally{busy=false;schedule();}
  }
  function changed(topic){
