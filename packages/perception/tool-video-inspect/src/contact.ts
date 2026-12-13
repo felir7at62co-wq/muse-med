@@ -7,7 +7,7 @@ import { FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { Config, VideoFrame } from './index.ts'
-import { ADAPTIVE_PLAN_SCHEMA, SAMPLING_ADVICE, adaptivePlan, sceneTimecodes, type AdaptivePlan } from './adaptive.ts'
+import { ADAPTIVE_PLAN_SCHEMA, adaptivePlan, sceneTimecodes, type AdaptivePlan } from './adaptive.ts'
 import { probeVideo, runMedia, type VideoMetadata } from './media.ts'
 import { planSamples } from './sample.ts'
 
@@ -143,7 +143,7 @@ export async function renderContactPage(tiles: readonly ContactTile[], layout: C
 /**
  * Render overview images and the timecodes needed to request detailed source frames.
  * @param value - Source facts and saved chronological pages.
- * @returns Actual images, compact cell timecodes and a detail instruction.
+ * @returns Actual images, compact cell timecodes and available detail-method facts.
  */
 export function contactContent(value: VideoContactSheet): ContentBlock[] {
   const { pages, ...summary } = value
@@ -151,10 +151,12 @@ export function contactContent(value: VideoContactSheet): ContentBlock[] {
     frame_count: pages.reduce((sum, page) => sum + page.frames.length, 0), page_count: pages.length })
     + '\nRead cells left to right, then top to bottom. Labels show actual source frame timestamps.'
     + '\nThese are overview thumbnails, not continuous viewing or detailed frame approval. Audio has not been transcribed.'
-    + '\nFor a doubtful cell, first obtain successful video_inspect method=metadata for the current file. '
-    + 'Then use method=sample with the same file_path, a bounded start_seconds/end_seconds containing the cell time, '
-    + 'and timestamps_seconds; inspect its actual larger image.'
-    + `\n${SAMPLING_ADVICE}` }]
+    + '\nActual cell timestamps remain in manifest_path. Where video_inspect is available, its declared methods offer '
+    + 'either scan with timestamps_seconds to add complete-review candidates (next returns pending images), '
+    + 'or legacy sample with timestamps_seconds inside start_seconds/end_seconds after any required metadata check. '
+    + 'These refer to the same file_path; overview indices are not review frame_ids. '
+    + 'Cut candidates are not confirmed story scene transitions; silent intervals and fades may hide transitions. '
+    + 'Deferred times remain unviewed; next_start_seconds identifies remaining intervals.' }]
   for (const page of pages) {
     content.push({ type: 'text', text: JSON.stringify({ page: page.page, cells: page.frames.map(frame => ({
       cell: frame.cell, index: frame.index, requested_seconds: frame.requested_seconds, timestamp_seconds: frame.timestamp_seconds,

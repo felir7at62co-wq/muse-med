@@ -1,0 +1,46 @@
+{
+  "duration_seconds": 4,
+  "width": 1,
+  "height": 1,
+  "video_codec": "h264",
+  "has_audio": false,
+  "path": "{{cwd}}/fixture.mp4",
+  "source_version": "fixture-video-version",
+  "interval": {
+    "start_seconds": 0,
+    "end_seconds": 1
+  },
+  "columns": 1,
+  "rows": 1,
+  "pages": [
+    {
+      "page": 1,
+      "image": {
+        "attachmentId": "sha256:82a096df8115088f8f2db4916be994b05f5a8a47964291c2e35ee1becaef1f08",
+        "mediaType": "image/png",
+        "width": 160,
+        "height": 180,
+        "bytes": 2631,
+        "name": "video-contact-page-1.png"
+      },
+      "frames": [
+        {
+          "index": 1,
+          "cell": 1,
+          "requested_seconds": 0.5,
+          "timestamp_seconds": 0.5,
+          "image": {
+            "attachmentId": "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+            "mediaType": "image/png",
+            "width": 1,
+            "height": 1,
+            "bytes": 69,
+            "name": "video-detail-0.5.png"
+          }
+        }
+      ]
+    }
+  ],
+  "manifest_path": "{{cwd}}/overview.json",
+  "next_start_seconds": 1
+}

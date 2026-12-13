@@ -802,6 +802,21 @@ const workspaceSetups: Record<string, (cwd: string, scenarioDir?: string) => Pro
   async 'muse-video-inspect'(cwd) {
     await writeFile(join(cwd, 'fixture.mp4'), 'Deterministic media source for the external-process fixture.\n')
   },
+  async 'muse-video-contact-navigation'(cwd, scenarioDir) {
+    if (scenarioDir === undefined) throw new Error('Video contact navigation requires its expected workspace')
+    await workspaceSetups['muse-video-inspect']!(cwd)
+    const expectedRoot = join(cwd, '.snapshot-patches', 'expected-video-contact-navigation')
+    await cp(join(scenarioDir, 'workspace.expected'), expectedRoot, { recursive: true })
+    const path = join(expectedRoot, 'overview.json')
+    const overview = JSON.parse(await readFile(path, 'utf8')) as JsonObject
+    const root = await realpath(cwd)
+    for (const [field, file] of [['path', 'fixture.mp4'], ['manifest_path', 'overview.json']] as const) {
+      if (overview[field] !== `{{cwd}}/${file}`) throw new Error(`Unexpected contact sheet ${field}`)
+      overview[field] = join(root, file)
+    }
+    await writeFile(path, `${JSON.stringify(overview, null, 2)}\n`)
+    return { expectedRoot }
+  },
   async 'muse-video-review-lifecycle'(cwd) {
     await writeFile(join(cwd, 'fixture.mp4'), 'Deterministic media source for the external-process fixture.\n')
     await writeFile(join(cwd, 'unrelated.md'), 'A separate document whose delivery does not complete video observations.\n')

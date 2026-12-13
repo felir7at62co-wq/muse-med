@@ -1,0 +1,12 @@
+version: 1
+scenario: muse-video-contact-navigation
+profile: headless
+composition: muse-video-contact-navigation
+recording: authored
+header:
+  class: muse-video-contact-navigation
+  pin: true
+workspace:
+  setup: muse-video-contact-navigation
+  final: true
+writerOutput: true
