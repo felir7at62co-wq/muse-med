@@ -435,4 +435,15 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
 .wbare{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:12px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
-@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px 64px;height:auto}.vhist .vtake{width:40px;height:70px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;
+@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px 64px;height:auto}.vhist .vtake{width:40px;height:70px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}
+@media (max-width:760px){
+.wb .wbody{flex-direction:column;gap:12px}.wb .wpane{width:100%}
+.wb .weps{position:static;width:100%;max-height:none;flex-direction:row;overflow-x:auto;overflow-y:hidden}.wb .wep{flex:none;width:48px}
+.wb .vc{grid-template-columns:minmax(0,1fr);height:auto}
+.wb .vm+.vm{border-left:0;border-top:.5px solid var(--line)}
+.wb .vp{flex:none;overflow:visible}.wb .vline{height:auto;display:block;overflow:visible;-webkit-line-clamp:unset}
+.wb .vhist:empty{display:none}.wb .vtakes{height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto}
+.wb .vr{grid-column:auto}.wb .vr .acts{height:auto;min-height:28px;flex-wrap:wrap}
+.wb .vr .wcost{flex-basis:100%;white-space:normal;overflow:visible;text-overflow:clip}.wb .vr .wcost:empty{display:none}
+}
+@media (pointer:coarse){.wb .ved textarea,.wb .ved input{font-size:16px}}`;
