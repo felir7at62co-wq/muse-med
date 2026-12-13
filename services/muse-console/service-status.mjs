@@ -29,7 +29,7 @@ function taskView(job){
 /**
  * Read live generation data from the gateway with the viewer's own session cookie.
  * @param {{origin:string,cookieName:string,capacityEnabled:boolean,fetch?:typeof fetch,timeoutMs:number}} options Validated gateway location and timeout. Capacity reads are disabled unless the gateway's capacity interface is explicitly enabled.
- * @returns {{capacity:((session:string)=>Promise<object>)|null,recent:(session:string)=>Promise<object[]>,lookup:(session:string,id:string)=>Promise<object|null>}} Optional capacity reader, the viewer's recent media tasks and one permitted media task. All upstream calls are GETs; no account override is accepted.
+ * @returns {{capacity:((session:string)=>Promise<object>)|null,recent:(session:string)=>Promise<object[]>,lookup:(session:string,id:string)=>Promise<object|null>}} Optional capacity reader, the viewer's recent media tasks and one permitted media task of any age. Lookup uses exact type-filtered reads without falling back to the general job route. All upstream calls are GETs; no account override is accepted.
  */
 export function createMediaStatusSource({origin,cookieName,capacityEnabled,fetch=globalThis.fetch,timeoutMs}){
  const call=jsonCaller({origin,fetch,timeoutMs});
@@ -45,15 +45,20 @@ export function createMediaStatusSource({origin,cookieName,capacityEnabled,fetch
    return lists.flat().sort((left,right)=>(Date.parse(right.started_at)||0)-(Date.parse(left.started_at)||0)).slice(0,RECENT_LIMIT);
   },
   async lookup(session,id){
-   try{
-    const job=await read(session,'jobs/'+encodeURIComponent(id));
-    if(!KINDS.includes(job?.kind))return null;
-    if(job.job_id!==id)throw new SourceError('bad_response',200);
-    return taskView(job);
-   }catch(error){
-    if(error instanceof SourceError&&['not_found','forbidden'].includes(error.code))return null;
-    throw error;
+   for(const kind of KINDS){
+    try{
+     const body=await read(session,'jobs?'+new URLSearchParams({kind,id}));
+     if(!Array.isArray(body?.items)||body.items.length>1)throw new SourceError('bad_response',200);
+     if(body.items.length===0)continue;
+     const job=body.items[0];
+     if(job?.job_id!==id||job?.kind!==kind)throw new SourceError('bad_response',200);
+     return taskView(job);
+    }catch(error){
+     if(error instanceof SourceError&&['not_found','forbidden'].includes(error.code))continue;
+     throw error;
+    }
    }
+   return null;
   },
  };
 }

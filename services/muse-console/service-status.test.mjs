@@ -40,9 +40,10 @@ async function setup(t,{capacityEnabled=true}={}){
    ?respond({...upstream.capacity,own_waiting:mine&&upstream.task.state==='queued'?1:0}):respond({code:'gen_not_configured'},503);
   if(pathname==='/api/muse/gen/jobs'){
    if(upstream.listUnavailable)return respond({code:'unavailable'},503);
+   if(searchParams.has('id')&&!mine)return respond({code:'forbidden'},403);
    return respond({items:mine&&searchParams.get('kind')===upstream.task.kind?[upstream.task]:[]});
   }
-  if(pathname==='/api/muse/gen/jobs/'+JOB)return mine?respond(upstream.task):respond({code:'forbidden'},403);
+  assert.ok(!pathname.startsWith('/api/muse/gen/jobs/'),'service status never falls back to the general job read');
   if(pathname==='/api/muse/gen/media'){
    assert.equal(init.method,'POST');
    assert.equal(init.headers.origin,PUBLIC);
@@ -163,6 +164,7 @@ test('unreadable task lists and malformed task replies are not reported as empty
  const page=await (await browser('/service-status')).text();
  assert.match(page,/暂时读不到任务/);
  assert.doesNotMatch(page,/没有去字幕或转高清任务/);
+ upstream.listUnavailable=false;
  upstream.task.state='not-a-job-state';
  const lookup=(await status('?job='+JOB)).lookup;
  assert.equal(lookup.status,'unavailable');
@@ -216,4 +218,15 @@ test('partial observed capacity keeps known load and zero while omitting unknown
  assert.match(page,/空位待确认/);
  assert.doesNotMatch(page,/当前空位|火山已确认|其中我的任务|查询时间|>有空位</);
  assert.deepEqual(data,before);
+});
+
+test('malformed exact lookup replies stay unavailable and never use the general job route',async()=>{
+ for(const items of [[null],[{job_id:JOB,kind:'image',state:'done'}],[{job_id:JOB,kind:'erase'},{job_id:JOB,kind:'upscale'}]]){
+  const requests=[];
+  const source=createMediaStatusSource({origin:'http://synthetic.invalid',cookieName:COOKIE,capacityEnabled:false,timeoutMs:100,
+   fetch:async url=>{requests.push(new URL(url));return Response.json({items});}});
+  const data=await serviceStatusData({sources:{mediaStatus:source},viewer:{session:OWNER},params:new URLSearchParams({job:JOB})});
+  assert.equal(data.media.lookup.status,'unavailable');assert.equal(data.media.lookup.task,null);
+  assert.equal(requests.length,1);assert.equal(requests[0].pathname,'/api/muse/gen/jobs');
+ }
 });

@@ -1268,10 +1268,18 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   reconcileFinishedClip(row);
   answer(200,await jobView(row,{list:false,viewer:session.id}));
  }
- async function listJobs(search,session,answer){
+ async function listJobs(search,session,answer,{ownOnly=false}={}){
   rate('jobs',session.id,limits.jobReadsPerMinute);
-  const allowed=['state','kind','from','to','cursor','q','who','project','limit'],params={};
+  const allowed=['state','kind','from','to','cursor','q','who','project','limit','id'],params={};
   for(const [key,value] of search){if(!allowed.includes(key)||Object.hasOwn(params,key))throw invalid(`查询参数 ${key} 不对`);params[key]=value;}
+  // An exact media read has no time window and never reconciles video clips or reads the provider catalogue.
+  if(params.id!==undefined){
+   if(!/^gj_[0-9a-f]{24}$/.test(params.id)||!['erase','upscale'].includes(params.kind)||Object.keys(params).some(key=>!['id','kind'].includes(key)))throw invalid('按原单号查询只收 id 和去字幕或转高清的 kind');
+   const row=store.get(params.id);
+   if(!row||row.kind!==params.kind||ownOnly&&row.account_id!==session.id){answer(200,{items:[],next:null,window:null});return;}
+   if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
+   answer(200,{items:[await jobView(row,{list:true,viewer:session.id})],next:null,window:null});return;
+  }
   const who=params.who||session.id;if(!ACCOUNT.test(who))throw invalid('who 不对');
   if(params.state&&!GEN_STATES.includes(params.state))throw invalid('state 不对');
   if(params.kind&&!GEN_KINDS.includes(params.kind))throw invalid('kind 不对');
@@ -1418,7 +1426,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    try{
     if(what==='models')await modelList(session,answer);
     else if(what==='quota')await quotaView(session,answer);
-    else if(what==='jobs'){if(search.has('who'))throw invalid('查询参数 who 不对');await listJobs(search,session,answer);}
+    else if(what==='jobs'){if(search.has('who'))throw invalid('查询参数 who 不对');await listJobs(search,session,answer,{ownOnly:true});}
     else if(what==='job'){
      const row=/^gj_[0-9a-f]{24}$/.test(id)?store.get(id):undefined;
      if(!row||row.account_id!==session.id)throw new HttpError(404,'not_found','没有这条生成记录');
