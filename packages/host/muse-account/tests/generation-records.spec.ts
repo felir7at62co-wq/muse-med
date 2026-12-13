@@ -77,3 +77,29 @@ it('needs a saved login', async () => {
   expect(await code(client.records({}))).toBe('sign-in-required')
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+it('keeps the same fractional facts as the original job without adding a second account read', async () => {
+  const observation = { phase: 'queued', phase_recorded_at: 200, progress_recorded_at: 100 }
+  const items = [{ ...row, status: 'running', submission: 'tracking', progress: 0.451,
+    provider_observation: { ...observation, provider_key: 'hidden' } },
+  { ...row, id: 'old' }, { ...row, id: 'zero', status: 'running', progress: 0 }]
+  const { client, fetcher } = await fixture(() => Response.json({ items, next: null }))
+  const result = await client.records({ who: 'u1', limit: 20 })
+  expect(result.items[0]).toMatchObject({ status: 'running', progress: 0.451, submission: 'tracking' })
+  expect(result.items[0]?.provider_observation).toEqual(observation)
+  expect(result.items[1]).not.toHaveProperty('provider_observation')
+  expect(result.items[1]).not.toHaveProperty('progress')
+  expect(result.items[2]?.progress).toBe(0)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(urlOf(fetcher.mock.calls[0]?.[0])).toBe(origin + '/console/api/generations?who=u1&limit=20')
+})
+
+it.each([
+  { progress: 45 },
+  { submission: 'running' },
+  { provider_observation: { phase: 'unknown', phase_recorded_at: 100 } },
+  { provider_observation: { phase: 'running', phase_recorded_at: 100, progress_recorded_at: -1 } },
+])('rejects malformed console job fields %j', async (fields) => {
+  const { client } = await fixture(() => Response.json({ items: [{ ...row, ...fields }], next: null }))
+  expect(await code(client.records({}))).toBe('invalid-response')
+})

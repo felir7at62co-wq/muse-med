@@ -72,6 +72,19 @@ const alternative = z.object({ id: text(200), price: price.optional(), status: t
   .transform(({ status, quality: said, stats: counted, ...rest }) => ({ ...rest,
     ...(status === undefined ? {} : { status: isHealth(status) ? status : 'unknown' as const }),
     ...(said === undefined || said === '' ? {} : { quality: said }), ...measured(counted) }))
+const recordedAt = z.number().int().min(0).max(8_640_000_000_000_000)
+
+/** Both response parsers retain the same optional fields and drop unrecognized provider data. */
+export const generationProgressFields = {
+  progress: z.number().min(0).max(1).optional(),
+  submission: z.enum(['submitting', 'tracking']).optional(),
+  provider_observation: z.object({
+    phase: z.enum(['queued', 'running']),
+    phase_recorded_at: recordedAt,
+    progress_recorded_at: recordedAt.optional(),
+  }).optional(),
+}
+
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 // Optional target metadata from an older or damaged gateway stays unknown without hiding the original receipt.
@@ -83,8 +96,7 @@ const clipTarget = z.object({
 }).optional().catch(undefined)
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
-  submission: z.enum(['submitting', 'tracking']).optional(),
-  progress: z.number().min(0).max(1).optional(),
+  ...generationProgressFields,
   error: z.object({ kind: text(64), text: text(320), hint: text(200).optional(),
     alternatives: z.array(alternative).max(32).optional() }).optional(),
   outputs: z.array(output).max(64).default([]),

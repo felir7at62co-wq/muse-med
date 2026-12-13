@@ -875,12 +875,14 @@ const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视�
 
 const SAVED = 'Paths are relative to the working folder; present shows a saved file to the person. A file with a code was not saved: gone means the stored result expired, exists means a file is already there (save to another dir), and other codes can be retried. A job with a code was not saved at all: not-ready means it has not finished. audio source-has-no-audio or failed means that saved video is silent.'
 
-/** A job as a short row: identity, state, model, labels, result refs, cost and error. */
+/** A short job row keeps the lifecycle state, recorded progress, model, labels, result refs, cost and error. */
 function compactJob(job: MuseGenerationJob) {
   const prompt = job.prompt === undefined ? '' : Array.from(job.prompt).slice(0, 40).join('')
   const present = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined
   return { job_id: job.job_id, kind: job.kind, state: job.state, ...(present(job.model) ? { model: job.model } : {}),
+    ...(job.progress === undefined ? {} : { progress: job.progress }),
     ...(job.submission === undefined ? {} : { submission: job.submission }),
+    ...(job.provider_observation === undefined ? {} : { provider_observation: job.provider_observation }),
     ...(present(job.project) ? { project: job.project } : {}), ...(present(job.episode) ? { episode: job.episode } : {}),
     ...(job.clip_target === undefined ? {} : { clip_target: job.clip_target }),
     ...(prompt === '' ? {} : { prompt }), ...(job.outputs.length === 0 ? {} : { refs: job.outputs.map(output => output.ref) }),

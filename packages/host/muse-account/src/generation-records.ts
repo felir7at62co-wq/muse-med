@@ -5,6 +5,7 @@
  * `MuseGenerationClient` (generation.ts).
  */
 import { z } from 'zod'
+import { generationProgressFields } from './generation.ts'
 import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
@@ -48,6 +49,7 @@ const output = z.object({
   thumb: z.boolean().nullish(), adopted: z.boolean().nullish(),
 })
 const row = z.object({
+  ...generationProgressFields,
   id: text(120), kind: text(40), status: z.enum(GENERATION_STATES),
   who: z.object({ account: text(120), name: text(120) }).nullish(),
   project: text(200).nullish(), purpose: text(40).nullish(), episode: count.nullish(),

@@ -356,7 +356,7 @@ export interface MuseGenerationRecordOutput {
 }
 
 /** One generation record from the console's copy. */
-export interface MuseGenerationRecord {
+export interface MuseGenerationRecord extends Pick<MuseGenerationJobView, 'progress' | 'submission' | 'provider_observation'> {
   readonly id: string
   readonly kind: string
   readonly status: MuseGenerationRecordState
@@ -387,13 +387,21 @@ export interface MuseGenerationRecords {
   readonly window?: { readonly from: string | number | null; readonly to: string | number | null } | null | undefined
 }
 
-/** One generation job's live state, as the gateway reports it. */
+/** One original job. Its lifecycle state takes precedence over earlier provider reports. */
 export interface MuseGenerationJobView {
   readonly job_id: string
   readonly kind: string
   readonly state: MuseGenerationRecordState
-  /** Fraction from 0 to 1, only where the supplier reports progress. */
+  /** Fraction from 0 to 1, present only when the supplier reports progress. */
   readonly progress?: number | undefined
+  /** A tracking receipt identifies a submission without confirming a provider phase. */
+  readonly submission?: 'submitting' | 'tracking' | undefined
+  /** Local epoch milliseconds when each provider fact last changed. */
+  readonly provider_observation?: {
+    readonly phase: 'queued' | 'running'
+    readonly phase_recorded_at: number
+    readonly progress_recorded_at?: number | undefined
+  } | undefined
   /** `hint` is the gateway's suggestion after a failure, such as the logical model to use instead. */
   readonly error?: { readonly kind: string; readonly text: string; readonly hint?: string | undefined } | undefined
   readonly outputs: readonly {

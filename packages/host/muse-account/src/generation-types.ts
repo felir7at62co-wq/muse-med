@@ -1,6 +1,6 @@
 /** Account-authorized generation requests, job receipts and result references relayed by the Muse gateway. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { MuseGenerationStats, MuseImageSpec, MuseVideoModelView, MuseVideoPriceView } from './types.ts'
+import type { MuseGenerationJobView, MuseGenerationStats, MuseImageSpec, MuseVideoModelView, MuseVideoPriceView } from './types.ts'
 
 /** Gateway-owned generation job identity; it is never the supplier's task ID. */
 export type MuseGenerationJobId = Branded<'MuseGenerationJobId'>
@@ -60,17 +60,11 @@ export interface MuseGenerationOutput {
 }
 
 /** Account-owned job as reported by the gateway. */
-export interface MuseGenerationJob {
+export interface MuseGenerationJob extends Pick<MuseGenerationJobView, 'progress' | 'submission' | 'provider_observation'> {
   readonly job_id: MuseGenerationJobId
   readonly request_id?: MuseGenerationRequestId | undefined
   readonly kind: MuseGenerationKind
   readonly state: MuseGenerationState
-  /** Running video's local submission stage; tracking confirms receipt of a supplier task ID.
-   * It does not assert supplier execution. Older gateways omit this field.
-   */
-  readonly submission?: 'submitting' | 'tracking' | undefined
-  /** Fraction from 0 to 1, present only when the supplier reports progress. */
-  readonly progress?: number | undefined
   /** `hint` names the logical image model after a named image model's supplier failed; `alternatives` lists other video models. */
   readonly error?: {
     readonly kind: string

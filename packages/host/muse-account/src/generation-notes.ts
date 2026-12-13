@@ -82,15 +82,56 @@ function unavailableNote(error: NonNullable<MuseGenerationJob['error']>, family:
     + (error.hint === undefined ? '' : `；不要改用 ${error.hint}，它会不问就换渠道`)
 }
 
+/** UTC with milliseconds when present. A second observation on the same day can share the first date. */
+function recordingTime(at: number, phaseTime?: string): string {
+  const iso = new Date(at).toISOString().replace('.000Z', 'Z').replace('T', ' ')
+  const start = iso.indexOf(' ') + 1
+  return phaseTime?.startsWith(iso.slice(0, start)) ? iso.slice(start) : iso
+}
+
+function observationNote(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'submission' | 'progress' | 'provider_observation'>): string | undefined {
+  if (job.kind !== 'video') {
+    if (job.state !== 'running') {
+      return job.provider_observation === undefined ? undefined
+        : '服务方阶段和进度仅为历史记录，当前状态以原单 state 为准'
+    }
+    if (job.submission === 'submitting') return '提交中，等待服务方回执。服务方阶段和进度未知'
+    if (job.provider_observation !== undefined) {
+      return '服务方阶段和进度是最近记录，不保证实时。progress 为 0 到 1 的比例，phase_recorded_at 和 progress_recorded_at 分别是阶段和进度的本机记录毫秒。缺失值、上游时间、排位和剩余时间未知'
+    }
+    return job.submission === 'tracking' ? '已取号，服务方阶段、进度和记录时间未知' : undefined
+  }
+  const observation = job.provider_observation
+  const unknown = '服务方阶段未核实 · 进度未核实'
+  const history = '服务方阶段和进度仅为历史记录'
+  const recorded = observation !== undefined || job.progress !== undefined
+  if (job.state === 'queued') return `本机待发 · ${recorded ? history : unknown}`
+  if (job.state !== 'running') {
+    const state = { done: '已完成', failed: '已失败', canceled: '已取消', uncertain: '受理未确认' }[job.state]
+    return recorded ? `原单${state} · ${history}` : undefined
+  }
+  if (job.submission === 'submitting') return `原单提交中，等待服务方回执 · ${recorded ? history : unknown}`
+
+  const phaseTime = observation === undefined ? undefined : recordingTime(observation.phase_recorded_at)
+  const phase = observation === undefined
+    ? `${job.submission === 'tracking' ? '已取号 · ' : ''}服务方阶段未核实`
+    : `服务方${observation.phase === 'queued' ? '排队' : '运行'}（最近记录，非实时） · 阶段记录 ${phaseTime}`
+  const at = observation?.progress_recorded_at
+  const inPhase = observation?.phase === 'running' && at !== undefined && at >= observation.phase_recorded_at
+  const progress = job.progress === undefined ? '进度未核实'
+    : `${inPhase ? '进度' : '上次进度'} ${Math.round(job.progress * 1000) / 10}%（${at === undefined ? '时间未知' : recordingTime(at, phaseTime)}）`
+  return `原单处理中 · ${phase} · ${progress}`
+}
+
 /**
  * Every note for one job: the channels tried, what a channel change means for the next images of the same set, what to do
- * after an image model's channel was unavailable, what repeating a failed job's request does, and the cost.
+ * after an image model's channel was unavailable, what repeating a failed request does, recorded provider facts and cost.
  * @param job - A job read from the gateway.
  * @param family - The image model family a call without a named model uses.
  * @param quoted - The quote this job was submitted with, when the caller knows it.
  * @returns The notes in reading order; empty when there is nothing to say.
  */
-export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost' | 'error'>, family: string,
+export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost' | 'error' | 'submission' | 'progress' | 'provider_observation'>, family: string,
   quoted?: number | null): string[] {
   const switched = switchNote(job)
   const follow = switched !== undefined && job.kind === 'image' && job.state === 'done'
@@ -102,7 +143,8 @@ export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model'
   const again = job.state === 'failed' || job.state === 'canceled'
     ? '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id'
     : undefined
-  return [switched, follow, unavailable, again, costNote(job, quoted)].filter((note): note is string => note !== undefined)
+  return [switched, follow, unavailable, again, observationNote(job), costNote(job, quoted)]
+    .filter((note): note is string => note !== undefined)
 }
 
 /**

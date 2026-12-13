@@ -970,3 +970,119 @@ it('M04 keeps video submission stages in compact tool rows', async () => {
     { job_id: 'job-2', state: 'running', submission: 'tracking' }] })
   expect(JSON.stringify(result)).not.toContain('supplier_task')
 })
+
+it('keeps provider receipt, progress and recording times in single, batch and listed jobs', async () => {
+  const f = await fixture()
+  const provider_observation = { phase: 'queued' as const, phase_recorded_at: 1_797_163_200_020, progress_recorded_at: 1_797_163_200_000 }
+  const observed: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-observed'), kind: 'video', state: 'running',
+    submission: 'tracking', progress: 0.45, provider_observation, outputs: [] }
+  f.client.job.mockResolvedValue(observed)
+  f.client.list.mockResolvedValue({ items: [observed], next: null })
+  const single = await f.call('generation_job', { action: 'get', job_id: 'job-observed' })
+  expect(single.job).toEqual(observed)
+  expect(single.notes).toEqual(['原单处理中 · 服务方排队（最近记录，非实时） · 阶段记录 2026-12-13 12:00:00.020Z · 上次进度 45%（12:00:00Z）'])
+  const result = await f.call('generation_job', { action: 'get', job_ids: ['job-observed'] })
+  const compact = { job_id: 'job-observed', kind: 'video', state: 'running', submission: 'tracking',
+    progress: 0.45, provider_observation, notes: single.notes }
+  expect(result.jobs).toEqual([compact])
+  expect((await f.call('generation_job', { action: 'list' })).items).toEqual([compact])
+  expect((await f.call('generation_job', { action: 'list', full: true })).items).toEqual([{ ...observed, notes: single.notes }])
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('separates a receipt, legacy progress, and historical facts on a finished job', async () => {
+  const f = await fixture()
+  const open: MuseGenerationJob = { job_id: brandString<MuseGenerationJobId>('job-progress'), kind: 'video', state: 'running', outputs: [] }
+  const get = (fields: Partial<MuseGenerationJob>) => {
+    f.client.job.mockResolvedValueOnce({ ...open, ...fields })
+    return f.call('generation_job', { action: 'get', job_id: open.job_id })
+  }
+  expect((await get({ submission: 'submitting' })).notes).toEqual(['原单提交中，等待服务方回执 · 服务方阶段未核实 · 进度未核实'])
+  expect((await get({ submission: 'tracking' })).notes).toEqual(['原单处理中 · 已取号 · 服务方阶段未核实 · 进度未核实'])
+  expect((await get({ progress: 0 })).notes).toEqual(['原单处理中 · 服务方阶段未核实 · 上次进度 0%（时间未知）'])
+  const history = { phase: 'running' as const, phase_recorded_at: 133 }
+  const finished = await get({ state: 'done', progress: 0.2, provider_observation: history })
+  expect(finished.job).toEqual({ ...open, state: 'done', progress: 0.2, provider_observation: history })
+  expect(finished.notes).toEqual(['原单已完成 · 服务方阶段和进度仅为历史记录'])
+  expect(f.client.job).toHaveBeenCalledTimes(4)
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('attributes video progress to a running phase only from its recorded millisecond onward', async () => {
+  const f = await fixture()
+  const at = Date.UTC(2026, 11, 13, 10, 22, 33, 20)
+  const job_id = brandString<MuseGenerationJobId>('job-timed')
+  const read = async (phase: 'queued' | 'running', time: number | undefined, progress: number | undefined, line: string) => {
+    const provider_observation = { phase, phase_recorded_at: at, ...(time === undefined ? {} : { progress_recorded_at: time }) }
+    const job: MuseGenerationJob = { job_id, kind: 'video', state: 'running', outputs: [], provider_observation,
+      ...(progress === undefined ? {} : { progress }) }
+    f.client.job.mockResolvedValueOnce(job)
+    expect(await f.call('generation_job', { action: 'get', job_id })).toEqual({ state: 'ok', job, notes: [
+      `原单处理中 · 服务方${phase === 'queued' ? '排队' : '运行'}（最近记录，非实时） · 阶段记录 2026-12-13 10:22:33.020Z · ${line}`,
+    ] })
+  }
+  await read('queued', at, 0.451, '上次进度 45.1%（10:22:33.020Z）')
+  await read('queued', at + 1, 0.451, '上次进度 45.1%（10:22:33.021Z）')
+  await read('running', at - 1, 0.451, '上次进度 45.1%（10:22:33.019Z）')
+  await read('running', at, 0, '进度 0%（10:22:33.020Z）')
+  await read('running', at + 1, 0.451023, '进度 45.1%（10:22:33.021Z）')
+  await read('running', at + 86_400_000, 1, '进度 100%（2026-12-14 10:22:33.020Z）')
+  await read('running', undefined, 0.451, '上次进度 45.1%（时间未知）')
+  await read('running', undefined, undefined, '进度未核实')
+  expect(f.client.job).toHaveBeenCalledTimes(8)
+})
+
+it('shares equal video notes by visible row and leaves refused and unavailable jobs without readings', async () => {
+  const f = await fixture()
+  const row = (id: string): MuseGenerationJob => ({ job_id: brandString<MuseGenerationJobId>(id), kind: 'video',
+    state: 'running', outputs: [], progress: 0.451, provider_observation: { phase: 'queued', phase_recorded_at: 0 } })
+  const first = row('job-a'), last = row('job-c')
+  const note = '原单处理中 · 服务方排队（最近记录，非实时） · 阶段记录 1970-01-01 00:00:00Z · 上次进度 45.1%（时间未知）'
+  f.client.job.mockResolvedValueOnce(first).mockRejectedValueOnce(new MuseGenerationError('forbidden')).mockResolvedValueOnce(last)
+  const batch = await f.call('generation_job', { action: 'get', job_ids: [first.job_id, 'job-b', last.job_id] })
+  const compact = (job: MuseGenerationJob) => ({ job_id: job.job_id, kind: job.kind, state: job.state,
+    progress: job.progress, provider_observation: job.provider_observation })
+  expect(batch.jobs).toEqual([compact(first), { job_id: 'job-b', code: 'forbidden' }, compact(last)])
+  expect(batch.shared_notes).toEqual([{ note, rows: [1, 3] }])
+  f.client.list.mockResolvedValue({ items: [first, last], next: null })
+  for (const full of [false, true]) {
+    const page = await f.call('generation_job', { action: 'list', full })
+    expect(page.items).toEqual(full ? [first, last] : [compact(first), compact(last)])
+    expect(page.shared_notes).toEqual([{ note, rows: [1, 2] }])
+  }
+  for (const code of ['forbidden', 'unavailable'] as const) {
+    f.client.job.mockRejectedValueOnce(new MuseGenerationError(code))
+    const failure = await f.call('generation_job', { action: 'get', job_id: first.job_id })
+    expect(failure).toEqual({ state: 'failed', code,
+      guidance: 'The operation did not complete. Report this code without inventing a result.' })
+  }
+  expect(f.client.job).toHaveBeenCalledTimes(5)
+  expect(f.client.list).toHaveBeenCalledTimes(2)
+  expect(f.client.quote).not.toHaveBeenCalled()
+  expect(f.client.submit).not.toHaveBeenCalled()
+})
+
+it('distinguishes a successful lookup from the video outcome and preserves image notes', async () => {
+  const f = await fixture()
+  const job_id = brandString<MuseGenerationJobId>('job-prior')
+  const prior = { job_id, progress: 0.451, provider_observation: { phase: 'running' as const, phase_recorded_at: 100 }, outputs: [] }
+  for (const [state, label] of [['queued', '本机待发'], ['failed', '原单已失败'], ['canceled', '原单已取消'], ['uncertain', '原单受理未确认']] as const) {
+    const job: MuseGenerationJob = { ...prior, kind: 'video', state }
+    f.client.job.mockResolvedValueOnce(job)
+    const reply = await f.call('generation_job', { action: 'get', job_id })
+    expect(reply).toMatchObject({ state: 'ok', job })
+    expect(reply.notes).toContain(`${label} · 服务方阶段和进度仅为历史记录`)
+    expect(JSON.stringify(reply.notes)).not.toContain('%')
+  }
+  f.client.job.mockResolvedValueOnce({ ...prior, kind: 'video', state: 'running', submission: 'submitting' })
+  expect((await f.call('generation_job', { action: 'get', job_id })).notes)
+    .toEqual(['原单提交中，等待服务方回执 · 服务方阶段和进度仅为历史记录'])
+  f.client.job.mockResolvedValueOnce({ job_id, kind: 'video', state: 'queued', outputs: [] })
+  expect((await f.call('generation_job', { action: 'get', job_id })).notes).toEqual(['本机待发 · 服务方阶段未核实 · 进度未核实'])
+  f.client.job.mockResolvedValueOnce({ job_id, kind: 'video', state: 'done', outputs: [] })
+  expect(await f.call('generation_job', { action: 'get', job_id })).not.toHaveProperty('notes')
+  f.client.job.mockResolvedValueOnce({ ...prior, kind: 'image', state: 'running' })
+  expect((await f.call('generation_job', { action: 'get', job_id })).notes).toEqual([expect.stringContaining('不保证实时')])
+})

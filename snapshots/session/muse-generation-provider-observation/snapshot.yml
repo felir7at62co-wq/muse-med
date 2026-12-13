@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-generation-provider-observation
+profile: headless
+composition: muse-generation-provider-observation
+recording: authored
+header:
+  class: muse-generation-provider-observation
+  pin: true
+  systemPromptSource: muse-bot-console-tools

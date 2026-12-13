@@ -413,3 +413,24 @@ it('M04 preserves optional video submission stages and accepts older gateways wi
   const invalid = await fixture(() => Response.json({ job_id: 'job-1', kind: 'video', state: 'running', submission: 'executing', outputs: [] }))
   await expect(invalid.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'invalid-response' })
 })
+
+it('retains confirmed provider facts and local recording times without interpreting receipt as running', async () => {
+  const observation = { phase: 'running', phase_recorded_at: 1_797_163_200_020, progress_recorded_at: 1_797_163_200_020 }
+  const f = await fixture(() => Response.json({ job_id: 'job-observed', kind: 'video', state: 'running',
+    submission: 'tracking', progress: 0.45, provider_observation: observation, outputs: [] }))
+  expect(await f.client.job(brandString<MuseGenerationJobId>('job-observed'))).toMatchObject({
+    state: 'running', submission: 'tracking', progress: 0.45, provider_observation: observation,
+  })
+  const old = await fixture(() => Response.json({ job_id: 'old', kind: 'video', state: 'running', outputs: [] }))
+  expect(await old.client.job(brandString<MuseGenerationJobId>('old'))).not.toHaveProperty('provider_observation')
+})
+
+it.each([
+  { progress: 45 },
+  { submission: 'running' },
+  { provider_observation: { phase: 'running' } },
+  { provider_observation: { phase: 'queued', phase_recorded_at: 8_640_000_000_000_001 } },
+])('rejects malformed original job fields %j', async (fields) => {
+  const { client } = await fixture(() => Response.json({ job_id: 'observed', kind: 'video', state: 'running', ...fields }))
+  await expect(client.job(brandString<MuseGenerationJobId>('observed'))).rejects.toMatchObject({ code: 'invalid-response' })
+})
