@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { z } from 'zod'
 import * as Video from '../src/index.ts'
 import { scanReviewFrames } from '../src/review-scan.ts'
+import { reviewSamplingFacts } from '../src/review-sampling.ts'
 import { extractReviewFrame } from '../src/review-frame.ts'
 import { probeVideo, runMedia } from '../src/media.ts'
 import * as Media from '../src/media.ts'
@@ -129,4 +130,25 @@ it('refuses an empty decode interval within a source clock gap without committin
     end => committed.push(end))).rejects.toMatchObject({ code: 'VIDEO_SCAN_INCOMPLETE' })
   // [2.06, 3.09) lies entirely inside the source's [1.5, 3.5) clock gap.
   expect(committed).toEqual([1.03, 2.06])
+})
+
+it('counts identical native pictures at different decoded source times as distinct sampling evidence', async () => {
+  const h = await setup()
+  const source = await encodeClip(h, ['-f', 'lavfi', '-i', 'color=c=red:s=64x48:r=30:d=12',
+    '-c:v', 'libx264', '-crf', '0'], 'same-picture.mp4')
+  const config = Video.Config({})
+  const ffmpeg = await h.ctx.subprocess.resolveExecutable('ffmpeg'), signal = new AbortController().signal
+  const frames = await scanReviewFrames(h.ctx, source, 12, ffmpeg, config, policy(h.root), signal, () => {})
+  const points: { decoded_time: number }[] = [], pictures = new Set<string>()
+  for (const frame of frames) {
+    const image = await extractReviewFrame(h.ctx, ffmpeg, source, frame, 12, config, policy(h.root), signal)
+    points.push({ decoded_time: image.decodedTime })
+    pictures.add((await sharp(image.bytes).removeAlpha().raw().toBuffer()).toString('hex'))
+  }
+  expect(pictures.size).toBe(1)
+  expect(reviewSamplingFacts(points)).toMatchObject({
+    completion_scope: 'scan_and_candidate_observations', coverage: 'decoded_samples_only',
+    candidates_with_decoded_time: 5, distinct_decoded_time_count: 5,
+    repeated_decoded_time_candidates: 0, candidates_without_decoded_time: 0,
+  })
 })

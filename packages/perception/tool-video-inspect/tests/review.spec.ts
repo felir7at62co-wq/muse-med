@@ -148,6 +148,32 @@ function reportPath(h: Awaited<ReturnType<typeof fixture>>): string {
   return z.object({ observation_report: z.string() }).parse(JSON.parse(block.text)).observation_report
 }
 
+it('keeps decoded sampling facts separate from completion in a Loader-owned review and reads earlier tool results', async () => {
+  const h = await fixture({ loader: true, config: { reviewBatchFrames: 1 } })
+  const body = () => {
+    const block = h.results().at(-1)?.content.find(value => value.type === 'text')
+    if (block?.type !== 'text') throw Error('Missing review result')
+    return z.object({ complete: z.boolean(), sampling: z.object({
+      coverage: z.literal('decoded_samples_only'), candidates_with_decoded_time: z.number(),
+      distinct_decoded_time_count: z.number(), repeated_decoded_time_candidates: z.number(), candidates_without_decoded_time: z.number(),
+      decoded_span: z.object({ first_seconds: z.number(), last_seconds: z.number() }), largest_gap: z.unknown().nullable(),
+    }) }).parse(JSON.parse(block.text))
+  }
+  await h.run(h.call('scan'), undefined)
+  expect(body()).toMatchObject({ complete: false, sampling: { candidates_with_decoded_time: 1, distinct_decoded_time_count: 1,
+    repeated_decoded_time_candidates: 0, candidates_without_decoded_time: h.review().frames.length - 1,
+    decoded_span: { first_seconds: 0, last_seconds: 0 }, largest_gap: null } })
+  await finishReview(h)
+  expect(body()).toMatchObject({ complete: true, sampling: { coverage: 'decoded_samples_only',
+    candidates_with_decoded_time: h.review().frames.length, candidates_without_decoded_time: 0 } })
+  const block = h.results().at(-1)?.content.find(value => value.type === 'text')
+  if (block?.type !== 'text') throw Error('Missing completed review result')
+  const { sampling: _sampling, ...earlier } = z.record(z.string(), z.unknown()).parse(JSON.parse(block.text))
+  expect(h.ctx.tools.get('video_inspect')?.output.presentationMeta?.({}, JSON.stringify(earlier)))
+    .toMatchObject({ videoReviewEvidence: { observationReport: reportPath(h) } })
+  expect(JSON.parse(await readFile(reportPath(h), 'utf8'))).not.toHaveProperty('sampling')
+})
+
 type RoutedCall = { name: string; args: object }
 function toolRoute(ptc: boolean, call: RoutedCall): RoutedCall {
   return ptc ? { name: 'run_code', args: { description: 'Inspect this actual local source without external providers.',

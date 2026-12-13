@@ -28,6 +28,8 @@ kind: "package-reference"
 
 完整审看模式的 `scan.timestamps_seconds` 最多补充 256 个有限来源时刻，且 `0 <= t < duration`。它补足常规全片计划；已扫描的当前版本保留旧帧 ID 和观察，只追加缺失时点；原请求时间或可用的实际解码时间任一匹配即复用旧帧。新帧仍须正常送入图片模型并 `observe`，总数继续受 `reviewMaxFrames` 限制。可按实际 OCR 帧时间或处理区间前后补看缺口，不能把传入时间当作已经看过。 在分叉 Session 中，`scan` 默认保留继承的进度；使用 `scan` 并设置 `fresh_scan: true` 可在当前 Session 开始新审看。严格采用来源要求当前 Session 自行扫描、观察和 OCR。
 
+每个完整复看结果都为当前审阅附带固定大小的 `sampling` 摘要：已解码候选数、不同实际解码时点、重复解码数、尚无解码时间的候选数、实际解码时段及不同解码点间的最大间隔。`completion_scope` 指明扫描及候选观察的完成范围；即使 `complete` 为真，`coverage` 仍为 `decoded_samples_only`。旧记录缺少实际时间时保留未知，不用请求时刻代替；不同实际时刻的相同图片仍是不同时间点。最大间隔不设失败门槛，也不触发抽帧；不足两个不同解码点时不返回间隔。这些事实不证明图片已进入模型或连续观看，不改变已保存审阅、报告、完成状态及源核验。此审阅之外的连续画面条不计入这些数量。
+
 替换同一视频已保存审看的扫描（`fresh_scan`、视频版本变化或扫描未完成）会重新给帧编号，扫描前引用的帧号扫描后可能指向别的画面。被替换的审看有帧时，结果带 `frame_map`：原来的 `review_id`、帧号变了的帧及其原片时间、帧号没变的帧数，以及在 `reviewFrameMapToleranceSeconds`（默认 0.5 秒）内没有对应新帧的旧帧。`source_changed` 表示映射跨了两个视频版本，同一时间可能是另一个画面。完整映射（每一对及两边时间）存为工作区的 `.muse/video-observations/frame-maps/<review_id>.json`，和报告放在一起。重扫及其帧号映射保存后才会替换上次审看。审看记录引用帧以原片时间为准，帧号只作辅助。
 
 创作模式保留 `requireCompleteReview=false` 的旧 `video_inspect` 采样和可信收据，另启用 `sourceReviewCompanion=true`，增加 `video_source_review`。伴随工具使用完整 scan／next／observe／status 流程和相同持久来源核对记录，不限制旧宫格工具。`requireCompleteReview=true` 的短剧模式仍使用完整 `video_inspect` 名称。调用当前部署实际提供的完整入口，无需更换对话。
