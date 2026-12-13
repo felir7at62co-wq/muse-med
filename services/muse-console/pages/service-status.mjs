@@ -36,12 +36,18 @@ function facts(items){
 }
 
 function capacityPanel(read){
+ if(read.status!=='ready'){
+  const message=read.status==='not_connected'?'共享容量尚未接入，仍可查看我的任务':'暂时查不到共享容量，仍可查看我的任务';
+  return `<p class="note" role="status">${escape(message)}</p>`;
+ }
  const capacity=read.value;
  const status=CAPACITY_STATES[capacity?.state]??['off','未知'];
+ const items=[['当前空位',capacity?.available],['总名额',capacity?.limit],['已占用',capacity?.occupied],['火山已确认',capacity?.confirmed],['排队中',capacity?.waiting],['其中我的任务',capacity?.own_waiting]]
+  .filter(([,value])=>Number.isFinite(value)).map(([label,value])=>[label,metric(value)]);
  return `<section class="card service-panel" aria-labelledby="media-capacity-heading">
-<div class="service-summary"><h2 id="media-capacity-heading">去字幕与转高清</h2>${pill(...status)}<span class="note service-sample">查询时间 ${escape(shownTime(capacity?.sampled_at))}</span></div>
-<p class="note">${read.status==='not_connected'?'共享容量尚未接入，空位和排队总数未知':read.status==='unavailable'?'暂时读不到共享容量，请稍后刷新':'Muse 的火山服务共用以下名额'}</p>
-${facts([['当前空位',metric(capacity?.available)],['总名额',metric(capacity?.limit)],['已占用',metric(capacity?.occupied)],['火山已确认',metric(capacity?.confirmed)],['排队中',metric(capacity?.waiting)],['其中我的任务',metric(capacity?.own_waiting)]])}
+<div class="service-summary"><h2 id="media-capacity-heading">去字幕与转高清</h2>${pill(...status)}${capacity?.sampled_at?`<span class="note service-sample">查询时间 ${escape(shownTime(capacity.sampled_at))}</span>`:''}</div>
+<p class="note">Muse 的火山服务共用以下名额</p>
+${items.length?facts(items):'<p class="note">容量数值尚未读到</p>'}
 ${capacity?.state==='unconfirmed'?'<p class="note">部分占用正在等火山确认</p>':''}
 <p class="note">本人任务的状态和进度来自网关回执，不能据此判断火山是否有空位</p>
 </section>`;
@@ -99,11 +105,11 @@ export function serviceStatusBody({base,data}){
  const reload=lookup?taskLink(url,lookup.id):url;
  return `<style>${STYLE}</style><div class="head"><h1>服务状态</h1><span class="sp"></span><a class="btn" href="${escape(reload)}">刷新</a></div>
 <p><a class="t" href="${escape(base+'/records')}">返回生成记录</a></p>
-${capacityPanel(capacity)}
 <section aria-labelledby="media-tasks-heading">
 <div class="service-list-head"><div class="service-list-title"><h2 id="media-tasks-heading">${lookup?'任务详情':'我的任务'}</h2>${lookup?'':'<span class="note">近 7 天 · 最多 12 笔</span>'}</div>
 <form class="service-search" method="get" action="${escape(url)}"><label for="media-job">任务编号</label><input id="media-job" name="job" type="text" value="${escape(lookup?.id??'')}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" type="submit">查询</button></form></div>
 ${lookup?taskDetails(url,lookup):taskList(url,recent)}
 ${lookup?`<p><a class="t" href="${escape(url)}">返回我的任务</a></p>`:''}
-</section>`;
+</section>
+${capacityPanel(capacity)}`;
 }

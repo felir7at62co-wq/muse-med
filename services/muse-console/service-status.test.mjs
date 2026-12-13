@@ -11,6 +11,7 @@ import {createMediaStatusSource,serviceStatusData} from './service-status.mjs';
 import {loadConfig} from './config.mjs';
 import {createMediaSource} from './sources.mjs';
 import {formSecret,openState} from './state.mjs';
+import {serviceStatusBody} from './pages/service-status.mjs';
 
 const JOB='gj_'+'a'.repeat(24),REF='go_'+'a'.repeat(24)+'_0';
 const NOW='2026-12-02T15:00:00.000Z';
@@ -191,4 +192,28 @@ test('capacity querying is opt-in and its timeout is validated at startup',t=>{
  assert.equal(configured.mediaCapacity,true);assert.equal(configured.mediaStatusTimeoutMs,500);
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_MEDIA_CAPACITY:'yes'}),/true or false/);
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_MEDIA_STATUS_TIMEOUT_MS:'99'}),/100 to 30000/);
+});
+
+test('personal tasks precede a compact and distinct missing-capacity explanation',()=>{
+ const data={media:{capacity:{status:'not_connected',value:null},recent:{status:'ready',value:[]},lookup:null}};
+ const page=serviceStatusBody({base:'/console',data});
+ assert.ok(page.indexOf('media-tasks-heading')<page.indexOf('共享容量尚未接入'));
+ assert.match(page,/共享容量尚未接入，仍可查看我的任务/);
+ assert.doesNotMatch(page,/查询时间|当前空位|总名额|已占用|火山已确认/);
+ const unavailable=serviceStatusBody({base:'/console',data:{media:{...data.media,capacity:{status:'unavailable',value:null}}}});
+ assert.match(unavailable,/暂时查不到共享容量，仍可查看我的任务/);
+ assert.doesNotMatch(unavailable,/共享容量尚未接入|查询时间|总名额/);
+ assert.deepEqual(data.media.capacity,{status:'not_connected',value:null});
+});
+
+test('partial observed capacity keeps known load and zero while omitting unknown numbers and time',()=>{
+ const capacity={status:'ready',value:{state:'unconfirmed',limit:20,occupied:7,waiting:0,available:null,confirmed:null,own_waiting:null,sampled_at:null}};
+ const data={media:{capacity,recent:{status:'ready',value:[]},lookup:null}},before=structuredClone(data);
+ const page=serviceStatusBody({base:'/console',data});
+ assert.match(page,/总名额<\/dt><dd>20/);
+ assert.match(page,/已占用<\/dt><dd>7/);
+ assert.match(page,/排队中<\/dt><dd>0/);
+ assert.match(page,/空位待确认/);
+ assert.doesNotMatch(page,/当前空位|火山已确认|其中我的任务|查询时间|>有空位</);
+ assert.deepEqual(data,before);
 });
