@@ -1442,7 +1442,7 @@ test('a project\'s pictures are named by their asset card, so a character is fou
  }finally{await app.close();}
 });
 
-test('the 资产 tab shows how far Muse has come, and the open asset\'s next picture with its price, kept from sending until the gateway records asset versions',async()=>{
+test('the 资产 tab retains its previews and references, directs generation to Muse and does not request a generation quote',async()=>{
  const ref=n=>`go_${String(n).padStart(24,'0')}_0`,drama='雨夜便利店',page='/console/assets?p='+encodeURIComponent(drama);
  const media={sign:async(cookie,refs,size)=>new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]))};
  const calls=[];
@@ -1451,16 +1451,17 @@ test('the 资产 tab shows how far Muse has come, and the open asset\'s next pic
  try{
   putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:drama,read:{done:3,of:10},items:[
    {id:'character-lin',category:'character',name:'林小满',prompt:'林小满，二十岁，便利店夜班店员，短发',versions:[]},
-   {id:'character-zhou',category:'character',name:'周远',versions:[{n:1,state:'done',ref:ref(2)}]}]}});
+   {id:'character-zhou',category:'character',name:'周远',picked:2,versions:[{n:1,state:'done',ref:ref(2),quote_fen:40,cost_fen:37},{n:2,state:'done',ref:ref(3)}]}]}});
   const first=await (await app.get('c',page)).text();
   assert.match(first,/读剧本 <b>3\/10<\/b>/,'Muse\'s reading progress is on the line above the assets');
   assert.match(first,/提取 <b>2<\/b> 个资产/);
   assert.match(first,/<span class="pa-pq">林小满，二十岁，便利店夜班店员，短发<\/span>/,'an asset without a picture shows its prompt');
   assert.match(first,/<option selected>16:9<\/option>/,'a character without a saved frame starts at 16:9');
   assert.match(first,/<textarea name="prompt"[^>]*>林小满，二十岁，便利店夜班店员，短发<\/textarea>/);
-  assert.match(first,/<button type="button" class="btn go" disabled[^>]*>生成 ¥0\.20<\/button>/,'the button carries the price and waits for the gateway');
-  assert.deepEqual(calls[0],['c',{project:drama,purpose:'asset',prompt:'林小满，二十岁，便利店夜班店员，短发',ratio:'16:9',count:1,carded:true},PUBLIC],'the price is asked with the viewer\'s own session');
-  assert.match(first,new RegExp(`name="refs" value="${ref(2)}"`),'another asset\'s picture in use can be a reference');
+  assert.match(first,/<p class="note">在 Muse 主理人里生成资产<\/p>/);
+  assert.doesNotMatch(first,/<button[^>]*>上传<\/button>|<button[^>]*>生成[^<]*<\/button>|用这一版|生成 ¥/);
+  assert.equal(calls.length,0,'a view without a generation action needs no quote');
+  assert.match(first,new RegExp(`name="refs" value="${ref(3)}"`),'another asset\'s picture in use can be a reference');
   assert.match(first,/<div class="pa-gf" data-live-keep>/,'what is being typed survives the region re-reading itself');
   assert.match(first,/<section class="pa-panel"[^>]*>[^]*?<div class="pa-divider"[^>]*data-live-keep[^]*?<section class="pa-shelf"/,'the editor sits before the flat divider and gallery');
   assert.match(first,/assets\/project-assets\.js\?v=[\da-f]{10}/);
@@ -1468,9 +1469,14 @@ test('the 资产 tab shows how far Muse has come, and the open asset\'s next pic
   assert.equal(fragmentResponse.status,200);
   assert.match(await fragmentResponse.text(),/data-live-part="cards"[^>]* data-live-context="[a-f0-9]{64}"/);
   await app.get('c',page);
-  assert.equal(calls.length,1,'the price is asked once per viewer and frame for a while');
+  assert.equal(calls.length,0,'full and partial rereads do not ask for a generation price');
   const zhou=await (await app.get('c',page+'&a='+encodeURIComponent('n:周远'))).text();
   assert.match(zhou,/<span class="pa-chip">在用<\/span>/);
+  const previous=await (await app.get('c',page+'&a='+encodeURIComponent('n:周远')+'&v=1')).text();
+  assert.doesNotMatch(previous,/用这一版|<span class="pa-chip">在用<\/span>/);
+  assert.match(previous,/¥0\.37/,'the existing version record amount remains visible');
+  assert.match(previous,/<form[^>]+action="\/console\/assets\/add"/,'the existing library form remains available');
+  assert.match(previous,/&amp;v=2/,'version previews remain links');
   assert.doesNotMatch(first,/<form[^>]*action="[^"]*\/assets\/(?:quote|generate)"/,'nothing sends a picture job from the console yet');
  }finally{await app.close();}
 });

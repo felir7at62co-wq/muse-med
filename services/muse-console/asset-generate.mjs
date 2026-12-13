@@ -1,8 +1,7 @@
 /**
- * The next picture of an asset on a drama's 资产 tab: the frames it offers, the frame each kind starts with, and the price
- * of one picture from the generation relay's image route (`/api/muse/gen/image/quote`), asked with the viewer's OWN session
- * cookie and the site's public origin, which the gateway checks. Making the picture waits for the gateway to keep which
- * asset and version each picture is; the console keeps no record of its own.
+ * Shared image settings and an image quote adapter. Quotes use the viewer's OWN session cookie and the site's public
+ * origin at `/api/muse/gen/image/quote`. The adapter never submits images or writes asset versions; the asset page itself
+ * only displays settings and directs generation to Muse.
  */
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 

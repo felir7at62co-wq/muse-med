@@ -112,10 +112,10 @@ function flowLine({carded,flow,base,name}){
  * The tab below the drama's head.
  * @param {{base:string,name:string,shelf:object[],view:ReturnType<typeof assetView>,uses:Map<string,{episode:number,shot:string,index:number}[]>|null,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,
  * pick?:{csrf:string,back:string,inLibrary:Set<string>}|null,notice?:{text:string,bad:boolean}|null,flow?:{episodes:number|null,read:{done:number,of:number}|null}|null,list?:boolean,
- * gen?:{quoteFen:number|null,choices:{ref:string,name:string}[]}|null}} data The assets and what the address shows, the shots
+ * gen?:{choices:{ref:string,name:string}[]}|null}} data The assets and what the address shows, the shots
  * using each (null when unknown), signed pictures; with `pick`, a version can be put into the asset library, and `notice`
  * says what the last form did; `flow` is the script's episodes and Muse's reading progress, `list` shows the assets as rows,
- * and `gen` is the price of a picture and the reference pictures to choose from for the open asset's next picture.
+ * and `gen` provides the reference pictures to choose from beside the open asset's settings.
  * @returns {string} HTML; its region `cards` re-reads itself when an asset card changes.
  */
 export function projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,pick=null,notice=null,flow=null,list:rows=false,gen=null}){
@@ -151,7 +151,7 @@ function panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}){
  const face=picture(big,emptyWord(version?.state==='done'?'none':version?.state??'none'));
  const versions=item.versions.length>1?`<div class="pa-vs">${item.versions.map(entry=>`<a class="pa-v${entry===version?' view':''}${entry.n===item.picked?' on':''}" href="${escape(href(base,name,{k:kind,a:item.key,v:String(entry.n),...mode}))}"><span>${picture(entry.ref&&thumbs.get(entry.ref),entry.state==='failed'?'×':entry.state==='making'?'…':'')}</span>第 ${number(entry.n)} 版</a>`).join('')}</div>`:'';
  const why=version?.state==='failed'?`<p class="pa-why">× ${escape(version.reason??'没有说原因')}</p>`:'';
- const line=version&&version.state==='done'?`<div class="pa-line">${Number.isFinite(version.fen)?`<span>${fen(version.fen)}</span>`:''}${libraryForm(base,name,item,version,pick)}<span class="sp"></span>${version.n===item.picked?'<span class="pa-chip">在用</span>':item.kind!=='other'?'<button type="button" class="pa-use" disabled title="网关能记在用哪一版后接上">用这一版</button>':''}</div>`:'';
+ const line=version&&version.state==='done'?`<div class="pa-line">${Number.isFinite(version.fen)?`<span>${fen(version.fen)}</span>`:''}${libraryForm(base,name,item,version,pick)}<span class="sp"></span>${version.n===item.picked?'<span class="pa-chip">在用</span>':''}</div>`:'';
  const used=uses?.get(item.name)??[];
  const places=used.length?`<div class="pa-label">用在</div><div class="pa-uses">${used.map(use=>`<a href="${escape(base+'/workbench?'+new URLSearchParams({p:name,ep:String(use.episode)})+'#'+use.shot)}">第 ${number(use.episode)} 集 ${number(use.index)} 镜</a>`).join('')}</div>`:'';
  return `<section class="pa-panel" data-key="panel" aria-labelledby="pa-studio-title"><h2 id="pa-studio-title">资产生成</h2><div class="pa-title"><b>${escape(item.name)}</b><span>${word}</span></div>
@@ -165,7 +165,7 @@ function libraryForm(base,name,item,version,pick){
  return `<details class="pa-lib"><summary>加入资产库</summary><form method="post" action="${escape(base)}/assets/add">${hidden('csrf',pick.csrf)}${hidden('project',name)}${hidden('refs',version.ref)}${hidden('caption',item.name.slice(0,120))}${hidden('back',pick.back)}${categorySelect(undefined,{required:true})}<input type="text" name="tags" placeholder="标签，空格隔开" aria-label="标签" required><button class="btn" type="submit">加入</button></form></details>`;
 }
 
-// The next picture of a named asset: 画幅 above the prompt, then the reference pictures, then the button with the price.
+// Asset settings and reference choices are local drafts; Muse handles generation in the conversation.
 // Nothing is sent yet, so the fields belong to no form; they keep what is being typed when the region re-reads itself.
 function genForm({item,thumbs,gen}){
  if(!gen||item.kind==='other')return '';
@@ -178,9 +178,9 @@ function genForm({item,thumbs,gen}){
  return `<div class="pa-gen"><div class="pa-gf" data-live-keep>${shown?`<style>${shown}</style>`:''}
 <label class="pa-ar"><span class="pa-fl">画幅</span><select name="ratio" aria-label="画幅">${ASSET_RATIOS.map(value=>`<option${value===ratio?' selected':''}>${value}</option>`).join('')}</select></label>
 <textarea name="prompt" rows="2" maxlength="${PROMPT_MAX}" placeholder="写提示词" aria-label="提示词">${escape(item.prompt??'')}</textarea>
-<div class="pa-refs"><span class="pa-fl">参考图</span><div class="pa-rl">${tiles}<button type="button" class="pa-rpick" disabled title="上传还没接上">上传</button>${choices.length?'<button type="button" class="pa-rpick" popovertarget="pa-pick">从资产库挑</button>':''}</div></div>
+<div class="pa-refs"><span class="pa-fl">参考图</span><div class="pa-rl">${tiles}${choices.length?'<button type="button" class="pa-rpick" popovertarget="pa-pick">从资产库挑</button>':''}</div></div>
 ${choices.length?`<div id="pa-pick" class="pa-pop" popover><div class="pa-pg">${grid}</div><div class="pa-pf"><button type="button" class="btn" popovertarget="pa-pick" popovertargetaction="hide">好了</button></div></div>`:''}
-</div><div class="pa-go"><button type="button" class="btn go" disabled title="网关能记下每个资产的各版后接上">生成${Number.isFinite(gen.quoteFen)?' '+fen(gen.quoteFen):''}</button></div></div>`;
+</div><div class="pa-go"><p class="note">在 Muse 主理人里生成资产</p></div></div>`;
 }
 
 /** Styles of the tab. */

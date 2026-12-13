@@ -82,7 +82,7 @@ import {listProjects,projectDetail,assetPreviews,projectCovers,scriptOfProject} 
 import {projectBody,assetsBody,charactersBody} from './pages/projects.mjs';
 import {projectTableOf,searchProjects,projectDays,madeOnDays,addProject,editProjects,newerChangeWords} from './project-data.mjs';
 import {stageOfRow,assetShelf,assetUses,readProgress} from './project-view.mjs';
-import {createImageSource,imageJob,ASSET_RATIOS,KIND_RATIO} from './asset-generate.mjs';
+import {createImageSource} from './asset-generate.mjs';
 import {createVideoModelSource,madeOf,defaultsWith,sameDefaults,MODEL_ID,RESOLUTION,RATIO,SECONDS} from './video-models.mjs';
 import {projectPeople} from './project-people.mjs';
 import {projectNewForm,PROJECT_FORM_CSS} from './pages/project-new.mjs';
@@ -1719,19 +1719,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {made,spend,csrf:formToken(secret,ctx.viewer.session),models:await videoModelsFor(ctx),back:projectTabHref(base,row.name,tab),script:base+'/assets/project.js?v='+PROJECT_SCRIPT_VERSION,
    notice:PROJECT_EDIT_WORDS[params.get('pjn')]??''};
  }
- // The price on the 资产 tab's button: the next picture at the asset's frame with no references, asked of the gateway at
- // most once per viewer and frame every ten minutes, so the region's re-reads do not ask again.
- const assetQuotes=new Map();
- async function assetButtonQuote(ctx,name,item){
-  const ratio=ASSET_RATIOS.includes(item.ratio)?item.ratio:KIND_RATIO[item.kind]??'1:1',key=ctx.me.id+'\n'+ratio,hit=assetQuotes.get(key);
-  if(hit&&ctx.now-hit.at<600_000)return hit.fen;
-  try{
-   const quote=await sources.images.quote(ctx.viewer.session,imageJob({project:name,prompt:item.prompt||item.name,ratio}),{origin:config.publicOrigin});
-   if(assetQuotes.size>=2000)assetQuotes.clear();
-   assetQuotes.set(key,{fen:quote.fen,at:ctx.now});
-   return quote.fen;
-  }catch(error){if(error?.name!=='SourceError')throw error;return null;}
- }
  // A drama's 资产 tab at /assets?p= and /project?p=. Muse's /asset-card?p= embeds just the current pictures.
  async function projectAssetsView(res,ctx,url,{below=''}={}){
   const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
@@ -1753,13 +1740,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
   const item=view.item,named=!!item&&item.kind!=='other';
   const choices=named?refChoices(shelf,item,generatedPictures(state)):[];
-  const [thumbs,fulls,uses,me,quoteFen,edit]=await Promise.all([workbenchSign(ctx,[...view.thumbs,...choices.map(choice=>choice.ref)],'thumb'),workbenchSign(ctx,view.fulls,'full'),
-   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),named&&sources.images?assetButtonQuote(ctx,name,item):null,headEdit(ctx,row,'assets',params)]);
+  const [thumbs,fulls,uses,me,edit]=await Promise.all([workbenchSign(ctx,[...view.thumbs,...choices.map(choice=>choice.ref)],'thumb'),workbenchSign(ctx,view.fulls,'full'),
+   assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),headEdit(ctx,row,'assets',params)]);
   const script=scriptOfProject(state,name);
   const flow={episodes:script?.episodes_total??script?.episodes??row?.episodesPlanned??null,read:readProgress(cards,ctx.me.id)};
   const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me,row,edit})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
    pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
-   flow,list:params.get('l')==='1',gen:named?{quoteFen,choices}:null})+below;
+   flow,list:params.get('l')==='1',gen:named?{choices}:null})+below;
   if(partial){ownParts(res,ctx,url,body);return;}
   picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body()+`<script defer src="${escape(base)}/assets/project-assets.js?v=${PROJECT_ASSETS_VERSION}"></script>`,live:true});
  }
