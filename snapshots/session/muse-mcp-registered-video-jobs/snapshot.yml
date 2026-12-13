@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-mcp-registered-video-jobs
+profile: headless
+composition: muse-mcp-registered-video-jobs
+recording: authored
+header:
+  class: muse-mcp-registered-video-jobs
+  pin: true

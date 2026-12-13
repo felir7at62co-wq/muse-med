@@ -1034,17 +1034,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return out;
  }
  async function workbenchPage(res,ctx,url){
-  const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
-  if(!name)throw status('not_found',404);
-  if(params.get('w')==='assets'){redirect(res,projectTabHref(base,name,'assets'));return;}
-  const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video';
+  const params=url.searchParams,original=params.has('check')?params.get('check'):null;
+  const projectId=original===null&&params.has('project_id')?params.get('project_id'):null,byId=original!==null||projectId!==null;
+  let name=byId?'':(params.get('p')??'').trim().slice(0,100);
+  if(!name&&!byId)throw status('not_found',404);
+  if(!byId&&params.get('w')==='assets'){redirect(res,projectTabHref(base,name,'assets'));return;}
+  const tab=byId?'jobs':WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video';
   const partial=params.has('part'),episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null;
-  const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
-  const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
-  const cards=assetCardsOf(state,{project:name,scope:projectScope(ctx)});
-  const seconds=params.has('seconds')?Number(params.get('seconds')):undefined;
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,now:ctx.now,name,tab,episode,confirm,seconds,cards,
+  const note=byId?null:noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
+  const confirm=!byId&&!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
+  let cards=byId?[]:assetCardsOf(state,{project:name,scope:projectScope(ctx)});
+  const seconds=!byId&&params.has('seconds')?Number(params.get('seconds')):undefined;
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,now:ctx.now,name,tab,projectId,original,episode,confirm,seconds,cards,
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
+  if(byId)name=data.name;
+  if(projectId&&data.project&&!data.error){cards=assetCardsOf(state,{project:name,scope:projectScope(ctx)});data.assets=assetsByName(cards,data.project.owner);}
   // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
   if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
   const saved=videoConfirmations.get(receiptId);
@@ -1053,7 +1057,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
-  const row=projectRowOf(ctx,name),edit=partial?null:await headEdit(ctx,row,'video',params);
+  const row=original===null?projectRowOf(ctx,name):null,edit=partial||original!==null?null:await headEdit(ctx,row,'video',params);
   const projectVisible=!data.error&&!!(data.project||row||cards.length);
   const body=()=>workbenchBody({...data,base,projectVisible,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   if(partial){ownParts(res,ctx,url,body,{'content-security-policy':MEDIA_CSP});return;}

@@ -29,6 +29,7 @@ function gatewayTable(path){
  const db=new DatabaseSync(path);
  db.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,
   cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+ db.exec('CREATE INDEX generations_status ON generations(status)');
  return db;
 }
 
@@ -36,7 +37,7 @@ function gatewayTable(path){
 // minute apart from the others, so a test never spends the allowance of the tests before it.
 let clockSteps=0;
 
-async function serve({scriptsDepartments=null,connectors=false,defaultCategory=null}={}){
+async function serve({scriptsDepartments=null,connectors=false,defaultCategory=null,prepareExport}={}){
  const clockShift=(clockSteps++)*60_000;
  const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
  const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
@@ -44,7 +45,7 @@ async function serve({scriptsDepartments=null,connectors=false,defaultCategory=n
  for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
   JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,kind:'image',key:'store/path-'+n,mime:'image/png',bytes:10}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
  add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
- exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();
+ exportGenerations(source,target,{retentionMs:120*86_400_000,now});prepareExport?.(target,source,now);source.close();
  callsSchema(target);
  target.prepare("INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES('k1','u3','nexus','nexus/day','{}',?,'ok',1,1,1,0),('k2','u4','nexus','nexus/day','{}',?,'ok',1,1,1,1)").run(now-2000,now-1000);
  target.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
@@ -66,7 +67,7 @@ async function serve({scriptsDepartments=null,connectors=false,defaultCategory=n
   ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
  });
  const revokeFresh=token=>{revokedToken=token;};
- return {api,origin,records,state,revokeFresh,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {api,origin,records,state,revokeFresh,exportPath,sourcePath:join(dir,'gateway.sqlite'),close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
@@ -202,6 +203,7 @@ test('generation copy keeps the purpose and episode tags and refuses a table mis
  try{
   const source=new DatabaseSync(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
   source.exec('CREATE TABLE generations(id TEXT,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)');
+  source.exec('CREATE INDEX generations_status ON generations(status)');
   source.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,started_at,updated_at) VALUES('a','u1','video','jubian','m','done','剧A','shot',3,1,1)").run();
   exportGenerations(source,target,{retentionMs:1e12,now:2});
   assert.deepEqual({...target.prepare("SELECT purpose,episode FROM generations WHERE id='a'").get()},{purpose:'shot',episode:3});
@@ -533,5 +535,179 @@ test('a prepared task edit rechecks version, login and permission before committ
   const saved=getTask(app.state,own);
   assert.equal(saved.note,'网页先保存的备注');
   assert.equal(saved.version,2);
+ }finally{await app.close();}
+});
+
+
+const OBSERVATION_COLUMNS=['progress','submission','provider_observation_json'];
+const phaseOnly={phase:'running',phase_recorded_at:1797163200020};
+const recordedPhase={...phaseOnly,progress_recorded_at:1797163200000};
+const recordedJson=JSON.stringify({...recordedPhase,recorded_progress:0.45});
+
+function prepareObservationExport(present){
+ const observation=present.includes('progress')?recordedJson:JSON.stringify(phaseOnly);
+ return db=>{
+  for(const [id,tag] of [['g01','T04-private-c'],['h1','T04-private-d']])db.prepare("UPDATE generations SET kind='video',status='running',progress=?,submission='tracking',provider_observation_json=?,prompt_preview=?,prompt_head=? WHERE id=?").run(present.includes('progress')?0.45:null,observation,tag,tag,id);
+  for(const column of OBSERVATION_COLUMNS)if(!present.includes(column))db.exec('ALTER TABLE generations DROP COLUMN '+column);
+ };
+}
+const generationSnapshot=db=>({schema:db.prepare('PRAGMA schema_version').get().schema_version,rows:JSON.stringify(db.prepare('SELECT * FROM generations ORDER BY id').all()),changes:db.prepare('SELECT total_changes() n').get().n});
+
+test('T04-13 old and all partial export schemas stay read-only, preserve available observations and isolate the same two viewers',async t=>{
+ for(let mask=0;mask<8;mask++)await t.test('present observation columns '+mask,async()=>{
+  const present=OBSERVATION_COLUMNS.filter((_,index)=>mask&(1<<index));
+  const phase=present.includes('progress')?recordedPhase:phaseOnly;
+  const stored=present.includes('progress')?recordedJson:JSON.stringify(phaseOnly);
+  const app=await serve({prepareExport:prepareObservationExport(present)});
+  try{
+   const before=generationSnapshot(app.records);
+   // Keep schema-fixture rows in range when the per-app synthetic clock crosses midnight.
+   const pages=await Promise.all(['tok-c','tok-d'].map(token=>fetch(app.origin+'/console/records?kind=video&range=30d',{headers:{cookie:'__Host-muse='+token}})));
+   assert.deepEqual(pages.map(page=>page.status),[200,200]);
+   for(const [index,token] of ['tok-c','tok-d'].entries()){
+    const html=await pages[index].text(),mine=index===0?'u3':'u4',other=index===0?'T04-private-d':'T04-private-c';
+    assert.ok(html.includes(index===0?'T04-private-c':'T04-private-d'));assert.ok(!html.includes(other));
+    const filters={from:0,to:Date.now()+86400000,accountIds:[mine],family:'video',ids:[index===0?'g01':'h1'],count:true};
+    const raw=listJobs(app.records,filters);assert.equal(raw.rows.length,1);assert.equal(raw.total,1);assert.equal(raw.next,null);
+    for(const [column,value] of [['progress',0.45],['submission','tracking'],['provider_observation_json',stored]])assert.equal(raw.rows[0][column],present.includes(column)?value:null,column);
+    const query='kind=video&from='+new Date(Date.now()-86400000).toISOString()+'&to='+new Date(Date.now()+86400000).toISOString();
+    const normal=await app.api(token,'generations?'+query);assert.equal(normal.status,200);const {version:_version,at:_at,...data}=await normal.json();
+    const agent=await app.api(token,'muse/abilities/generations.list?'+query);assert.equal(agent.status,200);assert.deepEqual((await agent.json()).result,data);
+    const records=await app.api(token,'records?kind=video&range=30d'),recordsAgent=await app.api(token,'muse/abilities/records.list?kind=video&range=30d');
+    assert.equal(records.status,200);assert.equal(recordsAgent.status,200);
+    const recordRows=(await records.json()).rows;assert.deepEqual((await recordsAgent.json()).result.rows,recordRows);assert.ok(recordRows.every(item=>item.account===mine));
+    assert.ok(data.items.length>0);assert.ok(data.items.every(item=>item.who.account===mine));
+    const observed=data.items.find(item=>item.id===(index===0?'g01':'h1'));
+    assert.equal(observed.progress,present.includes('progress')?0.45:undefined);
+    assert.equal(observed.submission,present.includes('submission')?'tracking':undefined);
+    assert.deepEqual(observed.provider_observation,present.includes('provider_observation_json')?phase:undefined);
+    assert.doesNotMatch(JSON.stringify([data,recordRows]),/recorded_progress/);
+    assert.equal((await app.api(token,'generations?who='+(index===0?'u4':'u3'))).status,403);
+   }
+   assert.deepEqual(generationSnapshot(app.records),before,'read paths neither alter schema nor change data');
+   assert.throws(()=>app.records.exec('CREATE TABLE read_should_not_write(id INTEGER)'),/readonly/);
+  }finally{await app.close();}
+ });
+});
+
+test('T04-13 the first existing export fills missing columns and the same readers observe the source without restart',async()=>{
+ const app=await serve({prepareExport:prepareObservationExport([])});
+ try{
+  const rawBefore=listJobs(app.records,{from:0,to:Date.now()+86400000,accountIds:['u3'],family:'video',ids:['g01']}).rows[0];
+  for(const column of OBSERVATION_COLUMNS)assert.equal(rawBefore[column],null);
+  const source=new DatabaseSync(app.sourcePath),target=new DatabaseSync(app.exportPath);
+  try{
+   source.exec('ALTER TABLE generations ADD COLUMN progress REAL;ALTER TABLE generations ADD COLUMN upstream_task_id TEXT;ALTER TABLE generations ADD COLUMN provider_observation_json TEXT;');
+   const at=Date.now();
+   for(const [id,tag] of [['g01','T04-private-c'],['h1','T04-private-d']])source.prepare("UPDATE generations SET kind='video',status='running',upstream_task_id='synthetic-receipt',progress=0.45,provider_observation_json=?,prompt_preview=?,updated_at=? WHERE id=?").run(recordedJson,tag,at,id);
+   exportGenerations(source,target,{retentionMs:120*86400000,now:at});
+  }finally{source.close();target.close();}
+  const before=generationSnapshot(app.records);
+  for(const token of ['tok-c','tok-d']){
+   assert.equal((await fetch(app.origin+'/console/records?kind=video',{headers:{cookie:'__Host-muse='+token}})).status,200);
+   const query='kind=video&from='+new Date(Date.now()-86400000).toISOString()+'&to='+new Date(Date.now()+86400000).toISOString();
+   const {version:_version,at:_at,...normal}=await (await app.api(token,'generations?'+query)).json(),agent=await (await app.api(token,'muse/abilities/generations.list?'+query)).json();
+   assert.deepEqual(agent.result,normal);
+   const item=normal.items.find(item=>item.id===(token==='tok-c'?'g01':'h1'));
+   assert.equal(item.progress,0.45);assert.equal(item.submission,'tracking');assert.deepEqual(item.provider_observation,recordedPhase);
+  }
+  assert.deepEqual(generationSnapshot(app.records),before);
+ }finally{await app.close();}
+});
+
+test('unfinished export catch-up reaches the page and Bot answer without extending either person scope',async()=>{
+ let recordedAt;
+ const app=await serve({prepareExport:(target,source,now)=>{
+  recordedAt=now-300000;
+  source.exec('ALTER TABLE generations ADD COLUMN progress REAL;ALTER TABLE generations ADD COLUMN provider_observation_json TEXT;ALTER TABLE generations ADD COLUMN upstream_task_id TEXT;');
+  for(const [id,progress,tag] of [['g01',.77,'export-mine-demo'],['h1',.12,'export-other-demo']]){
+   const observation=JSON.stringify({phase:'running',phase_recorded_at:recordedAt,progress_recorded_at:recordedAt,recorded_progress:progress});
+   source.prepare("UPDATE generations SET kind='video',status='running',progress=?,provider_observation_json=?,upstream_task_id='synthetic-receipt',prompt_preview=?,updated_at=? WHERE id=?").run(progress,observation,tag,recordedAt,id);
+   target.prepare("UPDATE generations SET kind='video',status='running',prompt_preview=?,updated_at=? WHERE id=?").run(tag,recordedAt,id);
+  }
+  for(const column of OBSERVATION_COLUMNS)target.exec('ALTER TABLE generations DROP COLUMN '+column);
+  const before=JSON.stringify(source.prepare('SELECT * FROM generations ORDER BY id').all());
+  source.exec('PRAGMA query_only=ON');exportGenerations(source,target,{retentionMs:120*86400000,now});
+  assert.equal(JSON.stringify(source.prepare('SELECT * FROM generations ORDER BY id').all()),before);
+ }});
+ try{
+  const before=generationSnapshot(app.records);
+  const query='kind=video&from='+new Date(Date.now()-86400000).toISOString()+'&to='+new Date(Date.now()+86400000).toISOString();
+  for(const [token,id,progress,mine,other] of [['tok-c','g01',.77,'export-mine-demo','export-other-demo'],['tok-d','h1',.12,'export-other-demo','export-mine-demo']]){
+   const {version:_version,at:_at,...normal}=await (await app.api(token,'generations?'+query)).json();
+   const agent=await (await app.api(token,'muse/abilities/generations.list?'+query)).json();assert.deepEqual(agent.result,normal);
+   const row=normal.items.find(row=>row.id===id);assert.equal(row.progress,progress);assert.equal(row.provider_observation.progress_recorded_at,recordedAt);
+   assert.equal(row.cost.fen,id==='g01'?100:null);
+   assert.doesNotMatch(JSON.stringify(normal),new RegExp(other+'|recorded_progress|synthetic-receipt'));
+   const page=await fetch(app.origin+'/console/records?kind=video&range=30d',{headers:{cookie:'__Host-muse='+token}});
+   assert.equal(page.status,200);const html=await page.text();assert.match(html,new RegExp(mine));assert.doesNotMatch(html,new RegExp(other));
+  }
+  assert.equal((await app.api('tok-c','generations?who=u4')).status,403);
+  assert.equal((await app.api('tok-lead','generations?who=u3')).status,200);
+  setLeadDepartment(app.state,{lead:'u2',department:'d1',assign:false,actor:'u0',now:Date.now()});
+  const refused=await app.api('tok-lead','generations?who=u3');assert.equal(refused.status,403);assert.doesNotMatch(await refused.text(),/export-mine-demo/);
+  assert.deepEqual(generationSnapshot(app.records),before,'authorized reads never update the export');
+ }finally{await app.close();}
+});
+
+test('T04-13 an unrelated required SQL column error is not treated as an old observation schema',async()=>{
+ const app=await serve({prepareExport:db=>{prepareObservationExport([])(db);db.exec('ALTER TABLE generations DROP COLUMN model');}});
+ try{assert.throws(()=>listJobs(app.records,{from:0,to:Date.now()+86400000,accountIds:['u3'],family:'video'}),{code:'ERR_SQLITE_ERROR'});}
+ finally{await app.close();}
+});
+
+
+test('T04-13 before any generation export, missing tables stay empty without being created by readers',async()=>{
+ const app=await serve({prepareExport:db=>db.exec('DROP TABLE generations')});
+ try{
+  const schema=app.records.prepare('PRAGMA schema_version').get().schema_version;
+  for(const token of ['tok-c','tok-d']){
+   assert.equal((await fetch(app.origin+'/console/records?kind=video',{headers:{cookie:'__Host-muse='+token}})).status,200);
+   const normal=await app.api(token,'generations?kind=video');assert.equal(normal.status,200);assert.deepEqual((await normal.json()).items,[]);
+   const agent=await app.api(token,'muse/abilities/generations.list?kind=video');assert.equal(agent.status,200);assert.deepEqual((await agent.json()).result.items,[]);
+  }
+  assert.equal(app.records.prepare('PRAGMA schema_version').get().schema_version,schema);
+  assert.equal(app.records.prepare("SELECT name FROM sqlite_master WHERE name='generations'").get(),undefined);
+  assert.equal(app.records.prepare('SELECT total_changes() n').get().n,0);
+ }finally{await app.close();}
+});
+
+
+test('T04-14 native record pages render nonempty and empty language, image and video branches within each person scope',async()=>{
+ const app=await serve({prepareExport:(db,_source,now)=>{
+  const chat=db.prepare('INSERT INTO requests(id,account_id,provider,model,entry,started_at,finished_at,outcome,usage_state,http_status,input_tokens,output_tokens,cache_read_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const media=db.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,finished_at,updated_at,cost_state,progress,provider_observation_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+  for(const [account,tag] of [['u3','c'],['u4','d']]){
+   chat.run('T14-chat-'+tag,account,'synthetic','T14-language-'+tag,'desktop',now-4000,now-1000,tag==='c'?'completed':'failed','reported',tag==='c'?200:503,10,1,null);
+   for(const kind of ['image','video'])media.run('T14-'+kind+'-'+tag,account,kind,'synthetic','T14-'+kind+'-'+tag,tag==='c'?'done':'failed',now-4000,now-1000,now,'unpriced',0.451,JSON.stringify({phase:'running',phase_recorded_at:now-2000,progress_recorded_at:now-2000}));
+  }
+ }});
+ try{
+  for(const [token,tag,other] of [['tok-c','c','d'],['tok-d','d','c']])for(const kind of ['language','image','video']){
+   const suffix='?kind='+kind+'&range=30d&model=T14-'+kind+'-'+tag;
+   const response=await fetch(app.origin+'/console/records'+suffix,{headers:{cookie:'__Host-muse='+token}});
+   assert.equal(response.status,200,kind+' '+tag);const html=await response.text();
+   assert.ok(html.includes('T14-'+kind+'-'+tag));assert.ok(!html.includes('T14-'+kind+'-'+other));
+   assert.doesNotMatch(html,/阶段记录于|45\.1%|服务方运行（最近记录）/);
+   if(kind==='language')assert.match(html,/输入 10 · 输出 1/);
+   const empty=await fetch(app.origin+'/console/records?kind='+kind+'&range=30d&model=T14-empty',{headers:{cookie:'__Host-muse='+token}});
+   assert.equal(empty.status,200);assert.match(await empty.text(),/data-live-empty/);
+  }
+ }finally{await app.close();}
+});
+
+
+test('T04-15 existing record links and read-only controls remain usable for the same viewer',async()=>{
+ const app=await serve({prepareExport:prepareObservationExport(OBSERVATION_COLUMNS)});
+ try{
+  const before=generationSnapshot(app.records),cookie={cookie:'__Host-muse=tok-c'};
+  const response=await fetch(app.origin+'/console/records?kind=video&range=30d',{headers:cookie});assert.equal(response.status,200);
+  const html=await response.text();assert.ok(html.includes('T04-private-c'));assert.ok(!html.includes('T04-private-d'));
+  assert.match(html,/class="record-state"/);assert.match(html,/平台记录/);assert.match(html,/北京时间（UTC\+8）/);
+  const links=[...html.matchAll(/<a[^>]+href="([^"#]+)"/g)].map(match=>match[1].replaceAll('&amp;','&'));
+  const wanted=[...new Set(links.filter(href=>href.startsWith('/console/records')||href==='/console/service-status'))];
+  assert.ok(wanted.some(href=>href.includes('kind=language')));assert.ok(wanted.some(href=>href.startsWith('/console/records.csv')));
+  for(const href of wanted){const target=await fetch(app.origin+href,{headers:cookie});assert.equal(target.status,200,href);await target.arrayBuffer();}
+  assert.deepEqual(generationSnapshot(app.records),before);
  }finally{await app.close();}
 });

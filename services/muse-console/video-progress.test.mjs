@@ -5,7 +5,7 @@ import {createVideoProjectsSource,workbenchData} from './video-workbench.mjs';
 import {workbenchBody} from './pages/video-workbench.mjs';
 
 const jobId=n=>'gj_'+n.toString(16).padStart(24,'0');
-const video=(n,progress)=>({job_id:jobId(n),kind:'video',state:'running',progress});
+const video=(n,progress)=>({job_id:jobId(n),kind:'video',state:'running',progress,provider_observation:{phase:'running',phase_recorded_at:1000,...progress===undefined?{}:{progress_recorded_at:1000}}});
 const reply=(body,status=200)=>new Response(JSON.stringify(body),{status});
 const page=(items,next=null)=>reply({items,next});
 const clip=(n,account='a')=>({id:'clip'+n,account,entrance:'ours',job_id:jobId(n),shots:['s'+n],state:'running',created_at:1000,assets:[],model:{}});
@@ -231,7 +231,8 @@ test('a rate limit ends this refresh, preserving verified progress and the remai
  const html=await app.render();
  assert.equal(app.calls.length,2);
  assert.equal((html.match(/查询频繁，进度未更新/g)??[]).length,2);
- assert.equal((html.match(/<b>服务方进度未核实<\/b><small>已等/g)??[]).length,3);
+ assert.equal((html.match(/<b>服务方运行（最近记录）<\/b><small>本机记录后已等/g)??[]).length,1);
+ assert.equal((html.match(/<b>本次未核实服务方状态<\/b><small>本机记录后已等/g)??[]).length,2);
  assert.match(html,/data-p="64%"/);
  limited=false;
  const restored=await app.render();
@@ -241,8 +242,8 @@ test('a rate limit ends this refresh, preserving verified progress and the remai
 });
 
 test('a missing, malformed or mismatched result cannot supply a percentage',async()=>{
- for(const [response,pattern] of [
-  [()=>reply({},404),/进度未更新/],[()=>reply({},429),/查询频繁，进度未更新/],[()=>reply({},403),/进度未更新，暂无权限/],
+ for(const [response,pattern,stage='本次未核实服务方状态'] of [
+  [()=>reply({},404),/进度未更新/],[()=>reply({},429),/查询频繁，进度未更新/],[()=>reply({},403),/进度未更新，暂无权限/,'本次无权核实服务方状态'],
   [()=>reply(video(2,0.4)),/进度未更新/],[()=>reply({...video(1,0.4),state:'failed'}),/进度未更新/],
   [()=>reply({...video(1,0.4),kind:'image'}),/进度未更新/],[()=>reply(video(1,1.2)),/进度未更新/],
   [()=>{throw Error('offline');},/进度未更新/],
@@ -251,7 +252,7 @@ test('a missing, malformed or mismatched result cannot supply a percentage',asyn
   const html=await app.render();
   assert.equal(app.calls.length,1);
   assert.match(html,pattern);
-  assert.match(html,/<b>服务方进度未核实<\/b><small>已等/);
+  assert.ok(html.includes('<b>'+stage+'</b><small>本机记录后已等'));
   assert.doesNotMatch(html,/data-p=/);
  }
 });
@@ -277,4 +278,28 @@ test('queued, completed, external and uncertain clips do not cause generation jo
  assert.equal(app.calls.length,0);
  assert.match(html,/结果不明/);
  assert.doesNotMatch(html,/data-p=|进度未更新/);
+});
+
+
+test('a video card presents only a recorded running phase as a progress ring',async t=>{
+ const at=Date.parse('2026-12-13T14:00:13Z'),older=at-87000;
+ for(const [label,observation,progress,ring,words] of [
+  ['running same time',{phase:'running',phase_recorded_at:at,progress_recorded_at:at},.45,true,/最近记录进度 45%/],
+  ['running newer progress',{phase:'running',phase_recorded_at:older,progress_recorded_at:at},.45,true,/最近记录进度 45%/],
+  ['queued older progress',{phase:'queued',phase_recorded_at:at,progress_recorded_at:older},.45,false,/上次进度 45%/],
+  ['queued same time',{phase:'queued',phase_recorded_at:at,progress_recorded_at:at},.45,false,/上次进度 45%/],
+  ['running older progress',{phase:'running',phase_recorded_at:at,progress_recorded_at:older},.45,false,/上次进度 45%/],
+  ['time unknown',{phase:'running',phase_recorded_at:at},.45,false,/上次进度 45%\n时间未知/],
+  ['phase unknown',undefined,.45,false,/上次进度 45%\n时间未知/],
+  ['value unknown',{phase:'queued',phase_recorded_at:at},undefined,false,/进度未核实/],
+  ['known zero',{phase:'running',phase_recorded_at:at,progress_recorded_at:at},0,true,/最近记录进度 0%/],
+ ])await t.test(label,async()=>{
+  const raw={...video(1,progress),provider_observation:observation},original=JSON.stringify(raw),app=view([clip(1)],()=>reply(raw));
+  const html=await app.render('a','video',at+1000);
+  assert.equal(/class="vring"/.test(html),ring);assert.match(html,words);assert.match(html,/非实时/);
+  if(ring)assert.match(html,/role="progressbar"[^>]*aria-label="最近记录进度，非实时"[^>]*aria-valuetext="/);
+  else assert.doesNotMatch(html,/data-p=|role="progressbar"/);
+  if(observation?.progress_recorded_at===older)assert.match(html,/12\/13 21:58:46/);
+  assert.equal(app.calls.length,1);assert.equal(app.calls[0].method,'GET');assert.equal(JSON.stringify(raw),original);
+ });
 });

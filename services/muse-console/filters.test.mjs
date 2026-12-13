@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -175,7 +176,16 @@ test('生成记录 · 语言 shows the chat money of exactly the filtered people
  const cell=html=>/<div class="stat"><span class="sl">聊天 · 花费[^]*?<\/div>/.exec(html)?.[0]??'';
  try{
   const everyone=await app.page('u0','/console/records?kind=language&range=today');
-  assert.match(everyone,/class="stats s5"/);
+  const dom=new JSDOM(everyone);
+  try{
+   const panels=dom.window.document.querySelectorAll('.stats');assert.equal(panels.length,1);
+   const panel=panels[0];assert.deepEqual(new Set(panel.classList),new Set(['stats','records-stats','s5']));
+   const stats=[...panel.children];assert.equal(stats.length,5);
+   assert.deepEqual(stats.map(stat=>stat.querySelector('.sl')?.textContent),['Tokens · 输入 1.5 万 · 输出 50','聊天 · 花费','调用 · 5 人','失败','进行中']);
+   assert.deepEqual(stats.map(stat=>stat.querySelector('.sv')?.textContent),['1.5 万','¥1,234.50','5','0','0']);
+   assert.deepEqual(stats.map(stat=>stat.tagName),['DIV','DIV','A','A','A']);
+   assert.deepEqual(stats.slice(2).map(stat=>new URL(stat.href,'http://console.test').searchParams.get('status')??''),['','failed','active']);
+  }finally{dom.window.close();}
   assert.match(cell(everyone),/¥1,234\.50/);assert.match(cell(everyone),/钱以账本为准/);assert.doesNotMatch(cell(everyone),/冻结中|未定价/);
   assert.deepEqual(calls.map(path=>new URL(path,'http://gateway').searchParams.get('who')),['all'],'no filter: one read of everyone the viewer may see');
   calls.length=0;

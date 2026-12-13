@@ -7,16 +7,18 @@ import {workbenchBody} from './pages/video-workbench.mjs';
 
 const script=readFileSync(new URL('./assets/live.js',import.meta.url),'utf8');
 const model='doubao-seedance-2-0-260128',shot='sh_0000000000000001';
-function body({csrf='synthetic-token',visible=true,editable=true,context='same-account',generationModel=model,revision=1,version=1,reference='synthetic/ref-1',preview='https://synthetic.invalid/first.jpg',quote={fen:596,cap_fen:656},requestId='wb-'+'a'.repeat(24)}={}){
+function body({csrf='synthetic-token',visible=true,editable=true,context='same-account',generationModel=model,revision=1,version=1,reference='synthetic/ref-1',preview='https://synthetic.invalid/first.jpg',quote={fen:596,cap_fen:656},requestId='wb-'+'a'.repeat(24),progressObservation=null}={}){
  const project={id:'pj_0000000000000001',owner:editable?'synthetic-viewer':'someone-else',members:[],ratio:'9:16',defaults:{model:generationModel,seconds:5,resolution:'720p'},episodes:[{id:'ep_0000000000000001',number:1,shots:1,done:0,making:0,failed:0,seconds:6.1}]};
  const episode={id:project.episodes[0].id,number:1,shots:[{id:shot,rev:revision,prompt:'Synthetic scene',seconds:6.1,assets:[{asset:'Synthetic actor',version:null}],params:{},chosen_clip:null}]};
+ const clips=progressObservation?[{id:'cl_0000000000000001',project_id:project.id,episode_id:episode.id,account:'synthetic-viewer',shots:[shot],state:'running',entrance:'ours',via:'console',created_at:0,model:{model:generationModel},progress:45,submission:'tracking',provider_observation:progressObservation}]:[];
+ if(clips.length)episode.shots[0].latest={id:clips[0].id,state:'running'};
  const assets=new Map([['Synthetic actor',{id:'synthetic-card',account:'synthetic-viewer',category:'character',picked:version,versions:version===null?[]:[{n:version,state:'done',ref:reference}]}]]);
- const html=workbenchBody({base:'/console',name:'Synthetic project',tab:'video',projectVisible:visible,csrf,viewer:'synthetic-viewer',project,episode,clips:[],thumbs:new Map([[reference,{url:preview}]]),now:1,
+ const html=workbenchBody({base:'/console',nameOf:id=>id,name:'Synthetic project',tab:'video',projectVisible:visible,csrf,viewer:'synthetic-viewer',project,episode,clips,thumbs:new Map([[reference,{url:preview}]]),now:1,
   assets,confirm:{shot,job:{model:generationModel,resolution:'720p',ratio:'9:16',duration_sec:5,refs:[]},durations:[4,5,6,7,8,9,10,11,12,13,14,15],requestedSeconds:5,durationLimit:'4–15 秒，整数',quote,requestId}});
  return html.replace('data-live-part="wb"','data-live-part="wb"'+(context===null?'':' data-live-context="'+context+'"'));
 }
-function client(t){
- const dom=new JSDOM('<!doctype html><html><body>'+body()+'<script src="/console/assets/live.js"></script></body></html>',{url:'https://console.test/console/workbench?confirm='+shot+'&seconds=5',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:new VirtualConsole()});
+function client(t,initial={}){
+ const dom=new JSDOM('<!doctype html><html><body>'+body(initial)+'<script src="/console/assets/live.js"></script></body></html>',{url:'https://console.test/console/workbench?confirm='+shot+'&seconds=5',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:new VirtualConsole()});
  t.after(()=>dom.window.close());
  const window=dom.window,document=window.document,requests=[],timers=new Map();let serial=0,submits=0;
  window.fetch=(url,options)=>{const request={url,options,...Promise.withResolvers()};requests.push(request);return request.promise;};
@@ -154,4 +156,18 @@ test('history restoration preserves an in-flight confirmation check and never re
  const dialog=page.confirmation();dialog.setAttribute('aria-labelledby','wreceipt');form.querySelector('button').textContent='核对原单';
  const before=dialog.outerHTML;page.window.dispatchEvent(new page.window.Event('pageshow'));page.settleRestoration();
  assert.equal(dialog.outerHTML,before);assert.equal(page.requests.length,0);assert.equal(page.submits(),0);
+});
+
+
+test('a phase-only refresh preserves its quoted fee while choosing seven seconds still needs repricing',async t=>{
+ const observation={phase:'running',phase_recorded_at:1000,progress_recorded_at:1000},page=client(t,{progressObservation:observation});
+ const dialog=page.confirmation(),request=page.form().querySelector('[name="request_id"]').value;
+ assert.equal(page.form().querySelector('button').disabled,false);
+ await page.refresh(body({progressObservation:{...observation,phase:'queued',phase_recorded_at:2000}}));
+ assert.equal(page.confirmation(),dialog);assert.equal(page.form().querySelector('button').disabled,false);
+ assert.equal(page.form().querySelector('[name="request_id"]').value,request);assert.match(dialog.textContent,/¥5\.96/);assert.match(dialog.textContent,/¥6\.56/);
+ assert.equal(page.document.querySelector('.vc .vring'),null);assert.match(page.document.querySelector('.vc').textContent,/上次进度 45%/);
+ page.select('7');assert.equal(page.choice().value,'7');assert.equal(page.form().querySelector('button').disabled,true);
+ assert.ok([...dialog.querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));assert.equal(page.form().querySelector('button').textContent,'待重新报价');
+ assert.equal(page.requests.length,1);assert.equal(page.submits(),0);
 });

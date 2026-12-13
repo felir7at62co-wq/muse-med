@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-console-generation-export
+profile: headless
+composition: muse-console-generation-export
+recording: authored
+header:
+  class: muse-console-generation-export
+  pin: true
+  systemPromptSource: muse-bot-console-tools

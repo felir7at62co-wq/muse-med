@@ -175,6 +175,66 @@ async function serve({now=Date.now,videoProjects=gatewayFake()}={}){
 }
 const HREF='/console/workbench?p='+encodeURIComponent(NAME);
 
+test('manual workbench GETs derive the original from the clip, stay static and return by native project ID',async()=>{
+ const source=gatewayFake(),project=source.project,made=clip(1,{job_id:'gj_'+'a'.repeat(24),state:'running',media:null}),reads=[];
+ source.clip=async(cookie,id)=>{reads.push(['clip',cookie,id]);return made;};
+ source.project=async(cookie,id)=>{reads.push(['project',cookie,id]);return project();};
+ source.registeredJobs=async(cookie,id,ids)=>{reads.push(['registered',cookie,id,ids]);return {items:[{job_id:made.job_id,kind:'video',state:'running',progress:0.45,
+  clip_target:{project_id:PJ,episode_id:EP,shot_ids:[S(1)]}}],next:null};};
+ source.projects=async()=>assert.fail('native-ID navigation does not enumerate projects');
+ source.failedJobs=async()=>{reads.push(['name']);return {items:[],checked:[{job_id:made.job_id,state:'running',progress:0.45}],next:null};};
+ source.clips=async()=>{reads.push(['clips']);return [made];};
+ const app=await serve({videoProjects:source});
+ try{
+  const url='/console/workbench?w=jobs&check='+made.id+'&p=UNTRUSTED&job_id=gj_'+'b'.repeat(24)+'&project_id=pj_'+'f'.repeat(16)+'&confirm='+S(4)+'&seconds=15';
+  for(const suffix of ['','&part=wb']){
+   const start=reads.length,response=await app.page('c',url+suffix),html=await response.text();assert.equal(response.status,200);
+   assert.match(html,/本次只读取这一条历史记录/);assert.match(html,/45%/);assert.match(html,new RegExp(made.job_id));
+   assert(!html.includes('UNTRUSTED'));assert(!html.includes('gj_'+'b'.repeat(24)));
+   assert.doesNotMatch(html,/data-live="video"|data-live-every=|value="generate"|aria-labelledby="wconfirm"/);
+   assert.deepEqual(reads.slice(start),[['clip','c',made.id],['project','c',PJ],['registered','c',PJ,[made.job_id]]]);
+  }
+  assert.equal(app.signs(),0);assert(!source.calls.some(call=>['models','quote','submit'].includes(call[0])));
+  const returned=await app.page('c','/console/workbench?w=jobs&project_id='+PJ),list=await returned.text();
+  assert.match(list,new RegExp(NAME));assert.match(list,/data-live="video"/);assert(!list.includes('本次只读取这一条历史记录'));
+ }finally{await app.close();}
+});
+
+test('a project refusal during the registered batch hides full and partial responses despite local cards',async()=>{
+ const source=gatewayFake(),project=source.project,job='gj_'+'9'.repeat(24);let denied=false;
+ source.project=async()=>{if(denied)throw new SourceError('not_found',404,'not_found');return project();};
+ source.clips=async()=>[clip(9,{job_id:job,state:'running',prompt:'SYNTHETIC-REVOKED-PROMPT',media:null})];
+ source.failedJobs=async()=>({items:[],checked:[],next:null});
+ source.registeredJobs=async()=>{denied=true;throw new SourceError('not_found',404,'not_found');};
+ const app=await serve({videoProjects:source});
+ try{
+  for(const suffix of ['','&part=wb']){
+   denied=false;
+   const response=await app.page('c',HREF+'&w=jobs'+suffix),html=await response.text();
+   assert.equal(response.status,200);assert.match(html,/data-workbench-visible="false"/);assert.match(html,/data-live-reset="unavailable"/);
+   for(const value of [NAME,job,'SYNTHETIC-REVOKED-PROMPT','¥4.97'])assert(!html.includes(value),value);
+   assert.doesNotMatch(html,/<video|class="wveil"|value="generate"|id="tr-/);
+  }
+  assert(!source.calls.some(call=>call[0]==='submit'||call[0]==='quote'));
+ }finally{await app.close();}
+});
+
+test('an existing valid quote receives the same unavailable region without re-quotation or confirmation',async()=>{
+ const source=gatewayFake(),app=await serve({videoProjects:source});
+ try{
+  const first=await confirmation(app);assert.match(first.html,/aria-labelledby="wconfirm"/);assert.match(first.html,/¥5.96/);
+  const quoted=source.calls.filter(call=>call[0]==='quote').length;
+  source.clips=async()=>{throw new SourceError('forbidden',403,'forbidden');};
+  for(const suffix of ['','&part=wb']){
+   const response=await app.page('c',HREF+'&ep=1&confirm='+S(4)+suffix),html=await response.text();
+   assert.equal(response.status,200);assert.match(html,/data-workbench-visible="false"/);assert.match(html,/data-live-reset="unavailable"/);
+   assert(!html.includes(NAME));assert.doesNotMatch(html,/aria-labelledby="wconfirm"|value="generate"|¥5.96|id="tr-/);
+  }
+  assert.equal(source.calls.filter(call=>call[0]==='quote').length,quoted);
+  assert(!source.calls.some(call=>call[0]==='submit'));
+ }finally{await app.close();}
+});
+
 test('unreadable and unregistered project URLs show a neutral workbench without echoing their names',async t=>{
  for(const scenario of ['revoked','other-viewer','unregistered'])await t.test(scenario,async()=>{
   const app=await serve();
@@ -224,7 +284,8 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
   assert.match(html,/<span class="vtake" role="img" aria-label="第 2 版，在用" aria-current="true">/);
   assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
-  assert.match(html,/data-p="64%"[\s\S]*?<b>服务方进度未核实<\/b><small>已等 /,'a legacy running job keeps its percentage without inventing a supplier stage');
+  assert.match(html,/<b>服务方阶段未核实<\/b><small>本机记录后已等 [\s\S]*?上次进度 64%\n时间未知/,'a legacy running job keeps its percentage with unknown time and no invented supplier stage');
+  assert.doesNotMatch(html,/data-p="64%"/);
   assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
   assert.match(html,/<b>暂无片段记录<\/b>/);
   assert.match(html,/<\/i><b>沈知意<\/b>第 2 版/);
@@ -260,7 +321,9 @@ test('workbench partial reads use the same position within a live update and rep
   const read=async()=>{
    const res=await app.page('c',HREF+'&part=wb');
    assert.equal(res.status,200);
-   return [...(await res.text()).matchAll(/data-p="([^"]+)"/g)].map(m=>m[1]);
+   const html=await res.text();
+   assert.doesNotMatch(html,/data-p=|role="progressbar"/);
+   return [...html.matchAll(/上次进度 (\d+(?:\.\d+)?)%/g)].map(m=>m[1]+'%');
   };
   assert.deepEqual(await read(),['10%','20%','30%']);
   assert.deepEqual(await read(),['10%','20%','30%']);
@@ -1417,7 +1480,7 @@ test('#62 unresolved original reads retain the exact job number and never claim 
    const row=html.match(new RegExp('<tr data-key="'+made.id+'">[\\s\\S]*?</tr>'))[0];
    assert.match(row,scenario==='done'?/原单已完成，片段待同步/:scenario==='failed'?/原单已失败，片段待同步/:/原单状态待核实/);
    assert.doesNotMatch(row,/生成中|出了/);assert.equal(made.state,'running');
-   assert.match(html,new RegExp(made.job_id));assert.match(html,/Muse Bot 主理人中按号查询/);
+   assert.match(html,new RegExp(made.job_id));assert.doesNotMatch(html,/Muse Bot 主理人中按号查询/);
    if(scenario==='next')assert.match(html,/更早记录未读全/);
    assert.equal(reads.length,1);
   }finally{await app.close();}
@@ -1655,12 +1718,12 @@ test('M04 only authorized current original reads distinguish submission from tra
   source.failedJobs=async()=>({items:[],checked:[{job_id:made.job_id,state:'running',submission:['submitting','tracking'].includes(submission)?submission:undefined}],next:null});
   const app=await serve({videoProjects:source});
   try{
-   const words=submission==='submitting'?'提交中，等待服务方回执':submission==='tracking'?'已取号，跟踪中':'服务方进度未核实';
+   const words=submission==='submitting'?'提交中，等待服务方回执':submission==='tracking'?'已取号；服务方阶段未核实':'服务方阶段未核实';
    for(const suffix of ['', '&w=jobs']){
     const html=await (await app.page('c',HREF+suffix)).text();assert.ok(html.includes(words));assert.doesNotMatch(html,/<b>生成中<\/b>/);
    }
    source.job=async()=>{throw new SourceError('forbidden',403);};
-   const denied=await (await app.page('c',HREF)).text();assert.match(denied,/服务方进度未核实/);assert.doesNotMatch(denied,/已取号，跟踪中/);
+   const denied=await (await app.page('c',HREF)).text();assert.match(denied,/本次无权核实服务方状态/);assert.doesNotMatch(denied,/已取号；服务方阶段未核实/);
   }finally{await app.close();}
  });
 });
@@ -1676,4 +1739,35 @@ test('M04 episode totals keep estimated or unknown clip costs explicit',async t=
    if(expected==='费用待核对')assert.doesNotMatch(summary,/¥0.00/);
   }finally{await app.close();}
  });
+});
+
+
+test('T04 both workbench tabs show recorded provider stages and clear them on an unauthorized read',async()=>{
+ const source=gatewayFake(),made=clip(1,{state:'running',quote_fen:223,media:null});
+ source.clips=async()=>[made];source.episode=async()=>({id:EP,number:1,shots:[shot(1,{assets:[],latest:{id:made.id,state:'running'}})]});
+ let phase='queued',denied=false;
+ const report=()=>({job_id:made.job_id,kind:'video',state:'running',submission:'tracking',progress:0.45,
+  provider_observation:{phase,phase_recorded_at:1797163200020,progress_recorded_at:1797163200000}});
+ source.job=async()=>{if(denied)throw new SourceError('forbidden',403);return report();};
+ source.failedJobs=async()=>({items:[],checked:denied?[]:[report()],next:null});
+ const app=await serve({videoProjects:source});
+ try{
+  for(const value of ['queued','running']){
+   phase=value;
+   for(const suffix of ['', '&w=jobs']){
+    const html=await (await app.page('c',HREF+suffix)).text();
+    assert.ok(html.includes(value==='queued'?'服务方排队（最近记录）':'服务方运行（最近记录）'));
+    assert.ok(html.includes('阶段记录 12/13 20:00:00'));assert.ok(html.includes('进度记录 12/13 20:00:00'));
+    assert.ok(html.includes('上次进度 45%'));assert.ok(html.includes('非实时 · 服务方时间未知'));
+    assert.doesNotMatch(html,/data-p="45%"/);
+    assert.doesNotMatch(html,/剩余.*秒|队位|空闲/);
+   }
+  }
+  denied=true;
+  for(const suffix of ['', '&w=jobs']){
+   const html=await (await app.page('c',HREF+suffix)).text();
+   assert.doesNotMatch(html,/服务方排队（最近记录）|服务方运行（最近记录）|上次进度 45%|阶段记录 12\/13 20:00:00|进度记录 12\/13 20:00:00|1797163200020|2026-12-13T12:00:00.020Z/);
+  }
+  assert.equal(source.calls.filter(call=>['submit','quote'].includes(call[0])).length,0);
+ }finally{await app.close();}
 });

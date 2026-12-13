@@ -9,7 +9,7 @@ import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt
 import {DAY,RANGES,spanOf,filtersOf} from './views.mjs';
 import {filterOf} from './filters.mjs';
 import {canSee,accountFilter} from './access.mjs';
-import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
+import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationsExportedAt,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {dayStart} from './export.mjs';
 import {usageLedger} from './usage-data.mjs';
@@ -143,6 +143,7 @@ export function recordsData(ctx,params,{limit,parts=null,page=null}){
  const people={filter,exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
  // 图片 and 视频 list the paid generation jobs of the same people; the filters mean the same, the states are the jobs' own.
  if(filters.kind!=='language'){
+  people.exportedAt=generationsExportedAt(db);
   const jobScope={...range,accountIds,family:filters.kind,provider:filters.provider,model:filters.model,status:filters.status};
   if(parts){
    const rows=wants(parts,'rows')?liveRows(params,query=>listJobs(db,{...jobScope,...query}).rows):[];

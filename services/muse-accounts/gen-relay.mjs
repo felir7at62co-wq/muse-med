@@ -1,4 +1,5 @@
 /** Generation relay (`/api/muse/gen/*`): images through 剧变 on a named model or the table's default (`muse-image`), Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway only for 剧变 b64 images and image references. */
+import {generationObservation,providerObservationPatch} from './generation-observation.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {dirname,isAbsolute,join} from 'node:path';
@@ -10,7 +11,7 @@ import {creditLabels} from './credit-labels.mjs';
 import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
 import {VideoProjectError} from './video-projects-store.mjs';
-import {generationClipTarget} from './video-projects-access.mjs';
+import {generationClipTarget,readableVideoProject} from './video-projects-access.mjs';
 
 /** Logical image model: a request without a model gets the first available model of the table's `image.chain` that supports its ratio,
  * count and references, chosen once at submit. No other model is tried when that one fails (owner 12-07: the agent, not the gateway,
@@ -796,8 +797,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(row.error_kind==='upstream_text_reply')error.retryable=true;
   }
   return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,
-   ...row.kind==='video'&&row.status==='running'?{submission:row.upstream_task_id?'tracking':'submitting'}:{},
-   ...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
+   ...generationObservation(row),...error?{error}:{},outputs,
    ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,...target?{clip_target:target}:{},cost:costView(row),
    ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
    started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};
@@ -1021,7 +1021,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   }
   if(state.state==='queued'||state.state==='running'){
    if(!state.unconfirmed)entry.notFound=0;
-   if(Number.isFinite(state.progress)){const progress=Math.round(Math.min(1,Math.max(0,state.progress))*1000)/1000;if(progress!==row.progress)store.update(id,{progress},['running']);}
+   const observed=providerObservationPatch(row,state,now());
+   if(Object.keys(observed).length)store.update(id,observed,['running']);
    if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
    entry.due=now()+limits.pollMs+jitter();return;
   }
@@ -1274,8 +1275,29 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
  async function listJobs(search,session,answer,{ownOnly=false}={}){
   rate('jobs',session.id,limits.jobReadsPerMinute);
-  const allowed=['state','kind','from','to','cursor','q','who','project','limit','id'],params={};
+  const allowed=['state','kind','from','to','cursor','q','who','project','limit','id','project_id','ids'],params={};
   for(const [key,value] of search){if(!allowed.includes(key)||Object.hasOwn(params,key))throw invalid(`查询参数 ${key} 不对`);params[key]=value;}
+  // Registered clips identify these personal originals; labels, list windows and the generic read's reconciliation do not.
+  if(params.project_id!==undefined||params.ids!==undefined){
+   const ids=params.ids?.split(',')??[];
+   if(params.kind!=='video'||!/^pj_[0-9a-f]{16}$/.test(params.project_id??'')||ids.length<1||ids.length>50||
+    ids.some(id=>!/^gj_[0-9a-f]{24}$/.test(id))||Object.keys(params).some(key=>!['kind','project_id','ids'].includes(key)))
+    throw invalid('本人视频片段查询只收 kind=video、project_id 和 1–50 个逗号分隔的原单号');
+   if(!videoProjects)throw new HttpError(503,'unavailable','项目归属暂时读不到');
+   try{await readableVideoProject(videoProjects,viewers,params.project_id,session.id);}
+   catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
+   const items=[];
+   for(const id of new Set(ids)){
+    const row=store.get(id);
+    if(!row||row.kind!=='video'||row.account_id!==session.id||!GEN_STATES.includes(row.status))continue;
+    const clip=videoProjects.clipByJob(id);
+    if(!clip||clip.entrance!=='ours'||clip.account!==session.id||clip.project_id!==params.project_id)continue;
+    const target=await generationClipTarget(row,{store:videoProjects,viewers,viewer:session.id});
+    if(!target||target.project_id!==params.project_id)continue;
+    items.push({job_id:id,kind:'video',state:row.status,...row.status==='running'?generationObservation(row):{},clip_target:target});
+   }
+   answer(200,{items,next:null,window:null});return;
+  }
   // An exact media read has no time window and never reconciles video clips or reads the provider catalogue.
   if(params.id!==undefined){
    if(!/^gj_[0-9a-f]{24}$/.test(params.id)||!['erase','upscale'].includes(params.kind)||Object.keys(params).some(key=>!['id','kind'].includes(key)))throw invalid('按原单号查询只收 id 和去字幕或转高清的 kind');

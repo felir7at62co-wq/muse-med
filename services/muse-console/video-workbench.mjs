@@ -8,14 +8,20 @@
  * Editable shots resolve pictures from the visible asset cards. A submitted clip keeps its resolved versions and picture
  * references; historical previews sign those saved references for the viewer without consulting current card selections.
  */
+import {providerObservation} from './generation-observation-reader.mjs';
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 
 const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/,job:/^gj_[0-9a-f]{8,64}$/};
+const REGISTERED_JOB=/^gj_[0-9a-f]{24}$/;
 const REQUEST=/^[A-Za-z0-9_-]{1,64}$/;
 const MAX_EPISODE_SHOTS=500;
 // Two active pages refresh 30 times a minute together. Leave room in the viewer's 120 job reads for other tools.
 const PROGRESS_READS=3;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const originalFacts=jobs=>jobs.filter(job=>[...MAKING,'done','failed','canceled'].includes(job.state)).map(job=>({job_id:job.job_id,state:job.state,
+ ...['submitting','tracking'].includes(job.submission)?{submission:job.submission}:{},
+ ...Number.isFinite(job.progress)&&job.progress>=0&&job.progress<=1?{progress:job.progress}:{},
+ ...providerObservation(job.provider_observation)?{provider_observation:providerObservation(job.provider_observation)}:{}}));
 const need=(value,kind)=>{if(typeof value!=='string'||!ID[kind].test(value))throw new SourceError('invalid');return value;};
 /** Clip states that are still being made. */
 export const MAKING=Object.freeze(['queued','running','uncertain']);
@@ -38,7 +44,7 @@ export function checkedVideoQuote(quote,model){
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,models:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,models:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function,registeredJobs:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -224,8 +230,26 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    if(!Array.isArray(page.items)||page.items.length>50||!page.items.every(plain)||
     !(page.next===null||typeof page.next==='string'&&page.next.length>0&&page.next.length<=1024))throw new SourceError('bad_response',200);
    const jobs=page.items.filter(job=>typeof job.job_id==='string'&&ID.job.test(job.job_id)&&job.kind==='video'&&job.project===project);
-   return {...page,items:jobs.filter(job=>job.state==='failed'),checked:refresh?jobs.filter(job=>[...MAKING,'done','failed','canceled'].includes(job.state)).map(job=>({job_id:job.job_id,state:job.state,
-    ...['submitting','tracking'].includes(job.submission)?{submission:job.submission}:{}})):[]};
+   return {...page,items:jobs.filter(job=>job.state==='failed'),checked:refresh?originalFacts(jobs):[]};
+  },
+  /**
+   * Read one bounded batch of registered personal video originals, without a time window or clip reconciliation.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} project Native project ID, never a label.
+   * @param {string[]} ids One to fifty original ID entries; repeated entries are deduplicated before the request.
+   * @returns {Promise<{items:object[],next:null}>} Only requested originals with a valid target in this project; absent or refused facts stay unknown.
+   */
+  async registeredJobs(cookie,project,ids){
+   if(!Array.isArray(ids)||!ids.length||ids.length>50||ids.some(id=>typeof id!=='string'||!REGISTERED_JOB.test(id)))throw new SourceError('invalid');
+   const requested=new Set(ids),query=new URLSearchParams({kind:'video',project_id:need(project,'project'),ids:[...requested].join(',')});
+   const page=object(await call('GET','/api/muse/gen/jobs?'+query,{cookie:cookieHeader(cookieName,cookie)}));
+   if(!Array.isArray(page.items)||page.items.length>requested.size||!page.items.every(plain)||page.next!==null||page.window!==null||
+    new Set(page.items.map(job=>job.job_id)).size!==page.items.length)throw new SourceError('bad_response',200);
+   return {items:page.items.flatMap(job=>{
+    const target=originalTarget(job.clip_target);
+    return requested.has(job.job_id)&&job.kind==='video'&&target?.project_id===project?
+     originalFacts([job]).map(facts=>({...facts,kind:'video',clip_target:target})):[];
+   }),next:null};
   },
   /**
    * A page of one account's running videos, under the same viewer check as a single job.
@@ -354,6 +378,72 @@ const unreadable=error=>{
  return '视频项目暂时读不到，请稍后再试';
 };
 
+// A batch refusal alone can mean an old route or a single-original denial, rather than project access loss.
+async function projectAccessAfterRefusal(source,cookie,project,error){
+ if(error.code==='signin')return 'unverified';
+ if(!['forbidden','not_found'].includes(error.code))return null;
+ try{return (await source.project(cookie,project.id)).id===project.id?null:'unverified';}
+ catch(failure){
+  if(failure?.name!=='SourceError')throw failure;
+  return ['forbidden','not_found'].includes(failure.code)?'denied':'unverified';
+ }
+}
+
+/** Drop this response's project content after access was refused or could not be verified. */
+function inaccessibleWorkbench(out,access){
+ return {...out,name:'',project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,
+  manual:out.manual?{at:out.manual.at,facts:null,place:null}:null,
+  originals:{items:[],checked:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()},
+  error:access==='denied'?'当前没有可读取的视频项目':'视频项目暂时读不到，请稍后再试'};
+}
+
+function registeredClip(clip,viewer){
+ return clip?.entrance==='ours'&&clip.account===viewer&&ID.clip.test(clip.id)&&ID.project.test(clip.project_id)&&
+  ID.episode.test(clip.episode_id)&&REGISTERED_JOB.test(clip.job_id??'')&&Array.isArray(clip.shots)&&clip.shots.length>0&&clip.shots.length<=30&&
+  clip.shots.every(id=>ID.shot.test(id))&&new Set(clip.shots).size===clip.shots.length;
+}
+
+function clipInEpisode(clip,project,episode,viewer){
+ const summary=project.episodes?.find(item=>item.id===clip.episode_id);
+ return registeredClip(clip,viewer)&&clip.project_id===project.id&&summary&&episode?.id===clip.episode_id&&episode.number===summary.number&&
+  Array.isArray(episode.shots)&&clip.shots.every(id=>episode.shots.some(shot=>shot.id===id&&shot.project_id===project.id&&shot.episode_id===episode.id));
+}
+
+function sameClipTarget(clip,target){
+ return target?.project_id===clip.project_id&&target.episode_id===clip.episode_id&&target.shot_ids.length===clip.shots.length&&
+  target.shot_ids.every((id,index)=>id===clip.shots[index]);
+}
+
+/** Read one selected native clip's historical original; never discover by label, sign media or run a default batch. */
+async function manualOriginal(out,{source,cookie,viewer,id,access}){
+ let clip,project,summary;
+ try{
+  clip=await source.clip(cookie,need(id,'clip'));
+  if(clip.id!==id||!registeredClip(clip,viewer))return inaccessibleWorkbench(out,'unverified');
+  project=await source.project(cookie,clip.project_id);
+  if(project.id!==clip.project_id||typeof project.name!=='string'||!Array.isArray(project.episodes))return inaccessibleWorkbench(out,'unverified');
+  out.project=project;out.name=project.name;
+  summary=project.episodes.find(item=>item.id===clip.episode_id);
+  if(!summary)return inaccessibleWorkbench(out,'unverified');
+ }catch(error){
+  if(error?.name!=='SourceError')throw error;
+  return inaccessibleWorkbench(out,project?await access(project,error)??'unverified':'unverified');
+ }
+ if(!source.registeredJobs)return out;
+ try{
+  const page=await source.registeredJobs(cookie,project.id,[clip.job_id]);
+  const job=page.items.find(item=>item.job_id===clip.job_id);
+  if(job&&!sameClipTarget(clip,originalTarget(job.clip_target)))return inaccessibleWorkbench(out,'unverified');
+  out.manual.facts=job?originalFacts([job])[0]??null:null;
+  if(out.manual.facts)out.manual.place={episode:summary.number,shots:clip.shots.length};
+ }catch(error){
+  if(error?.name!=='SourceError')throw error;
+  const refused=await access(project,error);
+  if(refused)return inaccessibleWorkbench(out,refused);
+ }
+ return out;
+}
+
 // Pending reads live only on this source. The two positions let tabs on the same four-second
 // update start together. Never retain cookies, permissions, clips or job responses.
 const pendingProgress=new WeakMap();
@@ -395,7 +485,7 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
  const groups=new Map();
  const rows=clips.map(clip=>{
   if(clip.entrance!=='ours'||clip.state!=='running')return clip;
-  const row={...clip,submission:undefined,progress:undefined,progressIssue:'missing'};
+  const row={...clip,submission:undefined,progress:undefined,provider_observation:undefined,progressIssue:'missing'};
   if(typeof clip.job_id!=='string'||!ID.job.test(clip.job_id))return row;
   // An older clip without an account gets its own direct lookup, never an account list.
   const who=typeof clip.account==='string'&&REQUEST.test(clip.account)?clip.account:'#'+clip.job_id;
@@ -421,6 +511,7 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
      row.progress=Math.round(job.progress*1000)/10;
     }
     if(['submitting','tracking'].includes(job.submission))row.submission=job.submission;
+    row.provider_observation=providerObservation(job.provider_observation)??undefined;
     row.progressIssue=null;
     wanted.delete(job.job_id);
    }
@@ -433,12 +524,12 @@ async function clipsWithProgress(source,cookie,viewer,project,episode,now,clips)
   }catch(error){
    if(error?.name!=='SourceError')throw error;
    if(error.code==='signin'){
-    for(const owner of groups.values())for(const row of owner.values()){row.submission=undefined;row.progress=undefined;row.progressIssue='forbidden';}
+    for(const owner of groups.values())for(const row of owner.values()){row.submission=undefined;row.progress=undefined;row.provider_observation=undefined;row.progressIssue='forbidden';}
     turn.finish(null);
     return rows;
    }
    if(error.upstream===403){
-    for(const row of group.values()){row.submission=undefined;row.progress=undefined;row.progressIssue='forbidden';}
+    for(const row of group.values()){row.submission=undefined;row.progress=undefined;row.provider_observation=undefined;row.progressIssue='forbidden';}
     continue;
    }
    if(cursor&&error.upstream===400)queue.push({who,ids,byId:true});
@@ -488,34 +579,86 @@ async function failedOriginals(source,cookie,name,{refresh=false,...scope}){
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,seconds?:number,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',projectId?:string|null,original?:string|null,episode?:number|null,confirm?:string|null,seconds?:number,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
  *  Gateway source, viewer identity, current view and optional explicit generation seconds, asset cards, link signer, public origin, writer returning the form confirmation id, wallet flag and request time in ms. Without a time, each call advances one refresh.
- * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`. A rate-limited quotation keeps `confirm.error` with its stable code and nullable retry seconds; no submission token is made.
+ * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`. `original` is a native clip ID for a static, single-original read; `projectId` opens the current task list directly by native ID. Neither accepts a caller-supplied job ID. A rate-limited quotation keeps `confirm.error` with its stable code and nullable retry seconds; no submission token is made.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,seconds,cards,sign,origin,saveConfirmation,money=true,now}){
- const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()}};
- out.me=source&&money?await quiet(source.me(cookie))??null:null;
+export async function workbenchData({source,cookie,viewer,name,tab,projectId=null,original=null,episode:number=null,confirm=null,seconds,cards,sign,origin,saveConfirmation,money=true,now}){
+ if(projectId!==null||original!==null)tab='jobs';
+ const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,manual:original===null?null:{at:now??Date.now(),facts:null,place:null},originals:{items:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()}};
  if(!source){out.error='视频项目还没开';return out;}
+ let accessChecked=false;
+ const access=async(project,error)=>{
+  if(error.code==='signin')return 'unverified';
+  if(!['forbidden','not_found'].includes(error.code))return null;
+  if(accessChecked)return 'unverified';
+  accessChecked=true;
+  return projectAccessAfterRefusal(source,cookie,project,error);
+ };
+ if(out.manual)return manualOriginal(out,{source,cookie,viewer,id:original,access});
+ out.me=money?await quiet(source.me(cookie))??null:null;
  let full;
  try{
-  const found=pickProject(await source.projects(cookie),{name,viewer});
-  if(!found)return out;
-  full=await source.project(cookie,found.id);
- }catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
+  if(projectId!==null){
+   full=await source.project(cookie,need(projectId,'project'));
+   if(full.id!==projectId||typeof full.name!=='string'||!Array.isArray(full.episodes))return inaccessibleWorkbench(out,'unverified');
+   out.name=name=full.name;
+  }else{
+   const found=pickProject(await source.projects(cookie),{name,viewer});
+   if(!found)return out;
+   full=await source.project(cookie,found.id);
+  }
+ }catch(error){
+  if(error?.name!=='SourceError')throw error;
+  if(projectId!==null)return inaccessibleWorkbench(out,['forbidden','not_found'].includes(error.code)?'denied':'unverified');
+  out.error=unreadable(error);return out;
+ }
  out.project=full;out.assets=assetsByName(cards,full.owner);
  const episodes=full.episodes??[];
  if(tab==='jobs'){
   out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,clips:[],refresh:true});
-  try{out.jobs.clips=await source.clips(cookie,{project:full.id});}catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);return out;}
+  try{out.jobs.clips=await source.clips(cookie,{project:full.id});}
+  catch(error){if(error?.name!=='SourceError')throw error;return inaccessibleWorkbench(out,await access(full,error)??'unverified');}
   const numbers=new Map(episodes.map(item=>[item.id,item.number]));
   const checked=new Map((out.originals.checked??[]).map(job=>[job.job_id,job]));
+  const missing=new Map();
+  for(const clip of out.jobs.clips){
+   if(clip.entrance==='ours'&&clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)&&MAKING.includes(clip.state)&&
+    REGISTERED_JOB.test(clip.job_id??'')&&!checked.has(clip.job_id)&&Array.isArray(clip.shots)&&clip.shots.length&&clip.shots.every(id=>ID.shot.test(id))&&
+    !missing.has(clip.job_id)&&missing.size<50)missing.set(clip.job_id,clip);
+  }
+  if(missing.size&&!out.originals.error&&source.registeredJobs){
+   try{
+    const page=await source.registeredJobs(cookie,full.id,[...missing.keys()]);
+    for(const job of page.items){
+     const clip=missing.get(job.job_id),target=originalTarget(job.clip_target);
+     if(clip&&sameClipTarget(clip,target))checked.set(job.job_id,job);
+    }
+   }catch(error){
+    if(error?.name!=='SourceError')throw error;
+    const refused=await access(full,error);
+    if(refused)return inaccessibleWorkbench(out,refused);
+   }// A readable project's refused batch leaves originals unknown; there is no per-job fallback.
+  }
   out.jobs.clips=out.jobs.clips.map(clip=>clip.entrance==='ours'&&MAKING.includes(clip.state)?{...clip,
    ...clip.account===viewer&&clip.project_id===full.id&&numbers.has(clip.episode_id)?
-    {originalState:checked.get(clip.job_id)?.state??null,submission:checked.get(clip.job_id)?.submission}:{originalState:null,submission:undefined}}:clip);
+    {originalState:checked.get(clip.job_id)?.state??null,submission:checked.get(clip.job_id)?.submission,provider_observation:checked.get(clip.job_id)?.provider_observation,
+     progress:Number.isFinite(checked.get(clip.job_id)?.progress)?checked.get(clip.job_id).progress*100:undefined}:{originalState:null,submission:undefined,provider_observation:undefined,progress:undefined}}:clip);
   out.originals.items=originalsWithoutClips(out.originals.items,{viewer,project:full,clips:out.jobs.clips});
   const wanted=[...new Set([...out.jobs.clips.filter(clip=>clip.shots?.length).map(clip=>clip.episode_id),
    ...out.originals.items.flatMap(job=>job.clip_target?[job.clip_target.episode_id]:[])])].filter(id=>numbers.has(id)).slice(0,12);
-  const read=new Map((await Promise.all(wanted.map(async id=>[id,await quiet(source.episode(cookie,id))]))).filter(([,value])=>value));
+  const episodesRead=await Promise.all(wanted.map(async id=>{
+   try{return {id,value:await source.episode(cookie,id)};}
+   catch(error){if(error?.name!=='SourceError')throw error;return {id,error};}
+  }));
+  const refusal=episodesRead.find(item=>item.error?.code==='signin')??episodesRead.find(item=>['forbidden','not_found'].includes(item.error?.code));
+  if(refusal){const refused=await access(full,refusal.error);if(refused)return inaccessibleWorkbench(out,refused);}
+  const read=new Map(episodesRead.filter(item=>item.value).map(item=>[item.id,item.value]));
+  const jobCounts=new Map();
+  for(const clip of out.jobs.clips)if(clip.account===viewer&&clip.job_id)jobCounts.set(clip.job_id,(jobCounts.get(clip.job_id)??0)+1);
+  out.jobs.checkable=new Set(out.jobs.clips.filter(clip=>clip.originalState===null&&MAKING.includes(clip.state)&&jobCounts.get(clip.job_id)===1&&
+   clipInEpisode(clip,full,read.get(clip.episode_id),viewer)).map(clip=>clip.id));
+  out.jobs.unverified=out.jobs.clips.filter(clip=>registeredClip(clip,viewer)&&clip.project_id===full.id&&clip.originalState===null).length;
   const versions=versionsByShot(out.jobs.clips);
   for(const list of versions.values())for(const clip of list)if(!out.jobs.byId.has(clip.id))out.jobs.byId.set(clip.id,clip);
   for(const clip of out.jobs.clips){
@@ -536,7 +679,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  const summary=episodes.find(item=>item.number===number)??episodes[0];
  if(!summary)return out;
  try{[out.episode,out.clips]=await Promise.all([source.episode(cookie,summary.id),source.clips(cookie,{episode:summary.id})]);}
- catch(error){if(error?.name!=='SourceError')throw error;out.error=unreadable(error);out.episode=null;out.clips=[];return out;}
+ catch(error){if(error?.name!=='SourceError')throw error;return inaccessibleWorkbench(out,await access(full,error)??'unverified');}
  out.clips=await clipsWithProgress(source,cookie,viewer,full.id,summary.id,now,out.clips);
  const recordedShots=new Set(out.clips.filter(clip=>clip.project_id===full.id&&clip.episode_id===out.episode.id).flatMap(clip=>clip.shots??[]));
  if(out.episode.shots.some(shot=>!shot.chosen_clip&&!shot.latest&&!shot.clips&&!recordedShots.has(shot.id)))

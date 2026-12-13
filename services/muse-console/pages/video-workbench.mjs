@@ -10,6 +10,7 @@
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
  */
 import {createHash} from 'node:crypto';
+import {generationStatusText,generationObservationText,generationProgressFacts} from '../generation-status.mjs';
 import {escape,seg,number} from '../html.mjs';
 import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
@@ -34,10 +35,12 @@ const upper=value=>typeof value==='string'?value.toUpperCase():'—';
  * Address of a workbench view.
  * @param {string} base Console path prefix.
  * @param {string} name Drama title.
- * @param {{w?:string,ep?:number,confirm?:string,note?:string}} [view] View, episode number, shot to confirm and the key of a refusal to show once.
+ * @param {{w?:string,ep?:number,confirm?:string,note?:string,check?:string,projectId?:string}} [view] View, episode number, shot to confirm and refusal key; a manual check uses only a native clip ID, and its return link uses only a native project ID.
  * @returns {string} Page address.
  */
 export function workbenchHref(base,name,view={}){
+ if(view.check)return base+'/workbench?'+new URLSearchParams({w:'jobs',check:view.check});
+ if(view.projectId)return base+'/workbench?'+new URLSearchParams({w:'jobs',project_id:view.projectId});
  const params=new URLSearchParams({p:name});
  if(view.w&&view.w!=='video')params.set('w',view.w);
  if(Number.isSafeInteger(view.ep))params.set('ep',String(view.ep));
@@ -63,18 +66,32 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的
  */
 export function workbenchBody(data){
  const {base,name,tab,stage,me,row=null,edit=null}=data;
- const visible=data.projectVisible===true;
- const title=visible?(row?.label??name)+' · 视频生成 · Muse 管理台':'视频生成 · Muse 管理台';
- const head=visible?projectHead({base,name,tab:'video',stage,me,row,edit}):`<div class="head"><h1>视频生成</h1><span class="sp"></span><a class="btn" href="${escape(base+'/projects')}">回项目</a></div>`;
- const tabs=visible?seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
+ const visible=data.projectVisible===true,manual=!!data.manual;
+ const title=manual?'核对原单 · Muse 管理台':visible?(row?.label??name)+' · 视频生成 · Muse 管理台':'视频生成 · Muse 管理台';
+ const head=visible?manual?`<div class="head"><h1>生成任务</h1><span class="sp"></span><a class="btn" href="${escape(workbenchHref(base,'',{projectId:data.project.id}))}">返回任务列表</a></div>`:
+  projectHead({base,name,tab:'video',stage,me,row,edit}):`<div class="head"><h1>视频生成</h1><span class="sp"></span><a class="btn" href="${escape(base+'/projects')}">回项目</a></div>`;
+ const tabs=visible&&!manual?seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成'):'';
- const main=!visible||data.error?`<p class="wnote" role="alert">${escape(data.error??'当前没有可读取的视频项目')}</p>`:!data.project?noProject(base,name,data.overviewVideos):tab==='jobs'?jobsTab(data):videoTab(data);
+ const main=!visible||data.error?`<p class="wnote" role="alert">${escape(data.error??'当前没有可读取的视频项目')}</p>`:!data.project?noProject(base,name,data.overviewVideos):manual?manualResult(data):tab==='jobs'?jobsTab(data):videoTab(data);
  const content=visible&&tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`${tabs?`<div class="wbar">${tabs}</div>`:''}${main}`;
  const unavailable=!visible||data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
  const making=!unavailable&&(tab==='jobs'?data.jobs.clips.some(clip=>MAKING.includes(clip.state)):(data.episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state)));
  const reset=unavailable?'unavailable':tab==='jobs'&&data.originals?.error?'originals-unavailable':null;
- const dialogs=!unavailable&&tab==='video'?confirmVeil(data)+receiptVeil(data):'';
- return `<style>${WORKBENCH_CSS}</style><div class="wb"><div data-live-part="wb" data-live="video" data-live-every="${making?4:30}" data-workbench-visible="${visible}" data-workbench-title="${escape(title)}"${reset?` data-live-reset="${reset}"`:''}><div data-key="workbench-head" data-live-keep>${head}</div>${content}</div>${dialogs}</div>`;
+ const dialogs=!manual&&!unavailable&&tab==='video'?confirmVeil(data)+receiptVeil(data):'';
+ return `<style>${WORKBENCH_CSS}</style><div class="wb"><div data-live-part="wb"${manual?'':` data-live="video" data-live-every="${making?4:30}"`} data-workbench-visible="${visible}" data-workbench-title="${escape(title)}"${reset?` data-live-reset="${reset}"`:''}><div data-key="workbench-head" data-live-keep>${head}</div>${content}</div>${dialogs}</div>`;
+}
+
+function manualResult(data){
+ const {facts,place,at}=data.manual;
+ const fallback={queued:'本机待发',running:'服务方阶段未核实',done:'已完成',failed:'已失败',canceled:'已取消',uncertain:'结果不明'};
+ const state=facts?generationStatusText(facts,fallback[facts.state]??'原单状态待核实'):'原单状态待核实';
+ const recorded=facts?generationObservationText(facts):'';
+ const time=new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+ return `<section class="wread" aria-labelledby="wread-title"><h2 id="wread-title">核对原单</h2><p class="wread-meta">本次只读取这一条历史记录，不自动刷新</p>
+ <p class="wread-project">${escape(data.name)}${place?` · 第 ${number(place.episode)} 集 · ${number(place.shots)} 个已登记镜头`:''}</p>
+ <p class="wread-state ${STATE_CLASS[facts?.state]??'s-warn'}" role="status">${escape(state)}</p>
+ ${facts?`<p class="mono wread-id">${escape(facts.job_id)}</p>`:''}${recorded?`<p class="wread-facts">${escape(recorded)}</p>`:''}
+ <p class="wread-meta">本次读取（北京时间 UTC+8）：<time datetime="${escape(new Date(at).toISOString())}">${escape(time)}</time></p></section>`;
 }
 
 // ---- 视频 ----
@@ -190,9 +207,10 @@ function videoBox(base,clip,now,unknown=false,originalIssue=null){
  if(clip.state==='done')return `<div class="vbox"><a class="vst vgo" href="${escape(mediaHref(base,clip))}" target="_blank" rel="noopener noreferrer"><i class="vplay" aria-hidden="true"></i><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></a>${length}</div>`;
  if(clip.state==='failed')return `<div class="vbox"><div class="vst"><b class="bad">没出来</b><small class="bad">${escape(clip.reason??'没有说原因')}</small></div></div>`;
  if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
- const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${clip.progress}" data-p="${clip.progress}%"></span>`:'';
+ const facts=generationProgressFacts(clip,100);
+ const progress=facts?.showRing?`<span class="vring" style="--p:${facts.percent}" data-p="${facts.percent}%" role="progressbar" aria-label="最近记录进度，非实时" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${facts.percent}" aria-valuetext="${escape(generationObservationText(clip,100))}"></span>`:'';
  const issue=clip.progressIssue==='forbidden'?'进度未更新，暂无权限':clip.progressIssue==='limited'?'查询频繁，进度未更新':clip.progressIssue?'进度未更新，请稍后查看':'';
- return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${escape(clipStateText(clip))}</b><small>已等 ${waited(now-clip.created_at)}</small>${issue?`<small>${issue}</small>`:''}</div></div>`;
+ return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${escape(clipStateText(clip))}</b><small>本机记录后已等 ${waited(now-clip.created_at)}</small>${generationObservationText(clip,100)?`<small class="wobs">${escape(generationObservationText(clip,100))}</small>`:''}${issue?`<small>${issue}</small>`:''}</div></div>`;
 }
 
 function versionTile(data,shot,clip,{chosen,may}){
@@ -299,7 +317,7 @@ function who(clip,nameOf){
 
 function clipStateText(clip){
  const state=Object.hasOwn(clip,'originalState')?clip.originalState:clip.state;
- if(state==='running'&&clip.entrance==='ours')return clip.submission==='submitting'?'提交中，等待服务方回执':clip.submission==='tracking'?'已取号，跟踪中':'服务方进度未核实';
+ if(state==='running'&&clip.entrance==='ours')return generationStatusText(clip,'服务方阶段未核实');
  if(!Object.hasOwn(clip,'originalState'))return STATE_WORDS[state]??state;
  if(clip.originalState==='done')return '原单已完成，片段待同步';
  if(clip.originalState==='failed')return '原单已失败，片段待同步';
@@ -344,19 +362,24 @@ function shotSpan(ids,shots){
 function jobsTab(data){
  const {jobs,nameOf,now,base,name}=data;
  const originals=data.originals?.items??[];
- const unresolved=jobs.clips.some(clip=>Object.hasOwn(clip,'originalState')&&!['queued','running'].includes(clip.originalState));
- const note=[data.why,data.originals?.error,data.originals?.next?'原单只读到最近一页，更早记录未读全':null,
-  unresolved?'状态未核实时，打开溯源复制原单号，在 Muse Bot 主理人中按号查询；查询不会重新出片或扣费。':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('');
+ const checkable=jobs.clips.filter(clip=>jobs.checkable?.has(clip.id)),position=new Map(checkable.map((clip,index)=>[clip.id,index]));
+ const pending=jobs.unverified?`<p class="wnote wpending" id="unverified-summary" tabindex="-1" role="status">本次还有 ${number(jobs.unverified)} 条本人任务的原单待核实${checkable.length?
+  ` · <a class="wseek" href="#check-${escape(checkable[0].id)}">定位可核对项（${number(checkable.length)} 条）</a>`:''}</p>`:'';
+ const note=[data.why,data.originals?.error,data.originals?.next?'原单只读到最近一页，更早记录未读全':null].filter(Boolean).map(text=>`<p class="wnote bad" role="status">${escape(text)}</p>`).join('')+pending;
  if(!jobs.clips.length&&!originals.length)return note||'<p class="wnote">还没有生成任务</p>';
  const rows=jobs.clips.map(clip=>{
   const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
   const person=clip.via==='muse'?whoText(nameOf(clip.account),MUSE):clip.via==='jubian_web'?'发起人未知':nameOf(clip.account);
   const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
-  const state=`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
+  const state=`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}${generationObservationText(clip,100)?`<small class="wobs">${escape(generationObservationText(clip,100))}</small>`:''}`;
   const known=knownCost(clip);
   const cost=jb?jubianCost(clip):clip.state==='done'||clip.state==='failed'?known?(clip.cost_state==='estimated'?'约 ':'')+fen(clip.cost_fen):'费用待核对':clip.cost_state==='unpriced'?'费用待核对':Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?'报价 '+fen(clip.quote_fen):'—';
   const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
-  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
+  const index=position.get(clip.id),next=index===undefined?null:checkable[index+1];
+  const check=index===undefined?'':` <a class="wcheck" id="check-${escape(clip.id)}" href="${escape(workbenchHref(base,'',{check:clip.id}))}" aria-label="核对原单，第 ${escape(place.episode)} 集，镜头 ${escape(place.span)}">核对原单</a>
+   <small class="wcheck-place">第 ${escape(place.episode)} 集 · 镜头 ${escape(place.span)} · 待核 ${number(index+1)}/${number(checkable.length)}
+   ${next?` · <a class="wnext" href="#check-${escape(next.id)}">下一条</a>`:' · <a class="wnext" href="#unverified-summary">回汇总</a>'}</small>`;
+  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${check}${link}</td></tr>`;
  }).join('');
  const originalRows=originals.map(job=>{
   const cost=job.cost,known=Number.isSafeInteger(cost?.fen)&&cost.fen>=0&&['exact','estimated'].includes(cost.state);
@@ -382,6 +405,11 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wep .wdot{position:absolute;right:4px;top:6px;width:5px;height:5px;margin:0}
 .wpane{flex:1;min-width:0}
 .wnote{color:var(--ink2);margin:24px 0}.wnote.bad{color:var(--danger);margin:0 0 12px}
+.wnote.wpending{color:var(--amber);margin:0 0 12px}.wpending a{color:var(--accent)}
+.wcheck{display:inline-block;margin-left:8px;white-space:nowrap}.wcheck:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.wcheck-place{display:block;color:var(--ink2);font-size:11px;margin-top:5px}.wcheck-place .wnext{font-size:11px}
+.wread{margin:16px 0;padding:20px;max-width:760px;border:.5px solid var(--rim);border-radius:14px;background:var(--card)}
+.wread h2{margin:0 0 8px;font-size:16px;font-weight:500}.wread p{margin:12px 0 0;overflow-wrap:anywhere}.wread .wread-meta{color:var(--ink2);font-size:12px}.wread .wread-state{font-size:16px;font-weight:500}.wread .wread-id{font-size:12px}.wread .wread-facts{color:var(--ink2);line-height:1.7;white-space:pre-line}
 .vc{display:grid;grid-template-columns:minmax(0,1fr) 236px 72px 340px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
 .vc.bad{border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
 .vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}
@@ -409,6 +437,7 @@ a.vgo{color:rgba(255,255,255,.88);text-decoration:none}a.vgo:hover{background:rg
 .vst small{color:rgba(255,255,255,.65);font-size:11px;line-height:16px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}.vst small.bad{color:#ffb3ba}
 .vshimmer{position:absolute;inset:0;background:linear-gradient(110deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.08) 50%,rgba(255,255,255,0) 70%);background-size:250% 100%;animation:vsh 1.8s linear infinite}
 @keyframes vsh{from{background-position:120% 0}to{background-position:-120% 0}}
+.wb .wobs{white-space:pre-line}
 .vring{width:44px;height:44px;border-radius:50%;background:conic-gradient(#7d97ff calc(var(--p)*1%),rgba(255,255,255,.14) 0);display:flex;align-items:center;justify-content:center}
 .vring::after{content:attr(data-p);width:36px;height:36px;border-radius:50%;background:#16171b;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff}
 .vtakes{display:flex;flex-direction:column;gap:8px;width:100%;height:292px;padding:3px;align-items:center;overflow:auto;flex:none;scrollbar-width:none}.vtakes form{margin:0;display:contents}

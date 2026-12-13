@@ -72,6 +72,19 @@ test('the instructions are short enough for clients that cut them and name every
  for(const name of ['gen_models','gen_jobs','gen_job','account_balance'])assert.ok(INSTRUCTIONS.includes(name));
 });
 
+test('registered video batches use the same personal jobs reader without adding a tool or a submit action',async()=>{
+ const value={items:[{job_id:JOB.job_id,kind:'video',state:'running',progress:0.45}],next:null,window:null};
+ const d=door({relay:{jobs:()=>({status:200,value})}}),args={kind:'video',project_id:'pj_'+'1'.repeat(16),ids:JOB.job_id+','+JOB.job_id};
+ const listed=await d.old('tools/list'),tool=listed.body.result.tools.find(item=>item.name==='gen_jobs');
+ assert.equal(tool.inputSchema.properties.ids.maxLength,1399);assert.equal(tool.inputSchema.properties.project_id.maxLength,19);
+ assert.deepEqual(tool.annotations,{readOnlyHint:true,openWorldHint:false});
+ const result=await d.old('tools/call',{name:'gen_jobs',arguments:args});
+ assert.deepEqual(result.body.result.structuredContent,value);
+ assert.deepEqual(d.reads,[{what:'jobs',input:{search:args},account:'ann'}]);
+ const tooLong=await d.old('tools/call',{name:'gen_jobs',arguments:{...args,ids:'x'.repeat(1400)}});
+ assert.equal(tooLong.body.result.isError,true);assert.equal(d.reads.length,1);
+});
+
 test('each tool reads through the relay for the token\'s own account',async()=>{
  const d=door();
  const jobs=await d.old('tools/call',{name:'gen_jobs',arguments:{state:'done',kind:'image',project:'剧A',q:'橘猫',from:'2026-12-01T00:00:00+08:00',limit:5,cursor:'abc'}});

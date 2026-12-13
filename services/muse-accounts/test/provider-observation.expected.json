@@ -1,0 +1,22 @@
+[
+  {
+    "state": "running",
+    "submission": "tracking",
+    "provider_observation": {
+      "phase": "queued",
+      "phase_recorded_at": 1797163200020
+    },
+    "label": "服务方排队（最近记录）"
+  },
+  {
+    "state": "running",
+    "submission": "tracking",
+    "progress": 0.45,
+    "provider_observation": {
+      "phase": "running",
+      "phase_recorded_at": 1797163200020,
+      "progress_recorded_at": 1797163200020
+    },
+    "label": "服务方运行（最近记录）"
+  }
+]

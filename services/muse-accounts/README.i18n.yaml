@@ -36,8 +36,8 @@
   en: e10dda2b97d62b67
   zh: 1ab68070152ad1c7
 /muse-accounts-gateway/generation-relay:
-  en: 25ebd1678cb1367f
-  zh: 97c62931d8ac10ac
+  en: 89118bb1c32bd129
+  zh: 4fee8beb48cbea0e
 /muse-accounts-gateway/money-ledger:
   en: dc1ebbf52947fd63
   zh: 80d8e1d5be0c8ab4
@@ -57,8 +57,8 @@
   en: 520bdde612fc7323
   zh: a491a8d30fb6831b
 /muse-accounts-gateway/the-mcp-door-and-how-agents-sign-in:
-  en: 937e857c89158319
-  zh: 4fb987508bc7f5c8
+  en: ce8333992e58c780
+  zh: 8dc1bbd5dc1a87cb
 /muse-accounts-gateway/release-inputs:
   en: 269201aa96997b1f
   zh: f6bf1b2b30d8f2ba
@@ -104,3 +104,6 @@
 /muse-accounts-gateway/provider-basis:
   en: 37877cba950633ca
   zh: 520f0d9425a94137
+/muse-accounts-gateway/recorded-provider-observations:
+  en: 39c3a3880adb1063
+  zh: b7417fb2faf2ae67

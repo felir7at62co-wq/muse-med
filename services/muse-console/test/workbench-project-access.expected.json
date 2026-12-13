@@ -1,0 +1,34 @@
+{
+  "denied": {
+    "visible": false,
+    "message": "当前没有可读取的视频项目",
+    "name": "",
+    "project": null,
+    "tasks": 0,
+    "originals": 0,
+    "checked": 0,
+    "assets": 0,
+    "thumbnails": 0,
+    "balance": null,
+    "confirmation": null,
+    "trace": false,
+    "form": false,
+    "video": false
+  },
+  "unverified": {
+    "visible": false,
+    "message": "视频项目暂时读不到，请稍后再试",
+    "name": "",
+    "project": null,
+    "tasks": 0,
+    "originals": 0,
+    "checked": 0,
+    "assets": 0,
+    "thumbnails": 0,
+    "balance": null,
+    "confirmation": null,
+    "trace": false,
+    "form": false,
+    "video": false
+  }
+}

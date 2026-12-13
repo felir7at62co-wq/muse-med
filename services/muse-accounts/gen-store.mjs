@@ -8,10 +8,10 @@ const SCHEMA_VERSION=2;
 export const GEN_STATES=Object.freeze(['queued','running','done','failed','canceled','uncertain']);
 /** Job kinds. */
 export const GEN_KINDS=Object.freeze(['image','video','upscale','erase']);
-const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json',
+const COLUMNS=['id','account_id','request_id','params_hash','kind','provider','model','status','progress','provider_observation_json','project','purpose','episode','prompt_preview','prompt_head','units_json',
  'quote_fen','cost_fen','cost_micros','cost_state','cost_basis','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','created_at','started_at','finished_at','updated_at'];
-const UPDATABLE=new Set(['model','provider','status','progress','units_json','cost_fen','cost_micros','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
-const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,upstream_task_id,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
+const UPDATABLE=new Set(['model','provider','status','progress','provider_observation_json','units_json','cost_fen','cost_micros','cost_state','cost_basis','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','params_json','started_at','finished_at']);
+const LIST_COLUMNS='id,account_id,request_id,kind,provider,model,status,progress,provider_observation_json,upstream_task_id,project,purpose,episode,prompt_preview,prompt_head,units_json,cost_fen,cost_micros,cost_state,cost_basis,outputs_json,attempts_json,error_kind,error_text,created_at,started_at,finished_at';
 
 /** First code points of a text, never cutting a surrogate pair.
  * @param {string} text Source text.
@@ -72,6 +72,11 @@ export async function openGenStore(file,{now=Date.now}={}){
   if(lacksMicros()){
    db.exec('BEGIN IMMEDIATE;');
    try{if(lacksMicros())db.exec('ALTER TABLE generations ADD COLUMN cost_micros INTEGER;');db.exec('COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  const lacksObservation=()=>!db.prepare("SELECT 1 FROM pragma_table_info('generations') WHERE name='provider_observation_json'").get();
+  if(lacksObservation()){
+   db.exec('BEGIN IMMEDIATE;');
+   try{if(lacksObservation())db.exec('ALTER TABLE generations ADD COLUMN provider_observation_json TEXT CHECK(provider_observation_json IS NULL OR (length(CAST(provider_observation_json AS BLOB))<=512 AND json_valid(provider_observation_json)));');db.exec('COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
   }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
   db.exec("CREATE INDEX IF NOT EXISTS generations_workbench_target ON generations(account_id,params_hash,CASE WHEN json_valid(units_json) THEN json_extract(units_json,'$.workbench_target') END);");

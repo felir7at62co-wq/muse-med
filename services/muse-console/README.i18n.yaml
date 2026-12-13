@@ -48,8 +48,11 @@
   en: 24917c9884d454f6
   zh: 7e5ee13f5f5aaa48
 /muse-console/deployment:
-  en: b54a19114a00f206
-  zh: 2d668209262cef28
+  en: 92e8e55dfabcf316
+  zh: 5398340912e0774b
 /muse-console/tests:
   en: cec713e8551fd828
   zh: 80ba3aa84ecaef67
+/muse-console/recorded-generation-status:
+  en: 87d6f5c7438d24e7
+  zh: ec7d75df7f7ac679

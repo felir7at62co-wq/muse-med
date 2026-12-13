@@ -1,0 +1,23 @@
+{
+  "running": {
+    "text": "核对原单 本次只读取这一条历史记录，不自动刷新 当前任务 · 第 1 集 · 1 个已登记镜头 服务方运行（最近记录） registered 最近记录进度 45% 阶段与进度记录 12/13 20:00:00 平台记录 · 北京时间 非实时 · 服务方时间未知 本次读取（北京时间 UTC+8）： 2026/12/13 20:00:00",
+    "returnView": "jobs",
+    "currentProject": true,
+    "automatic": false,
+    "reads": ["clip", "project", "registered original"]
+  },
+  "terminal": {
+    "text": "核对原单 本次只读取这一条历史记录，不自动刷新 当前任务 · 第 1 集 · 1 个已登记镜头 已完成 registered 本次读取（北京时间 UTC+8）： 2026/12/13 20:00:00",
+    "returnView": "jobs",
+    "currentProject": true,
+    "automatic": false,
+    "reads": ["clip", "project", "registered original"]
+  },
+  "unknown": {
+    "text": "核对原单 本次只读取这一条历史记录，不自动刷新 当前任务 原单状态待核实 本次读取（北京时间 UTC+8）： 2026/12/13 20:00:00",
+    "returnView": "jobs",
+    "currentProject": true,
+    "automatic": false,
+    "reads": ["clip", "project", "registered original"]
+  }
+}

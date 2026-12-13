@@ -1739,3 +1739,20 @@ test('M02 successful video billing and supplier input never receive target IDs f
  assert.equal(ledger.wallet('p:acct').held,0);
  assert.doesNotMatch(JSON.stringify(jubian.calls.find(call=>call.op==='submit').input),/clip_target|project_id|episode_id|shot_ids/);
 });
+
+
+test('T04 recorded provider facts use the same authorized HTTP and Agent owner read, including permission withdrawal',async t=>{
+ let allowed=true;
+ const s=await setup(t,{start:false,viewers:{canSee:async(viewer,owner)=>allowed&&viewer==='lead'&&owner==='acct'}});
+ const id='gj_'+'8'.repeat(24),at=Date.now();
+ s.store.insert({id,account_id:'acct',request_id:'observation-only',params_hash:'h',kind:'video',provider:'jubian',model:'m',status:'running',carded:0,
+  upstream_task_id:'synthetic-original',progress:0.45,provider_observation_json:JSON.stringify({phase:'running',phase_recorded_at:at,progress_recorded_at:at}),
+  units_json:'{}',cost_state:'unpriced',outputs_json:'[]',attempts_json:'[]',params_json:'{}',created_at:at,started_at:at});
+ const before=s.store.get(id),http=await s.call('GET','/api/muse/gen/jobs/'+id);
+ const agent=await s.relay.read('job',{id},{id:'acct'});
+ assert.deepEqual(http.body,agent.value);assert.equal(http.body.provider_observation.phase,'running');assert.equal(http.body.progress,0.45);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+id,{account:'lead'})).status,200);
+ allowed=false;
+ const denied=await s.call('GET','/api/muse/gen/jobs/'+id,{account:'lead'});assert.equal(denied.status,403);assert.equal(denied.body.provider_observation,undefined);
+ assert.deepEqual(s.store.get(id),before);assert.equal(s.jubian.calls.length,0,'readback adds no provider traffic or submissions');
+});

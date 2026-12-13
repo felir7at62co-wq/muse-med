@@ -4,7 +4,9 @@
  *
  * Source: the gateway's generation table (step 3a), one row per job, `updated_at` in milliseconds on every insert and
  * change, indexed. The exporter re-reads 2 extra minutes and overwrites by job id because several rows can share a
- * millisecond. Prompts are kept only as the gateway stores them: `prompt_preview` (first 120 characters, returned)
+ * millisecond. A bounded pass through the gateway's native status index also refreshes unfinished jobs outside that
+ * window; its local cursor survives older exporters without changing source rows. Prompts are kept only as the gateway
+ * stores them: `prompt_preview` (first 120 characters, returned)
  * and `prompt_head` (first 500, searched only). Outputs are references; links are signed by the gateway, and the
  * storage path (`key`) is never passed on. `carded` is 1 when the person confirmed an approval card for the job.
  * `attempts_json` lists the channels the gateway tried in order (`model`, `error_kind`, `at`, `possible_double_charge`, and
@@ -14,12 +16,13 @@
  * `cost_micros` is null unless 剧变's own charge settled the job: it then holds that amount in micro-yuan and `cost_fen` its whole-fen ceiling,
  * which the spend sums keep adding.
  */
+import {copyProviderObservation,generationObservation} from './generation-observation-reader.mjs';
 import {createHash} from 'node:crypto';
 
 const SOURCE_COLUMNS=['id','account_id','kind','provider','model','status','project','prompt_preview','prompt_head','units_json','cost_fen','cost_micros','cost_state',
- 'carded','outputs_json','error_kind','error_text','attempts_json','purpose','episode','started_at','finished_at','updated_at'];
+ 'carded','outputs_json','error_kind','error_text','attempts_json','purpose','episode','progress','submission','provider_observation_json','started_at','finished_at','updated_at'];
 /** Columns a gateway table of an earlier version may lack; they are copied as null until it has them. */
-const OPTIONAL_COLUMNS=new Set(['attempts_json','purpose','episode','cost_micros']);
+const OPTIONAL_COLUMNS=new Set(['attempts_json','purpose','episode','cost_micros','progress','submission','provider_observation_json']);
 /** Purposes the gateway accepts for a generation job. */
 export const PURPOSES=['asset','shot','poster','other'];
 /** Kinds of generation jobs. */
@@ -43,12 +46,24 @@ export function generationsSchema(db){
   CREATE INDEX IF NOT EXISTS generations_time ON generations(started_at,id);
   CREATE INDEX IF NOT EXISTS generations_account_time ON generations(account_id,started_at,id);`);
  const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
- for(const [column,type] of [['attempts_json','TEXT'],['purpose','TEXT'],['episode','INTEGER'],['cost_micros','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE generations ADD COLUMN ${column} ${type}`);
+ for(const [column,type] of [['attempts_json','TEXT'],['purpose','TEXT'],['episode','INTEGER'],['cost_micros','INTEGER'],['progress','REAL'],['submission','TEXT'],['provider_observation_json','TEXT']])if(!have.has(column))db.exec(`ALTER TABLE generations ADD COLUMN ${column} ${type}`);
+}
+
+// The source is the native gateway table: its status index includes rowid as the ordered suffix.
+function unfinishedScan(source,columns,saved){
+ const select=source.prepare(`SELECT rowid AS export_rowid,${columns} FROM generations INDEXED BY generations_status WHERE status=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`);
+ let cursor;
+ if(saved){
+  try{cursor=JSON.parse(saved);}catch(error){throw Error('generation_active_scan_invalid');}
+ }else cursor={state:0,after:0,until:source.prepare('SELECT coalesce(max(rowid),0) n FROM generations').get().n};
+ if(!cursor||typeof cursor!=='object'||Array.isArray(cursor)||!Number.isInteger(cursor.state)||cursor.state<0||cursor.state>2||
+  !Number.isSafeInteger(cursor.after)||cursor.after<0||!Number.isSafeInteger(cursor.until)||cursor.until<cursor.after)throw Error('generation_active_scan_invalid');
+ return {select,cursor};
 }
 
 /**
- * Copy new and changed generation rows from the gateway database.
- * @param {import('node:sqlite').DatabaseSync} source Gateway database opened read-only.
+ * Copy new and changed generation rows from the gateway database, plus one bounded pass over unfinished originals.
+ * @param {import('node:sqlite').DatabaseSync} source Read-only native gateway database, including its generations_status index.
  * @param {import('node:sqlite').DatabaseSync} target Console export database.
  * @param {{retentionMs:number,now:number}} options Retention and current time.
  * @returns {{copied:number,syncedUntil:number,removed:number}} Rows written, newest change time seen and rows dropped by retention.
@@ -60,22 +75,45 @@ export function exportGenerations(source,target,{retentionMs,now}){
  const present=new Set(source.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
  const missing=SOURCE_COLUMNS.filter(column=>!present.has(column));
  if(missing.some(column=>!OPTIONAL_COLUMNS.has(column)))throw Error('generation_columns_missing:'+missing.filter(column=>!OPTIONAL_COLUMNS.has(column)).join(','));
- const select=source.prepare(`SELECT ${SOURCE_COLUMNS.map(column=>present.has(column)?column:'NULL AS '+column).join(',')} FROM generations WHERE (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT ${BATCH}`);
- const upsert=target.prepare(`INSERT INTO generations(${SOURCE_COLUMNS.join(',')}) VALUES(${SOURCE_COLUMNS.map(()=>'?').join(',')})
-  ON CONFLICT(id) DO UPDATE SET ${SOURCE_COLUMNS.filter(column=>column!=='id').map(column=>column+'=excluded.'+column).join(',')}`);
+ const columns=SOURCE_COLUMNS.map(column=>column==='submission'&&present.has('upstream_task_id')?"CASE WHEN kind='video' AND status='running' THEN CASE WHEN upstream_task_id IS NULL THEN 'submitting' ELSE 'tracking' END END AS submission":present.has(column)?column:'NULL AS '+column).join(',');
+ const select=source.prepare(`SELECT ${columns} FROM generations WHERE (updated_at>? OR (updated_at=? AND id>?)) ORDER BY updated_at,id LIMIT ${BATCH}`);
+ const {select:unfinished,cursor:scan}=unfinishedScan(source,columns,read('generations.active_scan'));
+ const changed=SOURCE_COLUMNS.filter(column=>column!=='id');
+ const write=`INSERT INTO generations(${SOURCE_COLUMNS.join(',')}) VALUES(${SOURCE_COLUMNS.map(()=>'?').join(',')})
+  ON CONFLICT(id) DO UPDATE SET ${changed.map(column=>column+'=excluded.'+column).join(',')}`;
+ const upsert=target.prepare(write),refresh=target.prepare(write+' WHERE '+changed.map(column=>`generations.${column} IS NOT excluded.${column}`).join(' OR '));
  let cursor={updated_at:Math.max(0,previous-OVERLAP)-1,id:''},copied=0,syncedUntil=previous;
  for(;;){
   const rows=select.all(cursor.updated_at,cursor.updated_at,cursor.id);
   if(!rows.length)break;
   target.exec('BEGIN');
-  try{for(const row of rows)upsert.run(...SOURCE_COLUMNS.map(column=>row[column]??null));target.exec('COMMIT');}
+  try{for(const row of rows){
+   const observed=copyProviderObservation(row);
+   upsert.run(...SOURCE_COLUMNS.map(column=>column==='provider_observation_json'?observed:row[column]??null));
+  }target.exec('COMMIT');}
   catch(error){target.exec('ROLLBACK');throw error;}
   copied+=rows.length;
   const last=rows.at(-1);cursor={updated_at:last.updated_at,id:last.id};syncedUntil=Math.max(syncedUntil,Number(last.updated_at));
   if(rows.length<BATCH)break;
  }
+ const unfinishedStates=['queued','running','uncertain'];
+ let remaining=BATCH;
+ while(scan.state<unfinishedStates.length&&remaining>0){
+  const limit=remaining,rows=unfinished.all(unfinishedStates[scan.state],scan.after,scan.until,limit);
+  target.exec('BEGIN');
+  try{for(const row of rows){
+   if(row.started_at<now-retentionMs)continue;
+   const observed=copyProviderObservation(row);
+   copied+=Number(refresh.run(...SOURCE_COLUMNS.map(column=>column==='provider_observation_json'?observed:row[column]??null)).changes);
+  }target.exec('COMMIT');}
+  catch(error){target.exec('ROLLBACK');throw error;}
+  remaining-=rows.length;
+  if(rows.length<limit){scan.state++;scan.after=0;}
+  else scan.after=rows.at(-1).export_rowid;
+ }
  const removed=Number(target.prepare('DELETE FROM generations WHERE started_at<?').run(now-retentionMs).changes);
  const meta=target.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+ meta.run('generations.active_scan',scan.state===unfinishedStates.length?'':JSON.stringify(scan));
  meta.run('generations.synced_until',String(syncedUntil));meta.run('generations.exported_at',String(now));
  return {copied,syncedUntil,removed};
 }
@@ -87,6 +125,15 @@ export function exportGenerations(source,target,{retentionMs,now}){
  */
 export function generationsConnected(db){
  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generations'").get()&&!!db.prepare("SELECT 1 FROM meta WHERE key='generations.exported_at'").get();
+}
+
+/** Last successful generation-export time, distinct from provider fact times.
+ * @param {import('node:sqlite').DatabaseSync} db Console export database.
+ * @returns {number|null} Local export milliseconds, or unknown.
+ */
+export function generationsExportedAt(db){
+ const value=Number(db.prepare("SELECT value FROM meta WHERE key='generations.exported_at'").get()?.value);
+ return Number.isSafeInteger(value)&&value>0?value:null;
 }
 
 const mediaKind=kind=>kind==='image'?'image':'video';
@@ -206,7 +253,7 @@ export function generationQuery(params,{viewer,canSee,now}){
 function row(item,nameOf){
  const outputs=parseJson(item.outputs_json,[]);
  const list=Array.isArray(outputs)?outputs:[],micros=exactMicros(item);
- return {id:item.id,kind:item.kind,status:item.status,who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,purpose:item.purpose??null,episode:item.episode??null,model:item.model,
+ return {id:item.id,kind:item.kind,status:item.status,...generationObservation(item),who:{account:item.account_id,name:nameOf(item.account_id)},project:item.project??null,purpose:item.purpose??null,episode:item.episode??null,model:item.model,
   prompt_preview:item.prompt_preview??'',startedAt:new Date(item.started_at).toISOString(),finishedAt:item.finished_at?new Date(item.finished_at).toISOString():null,
   cost:{fen:item.cost_fen===null||item.cost_state==='unpriced'?null:Number(item.cost_fen),state:item.cost_fen===null?'unpriced':(item.cost_state==='exact'?'exact':item.cost_state==='unpriced'?'unpriced':'estimated'),records:item.cost_fen===null?0:1,...micros===null?{}:{micros}},
   outputs:list.slice(0,12).map(output=>({ref:String(output?.ref??''),type:output?.kind??output?.type??null,w:output?.w??null,h:output?.h??null,sec:output?.sec??null,thumb:output?.thumb??null,adopted:output?.adopted===true})),
@@ -219,7 +266,7 @@ function row(item,nameOf){
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {ReturnType<typeof generationQuery>} query Validated query.
  * @param {{nameOf:(id:string)=>string}} names Account names.
- * @returns {{items:object[],next:string|null,window:{from:string,to:string}}} Answer body.
+ * @returns {{items:object[],next:string|null,window:{from:string,to:string},syncedAt:string|null}} Answer body.
  */
 export function listGenerations(db,query,{nameOf}){
  const window={from:new Date(query.from).toISOString(),to:new Date(query.to).toISOString()};
@@ -240,7 +287,8 @@ export function listGenerations(db,query,{nameOf}){
  }
  const more=items.length===query.limit?scanned.indexOf(last)<scanned.length-1||scanned.length===SCAN:scanned.length===SCAN;
  const next=more&&last?encode({h:query.hash,s:last.started_at,i:last.id}):null;
- return {items:items.map(item=>row(item,nameOf)),next,window};
+ const exported=generationsExportedAt(db);
+ return {items:items.map(item=>row(item,nameOf)),next,window,syncedAt:exported===null?null:new Date(exported).toISOString()};
 }
 
 /**
@@ -280,7 +328,8 @@ function jobWhere({from,to,accountIds=null,family,provider='',model='',status=''
 }
 
 /**
- * One page of image or video jobs of several people, newest first, for the records page. One SQL query; at most 200 rows.
+ * One page of image or video jobs of several people, newest first, for the records page; at most 200 rows.
+ * A read-only column check selects missing observation fields as null until the existing exporter adds them.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
  * @param {{from:number,to:number,accountIds:string[]|null,family:'image'|'video',provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number,offset?:number,count?:boolean}} filters `accountIds` null means everyone; an empty list matches nobody. `before` and `after` are keyset cursors (older, newer than a row); `ids` reads only those jobs.
  * @returns {{rows:object[],next:{startedAt:number,id:string}|null,total?:number}} Rows with their own columns (no prompt head, attempts or output links), the cursor of the next page and, with `count` (rows to skip in `offset`), how many jobs match.
@@ -292,7 +341,9 @@ export function listJobs(db,filters){
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
  if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
  const skip=Math.max(0,Math.floor(filters.offset??0)||0);
- const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
+ const present=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('generations').map(row=>row.name));
+ const observed=['progress','submission','provider_observation_json'].map(column=>present.has(column)?column:'NULL AS '+column).join(',');
+ const found=db.prepare(`SELECT id,account_id,kind,provider,model,status,${observed},project,purpose,episode,prompt_preview,cost_fen,cost_micros,cost_state,error_kind,started_at,finished_at FROM generations WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1} OFFSET ${skip}`).all(...params);
  const rows=found.slice(0,limit),last=rows.at(-1);
  return {rows,next:found.length>limit&&last?{startedAt:last.started_at,id:last.id}:null,...filters.count?{total:Number(db.prepare(`SELECT count(*) n FROM generations WHERE ${sql}${cursor}`).get(...params).n)}:{}};
 }

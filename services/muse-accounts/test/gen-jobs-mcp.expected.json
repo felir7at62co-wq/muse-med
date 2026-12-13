@@ -1,0 +1,149 @@
+{
+  "instructions": "这是 Muse 生成服务（出图、出视频）的门。你是某个人用飞书登录后连上来的，查到的都是这个人自己的东西。\n\n现在开放的都是只读工具，不花钱：\n- gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。\n- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。\n- account_balance：余额和本月额度。\n\n钱的单位：名字以 _fen 结尾的是分，yuan 或 yuan_per_unit 是元。任务的 cost.state：estimated 是估算，exact 是已结算，unpriced 是没有价格，refunded 是已退回。\n\n提交生成（出图、出视频）还没有在这个门上开放；用户要出图出视频，请他在 Muse 或管理台里做。",
+  "tools": [
+    {
+      "name": "gen_models",
+      "title": "模型和价格",
+      "description": "查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。每个模型有价格（price：单位、单价、算法说明）、现在通不通（status）、能出的比例、分辨率、时长，和近期成功率（stats）。估价和选模型之前先查。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video",
+              "upscale",
+              "erase"
+            ],
+            "description": "只看一类：image、video、upscale 或 erase；不填看全部"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "gen_jobs",
+      "title": "我的生成任务",
+      "description": "查这个人自己的生成任务，新的在前。每条有任务号 job_id、状态 state、模型、项目、花费 cost、出错原因 error、成品 outputs（成品编号和尺寸）。常规查询不填时间查最近 7 天，一次最多跨 31 天。结果里的 next 不为空时还有下一页，把它原样放进 cursor 再查。已登记的本人项目视频也可按项目编号和原号批量回读状态、进度与归属，不受时间窗口限制。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "canceled",
+              "uncertain"
+            ],
+            "description": "只看一种状态：queued、running、done、failed、canceled、uncertain"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video",
+              "upscale",
+              "erase"
+            ],
+            "description": "只看一类：image、video、upscale 或 erase"
+          },
+          "project": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "只看一个项目，填项目名，最多 100 个字"
+          },
+          "project_id": {
+            "type": "string",
+            "maxLength": 19,
+            "description": "批量核本人视频片段时填已有项目编号 pj_…，须同时给 ids 和 kind:video，不与其他筛选混用"
+          },
+          "ids": {
+            "type": "string",
+            "maxLength": 1399,
+            "description": "批量核已有本人视频片段的 1–50 个 gj_… 原号，用逗号分隔，重复号去重；须有 project_id 和 kind:video；不返回无权或归属未核的原单"
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 50,
+            "description": "在提示词开头里找这段字，最多 50 个字"
+          },
+          "from": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "开始时间，带时区，例如 2026-12-01T00:00:00+08:00"
+          },
+          "to": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "结束时间，带时区，例如 2026-12-11T23:59:59+08:00"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "一页几条，1 到 50，默认 20"
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 400,
+            "description": "上一页结果里的 next，原样填回；换了筛选条件要从第一页重新查"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "gen_job",
+      "title": "一条生成任务",
+      "description": "查这个人自己的一条生成任务：状态、进度、提示词开头、模型、花费、出错原因和当时可换的模型、成品。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "任务号，gen_jobs 结果里的 job_id，样子是 gj_ 加 24 位十六进制"
+          },
+          "links": {
+            "type": "boolean",
+            "description": "true 时给每个成品一个临时下载链接"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "account_balance",
+      "title": "余额和额度",
+      "description": "查这个人的钱：balance 是余额（total_fen 一共分到多少、used_fen 已用加已预留、left_fen 还剩多少，单位都是分；by_kind 是按种类的花费；days_left 是按近 7 天的花法估还能用几天），quota 是本月生成额度（limit_fen 上限、used_fen 已用、left_fen 还剩、blocked 为 true 时生成已被停，reason 是原因）。哪一项是 null 表示这个环境没开那一项。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

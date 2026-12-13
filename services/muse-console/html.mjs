@@ -4,6 +4,8 @@
  * scripts: `assets/live.js` (live.mjs) updates the regions marked `data-live-part` in place, `assets/nav.js` opens the
  * phone menu, and a page with its own script adds it here. The page works the same without them.
  */
+import {generationObservation} from './generation-observation-reader.mjs';
+import {generationStatusText,generationProgressFacts} from './generation-status.mjs';
 import {exactMicros,MICROS_PER_YUAN} from './generations.mjs';
 
 /** Escape text for HTML element content and quoted attribute values. */
@@ -288,6 +290,38 @@ const JOB_NOTE={upscale:'画质提升',erase:'字幕擦除'};
 const PURPOSE={asset:'资产',shot:'镜头',poster:'海报'};
 const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 
+/** Media record layout stays within its own container; other tables and language rows keep the shared styles. */
+const RECORD_JOB_STYLE=`<style>
+.records-jobs{container-type:inline-size}
+.records-jobs .rec.job{min-width:0;grid-template-columns:76px minmax(104px,.8fr) minmax(120px,1fr) minmax(180px,1.3fr) 80px minmax(224px,1.5fr)}
+.records-jobs .record-state{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;overflow:visible}
+.records-jobs .record-state .pill{max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;flex:none}
+.records-jobs .record-state .note{display:block;font-size:12px;line-height:18px;white-space:normal;overflow-wrap:normal;overflow:visible}
+.records-job-help{margin:0 2px 10px;line-height:18px}
+@container (max-width:900px){
+ .records-jobs .rec.job.th{display:none}
+ .records-jobs .rec.job:not(.th){grid-template-columns:minmax(0,1fr) 104px;gap:8px 12px;padding:14px 16px;align-items:start}
+ .records-jobs .rec.job:not(.th)>:nth-child(1){grid-area:1/1;flex-direction:row;gap:8px;align-items:baseline}
+ .records-jobs .rec.job:not(.th)>:nth-child(2){grid-area:4/1/5/3}
+ .records-jobs .rec.job:not(.th)>:nth-child(3){grid-area:2/1/3/3}
+ .records-jobs .rec.job:not(.th)>:nth-child(3)>b{white-space:normal;overflow-wrap:anywhere}
+ .records-jobs .rec.job:not(.th)>:nth-child(4){grid-area:3/1/4/3}
+ .records-jobs .rec.job:not(.th)>:nth-child(5){grid-area:1/2;text-align:right}
+ .records-jobs .rec.job:not(.th)>:nth-child(5)::before{content:'花费 ';font-size:12px;color:var(--ink2)}
+ .records-jobs .rec.job:not(.th)>:nth-child(6){grid-area:5/1/6/3;padding-top:4px}
+}
+</style>`;
+
+/** Read-only record notes use platform timestamps and never turn an older percentage into current queue progress. */
+function recordObservationLines(row){
+ const facts=generationProgressFacts(row),lines=[];
+ if(!facts)return '';
+ if(facts.phaseRecordedAt!==null)lines.push((facts.percent!==null&&facts.sameRecordedTime?'阶段/进度记录 ':'阶段记录 ')+time(facts.phaseRecordedAt));
+ if(facts.percent!==null)lines.push(`${facts.showRing?'最近记录进度':'上次进度'} ${facts.percent}%${facts.sameRecordedTime?'':' · '+(facts.progressRecordedAt===null?'记录时间未知':time(facts.progressRecordedAt))}`);
+ else lines.push('进度未核实');
+ return lines.map(line=>`<small class="note">${escape(line)}</small>`).join('');
+}
+
 /**
  * The generation-record page: a 语言 · 图片 · 视频 switch, totals for the chosen range, filters and one row per model
  * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
@@ -317,16 +351,17 @@ export function recordsBody({base,totals,spend=null,filters,filter=null,options,
 <a class="stat" href="${escape(link({status:''}))}"><span class="sl">任务 · ${number(totals.people)} 人</span><span class="sv">${number(totals.jobs)}</span></a>
 <a class="stat" href="${escape(link({status:'failed'}))}"><span class="sl">失败</span><span class="sv${totals.failed?' bad':''}">${number(totals.failed)}</span></a>
 <a class="stat" href="${escape(link({status:'active'}))}"><span class="sl">进行中</span><span class="sv">${number(totals.active)}</span></a>`;
-  columns='<div class="row rec job th"><span>时间</span><span>人</span><span>项目</span><span>模型</span><span style="text-align:right">花费</span><span></span></div>';
+  columns='<div class="row rec job th"><span>时间</span><span>人</span><span>项目</span><span>模型</span><span style="text-align:right">花费</span><span>状态与记录</span></div>';
   lines=rows.map(row=>{
-   const [state,label]=JOB_STATE[row.status]??['off',row.status],priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced',micros=exactMicros(row);
+   const observed=generationObservation(row),facts={...row,...observed,progress:observed.progress};
+   const [state,oldLabel]=JOB_STATE[row.status]??['off',row.status],label=generationStatusText(facts,oldLabel),priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced',micros=exactMicros(row);
    const place=[row.episode?'第 '+number(row.episode)+' 集':'',PURPOSE[row.purpose]??''].filter(Boolean).join(' · ');
    return `<div class="row rec job" ${keyed(row,row.status==='queued'||row.status==='running')}><span class="two"><b class="tm" style="font-weight:400">${clock(row.started_at)}</b><span>${escape(day(row.started_at))}</span></span>
 ${who(row)}
-<span class="two"><b>${row.project?escape(row.project):'<span class="note" style="font-weight:400">没归项目</span>'}</b><span>${escape(place)||'&nbsp;'}</span></span>
+<span class="two"><b${row.project?` title="${escape(row.project)}"`:''}>${row.project?escape(row.project):'<span class="note" style="font-weight:400">没归项目</span>'}</b><span>${escape(place)||'&nbsp;'}</span></span>
 <span class="two"><span class="l1"><span class="tag">${escape(row.provider)}</span><b>${escape(row.model)}</b>${JOB_NOTE[row.kind]?chip('teal',JOB_NOTE[row.kind]):''}</span><span title="${escape(row.prompt_preview??'')}">${escape(row.prompt_preview||'—')}</span></span>
 <span class="num${priced?'':' off'}">${priced?escape(micros===null?yuanOf(row.cost_fen):yuan(micros/MICROS_PER_YUAN))+(row.cost_state==='exact'?'':'<span class="est">估</span>'):'—'}</span>
-${pill(state,label)}</div>`;
+<span class="record-state">${pill(state,label)}${recordObservationLines(facts)}</span></div>`;
   });
  }else{
   // Chat costs money (owner 12-04), but a request record carries only its tokens; the money is the ledger's, for the same
@@ -354,13 +389,14 @@ ${pill(state,label)}</div>`;
  const filtered=!!(filters.status||filters.provider||filters.model||filter?.active);
  const empty=filtered?`<span class="note">当前筛选下没有生成记录，<a class="t" href="${escape(base+'/records?'+query({before:null,status:'',provider:'',model:'',dept:null,group:null,person:null,department:null,page:null}))}">清除筛选</a>看全部</span>`
   :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
- return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
+ return `<style>.records-stats .sv{color:var(--ink);transition:none}.records-stats .sv.bad{color:var(--danger)}</style>${jobs?RECORD_JOB_STYLE:''}<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/service-status')}">服务状态</a><a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
-<div class="stats${jobs?'':' s5'}" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
+<div class="stats records-stats${jobs?'':' s5'}" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
-<div class="card" id="list"><div class="tw">${columns}
+${jobs?'<p class="note records-job-help">服务方信息为最近记录，非实时；时间由平台记录，按北京时间（UTC+8）显示。服务方时间未知。</p>':''}
+<div class="card" id="list"><div class="tw${jobs?' records-jobs':''}">${columns}
 <div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):`<div class="row" style="grid-template-columns:1fr" data-live-empty>${empty}</div>`}</div></div>
 ${paging?pager({page:paging.number,pages:paging.pages,href:number=>base+'/records?'+query({before:null,page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
-<p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${escape(time(exportedAt))}</p>`;
+<p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${jobs?'最近同步：':''}${escape(time(exportedAt))}</p>`;
 }

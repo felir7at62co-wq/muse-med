@@ -218,7 +218,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    if(['failed','cancelled','canceled','expired'].includes(raw))return {state:'failed',...code?{errorCode:code}:{},...tokens===undefined?{}:{tokens}};
    if(raw==='queued'||raw==='running'){
     const conflict=value.success===false||value.error||(value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId);
-    return conflict?{state:raw,unconfirmed:true}:{state:raw};
+    return conflict?{state:raw,unconfirmed:true}:{state:raw,...Number.isFinite(value.progress)&&value.progress>=0&&value.progress<=1?{progress:value.progress}:{}};
    }
    throw new JubianGenError('bad_response',{status:200});
   },

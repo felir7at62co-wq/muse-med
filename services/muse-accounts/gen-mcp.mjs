@@ -39,11 +39,14 @@ const SERVER_INFO=Object.freeze({name:'muse-gen',title:'Muse 生成服务',versi
 /** The working method every client gets with the tool list. Clients cut long instructions (Claude Code at 4096 characters), so this stays short. */
 export const INSTRUCTIONS=[
  '这是 Muse 生成服务（出图、出视频）的门。你是某个人用飞书登录后连上来的，查到的都是这个人自己的东西。',
+ '',
  '现在开放的都是只读工具，不花钱：',
  '- gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。',
  '- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。',
  '- account_balance：余额和本月额度。',
+ '',
  '钱的单位：名字以 _fen 结尾的是分，yuan 或 yuan_per_unit 是元。任务的 cost.state：estimated 是估算，exact 是已结算，unpriced 是没有价格，refunded 是已退回。',
+ '',
  '提交生成（出图、出视频）还没有在这个门上开放；用户要出图出视频，请他在 Muse 或管理台里做。',
 ].join('\n');
 
@@ -94,11 +97,13 @@ const TOOLS=[
  },
  {
   name:'gen_jobs',title:'我的生成任务',annotations:READ_ONLY,
-  description:'查这个人自己的生成任务，新的在前。每条有任务号 job_id、状态 state、模型、项目、花费 cost、出错原因 error、成品 outputs（成品编号和尺寸）。不填时间查最近 7 天，一次最多跨 31 天。结果里的 next 不为空时还有下一页，把它原样放进 cursor 再查。',
+  description:'查这个人自己的生成任务，新的在前。每条有任务号 job_id、状态 state、模型、项目、花费 cost、出错原因 error、成品 outputs（成品编号和尺寸）。常规查询不填时间查最近 7 天，一次最多跨 31 天。结果里的 next 不为空时还有下一页，把它原样放进 cursor 再查。已登记的本人项目视频也可按项目编号和原号批量回读状态、进度与归属，不受时间窗口限制。',
   inputSchema:{type:'object',additionalProperties:false,properties:{
    state:{type:'string',enum:JOB_STATES,description:'只看一种状态：queued、running、done、failed、canceled、uncertain'},
    kind:{type:'string',enum:JOB_KINDS,description:'只看一类：image、video、upscale 或 erase'},
    project:{type:'string',maxLength:100,description:'只看一个项目，填项目名，最多 100 个字'},
+   project_id:{type:'string',maxLength:19,description:'批量核本人视频片段时填已有项目编号 pj_…，须同时给 ids 和 kind:video，不与其他筛选混用'},
+   ids:{type:'string',maxLength:1399,description:'批量核已有本人视频片段的 1–50 个 gj_… 原号，用逗号分隔，重复号去重；须有 project_id 和 kind:video；不返回无权或归属未核的原单'},
    q:{type:'string',maxLength:50,description:'在提示词开头里找这段字，最多 50 个字'},
    from:{type:'string',maxLength:40,description:'开始时间，带时区，例如 2026-12-01T00:00:00+08:00'},
    to:{type:'string',maxLength:40,description:'结束时间，带时区，例如 2026-12-11T23:59:59+08:00'},

@@ -1,0 +1,17 @@
+{
+  "running": {
+    "items": [{"job_id":"registered","kind":"video","state":"running","submission":"tracking","progress":0.45,"provider_observation":{"phase":"running","phase_recorded_at":1797163200000,"progress_recorded_at":1797163200000},"clip_target":{"project_id":"current","episode_id":"first","shot_ids":["one"]}}],
+    "next": null,
+    "window": null
+  },
+  "terminal": {
+    "items": [{"job_id":"registered","kind":"video","state":"done","clip_target":{"project_id":"current","episode_id":"first","shot_ids":["one"]}}],
+    "next": null,
+    "window": null
+  },
+  "queued": {
+    "items": [{"job_id":"registered","kind":"video","state":"queued","clip_target":{"project_id":"current","episode_id":"first","shot_ids":["one"]}}],
+    "next": null,
+    "window": null
+  }
+}
