@@ -1,10 +1,8 @@
 /**
  * A drama's 资产 tab. Above the assets, how far making them has come: the script, Muse reading it, the assets it took out
- * with their prompts, and their pictures (made, being made, waiting, not come out). The assets show by kind as cards, or
- * as a list with their prompts; one asset is open beside them with its versions, 加入资产库, the place for its next picture
- * (画幅, 提示词, 参考图, 生成 with the price) and the shots that use it. 生成, 上传 and 用这一版 stay disabled until the gateway keeps
- * which asset and version each picture is.
- * No script of its own: tabs, assets, versions and the view are links, and the reference picker is a popover of checkboxes.
+ * with their prompts, and their pictures. The editor holds the open asset, its versions, library action, shot usage and
+ * next picture settings. The asset list on its right can be resized. Muse's embedded asset card shows the project's
+ * current pictures across categories, with a full picture when one is selected.
  */
 import {escape,number,seg} from '../html.mjs';
 import {categorySelect} from './asset-library.mjs';
@@ -36,6 +34,19 @@ export function assetView(shelf,{kind=null,key=null,version=null}={}){
 const inUse=entry=>entry.versions.find(made=>made.n===entry.picked)?.ref;
 
 /**
+ * Select the current project pictures for the embedded Muse card.
+ * @param {ReturnType<typeof import('../project-view.mjs').assetShelf>} shelf The drama's assets visible to the viewer.
+ * @param {string|null} key The requested full picture's asset key.
+ * @returns {{items:typeof shelf,opened:typeof shelf[number]|undefined,thumbs:string[],fulls:string[]}}
+ * The rendered items and the references to sign.
+ */
+export function assetGalleryView(shelf,key){
+ const items=shelf.filter(item=>inUse(item));
+ const opened=items.find(item=>item.key===key);
+ return {items,opened,thumbs:items.map(inUse),fulls:opened?[inUse(opened)]:[]};
+}
+
+/**
  * Pictures the open asset's next picture may take as references: its own picture in use, the pictures in use of the
  * drama's other assets, then the asset library's pictures that came from generation (`go_` references).
  * @param {object[]} shelf The drama's assets.
@@ -55,6 +66,23 @@ export function refChoices(shelf,item,library){
 const picture=(link,empty)=>link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:escape(empty);
 const emptyWord=state=>state==='making'?'出图中':state==='failed'?'没出来':'还没图';
 const badgeOf=(entry,waiting)=>entry.state==='making'?'<em>出图中</em>':entry.state==='failed'?'<em class="bad">没出来</em>':entry.state==='none'&&waiting?'<em class="wait">排队</em>':'';
+
+/**
+ * Render the project pictures in Muse's embedded card.
+ * @param {{base:string,name:string,view:ReturnType<typeof assetGalleryView>,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>}} data
+ * The project and its signed image links.
+ * @returns {string} The live gallery and its selected picture, if available.
+ */
+export function projectAssetGallery({base,name,view,thumbs,fulls}){
+ const cardUrl=(key)=>base+'/asset-card?'+new URLSearchParams({p:name,...key?{a:key}:{}});
+ const selected=view.opened;
+ const selectedPicture=selected&&(fulls.get(inUse(selected))??thumbs.get(inUse(selected)));
+ const tiles=view.items.map((item)=>`<a class="pa-c${item===selected?' sel':''}" href="${escape(cardUrl(item.key))}" data-key="${escape(item.key)}"><span class="pa-face">${picture(thumbs.get(inUse(item)),'图片暂不可用')}</span><span class="pa-m"><b>${escape(item.name)}</b><span>第 ${number(item.picked)} 版</span></span></a>`).join('');
+ return `<style>${PROJECT_ASSETS_CSS}</style><section class="pa-embed" data-live-part="cards" data-live="assets" data-live-every="10" aria-labelledby="pa-gallery-title">
+ <div class="pa-gallery-head"><h2 id="pa-gallery-title">项目图片资产</h2>${view.items.length?'<span>'+number(view.items.length)+' 张</span>':''}</div>
+ ${selected?`<figure class="pa-embed-view"><div class="pa-gallery-head"><figcaption>${escape(selected.name)}</figcaption><a class="btn" href="${escape(cardUrl())}">关闭预览</a></div><div class="pa-big">${picture(selectedPicture,'图片暂不可用')}</div></figure>`:''}
+ ${tiles?`<div class="pa-cards">${tiles}</div>`:'<p class="note">还没有项目图片</p>'}</section>`;
+}
 
 /**
  * The line above the assets: 剧本 → 读剧本 → 提取 → 出图, each step done, under way or not reached.
@@ -105,13 +133,19 @@ export function projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,pick=n
  const lines=list.map(entry=>{const ref=inUse(entry),badge=badgeOf(entry,waiting);
   return `<a class="pa-r${entry===item?' sel':''}" href="${escape(href(base,name,{k:kind,a:entry.key,l:'1'}))}" data-key="${escape(entry.key)}"><span class="pa-rt">${ref&&thumbs.get(ref)?picture(thumbs.get(ref),''):''}</span><span class="pa-rn"><b>${escape(entry.name)}</b>${used(entry)?`<small>用在 ${number(used(entry))} 镜</small>`:''}</span><span class="pa-rp">${escape(entry.prompt??'')}</span><span class="pa-rs">${badge||(entry.state==='done'?`<i class="pa-ok" aria-label="出了">${CHECK}</i>`:'')}</span></a>`;}).join('');
  const empty=shelf.length?'<p class="note">这一类还没有</p>':'<p class="note">还没有资产：在 Muse 里让它列出这部剧的资产，会出现在这里。</p>';
- return `<style>${PROJECT_ASSETS_CSS}</style><div data-live-part="cards" data-live="assets" data-live-every="10">
-<div class="pa-tool">${kinds}${swap}<span class="sp"></span>${flowLine({carded,flow,base,name})}</div>
+ return `<style>${PROJECT_ASSETS_CSS}</style><div class="pa-surface" data-asset-workbench><div data-live-part="cards" data-live="assets" data-live-every="10">
+<div class="pa-tool">${flowLine({carded,flow,base,name})}</div>
 ${notice?.text?`<p class="note" role="status"${notice.bad?' style="color:var(--danger)"':''}>${escape(notice.text)}</p>`:''}
-${list.length?`<div class="pa-grid">${rows?`<div class="pa-rows">${lines}</div>`:`<div class="pa-cards">${cards}</div>`}${panel({base,name,kind,item,version,opened,uses,thumbs,fulls,pick,gen,mode})}</div>`:empty}</div>`;
+<div class="pa-grid">
+${item?panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}):'<section class="pa-panel" data-key="panel"><h2>资产生成</h2><p class="note">选择一张资产卡开始</p></section>'}
+<div class="pa-divider" data-key="asset-divider" data-live-keep><input type="range" min="0" max="1" value="0" aria-label="调整项目资产栏宽度" aria-controls="pa-gallery"></div>
+<section class="pa-shelf" id="pa-gallery" data-key="gallery" aria-labelledby="pa-gallery-title">
+<h2 id="pa-gallery-title">项目资产</h2><div class="pa-shelf-controls">${kinds}${swap}</div>
+${list.length?(rows?`<div class="pa-rows">${lines}</div>`:`<div class="pa-cards">${cards}</div>`):empty}</section>
+</div></div></div>`;
 }
 
-function panel({base,name,kind,item,version,opened,uses,thumbs,fulls,pick,gen,mode}){
+function panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}){
  const word=SHELF_KINDS.find(([id])=>id===item.kind)?.[1]??'';
  const full=version?.ref?fulls.get(version.ref):null,big=version?.ref?full??thumbs.get(version.ref):null;
  const face=picture(big,emptyWord(version?.state==='done'?'none':version?.state??'none'));
@@ -120,8 +154,8 @@ function panel({base,name,kind,item,version,opened,uses,thumbs,fulls,pick,gen,mo
  const line=version&&version.state==='done'?`<div class="pa-line">${Number.isFinite(version.fen)?`<span>${fen(version.fen)}</span>`:''}${libraryForm(base,name,item,version,pick)}<span class="sp"></span>${version.n===item.picked?'<span class="pa-chip">在用</span>':item.kind!=='other'?'<button type="button" class="pa-use" disabled title="网关能记在用哪一版后接上">用这一版</button>':''}</div>`:'';
  const used=uses?.get(item.name)??[];
  const places=used.length?`<div class="pa-label">用在</div><div class="pa-uses">${used.map(use=>`<a href="${escape(base+'/workbench?'+new URLSearchParams({p:name,ep:String(use.episode)})+'#'+use.shot)}">第 ${number(use.episode)} 集 ${number(use.index)} 镜</a>`).join('')}</div>`:'';
- return `<aside class="pa-panel${opened?' open':''}" data-key="panel"><div class="pa-title"><b>${escape(item.name)}</b><span>${word}</span><span class="sp"></span><a class="pa-x" href="${escape(href(base,name,{k:kind,...mode}))}" aria-label="关上">×</a></div>
-${full?`<a class="pa-big" href="${escape(full.url)}" target="_blank" rel="noopener noreferrer">${face}</a>`:`<div class="pa-big">${face}</div>`}${versions}${why}${line}${genForm({item,thumbs,gen})}${places}</aside>`;
+ return `<section class="pa-panel" data-key="panel" aria-labelledby="pa-studio-title"><h2 id="pa-studio-title">资产生成</h2><div class="pa-title"><b>${escape(item.name)}</b><span>${word}</span></div>
+${full?`<a class="pa-big" href="${escape(full.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开${escape(item.name)}原图">${face}</a>`:`<div class="pa-big">${face}</div>`}${versions}${why}${line}${places}${genForm({item,thumbs,gen})}</section>`;
 }
 
 function libraryForm(base,name,item,version,pick){
@@ -161,13 +195,32 @@ export const PROJECT_ASSETS_CSS=`.seg small{margin-left:5px;font-size:inherit;op
 @keyframes pa-spin{to{transform:rotate(360deg)}}
 .pa-bar{width:72px;height:4px;border-radius:999px;background:var(--hover);overflow:hidden}.pa-bar i{display:block;height:100%;background:var(--green)}
 .pa-chip{font-size:12px;line-height:20px;padding:0 9px;border-radius:999px;background:var(--soft);color:var(--accent);text-decoration:none;white-space:nowrap}.pa-chip.bad{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}.pa-chip.mute{background:var(--hover);color:var(--ink2)}
-.pa-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
-.pa-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:12px}
+.pa-surface{--pa-gallery-width:max(176px,29%);--pa-divider-hit:20px;container:project-assets / inline-size}
+.pa-grid{display:grid;grid-template-columns:minmax(0,1fr) var(--pa-gallery-width)}
+.pa-grid h2,.pa-gallery-head h2{margin:0;font-size:15px;font-weight:500}
+.pa-shelf{grid-area:1/2;display:flex;flex-direction:column;gap:12px;min-width:0;padding-left:16px;container-type:inline-size}
+.pa-shelf-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pa-shelf-controls .seg{flex-wrap:wrap;max-width:100%}
+.pa-divider{position:relative;grid-area:1/2;justify-self:start;width:0;z-index:2}
+.pa-divider input{position:absolute;inset:0 auto 0 0;width:var(--pa-divider-hit);height:100%;transform:translateX(-50%);margin:0;opacity:0;touch-action:none;cursor:col-resize}
+.pa-divider::before{content:'';position:absolute;inset:0 auto 0 -1px;width:2px;pointer-events:none}
+.pa-divider:has(input:focus-visible)::before,.pa-surface[data-resizing] .pa-divider::before{background:var(--accent)}
+.pa-surface[data-resizing]{user-select:none}
+@media (hover:hover){.pa-divider:hover::before{background:var(--accent)}}
+.pa-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.pa-shelf .pa-cards{flex:1 0 auto;align-content:space-between}
+@container (min-width:318px){.pa-shelf .pa-cards{grid-template-columns:repeat(auto-fill,minmax(98px,1fr))}}
+.pa-embed .pa-cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,142px),1fr))}
+.pa-gallery-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.pa-gallery-head span{color:var(--ink2);font-size:12px}
+.pa-embed-view{margin:0 0 16px}
+.pa-embed-view .pa-gallery-head{justify-content:space-between}
+.pa-embed-view .pa-big{max-width:640px}
 .pa-c{display:flex;flex-direction:column;min-width:0;border:.5px solid var(--rim);border-radius:14px;background:var(--card);overflow:hidden;text-decoration:none;color:inherit}
 .pa-c:hover{border-color:var(--line2)}.pa-c.bad{border-color:color-mix(in srgb,var(--danger) 55%,transparent)}.pa-c.sel{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
-.pa-face,.pa-big{position:relative;display:grid;place-items:center;aspect-ratio:3/4;background:var(--hover);color:var(--ink2);font-size:12px;overflow:hidden}
+.pa-face,.pa-big{position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:var(--hover);color:var(--ink2);font-size:12px;overflow:hidden}
 .pa-face img,.pa-big img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.pa-pq{align-self:stretch;justify-self:stretch;padding:28px 10px 10px;font-size:11.5px;line-height:1.6;text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:8;-webkit-box-orient:vertical}
+.pa-pq{align-self:stretch;justify-self:stretch;padding:22px 8px 6px;font-size:12px;line-height:1.5;text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .pa-face em,.pa-rs em{position:absolute;left:6px;top:6px;font-style:normal;font-size:11px;line-height:18px;padding:0 7px;border-radius:6px;background:var(--accent);color:#fff;white-space:nowrap}.pa-face em.bad,.pa-rs em.bad{background:var(--danger)}.pa-face em.wait,.pa-rs em.wait{background:color-mix(in srgb,var(--ink) 45%,transparent)}
 .pa-m{display:flex;flex-direction:column;padding:8px 10px;min-width:0;min-height:52px}.pa-m b{font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pa-m span{font-size:12px;color:var(--ink2)}
 .pa-rows{display:flex;flex-direction:column;border:.5px solid var(--rim);border-radius:14px;background:var(--card);overflow:hidden}
@@ -176,18 +229,17 @@ export const PROJECT_ASSETS_CSS=`.seg small{margin-left:5px;font-size:inherit;op
 .pa-rn{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px}.pa-rn b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pa-rn small{font-size:12px;color:var(--ink2)}
 .pa-rp{font-size:13px;line-height:1.6;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pa-rs{justify-self:end}.pa-rs em{position:static;display:inline-block}.pa-ok{width:18px;height:18px;display:grid;place-items:center;border-radius:50%;background:var(--green);color:#fff}
-.pa-panel{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;min-width:0;max-height:calc(100vh - 24px);overflow:auto;padding:16px;border:.5px solid var(--rim);border-radius:16px;background:var(--card);box-shadow:var(--shadow)}
+.pa-panel{display:flex;flex-direction:column;gap:10px;min-width:0;padding-right:16px;border-right:.5px solid var(--rim)}
 .pa-title{display:flex;align-items:center;gap:8px;min-width:0}.pa-title b{font-size:16px;min-width:0;overflow-wrap:anywhere}.pa-title>span{font-size:13px;color:var(--ink2);white-space:nowrap}
-.pa-x{display:none;width:28px;height:28px;place-items:center;border-radius:8px;color:var(--ink2);text-decoration:none;font-size:18px}.pa-x:hover{background:var(--hover)}
-.pa-big{flex:none;height:260px;aspect-ratio:auto;border-radius:12px;text-decoration:none}
+.pa-big{flex:none;border-radius:12px;text-decoration:none}
 .pa-vs{flex:none;display:flex;gap:8px;overflow-x:auto;padding:1px}
 .pa-v{flex:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--ink2);text-decoration:none}
-.pa-v>span{display:grid;place-items:center;width:48px;height:62px;border-radius:9px;overflow:hidden;background:var(--hover);border:2px solid transparent}.pa-v img{width:100%;height:100%;object-fit:cover}
+.pa-v>span{display:grid;place-items:center;width:56px;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:var(--hover);border:2px solid transparent}.pa-v img{width:100%;height:100%;object-fit:contain}
 .pa-v.view>span{border-color:var(--ink2)}.pa-v.on{color:var(--accent);font-weight:600}.pa-v.on>span{border-color:var(--accent)}
 .pa-why{margin:0;font-size:12px;line-height:18px;color:var(--danger)}
 .pa-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:22px;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}.pa-in{font-size:12px}
 .pa-lib>summary{list-style:none;cursor:pointer;font-size:12px;color:var(--accent)}.pa-lib>summary::-webkit-details-marker{display:none}.pa-lib[open]{flex-basis:100%;order:3}.pa-lib form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pa-lib input[type=text],.pa-lib select{flex:1;min-width:120px;height:32px;padding:0 10px;border:.5px solid var(--line2);border-radius:9px;background:var(--main);color:var(--ink);font:inherit}
-.pa-gen{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:.5px solid var(--rim)}.pa-gf{display:flex;flex-direction:column;gap:8px}
+.pa-gen{display:flex;flex:1;flex-direction:column;gap:8px;padding-top:10px;border-top:.5px solid var(--rim)}.pa-gf{display:flex;flex-direction:column;gap:8px}
 .pa-go .btn:disabled,.pa-use:disabled{opacity:.5;cursor:default}.pa-use{height:24px;padding:0 10px;border:0;border-radius:999px;background:var(--hover);color:var(--ink2);font:inherit;font-size:12px}
 .pa-fl{width:38px;flex:none;font-size:12px;color:var(--ink2)}
 .pa-ar{display:flex;align-items:center;gap:10px}.pa-ar select{height:30px;padding:0 26px 0 10px;border:.5px solid var(--line2);border-radius:8px;background:var(--main);color:var(--ink);font:inherit;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -202,12 +254,16 @@ export const PROJECT_ASSETS_CSS=`.seg small{margin-left:5px;font-size:inherit;op
 .pa-pk{display:flex;flex-direction:column;gap:4px;font-size:12px;cursor:pointer}.pa-pk input{position:absolute;opacity:0;pointer-events:none}.pa-pk span{aspect-ratio:3/4;border-radius:9px;overflow:hidden;background:var(--hover);border:2px solid transparent}.pa-pk img{width:100%;height:100%;object-fit:cover}
 .pa-pk b{font-weight:400;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pa-pk:has(input:checked) span{border-color:var(--accent)}.pa-pk:has(input:focus-visible) span{outline:2px solid var(--accent);outline-offset:2px}
 .pa-pf{display:flex;justify-content:flex-end;margin-top:10px}
-.pa-go{display:flex;justify-content:flex-end}
+.pa-go{display:flex;justify-content:flex-end;margin-top:auto}
 .pa-label{margin-top:4px;font-size:12px;color:var(--ink2)}
 .pa-uses{display:flex;flex-wrap:wrap;gap:6px}.pa-uses a{font-size:12px;line-height:22px;padding:0 10px;border-radius:999px;background:var(--hover);color:inherit;text-decoration:none}.pa-uses a:hover{background:var(--active)}
 @media (prefers-reduced-motion:reduce){.pa-fs.cur>i{animation:none}}
 @media (max-width:1100px){.pa-flow{flex-wrap:wrap;row-gap:6px}}
-@media (max-width:760px){.pa-grid{grid-template-columns:1fr}.pa-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pa-panel{display:none}
-.pa-fs.done>span,.pa-fj{display:none}.pa-bar{width:56px}
-.pa-r{grid-template-columns:42px minmax(0,1fr) auto;gap:10px}.pa-rn{grid-column:2}.pa-rp{grid-column:2;grid-row:2}.pa-rs{grid-column:3;grid-row:1/3}.pa-rt{grid-row:1/3}
-.pa-panel.open{display:flex;position:fixed;inset:auto 0 0 0;z-index:21;max-height:84vh;border-radius:18px 18px 0 0;box-shadow:0 -12px 40px -8px rgba(0,0,0,.35)}.pa-x{display:grid}.pa-big{height:240px}}`;
+@container (max-width:399px){
+ .pa-r{grid-template-columns:38px minmax(0,1fr) auto;gap:4px 8px;padding:8px}.pa-rn{grid-column:2}.pa-rp{grid-column:2/-1;grid-row:2}.pa-rs{grid-column:3;grid-row:1}.pa-rt{grid-row:1/3}
+}
+@media (pointer:coarse){.pa-surface{--pa-divider-hit:44px}.pa-panel{padding-right:24px}.pa-shelf{padding-left:24px}}
+@container project-assets (max-width:559px){
+ .pa-grid{grid-template-columns:minmax(0,1fr);gap:18px}.pa-panel{grid-area:1/1;padding:0 0 16px;border-right:0;border-bottom:.5px solid var(--rim)}.pa-divider{display:none}
+ .pa-shelf{grid-area:2/1;padding-left:0}.pa-fs.done>span,.pa-fj{display:none}.pa-bar{width:56px}
+}`;

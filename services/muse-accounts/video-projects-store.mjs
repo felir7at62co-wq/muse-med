@@ -9,20 +9,33 @@
  * of each shot it covers that has none yet; a shot that already has one keeps it until someone chooses another. A 剧变 task someone started on
  * the 剧变 website is recorded by the gateway's 剧变 copy as an unmatched clip (`via: jubian_web`) with no shots and, when the
  * episode is unknown, no episode.
+ *
+ * An asset (owner 12-11: which version of an asset is in use is the gateway's) is one character, scene, prop or poster of a project,
+ * unique by category and name among the project's live assets. Each version is one picture with its trace, numbered from 1 per asset;
+ * versions are never deleted. A version that finishes `done` becomes the asset's picked version when it has none; after that only
+ * `chooseAssetVersion` changes it.
  */
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 
-const SCHEMA_VERSION=4;
+const SCHEMA_VERSION=5;
 /** Clip states. `uncertain` means a paid request may have reached the provider without a definite answer. */
 export const CLIP_STATES=Object.freeze(['queued','running','done','failed','uncertain']);
 /** Clip entrances: our gateway relay or the 剧变 platform. */
 export const CLIP_ENTRANCES=Object.freeze(['ours','jubian']);
 /** Cost states, as in the generation records. */
 export const COST_STATES=Object.freeze(['estimated','exact','unpriced','refunded']);
+/** Asset categories, as on Muse's asset card. */
+export const ASSET_CATEGORIES=Object.freeze(['character','scene','prop','poster']);
+/** Asset version states; `uncertain` as for clips. */
+export const ASSET_VERSION_STATES=Object.freeze(['making','done','failed','uncertain']);
+/** Where an asset version came from: generated for Muse or from the console, uploaded, or imported from Muse's own card. */
+export const ASSET_ENTRANCES=Object.freeze(['muse','console','upload','import']);
 const NEXT={queued:['running','done','failed','uncertain'],running:['done','failed','uncertain'],uncertain:['done','failed'],done:[],failed:[]};
-const LIMITS=Object.freeze({name:80,style:40,title:80,script:200000,prompt:8000,line:2000,ask:4000,reason:400,members:50,assets:20,shots:500,episodes:2000,clipShots:30});
+const VERSION_NEXT={making:['done','failed','uncertain'],uncertain:['done','failed'],done:[],failed:[]};
+const LIMITS=Object.freeze({name:80,style:40,title:80,script:200000,prompt:8000,line:2000,ask:4000,reason:400,members:50,assets:20,shots:500,episodes:2000,clipShots:30,
+ projectAssets:500,versions:200,files:16});
 const SHOT_PAGE_LIMIT=8;
 const SHOT_PAGE_CURSOR=/^(ep_[0-9a-f]{16})\.([1-9][0-9]*)\.([1-9][0-9]*)$/;
 
@@ -40,7 +53,10 @@ const refuse=(code,reason,status=400,extra)=>new VideoProjectError(code,status,r
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const parse=(text,fallback)=>{try{return JSON.parse(text);}catch{return fallback;}};
 const ACCOUNT=/^[A-Za-z0-9_.:@-]{1,128}$/;
-const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/};
+const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/,asset:/^as_[0-9a-f]{16}$/};
+// A version's picture: a generation output of our gateway, or a picture the knowledge base keeps (uploads).
+const PICTURE_REF=/^(?:go_[0-9a-f]{24}_[0-9]{1,2}|kb:kb\/assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.(?:png|jpg|webp))$/;
+const FILE_REF=/^[A-Za-z0-9_.:\/-]{1,200}$/;
 const newId=prefix=>prefix+'_'+randomBytes(8).toString('hex');
 
 /**
@@ -234,6 +250,20 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    try{db.exec('ALTER TABLE projects ADD COLUMN episode_count INTEGER;PRAGMA user_version=4;COMMIT;');}
    catch(error){db.exec('ROLLBACK');throw error;}
   }
+  // Version 5 adds assets and their versions; nothing earlier changes.
+  if(version<=4){
+   db.exec('BEGIN IMMEDIATE;');
+   try{db.exec(`CREATE TABLE assets(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),category TEXT NOT NULL,name TEXT NOT NULL,prompt TEXT,
+     ratio TEXT,model TEXT,base TEXT,allow_text INTEGER NOT NULL DEFAULT 0,picked INTEGER,rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+     deleted_at INTEGER);
+    CREATE UNIQUE INDEX assets_name ON assets(project_id,category,name) WHERE deleted_at IS NULL;
+    CREATE TABLE asset_versions(asset_id TEXT NOT NULL REFERENCES assets(id),n INTEGER NOT NULL,state TEXT NOT NULL,entrance TEXT NOT NULL,account TEXT NOT NULL,
+     job_id TEXT,ref TEXT,model TEXT,prompt TEXT,prompt_sha256 TEXT,files_json TEXT NOT NULL DEFAULT '[]',quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT,reason TEXT,
+     created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,finished_at INTEGER,PRIMARY KEY(asset_id,n)) WITHOUT ROWID;
+    CREATE UNIQUE INDEX asset_versions_job ON asset_versions(job_id) WHERE job_id IS NOT NULL;
+    PRAGMA user_version=5;COMMIT;`);}
+   catch(error){db.exec('ROLLBACK');throw error;}
+  }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
 
@@ -253,6 +283,13 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   assets:parse(row.assets_json,[]),ask:row.ask,quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,state:row.state,reason:row.reason,
   media:parse(row.media_json,null),seconds:row.seconds,created_at:row.created_at,updated_at:row.updated_at,finished_at:row.finished_at};
 
+ const versionView=row=>({n:row.n,state:row.state,entrance:row.entrance,account:row.account,job_id:row.job_id,ref:row.ref,model:row.model,prompt:row.prompt,
+  prompt_sha256:row.prompt_sha256,files:parse(row.files_json,[]),quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,reason:row.reason,
+  created_at:row.created_at,updated_at:row.updated_at,finished_at:row.finished_at});
+ const assetView=row=>row&&{id:row.id,project_id:row.project_id,category:row.category,name:row.name,prompt:row.prompt,ratio:row.ratio,model:row.model,base:row.base,
+  allow_text:row.allow_text===1,picked:row.picked,rev:row.rev,created_at:row.created_at,updated_at:row.updated_at,
+  versions:all('SELECT * FROM asset_versions WHERE asset_id=? ORDER BY n',row.id).map(versionView)};
+ const liveAsset=id=>{if(typeof id!=='string'||!ID.asset.test(id))throw refuse('not_found','没有这个资产',404);const row=one('SELECT * FROM assets WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这个资产',404);return row;};
  const liveProject=id=>{if(typeof id!=='string'||!ID.project.test(id))throw refuse('not_found','没有这个项目',404);const row=one('SELECT * FROM projects WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这个项目',404);return row;};
  const liveEpisode=id=>{if(typeof id!=='string'||!ID.episode.test(id))throw refuse('not_found','没有这一集',404);const row=one('SELECT * FROM episodes WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这一集',404);return row;};
  const liveShot=id=>{if(typeof id!=='string'||!ID.shot.test(id))throw refuse('not_found','没有这个镜头',404);const row=one('SELECT * FROM shots WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这个镜头',404);return row;};
@@ -320,6 +357,44 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
     prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),
     text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,
     text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false)]};
+ }
+
+ /** The editable fields of an asset, from `fields` over `row` (absent on create). */
+ function assetFields(fields,row,projectId){
+  const next={prompt:row?.prompt??null,ratio:row?.ratio??null,model:row?.model??null,base:row?.base??null,allow_text:row?.allow_text??0};
+  if('prompt' in fields)next.prompt=text(fields.prompt,'提示词',LIMITS.prompt);
+  if('ratio' in fields)next.ratio=text(fields.ratio,'比例',10);
+  if('model' in fields)next.model=text(fields.model,'模型',80);
+  if('allow_text' in fields){if(typeof fields.allow_text!=='boolean')throw refuse('invalid','allow_text 要是 true 或 false');next.allow_text=fields.allow_text?1:0;}
+  if('base' in fields){
+   const base=fields.base;
+   if(base!==null&&base!==undefined){
+    if(base===row?.id)throw refuse('invalid','主造型不能是它自己');
+    if(liveAsset(base).project_id!==projectId)throw refuse('invalid','主造型要是同一个项目里的资产');
+   }
+   next.base=base??null;
+  }
+  return next;
+ }
+ /** Validate an asset version and build its columns after `n`; nothing is written. */
+ function versionRow(input){
+  if(!ASSET_ENTRANCES.includes(input.entrance))throw refuse('invalid','入口要是 muse、console、upload 或 import');
+  if(typeof input.account!=='string'||!ACCOUNT.test(input.account))throw refuse('invalid','账号不对');
+  const generated=input.entrance==='muse'||input.entrance==='console';
+  if(generated!==(typeof input.job_id==='string'))throw refuse('invalid','出的图要有任务号，上传和导入的不要');
+  if(generated&&!/^gj_[0-9a-f]{8,64}$/.test(input.job_id))throw refuse('invalid','任务号不对');
+  const state=input.state??(generated?'making':'done');
+  if(!ASSET_VERSION_STATES.includes(state))throw refuse('invalid','状态不对');
+  if(!generated&&state!=='done')throw refuse('invalid','上传和导入的版本只能是 done');
+  const ref=input.ref??null;
+  if(ref!==null&&(typeof ref!=='string'||!PICTURE_REF.test(ref)))throw refuse('invalid','图片编号不对');
+  if(state==='done'&&ref===null)throw refuse('invalid','出好的版本要有图片编号');
+  if(input.entrance==='upload'&&!ref.startsWith('kb:')||input.entrance==='import'&&!ref.startsWith('go_'))throw refuse('invalid','上传的图存在知识库里，导入的图是我们网关出的');
+  const files=input.files===undefined||input.files===null?[]:input.files;
+  if(!Array.isArray(files)||files.length>LIMITS.files||files.some(file=>typeof file!=='string'||!FILE_REF.test(file)))throw refuse('invalid',`参考图最多 ${LIMITS.files} 张，每张写它的编号`);
+  const prompt=text(input.prompt,'提示词',LIMITS.prompt);
+  return [state,input.entrance,input.account,generated?input.job_id:null,ref,text(input.model,'模型',80),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
+   JSON.stringify(files),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,text(input.reason,'原因',LIMITS.reason)];
  }
 
  const api={
@@ -604,6 +679,133 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
     touchProject(row.project_id,time);
    });
    return clipView(one('SELECT * FROM clips WHERE id=?',id));
+  },
+  /**
+   * A project's live assets in the order they were made, each with all its versions.
+   * @param {string} projectId Project id.
+   * @returns {object[]} Assets.
+   */
+  listAssets(projectId){liveProject(projectId);return all('SELECT * FROM assets WHERE project_id=? AND deleted_at IS NULL ORDER BY created_at,id',projectId).map(assetView);},
+  /** @returns {object} One live asset with its versions. */
+  getAsset(id){return assetView(liveAsset(id));},
+  assetRow:liveAsset,
+  /**
+   * Make an asset, or answer the live one of the same category and name, so a retried request makes nothing twice.
+   * @param {{project_id:string, category:string, name:string, prompt?:string, ratio?:string, model?:string, base?:string|null, allow_text?:boolean}} input Fields.
+   * @returns {{asset:object, existed:boolean}} The asset and whether it was there already (its fields are then unchanged).
+   */
+  createAsset({project_id,category,name,...fields}){
+   const project=liveProject(project_id);
+   if(!ASSET_CATEGORIES.includes(category))throw refuse('invalid','类别要是 character、scene、prop 或 poster');
+   const clean=text(name,'资产名',LIMITS.name,true);
+   const taken=one('SELECT * FROM assets WHERE project_id=? AND category=? AND name=? AND deleted_at IS NULL',project.id,category,clean);
+   if(taken)return {asset:assetView(taken),existed:true};
+   if(one('SELECT COUNT(*) n FROM assets WHERE project_id=? AND deleted_at IS NULL',project.id).n>=LIMITS.projectAssets)throw refuse('too_many',`一个项目最多 ${LIMITS.projectAssets} 个资产`);
+   const next=assetFields(fields,undefined,project.id),id=newId('as'),time=now();
+   tx(()=>{run('INSERT INTO assets(id,project_id,category,name,prompt,ratio,model,base,allow_text,rev,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)',
+    id,project.id,category,clean,next.prompt,next.ratio,next.model,next.base,next.allow_text,time,time);touchProject(project.id,time);});
+   return {asset:api.getAsset(id),existed:false};
+  },
+  /** Change an asset's prompt, ratio, model, base or allow_text; its category and name stay. */
+  updateAsset(id,rev,fields){
+   const row=liveAsset(id);checkRev(row,rev,assetView);
+   const next=assetFields(fields,row,row.project_id),time=now();
+   tx(()=>{run('UPDATE assets SET prompt=?,ratio=?,model=?,base=?,allow_text=?,rev=rev+1,updated_at=? WHERE id=?',next.prompt,next.ratio,next.model,next.base,next.allow_text,time,id);touchProject(row.project_id,time);});
+   return api.getAsset(id);
+  },
+  /** Soft-delete an asset; its versions stay, and another asset may then take its name. */
+  deleteAsset(id,rev){
+   const row=liveAsset(id);checkRev(row,rev,assetView);const time=now();
+   tx(()=>{run('UPDATE assets SET deleted_at=?,updated_at=? WHERE id=?',time,time,id);run('UPDATE assets SET base=NULL,rev=rev+1,updated_at=? WHERE base=? AND deleted_at IS NULL',time,id);touchProject(row.project_id,time);});
+   return {id,deleted:true};
+  },
+  /** Make a finished version the one the asset uses. */
+  chooseAssetVersion(id,rev,n){
+   const row=liveAsset(id);checkRev(row,rev,assetView);
+   const version=Number.isSafeInteger(n)?one('SELECT state FROM asset_versions WHERE asset_id=? AND n=?',id,n):undefined;
+   if(!version)throw refuse('not_found','没有这一版',404);
+   if(version.state!=='done')throw refuse('not_done','这一版还没出好');
+   const time=now();
+   tx(()=>{run('UPDATE assets SET picked=?,rev=rev+1,updated_at=? WHERE id=?',n,time,id);touchProject(row.project_id,time);});
+   return api.getAsset(id);
+  },
+  /**
+   * Check that an account may add a version to an asset, before anything is charged.
+   * @param {{account:string, asset_id:string}} target Who and which asset.
+   * @returns {object} The asset.
+   */
+  checkAssetTarget({account,asset_id}){
+   const row=liveAsset(asset_id);
+   if(!mayWrite(liveProject(row.project_id),account))throw refuse('forbidden','你不能改这个项目',403);
+   if(one('SELECT COUNT(*) n FROM asset_versions WHERE asset_id=?',row.id).n>=LIMITS.versions)throw refuse('too_many',`一个资产最多 ${LIMITS.versions} 版`);
+   return assetView(row);
+  },
+  /** Check a version record exactly as {@link insertAssetVersion} would, without writing it. */
+  checkAssetVersion(input){api.checkAssetTarget(input);versionRow(input);},
+  /**
+   * Record a version: generated ones (`muse`, `console`) need the generation `job_id` and start `making`; `upload` and `import`
+   * are `done` with their picture. The version number is the next one of the asset, except an import keeps the `n` it was given
+   * on Muse's card when that number is free.
+   * @param {object} input `{asset_id, entrance, account, job_id?, ref?, n?, model?, prompt?, files?, quote_fen?, cost_fen?, cost_state?, state?, reason?, at?}`.
+   * @returns {object} The version, with `asset_id`.
+   */
+  insertAssetVersion(input){
+   const time=now();
+   try{
+    return tx(()=>{
+     const asset=api.checkAssetTarget(input),values=versionRow(input);
+     let n=one('SELECT COALESCE(MAX(n),0)+1 n FROM asset_versions WHERE asset_id=?',asset.id).n;
+     if(input.n!==undefined){
+      if(input.entrance!=='import'||!Number.isSafeInteger(input.n)||input.n<1||input.n>9999)throw refuse('invalid','只有导入能带版本号，要是 1–9999');
+      if(one('SELECT 1 FROM asset_versions WHERE asset_id=? AND n=?',asset.id,input.n))throw refuse('version_taken',`第 ${input.n} 版已经有了`,409);
+      n=input.n;
+     }
+     const at=input.entrance==='import'&&Number.isSafeInteger(input.at)&&input.at>0&&input.at<=time?input.at:time;
+     run(`INSERT INTO asset_versions(asset_id,n,state,entrance,account,job_id,ref,model,prompt,prompt_sha256,files_json,quote_fen,cost_fen,cost_state,reason,created_at,updated_at,finished_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,asset.id,n,...values,at,time,values[0]==='done'?at:null);
+     if(values[0]==='done')run('UPDATE assets SET picked=?,rev=rev+1,updated_at=? WHERE id=? AND picked IS NULL',n,time,asset.id);
+     touchProject(asset.project_id,time);
+     return {asset_id:asset.id,...versionView(one('SELECT * FROM asset_versions WHERE asset_id=? AND n=?',asset.id,n))};
+    });
+   }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('version_exists','这个任务已经有版本记录了',409);throw error;}
+  },
+  /** @returns {object|undefined} The version a generation job made, with `asset_id`. */
+  assetVersionByJob(jobId){const row=typeof jobId==='string'?one('SELECT * FROM asset_versions WHERE job_id=?',jobId):undefined;return row&&{asset_id:row.asset_id,...versionView(row)};},
+  /**
+   * Discard an unsubmitted version after the ledger refuses its hold.
+   * @param {string} jobId Generation job of the provisional version.
+   * @returns {boolean} Whether the version was removed.
+   */
+  discardProvisionalAssetVersion(jobId){return run("DELETE FROM asset_versions WHERE job_id=? AND state='making'",jobId).changes>0;},
+  /** @returns {Array<{asset_id:string,n:number,job_id:string,account:string,state:string}>} Generated versions without a definite outcome. */
+  pendingAssetVersions(){return all("SELECT asset_id,n,job_id,account,state FROM asset_versions WHERE state IN ('making','uncertain') AND job_id IS NOT NULL").map(row=>({...row}));},
+  /**
+   * Move a generated version forward: state, picture, reason and cost. States only move forward; a version that becomes `done`
+   * needs its picture and is picked when its asset has none.
+   * @param {string} jobId Generation job.
+   * @param {object} fields `{state?, ref?, reason?, cost_fen?, cost_state?}`.
+   * @returns {object} The updated version, with `asset_id`.
+   */
+  updateAssetVersion(jobId,fields){
+   const row=typeof jobId==='string'?one('SELECT * FROM asset_versions WHERE job_id=?',jobId):undefined;
+   if(!row)throw refuse('not_found','没有这一版',404);
+   const time=now(),next={state:row.state,ref:row.ref,reason:row.reason,cost_fen:row.cost_fen,cost_state:row.cost_state,finished_at:row.finished_at};
+   if(fields.state!==undefined&&fields.state!==row.state){
+    if(!VERSION_NEXT[row.state]?.includes(fields.state))throw refuse('invalid_state',`版本不能从 ${row.state} 变成 ${fields.state}`,409);
+    next.state=fields.state;if(['done','failed'].includes(fields.state))next.finished_at=time;
+   }
+   if('ref' in fields){if(fields.ref!==null&&(typeof fields.ref!=='string'||!fields.ref.startsWith('go_'+jobId.slice(3))||!PICTURE_REF.test(fields.ref)))throw refuse('invalid','版本的图要是它自己任务的出图');next.ref=fields.ref;}
+   if(next.state==='done'&&next.ref===null)throw refuse('invalid','出好的版本要有图片编号');
+   if('reason' in fields)next.reason=text(fields.reason,'原因',LIMITS.reason);
+   if('cost_fen' in fields)next.cost_fen=fenOf(fields.cost_fen,'花费');
+   if('cost_state' in fields){if(fields.cost_state!==null&&!COST_STATES.includes(fields.cost_state))throw refuse('invalid','花费状态不对');next.cost_state=fields.cost_state;}
+   tx(()=>{
+    run('UPDATE asset_versions SET state=?,ref=?,reason=?,cost_fen=?,cost_state=?,finished_at=?,updated_at=? WHERE asset_id=? AND n=?',
+     next.state,next.ref,next.reason,next.cost_fen,next.cost_state,next.finished_at,time,row.asset_id,row.n);
+    if(next.state==='done'&&row.state!=='done')run('UPDATE assets SET picked=?,rev=rev+1,updated_at=? WHERE id=? AND picked IS NULL AND deleted_at IS NULL',row.n,time,row.asset_id);
+    touchProject(one('SELECT project_id FROM assets WHERE id=?',row.asset_id).project_id,time);
+   });
+   return api.assetVersionByJob(jobId);
   },
   close(){db.close();},
  };

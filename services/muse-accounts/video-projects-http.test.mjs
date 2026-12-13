@@ -68,12 +68,12 @@ test('episode shot pages cover a large episode in order and reject stale or fore
 });
 
 /** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
-async function start(t,{sees=[],jubianLink,videoModels}={}){
+async function start(t,{sees=[],jubianLink,pictures,videoModels}={}){
  let clock=Date.now();
  const store=createVideoProjectStore(new DatabaseSync(':memory:'),{now:()=>++clock});
  const signed=[];
  const routes=createVideoProjectsHttp({store,viewers:{async canSee(viewer,owner){return viewer===owner||sees.some(([a,b])=>a===viewer&&b===owner);}},
-  presign:target=>{signed.push(target);return {url:'https://tos.test/'+target.key+'?sig=1',expires_at:99};},jubianLink,videoModels});
+  presign:target=>{signed.push(target);return {url:'https://tos.test/'+target.key+'?sig=1',expires_at:99};},jubianLink,pictures,videoModels});
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await routes.handle(req,res,{path,session:{id:req.headers['x-test-account']}})){res.writeHead(418);res.end();}
@@ -191,4 +191,69 @@ test('project defaults the video models cannot make are refused with the allowed
  assert.equal(kept.body.rev,1);assert.equal(kept.body.defaults.resolution,'1080p','a refused write stores nothing');
  const cleared=await call('amy','PATCH','projects/'+project.body.id,{rev:1,episode_count:null,defaults:{model:'fast',seconds:5,resolution:'720p',ratio:'9:16'}});
  assert.equal(cleared.status,200);assert.equal(cleared.body.episode_count,null);assert.equal(cleared.body.defaults.model,'fast');
+});
+
+const OUT='go_'+'a'.repeat(24)+'_0',THEIRS='go_'+'b'.repeat(24)+'_0',KEPT='kb:kb/assets/cd/'+'cd'.repeat(32)+'.png';
+/** Pictures as the gateway wires them: amy made OUT, bob made THEIRS, an upload is kept as KEPT unless it is not a picture. */
+function memoryPictures(){
+ const kept=[];
+ return {kept,owner:ref=>({[OUT]:'amy',[THEIRS]:'bob'})[ref],link:ref=>({url:'https://signed.test/'+ref,expires_at:77}),
+  async keep(bytes,account){if(bytes.toString()==='words')throw Object.assign(Error('no'),{status:415,code:'not_image'});kept.push([bytes.length,account]);return KEPT;}};
+}
+
+test('assets are made once by name, changed with the revision they read and chosen by people who may change the project; readers only read',async t=>{
+ const {call,store}=await start(t,{sees:[['lead','amy']],pictures:memoryPictures()});
+ const project=store.createProject({owner:'amy',name:'剧',members:['bob']});
+ const made=await call('amy','POST',`projects/${project.id}/assets`,{category:'character',name:'林晚',prompt:'长发',ratio:'2:3'});
+ assert.deepEqual([made.status,made.body.existed,made.body.name,made.body.rev],[201,false,'林晚',1]);
+ const again=await call('bob','POST',`projects/${project.id}/assets`,{category:'character',name:'林晚',prompt:'别的'});
+ assert.deepEqual([again.status,again.body.existed,again.body.id,again.body.prompt],[200,true,made.body.id,'长发'],'made again, the asset is answered as it is');
+ assert.equal((await call('lead','POST',`projects/${project.id}/assets`,{category:'prop',name:'刀'})).status,403,'a reader cannot add');
+ assert.equal((await call('stranger','GET',`projects/${project.id}/assets`)).status,404);
+ assert.deepEqual((await call('lead','GET',`projects/${project.id}/assets`)).body.assets.map(asset=>asset.name),['林晚']);
+ assert.equal((await call('amy','POST',`projects/${project.id}/assets`,{category:'character',name:'x',colour:'red'})).status,400,'a misspelt field is refused');
+ const id=made.body.id;
+ const changed=await call('bob','PATCH','assets/'+id,{rev:1,prompt:'短发'});
+ assert.deepEqual([changed.status,changed.body.prompt,changed.body.rev],[200,'短发',2]);
+ const stale=await call('amy','PATCH','assets/'+id,{rev:1,prompt:'卷发'});
+ assert.deepEqual([stale.status,stale.body.code,stale.body.current.prompt],[409,'stale','短发'],'the later writer gets the current asset back');
+ assert.equal((await call('lead','PATCH','assets/'+id,{rev:2,prompt:'x'})).status,403);
+ assert.equal((await call('amy','PATCH','assets/'+id,{rev:2,name:'改名'})).status,400,'category and name do not change');
+ store.insertAssetVersion({asset_id:id,entrance:'muse',account:'amy',job_id:'gj_'+'a'.repeat(24)});
+ store.updateAssetVersion('gj_'+'a'.repeat(24),{state:'done',ref:OUT});
+ store.insertAssetVersion({asset_id:id,entrance:'muse',account:'amy',job_id:'gj_'+'c'.repeat(24)});
+ const current=store.getAsset(id);
+ assert.equal((await call('amy','POST',`assets/${id}/choose`,{n:2,rev:current.rev})).body.code,'not_done');
+ const chosen=await call('bob','POST',`assets/${id}/choose`,{n:1,rev:current.rev});
+ assert.deepEqual([chosen.status,chosen.body.picked],[200,1]);
+ assert.equal((await call('lead','POST',`assets/${id}/choose`,{n:1,rev:chosen.body.rev})).status,403);
+ assert.equal((await call('lead','GET','assets/'+id)).body.versions.length,2);
+ assert.equal((await call('lead','DELETE','assets/'+id,{rev:chosen.body.rev})).status,403);
+ assert.equal((await call('amy','DELETE','assets/'+id,{rev:chosen.body.rev})).status,200);
+ assert.equal((await call('amy','GET','assets/'+id)).status,404);
+});
+
+test('an upload is kept privately as a finished version, an import takes only the caller\'s own finished picture, and a version\'s link is signed for its readers',async t=>{
+ const pictures=memoryPictures(),{call,store,port}=await start(t,{sees:[['lead','amy']],pictures});
+ const project=store.createProject({owner:'amy',name:'剧',members:['bob']});
+ const asset=store.createAsset({project_id:project.id,category:'scene',name:'婚房'}).asset;
+ const upload=async(account,bytes)=>{const res=await fetch(`http://127.0.0.1:${port}/api/muse/video-projects/assets/${asset.id}/versions/upload`,{method:'POST',headers:{'x-test-account':account,'content-type':'image/png'},body:bytes});return {status:res.status,body:await res.json()};};
+ const kept=await upload('bob',Buffer.from('png-bytes'));
+ assert.deepEqual([kept.status,kept.body.n,kept.body.entrance,kept.body.ref,kept.body.state,kept.body.account],[201,1,'upload',KEPT,'done','bob']);
+ assert.deepEqual(pictures.kept,[[9,'bob']]);
+ assert.deepEqual([(await upload('bob',Buffer.from('words'))).status,(await upload('lead',Buffer.from('png'))).status],[415,403]);
+ assert.equal((await call('amy','POST',`assets/${asset.id}/versions/import`,{n:5,ref:THEIRS})).body.code,'not_yours','another person\'s picture is not imported');
+ assert.equal((await call('amy','POST',`assets/${asset.id}/versions/import`,{n:5,ref:'go_'+'e'.repeat(24)+'_0'})).body.code,'not_yours','an unknown or unfinished picture is not imported');
+ const imported=await call('amy','POST',`assets/${asset.id}/versions/import`,{n:5,ref:OUT,at:1000,model:'gpt-image-2',cost_fen:20});
+ assert.deepEqual([imported.status,imported.body.n,imported.body.entrance,imported.body.created_at],[201,5,'import',1000]);
+ assert.equal((await call('amy','POST',`assets/${asset.id}/versions/import`,{n:5,ref:OUT})).status,409);
+ const media=await call('lead','GET',`assets/${asset.id}/versions/5/media`);
+ assert.deepEqual([media.status,media.body],[200,{url:'https://signed.test/'+OUT,expires_at:77}]);
+ assert.equal((await call('stranger','GET',`assets/${asset.id}/versions/5/media`)).status,404);
+ assert.equal((await call('lead','GET',`assets/${asset.id}/versions/9/media`)).status,404);
+ store.insertAssetVersion({asset_id:asset.id,entrance:'muse',account:'amy',job_id:'gj_'+'f'.repeat(24)});
+ assert.equal((await call('amy','GET',`assets/${asset.id}/versions/6/media`)).body.code,'not_ready');
+ const without=await start(t,{});
+ const other=without.store.createAsset({project_id:without.store.createProject({owner:'amy',name:'剧'}).id,category:'prop',name:'刀'}).asset;
+ assert.equal((await without.call('amy','POST',`assets/${other.id}/versions/import`,{ref:OUT})).status,503,'without the picture services nothing is imported');
 });

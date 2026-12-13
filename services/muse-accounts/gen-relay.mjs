@@ -36,6 +36,7 @@ const fallbackEntry=row=>({char_id:row.char_id,...row.fail_reason?{fail_reason:r
 const ESTIMATE_PORTRAITS=100;
 const TEXT={
  clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
+ assetNotRecorded:'资产版本记录没写上，这次没有出图，也没有扣钱',
  jobNotRecorded:'任务记录没写上，这次没有生成，也没有扣钱',
  notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',
  modelUnavailable:'这个模型现在不能用',
@@ -48,6 +49,7 @@ const TEXT={
 };
 const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
 const GEN_ADMISSION_FAILED=Object.freeze({...CLIP_ADMISSION_FAILED,error_text:TEXT.jobNotRecorded});
+const ASSET_ADMISSION_FAILED=Object.freeze({...CLIP_ADMISSION_FAILED,error_text:TEXT.assetNotRecorded});
 /** Optional record label: what an output is for (the console groups project pages by it). */
 const PURPOSES=Object.freeze(['asset','shot','poster','other']);
 /** What a failed named-image job stored before 12-06; read back as TEXT.modelUnavailable, since those jobs kept no reason. */
@@ -314,7 +316,7 @@ const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
-const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','expected_quote_fen','confirm_portrait_fallback','receipt_only']);
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip','asset','expected_quote_fen','confirm_portrait_fallback','receipt_only']);
 const generationIdentity=(kind,fields)=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
 
 function text(value,{max,required,name}){
@@ -387,6 +389,13 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  const hex=()=>random(12).toString('hex');
  const jitter=()=>Math.floor(Math.random()*limits.pollJitterMs);
  const track=promise=>{inflight.add(promise);promise.finally(()=>inflight.delete(promise));return promise;};
+ // A picture of a completed image job: its account and storage key (the relay's `imageOutput`).
+ const imageOutputOf=ref=>{
+  if(typeof ref!=='string'||!/^go_[0-9a-f]{24}_[0-9]{1,2}$/.test(ref))return undefined;
+  const row=store.get('gj_'+ref.slice(3,27));
+  const found=row?.kind==='image'&&row.status==='done'?parse(row.outputs_json,[]).find(item=>item.ref===ref):undefined;
+  return found&&!found.gone?{account:row.account_id,key:found.key}:undefined;
+ };
  const configured=kind=>kind==='image'||kind==='video'?!!tos&&!!jubian?.configured():!!tos&&!!mediakit;
 
  // ---- channel state (memory only) ----
@@ -603,6 +612,28 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     ...typeof value.ask==='string'?{ask:value.ask}:{},...Array.isArray(value.assets)?{assets:value.assets}:{}};
   }catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
  }
+ /** Where an image job's picture goes: a version of an asset the caller may change. */
+ function assetTarget(value,session){
+  if(!videoProjects)throw invalid('视频项目还没开，不能把图记到资产上');
+  if(!plain(value))throw invalid('asset 要是对象');
+  for(const key of Object.keys(value))if(!['asset_id','via'].includes(key))throw invalid(`asset 里没有 ${key}`);
+  if(value.via!==undefined&&!['muse','console'].includes(value.via))throw invalid('asset.via 要是 muse 或 console');
+  try{videoProjects.checkAssetTarget({account:session.id,asset_id:value.asset_id});return {asset_id:value.asset_id,via:value.via??'muse'};}
+  catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
+ }
+ /** Move the asset version of a finished image job to the job's outcome; a failure here never fails the job. */
+ function syncFinishedVersion(jobId,fields){
+  if(!videoProjects)return;
+  try{
+   if(!videoProjects.assetVersionByJob(jobId))return;
+   const outputs=parse(fields.outputs_json??'[]',[]),output=Array.isArray(outputs)?outputs.find(item=>item?.kind==='image'&&!item.gone):undefined;
+   if(fields.status==='done'&&!output?.ref){console.error('[muse-video-projects] completed job '+jobId+' has no recorded image output');return;}
+   const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
+   videoProjects.updateAssetVersion(jobId,{state,reason:state==='done'?null:fields.error_text??'没有出结果',...state==='done'?{ref:output.ref}:{},
+    ...fields.cost_fen===null||Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
+    ...['estimated','exact','unpriced','refunded'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{}});
+  }catch(error){console.error(`[muse-video-projects] asset version of job ${jobId} was not updated: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+ }
  /** Move the clip of a video job forward; a failure here never fails the job. */
  function clipUpdate(jobId,fields){
   if(!videoProjects)return;
@@ -613,13 +644,15 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!plain(body))throw invalid('请求体要是 JSON 对象');
   const base=common(body,{quote});
   if(kind==='image'){
-   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','resolution','count','based_on','carded']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','resolution','count','based_on','carded','asset']);
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const requested=body.model===undefined?IMAGE_LOGICAL:body.model;
    if(typeof requested!=='string'||requested!==IMAGE_LOGICAL&&!models.image.models.has(requested))throw invalid('没有这个出图模型');
    const ratio=body.ratio??'1:1',resolution=body.resolution??'1K',count=body.count??1;
    if(!RATIOS.includes(ratio))throw invalid('比例不对');if(!IMAGE_RESOLUTIONS.includes(resolution))throw invalid('resolution 要是 1K、2K 或 4K');
    if(!Number.isSafeInteger(count)||count<1||count>4)throw invalid('count 要是 1–4');
+   if(body.asset!==undefined&&count!==1)throw invalid('记到资产上的出图一次只出 1 张');
+   const asset=body.asset===undefined?undefined:assetTarget(body.asset,session);
    const refs=await resolveRefs(body.refs,session,'image',8);
    if(body.based_on!==undefined){if(refs.some(ref=>ref.ref===body.based_on))throw invalid('based_on 和参考图重复了');refs.unshift(await resolveRef(body.based_on,session,'image'));}
    const refBytes=refs.reduce((sum,ref)=>sum+ref.bytes,0);
@@ -635,7 +668,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    // A catalogue size is fixed at submit (the catalogue may change before the job runs) and quoted by its pixel count.
    const entry=models.image.models.get(first),spec=specFor(entry,ratio,resolution),pixels=spec.catalogued?pixelsOf(spec.size):undefined;
    const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length,ratio,pixels});
-   return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,
+   return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,...asset?{asset}:{},
     units:{images:count,requested_model:requested,...resolution==='1K'?{}:{resolution}},
     params:{prompt,ratio,resolution,...spec.size?{size:spec.size}:{},...pixels===undefined?{}:{pixels},count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
@@ -797,6 +830,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const ok=store.update(row.id,{...recorded,params_json:scrub(params),finished_at:at},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,final);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   if(ok&&row.kind==='video')syncFinishedClip(row.id,final);
+  if(ok&&row.kind==='image')syncFinishedVersion(row.id,final);
   if(ok){
    // One line per finished job with its time, so slow work can be told apart from a client that reads the result late.
    const took=from=>Number.isSafeInteger(from)?Math.round((at-from)/100)/10:null;
@@ -809,6 +843,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(releaseHold)credit?.genSettle(row,GEN_ADMISSION_FAILED);
   const clip=row.kind==='video'?videoProjects?.clipByJob(row.id):undefined;
   if(clip)videoProjects.updateClip(clip.id,{state:'failed',reason:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact'});
+  const version=row.kind==='image'?videoProjects?.assetVersionByJob(row.id):undefined;
+  if(version?.state==='making')videoProjects.updateAssetVersion(row.id,{state:'failed',reason:TEXT.assetNotRecorded,cost_fen:0,cost_state:'exact'});
   if(!store.update(row.id,{params_json:'{}'},['failed']))throw Error('Generation admission failure could not be recorded');
  }
  function failure(row,params,kind,{attempts=[],model=row.model}={}){
@@ -1104,10 +1140,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
    .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'&&key!=='expected_quote_fen'&&key!=='receipt_only'))))):[];
   const same=row=>row.params_hash===hash||legacy.includes(row.params_hash);
+  // A receipt names the asset version an image job makes.
+  const versionOf=jobId=>{const found=kind==='image'?videoProjects?.assetVersionByJob(jobId):undefined;return found?{asset:{asset_id:found.asset_id,n:found.n}}:{};};
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
    const existing=store.byRequest(session.id,requestId);
-   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
+   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status,...versionOf(existing.id)});return;}
   }
   if(body?.receipt_only===true)throw new HttpError(404,'receipt_missing','暂未查到已受理原单，请稍后核对；重新生成须重新报价后确认');
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
@@ -1120,6 +1158,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const clip=job.clip?{entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
    model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}}:undefined;
   if(clip)try{videoProjects.checkClip(clip);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
+  // Likewise an asset version: the picture of this job becomes the asset's next version.
+  const version=job.asset?{asset_id:job.asset.asset_id,entrance:job.asset.via,job_id:id,account:session.id,prompt:job.prompt,model:job.model,
+   files:job.params.refs.map(ref=>ref.ref),quote_fen:job.quote.fen}:undefined;
+  if(version)try{videoProjects.checkAssetVersion(version);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
   const hold=()=>credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,
    labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{},price_version:job.quote.version}});
   const quotaError=refused=>new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
@@ -1128,8 +1170,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const row={id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
-   ...clip?CLIP_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,params_json:clip?'{"clip_admission_pending":true}':'{"admission_pending":true}'};
-  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+   ...clip?CLIP_ADMISSION_FAILED:version?ASSET_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,
+   params_json:clip?'{"clip_admission_pending":true}':version?'{"asset_admission_pending":true}':'{"admission_pending":true}'};
+  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status,...versionOf(existing.id)});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   if(clip){
    try{videoProjects.insertClip(clip);}catch(error){
     console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
@@ -1137,22 +1180,29 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
    }
   }
+  if(version){
+   try{videoProjects.insertAssetVersion(version);}catch(error){
+    console.error(`[muse-video-projects] asset version of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
+    failAdmission(row,{releaseHold:false});
+    throw new HttpError(500,'asset_not_recorded',TEXT.assetNotRecorded);
+   }
+  }
   let refused;
   try{
    refused=hold();
    if(refused){
-    if(clip&&!videoProjects.discardProvisionalOurClip(id)||!store.discardAdmission(id))throw Error('Refused generation admission could not be removed');
+    if(clip&&!videoProjects.discardProvisionalOurClip(id)||version&&!videoProjects.discardProvisionalAssetVersion(id)||!store.discardAdmission(id))throw Error('Refused generation admission could not be removed');
    }else if(!store.update(id,{...task,error_kind:null,error_text:null,finished_at:null},['failed'])){
     throw Error('Generation admission could not be completed');
    }
   }catch(error){
    console.error(`[muse-gen] admission of job ${id} failed; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
    failAdmission(row,{releaseHold:!refused});
-   throw new HttpError(500,clip?'clip_not_recorded':'job_not_recorded',clip?TEXT.clipNotRecorded:TEXT.jobNotRecorded);
+   throw new HttpError(500,clip?'clip_not_recorded':version?'asset_not_recorded':'job_not_recorded',clip?TEXT.clipNotRecorded:version?TEXT.assetNotRecorded:TEXT.jobNotRecorded);
   }
   if(refused)throw quotaError(refused);
   enqueue({id,kind,account_id:session.id});pump();
-  answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
+  answer(202,{job_id:id,request_id:job.requestId,state:'queued',...versionOf(id)});
  }
  /** Workbench video quotes include the last same-account/content/target admission, even when its clip was not recorded. Quoting never reserves money. */
  async function quote(kind,req,session,answer){
@@ -1388,6 +1438,22 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    */
   videoModels(){return [...models.video.models.values()].map(entry=>({id:entry.id,durations:[...entry.durations],resolutions:[...entry.resolutions],ratios:[...entry.ratios]}));},
   /**
+   * A picture made by a completed image job, for an asset version (video-projects-http.mjs): who made it and where it is stored.
+   * @param {string} ref A `go_` output ref.
+   * @returns {{account:string, key:string}|undefined} The job's account and the storage key, or undefined for another kind, an unfinished
+   *   job, an unknown ref or a removed file.
+   */
+  imageOutput:imageOutputOf,
+  /**
+   * Sign a picture made by a completed image job for a reader the caller has already let read the asset it belongs to.
+   * @param {string} ref A `go_` output ref.
+   * @returns {{url:string, expires_at:number}|undefined} An hour's link, or undefined for anything {@link imageOutput} does not find or without storage.
+   */
+  presignImage(ref){
+   const found=tos?imageOutputOf(ref):undefined;
+   return found&&{url:tos.presignGet(found.key,{expiresSec:3600}),expires_at:now()+3600000};
+  },
+  /**
    * Sign a stored output of a completed video job for a reader who has project access.
    * @param {{key:string, jobId:string, account:string}} target The clip's recorded storage key, generation job and account.
    * @returns {{url:string, expires_at:number}|undefined} The link, or undefined for any other key or without storage.
@@ -1398,7 +1464,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(row?.kind!=='video'||row.status!=='done'||row.account_id!==account||!parse(row.outputs_json??'[]',[]).some(output=>output?.key===key))return undefined;
    return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};
   },
-  /** Recover jobs, settle held final costs and restore our unfinished clips before starting generation.
+  /** Recover jobs, settle held final costs and restore our unfinished clips and asset versions before starting generation.
    * Clip write failures remain logged and retry on authorized job/receipt reads or startup, without settling or copying again. A ledger failure prevents dispatch.
    * @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts.
    * @throws {Error} Job or ledger recovery fails.
@@ -1416,6 +1482,16 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
      continue;
     }
     reconcileFinishedClip(row,clip);
+   }
+   for(const version of videoProjects?.pendingAssetVersions()??[]){
+    const row=store.get(version.job_id);
+    if(!row||row.kind!=='image'||row.account_id!==version.account){
+     console.error('[muse-video-projects] asset version of job '+version.job_id+' recovery skipped a missing or mismatched job');
+     continue;
+    }
+    if(parse(row.params_json,{}).asset_admission_pending===true)continue;
+    if(row.status==='uncertain'&&version.state==='uncertain')continue;
+    if(['done','failed','canceled','uncertain'].includes(row.status))syncFinishedVersion(row.id,row);
    }
    const queued=store.queued(2*limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask();for(const row of running)watch(row,jitter());

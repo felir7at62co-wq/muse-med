@@ -88,7 +88,7 @@ import {projectPeople} from './project-people.mjs';
 import {projectNewForm,PROJECT_FORM_CSS} from './pages/project-new.mjs';
 import {projectCardsBody,projectCardsHref} from './pages/project-cards.mjs';
 import {projectHead,projectTabHref} from './pages/project-head.mjs';
-import {assetView,projectAssetsPage,refChoices} from './pages/project-assets.mjs';
+import {assetGalleryView,assetView,projectAssetGallery,projectAssetsPage,refChoices} from './pages/project-assets.mjs';
 import {projectDeliveryPage} from './pages/project-delivery.mjs';
 import {assetLibraryBody,assetNotice} from './pages/asset-library.mjs';
 import {openAssetLibraryFile} from './asset-library-file.mjs';
@@ -141,6 +141,7 @@ const DELIVERY=readFileSync(new URL('./assets/delivery.js',import.meta.url)),DEL
 const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url)),TASK_TABLE_VERSION=createHash('sha256').update(TASK_TABLE).digest('hex').slice(0,10);
 const PROJECT_SCRIPT=readFileSync(new URL('./assets/project.js',import.meta.url)),PROJECT_SCRIPT_VERSION=createHash('sha256').update(PROJECT_SCRIPT).digest('hex').slice(0,10);
 const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
+const PROJECT_ASSETS_SCRIPT=readFileSync(new URL('./assets/project-assets.js',import.meta.url)),PROJECT_ASSETS_VERSION=createHash('sha256').update(PROJECT_ASSETS_SCRIPT).digest('hex').slice(0,10);
 const ASSET_RECORDS_PER_PAGE=60;
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
@@ -1718,16 +1719,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    return quote.fen;
   }catch(error){if(error?.name!=='SourceError')throw error;return null;}
  }
- // A drama's 资产 tab, at /assets?p=, at /project?p= (the drama's own address, which Feishu records link to; `below` is
- // their panel) and at /asset-card?p= (what Muse's asset cards open).
+ // A drama's 资产 tab at /assets?p= and /project?p=. Muse's /asset-card?p= embeds just the current pictures.
  async function projectAssetsView(res,ctx,url,{below=''}={}){
   const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
   if(!name)throw status('not_found',404);
   const partial=params.has('part'),row=projectRowOf(ctx,name),cards=assetCardsOf(state,{project:name,scope:projectScope(ctx)});
+  const galleryOnly=url.pathname===base+'/asset-card';
   // A card's own address opens before there is anything to list; the other two need a drama the viewer sees.
-  if(!row&&!cards.length&&url.pathname!==base+'/asset-card')throw status('not_found',404);
+  if(!row&&!cards.length&&!galleryOnly)throw status('not_found',404);
   const found=row?projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)}):null;
   const shelf=assetShelf({cards,viewer:ctx.me.id,pictures:found?.images.asset??[]});
+  if(galleryOnly){
+   const view=assetGalleryView(shelf,params.get('a'));
+   const [thumbs,fulls]=await Promise.all([workbenchSign(ctx,view.thumbs,'thumb'),workbenchSign(ctx,view.fulls,'full')]);
+   const body=()=>projectAssetGallery({base,name,view,thumbs,fulls});
+   if(partial){ownParts(res,ctx,url,body);return;}
+   picturePage(res,ctx,{active:'projects',title:name+' · 项目图片资产',body:body(),live:true});
+   return;
+  }
   const view=assetView(shelf,{kind:params.get('k'),key:params.get('a'),version:Number(params.get('v'))||null});
   const item=view.item,named=!!item&&item.kind!=='other';
   const choices=named?refChoices(shelf,item,generatedPictures(state)):[];
@@ -1739,7 +1748,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
    flow,list:params.get('l')==='1',gen:named?{quoteFen,choices}:null})+below;
   if(partial){ownParts(res,ctx,url,body);return;}
-  picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body(),live:true});
+  picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body()+`<script defer src="${escape(base)}/assets/project-assets.js?v=${PROJECT_ASSETS_VERSION}"></script>`,live:true});
  }
  // 交付 (owner 12-11): its files live on the gateway under the drama's video project, every version kept and one counting;
  // the console shows them and passes changes on. Bytes never pass through here: a browser uploads to the storage link the
@@ -2003,6 +2012,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/delivery.js'&&req.method==='GET'){send(res,200,DELIVERY,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===DELIVERY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===ASSET_LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/project-assets.js'&&req.method==='GET'){send(res,200,PROJECT_ASSETS_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_ASSETS_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';

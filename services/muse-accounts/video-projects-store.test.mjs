@@ -178,9 +178,10 @@ test('a version-1 file moves to the newest version without inventing source dura
    ('cl_000000000000000c','pj_0123456789abcdef','ep_0123456789abcdef','["sh_0123456789abcdef"]','ours','amy','muse',NULL,'queued',3,3);
   PRAGMA user_version=1;`);
  const store=createVideoProjectStore(db);
- assert.equal(db.prepare('PRAGMA user_version').get().user_version,4);
+ assert.equal(db.prepare('PRAGMA user_version').get().user_version,5);
  assert.equal(db.prepare('SELECT shot_seconds_json FROM clips').get().shot_seconds_json,null);
  assert.equal(store.getProject('pj_0123456789abcdef').episode_count,null);
+ assert.deepEqual(store.listAssets('pj_0123456789abcdef'),[],'the project has no assets yet');
  assert.equal(store.listClips({project_id:'pj_0123456789abcdef'}).length,3);
  assert.equal(store.clipByJubianTask(9001).id,'cl_000000000000000a','a task recorded twice keeps its first clip');
  const web=store.insertClip({entrance:'jubian',via:'jubian_web',account:'amy',project_id:'pj_0123456789abcdef',jubian:{task_id:9002}});
@@ -195,7 +196,7 @@ test('a new file is made at the newest version',async()=>{
   const store=await openVideoProjectStore(join(dir,'video-projects.sqlite'));
   store.close();
   const db=new DatabaseSync(join(dir,'video-projects.sqlite'));
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,4);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,5);db.close();
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -235,4 +236,79 @@ test('project defaults are values the named video model makes, or every video mo
  assert.deepEqual(checkVideoDefaults({seconds:3},undefined),{seconds:3},'without models only the general checks apply');
  assert.throws(()=>checkVideoDefaults({seconds:3.5},undefined),error=>error.extra.field==='seconds');
  assert.throws(()=>checkVideoDefaults({modle:'full'},MODELS),error=>error.code==='invalid');
+});
+
+const JOB='gj_'+'1'.repeat(24),JOB2='gj_'+'2'.repeat(24),KB='kb:kb/assets/ab/'+'ab'.repeat(32)+'.png';
+const out=(job,i=0)=>'go_'+job.slice(3)+'_'+i;
+
+test('assets: one live asset per category and name in a project, made again it is answered as it is, and writes carry the revision',()=>{
+ const store=fresh(),project=store.createProject({owner:'amy',name:'剧',members:['bob']});
+ const {asset,existed}=store.createAsset({project_id:project.id,category:'character',name:' 林晚 ',prompt:'长发，红风衣',ratio:'2:3',allow_text:false});
+ assert.deepEqual([existed,asset.name,asset.rev,asset.picked,asset.versions,asset.allow_text],[false,'林晚',1,null,[],false]);
+ const again=store.createAsset({project_id:project.id,category:'character',name:'林晚',prompt:'别的提示词'});
+ assert.deepEqual([again.existed,again.asset.id,again.asset.prompt],[true,asset.id,'长发，红风衣'],'a retried create changes nothing');
+ assert.notEqual(store.createAsset({project_id:project.id,category:'scene',name:'林晚'}).asset.id,asset.id,'another category is another asset');
+ const look=store.createAsset({project_id:project.id,category:'character',name:'林晚-婚纱',base:asset.id}).asset;
+ assert.equal(look.base,asset.id);
+ const changed=store.updateAsset(asset.id,1,{prompt:'短发',allow_text:true});
+ assert.deepEqual([changed.rev,changed.prompt,changed.allow_text,changed.ratio],[2,'短发',true,'2:3']);
+ assert.throws(()=>store.updateAsset(asset.id,1,{prompt:'x'}),error=>error.code==='stale'&&error.status===409&&error.extra.current.prompt==='短发');
+ refused(()=>store.updateAsset(asset.id,2,{base:asset.id}),'invalid');
+ const other=store.createAsset({project_id:store.createProject({owner:'amy',name:'别的剧'}).id,category:'prop',name:'刀'}).asset;
+ refused(()=>store.updateAsset(asset.id,2,{base:other.id}),'invalid');
+ refused(()=>store.createAsset({project_id:project.id,category:'person',name:'x'}),'invalid');
+ refused(()=>store.createAsset({project_id:project.id,category:'prop',name:'  '}),'invalid');
+ assert.deepEqual(store.listAssets(project.id).map(item=>item.name),['林晚','林晚','林晚-婚纱']);
+ store.deleteAsset(asset.id,2);
+ assert.equal(store.getAsset(look.id).base,null,'a look of a deleted asset has no base any more');
+ refused(()=>store.getAsset(asset.id),'not_found');
+ assert.equal(store.createAsset({project_id:project.id,category:'character',name:'林晚'}).existed,false,'a deleted asset frees its name');
+});
+
+test('asset versions are numbered per asset, move forward only, and the first finished one is picked until someone chooses another',()=>{
+ const store=fresh(),project=store.createProject({owner:'amy',name:'剧',members:['bob']});
+ const asset=store.createAsset({project_id:project.id,category:'character',name:'林晚'}).asset;
+ refused(()=>store.checkAssetVersion({asset_id:asset.id,entrance:'muse',account:'cat',job_id:JOB}),'forbidden');
+ store.checkAssetVersion({asset_id:asset.id,entrance:'console',account:'bob',job_id:JOB});
+ const first=store.insertAssetVersion({asset_id:asset.id,entrance:'muse',account:'amy',job_id:JOB,prompt:'长发',model:'gpt-image-2',files:['in_abc'],quote_fen:20});
+ assert.deepEqual([first.n,first.state,first.ref,first.files,first.quote_fen],[1,'making',null,['in_abc'],20]);
+ assert.match(first.prompt_sha256,/^[0-9a-f]{64}$/);
+ refused(()=>store.insertAssetVersion({asset_id:asset.id,entrance:'muse',account:'amy',job_id:JOB}),'version_exists');
+ const second=store.insertAssetVersion({asset_id:asset.id,entrance:'console',account:'bob',job_id:JOB2});
+ assert.equal(second.n,2);
+ refused(()=>store.chooseAssetVersion(asset.id,1,1),'not_done');
+ refused(()=>store.updateAssetVersion(JOB,{state:'done'}),'invalid');
+ refused(()=>store.updateAssetVersion(JOB,{state:'done',ref:out(JOB2)}),'invalid');
+ const done=store.updateAssetVersion(JOB2,{state:'done',ref:out(JOB2,1),cost_fen:20,cost_state:'exact'});
+ assert.deepEqual([done.state,done.ref,done.cost_fen,typeof done.finished_at],['done',out(JOB2,1),20,'number']);
+ assert.equal(store.getAsset(asset.id).picked,2,'the first finished version is picked');
+ store.updateAssetVersion(JOB,{state:'uncertain'});
+ store.updateAssetVersion(JOB,{state:'done',ref:out(JOB)});
+ refused(()=>store.updateAssetVersion(JOB,{state:'failed'}),'invalid_state');
+ assert.equal(store.getAsset(asset.id).picked,2,'a later finished version does not take over');
+ const rev=store.getAsset(asset.id).rev,chosen=store.chooseAssetVersion(asset.id,rev,1);
+ assert.deepEqual([chosen.picked,chosen.rev],[1,rev+1]);
+ refused(()=>store.chooseAssetVersion(asset.id,chosen.rev,9),'not_found');
+ assert.deepEqual(store.assetVersionByJob(JOB2),{asset_id:asset.id,...done},'a version is found by its job');
+ assert.deepEqual(store.pendingAssetVersions(),[]);
+});
+
+test('uploaded and imported versions are finished pictures; an import keeps its number from Muse\'s card, and a refused hold removes the provisional version',()=>{
+ const store=fresh(),project=store.createProject({owner:'amy',name:'剧'});
+ const asset=store.createAsset({project_id:project.id,category:'prop',name:'刀'}).asset;
+ const imported=store.insertAssetVersion({asset_id:asset.id,entrance:'import',account:'amy',n:3,ref:out(JOB),at:500,model:'gpt-image-2',quote_fen:20,cost_fen:20});
+ assert.deepEqual([imported.n,imported.state,imported.created_at,imported.finished_at],[3,'done',500,500]);
+ refused(()=>store.insertAssetVersion({asset_id:asset.id,entrance:'import',account:'amy',n:3,ref:out(JOB2)}),'version_taken');
+ const uploaded=store.insertAssetVersion({asset_id:asset.id,entrance:'upload',account:'amy',ref:KB});
+ assert.deepEqual([uploaded.n,uploaded.state,uploaded.job_id],[4,'done',null],'the next number follows the highest');
+ assert.equal(store.getAsset(asset.id).picked,3);
+ for(const bad of [{entrance:'upload',ref:out(JOB)},{entrance:'import',ref:KB},{entrance:'upload',ref:null},{entrance:'upload',ref:KB,job_id:JOB},{entrance:'muse',ref:out(JOB)},
+  {entrance:'muse',job_id:'job1'},{entrance:'import',ref:out(JOB),state:'making'},{entrance:'upload',ref:KB,n:1},{entrance:'other',ref:KB},{entrance:'upload',ref:'tos:x.png'},
+  {entrance:'upload',ref:KB,files:['a b']}])
+  refused(()=>store.insertAssetVersion({asset_id:asset.id,account:'amy',...bad}),'invalid');
+ const making=store.insertAssetVersion({asset_id:asset.id,entrance:'muse',account:'amy',job_id:JOB2});
+ assert.deepEqual(store.pendingAssetVersions(),[{asset_id:asset.id,n:making.n,job_id:JOB2,account:'amy',state:'making'}]);
+ assert.equal(store.discardProvisionalAssetVersion(JOB2),true);
+ assert.equal(store.discardProvisionalAssetVersion(JOB2),false);
+ assert.deepEqual(store.getAsset(asset.id).versions.map(version=>version.n),[3,4]);
 });

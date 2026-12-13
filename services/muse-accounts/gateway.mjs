@@ -790,7 +790,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
- if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput,videoModels:genRelay?.videoModels()});
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
@@ -861,6 +860,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    console.error(`[muse-kb-assets] ${kbAssetsHttp.prefix} is on (copies go to bucket ${kbAssetsConfig.bucket})`);
   }
  }catch(error){console.error('[muse-kb-assets] the asset routes are off: '+String(error?.message??'error').slice(0,160));}
+ // Asset versions show generated pictures through the relay and keep uploads through the asset routes.
+ if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:genRelay?.presignOutput,videoModels:genRelay?.videoModels(),pictures:genRelay&&{
+  owner:ref=>genRelay.imageOutput(ref)?.account,
+  link:ref=>ref.startsWith('kb:')?kbAssetsHttp?.link(ref.slice(3)):genRelay.presignImage(ref),
+  async keep(bytes,account){if(!kbAssetsHttp)throw Object.assign(Error('the asset routes are off'),{status:503,code:'storage_unavailable'});return 'kb:'+(await kbAssetsHttp.keepUpload(bytes,account)).key;},
+ }});
  const market=await loadMarket();
  // Shared voice registration needs only a private directory; an empty MUSE_VOICE_SLOTS_DIR disables it.
  const voiceSlotOptions=resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR:join(dirname(accountFile),'voice-slots'),...process.env});

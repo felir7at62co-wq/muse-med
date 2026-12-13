@@ -103,8 +103,8 @@ export function createDesktopLogin({publicOrigin,store,sessionStore,sessionTtlMs
     }
     html(res,200,loginPage(false,id,consent),{feishuForm:!!consent});return true;
    }
-   const issuer=a.feeIssuer?issuerView(a.feeIssuer):null,feeConsent=issuer?`<p>费用授权设备：${escape(issuer.deviceName)}</p><p>设备公钥指纹：<code>${escape(issuer.fingerprint)}</code></p><label><input type="checkbox" name="fee_issuer_consent" value="approve" required>允许此设备向 Muse 请求逐次费用授权。每次付费仍需单独确认，本次登记不会生成或扣费，也不授予无限额度。</label>`:'';
-   html(res,200,page('MUSE',`<h1>MUSE</h1><p>当前账号：${escape(s.account.username)}</p><p>请核对桌面端的设备码：<strong>${a.code}</strong>。仅在你本人发起登录时确认。</p><form action="/desktop-login" method="post"><input type="hidden" name="attempt" value="${id}">${feeConsent}<button name="decision" value="approve">确认登录此设备</button><button name="decision" value="deny" formnovalidate>取消</button></form>`,true));return true;
+   const issuer=a.feeIssuer?issuerView(a.feeIssuer):null,feeConsent=issuer?`<div class="desktop-login-fee"><p>费用授权设备：<span>${escape(issuer.deviceName)}</span></p><p>设备公钥指纹：<code>${escape(issuer.fingerprint)}</code></p><label><input type="checkbox" name="fee_issuer_consent" value="approve" required><span>允许此设备向 Muse 请求逐次费用授权。每次付费仍需单独确认，本次登记不会生成或扣费，也不授予无限额度。</span></label></div>`:'';
+   html(res,200,page('MUSE',`<div class="desktop-login-confirmation"><h1>MUSE</h1><p class="desktop-login-account">当前账号：<span>${escape(s.account.username)}</span></p><p class="desktop-login-code">请核对桌面端的设备码：<strong>${a.code}</strong><span>仅在你本人发起登录时确认。</span></p><form action="/desktop-login" method="post"><input type="hidden" name="attempt" value="${id}">${feeConsent}<div class="desktop-login-actions"><button name="decision" value="approve">确认登录此设备</button><button name="decision" value="deny" formnovalidate>取消</button></div></form></div>`,true));return true;
   }
   if(req.method!=='POST'){reply(res,405,'',{allow:'GET, POST'});return true;}
   if(!originOK(req,true)){reply(res,403);return true;}

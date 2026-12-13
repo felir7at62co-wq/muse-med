@@ -246,5 +246,19 @@ export async function openKbAssetsHttp({config,outputOf,createClient=createTosCl
    send(res,error.status,{error:error.code,...error.extra},error.extra.retry_after?{'retry-after':String(error.extra.retry_after)}:{});
   }
  }
- return {prefix:KB_ASSETS_PREFIX,handle,close:()=>db.close()};
+ /**
+  * Keep a picture a person uploaded to an asset (video-projects-http.mjs), as the `upload` route does, with the day's limits.
+  * @param {Buffer} bytes The picture.
+  * @param {string} account Who uploaded it.
+  * @returns {Promise<{key:string}>} Where it is kept.
+  * @throws {Error} With `status` and `code`: 415 `not_image`, 429 `daily_limit`, 502 `storage_unavailable`.
+  */
+ const keepUpload=(bytes,account)=>keep(bytes,{action:'upload',source:null,pickedBy:account,reason:null,via:'web'});
+ /**
+  * An hour's signed link to a kept picture, for a reader the caller has already let read it.
+  * @param {string} key A key under `kb/assets/`.
+  * @returns {{url:string,expires_at:number}|undefined} The link, or undefined for any other key.
+  */
+ const link=key=>ASSET_KEY.test(key)?sign(key,3600):undefined;
+ return {prefix:KB_ASSETS_PREFIX,handle,keepUpload,link,close:()=>db.close()};
 }

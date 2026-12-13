@@ -12,7 +12,7 @@ import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
  */
 export const ASSET_RATIOS=Object.freeze(['9:16','2:3','1:1','3:2','16:9']);
 /** The ratio a new picture of each kind starts with. */
-export const KIND_RATIO=Object.freeze({character:'2:3',scene:'9:16',prop:'1:1',poster:'2:3',other:'1:1'});
+export const KIND_RATIO=Object.freeze({character:'16:9',scene:'9:16',prop:'1:1',poster:'2:3',other:'1:1'});
 /** Longest prompt an asset card or the tab takes, in characters: the gateway's limit for an image prompt. */
 export const PROMPT_MAX=8000;
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

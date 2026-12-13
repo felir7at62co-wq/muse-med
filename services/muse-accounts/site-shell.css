@@ -236,3 +236,26 @@ body > main.site-main { max-width: var(--site-width); margin: 0 auto; padding: 3
   .page-account main.site-panel { padding: 20px 16px 32px; }
   .site-auth > main.auth { width: calc(100% - 32px); }
 }
+
+/* Desktop device approval keeps the code, account and optional fee consent in separate groups. */
+.site-auth .desktop-login-confirmation h1 { font-weight: 500; }
+.site-auth .desktop-login-confirmation .desktop-login-account { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 4px 6px; margin: 16px 0 0; }
+.site-auth .desktop-login-account span { min-width: 0; max-width: 100%; color: var(--site-text); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.site-auth .desktop-login-confirmation .desktop-login-code { margin: 24px 0 0; }
+.site-auth .desktop-login-code strong { display: block; margin: 12px 0; padding: 16px 8px; border: .5px solid var(--site-rim); border-radius: 10px; background: var(--site-subtle); color: var(--site-text); font: 500 30px/40px ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .12em; }
+.site-auth .desktop-login-code > span { display: block; }
+.site-auth .desktop-login-confirmation form { display: grid; gap: 24px; margin: 24px 0 0; }
+.site-auth .desktop-login-fee { display: grid; gap: 16px; padding-top: 20px; border-top: .5px solid var(--site-rim); text-align: left; }
+.site-auth .desktop-login-fee p { margin: 0; overflow-wrap: anywhere; }
+.site-auth .desktop-login-fee p > span, .site-auth .desktop-login-fee code { display: block; margin-top: 4px; color: var(--site-text); }
+.site-auth .desktop-login-fee code { font: 12px/19px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.site-auth .desktop-login-fee label { display: flex; align-items: flex-start; gap: 10px; margin: 0; font-size: 13px; line-height: 20px; }
+.site-auth .desktop-login-fee input[type=checkbox] { flex: none; width: 16px; height: 16px; min-height: 16px; margin: 2px 0 0; padding: 0; accent-color: var(--site-text); }
+.site-auth .desktop-login-actions { display: grid; gap: 12px; }
+.site-auth .desktop-login-confirmation button { display: flex; align-items: center; justify-content: center; height: auto; min-height: 44px; margin: 0; padding: 11px 16px; border: .5px solid transparent; line-height: 20px; text-align: center; white-space: normal; filter: none; }
+.site-auth .desktop-login-confirmation button[value=approve] { background: var(--site-text); color: var(--site-surface); }
+.site-auth .desktop-login-confirmation button[value=deny] { border: .5px solid var(--site-line-strong); background: var(--site-surface); color: var(--site-muted); }
+@media (hover: hover) {
+  .site-auth .desktop-login-confirmation button[value=approve]:hover { filter: brightness(.92); }
+  .site-auth .desktop-login-confirmation button[value=deny]:hover { background: var(--site-hover); color: var(--site-text); }
+}

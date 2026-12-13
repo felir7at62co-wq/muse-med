@@ -58,7 +58,7 @@ async function open(t,{limits={},thumbnails=true,now,outputOf=ref=>ref===OUTPUT?
  };
  const upload=(bytes,query='picked_by=admin1')=>call('PUT','upload?'+query,{raw:bytes});
  const copy=(source,extra={})=>call('POST','copy',{body:{source,picked_by:'admin1',...extra}});
- return {storage,logs,fetched,call,upload,copy};
+ return {storage,logs,fetched,call,upload,copy,keepUpload:routes.keepUpload,link:routes.link};
 }
 
 test('without the service token every route answers like a path that does not exist, and nothing is stored',async t=>{
@@ -94,6 +94,16 @@ test('a generation output and a stored object are copied by naming them',async t
  const fromObject=await copy({tos:'muse/ancient/角色/portrait.webp'},{via:'import'});
  assert.deepEqual([fromObject.status,fromObject.body.mime,fromObject.body.width,fromObject.body.height,fromObject.body.key.endsWith('.webp')],[200,'image/webp',300,400,true]);
  assert.deepEqual((await call('GET','log')).body.items.map(item=>[item.action,item.source]),[['copy','tos:muse/ancient/角色/portrait.webp'],['copy','go:'+OUTPUT]]);
+});
+
+test('an upload for an asset version is kept like an upload and logged, and only kept pictures get a link',async t=>{
+ const {keepUpload,link,call,storage}=await open(t),bytes=png(40,30),key=`kb/assets/${sha(bytes).slice(0,2)}/${sha(bytes)}.png`;
+ assert.equal((await keepUpload(bytes,'amy')).key,key);
+ assert.equal(storage.objects.get('muse/'+key).acl,'private');
+ assert.deepEqual((await call('GET','log')).body.items.map(item=>[item.action,item.picked_by,item.via]),[['upload','amy','web']]);
+ await assert.rejects(keepUpload(Buffer.from('words'),'amy'),error=>error.status===415&&error.code==='not_image');
+ assert.match(link(key).url,/^https:\/\/muse\.storage\.test\/kb\/assets\/.+expires=3600/);
+ assert.equal(link('muse-gen/out/202702/gj_a/0.png'),undefined);
 });
 
 test('a source that cannot be copied says why, and nothing is written or recorded',async t=>{

@@ -43,7 +43,7 @@ test('one page of running videos covers every matching shot, including shot 13, 
  await app.render('a','jobs');
  assert.equal(app.calls.filter(req=>req.query.state==='running').length,30);
  assert.equal(app.calls.length,31);
- assert.deepEqual(app.calls.at(-1),{method:'GET',path:'/api/muse/gen/jobs',cookie:'viewer=a',query:{kind:'video',state:'failed',project:'测试项目',limit:'50'}});
+ assert.deepEqual(app.calls.at(-1),{method:'GET',path:'/api/muse/gen/jobs',cookie:'viewer=a',query:{kind:'video',project:'测试项目',limit:'50'}});
 });
 
 test('cursors stay with their owner and progress from one viewer cannot survive a permission change',async()=>{

@@ -125,7 +125,8 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   assert.equal((await (await app.get('d','春山回眸见仙君')).json()).cards.length,0,'another member does not see it');
   assert.equal((await (await app.get('lead','春山回眸见仙君')).json()).cards.length,1,'the lead sees the member');
 
-  const address='/console/asset-card?p='+encodeURIComponent('春山回眸见仙君'),of=async query=>(await app.page('own',address+query)).text();
+  const query='?p='+encodeURIComponent('春山回眸见仙君');
+  const address='/console/assets'+query,of=async suffix=>(await app.page('own',address+suffix)).text();
   const shown=await app.page('own',address);
   assert.equal(shown.status,200);
   assert.match(shown.headers.get('content-security-policy'),/img-src 'self' https:/);
@@ -145,8 +146,8 @@ test('Muse posts its card, and the page shows it to whoever sees that account, w
   const region=await part.text();
   assert.match(region,/^<div data-live-part="cards"/);
   assert.match(region,/陈山/);
-  const empty=await (await app.page('d',address)).text();
-  assert.match(empty,/还没有资产：在 Muse 里让它列出这部剧的资产/);
+  const empty=await (await app.page('d','/console/asset-card'+query)).text();
+  assert.match(empty,/还没有项目图片/);
   assert.doesNotMatch(empty,/陈山/);
   assert.equal((await app.page('own','/console/asset-card')).status,404);
  }finally{await app.close();}

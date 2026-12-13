@@ -175,6 +175,9 @@ test('an image submit answers 202 at once, copies the URL result into our bucket
  assert.match(s.tos.fetches[0].key,new RegExp(`^muse-gen/out/\\d{6}/${first.body.job_id}/0\\.png$`));
  assert.deepEqual(s.relay.outputObject(done.outputs[0].ref),{key:s.tos.fetches[0].key,kind:'image'},'the asset library finds the stored file by its ref');
  for(const unknown of [`go_${first.body.job_id.slice(3)}_1`,'go_'+'0'.repeat(24)+'_0'])assert.equal(s.relay.outputObject(unknown),undefined);
+ assert.deepEqual(s.relay.imageOutput(done.outputs[0].ref),{account:'acct',key:s.tos.fetches[0].key},'an asset version finds who made the picture');
+ assert.match(s.relay.presignImage(done.outputs[0].ref).url,/X-Tos-Signature/);
+ for(const unknown of [`go_${first.body.job_id.slice(3)}_1`,'go_'+'0'.repeat(24)+'_0','kb:kb/assets/x.png',null])assert.equal(s.relay.presignImage(unknown),undefined);
  const row=s.store.get(first.body.job_id);
  assert.equal(row.carded,0);assert.equal(row.purpose,'shot');assert.equal(row.episode,3);assert.deepEqual(JSON.parse(row.units_json),{images:1,requested_model:'muse-image',tokens_in:82,tokens_out:229});
  assert.doesNotMatch(row.params_json,/secret-prompt-text/,'the full prompt is dropped once the job ends');
@@ -950,6 +953,7 @@ test('a video job that names shots records its clip before it runs and lands it 
  assert.equal(projects.getEpisode(episode.id).shots[0].chosen.id,landed.id);
  const target={key:landed.media.tos_key,jobId:sent.body.job_id,account:'acct'};
  assert.match(s.relay.presignOutput(target).url,/X-Tos-Signature/);
+ assert.equal(s.relay.imageOutput(`go_${sent.body.job_id.slice(3)}_0`),undefined,'a video is not a picture for an asset');
  assert.equal(s.relay.presignOutput({...target,key:'muse-gen/in/x.png'}),undefined);
  assert.equal(s.relay.presignOutput({...target,jobId:'gj_0000000000000000'}),undefined);
  assert.equal(s.relay.presignOutput({...target,account:'other'}),undefined);
@@ -1215,6 +1219,79 @@ test('startup releases a staged non-clip hold and a refused hold leaves the requ
  assert.deepEqual(s.store.pendingAdmissions(),[]);
  assert.equal((await s.call('POST','/api/muse/gen/image',{body})).status,202);
  assert.equal(s.jubian.calls.length,0);
+});
+
+test('an image job that names an asset records its version before it runs and lands the picture in it; a version that cannot be made sends nothing',async t=>{
+ let mode='ok';
+ const jubian=fakeJubian({images:async input=>{if(mode==='content')throw new JubianGenError('content_rejected',{status:400});return success()(input);}});
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));t.after(()=>projects.close());
+ const project=projects.createProject({owner:'acct',name:'新婚夜替嫁'}),other=projects.createProject({owner:'someone',name:'别人的'});
+ const asset=projects.createAsset({project_id:project.id,category:'character',name:'林晚'}).asset,theirs=projects.createAsset({project_id:other.id,category:'prop',name:'刀'}).asset;
+ const s=await setup(t,{jubian,videoProjects:projects});
+ const send=(request_id,extra)=>s.call('POST','/api/muse/gen/image',{body:{prompt:PROMPT,carded:true,request_id,...extra}});
+ assert.equal((await send('a0',{count:2,asset:{asset_id:asset.id}})).body.reason,'记到资产上的出图一次只出 1 张');
+ assert.equal((await send('a0',{asset:{asset_id:asset.id,n:3}})).body.reason,'asset 里没有 n');
+ assert.equal((await send('a0',{asset:{asset_id:asset.id,via:'jubian_web'}})).body.reason,'asset.via 要是 muse 或 console');
+ assert.equal((await send('a0',{asset:{asset_id:theirs.id}})).status,403);
+ assert.equal((await send('a0',{asset:{asset_id:'as_'+'0'.repeat(16)}})).status,404);
+ assert.equal(s.store.byRequest('acct','a0'),undefined,'a refused asset leaves no job');
+ const sent=await send('a1',{asset:{asset_id:asset.id,via:'console'}});
+ assert.equal(sent.status,202);assert.deepEqual(sent.body.asset,{asset_id:asset.id,n:1});
+ const done=await s.settled(sent.body.job_id);
+ const version=projects.assetVersionByJob(sent.body.job_id);
+ assert.deepEqual([version.state,version.entrance,version.account,version.prompt,version.model,version.ref,version.quote_fen,version.cost_fen,version.cost_state],
+  ['done','console','acct',PROMPT,'gpt-image-2.6-sunburst',done.outputs[0].ref,s.store.get(sent.body.job_id).quote_fen,done.cost.fen,'estimated']);
+ assert.equal(projects.getAsset(asset.id).picked,1,'the first finished version is the one in use');
+ const again=await send('a1',{asset:{asset_id:asset.id,via:'console'}});
+ assert.deepEqual([again.status,again.body.job_id,again.body.asset],[202,sent.body.job_id,{asset_id:asset.id,n:1}]);
+ assert.equal(projects.getAsset(asset.id).versions.length,1,'a resend records no second version');
+ mode='content';
+ const refused=await send('a2',{asset:{asset_id:asset.id}});
+ assert.equal((await s.settled(refused.body.job_id)).state,'failed');
+ const failed=projects.assetVersionByJob(refused.body.job_id);
+ assert.deepEqual([failed.n,failed.state,failed.entrance,failed.cost_fen,failed.cost_state],[2,'failed','muse',0,'exact']);assert.ok(failed.reason);
+ assert.equal(projects.getAsset(asset.id).picked,1);
+});
+
+test('an asset version whose hold is refused is removed with its job, and one that cannot be written stops the job before money is held',async t=>{
+ const projectDb=new DatabaseSync(':memory:'),projects=createVideoProjectStore(projectDb);
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ t.after(()=>{projects.close();ledger.close();});
+ const people=[{id:'acct',username:'acct'},{id:'owner',username:'owner'}];
+ const credit=createCredit({store:ledger,mode:()=>'enforce',accounts:{ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people}});
+ const asset=projects.createAsset({project_id:projects.createProject({owner:'acct',name:'雨夜'}).id,category:'scene',name:'婚房'}).asset;
+ const s=await setup(t,{credit,videoProjects:projects});
+ const send=request_id=>s.call('POST','/api/muse/gen/image',{body:{prompt:PROMPT,carded:true,request_id,asset:{asset_id:asset.id}}});
+ const broke=await send('v0');
+ assert.equal(broke.status,402);assert.equal(s.store.byRequest('acct','v0'),undefined);assert.equal(projects.getAsset(asset.id).versions.length,0);
+ credit.transfer({actor:'owner',requestId:'fund-asset-test',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const wallet=ledger.wallet('p:acct');
+ projectDb.exec("CREATE TRIGGER reject_version BEFORE INSERT ON asset_versions BEGIN SELECT RAISE(ABORT, 'test write failure'); END;");
+ const broken=await send('v1');
+ assert.equal(broken.status,500);assert.deepEqual(broken.body,{code:'asset_not_recorded',reason:'资产版本记录没写上，这次没有出图，也没有扣钱'});
+ assert.equal(ledger.charge('gen:acct:v1'),null);assert.deepEqual(ledger.wallet('p:acct'),wallet);
+ const row=s.store.byRequest('acct','v1');assert.equal(row.status,'failed');assert.equal(row.error_kind,'interrupted');assert.equal(row.params_json,'{}');
+ assert.equal(s.jubian.calls.length,0,'nothing is sent');
+});
+
+test('restart: an asset version follows its finished job, an unanswered one becomes uncertain and an interrupted admission fails',async t=>{
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-asset-restart-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));t.after(()=>projects.close());
+ const asset=projects.createAsset({project_id:projects.createProject({owner:'acct',name:'雨夜'}).id,category:'character',name:'林晚'}).asset;
+ const file=join(root,'g','g.sqlite'),before=await openGenStore(file),time=Date.now(),id=n=>'gj_'+String(n).padStart(24,'0');
+ const row=(n,fields)=>({id:id(n),account_id:'acct',request_id:'r'+n,params_hash:'h',kind:'image',provider:'jubian',model:'gpt-image-2.6-sunburst',cost_state:'estimated',quote_fen:5,cost_fen:5,cost_basis:'报价',
+  units_json:'{}',outputs_json:'[]',attempts_json:'[]',carded:0,created_at:time,started_at:time,...fields});
+ const ref=`go_${id(1).slice(3)}_0`;
+ before.insert(row(1,{status:'done',finished_at:time,params_json:'{}',outputs_json:JSON.stringify([{ref,kind:'image',key:'muse-gen/out/202612/'+id(1)+'/0.png'}])}));
+ before.insert(row(2,{status:'running',params_json:JSON.stringify({prompt:PROMPT})}));
+ before.insert(row(3,{status:'failed',error_kind:'interrupted',cost_fen:0,cost_state:'exact',finished_at:time,params_json:'{"asset_admission_pending":true}'}));
+ before.close();
+ for(const n of [1,2,3])projects.insertAssetVersion({asset_id:asset.id,entrance:'muse',account:'acct',job_id:id(n),prompt:PROMPT,model:'gpt-image-2.6-sunburst',quote_fen:5});
+ const s=await setup(t,{storeFile:file,videoProjects:projects});
+ assert.deepEqual(projects.getAsset(asset.id).versions.map(version=>[version.n,version.state,version.ref]),[[1,'done',ref],[2,'uncertain',null],[3,'failed',null]]);
+ assert.equal(projects.getAsset(asset.id).picked,1);
+ assert.deepEqual(projects.pendingAssetVersions().map(version=>version.state),['uncertain']);
+ assert.equal(s.store.get(id(3)).params_json,'{}');
 });
 
 test('a refused hold leaves no job or clip, and failed writes leave the enforced wallet untouched',async t=>{

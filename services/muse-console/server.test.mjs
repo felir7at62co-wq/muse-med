@@ -1456,17 +1456,58 @@ test('the 资产 tab shows how far Muse has come, and the open asset\'s next pic
   assert.match(first,/读剧本 <b>3\/10<\/b>/,'Muse\'s reading progress is on the line above the assets');
   assert.match(first,/提取 <b>2<\/b> 个资产/);
   assert.match(first,/<span class="pa-pq">林小满，二十岁，便利店夜班店员，短发<\/span>/,'an asset without a picture shows its prompt');
-  assert.match(first,/<option selected>2:3<\/option>/,'a character starts at 2:3');
+  assert.match(first,/<option selected>16:9<\/option>/,'a character without a saved frame starts at 16:9');
   assert.match(first,/<textarea name="prompt"[^>]*>林小满，二十岁，便利店夜班店员，短发<\/textarea>/);
   assert.match(first,/<button type="button" class="btn go" disabled[^>]*>生成 ¥0\.20<\/button>/,'the button carries the price and waits for the gateway');
-  assert.deepEqual(calls[0],['c',{project:drama,purpose:'asset',prompt:'林小满，二十岁，便利店夜班店员，短发',ratio:'2:3',count:1,carded:true},PUBLIC],'the price is asked with the viewer\'s own session');
+  assert.deepEqual(calls[0],['c',{project:drama,purpose:'asset',prompt:'林小满，二十岁，便利店夜班店员，短发',ratio:'16:9',count:1,carded:true},PUBLIC],'the price is asked with the viewer\'s own session');
   assert.match(first,new RegExp(`name="refs" value="${ref(2)}"`),'another asset\'s picture in use can be a reference');
   assert.match(first,/<div class="pa-gf" data-live-keep>/,'what is being typed survives the region re-reading itself');
+  assert.match(first,/<section class="pa-panel"[^>]*>[^]*?<div class="pa-divider"[^>]*data-live-keep[^]*?<section class="pa-shelf"/,'the editor sits before the flat divider and gallery');
+  assert.match(first,/assets\/project-assets\.js\?v=[\da-f]{10}/);
+  const fragmentResponse=await app.get('c',page+'&part=cards');
+  assert.equal(fragmentResponse.status,200);
+  assert.match(await fragmentResponse.text(),/data-live-part="cards"[^>]* data-live-context="[a-f0-9]{64}"/);
   await app.get('c',page);
   assert.equal(calls.length,1,'the price is asked once per viewer and frame for a while');
   const zhou=await (await app.get('c',page+'&a='+encodeURIComponent('n:周远'))).text();
   assert.match(zhou,/<span class="pa-chip">在用<\/span>/);
   assert.doesNotMatch(first,/<form[^>]*action="[^"]*\/assets\/(?:quote|generate)"/,'nothing sends a picture job from the console yet');
+ }finally{await app.close();}
+});
+
+test('the embedded project asset card shows the current pictures together and previews the selected image',async()=>{
+ const ref=n=>`go_${String(n).padStart(24,'0')}_0`,drama='图片卡样片',page='/console/asset-card?embed=card&p='+encodeURIComponent(drama);
+ const signed=[];
+ const media={sign:async(cookie,refs,size)=>{
+  signed.push([cookie,[...refs],size]);
+  return new Map(refs.map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]));
+ }};
+ const images={quote:()=>assert.fail('a read-only gallery did not need a quote')};
+ const app=await serve({media,images});
+ try{
+  putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:drama,items:[
+   {id:'character-li',category:'character',name:'李星',picked:2,versions:[{n:1,state:'done',ref:ref(1)},{n:2,state:'done',ref:ref(2)}]},
+   {id:'scene-alley',category:'scene',name:'小巷',versions:[{n:1,state:'done',ref:ref(3)}]},
+   {id:'prop-note',category:'prop',name:'便条',versions:[]},
+  ]}});
+  const response=await app.get('c',page);
+  assert.equal(response.status,200);
+  const gallery=await response.text();
+  assert.match(gallery,/<h2 id="pa-gallery-title">项目图片资产<\/h2><span>2 张<\/span>/);
+  assert.match(gallery,/>李星<\/b><span>第 2 版<\/span>/);
+  assert.match(gallery,/>小巷<\/b>/);
+  assert.doesNotMatch(gallery,/便条|资产生成|name="prompt"|project-assets\.js\?v=/);
+  assert.deepEqual(signed,[['c',[ref(2),ref(3)],'thumb']]);
+  const preview=await (await app.get('c',page+'&a='+encodeURIComponent('n:李星'))).text();
+  assert.match(preview,/<figcaption>李星<\/figcaption>/);
+  assert.match(preview,new RegExp(ref(2)+'\\?full'));
+  assert.match(preview,/>小巷<\/b>/);
+  const fragment=await (await app.get('c',page+'&part=cards')).text();
+  assert.match(fragment,/^<section class="pa-embed" data-live-part="cards"/);
+  assert.doesNotMatch(fragment,/<script|资产生成/);
+  const other=await (await app.get('d',page)).text();
+  assert.match(other,/还没有项目图片/);
+  assert.doesNotMatch(other,/李星|小巷/);
  }finally{await app.close();}
 });
 
