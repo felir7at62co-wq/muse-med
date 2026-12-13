@@ -1042,7 +1042,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const note=noteOf(ctx,params.get('note')),receiptId=note?.receiptId;
   const confirm=!partial&&!receiptId&&/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
   const cards=assetCardsOf(state,{project:name,scope:projectScope(ctx)});
-  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,now:ctx.now,name,tab,episode,confirm,cards,
+  const seconds=params.has('seconds')?Number(params.get('seconds')):undefined;
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,now:ctx.now,name,tab,episode,confirm,seconds,cards,
    sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,saveConfirmation:value=>keepVideoConfirmation(ctx,value),money:!partial});
   // A drama without a video project says what its overview holds: videos generated outside a project, or none at all.
   if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
@@ -1085,7 +1086,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const back=(view={})=>workbenchHref(base,name,{ep,...view});
   const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
   const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
-  const confirmAgain=text=>redirect(res,back({confirm:shot,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
+  const confirmAgain=text=>redirect(res,back({confirm:shot,seconds:checking?.saved.seconds,note:keepNote(ctx,text,{confirmAgain:true})})+'#'+shot);
   let attempted=null,checking=null;
   try{
    if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
@@ -1103,18 +1104,28 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(String(saved.rev)!==form.get('rev')){confirmAgain('镜头或出片参数刚改过，请查看新的确认单');return;}
     if(!saved.attempted){
      checking={requestId,saved};
+     // Check before pricing and again after its wait; no awaited price read may follow the final input/permission read.
+     const stillCurrent=async()=>{
+      const [full,episode,models]=await Promise.all([source.project(cookie,saved.job.clip.project_id),source.episode(cookie,saved.job.clip.episode_id),source.models(cookie)]);
+      if(saved.attempted)return true;
+      if(full.owner!==ctx.me.id&&!(full.members??[]).includes(ctx.me.id)){
+       videoConfirmations.delete(requestId);confirmAgain('当前不能修改这个项目，请核对权限');return false;
+      }
+      const target=episode.shots.find(item=>item.id===shot);
+      const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
+      const selection=target&&shotSelection(target,assets);
+      const current=target&&videoJob({project:full,episode,shot:target,models,seconds:saved.seconds,selection,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
+      if(!target||target.rev!==saved.rev||(target.latest?.id??null)!==saved.latestClip||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection)){
+       videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return false;
+      }
+      return true;
+     };
+     if(!await stillCurrent())return;
      const quote=checkedVideoQuote(await source.quote(cookie,saved.job,origin),saved.job.model);
      if(!saved.attempted&&(quote.fen!==saved.quoteFen||(quote.cap_fen??null)!==saved.quoteCapFen)){
       videoConfirmations.delete(requestId);confirmAgain('报价或费用上限已变化，请查看新的确认单');return;
      }
-     const [full,episode]=await Promise.all([source.project(cookie,saved.job.clip.project_id),source.episode(cookie,saved.job.clip.episode_id)]);
-     const target=episode.shots.find(item=>item.id===shot);
-     const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
-     const selection=target&&shotSelection(target,assets);
-     const current=target&&videoJob({project:full,episode,shot:target,selection,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
-     if(!saved.attempted&&(!target||target.rev!==saved.rev||(target.latest?.id??null)!==saved.latestClip||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection))){
-      videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return;
-     }
+     if(!await stillCurrent())return;
      if(!saved.attempted&&videoConfirmations.get(requestId)!==saved){confirmAgain('这份确认已失效，请查看新的确认单');return;}
     }
     const receiptOnly=saved.attempted;
@@ -1143,7 +1154,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const note=keepNote(ctx,error.detail==='receipt_missing'?'暂未查到已受理原单，请稍后再核对；这不代表在途请求已被拒绝。重新生成须重新报价后确认':'暂时无法确认是否已提交。核对原单只读原号，不会发起生成或新的额度预留',{receiptId:attempted.requestId});
     redirect(res,back({note})+'#'+shot);return;
    }
-   redirect(res,back(op==='generate'?{confirm:shot,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;
+   redirect(res,back(op==='generate'?{confirm:shot,seconds:checking?.saved.seconds,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;
   }
   redirect(res,back()+'#'+shot);
  }

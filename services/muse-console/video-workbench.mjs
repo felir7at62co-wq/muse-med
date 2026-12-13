@@ -38,7 +38,7 @@ export function checkedVideoQuote(quote,model){
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,models:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -167,6 +167,12 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
   async choose(cookie,shot,clip,{origin:publicOrigin}){
    return object(await write(cookie,'POST','/api/muse/video-projects/shots/'+need(shot,'shot')+'/choose',{clip_id:need(clip,'clip')},publicOrigin));
   },
+  /**
+   * Current generation capabilities under the viewer's own session and the gateway's existing model-catalog cache policy.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<object>} Gateway model table, including supported video durations.
+   */
+  async models(cookie){return object(await call('GET','/api/muse/gen/models',{cookie:cookieHeader(cookieName,cookie),reason:true}));},
   /**
    * The price of one video job, nothing held.
    * @param {string} cookie Viewer's session cookie value.
@@ -306,16 +312,29 @@ export function shotSelection(shot,assets){
  });
 }
 
+// Only generation choices use integer durations; shot timing and source-media measurements retain their original precision.
+function durationOptions(models,model){
+ const entries=models?.video?.models;
+ const values=Array.isArray(entries)?entries.find(entry=>entry?.id===model)?.durations:undefined;
+ if(!Array.isArray(values)||!values.length||values.some(value=>!Number.isSafeInteger(value)||value<=0||value>60))
+  throw Object.assign(new SourceError('invalid'),{reason:'模型支持的时长暂不可核实，请重新读取后报价'});
+ const durations=[...new Set(values)].sort((a,b)=>a-b),min=durations[0],max=durations.at(-1);
+ return {durations,limit:durations.length===max-min+1?`${min}–${max} 秒，整数`:`${durations.join('、')} 秒（整数）`};
+}
+
 /**
  * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
  * defaults; distinct references are forwarded whole for the gateway's configured capacity check before pricing.
  * Its clip is recorded as asked for in the console.
- * @param {{project:object,episode:object,shot:object,refs:string[],selection?:object[],replaces?:string|null}} input Project, episode, shot, picture references and replaced clip. When supplied, `selection` preserves the resolved card identities and pictures; absent selections supply no historical picture evidence.
- * @returns {object} Body for the quote and submit calls, without `request_id`.
+ * @param {{project:object,episode:object,shot:object,models:object,seconds?:number,refs:string[],selection?:object[],replaces?:string|null}} input Project, episode, shot, current capabilities, optional explicit generation seconds, picture references and replaced clip. Omitted seconds use the shot's generation parameters, then the project's default, never source timing. `selection` preserves resolved card identities and pictures; absent selections supply no historical picture evidence.
+ * @returns {object} Body for quote and submit, preserving the explicit duration; refuses a duration absent from the model table or unknown capabilities before either call.
  */
-export function videoJob({project,episode,shot,refs,selection,replaces=null}){
+export function videoJob({project,episode,shot,models,seconds:chosenSeconds,refs,selection,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
- const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
+ const seconds=chosenSeconds===undefined?params.seconds:chosenSeconds,{durations,limit}=durationOptions(models,params.model);
+ if(seconds===undefined)throw Object.assign(new SourceError('invalid'),{reason:`请先选生成时长；这个模型支持 ${limit}`});
+ if(!durations.includes(seconds))
+  throw Object.assign(new SourceError('invalid'),{reason:`生成时长 ${seconds} 秒不可用；这个模型支持 ${limit}，请修改后重新报价`});
  const pictures=[...new Set(refs)];
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
   ...pictures.length?{refs:pictures}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
@@ -469,11 +488,11 @@ async function failedOriginals(source,cookie,name,{refresh=false,...scope}){
 
 /**
  * Everything one workbench view shows, read with the viewer's own sign-in.
- * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
- *  Gateway source, viewer identity, current view, asset cards, link signer, public origin, writer returning the form confirmation id, wallet flag and request time in ms. Without a time, each call advances one refresh.
+ * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,seconds?:number,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
+ *  Gateway source, viewer identity, current view and optional explicit generation seconds, asset cards, link signer, public origin, writer returning the form confirmation id, wallet flag and request time in ms. Without a time, each call advances one refresh.
  * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
  */
-export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,cards,sign,origin,saveConfirmation,money=true,now}){
+export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,seconds,cards,sign,origin,saveConfirmation,money=true,now}){
  const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()}};
  out.me=source&&money?await quiet(source.me(cookie))??null:null;
  if(!source){out.error='视频项目还没开';return out;}
@@ -526,17 +545,20 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
  if(shot&&(full.owner===viewer||(full.members??[]).includes(viewer))){
-  const job=videoJob({project:full,episode:out.episode,shot,refs:shotRefs(shot,out.assets),replaces:shot.chosen_clip??shot.latest?.id??null});
-  out.confirm={shot:shot.id,seconds:job.duration_sec,job};
+  const params={...full.defaults??{},...shot.params??{}};
+  out.confirm={shot:shot.id,requestedSeconds:seconds===undefined?params.seconds:seconds,seconds:null,job:params};
   try{
    const selection=shotSelection(shot,out.assets);
-   const job=videoJob({project:full,episode:out.episode,shot,selection,refs:selection.map(item=>item.ref).filter(Boolean),replaces:shot.chosen_clip??shot.latest?.id??null});
+   const models=await source.models(cookie);
+   const options=durationOptions(models,params.model);
+   Object.assign(out.confirm,{durationLimit:options.limit,durations:options.durations});
+   const job=videoJob({project:full,episode:out.episode,shot,models,seconds,selection,refs:selection.map(item=>item.ref).filter(Boolean),replaces:shot.chosen_clip??shot.latest?.id??null});
    Object.assign(out.confirm,{seconds:job.duration_sec,job});
    out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;
    out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,latestClip:shot.latest?.id??null,
-    previousJob:quote.previous_job_id??null,job,selection,quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
+    previousJob:quote.previous_job_id??null,job,seconds,selection,quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
   }
   catch(error){if(error?.name!=='SourceError')throw error;out.confirm.why=error.reason??'报不了价，请稍后再试';}
  }

@@ -3,6 +3,7 @@
 // and open the address it prints; PORT changes the port.
 import {once} from 'node:events';
 import {createServer} from 'node:http';
+import {DEFAULT_GEN_MODELS} from '../../muse-accounts/gen-relay.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -124,6 +125,7 @@ const clip=(value,shotValue,ago,extra={})=>({id:C(value),project_id:PJ,episode_i
  prompt:shots[shotValue-1].prompt,cost_fen:296,created_at:NOW-ago*HOUR,finished_at:NOW-ago*HOUR+90_000,poster:null,...extra});
 const clips=[clip(1,1,30),clip(2,1,20),clip(3,2,18),clip(4,2,6,{state:'failed',error:{text:'画面里出现了文字，被拦了'},cost_fen:0})];
 const videoProjects={
+ async models(){return structuredClone({video:DEFAULT_GEN_MODELS.video});},
  async me(){return {total_fen:500000,left_fen:458800};},
  async projects(){return [{id:PJ,owner:'u3',name:MAIN,members:['u0']}];},
  async project(){return {id:PJ,owner:'u3',name:MAIN,ratio:'9:16',members:['u0'],defaults:{model:MODEL,resolution:'720p'},episodes:[{id:EP,number:1,shots:4,done:2,making:0,failed:0,seconds:20}]};},

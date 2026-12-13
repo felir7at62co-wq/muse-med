@@ -16,12 +16,14 @@ import {SourceError} from './sources.mjs';
 import {createVideoProjectsSource,pickProject,versionsByShot,assetVersion,videoJob,assetsByName} from './video-workbench.mjs';
 import {workbenchBody} from './pages/video-workbench.mjs';
 import {openGenStore} from '../muse-accounts/gen-store.mjs';
+import {DEFAULT_GEN_MODELS} from '../muse-accounts/gen-relay.mjs';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
 const hex=n=>String(n).padStart(16,'0');
 const generationFields=({receipt_only:_receipt,...job})=>job;
 const PJ='pj_'+hex(1),EP='ep_'+hex(1),EP2='ep_'+hex(2),S=n=>'sh_'+hex(n),C=n=>'cl_'+hex(n);
+const models={video:{models:DEFAULT_GEN_MODELS.video.models}};
 
 test('reads and writes carry the viewer cookie, writes the public origin, and refusals keep the gateway sentence',async()=>{
  const {fetch,calls}=fake(({url,init})=>{
@@ -109,10 +111,10 @@ test('an explicit asset version never falls back; an unbound shot uses the card 
 test('the job for a shot takes its parameters over the project defaults and names its place',()=>{
  // A sound choice saved before sound was left to the model is not sent.
  const job=videoJob({project:{id:PJ,name:'新婚夜替嫁',ratio:'9:16',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',audio:false}},episode:{id:EP,number:3},
-  shot:{id:S(1),prompt:'新婚夜',seconds:5.2,params:{resolution:'480p'}},refs:['go_a'],replaces:C(1)});
+  shot:{id:S(1),prompt:'新婚夜',seconds:5.2,params:{resolution:'480p',seconds:6}},models,refs:['go_a'],replaces:C(1)});
  assert.deepEqual(job,{model:'doubao-seedance-2-0-260128',prompt:'新婚夜',duration_sec:6,resolution:'480p',ratio:'9:16',refs:['go_a'],project:'新婚夜替嫁',episode:3,carded:true,
   clip:{project_id:PJ,episode_id:EP,shot_ids:[S(1)],replaces:C(1),via:'console'}});
- assert.equal(videoJob({project:{id:PJ,name:'x',defaults:{}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'p',seconds:2},refs:[]}).duration_sec,4,'the models make at least 4 seconds');
+ assert.throws(()=>videoJob({project:{id:PJ,name:'x',defaults:{model:MODEL,seconds:2}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'p',seconds:2},models,refs:[]}),{reason:'生成时长 2 秒不可用；这个模型支持 4–15 秒，整数，请修改后重新报价'});
 });
 
 // ---- The page ----
@@ -135,8 +137,9 @@ function gatewayFake(){
  const source={
   calls,
   async me(){return {total_fen:500000,left_fen:458800};},
+  async models(){calls.push(['models']);return structuredClone(models);},
   async projects(cookie){calls.push(['projects',cookie]);return [{id:PJ,owner:'u3',name:NAME,members:[]}];},
-  async project(){return {id:PJ,owner:'u3',name:NAME,ratio:'9:16',members:[],defaults:{model:MODEL,resolution:'720p',audio:true},jubian_script_id:42,
+  async project(){return {id:PJ,owner:'u3',name:NAME,ratio:'9:16',members:[],defaults:{model:MODEL,resolution:'720p',seconds:5,audio:true},jubian_script_id:42,
    episodes:[{id:EP,number:1,shots:4,done:1,making:1,failed:1,seconds:20},{id:EP2,number:2,shots:0,done:0,making:0,failed:0,seconds:0}]};},
   async episode(cookie,id){calls.push(['episode',id]);return episode;},
   async clips(cookie,where){calls.push(['clips',where]);return clips;},
@@ -373,6 +376,137 @@ async function confirmation(app,n=4,who='c'){
  return {html,fields:{op:'generate',p:NAME,ep:'1',shot:S(n),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1]}};
 }
 
+test('the model table read carries only the viewer cookie and never writes',async()=>{
+ const {fetch,calls}=fake(()=>json(models));
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'fixture',fetch});
+ assert.deepEqual(await source.models('own'),models);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url.pathname,'/api/muse/gen/models');
+ assert.equal(calls[0].init.method,'GET');
+ assert.equal(calls[0].init.headers.cookie,'fixture=own');
+ assert.equal(calls[0].init.body,undefined);
+});
+
+test('an explicit supported duration is priced and submitted unchanged without rewriting fractional shot timing',async()=>{
+ const app=await serve(),quotes=[],sent=[];
+ try{
+  const episode=await app.videoProjects.episode('c',EP);episode.shots[3].seconds=6.1;episode.shots[3].params={seconds:8};
+  app.videoProjects.models=async()=>({video:{models:[{id:MODEL,durations:[15,4,12,8]}]}});
+  app.videoProjects.quote=async(_,job)=>{quotes.push(structuredClone(job));return {model:MODEL,fen:348,cap_fen:383};};
+  app.videoProjects.submit=async(_,job)=>{sent.push(job);return {job_id:'gj_'+hex(99),state:'queued'};};
+  const {html,fields}=await confirmation(app);
+  assert.match(html,/<option value="8" selected>8 秒<\/option>/);
+  assert.match(html,/<dt>模型支持<\/dt><dd>4、8、12、15 秒（整数）<\/dd>/);
+  assert.equal(episode.shots[3].seconds,6.1);
+  assert.match(html,/预计费用<\/dt><dd class="amt">¥3.48<\/dd>/);
+  assert.match(html,/费用上限<\/dt><dd class="amt">¥3.83<\/dd>/);
+  await app.post('c',fields);
+  assert.deepEqual(quotes.map(job=>job.duration_sec),[8,8]);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].duration_sec,8);
+  assert.equal(sent[0].expected_quote_fen,348);
+  assert.deepEqual(generationFields({...sent[0],request_id:undefined,expected_quote_fen:undefined}),
+   {...quotes[0],request_id:undefined,expected_quote_fen:undefined});
+ }finally{await app.close();}
+});
+
+test('unsupported or unreadable durations offer no price or submission token',async t=>{
+ for(const entry of [
+  {id:MODEL,durations:[4,8,12,15]},
+  {id:MODEL,durations:[]},{id:MODEL},{id:'other',durations:[4,15]},
+  {id:MODEL,durations:[4,8.5,15]},{id:MODEL,durations:[4,'15']},
+ ])await t.test(JSON.stringify(entry),async()=>{
+  const app=await serve();
+  try{
+   const episode=await app.videoProjects.episode('c',EP);episode.shots[3].seconds=16;episode.shots[3].params={seconds:16};
+   app.videoProjects.models=async()=>({video:{models:[entry]}});
+   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+   assert.match(html,/16 秒/);assert.match(html,/这个模型支持 4、8、12、15 秒（整数）|时长暂不可核实/);
+   assert.doesNotMatch(html,/name="op" value="generate"|name="request_id"|预计费用/);
+   assert.equal(app.videoProjects.calls.filter(call=>['quote','submit'].includes(call[0])).length,0);
+  }finally{await app.close();}
+ });
+});
+
+test('fractional and unsupported generation choices preserve their value and never reach pricing',async t=>{
+ for(const durations of [[4,5,6,7,8,9,10,11,12,13,14,15],[4,8,12,15]])for(const seconds of [3,6.1,14.8,16,7]){
+  if(durations.includes(seconds))continue;
+  await t.test(JSON.stringify({durations,seconds}),async()=>{
+   const app=await serve();
+   try{
+    const episode=await app.videoProjects.episode('c',EP);episode.shots[3].seconds=seconds;episode.shots[3].params={seconds};
+    app.videoProjects.models=async()=>({video:{models:[{id:MODEL,durations}]}});
+    const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+    assert.match(html,new RegExp('生成时长 '+String(seconds).replace('.','\\.')+' 秒不可用'));
+    assert(html.includes(durations.length===12?'4–15 秒，整数':'4、8、12、15 秒（整数）'));
+    assert.equal(episode.shots[3].seconds,seconds);
+    assert.doesNotMatch(html,/name="op" value="generate"|name="request_id"|预计费用/);
+    assert.equal(app.videoProjects.calls.filter(call=>['quote','submit'].includes(call[0])).length,0);
+   }finally{await app.close();}
+  });
+ }
+});
+
+test('source timing alone never chooses generation seconds and a page choice preserves it',async()=>{
+ const source=gatewayFake(),original=source.project;
+ source.project=async(...args)=>{const project=await original(...args);delete project.defaults.seconds;return project;};
+ const app=await serve({videoProjects:source});
+ try{
+  const episode=await source.episode('c',EP);episode.shots[3].seconds=6.1;
+  let html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+  assert.match(html,/请先选生成时长/);assert.match(html,/选择秒数/);
+  assert.equal(source.calls.filter(call=>call[0]==='quote').length,0);
+  assert.doesNotMatch(html,/name="op" value="generate"/);
+  html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4)+'&seconds=8')).text();
+  assert.match(html,/<option value="8" selected>8 秒<\/option>/);
+  assert.equal(source.calls.filter(call=>call[0]==='quote').at(-1)[1].duration_sec,8);
+  assert.equal(episode.shots[3].seconds,6.1);
+  const fields={op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1]};
+  await app.post('c',fields);
+  assert.equal(source.calls.find(call=>call[0]==='submit')[1].duration_sec,8);
+  assert.equal(episode.shots[3].seconds,6.1);
+ }finally{await app.close();}
+});
+
+test('a changed duration table revokes the old form before requoting or submitting',async t=>{
+ for(const durations of [[4,12,15],[4,6],[]])await t.test(JSON.stringify(durations),async()=>{
+  const app=await serve();
+  try{
+   const episode=await app.videoProjects.episode('c',EP);episode.shots[3].seconds=8;episode.shots[3].params={seconds:8};
+   let supported=[4,8,12,15];
+   app.videoProjects.models=async()=>({video:{models:[{id:MODEL,durations:supported}]}});
+   const {fields}=await confirmation(app);
+   const before=app.videoProjects.calls.filter(call=>call[0]==='quote').length;
+   supported=durations;
+   const response=await app.post('c',fields);
+   assert.equal(response.status,303);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='quote').length,before);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+   supported=[4,8,12,15];
+   await app.post('c',fields);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='quote').length,before);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+  }finally{await app.close();}
+ });
+});
+
+test('an attempted receipt keeps its original duration even if model capabilities disappear',async()=>{
+ const app=await serve(),sent=[];
+ try{
+  const episode=await app.videoProjects.episode('c',EP);episode.shots[3].seconds=8;episode.shots[3].params={seconds:8};
+  app.videoProjects.models=async()=>({video:{models:[{id:MODEL,durations:[4,8,12,15]}]}});
+  app.videoProjects.submit=async(_,job)=>{sent.push(job);throw new SourceError('timeout');};
+  const {fields}=await confirmation(app);
+  await app.post('c',fields);
+  app.videoProjects.models=async()=>{assert.fail('an original receipt never reselects a duration');};
+  await app.post('c',fields);
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].receipt_only,true);
+  assert.equal(sent[1].duration_sec,8);
+  assert.deepEqual(generationFields(sent[1]),sent[0]);
+ }finally{await app.close();}
+});
+
 test('explicit shot versions must be available before a quote or confirmation is offered',async t=>{
  for(const version of [3,0,'2'])await t.test(String(version),async()=>{
   const app=await serve();
@@ -455,7 +589,7 @@ test('#43 independent confirmations overlap across two console connections and a
   await Promise.race([both,...requests.map(request=>request.then(()=>{throw Error('a request ended before both snapshot reads');}))]);
   const responses=await Promise.all(requests);
   assert.deepEqual(responses.map(response=>response.status),[303,303]);
-  assert.equal(arrived,2,'both validations observed the same shot before either admission');
+  assert.equal(arrived,4,'both consoles recheck the shot before and after pricing');
   assert.equal(received.length,2,'both independent connections reached the admission boundary');
   const distinct=new Set(received.map(job=>job.request_id)).size;
   t.diagnostic(JSON.stringify({confirmationKeys:2,gatewayRequests:received.length,distinctRequestIds:distinct,holds:holds.length,heldFen:holds.reduce((sum,item)=>sum+item.fen,0),admission:'native SQLite, synthetic hold callback'}));
@@ -711,19 +845,25 @@ test('a cap change or unavailable price invalidates the old confirmation until a
  });
 });
 
-test('重新报价 only reads a new price and creates a new confirmation after an unavailable quote recovers',async()=>{
- const app=await serve();
- try{
-  app.videoProjects.quote=async()=>({fen:null,cap_fen:null,model:MODEL});
-  const refused=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
-  const retry=/<a class="btn go" href="([^"]+)">重新报价<\/a>/.exec(refused)?.[1].replaceAll('&amp;','&');
-  assert.ok(retry);assert.doesNotMatch(refused,/name="op" value="generate"/);
-  app.videoProjects.quote=async()=>({fen:596,cap_fen:650,model:MODEL});
-  const fresh=await (await app.page('c',retry)).text();
-  assert.match(fresh,/预计费用[\s\S]*¥5\.96[\s\S]*费用上限[\s\S]*¥6\.50/);
-  assert.match(fresh,/name="op" value="generate"/);
-  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
- }finally{await app.close();}
+test('重新报价 uses a fresh GET read with the selected seconds, recovering a known or free price',async t=>{
+ for(const price of [{fen:596,cap_fen:650},{fen:0,cap_fen:0}])await t.test(JSON.stringify(price),async()=>{
+  const app=await serve();let quoted=null,requests=0;
+  try{
+   app.videoProjects.quote=async(_,job)=>{requests++;assert.equal(job.duration_sec,8);return {fen:null,cap_fen:null,model:MODEL,...quoted};};
+   const refused=await (await app.page('c',HREF+'&ep=1&confirm='+S(4)+'&seconds=8')).text();
+   assert.equal(requests,1);assert.doesNotMatch(refused,/name="op" value="generate"|<a[^>]+>重新报价<\/a>/);
+   const form=/<form id="wquote-[^"]+" class="wduration" method="get" action="([^"]+)">([\s\S]*?)<\/form>/.exec(refused);
+   assert.ok(form);assert.match(form[2],/<button class="btn sm">重新报价<\/button>/);
+   const fields=new URLSearchParams([...form[2].matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map(match=>[match[1],match[2]]));
+   fields.set('seconds',/<option value="([^"]+)" selected>/.exec(form[2])[1]);
+   assert.equal(fields.get('seconds'),'8');
+   quoted=price;
+   const fresh=await (await app.page('c',form[1]+'?'+fields)).text();
+   assert.equal(requests,2);assert.match(fresh,/name="op" value="generate"/);
+   assert.match(fresh,price.fen===0?/免费 · ¥0.00/:/预计费用[\s\S]*¥5\.96[\s\S]*费用上限[\s\S]*¥6\.50/);
+   assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,0);
+  }finally{await app.close();}
+ });
 });
 
 test('a gateway repricing after the last check preserves its reason and revokes the rejected confirmation',async()=>{
@@ -737,6 +877,41 @@ test('a gateway repricing after the last check preserves its reason and revokes 
   assert.match(html,/价格变了，请看一眼新的报价再确认/);assert.match(html,/¥7\.00/);
   await app.post('c',fields);assert.equal(received.length,1);
  }finally{await app.close();}
+});
+
+test('the final post-quote read rejects changed inputs, permission, capabilities or price before dispatch',async t=>{
+ for(const change of ['unchanged','prompt-rev','generation-seconds','model-durations','reference','permission','read-revoked','price','cap'])await t.test(change,async()=>{
+  const source=gatewayFake(),app=await serve({videoProjects:source}),received=[];
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();let pending;
+  try{
+   const n=change==='reference'?1:4,episode=await source.episode('c',EP),target=episode.shots[n-1];
+   const {fields}=await confirmation(app,n),originalTarget=structuredClone(target),project=source.project,modelsRead=source.models;
+   const original=source.quote;let answered=false;
+   source.quote=async(...args)=>{
+    if(!answered){answered=true;entered.resolve();await release.promise;}
+    const quote=await original(...args);
+    return change==='price'?{...quote,fen:700}:change==='cap'?{...quote,cap_fen:800}:quote;
+   };
+   source.submit=async(_,job)=>{received.push(job);return {job_id:'gj_'+hex(9),state:'queued'};};
+   pending=app.post('c',fields);
+   await Promise.race([entered.promise,pending.then(()=>assert.fail('pre-submit price wait not reached'))]);
+   if(change==='prompt-rev'){target.prompt='changed after quote started';target.rev++;}
+   if(change==='generation-seconds')target.params={seconds:8};
+   if(change==='model-durations')source.models=async()=>({video:{models:[{id:MODEL,durations:[4,8,12,15]}]}});
+   if(change==='reference')putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:3,versions:[{n:3,state:'done',ref:'go_changed'}]}]}});
+   if(change==='permission')source.project=async(...args)=>({...await project(...args),owner:'u4',members:[]});
+   if(change==='read-revoked')source.project=async()=>{throw new SourceError('forbidden',403);};
+   release.resolve();const response=await pending;
+   assert.equal(response.status,303);
+   assert.equal(received.length,change==='unchanged'?1:0);
+   if(change!=='unchanged'){
+    Object.assign(target,originalTarget);delete target.params;
+    source.project=project;source.models=modelsRead;source.quote=original;
+    await app.post('c',fields);
+    assert.equal(received.length,0,'restoring inputs never revives the invalidated form');
+   }
+  }finally{release.resolve();await pending;await app.close();}
+ });
 });
 
 test('reference changes while a price read is pending invalidate all concurrent copies of the old confirmation',async()=>{
@@ -1018,7 +1193,7 @@ test('an absent receipt stays query-only across 503 then 429 and can later recov
 
 test('the video job forwards all distinct image references without a fixed nine-picture truncation',()=>{
  const refs=Array.from({length:10},(_,i)=>'go_'+i);
- const input={project:{id:PJ,name:NAME,defaults:{model:MODEL}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'合成',seconds:5},refs:[...refs,refs[0]]};
+ const input={project:{id:PJ,name:NAME,defaults:{model:MODEL,seconds:5}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'合成',seconds:5},models,refs:[...refs,refs[0]]};
  assert.deepEqual(videoJob(input).refs,refs);
 });
 

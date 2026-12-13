@@ -41,6 +41,7 @@ export function workbenchHref(base,name,view={}){
  if(view.w&&view.w!=='video')params.set('w',view.w);
  if(Number.isSafeInteger(view.ep))params.set('ep',String(view.ep));
  for(const key of ['confirm','note'])if(view[key])params.set(key,view[key]);
+ if(view.seconds!==undefined)params.set('seconds',String(view.seconds));
  return base+'/workbench?'+params;
 }
 
@@ -151,7 +152,7 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
  const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
  // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
  const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,originalIssue)}</div><div class="vm vhist">${vers}</div>`;
- const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
+ const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['生成时长',params.seconds==null?'未选择':sec(params.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
  const mats=(shown?shown.assets??[]:shot.assets??[]).map(item=>{
   const version=shown?recordedVersion(item):assetVersion(items.get(item.asset),item.version),link=version?.ref?thumbs.get(version.ref):null;
@@ -238,11 +239,15 @@ function confirmVeil(data){
  const why=confirm.why??data.why;
  const quote=confirm.quote;
  const references=confirm.assets?.map(item=>`${item.asset} · ${item.version==null?'未绑定图片':`第 ${item.version} 版`}`).join('、');
+ const durations=confirm.durations??[],value=confirm.requestedSeconds;
+ const options=(durations.includes(value)?'':`<option value="" selected disabled>${value===undefined?'选择秒数':escape(sec(value))+' · 请改选'}</option>`)+durations.map(seconds=>`<option value="${seconds}"${seconds===value?' selected':''}>${seconds} 秒</option>`).join('');
+ const query=`<input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="confirm" value="${shot.id}">`;
+ const duration=durations.length?`<form id="wquote-${shot.id}" class="wduration" method="get" action="${escape(base)}/workbench">${query}<select name="seconds" required aria-label="生成时长">${options}</select><button class="btn sm">${confirm.why?'重新报价':'查看费用'}</button></form>`:escape(sec(value));
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
-<dt>时长</dt><dd>${escape(sec(confirm.seconds))}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+<dt>生成时长</dt><dd>${duration}</dd><dt>模型支持</dt><dd>${escape(confirm.durationLimit??'暂不可核实')}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
  const form=quote&&confirm.requestId&&!confirm.why&&(!data.why||data.confirmAgain)
   ?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId},'确认'):'';
- const retry=confirm.why?`<a class="btn go" href="${escape(workbenchHref(base,name,{ep:episode.number,confirm:shot.id})+'#'+shot.id)}">重新报价</a>`:'';
+ const retry=confirm.why&&!durations.length?`<form method="get" action="${escape(base)}/workbench">${query}${value===undefined?'':`<input type="hidden" name="seconds" value="${escape(String(value))}">`}<button class="btn">重新读取</button></form>`:'';
  const bare=confirm.why?'':bareNote(shot,index,data.assets);
  return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
 }
@@ -432,6 +437,8 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wconfirm h3{margin:0 0 12px;font-size:15px}.wconfirm dl{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 12px;margin:0 0 14px}.wconfirm dt{color:var(--ink2)}.wconfirm dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
+.wduration{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.wduration select{min-width:0;max-width:100%;padding:5px;border:.5px solid var(--line2);border-radius:8px;background:var(--main);color:var(--ink);font:inherit}
+@media(pointer:coarse){.wduration select{font-size:16px}}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
 .wbare{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:12px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}

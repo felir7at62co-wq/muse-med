@@ -15,6 +15,7 @@ import {createVideoProjectsSource} from '../video-workbench.mjs';
 import {readForm} from '../forms.mjs';
 import {openVideoProjectStore} from '../../muse-accounts/video-projects-store.mjs';
 import {createVideoProjectsHttp} from '../../muse-accounts/video-projects-http.mjs';
+import {DEFAULT_GEN_MODELS} from '../../muse-accounts/gen-relay.mjs';
 
 class Reply extends EventEmitter{
  constructor(req){super();this.req=req;this.statusCode=200;this.parts=[];this.headers={};}
@@ -42,7 +43,7 @@ export async function contextFixture({member=false}={}){
   org.update({administrator:true,organization:{departments:[]},members:['A','B','Z'].map(id=>({id,name:'合成同名',departmentPaths:[]}))},Date.now());
   let actor='A',sessionVersion=0,event=0,viewOnly=false;const name='合成身份与确认',made={};
   for(const owner of member?['B']:['A','B']){
-   const project=video.createProject({owner,name,members:member?['A']:[],defaults:{model:'doubao-seedance-2-0-260128',resolution:'480p'}});
+   const project=video.createProject({owner,name,members:member?['A']:[],defaults:{model:'doubao-seedance-2-0-260128',resolution:'480p',seconds:5}});
    const episode=video.createEpisode({project_id:project.id,number:1});
    const shot=video.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头 '+owner});
    const clip=video.insertClip({account:owner,project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],entrance:'ours',via:'console',job_id:'gj_'+owner.repeat(24).toLowerCase(),prompt:'合成镜头 '+owner,
@@ -56,6 +57,7 @@ export async function contextFixture({member=false}={}){
    const url=new URL(target),who=String(new Headers(init.headers).get('cookie')).includes('fixture-B-')?'B':'A';
    if(url.origin!==backend)throw Error('fixture refuses external transport');
    if(url.pathname==='/api/muse/credit/me')return Response.json({left_fen:who==='A'?11111:22222,total_fen:33333});
+   if(url.pathname==='/api/muse/gen/models'&&init.method==='GET')return Response.json({video:{models:DEFAULT_GEN_MODELS.video.models}});
    if(url.pathname==='/api/muse/gen/video/quote'){calls.quotes++;return Response.json({fen:37,cap_fen:42,basis:'synthetic',model:'doubao-seedance-2-0-260128'});}
    if(init.method!=='GET'||!url.pathname.startsWith('/api/muse/video-projects/')){calls.generation++;throw Error('fixture refuses generation and writes');}
    const req=Object.assign(Readable.from([]),{url:url.pathname+url.search,method:'GET',headers:{}}),res=new Reply(req);
