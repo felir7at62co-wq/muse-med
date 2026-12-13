@@ -60,6 +60,29 @@ it.each([
   expect(view.queryByText(description)).toBeNull()
 })
 
+it.each([
+  'Episode draft (not reviewed)',
+  '转写稿（未核对原片）',
+  '转写稿（仅供评审）',
+])('keeps the delivery qualification in %s', (description) => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} file={{ ...p.file, path: 'out/episode.md', description }} />)
+  expect(view.getByText(description)).toBeTruthy()
+})
+
+it('removes a matching file suffix while retaining the review qualification before it', () => {
+  const p = props()
+  const view = render(<PresentedFileCard {...p} file={{ ...p.file, path: 'out/episode.md', description: '转写稿（未核对原片）（MD）' }} />)
+  expect(view.getByText('转写稿（未核对原片）')).toBeTruthy()
+})
+
+it('keeps a parenthesized description for a file without an extension', () => {
+  const p = props()
+  const description = '说明（文件）'
+  const view = render(<PresentedFileCard {...p} file={{ ...p.file, path: 'out/NOTES', description }} t={makeTranslate(zh)} />)
+  expect(view.getByText(description)).toBeTruthy()
+})
+
 
 it.each([en, zh])('distinguishes directory-only progress and errors in each locale', (dictionary) => {
   const p = { ...props(), t: makeTranslate(dictionary) }

@@ -16,7 +16,7 @@ export async function prepareCharacterObservationWorkspace(cwd: string, scenario
   await cp(join(scenarioDir, 'workspace.expected'), root, { recursive: true })
   const events = parseSessionLog(log)
   const calls = events.flatMap(event => event.type === 'tool/call' ? [event.data.name] : [])
-  assert.deepEqual(calls, Array.from({ length: 9 }, () => 'video_source_review'))
+  assert.deepEqual(calls, Array.from({ length: 11 }, () => 'video_source_review'))
   const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
   assert(results.every(result => result.isError !== true))
   for (const [callId, template] of [['call_character_last', 'report.initial.expected.json'],

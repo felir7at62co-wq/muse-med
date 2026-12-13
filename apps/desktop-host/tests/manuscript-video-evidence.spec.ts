@@ -26,7 +26,7 @@ import { z } from 'zod'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as RevisionPlugin from '../src/manuscript-revisions.ts'
 import * as ToolFs from '../../../packages/fs/tool-fs/src/index.ts'
-import { installReviewState, VideoReviewId, reviewsOf, saveReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
+import { installReviewState, reviewEvidenceJson, VideoReviewId, reviewsOf, saveReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
 import { bindReviewEvents } from '../../../packages/perception/tool-video-inspect/src/review-events.ts'
 import { ManuscriptVideoEvidence, manuscriptDeclaredOutputs, manuscriptEpisodeNumber, manuscriptEvidenceFrames,
   manuscriptSourceWindows } from '../src/manuscript-video-evidence.ts'
@@ -559,8 +559,36 @@ it('does not turn a successful native write into an error if the file disappears
 })
 
 it.each([['第 四 集', '4'], ['EP004', '4'], ['八十', '80'], ['第十集', '10'], ['4', '4'],
+  ['第一〇二集', '102'], ['第一百二集', undefined], ['第十十集', undefined], ['EP000', undefined],
   ['4-1', undefined], ['episode4', undefined], ['第4集与第5集', undefined]])('normalizes only explicit episode labels: %s', (value, expected) => {
   expect(manuscriptEpisodeNumber(value)).toBe(expected)
+})
+
+it.each([
+  [0, 0, 'no_video', 'video_inspect'],
+  [1, 0, 'not_viewed', '没有看帧记录'],
+  [1, 1, 'complete', '第1集画面已逐帧记录'],
+  [2, 1, 'ambiguous_video', '请核对'],
+] as const)('checks %s explicit native labels with %s saved reports on delivery', async (labels, reports, state, cue) => {
+  const f = await fixture([toolCallResponse('declare-video', 'manuscript_revision', { action: 'delivery', source_mode: 'video',
+    delivery_mode: 'draft', video_dir: 'raw', candidate_paths: ['draft.md'], note: '未做独立审校。' }), textResponse('收到。')])
+  const folder = join(f.root, '.muse', 'video-observations')
+  await mkdir(folder, { recursive: true })
+  await mkdir(join(f.root, 'raw'))
+  await writeFile(join(f.root, 'draft.md'), '第1集\n1-1 客厅 日 内\n人物：甲\n▲甲放下书。\n甲：看完了。')
+  for (const [i, name] of ['clip.mp4', 'other.mp4'].entries()) {
+    const { path } = await f.addReview(i < labels ? '第1集' : join(f.root, 'raw', name), join('raw', name))
+    const review = reviewsOf(manuscriptVideoReviewReader(f.ctx), f.agent.session)[path]
+    assert(review)
+    if (i < reports) await writeFile(join(folder, name + '.json'), reviewEvidenceJson(review))
+  }
+  await f.run('登记视频转写草稿。')
+  const result = f.agent.session.deriveMessages().find(message => message.role === 'tool' && message.toolCallId === 'declare-video')
+  assert(result?.role === 'tool' && result.content[0]?.type === 'text')
+  expect(result.isError).toBe(false)
+  const label: unknown = expect.stringContaining(cue)
+  expect(JSON.parse(result.content[0].text)).toMatchObject({ files: [{ label,
+    video_check: { videos: labels, episodes: [{ episode: 1, frames: state }] } }] })
 })
 
 it('automatically admits real cached images with scene, line and ASR segment references after a normal successful write', async () => {

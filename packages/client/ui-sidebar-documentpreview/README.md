@@ -49,6 +49,8 @@ After all text pages load, Markdown images use the authenticated `/api/file` rou
 <a id="how-it-reads"></a>
 ## How it reads
 
+A complete current-version text page can suggest source-line display, bound to its Session, requested path and resolved path. The preview derives the plain-text viewer from that hint without recording an automatic viewer choice; an explicit user choice wins. Reload, replacement, failed reads or a metadata/version mismatch retire the automatic suggestion. Other Markdown and rich-content renderers keep their existing behavior.
+
 Coding Tools selects the HTML preview policy in both Web and desktop. The renderer receives `interactivePreview` from plugin assembly. Off uses a DOMPurify-sanitized complete static document in an iframe with no sandbox permissions: CSP blocks scripts, external resources, connections, forms, and nested frames; all `href` and `xlink:href` attributes, refresh directives, and declarative shadow roots are removed before reparsing. Inline styles and data images remain visible, and related files are not read. On uses the scripted Blob preview described below. A mode change unmounts the previous frame and aborts its pending related-file reads. Static preview releases CSS/JS resource subscriptions and keeps the root file watched. Other document formats retain their own policies.
 
 Both HTML modes set the initial iframe name to `dsh-sidebar-html-<tab-id>` for Desktop shortcut routing. This correlation does not grant the preview access to the parent document.

@@ -193,6 +193,9 @@
     },
     {
       "path": "../../packages/attachment/attachment"
+    },
+    {
+      "path": "../../packages/api/workspace-files/tsconfig.host.json"
     }
   ]
 }

@@ -123,7 +123,7 @@ Host 消费方可用 `selectModelIfCurrent(request, expected)` 替换已观察�
 | `maxIdleEvictionsPerSweep` | `8` | 一次清理因空闲最多回收的 Agent 个数，取正整数；其余的等下一次清理，最久没用的先回收。超过 `maxResidentAgents` 的 Agent 不受此限 |
 | `maxResidentAgents` | 不限 | 保持驻留的 Web Agent 数量上限，取正整数；超出时按最久未使用的顺序释放空闲 Agent |
 
-本服务创建或恢复的 Agent 在空闲后会被释放。使用包括经本服务解析、创建，以及 Agent 状态变化。清理会跳过正在运行、有未结束轮次、有排队或注入输入、正在处理模型选择或图片提示词准入、有 Subagent 树工作，或任一 `workspace/session-activity` 提供方报告轮次、作业、子智能体或活动定时任务的 Agent。未挂载 `sessionPersistence` 时不释放任何 Agent；没有事件的 Session 也不释放，因为后端可能在第一次追加时才存储 Session。已释放 Session 的下一次解析会等待释放完成，再像 Host 重启后一样从持久化恢复；每次恢复追加一个 `session/end-seed` 事件。默认 30 分钟让暂停的对话保持驻留：一个约有 36 个常驻 Bot 的云端 Host 保留了它恢复过的每个 Agent，17.6 小时内 V8 堆达到 2 GB。每分钟一次的清理只读取内存状态，并且只向活动提供方询问已过期的 Agent。
+本服务创建或恢复的 Agent 在空闲后会被释放。使用包括经本服务解析、创建，以及 Agent 状态变化。清理会跳过正在运行、有未结束轮次、有排队或注入输入、正在处理模型选择或图片提示词准入、有 Subagent 树工作，或任一 `workspace/session-activity` 提供方报告轮次、作业、子智能体或活动定时任务的 Agent。未挂载 `sessionPersistence` 时不释放任何 Agent；没有事件的 Session 也不释放，因为后端可能在第一次追加时才存储 Session。空闲回收后，Session 仍在列表中，`agentAvailable` 为 `false`，已打开的编辑器可以继续输入。下次解析会等待释放完成，再从持久化记录恢复同一个 Session。恢复时会追加 `session/end-seed`，若日志以该事件结尾则不重复追加。默认 30 分钟让暂停的对话保持驻留：一个约有 36 个常驻 Bot 的云端 Host 保留了它恢复过的每个 Agent，17.6 小时内 V8 堆达到 2 GB。每分钟一次的清理只读取内存状态，并且只向活动提供方询问已过期的 Agent。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。
 

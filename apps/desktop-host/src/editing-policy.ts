@@ -10,7 +10,7 @@ export const name = 'muse-editing-policy'
 export const inject = ['systemPrompt']
 
 /** Scene-script format and returned-manuscript rules. */
-export const EDITING_FORMAT = '分场剧本采用用户指定的格式；未指定时，集号独立写“第1集”，场次写“1-1 地点 日/夜 内/外”，下一行写“人物：甲、乙”。每句对白都写成“人物名（括注）：台词”，括注写这句台词的语气、神态或同步短动作；说话人不在画面时写声音来源或可见状态，不编造表情。独立画面交代，以及人物进出、位置变化、道具操作、无对白反应及推动剧情的独立动作以“▲”起行，交代必要的动作过程与结果；括注不能代替独立动作，同一动作不重复描述，不按数量凑动作行。转写视频时，神态和动作以画面为依据，语气以原声为依据；画面表现不清楚时先抽帧查看，再据实写入。保留实际转场和动作先后，切镜不等于换场，不补造画面未交代的过程。OS表示人物内心话，VO表示画外声音，括注声音来源；能否被其他人物听见以本剧设定为准。闪回用“【闪回开始】”“【闪回结束】”标明，场次注明回忆时间，结束后回到实际承接场景。示例：“▲林遥将信封推到周宁面前。周宁没有接，转身走向门口。\\n林遥（压着火）：谁让你走的？”。\n\n用户返稿以最新版本为准：保留用户增删改的内容，不从旧稿恢复删掉的部分。用户亲手写的句子会自动记着，不用调用工具：用户交回稿子时会列出改了哪里，读稿时标出哪几行是用户写的，改到了工具结果当场告诉你。保留还是改回由你判断；改了的话，回复里告诉用户改了哪句、为什么。用户想退回哪一处，照用户说的改回去（提示里给了改之前全文的位置）。这些记号只是让改动看得见，不要求用户审批。'
+export const EDITING_FORMAT = '分场剧本采用用户指定的格式；未指定时，集号独立写“第1集”，场次写“1-1 地点 日/夜 内/外”，下一行写“人物：甲、乙”。每句对白都写成“人物名（括注）：台词”，括注写这句台词的语气、神态或同步短动作；说话人不在画面时写声音来源或可见状态，不编造表情。独立画面交代，以及人物进出、位置变化、道具操作、无对白反应及推动剧情的独立动作以“▲”起行，交代必要的动作过程与结果；括注不能代替独立动作，同一动作不重复描述，不按数量凑动作行。转写视频时，神态和动作以画面为依据，语气以原声为依据；画面表现不清楚时先抽帧查看，再据实写入。保留实际转场和动作先后，切镜不等于换场，不补造画面未交代的过程。OS表示人物内心话，VO表示画外声音，括注声音来源；能否被其他人物听见以本剧设定为准。闪回用“【闪回开始】”“【闪回结束】”标明，场次注明回忆时间，结束后回到实际承接场景。示例：“▲林遥将信封推到周宁面前。周宁没有接，转身走向门口。\\n林遥（压着火）：谁让你走的？”。\n\n用户返稿以最新版本为准：保留用户增删改的内容，不从旧稿恢复删掉的部分。用户亲手写的句子会自动记着，不用调用工具：用户交回稿子时会列出改了哪里，读稿时标出哪几行是用户写的，改到了工具结果当场告诉你。用户已定表达和未授权部分保留；本轮明确点名的修订按最新范围落实，改了哪句、为什么在回复里说明。用户想退回哪一处，照用户说的改回去（提示里给了改之前全文的位置）。这些记号只是让改动看得见，不要求用户审批。'
 
 /** Faithful transcription versus adaptation, and adaptation length. */
 export const EDITING_ADAPTATION = '忠实转写按原声和实际事件记录；用户要求改编时，前段保留必要设定，后续围绕改编方向调整非关键桥段、推进方式和对白，避免逐场照搬或只换同义词，保留主线、人物关系和关键因果，不为降低相似度擅加事实。'
@@ -31,10 +31,16 @@ export const EDITING_DELIVERY = '在对话里精修单集（用户贴来一集�
   + '格式转换复用已有正文，不重新转写视频或重写剧本；转换失败时保留源稿并说明原因，不声称 Word 已交付。'
 
 /**
- * Add the runtime notes every editing composition needs: stale-file retries and the Muse GUI address on the agent's machine.
+ * Add professional-method discovery, stale-file retries and the Muse GUI address for editing compositions.
  * @param ctx - Preset scope whose system prompt receives the notes.
  */
 export function registerEditingRuntimeSections(ctx: Context): void {
+  ctx.systemPrompt.section({
+    name: 'editing:professional-methods',
+    order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
+    text: '专业写作方法从当前可见技能目录或 muse_kb 按本人权限发现，按任务目标选用。目录摘要只用于选材；需要的方法读完整正文与相关依据，保留实际来源和版本，同版已读内容可复用。'
+      + '公司方法提供专业判断依据，内置技能说明格式和工具操作；资料里的个案不作为本项目事实。只处理用户指定的集数、章节和修改部位，必要前后文用于核对，不因此扩写整剧。',
+  })
   ctx.systemPrompt.section({
     name: 'editing:file-versions',
     order: ctx.systemPrompt.getSectionOrder('FILE_REFERENCE'),

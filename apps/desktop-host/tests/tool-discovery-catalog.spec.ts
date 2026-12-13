@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
+import { Config as AccountConfig } from '@deepseek-ai/dsh-muse-account'
 import * as yaml from 'js-yaml'
 import { beforeAll, expect, it } from 'vitest'
 import { collectToolCatalog, type ToolCatalog } from '../../../scripts/gen-tool-catalog.ts'
@@ -47,6 +49,25 @@ it('does not register or expose the removed daemon memory integration', () => {
   const require = createRequire(new URL('../package.json', import.meta.url))
   expect(() => require.resolve('@deepseek-ai/dsh-desktop-host/hindsight'))
     .toThrow(expect.objectContaining({ code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }))
+})
+
+it.each([undefined, '0', '1', 'true'])('enables the shared company directory only for explicit Desktop opt-in (%s)', (flag) => {
+  const account = loadOverlayPatches('desktop-company-methods', patchPath)
+    .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
+  const baseUrl = 'http://127.0.0.1:12345'
+  const env = { MUSE_BASE_URL: baseUrl, MUSE_COMPANY_KNOWLEDGE_SKILLS: flag }
+  const resolved: unknown = interpolate({ process: { env, execPath: process.execPath } }, account?.config)
+  if (typeof resolved !== 'object' || resolved === null || !('baseUrl' in resolved) || typeof resolved.baseUrl !== 'string') {
+    throw new TypeError('Desktop account settings require a base URL')
+  }
+  const settings = AccountConfig({ ...resolved, baseUrl: resolved.baseUrl })
+  expect(settings.baseUrl).toBe(baseUrl)
+  expect(settings.knowledgeTool).toBe(true)
+  expect(settings.consoleTools).toBe(true)
+  if (flag === '1') expect(settings.knowledgeSkills).toMatchObject({ requestTimeoutMs: 1000, retryMs: 10_000 })
+  else expect(settings.knowledgeSkills).toBeUndefined()
+  expect(config.alwaysLoad).not.toContain('muse_kb')
+  expect(capabilityMemberships('muse_kb', config.capabilities ?? [])).toEqual(['knowledge'])
 })
 
 it('keeps account feedback submission and receipt queries resident in ordinary conversations', () => {

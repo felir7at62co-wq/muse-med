@@ -22,7 +22,8 @@ export function ReadOnlyDock({ sessionId, useUi, useRoster, actions }) {
     if (card === null || card === undefined) return undefined
     const onKey = (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
-        event.preventDefault()
+        // Enter on Stop must still activate the button without reaching the composer.
+        if (!root.current?.contains(event.target)) event.preventDefault()
         event.stopImmediatePropagation()
       }
     }

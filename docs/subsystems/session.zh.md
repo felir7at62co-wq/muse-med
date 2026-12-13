@@ -1602,11 +1602,12 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 
 #### `api-session/removed` — emit
 
-A Session left the live Host registry.
+A Session left the live Host registry outside idle eviction. Idle eviction keeps the row listed through `api-session/added` with `agentAvailable: false`.
 
 ```ts cordis-catalog
 /**
- * A Session left the live Host registry.
+ * A Session left the live Host registry outside idle eviction. Idle eviction
+ * keeps the row listed through `api-session/added` with `agentAvailable: false`.
  * @mode emit
  * @param sessionId - removed Session identity.
  */

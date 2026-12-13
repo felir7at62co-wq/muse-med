@@ -18,6 +18,7 @@ export function install(rt) {
   /** What went ahead without a question, by kind: `{ at, fen }`. */
   const unasked = { spend: [] }
   const approvalOf = () => ctx.get?.('approval')
+  const changedLogin = nothing => ({ go: false, state: 'refused', reason: `登录已变更，${nothing}。请核对当前账号后重新发起。` })
 
   const limits = () => spendLimits(rt.state.prefs)
   const limitFen = (kind, current) => Math.round(current.limitYuan * 100)
@@ -37,18 +38,22 @@ export function install(rt) {
     if (away !== undefined) return { go: false, state: 'refused', reason: `${why}需要你本人确认，但${away}，没有人能确认，${nothing}。请在 Muse 里直接对这个 Bot 说。` }
     const approval = approvalOf()
     if (typeof approval?.requestMoney !== 'function') return { go: false, state: 'refused', reason: `这里不能弹出确认，${nothing}。` }
+    const login = rt.moneyLoginSignal()
+    const signal = exec.signal === undefined ? login : AbortSignal.any([login, exec.signal])
     let outcome
     // The card's sum, for the phone to show on its own line (approvals.js `amount`): fen, or null for an unpriced cost.
     const call = typeof exec.callId === 'string' && exec.callId !== '' && fen !== undefined ? exec.callId : undefined
     if (call !== undefined) rt.moneyCosts?.set(call, fen)
     try {
-      outcome = await approval.requestMoney({ agent: exec.agent, callId: exec.callId, toolName: tool, reason, signal: exec.signal })
+      outcome = await approval.requestMoney({ agent: exec.agent, callId: exec.callId, toolName: tool, reason, signal })
     } catch {
       return { go: false, state: 'refused', reason: `确认窗口暂时不可用，${nothing}。` }
     } finally {
-      if (call !== undefined) rt.moneyCosts?.delete(call)
+      if (call !== undefined && login === rt.moneyLoginSignal()) rt.moneyCosts?.delete(call)
     }
-    if (outcome === 'allowed-once') return { go: true }
+    // The desktop can finish its decision just before the approval service returns it.
+    if (login.aborted) return changedLogin(nothing)
+    if (outcome === 'allowed-once' && !signal.aborted) return { go: true }
     return { go: false, state: 'not-confirmed', reason: outcome === 'unavailable' ? `没有能确认的窗口，${nothing}。` : `没有得到确认，${nothing}。` }
   }
 
@@ -69,7 +74,9 @@ export function install(rt) {
       return { go: true, asked: false }
     }
     const why = fen === undefined ? '这一笔的价格没有算出来，按大额处理，' : fen >= limit ? `这一笔 ${yuanText(fen / 100)} 达到了确认门槛 ${yuanText(limit / 100)}，` : `${current.windowMinutes} 分钟内已经不问就花了的钱加上这一笔，达到了确认门槛 ${yuanText(limit / 100)}，`
+    const login = rt.moneyLoginSignal()
     const answer = await ask({ exec, tool, reason, nothing, why, fen: fen ?? null })
+    if (login.aborted) return changedLogin(nothing)
     return answer.go ? { go: true, asked: true } : answer
   }
 

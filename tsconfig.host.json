@@ -289,6 +289,7 @@
     "apps/web/tests/muse-mobile-layout.e2e.ts",
     "apps/web/tests/muse-mobile-session.e2e.ts",
     "apps/web/tests/workspace-file-drop.snapshot.ts",
+    "apps/web/tests/plain-screenplay-reading.e2e.ts",
     "apps/web/tests/video-preview.e2e.ts",
     "apps/web/tests/yunying-acceptance.e2e.ts",
     "apps/web/tests/muse-personal-models.e2e.ts",

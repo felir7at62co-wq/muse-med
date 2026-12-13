@@ -163,12 +163,12 @@ it('pages jobs with scalar filters and shows the stored prompt preview as the pr
 it('asks for small images where a card wants them, and keeps the output\'s size and the gateway\'s sentence', async () => {
   const { client, seen } = await fixture(() => Response.json({ items: [
     { ref: 'out-1', ok: true, url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
-      width: 720, height: 1280, duration_sec: 5 },
+      width: 720, height: 1280, duration_sec: 5.125 },
     { ref: 'out-2', ok: false, code: 'forbidden', reason: '你没有权限看这条生成记录' },
   ] }))
   expect(await client.media([ref('out-1'), ref('out-2')], undefined, 'thumb')).toEqual([
     { ref: 'out-1', url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
-      width: 720, height: 1280, duration_sec: 5 },
+      width: 720, height: 1280, duration_sec: 5.125 },
     { ref: 'out-2', code: 'forbidden', reason: '你没有权限看这条生成记录' }])
   expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ refs: ['out-1', 'out-2'], size: 'thumb' })
 })
@@ -210,6 +210,17 @@ it('reads this month\'s quota, reads a gateway without the quota route as not kn
   const spent = await fixture(() => Response.json({ code: 'quota_exhausted', reason: '本月额度已用完', limit_fen: 50_000, left_fen: 0 }, { status: 402 }))
   await expect(spent.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'quota-exhausted',
     quota: { limit_fen: 50_000, left_fen: 0 } })
+})
+
+it('reads every valid generation length and rejects malformed model choices independently of media duration', async () => {
+  const list = async (durations: number[]) => {
+    const { client } = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
+      video: { models: [{ id: 'sample', durations }] } }))
+    return await client.models()
+  }
+  const durations = Array.from({ length: 60 }, (_, index) => index + 1)
+  expect((await list(durations)).video.models[0]?.durations).toEqual(durations)
+  for (const invalid of [[0], [4, 6.1], [61]]) await expect(list(invalid)).rejects.toMatchObject({ code: 'invalid-response' })
 })
 
 it('keeps the gateway\'s sentence for a model it does not run, and the reason on the model list', async () => {
@@ -374,4 +385,31 @@ it('waits longer for a video that names a portrait, which 剧变 may enrol while
   await expect(client.submit('video', key, { prompt: 'p', first_frame: ref('portrait:c_1') }, true)).resolves.toMatchObject({ job_id: 'job-1' })
   await expect(client.submit('video', key, { prompt: 'p', refs: [ref('ref-1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
   await expect(client.submit('image', key, { prompt: 'p', refs: [ref('portrait:c_1')] }, true)).rejects.toMatchObject({ code: 'uncertain' })
+})
+
+it('keeps checked native target IDs on job and page reads without trusting missing or malformed metadata', async () => {
+  const target = { project_id: 'pj_0000000000000001', episode_id: 'ep_0000000000000001', shot_ids: ['sh_0000000000000001'] }
+  const duplicate = { ...target, shot_ids: [...target.shot_ids, ...target.shot_ids] }
+  for (const clip_target of [target, undefined, { ...target, shot_ids: ['not-a-shot'] }, { ...target, shot_ids: [] }, duplicate]) {
+    const value = { job_id: 'job-63', kind: 'video', state: 'failed', outputs: [], project: '演示同名项目', episode: 1, clip_target,
+      cost: { fen: 0, state: 'exact' } }
+    const { client } = await fixture(url => Response.json(url.includes('?') ? { items: [value], next: null } : value))
+    const read = await client.job(brandString<MuseGenerationJobId>('job-63'))
+    expect(read.job_id).toBe('job-63')
+    expect(read.clip_target).toEqual(clip_target === target ? target : undefined)
+    expect(Object.hasOwn(read, 'clip_target')).toBe(clip_target === target)
+    expect(read.cost).toEqual(value.cost)
+    expect((await client.list({ kind: 'video' })).items[0]).toStrictEqual(read)
+  }
+})
+
+it('M04 preserves optional video submission stages and accepts older gateways without them', async () => {
+  for (const submission of ['submitting', 'tracking', undefined]) {
+    const { client } = await fixture(() => Response.json({ job_id: 'job-1', kind: 'video', state: 'running',
+      ...(submission === undefined ? {} : { submission }), outputs: [] }))
+    const job = await client.job(brandString<MuseGenerationJobId>('job-1'))
+    expect(job.submission).toBe(submission)
+  }
+  const invalid = await fixture(() => Response.json({ job_id: 'job-1', kind: 'video', state: 'running', submission: 'executing', outputs: [] }))
+  await expect(invalid.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'invalid-response' })
 })

@@ -1,5 +1,6 @@
 // -------------------------------------------------------------------------
 // Small observable sources for the inject `hooks` compartment.
+import { withoutMoneyInbox } from '../shared/inbox.js'
 
 export function createSource(initial) {
   let value = initial
@@ -14,6 +15,22 @@ export function createSource(initial) {
       for (const listener of [...listeners]) listener()
     },
   }
+}
+
+/**
+ * Withdraw the previous login's payments before the next poll can return.
+ * @param roster - The team source, including the last full work snapshot and live inbox.
+ * @param work - The separate live approvals source.
+ */
+export function clearLoginPayments(roster, work) {
+  const clear = state => state?.approvals?.some(item => item.money)
+    ? { ...state, approvals: state.approvals.filter(item => !item.money) } : state
+  work.set(clear)
+  roster.set((state) => {
+    const inbox = withoutMoneyInbox(state.inbox)
+    const next = clear(state.work)
+    return inbox === state.inbox && next === state.work ? state : { ...state, inbox, work: next }
+  })
 }
 
 export const EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, views: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, connectorRequests: {}, mailRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false }

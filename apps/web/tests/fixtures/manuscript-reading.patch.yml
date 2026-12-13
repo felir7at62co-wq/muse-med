@@ -1,0 +1,3 @@
+- insert:
+    - id: manuscript-reading-fixture
+      name: './manuscript-reading.mjs'

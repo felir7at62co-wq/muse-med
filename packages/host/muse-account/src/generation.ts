@@ -11,7 +11,7 @@ import type {
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
   MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MusePortrait, MusePortraitId,
-  MuseVideoEstimate, MuseVideoEstimateItem,
+  MuseVideoEstimate, MuseVideoEstimateItem, MuseVideoProjectId, MuseVideoEpisodeId, MuseVideoShotId,
 } from './generation-types.ts'
 
 /** Gateway job IDs and storage references are short opaque tokens. */
@@ -74,21 +74,31 @@ const alternative = z.object({ id: text(200), price: price.optional(), status: t
     ...(said === undefined || said === '' ? {} : { quality: said }), ...measured(counted) }))
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
+// Optional target metadata from an older or damaged gateway stays unknown without hiding the original receipt.
+const clipTarget = z.object({
+  project_id: z.string().regex(/^pj_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoProjectId>(value)),
+  episode_id: z.string().regex(/^ep_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoEpisodeId>(value)),
+  shot_ids: z.array(z.string().regex(/^sh_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoShotId>(value)))
+    .min(1).max(30).refine(ids => new Set(ids).size === ids.length),
+}).optional().catch(undefined)
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
+  submission: z.enum(['submitting', 'tracking']).optional(),
   progress: z.number().min(0).max(1).optional(),
   error: z.object({ kind: text(64), text: text(320), hint: text(200).optional(),
     alternatives: z.array(alternative).max(32).optional() }).optional(),
   outputs: z.array(output).max(64).default([]),
   prompt: text(1000).nullish(), prompt_preview: text(240).nullish(), model: text(200).nullish(), project: text(200).nullish(),
   purpose: z.enum(['asset', 'shot', 'poster', 'other']).nullish(), episode: z.number().int().min(1).max(10_000).nullish(),
+  clip_target: clipTarget,
   cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(1000).optional() }).optional(),
   attempts: z.array(z.object({ model: text(200), error_kind: text(64),
     possible_double_charge: z.boolean().optional() })).max(16).optional(),
   started_at: text(64).nullish(), finished_at: text(64).nullish(),
-}).transform(({ prompt, prompt_preview, ...rest }) => {
+}).transform(({ prompt, prompt_preview, clip_target, ...rest }) => {
   const shown = prompt ?? prompt_preview
-  return { ...rest, ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
+  return { ...rest, ...(clip_target === undefined ? {} : { clip_target }),
+    ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
 })
 const receipt = z.object({ job_id: jobId, request_id: requestId, state })
 const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional(),
@@ -104,7 +114,8 @@ const NOTE_MAX = 200
 const spec = z.object({ ratio: text(64), resolution: text(64), size: text(64).optional(), status: text(64), reason: text(400).optional() })
 const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
-  counts: z.array(z.number().int().positive()).max(16).optional(), durations: z.array(positive).max(32).optional(),
+  counts: z.array(z.number().int().positive()).max(16).optional(),
+  durations: z.array(z.number().int().min(1).max(60)).max(60).optional(),
   resolutions: choices.optional(), specs: z.array(spec).max(128).optional(), unavailable: z.object({ reason: text(200) }).optional(),
   note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
   quality: quality.optional(), stats })

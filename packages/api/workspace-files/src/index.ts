@@ -49,6 +49,19 @@ import type {
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Suggest a reversible display for one authorized complete text read, without further reads or mutations.
+     * Every listener delegates to next; the suggestion conveys no identity or review evidence.
+     * @mode waterfall
+     * @param scope - Authorized Session file scope.
+     * @param page - Complete first text page within the existing read caps.
+     * @param signal - Initiating read cancellation.
+     * @param next - Remaining display providers.
+     */
+    'workspace-files/presentation'(scope: WorkspaceFileScope, page: WorkspaceFileText, signal: AbortSignal,
+      next: () => Promise<WorkspaceFileText['presentation']>): Promise<WorkspaceFileText['presentation']>
+  }
   interface Context {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
@@ -241,7 +254,8 @@ export class WorkspaceFiles extends TypertRemoteService {
    * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
    * @param range - the line window; omitted fields take the page defaults.
    * @param signal - caller cancellation.
-   * @returns the page, the file's version at the stat before it, and whether it reaches the last line.
+   * @returns The bounded page and preceding file version; a complete first page can also carry a display suggestion
+   * when the file version remains unchanged after its providers return.
    */
   @Remote
   async read(
@@ -256,7 +270,14 @@ export class WorkspaceFiles extends TypertRemoteService {
     if (page.text.includes(NUL)) {
       throw new RemoteError('workspace-file/not-text', `"${path}" contains NUL bytes`, { path })
     }
-    return { ...this.statOf(target, info), offset, text: page.text, lines: page.lines, eof: page.eof }
+    const result: WorkspaceFileText = { ...this.statOf(target, info), offset, text: page.text, lines: page.lines, eof: page.eof }
+    if (offset !== 1 || !page.eof) return result
+    const presentation = await this.ctx.waterfall('workspace-files/presentation', workspaceFileScope, result, signal,
+      () => Promise.resolve(undefined))
+    signal.throwIfAborted()
+    if (presentation === undefined) return result
+    const current = await this.ctx.fs.stat(target, signal)
+    return current?.type === 'file' && current.version === info.version ? { ...result, presentation } : result
   }
 
   /**

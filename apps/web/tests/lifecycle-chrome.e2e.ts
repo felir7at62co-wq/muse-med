@@ -8,8 +8,8 @@
 // calls), and the theme scenario proves the shipped dark palette actually
 // cascades: attribute -> alias token flip -> painted surface change. No
 // theme/layout golden: aria snapshots are color-blind (lane scope: the
-// browser-e2e-lane Agent Note); the hero's waiting state gets the one golden
-// here.
+// browser-e2e-lane Agent Note). The hero has separate goldens before the
+// first edit and after clearing the command draft.
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -30,7 +30,8 @@ import {
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/lifecycle-chrome', import.meta.url))
 const FIXTURE = join(SNAPSHOT_DIR, 'session.v3.jsonl')
 const REPLAY_OVERRIDE = join(SNAPSHOT_DIR, 'replay.override.json')
-const HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero.expected.md')
+const FRESH_HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero-fresh.expected.md')
+const CLEARED_HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero.expected.md')
 const COMMAND_MENU_EXPECTED = join(SNAPSHOT_DIR, 'command-menu.expected.md')
 const COMMAND_MENU_ZH_EXPECTED = join(SNAPSHOT_DIR, 'command-menu-zh.expected.md')
 const FUZZY_COMMAND_MENU_EXPECTED = join(SNAPSHOT_DIR, 'command-menu-fuzzy.expected.md')
@@ -75,29 +76,39 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await scaffold?.close()
   })
 
+  async function expectWaitingHero(target: Page, golden: string): Promise<void> {
+    const composer = target.locator('[data-composer-input]').first()
+    await expect.poll(() => composer.textContent()).toBe('')
+    await target.getByText('Into the Unknown', { exact: false }).hover()
+    await expect.poll(() => target.getByRole('tooltip').count()).toBe(0)
+    const snapshot = await captureStableAria(target, '[class*="frame"]', scaffold.workspaceCwd)
+    await compareOrRefreshGolden(golden, snapshot, MODE)
+  }
+
   it.skipIf(MODE === 'record')('opens the shared slash menu from plus with only Command candidates', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-command-menu-launcher'))
-    const input = page.locator('[data-composer-input]').first()
-    onTestFinished(async () => {
-      await input.press('Escape')
-      await writeComposerDraft(page, input, '')
-      await page.getByRole('listbox', { name: 'Trigger suggestions' }).waitFor({ state: 'hidden' })
-    })
-    const launcher = page.getByRole('button', { name: 'Add files or run commands' })
+    // A cleared draft retains an empty paragraph. Keep the first-send editor untouched.
+    const menuPage = await newEnglishPage(browser)
+    onTestFinished(() => menuPage.close())
+    const menuTripwire = watchConsole(menuPage)
+    onTestFailed(() => saveFailureShot(menuPage, 'web-e2e-command-menu-launcher'))
+    await menuPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await menuPage.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    const input = menuPage.locator('[data-composer-input]').first()
+    const launcher = menuPage.getByRole('button', { name: 'Add files or run commands' })
     await launcher.click()
-    const menu = page.getByRole('listbox', { name: 'Trigger suggestions' })
+    const menu = menuPage.getByRole('listbox', { name: 'Trigger suggestions' })
     await menu.getByRole('option').first().waitFor({ timeout: 10_000 })
     await menu.getByRole('status').waitFor({ state: 'hidden', timeout: 10_000 })
-    const snapshot = await captureStableAria(page, '[role="listbox"]', scaffold.workspaceCwd)
+    const snapshot = await captureStableAria(menuPage, '[role="listbox"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(COMMAND_MENU_EXPECTED, snapshot, MODE)
     expect(snapshot).toContain('text: Add')
     expect(snapshot).toContain('text: Commands')
     expect(snapshot).not.toContain('text: Skills')
     expect(snapshot).not.toContain('text: Subagents')
     const launchedBox = await menu.boundingBox()
-    await page.locator('[data-composer-input]').first().press('Escape')
+    await input.press('Escape')
     await expect.poll(() => menu.count()).toBe(0)
-    await writeComposerDraft(page, input, '/')
+    await writeComposerDraft(menuPage, input, '/')
     await menu.getByRole('option').first().waitFor({ timeout: 10_000 })
     await menu.getByRole('status').waitFor({ state: 'hidden', timeout: 10_000 })
     const typedBox = await menu.boundingBox()
@@ -107,14 +118,17 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     expect(Math.abs(
       launchedBox!.y + launchedBox!.height - typedBox!.y - typedBox!.height,
     )).toBeLessThan(1)
-    await writeComposerDraft(page, input, '/cmpt')
+    await writeComposerDraft(menuPage, input, '/cmpt')
     await expect.poll(() => menu.getByRole('option').allTextContents()).toEqual([
       'CompactCompact older conversation history',
     ])
-    const fuzzySnapshot = await captureStableAria(page, '[role="listbox"]', scaffold.workspaceCwd)
+    const fuzzySnapshot = await captureStableAria(menuPage, '[role="listbox"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(FUZZY_COMMAND_MENU_EXPECTED, fuzzySnapshot, MODE)
-    await writeComposerDraft(page, input, '')
+    await writeComposerDraft(menuPage, input, '')
     await expect.poll(() => menu.count()).toBe(0)
+    await expectWaitingHero(menuPage, CLEARED_HERO_EXPECTED)
+    expect(menuTripwire.pageErrors).toEqual([])
+    expect(menuTripwire.warnings).toEqual([])
   })
 
   it.skipIf(MODE === 'record')('localizes slash-command descriptions from the browser language', async () => {
@@ -321,14 +335,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await expect.poll(() => page.getByText('Into the Unknown', { exact: false }).count(), { timeout: 15_000 }).toBe(1)
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
-    if (MODE !== 'record') {
-      await page.getByText('Into the Unknown', { exact: false }).hover()
-      await expect.poll(() => page.getByRole('tooltip').count()).toBe(0)
-      // Golden of the hero's stable waiting state (captured before any send;
-      // the conversation-region goldens belong to the other scenarios).
-      const snapshot = await captureStableAria(page, '[class*="frame"]', scaffold.workspaceCwd)
-      await compareOrRefreshGolden(HERO_EXPECTED, snapshot, MODE)
-    }
+    if (MODE !== 'record') await expectWaitingHero(page, FRESH_HERO_EXPECTED)
     const settled = scaffold.whenTurnSettled()
     await writeComposerDraft(page, input, PROMPT)
     const observeTurn = async () => {
@@ -617,7 +624,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'session.v3.jsonl', 'replay.override.json', 'command-menu.expected.md',
       'command-menu-fuzzy.expected.md', 'command-menu-zh.expected.md', 'connection-error.expected.md',
-      'hero.expected.md', 'plan-active.expected.md', 'plan-active-zh.expected.md',
+      'hero.expected.md', 'hero-fresh.expected.md', 'plan-active.expected.md', 'plan-active-zh.expected.md',
       'reloaded.expected.md', 'reloaded-expanded.expected.md',
     ])
   })

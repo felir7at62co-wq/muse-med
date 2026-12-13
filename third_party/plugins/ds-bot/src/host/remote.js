@@ -9,6 +9,7 @@
 // their `@Remote` markers (its source mode): simple parameter names, JSON values.
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { computerOnlyError, unclassifiedRemoteError } from '../shared/remote-endpoints.js'
+import { remoteInbox } from './inbox.js'
 
 export const RPC_NAMESPACE = 'dsBot'
 const RPC_ENDPOINTS = Object.freeze({ call: `${RPC_NAMESPACE}/call`, feed: `${RPC_NAMESPACE}/feed` })
@@ -162,6 +163,8 @@ function stripRemoteLive(value) {
       },
     }
   }
+  const inbox = remoteInbox(next.inbox)
+  if (inbox !== next.inbox) next = { ...next, inbox }
   return next
 }
 

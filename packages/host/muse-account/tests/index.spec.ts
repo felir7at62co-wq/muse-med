@@ -25,6 +25,7 @@ import { defineContentToolFixture, executeModelToolFixture, executeToolFixture }
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 
@@ -778,6 +779,46 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   expect(ctx.tools.get('data_station_search')).toBeUndefined()
   expect(ctx.tools.get('data_station_requeue')).toBeUndefined()
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)).toBeUndefined()
+})
+
+it('loads the optional company knowledge provider through Loader and removes it on unload', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-knowledge-plugin-')); homes.push(home)
+  const loaded = await oldSessionFixture(false, home), ctx = loaded.ctx
+  contexts.push(ctx)
+  await ctx.plugin(SkillRegistry)
+  expect(Config({ baseUrl }).knowledgeSkills).toBeUndefined()
+  expect(Config({ baseUrl, knowledgeSkills: {} }).knowledgeSkills).toMatchObject({ rank: 550, maxChars: 20_000 })
+  await writeMuseSession(join(home, 'session.json'), { baseUrl, username: 'fixture', cookie: '__Host-muse=' + 'K'.repeat(43) })
+  const page = { id: 'doc-loader-fixture', title: 'Adaptation', source: 'company', path: 'methods/adapt.md',
+    summary: 'Use when adapting an existing screenplay.', skill: 'company-screenplay-adaptation', sha256: '1'.repeat(64), updated: null }
+  const calls: string[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.pathname.endsWith('/knowledge.list')) {
+      calls.push('knowledge.list')
+      expect(url.searchParams.get('audience')).toBe('company')
+      return Response.json({ version: 2, do: 'knowledge.list', result: { audience: 'company', skillCatalog: true,
+        docs: [page], docsNext: null, docsSha256: 'a'.repeat(64), sources: [{ unavailable: false }] } })
+    }
+    if (url.pathname.endsWith('/knowledge.read')) {
+      calls.push('knowledge.read')
+      return Response.json({ version: 2, do: 'knowledge.read', result: { ...page, audience: 'company', body: 'Current method.', more: null } })
+    }
+    return Response.json({ providers: [] })
+  }))
+  ctx.loader.builtins['knowledge-account'] = { inject: accountInject, Config, apply }
+  const id = await ctx.loader.create({ name: 'cordis:knowledge-account', config: { baseUrl, accountHome: home, knowledgeSkills: {} } })
+  await ctx.loader.await()
+  const plugin = ctx.loader.resolve(id).fiber
+  if (plugin === undefined) throw Error('Account plugin fiber was not created')
+  await plugin.await()
+  const run = <T>(action: () => Promise<T>) => ctx.agents.withInitiator(loaded.agent, action)
+  expect((await run(() => ctx.skills.list({ scope: loaded.agent })))[0]?.provider).toBe('company-knowledge')
+  expect(calls).toEqual(['knowledge.list'])
+  expect((await run(() => ctx.skills.get(page.skill, { scope: loaded.agent })))?.content).toBe('Current method.')
+  expect(calls).toContain('knowledge.read')
+  await plugin.dispose()
+  expect(await ctx.skills.list({ scope: loaded.agent })).toEqual([])
 })
 
 it('loads knowledgeGuard through Loader, refuses an Agent write of a held drama name into the knowledge base and stops on unload', async () => {

@@ -16,7 +16,7 @@ import type { RemoteFailure } from '@deepseek-ai/dsh-api-remotes/client'
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/types'
-import type { DocumentFileBytes } from './rpc.ts'
+import type { DocumentFileBytes, SessionFile } from './rpc.ts'
 import type { DocumentLoadMode } from './document/registry.ts'
 
 /**
@@ -35,6 +35,8 @@ export interface TextTabState {
   resourcesDirty: boolean
   /** Explicit viewer choice for this tab; absence follows automatic matching. */
   rendererId?: string
+  /** Reversible display suggestion owned by the currently loaded complete text version. */
+  presentation?: { readonly kind: 'source-lines'; readonly file: SessionFile; readonly absolutePath: string }
   /** Current display-loading mode; absent before the first read. */
   mode?: DocumentLoadMode
   /** Implementation owning source loading; absent for ordinary file reads. */
@@ -103,7 +105,7 @@ type TextActions = {
   rendered: (draft: TextState, tabId: TabId, revision: number, version: string) => void
   rendererFailed: (draft: TextState, tabId: TabId, revision: number) => void
   complete: (draft: TextState, tabId: TabId, file: DocumentFileBytes) => void
-  page: (draft: TextState, tabId: TabId, page: WorkspaceFileText) => void
+  page: (draft: TextState, tabId: TabId, page: WorkspaceFileText, file?: SessionFile) => void
   failed: (draft: TextState, tabId: TabId, failure: RemoteFailure) => void
   reset: (draft: TextState, tabId: TabId) => void
   scrolled: (draft: TextState, tabId: TabId, scrollTop: number) => void
@@ -170,6 +172,7 @@ export function createTextStore(): EngineStoreHandle<TextState, TextActions> {
       complete: (d, tabId: TabId, file: DocumentFileBytes) => {
         const state = bucket(d, tabId)
         state.complete = file
+        delete state.presentation
         state.version = file.version
         state.eof = true
         state.loading = false
@@ -181,11 +184,15 @@ export function createTextStore(): EngineStoreHandle<TextState, TextActions> {
        * @param d - draft state.
        * @param tabId - the tab being drawn.
        * @param page - the page the Host returned.
+       * @param file - Exact Session and requested path whose read produced the page; required for display suggestions.
        */
-      page: (d, tabId: TabId, page: WorkspaceFileText) => {
+      page: (d, tabId: TabId, page: WorkspaceFileText, file?: SessionFile) => {
         const state = bucket(d, tabId)
         if (state.version !== undefined && state.version !== page.version) state.pages = {}
         state.version = page.version
+        if (page.offset === 1 && page.eof && page.presentation !== undefined && file !== undefined) {
+          state.presentation = { kind: page.presentation, file: { ...file }, absolutePath: page.absolutePath }
+        } else delete state.presentation
         state.pages[page.offset] = { text: page.text, lines: page.lines }
         state.eof = page.eof
         state.loading = false
@@ -201,6 +208,7 @@ export function createTextStore(): EngineStoreHandle<TextState, TextActions> {
         const state = bucket(d, tabId)
         state.loading = false
         state.failure = failure
+        delete state.presentation
       },
       /**
        * Drop every page, keeping the view, for a re-read from the first line.
@@ -213,6 +221,7 @@ export function createTextStore(): EngineStoreHandle<TextState, TextActions> {
         state.loadRevision++
         state.pages = {}
         delete state.complete
+        delete state.presentation
         state.eof = false
         state.version = undefined
         state.observedVersion = undefined

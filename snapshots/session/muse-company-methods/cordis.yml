@@ -1,0 +1,17 @@
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: skill-filesystem
+  config:
+    includeDefaultRoots: true
+    includeProjectRoots: false
+    dshHome: !!js dshHomePath('isolated-personal-dsh')
+    museHome: !!js dshHomePath('isolated-personal-muse')
+    agentsHome: !!js dshHomePath('isolated-personal-agents')
+    bundledSkillDir: !!js dshHomePath('isolated-empty-bundled')
+    customSkillDirs: []
+    watch: false
+- insert:
+    - id: snapshot-company-knowledge
+      name: './knowledge-fixture.mjs'

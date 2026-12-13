@@ -69,6 +69,7 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'muse_media_download',
   'muse_media_task',
   'muse_media_import',
+  'muse_kb',
   'muse_skill_evolution',
   'present',
   'pwsh',

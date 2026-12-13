@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { RemoteFailure } from '@deepseek-ai/dsh-api-remotes/client'
+import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { createTextStore, fresh } from '../src/client/store.ts'
-import { page } from './fixtures.client.ts'
+import { page, SESSION, PATH } from './fixtures.client.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 
 const TAB_1 = 'tab-1' as TabId
@@ -20,6 +21,27 @@ function pageValue(offset: number, lines: readonly string[], eof: boolean, versi
 }
 
 describe('text store', () => {
+  it('keeps automatic presentation separate from explicit choice and clears it on replacement or failure', () => {
+    const instance = createTextStore().create()
+    const hinted = { ...pageValue(1, ['scene', 'speech'], true), presentation: 'source-lines' as const }
+    const file = { sessionId: SESSION, path: PATH }
+    instance.actions.page(TAB_1, hinted)
+    expect(instance.getSnapshot().byTab[TAB_1]?.presentation).toBeUndefined()
+    instance.actions.page(TAB_1, hinted, file)
+    expect(instance.getSnapshot().byTab[TAB_1]?.presentation?.kind).toBe('source-lines')
+    expect(instance.getSnapshot().byTab[TAB_1]?.rendererId).toBeUndefined()
+    instance.actions.selected(TAB_1, 'markdown')
+    instance.actions.reset(TAB_1)
+    expect(instance.getSnapshot().byTab[TAB_1]?.presentation).toBeUndefined()
+    expect(instance.getSnapshot().byTab[TAB_1]?.rendererId).toBe('markdown')
+    instance.actions.page(TAB_1, hinted, file)
+    instance.actions.page(TAB_1, pageValue(1, ['ordinary markdown'], true, 'v2'))
+    expect(instance.getSnapshot().byTab[TAB_1]?.presentation).toBeUndefined()
+    instance.actions.page(TAB_1, hinted, file)
+    instance.actions.failed(TAB_1, new RemoteError('workspace-file/not-found', 'Missing', { path: 'scene.md' }))
+    expect(instance.getSnapshot().byTab[TAB_1]?.presentation).toBeUndefined()
+  })
+
   it('clears an explicit implementation choice to resume automatic selection', () => {
     const instance = createTextStore().create()
     instance.actions.selected(TAB_1, 'custom')

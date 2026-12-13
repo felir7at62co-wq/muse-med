@@ -20,14 +20,14 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import LocalFs from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
-import SkillRegistry from '@deepseek-ai/dsh-skill'
+import SkillRegistry, { type SkillCandidate } from '@deepseek-ai/dsh-skill'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as Persona from '@deepseek-ai/dsh-persona'
 import * as ToolPresentation from '@deepseek-ai/dsh-agent-tool-presentation'
 import { PtcRuntime, type PtcRunRequest, type PtcRunSpec, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import NativePreset from '../src/native-preset.ts'
 import * as CreationPolicy from '../src/creation-policy.ts'
 import * as ManuscriptRevisions from '../src/manuscript-revisions.ts'
@@ -44,6 +44,56 @@ class MarketPointQuery extends SessionQueryEngine {
   override searchSessions(): Promise<never> { return Promise.reject(new Error('Search is not used')) }
   override searchEvents(): Promise<never> { return Promise.reject(new Error('Search is not used')) }
 }
+
+it('forwards company methods only from the calling writer and preserves exact read options and metadata', async () => {
+  const calls: unknown[] = []
+  let visible = true
+  let invalidate = () => {}
+  const f = await fixture(async (ctx) => {
+    ctx.skills.registerProvider((control) => {
+      invalidate = () => { control.invalidate() }
+      return {
+        name: 'fixture-company',
+        async list() {
+          const candidate: SkillCandidate = { name: 'novel-to-script', description: 'Synthetic company method',
+            source: 'company', provider: 'fixture-company', rank: -1, locator: 'synthetic-v1',
+            invocation: { modelInvocable: true, userInvocable: true },
+            metadata: { knowledge: { id: 'doc-synthetic', sha256: '1'.repeat(64) } } }
+          const scoped = ctx.agents.currentInitiator() !== undefined
+          return { candidates: scoped && !visible ? [] : [candidate], complete: true }
+        },
+        async get(candidate) {
+          const initiator = ctx.agents.currentInitiator()
+          calls.push(initiator)
+          if (!visible || initiator === undefined) return undefined
+          return { ...candidate, content: 'SYNTHETIC_COMPANY_METHOD' }
+        },
+      }
+    })
+  })
+  try {
+    const skills = f.ctx.agentPresets.serviceFor(f.agent, 'skills')
+    if (skills === undefined) throw Error('Creation registry is missing')
+    const options = { cwd: f.root, scope: f.agent }
+    const snapshots = vi.spyOn(f.ctx.skills, 'snapshot')
+    const reads = vi.spyOn(f.ctx.skills, 'get')
+    const run = <T>(action: () => Promise<T>) => f.ctx.agents.withInitiator(f.agent, action)
+    expect((await f.ctx.skills.list({ cwd: f.root })).some(skill => skill.source === 'company')).toBe(true)
+    visible = false
+    expect((await run(() => skills.list(options))).some(skill => skill.source === 'company')).toBe(false)
+    visible = true; invalidate()
+    const method = await run(() => skills.get('novel-to-script', options))
+    expect(method).toMatchObject({ source: 'company', content: 'SYNTHETIC_COMPANY_METHOD',
+      metadata: { knowledge: { id: 'doc-synthetic', sha256: '1'.repeat(64) } } })
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every(scope => scope === f.agent)).toBe(true)
+    expect(snapshots.mock.calls.some(([view]) => view?.scope === f.agent)).toBe(true)
+    const forwarded = reads.mock.calls.filter(([name]) => name === 'novel-to-script')
+    expect(forwarded.length).toBeGreaterThan(0)
+    expect(forwarded.every(([, view]) => view?.scope === f.agent && view.cwd === f.root)).toBe(true)
+    expect(f.ctx.tools.get('muse_console', f.agent)).toBeUndefined()
+  } finally { await f.ctx.fiber.dispose(); await rm(f.root, { recursive: true, force: true }) }
+})
 
 class RuntimeProbe extends PtcRuntime {
   readonly language = 'typescript'
@@ -65,7 +115,7 @@ function tool(name: string, execute = () => Promise.resolve('fixture')): ToolDef
   }, execute })
 }
 
-async function fixture() {
+async function fixture(prepare?: (ctx: Context) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'muse-creation-mode-'))
   const ctx = new Context()
   try {
@@ -93,6 +143,7 @@ async function fixture() {
       bundledSkillDir: fileURLToPath(new URL('../../../packages/drama/skills/skills/', import.meta.url)),
       customSkillDirs: [fileURLToPath(new URL('../skills/', import.meta.url)), join(root, 'user-skills')] })
     ctx.skills.register({ name: 'hidden-authoring', description: 'Launch a team', source: 'runtime', content: 'hidden body' })
+    await prepare?.(ctx)
     await ctx.plugin(ToolSkill)
     await ctx.plugin(AgentPresets, { default: 'creation' })
     const raw = await readFile(new URL('../presets/creation/agent.cordis.yml', import.meta.url), 'utf8')

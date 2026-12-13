@@ -354,13 +354,20 @@ export function install(rt) {
     if (childIds.length === 0) return false
     subagentsByParent.delete(sessionId)
     stoppedSubagentParents.add(sessionId)
+    for (const childId of childIds) rememberStopped(stoppedSubagents, childId)
+    // Interrupt a child through its provider and its live Agent. A provider can wait
+    // for the child to exit, so its acknowledgement cannot hold up the other stops.
     for (const childId of childIds) {
-      rememberStopped(stoppedSubagents, childId)
-      // Not in the plugin's inject list, where ctx.subagents throws; interrupt can throw too.
-      try { await ctx.get?.('subagents')?.interrupt?.(childId, { kind: 'user', parentSessionId: sessionId }) } catch {}
-      const childAgent = ctx.get?.('agents')?.get?.(childId)
-      if (childAgent !== undefined) {
-        try { childAgent.cancel?.({ kind: 'user' }) } catch {}
+      try {
+        const pending = ctx.get?.('subagents')?.interrupt?.(childId, { kind: 'user', parentSessionId: sessionId })
+        void Promise.resolve(pending).catch(error => rt.warn('ds-bot: subagent interruption failed for %s: %s', childId, error))
+      } catch (error) {
+        rt.warn('ds-bot: subagent interruption failed for %s: %s', childId, error)
+      }
+      try {
+        ctx.get?.('agents')?.get?.(childId)?.cancel?.({ kind: 'user' })
+      } catch (error) {
+        rt.warn('ds-bot: subagent cancellation failed for %s: %s', childId, error)
       }
     }
     const parent = await rt.resolveAgent(sessionId).catch(() => undefined)
@@ -441,12 +448,14 @@ export function install(rt) {
     const turn = live.get(sessionId)?.turn
     const subRunning = hasSubagents?.(sessionId) === true
     if (turn === undefined && !subRunning) return false
-    const stoppedChildren = await stopSubagents(sessionId)
-    if (turn === undefined || live.get(sessionId)?.turn !== turn) return stoppedChildren
-    const agent = await rt.resolveAgent(sessionId).catch(() => undefined)
-    if (live.get(sessionId)?.turn !== turn || agent?.cancel === undefined) return stoppedChildren
-    agent.cancel({ kind: 'user' })
-    return true
+    const stoppingChildren = stopSubagents(sessionId)
+    const stoppingTurn = turn === undefined ? false : rt.resolveAgent(sessionId).then(agent => {
+      if (live.get(sessionId)?.turn !== turn || agent?.cancel === undefined) return false
+      agent.cancel({ kind: 'user' })
+      return true
+    }, () => false)
+    const [children, parent] = await Promise.all([stoppingChildren, stoppingTurn])
+    return children || parent
   }
 
   const liveOf = id => {
@@ -952,6 +961,7 @@ export function install(rt) {
         }
         setActivity(id, 'thinking')
         entry.turn = event.data.turn
+        entry.scheduled = false
         entry.completedAt = undefined
         entry.since = event.time ?? Date.now()
         entry.texts = []
@@ -1035,6 +1045,7 @@ export function install(rt) {
         // Bot relay that lands inside it may claim: the first message of a turn
         // still claims it as today, a later one only joins it.
         const opened = entry.opened === true
+        if (entry.turn !== undefined && source?.kind === 'schedule') entry.scheduled = true
         if (entry.turn !== undefined && !bare(source)
           && (source?.kind === 'user' || source?.kind === REPLY_KIND || source?.kind === 'schedule' || source?.kind === SOURCE_KIND)) {
           entry.opened = true
@@ -1233,6 +1244,8 @@ export function install(rt) {
         // turn is settled from the Session's log, is not one (resume.js does that).
         const watched = entry.turn !== undefined
         const turn = entry.turn
+        const scheduled = entry.scheduled === true
+        entry.scheduled = false
         entry.turn = undefined
         entry.info = undefined
         entry.texts = []
@@ -1299,7 +1312,8 @@ export function install(rt) {
         rt.noteCutOffTurn?.(id, { withoutText: wroteNothing, premature })
         if (cutOff) noteCutOffTurn(id, { session, wroteNothing, ...(premature ? { outputTokens } : {}) })
         if (failure !== undefined) {
-          noteLastFailure(id, failure, info, rt.autoRetry?.afterFailure(id, failure, info))
+          // Scheduled retries end with their request. A new chat turn could repeat completed tool calls.
+          noteLastFailure(id, failure, info, scheduled ? undefined : rt.autoRetry?.afterFailure(id, failure, info))
           if (watched) rememberFailure(id, turn, failure, session)
           if (blockBot(id, session, failure) && owner !== undefined && info?.role === 'kickoff') rt.holdKickoffAgain(owner)
         } else if (reason?.kind === 'completed') {

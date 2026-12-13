@@ -1,0 +1,10 @@
+version: 1
+scenario: muse-video-exposed-revisit
+profile: headless
+composition: muse-video-observation
+recording: authored
+writerOutput: true
+header:
+  class: muse-video-observation
+workspace:
+  setup: muse-video-inspect

@@ -1,0 +1,57 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`discovers playback normally and logs the file while the next model request gets only a file handle 1`] = `
+{
+  "definition": {
+    "description": "从当前有权读取的原视频第一条音轨提取一个原声片段，返回可回听的 WAV、来源版本、实际声音起止和摘要。仅供回听，未听到；不调用 ASR 或音频模型，不发出付费请求，也不判定声源、次数或因果。",
+    "name": "video_audio_clip",
+    "parameters": {
+      "properties": {
+        "end_seconds": {
+          "description": "原片时间轴结束秒数，不含该时刻；范围须在片内且不超过 30 秒。",
+          "type": "number",
+        },
+        "file_path": {
+          "description": "原视频路径。",
+          "type": "string",
+        },
+        "source_version": {
+          "description": "已知的来源版本；提供时须与当前原片一致。",
+          "type": "string",
+        },
+        "start_seconds": {
+          "description": "原片时间轴开始秒数，包含该时刻；须非负。",
+          "type": "number",
+        },
+      },
+      "required": [
+        "file_path",
+        "start_seconds",
+        "end_seconds",
+      ],
+      "type": "object",
+    },
+  },
+  "listeningVerified": false,
+  "paidRequest": false,
+  "requestToolNames": [
+    [
+      "tool_context",
+      "tool_search",
+      "video_inspect",
+    ],
+    [
+      "tool_context",
+      "tool_search",
+      "video_audio_clip",
+      "video_inspect",
+    ],
+    [
+      "tool_context",
+      "tool_search",
+      "video_audio_clip",
+      "video_inspect",
+    ],
+  ],
+}
+`;

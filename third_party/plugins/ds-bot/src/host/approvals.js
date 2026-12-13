@@ -42,6 +42,8 @@ export function install(rt) {
     const cost = money && typeof request.callId === 'string' ? moneyCosts.get(request.callId) : undefined
     // A group's money card would be answered from the group chat, where others are; it stays on DSH's card.
     if (money && owner !== undefined) return next()
+    // The login can end while the approval service is queuing this request.
+    if (money && request.signal?.aborted) return 'cancelled'
     const id = randomUUID()
     const reason = String(request.reason ?? '')
     const entry = {
@@ -77,16 +79,22 @@ export function install(rt) {
       const linked = new AbortController()
       request.signal = linked.signal
       return new Promise((resolve, reject) => {
-        const complete = (outcome) => {
-          if (!settle(outcome)) return
-          resolve(outcome)
+        const cancel = () => complete('cancelled')
+        const withdraw = () => {
+          original?.removeEventListener('abort', cancel)
           linked.abort()
           if (request.signal === linked.signal) request.signal = original
         }
+        const complete = (outcome) => {
+          if (!settle(outcome)) return
+          resolve(outcome)
+          withdraw()
+        }
         entry.answer = complete
         announce()
-        if (original?.aborted) entry.answer('cancelled')
-        else original?.addEventListener('abort', () => entry.answer('cancelled'), { once: true })
+        if (original?.aborted) cancel()
+        else if (pending.has(id)) original?.addEventListener('abort', cancel, { once: true })
+        if (money && !pending.has(id)) return
         Promise.resolve(next()).then(
           (outcome) => {
             if (!pending.has(id)) return
@@ -97,8 +105,7 @@ export function install(rt) {
           (error) => {
             if (!settle('cancelled')) return
             reject(error)
-            linked.abort()
-            if (request.signal === linked.signal) request.signal = original
+            withdraw()
           },
         )
       })
@@ -134,6 +141,13 @@ export function install(rt) {
     entry.answer(outcome)
   }
 
+  // A settlement listener can open a new card under the new login.
+  const cancelMoneyApprovals = () => {
+    moneyCosts.clear()
+    const previous = [...pending.values()].filter(entry => entry.money)
+    for (const entry of previous) entry.answer?.('cancelled')
+  }
+
   // A group Session that leaves its group has no card left to answer from.
   const cancelApprovals = (sessionId) => {
     for (const entry of pending.values()) {
@@ -162,5 +176,5 @@ export function install(rt) {
     return typeof approval.requestAsk === 'function' ? approval.requestAsk(request) : approval.request(request)
   }
 
-  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, onApproval, moneyCosts, requestActionApproval })
+  Object.assign(rt, { approvalsView, waitsForApproval, answerApproval, cancelApprovals, cancelMoneyApprovals, onApproval, moneyCosts, requestActionApproval })
 }

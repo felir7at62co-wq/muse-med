@@ -256,16 +256,13 @@
     },
     {
       "name": "manuscript_revision",
-      "description": "支持Word/Markdown/文本。snapshot保留完整原件，history查历史；不自动选当前稿。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核1对相邻集，更多接缝自动分给多个审校员，同时最多4个、其余排队，合并为一个结果；合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。compare/status对照返稿，review检查候选是否保留返稿修改，measure只统计同范围文字量，这些动作不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。",
+      "description": "支持Word/Markdown/文本。用户亲手改过哪句会自动记下，不用调任何动作：读稿时标出哪几行是用户写的，改到了工具结果当场告诉你，用户交回的稿自动对照出改动。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交：每个审校员核1对相邻集，更多接缝自动分给多个审校员，同时最多4个、其余排队，合并为一个结果；合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿登记，文字稿也可直接present：未登记的在present时按核对结果自动登记，卡片说明由程序按标签填写；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。measure只统计同范围文字量，不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、▲/台词比值、场次数（场次号不是本集集号的列出行号）、按每秒固定字数算的台词时长，结果带口径版本号，并逐处列出稿件和note_paths里写错的时间（time_errors）；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。",
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "compare",
-              "status",
-              "review",
               "measure",
               "episode_check",
               "materials",
@@ -276,10 +273,7 @@
               "repetitions",
               "source_fidelity",
               "delivery",
-              "snapshot",
-              "history",
-              "notes",
-              "release"
+              "notes"
             ]
           },
           "delivery_mode": {
@@ -299,7 +293,7 @@
           },
           "video_dir": {
             "type": "string",
-            "description": "视频转剧本delivery：本剧原片所在目录，文件名里带集号。程序逐集核对剧本格式和看帧报告，按事实生成标签并返回逐集事实表video_check。"
+            "description": "视频转剧本 delivery 填原片目录。集号取自文件名（忽略末尾的 -v2 等版本号）或同版 video_inspect 的明确集号。无编号原片首次 scan 时用 episode 标明。缺失或冲突时请核对，逐集格式和看帧结果见 video_check。"
           },
           "note": {
             "type": "string",
@@ -476,24 +470,12 @@
               ]
             }
           },
-          "baseline_path": {
-            "type": "string",
-            "description": "实际上一稿路径；同路径返稿已有交付快照时可省略。"
-          },
-          "revised_path": {
-            "type": "string",
-            "description": "用户最新返稿的真实本地路径。"
-          },
           "source_paths": {
             "type": "array",
-            "description": "snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源；episode_check可选，给底子的对应范围时报重合。",
+            "description": "notes必填：明确实际原稿路径，保留完整原件、对应批注和完整真人要求。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源；episode_check可选，给底子的对应范围时报重合。",
             "items": {
               "type": "string"
             }
-          },
-          "all_sessions": {
-            "type": "boolean",
-            "description": "release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。"
           },
           "candidate_paths": {
             "type": "array",
@@ -517,6 +499,17 @@
           "min_seconds": {
             "type": "number",
             "description": "仅episode_check：每集最短秒数（如番茄小说IP剧45）；台词时长不够时标needs_action_time，动作能否补足由你读正文判断。"
+          },
+          "note_paths": {
+            "type": "array",
+            "description": "仅episode_check：和剧本放在一起写的核对单、说明文件；不量字数，只查里面的时间写法，错处进time_errors。",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration_seconds": {
+            "type": "number",
+            "description": "仅episode_check：原片时长（秒），用video_inspect的metadata读；稿件和核对单里写的时间不能超过它。几集一起量时各集时长不同就不要给，按集分开量。"
           }
         },
         "required": [
@@ -559,13 +552,13 @@
     },
     {
       "name": "pwsh",
-      "description": "Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); .NET static calls (`[System.IO.*]::`, `[math]::`), `Add-Type`, COM objects, and reflection fail with \"only core types\" errors. `-f` formatting, property access, and core cmdlets work. In both confined modes, programs cannot open named pipes, so a command that captures another program's output through piped stdio (Node.js `child_process.spawn`/`exec` with the default `stdio: 'pipe'`) fails with EPERM, while `stdio: 'inherit'` and `stdio: 'ignore'` spawns work and PowerShell's own pipelines are unaffected. That EPERM is the documented boundary: do not retry the command another way — escalate the exact command once or restructure it to avoid capturing output.",
+      "description": "Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. A short `description` of what the command does is shown to the user; without one the start of the command is shown. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); .NET static calls (`[System.IO.*]::`, `[math]::`), `Add-Type`, COM objects, and reflection fail with \"only core types\" errors. `-f` formatting, property access, and core cmdlets work. In both confined modes, programs cannot open named pipes, so a command that captures another program's output through piped stdio (Node.js `child_process.spawn`/`exec` with the default `stdio: 'pipe'`) fails with EPERM, while `stdio: 'inherit'` and `stdio: 'ignore'` spawns work and PowerShell's own pipelines are unaffected. That EPERM is the documented boundary: do not retry the command another way — escalate the exact command once or restructure it to avoid capturing output.",
       "parameters": {
         "type": "object",
         "properties": {
           "description": {
             "type": "string",
-            "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
+            "description": "Optional. Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI; omitted, the start of the command is shown). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
           },
           "command": {
             "type": "string",
@@ -597,7 +590,6 @@
           }
         },
         "required": [
-          "description",
           "command"
         ]
       }
@@ -853,6 +845,36 @@
       }
     },
     {
+      "name": "video_audio_clip",
+      "description": "从当前有权读取的原视频第一条音轨提取一个原声片段，返回可回听的 WAV、来源版本、实际声音起止和摘要。仅供回听，未听到；不调用 ASR 或音频模型，不发出付费请求，也不判定声源、次数或因果。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "description": "原视频路径。"
+          },
+          "start_seconds": {
+            "type": "number",
+            "description": "原片时间轴开始秒数，包含该时刻；须非负。"
+          },
+          "end_seconds": {
+            "type": "number",
+            "description": "原片时间轴结束秒数，不含该时刻；范围须在片内且不超过 30 秒。"
+          },
+          "source_version": {
+            "type": "string",
+            "description": "已知的来源版本；提供时须与当前原片一致。"
+          }
+        },
+        "required": [
+          "file_path",
+          "start_seconds",
+          "end_seconds"
+        ]
+      }
+    },
+    {
       "name": "video_inspect",
       "description": "查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录具体画面、变化和疑点。status读取全部进度与记录。完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。compare配合draft_path只读对照事件、对白时间与实际正文，不自动判定覆盖或拦截交付。待查看或未记录帧保留为当前视频的证据缺口，不拦截Word导出或present。不把声学编号当角色身份，不凭单帧编造动作。",
       "parameters": {
@@ -884,7 +906,7 @@
           },
           "method": {
             "type": "string",
-            "description": "默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。",
+            "description": "默认scan；next查看下一批，revisit重显缓存原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。",
             "enum": [
               "scan",
               "next",
@@ -909,7 +931,7 @@
           },
           "frame_ids": {
             "type": "array",
-            "description": "revisit需要重看的已记录或网格中的frame_id，数量不超过当前批上限；返回缓存原图及已有观察，不重新抽帧、不重置记录。",
+            "description": "revisit的frame_id：已记录或网格帧可在当前批上限内多选；已成功送达但未记录的非网格帧只可单选。只读原图缓存，不重新抽帧或重置记录。",
             "items": {
               "type": "string"
             }

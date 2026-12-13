@@ -161,7 +161,7 @@ export function textFace(
           return
         }
         reads.version = result.value.version
-        actions.page(tabId, result.value)
+        actions.page(tabId, result.value, file)
       })
     }
     const loadAll = (

@@ -70,6 +70,27 @@ it('sends one read ability with its arguments in the query, numbers and booleans
   expect((fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>)['x-muse-bot-id']).toBeUndefined()
 })
 
+it('cancels one caller-owned read and preserves its cancellation reason', async () => {
+  const entered = Promise.withResolvers<undefined>()
+  const { client } = await fixture(async (_url, init) => new Promise<Response>((_resolve, reject) => {
+    const signal = init?.signal
+    if (!signal) throw new Error('read has no cancellation signal')
+    signal.addEventListener('abort', () => {
+      const reason: unknown = signal.reason
+      reject(reason instanceof Error ? reason : new Error('Fixture request aborted', { cause: reason }))
+    }, { once: true })
+    entered.resolve(undefined)
+  }))
+  const controller = new AbortController()
+  const reason = new Error('knowledge source disposed')
+  const pending = client.ability('knowledge.list', { skills: true }, {}, controller.signal)
+  const rejected = expect(pending).rejects.toBe(reason)
+  await entered.promise
+  controller.abort(reason)
+  await rejected
+  client.dispose()
+})
+
 it('streams the records export as CSV bytes, and refuses an answer that is not one', async () => {
   const { client, fetcher } = await fixture(url => url.includes('/records/csv')
     ? new Response('时间,人\n甲\n', { headers: { 'content-type': 'text/csv; charset=utf-8' } })

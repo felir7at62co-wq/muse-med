@@ -127,6 +127,17 @@ function episodeNumber(token: string): number | undefined {
     ? result : undefined
 }
 
+/**
+ * Parse a single video episode label using the same positive numbers as manuscript headings.
+ * @param value - A bare episode number, 第…集 or EP number, or the default source path.
+ * @returns The episode number when the full label identifies one episode, otherwise undefined.
+ */
+export function sourceEpisodeNumber(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const text = value.trim()
+  return episodeNumber(/^EP\s*(\d+)$/iu.exec(text)?.[1] ?? text.replace(/^第\s*/u, '').replace(/\s*集$/u, ''))
+}
+
 function unwrap(text: string): string {
   for (const [open, close] of [['(', ')'], ['[', ']'], ['【', '】']]) {
     if (open !== undefined && close !== undefined && text.startsWith(open) && text.endsWith(close)) {

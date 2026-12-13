@@ -64,6 +64,7 @@
     "tests/code-card-layout.e2e.ts",
     "tests/code-language.snapshot.ts",
     "tests/workspace-file-drop.snapshot.ts",
+    "tests/plain-screenplay-reading.e2e.ts",
     "tests/scaffold.ts",
     "tests/muse-drama-modes.e2e.ts",
     "tests/muse-mobile-layout.e2e.ts",

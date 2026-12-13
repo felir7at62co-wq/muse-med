@@ -213,7 +213,7 @@
           },
           "video_dir": {
             "type": "string",
-            "description": "视频转剧本delivery：本剧原片所在目录，文件名里带集号。程序逐集核对剧本格式和看帧报告，按事实生成标签并返回逐集事实表video_check。"
+            "description": "视频转剧本 delivery 填原片目录。集号取自文件名（忽略末尾的 -v2 等版本号）或同版 video_inspect 的明确集号。无编号原片首次 scan 时用 episode 标明。缺失或冲突时请核对，逐集格式和看帧结果见 video_check。"
           },
           "note": {
             "type": "string",

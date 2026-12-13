@@ -131,6 +131,7 @@ const botPeerFixtureScenarios = new Set([
   'muse-browser-handoff-flush-recovery',
   'muse-bot-company-status',
   'muse-bot-learning-privacy',
+  'muse-bot-payment-login',
   'muse-generative-cards',
   'muse-im-send-file',
   'muse-resident-question',
@@ -3182,6 +3183,35 @@ describe('headless recorded-session snapshots', () => {
               expectedWorkspaceRoot = await prepareCompanyMediaExpectedWorkspace(cwd, scenario.dir,
                 scenario.name === 'muse-media-tools' ? 'fixture.mp4' : 'video (1).mp4')
             }
+            if (scenario.name === 'muse-video-exposed-revisit') {
+              const events = parseSessionLog(actualLogs[0]!.content)
+              const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(results.map(result => result.isError)).toEqual([false, false, true, true, false, false, false])
+              const body = (index: number) => {
+                const block = results[index]?.content.find(block => block.type === 'text')
+                if (block?.type !== 'text') throw Error('Missing exposed-frame revisit result')
+                return JSON.parse(block.text) as { complete: boolean; total: number; recorded: number; pending: number;
+                  frames: { id: string; decoded_time?: number; observation?: object; revisited?: boolean }[] }
+              }
+              const initial = body(0), revisited = body(1)
+              expect(revisited).toMatchObject({ total: initial.total, recorded: 0, pending: initial.pending, complete: false,
+                frames: [{ id: 'F00001', revisited: true }] })
+              expect(revisited.frames[0]?.observation).toBeUndefined()
+              const image = results[0]!.content.find(block => block.type === 'image')
+              expect(image).toBeDefined()
+              expect(results[1]!.content.filter(block => block.type === 'image')).toEqual([image])
+              expect(results[1]!.content.some(block => block.type === 'text' && block.text.includes('目标0s，实际0s'))).toBe(true)
+              for (const index of [4, 5, 6]) expect(body(index)).toMatchObject({
+                total: initial.total, recorded: 1, pending: initial.pending - 1, complete: false,
+              })
+              const revisitIndex = events.findIndex(event => event.type === 'tool/result'
+                && event.data.message.toolCallId === 'call_exposed_2')
+              expect(revisitIndex).toBeGreaterThan(0)
+              const before = events.slice(0, revisitIndex).flatMap(event => event.type !== 'video/review' ? []
+                : event.data.kind === 'start' ? event.data.review.frames : event.data.frames)
+              expect(before.some(frame => frame.id === 'F00001' && frame.exposed)).toBe(true)
+              expect(before.some(frame => frame.observation !== undefined)).toBe(false)
+            }
             if (scenario.name === 'muse-video-review-lifecycle') {
               const events = parseSessionLog(actualLogs[0]!.content)
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
@@ -3195,10 +3225,10 @@ describe('headless recorded-session snapshots', () => {
               const closed = JSON.parse(reports[2]!) as {
                 follow_up: { status: string }; complete: boolean; pending: number; recorded: number; next: string
               }
-              expect(closed).toMatchObject({ follow_up: { status: 'closed' }, complete: false, pending: 3, recorded: 2, next: 'closed' })
-              expect(JSON.parse(reports[4]!)).toMatchObject({ follow_up: { status: 'closed' }, pending: 3, recorded: 2 })
+              expect(closed).toMatchObject({ follow_up: { status: 'closed' }, complete: false, pending: 5, recorded: 2, next: 'closed' })
+              expect(JSON.parse(reports[4]!)).toMatchObject({ follow_up: { status: 'closed' }, pending: 5, recorded: 2 })
               for (const index of [6, 7, 8]) {
-                expect(JSON.parse(reports[index]!)).toMatchObject({ follow_up: { status: 'active' }, pending: 3, recorded: 2 })
+                expect(JSON.parse(reports[index]!)).toMatchObject({ follow_up: { status: 'active' }, pending: 5, recorded: 2 })
               }
               const continued = JSON.parse(reports[8]!) as { frames: { id: string }[] }
               expect(continued.frames.map(frame => frame.id)).toEqual(['F00003', 'F00004'])
@@ -3213,7 +3243,7 @@ describe('headless recorded-session snapshots', () => {
             if (scenario.name === 'muse-video-observation') {
               const events = parseSessionLog(actualLogs[0]!.content)
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
-              expect(results.map(result => result.isError)).toEqual([false, false, false, false, false, false, false, false, false, false, false, false])
+              expect(results.map(result => result.isError)).toEqual(Array.from({ length: 14 }, () => false))
               const firstDelivery = events.findIndex(event => event.type === 'deliverables/presented')
               const observationsBeforeDelivery = events.slice(0, firstDelivery)
                 .flatMap(event => event.type !== 'video/review' ? []
@@ -3221,19 +3251,19 @@ describe('headless recorded-session snapshots', () => {
                 .filter(frame => frame.observation !== undefined)
               expect(firstDelivery).toBeGreaterThan(0)
               expect(observationsBeforeDelivery).toHaveLength(0)
-              expect(results.flatMap(result => result.content).filter(block => block.type === 'image')).toHaveLength(7)
+              expect(results.flatMap(result => result.content).filter(block => block.type === 'image')).toHaveLength(9)
               expect(events.some(event => event.type === 'deliverables/presented')).toBe(true)
               const started = events.find(event => event.type === 'video/review' && event.data.kind === 'start')
               if (started?.type !== 'video/review' || started.data.kind !== 'start') throw Error('Missing video observation start')
               const template = await readFile(join(scenario.dir, 'report.expected.json'), 'utf8')
               const expected = JSON.parse(template.replaceAll('{{id:1}}', started.data.review.id)) as { path: string }
               expected.path = await realpath(join(cwd, 'fixture.mp4'))
-              const finalText = results[6]?.content.find(block => block.type === 'text')
+              const finalText = results[8]?.content.find(block => block.type === 'text')
               if (finalText?.type !== 'text') throw Error('Missing completed observation report')
               const report = JSON.parse(finalText.text) as { observation_report: string }
               const saved = await readFile(report.observation_report, 'utf8')
               expect(JSON.parse(saved)).toEqual(expected)
-              const timelineText = results[8]?.content.find(block => block.type === 'text')
+              const timelineText = results[10]?.content.find(block => block.type === 'text')
               if (timelineText?.type !== 'text') throw Error('Missing source timeline')
               const { source_timeline: timeline } = JSON.parse(timelineText.text) as { source_timeline: {
                 semantic_assessment: string; scope: { full_episode: boolean }; windows: { frames: object[]; event_notes: object[];
@@ -3241,11 +3271,11 @@ describe('headless recorded-session snapshots', () => {
               } }
               expect(timeline.semantic_assessment).toBe('not_performed')
               expect(timeline.scope.full_episode).toBe(true)
-              expect(timeline.windows.flatMap(window => window.frames)).toHaveLength(5)
+              expect(timeline.windows.flatMap(window => window.frames)).toHaveLength(7)
               expect(timeline.windows[0]?.event_notes).toHaveLength(1)
               expect(timeline.windows[0]?.speech_segment_ids).toEqual(['S00001', 'S00002'])
               expect(timeline.speech.continuous_speech_candidates).toHaveLength(1)
-              const comparisonText = results[9]?.content.find(block => block.type === 'text')
+              const comparisonText = results[11]?.content.find(block => block.type === 'text')
               if (comparisonText?.type !== 'text') throw Error('Missing saved-draft comparison')
               const { comparison } = JSON.parse(comparisonText.text) as { comparison: {
                 advisory: boolean; semantic_assessment: string; observations: object[]; draft: { numbered_text: string };
@@ -3255,25 +3285,25 @@ describe('headless recorded-session snapshots', () => {
               } }
               expect(comparison.advisory).toBe(true)
               expect(comparison.semantic_assessment).toBe('not_performed')
-              expect(comparison.observations).toHaveLength(5)
+              expect(comparison.observations).toHaveLength(7)
               expect(comparison.event_groups).toHaveLength(1)
               expect(comparison.event_groups[0]?.evidence_current).toBe(true)
               expect(comparison.event_groups[0]?.speech_segment_ids).toEqual(['S00001', 'S00002'])
-              expect(comparison.event_groups[0]?.evidence.map(frame => frame.frame_id)).toEqual(['F00001', 'F00003'])
+              expect(comparison.event_groups[0]?.evidence.map(frame => frame.frame_id)).toEqual(['F00001', 'F00004'])
               expect(comparison.event_groups[0]?.evidence[0]?.visible).toContain('没有人物')
               expect(comparison.speech.segments).toHaveLength(2)
               expect(comparison.speech.continuous_speech_candidates).toHaveLength(1)
               expect(comparison.draft.numbered_text).toContain('2: ▲合成画面从黑色切换为白色。')
-              const revisitText = results[10]?.content.find(block => block.type === 'text')
+              const revisitText = results[12]?.content.find(block => block.type === 'text')
               if (revisitText?.type !== 'text') throw Error('Missing cached-frame revisit')
               const revisit = JSON.parse(revisitText.text) as {
                 complete: boolean; pending: number; frames: { id: string; revisited: boolean; observation: object }[]
               }
               expect(revisit.complete).toBe(true)
               expect(revisit.pending).toBe(0)
-              expect(revisit.frames.map(frame => frame.id)).toEqual(['F00001', 'F00003'])
+              expect(revisit.frames.map(frame => frame.id)).toEqual(['F00001', 'F00004'])
               expect(revisit.frames.every(frame => frame.revisited && frame.observation)).toBe(true)
-              const eventText = results[7]?.content.find(block => block.type === 'text')
+              const eventText = results[9]?.content.find(block => block.type === 'text')
               if (eventText?.type !== 'text') throw Error('Missing grouped-event report')
               const eventReport = JSON.parse(eventText.text) as { observation_report: string }
               const eventTemplate = await readFile(join(scenario.dir, 'events-report.expected.json'), 'utf8')

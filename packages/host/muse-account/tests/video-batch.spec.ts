@@ -9,7 +9,7 @@ import type { MuseGenerationRef, MusePortraitId, MuseVideoBatchId, MuseVideoBatc
 import {
   MuseVideoBatches, videoBatchId, type MuseVideoBatchOptions, type MuseVideoBatchRecord, type MuseVideoEpisodePlan,
 } from '../src/video-batch.ts'
-import { PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
+import { MODELS, PARAMS, videoGateway as gateway } from './video-gateway-fixture.ts'
 
 const folders: string[] = [], open: MuseVideoBatches[] = []
 afterEach(async () => {
@@ -115,7 +115,7 @@ it('refuses plans outside the limits, the model\'s choices or the shot script, b
     [[episode('1', [5]), episode('1', [5])], PARAMS, /出现了两次/u],
     [[episode('1', [5])], { model: 'kling-9' }, /没有视频模型 kling-9.*seedance-2\.0、seedance-2\.5/u],
     [[episode('1', [5])], { resolution: '4k' }, /没有 4k/u],
-    [[episode('1', [20])], PARAMS, /每镜 4–15 秒.*20 秒/u],
+    [[episode('1', [20])], PARAMS, /每镜可选 4–15 秒（整数）.*20 秒/u],
     [[{ episode: '1', shots: [{ shot: '1', prompt: '雨夜' }] }], PARAMS, /「1」的「1」没有时长/u],
     [[{ episode: '1', shots: [{ shot: '1', prompt: '雨夜', duration_sec: 5, first_frame: 'f-1', first_frame_file: 'a.png' }] }], PARAMS, /首帧/u],
   ] as const) {
@@ -124,6 +124,57 @@ it('refuses plans outside the limits, the model\'s choices or the shot script, b
   expect(client.videoEstimate).not.toHaveBeenCalled()
   const fixed = await plan([{ episode: '1', shots: [{ shot: '1', prompt: '雨夜' }] }], {}, 6)
   expect(fixed.view.totals.seconds).toBe(6)
+})
+
+it('validates whole seconds against each model before pricing, including changed options at confirmation', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  const plan = (seconds: number) => batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS,
+    seconds: 'script', episodes: [episode('1', [seconds])] })
+  for (const value of [6.1, 0, 3, 15.01, 16, 61]) {
+    await expect(plan(value)).rejects.toMatchObject({ code: 'invalid-input',
+      reason: 'seedance-2.0 每镜可选 4–15 秒（整数），「1」的「1」为 ' + String(value) + ' 秒。' })
+  }
+  expect(client.videoEstimate).not.toHaveBeenCalled()
+  const valid = await plan(7)
+  const quoted = await batches.quote(valid)
+  const confirmed = await batches.edit(quoted.batch_id, {})
+  expect(confirmed.pending.seconds).toBe(7)
+  expect(client.videoEstimate.mock.calls.map(([items]) => items[0]!.duration_sec)).toEqual([7, 7])
+  const durations = [15, 4, 12, 8]
+  client.models.mockResolvedValue({ ...MODELS, video: { models: [{ id: PARAMS.model, durations }] } })
+  const refusal = { code: 'invalid-input', reason: 'seedance-2.0 每镜可选 4、8、12、15 秒（整数），「1」的「1」为 7 秒。' }
+  await expect(batches.start(confirmed, { sessionId: 's', cwd: '/work' })).rejects.toMatchObject(refusal)
+  await expect(batches.edit(quoted.batch_id, {})).rejects.toMatchObject(refusal)
+  expect(batches.view(quoted.batch_id)).toMatchObject({ state: 'awaiting', totals: { seconds: 7 } })
+  expect(durations).toEqual([15, 4, 12, 8])
+  expect(client.videoEstimate).toHaveBeenCalledTimes(2)
+  expect(client.submit).not.toHaveBeenCalled()
+})
+
+it('keeps waiting shots unchanged when an unchanged model no longer offers their seconds on resume', async () => {
+  const { client } = gateway(() => ({ state: 'failed', error: { kind: 'upstream', text: '暂不可用' } }))
+  const { batches } = await setup(client)
+  const first = await started(batches, [episode('1', [7])])
+  expect((await settled(batches, first.batch_id)).state).toBe('stopped')
+  client.models.mockResolvedValue({ ...MODELS, video: { models: [{ id: PARAMS.model, durations: [8] }] } })
+  await expect(batches.replan(first.batch_id, {})).rejects.toMatchObject({ code: 'invalid-input',
+    reason: 'seedance-2.0 每镜可选 8 秒（整数），「1」的「1」为 7 秒。' })
+  expect(client.videoEstimate).toHaveBeenCalledTimes(1)
+  expect(client.submit).toHaveBeenCalledTimes(1)
+  expect(batches.view(first.batch_id)).toMatchObject({ state: 'stopped', totals: { seconds: 7 } })
+})
+
+it('leaves prices and submissions untouched when the gateway omits the supported seconds', async () => {
+  const { client } = gateway()
+  const { batches } = await setup(client)
+  for (const entry of [{ id: PARAMS.model }, { id: PARAMS.model, durations: [] }]) {
+    client.models.mockResolvedValue({ ...MODELS, video: { models: [entry] } })
+    await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script', episodes: [episode('1', [7])] }))
+      .rejects.toMatchObject({ code: 'invalid-input', reason: 'seedance-2.0 的可选整数秒数未知。「1」的「1」为 7 秒，暂时无法核对。' })
+  }
+  expect(client.videoEstimate).not.toHaveBeenCalled()
+  expect(client.submit).not.toHaveBeenCalled()
 })
 
 it('submits in plan order within the concurrency, follows every job to its end, saves the result and tells the conversation once', async () => {

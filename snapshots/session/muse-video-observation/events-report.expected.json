@@ -11,8 +11,7 @@
       "id": "F00001",
       "time": 0,
       "reasons": [
-        "opening",
-        "appearance_or_continuity"
+        "opening"
       ],
       "exposed": true,
       "image": {
@@ -32,6 +31,32 @@
     },
     {
       "id": "F00002",
+      "time": 0.1,
+      "reasons": [
+        "appearance_or_continuity"
+      ],
+      "exposed": true,
+      "image": {
+        "attachmentId": "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+        "mediaType": "image/png",
+        "width": 1,
+        "height": 1,
+        "bytes": 69,
+        "name": "video-{{id:1}}-F00002.png"
+      },
+      "decoded_time": 0.1,
+      "observation": {
+        "visible": "画面是合成的单色背景，没有人物、动作或道具。",
+        "change": "对照相邻画面的颜色变化。",
+        "uncertainty": ""
+      },
+      "decode": {
+        "start_seconds": 0,
+        "frame_index": 1
+      }
+    },
+    {
+      "id": "F00003",
       "time": 1.88,
       "reasons": [
         "before_cut"
@@ -43,7 +68,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00002.png"
+        "name": "video-{{id:1}}-F00003.png"
       },
       "decoded_time": 1.88,
       "observation": {
@@ -53,11 +78,10 @@
       }
     },
     {
-      "id": "F00003",
+      "id": "F00004",
       "time": 2,
       "reasons": [
-        "cut",
-        "appearance_or_continuity"
+        "cut"
       ],
       "exposed": true,
       "image": {
@@ -66,7 +90,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00003.png"
+        "name": "video-{{id:1}}-F00004.png"
       },
       "decoded_time": 2,
       "observation": {
@@ -80,7 +104,33 @@
       }
     },
     {
-      "id": "F00004",
+      "id": "F00005",
+      "time": 2.1,
+      "reasons": [
+        "appearance_or_continuity"
+      ],
+      "exposed": true,
+      "image": {
+        "attachmentId": "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+        "mediaType": "image/png",
+        "width": 1,
+        "height": 1,
+        "bytes": 69,
+        "name": "video-{{id:1}}-F00005.png"
+      },
+      "decoded_time": 2.1,
+      "observation": {
+        "visible": "画面是合成的单色背景，没有人物、动作或道具。",
+        "change": "对照相邻画面的颜色变化。",
+        "uncertainty": ""
+      },
+      "decode": {
+        "start_seconds": 0,
+        "frame_index": 21
+      }
+    },
+    {
+      "id": "F00006",
       "time": 2.12,
       "reasons": [
         "after_cut"
@@ -92,7 +142,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00004.png"
+        "name": "video-{{id:1}}-F00006.png"
       },
       "decoded_time": 2.12,
       "observation": {
@@ -102,7 +152,7 @@
       }
     },
     {
-      "id": "F00005",
+      "id": "F00007",
       "time": 3.899999,
       "reasons": [
         "closing"
@@ -114,7 +164,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00005.png"
+        "name": "video-{{id:1}}-F00007.png"
       },
       "decoded_time": 3.899999,
       "observation": {
@@ -129,7 +179,7 @@
       "event_id": "background-change",
       "frame_ids": [
         "F00001",
-        "F00003"
+        "F00004"
       ],
       "actor": "",
       "action": "从黑色切换为白色",
@@ -139,7 +189,7 @@
       "uncertainty": "",
       "start_seconds": 0,
       "end_seconds": 2,
-      "observation_digest": "2011a6f0ddedd258a04857378ac36fe3a55c0065112b7e5bdba73e2e3ea79fe3"
+      "observation_digest": "104a6c00ed7eee67891413e81078a69da924487296a77d96023cf9355d636766"
     }
   ],
   "transcript_reference": {

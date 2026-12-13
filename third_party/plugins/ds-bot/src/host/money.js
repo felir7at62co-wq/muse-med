@@ -113,6 +113,7 @@ export function install(rt) {
 
   // A step can use the last balance only while the login that read it still applies.
   let login = new AbortController()
+  rt.moneyLoginSignal = () => login.signal
   let latest
   let readAt = 0
   let revision = 0
@@ -152,6 +153,7 @@ export function install(rt) {
     latest = undefined
     readAt = 0
     reading = undefined
+    rt.cancelMoneyApprovals()
     previous.abort()
   })
   const current = () => {

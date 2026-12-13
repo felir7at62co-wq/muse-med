@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-bot-payment-login
+profile: headless
+composition: muse-bot-payment-login
+recording: authored
+header:
+  class: muse-bot-payment-login
+  pin: true

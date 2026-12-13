@@ -49,6 +49,8 @@ const REPLACED = [
   // The lean persona combines execution, readback, and blocked-work reporting with the file prerequisite.
   compact('用户要求生成或修改内容时，在授权范围内实际操作并按范围继续；不要把计划或“开始做”当作完成，也不要承诺轮次结束后会自行继续。'),
   compact('汇报已保存或已修改的内容应以实际工具结果或回读为依据；确有阻塞时列明已完成项和未完成项。'),
+  // The maintained download skill resolves a supplied title itself instead of requiring a separate search first.
+  compact('用户要下载整部短剧（给出剧名、红果链接或抖音上看到的短剧）时，先按剧名取得红果 seriesId：用 tool_search 查找 hongguo_search 后检索，或采用用户给出的红果编号；再用 hongguo_download 下载全集或指定集。'),
   // The lean persona states the preview and paid-submission rules in its own words.
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',

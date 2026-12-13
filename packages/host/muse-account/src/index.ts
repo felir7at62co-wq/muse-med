@@ -36,6 +36,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { KnowledgeSkillsConfig, mountMuseKnowledgeSkills } from './knowledge-skills.ts'
 import { createExamTextCheck, mountKnowledgeGuard } from './knowledge-guard.ts'
 import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
 import { mountMuseCliTurns } from './cli-turns.ts'
@@ -312,10 +313,12 @@ export interface Config {
    */
   readonly scriptHandInRoots: string[]
   /**
-   * Offer `muse_kb` to every Bot without loading it first: the console's knowledge reads with this Muse's sign-in, the
-   * account's rights for its own turns and only company-wide pages for every other turn.
+   * Register the read-only `muse_kb` tool. The console applies this account's rights to its own turns
+   * and returns only company-wide pages for other callers. Profiles control tool discovery.
    */
   readonly knowledgeTool: boolean
+  /** Offer approved company Markdown skills through the native directory and loader; absent keeps the source disabled. */
+  readonly knowledgeSkills?: KnowledgeSkillsConfig
   /**
    * Refuse `write`, `edit` and `apply_patch` into a knowledge base folder when the lines they add repeat a held exam
    * original or name a held exam drama, by the console's 考题 fingerprint file (knowledge-guard.ts). Off when absent.
@@ -396,8 +399,11 @@ export interface Config {
 }
 
 /** Validate account endpoint configuration at plugin load. */
-export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'baseUrl' | 'failureTrace'>>
-  & { readonly failureTrace?: false | Partial<FailureTraceConfig> }, Config> = Schema.object({
+export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'baseUrl' | 'failureTrace' | 'knowledgeSkills'>>
+  & {
+    readonly failureTrace?: false | Partial<FailureTraceConfig>
+    readonly knowledgeSkills?: Partial<KnowledgeSkillsConfig>
+  }, Config> = Schema.object({
   baseUrl: Schema.string().required(),
   modelRefreshMs: Schema.number().step(1).min(10_000).max(3_600_000).default(60_000),
   excludedModelPrefixes: Schema.array(Schema.string()).default([]),
@@ -490,6 +496,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   consoleTools: Schema.boolean().default(false),
   scriptHandInRoots: Schema.array(Schema.string()).default([]),
   knowledgeTool: Schema.boolean().default(false),
+  knowledgeSkills: Schema.union([KnowledgeSkillsConfig]),
   // A one-member union: a bare Schema.object defaults to {}, which would make root and fingerprints required everywhere.
   knowledgeGuard: Schema.union([Schema.object({ root: Schema.string().required(), fingerprints: Schema.string().required() })]),
   generationRecords: Schema.boolean().default(true),
@@ -758,7 +765,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   // One read of the 考题 fingerprint file for every path that checks what a Bot writes or sends.
   const examCheck = config.knowledgeGuard === undefined ? undefined : createExamTextCheck(ctx, config.knowledgeGuard.fingerprints)
-  if (config.consoleTools || config.knowledgeTool) {
+  if (config.consoleTools || config.knowledgeTool || config.knowledgeSkills !== undefined) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
@@ -772,6 +779,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         read: async (ability, args) => await console_.ability(ability, args) })
     }
     if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
+    if (config.knowledgeSkills !== undefined) {
+      const settings = config.knowledgeSkills
+      await ctx.inject(['skills', 'agents'], (scope) => { mountMuseKnowledgeSkills(scope, console_, settings) })
+    }
   }
   if (config.knowledgeGuard !== undefined && examCheck !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard.root, examCheck)
   let generationRecords: MuseGenerationRecordsClient | undefined

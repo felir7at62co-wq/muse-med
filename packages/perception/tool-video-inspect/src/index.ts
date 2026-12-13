@@ -20,6 +20,7 @@ import { hostSlotCount, memoryShortage, readMemory } from './memory.ts'
 import { installVideoEvidence } from './evidence.ts'
 import { applyContactSheets } from './contact.ts'
 import { applyImageContactSheet } from './image-contact.ts'
+import { applyAudioClip } from './audio-clip.ts'
 import { applyVideoOcr } from './ocr.ts'
 import { applyCompleteReview } from './review.ts'
 import { VideoPrep, prepProcessingVersion } from './prep.ts'
@@ -44,6 +45,10 @@ export const inject = ['tools', 'fs', 'subprocess', 'attachments', 'sandboxPolic
 
 /** Deployment-resolved media executables and inspection bounds. */
 export interface Config {
+  /** Longest local source-audio playback interval; no model request is made. */
+  maxAudioClipSeconds: number
+  /** Inclusive byte limit for a complete source-audio WAV attachment. */
+  maxAudioClipBytes: number
   /** Use complete-episode detection and durable per-frame observations. */
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
@@ -262,6 +267,8 @@ export interface Config {
 
 /** Validated deployment knobs; argument defaults are resolved before media work. */
 export const Config: Schema<Partial<Config>, Config> = Schema.object({
+  maxAudioClipSeconds: Schema.number().min(0.01).max(120).default(30),
+  maxAudioClipBytes: Schema.number().step(1).min(44).max(32 * 1024 * 1024).default(8 * 1024 * 1024),
   requireCompleteReview: Schema.boolean().default(false),
   sourceReviewCompanion: Schema.boolean().default(false),
   reviewContactSheets: Schema.boolean().default(false),
@@ -501,6 +508,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   const run = <T>(exec: ToolExecution, operation: (signal: AbortSignal) => Promise<T>): Promise<T> =>
     track(exec, signal => capacity(exec, signal, operation))
+  applyAudioClip(ctx, config, run)
   applyImageContactSheet(ctx, config, { run, imageRoute: exec => imageRoute(ctx, exec) })
   if (config.requireCompleteReview) {
     await applyCompleteReview(ctx, config, { track, capacity, ...prep === undefined ? {} : { prep },

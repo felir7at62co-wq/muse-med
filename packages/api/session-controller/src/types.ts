@@ -691,7 +691,8 @@ declare module '@deepseek-ai/cordis' {
      */
     'api-session/added'(summary: SessionSummary): void
     /**
-     * A Session left the live Host registry.
+     * A Session left the live Host registry outside idle eviction. Idle eviction
+     * keeps the row listed through `api-session/added` with `agentAvailable: false`.
      * @mode emit
      * @param sessionId - removed Session identity.
      */
