@@ -12,6 +12,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
+import {createTrialSpendStore} from './trial-spend.mjs';
 
 const SCHEMA_VERSION=2;
 // Another process (for example the registration-credit worker) may hold the write lock briefly; a write waits for it.
@@ -220,7 +221,55 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   return amount;
  }
 
+ const protectedChat=row=>row?.kind==='chat'&&(row.basis==='trial_hold'||row.basis==='trial_final');
+ function updateHold(key,amount,labels,within){
+  const row=getCharge.get(key);if(!row||row.state!=='held'||protectedChat(row))return false;
+  const values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
+  const held=within?Math.min(amount,Math.max(0,view(getWallet.get('p:'+row.account)).available+Number(row.held))):amount;
+  db.prepare(`UPDATE charges SET held=?,${set.map(name=>name+'=?,').join('')}updated_at=? WHERE key=?`).run(held,...set.map(name=>values[name]),now(),key);
+  move('p:'+row.account,'held',held-Number(row.held));return true;
+ }
+ function insertHold(key,account,kind,held,units,labels){
+  const time=now(),values=cleanLabels({basis:'hold',...labels});
+  db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,updated_at) VALUES(?,?,?,'held',?,NULL,?,${LABELS.map(()=>'?').join(',')},?,?)`)
+   .run(key,account,kind,held,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
+  move('p:'+account,'held',held);
+ }
+ function finishCharge(row,state,amount,units,values,time){
+  const wallet='p:'+row.account,before=row.micros===null?0:Number(row.micros);
+  if(row.state==='exact'||row.state==='released'||(row.state==='estimated'&&state==='estimated'))return {moved:0,micros:before,account:row.account};
+  const set=LABELS.filter(name=>values[name]!==null);
+  db.prepare(`UPDATE charges SET state=?,held=0,micros=?,${units?'units_json=?,':''}${set.map(name=>name+'=?,').join('')}settled_at=COALESCE(settled_at,?),updated_at=? WHERE key=?`)
+   .run(state,amount,...units?[JSON.stringify(units)]:[],...set.map(name=>values[name]),time,time,row.key);
+  if(row.state==='held')move(wallet,'held',-Number(row.held));
+  move(wallet,'spent',amount-before);tally(row.account,row.created_at,row.kind,amount-before,row.state==='held'?1:0);
+  return {moved:amount-before,micros:amount,account:row.account};
+ }
+ // Trial holds and settlements run inside the same ledger transaction as their supplier commitments.
+ function coverChat(serverId,grant,ceiling,labels){
+  const key='chat:'+serverId,{account,model,batchId,projectId}=grant;
+  if(getCharge.get(key))return 'duplicate';
+  if(ceiling>MAX_MICROS||(view(getWallet.get('p:'+account))?.available??0)<ceiling)return 'wallet';
+  insertHold(key,account,'chat',ceiling,{},{
+   ...labels,model_requested:model,model_answered:model,batch_id:batchId,project:projectId,basis:'trial_hold',
+  });
+  return null;
+ }
+ function readChat(attempt){
+  const row=getCharge.get('chat:'+attempt.serverId);
+  if(!protectedChat(row)||row.account!==attempt.account)return null;
+  return {state:row.state,heldMicros:row.held,spentMicros:row.micros};
+ }
+ function settleChat(attempt,amount){
+  const row=getCharge.get('chat:'+attempt.serverId);
+  if(!protectedChat(row)||row.account!==attempt.account)return false;
+  if(attempt.state==='final')return row.basis==='trial_final'&&row.state==='exact'&&row.micros===amount;
+  if(row.basis!=='trial_hold'||row.state!=='held'||row.held!==attempt.maxMicros||row.micros!==null)return false;
+  finishCharge(row,'exact',amount,null,cleanLabels({basis:'trial_final'}),now());
+  return true;
+ }
  return {
+  trialSpend:createTrialSpendStore({db,atomic,now,coverChat,settleChat,readChat}),
   /** One wallet with its available money (`null` for the company), or null when it never held money.
    * @param {string} id Wallet id.
    * @returns {object|null} `{id, kind, received, given, spent, held, available}`.
@@ -251,10 +300,7 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
      if(refusal)return {ok:false,refusal,available:current.available,received:current.received};
     }
     const held=within?Math.min(amount,Math.max(0,current.available)):amount;
-    const time=now(),values=cleanLabels({basis:'hold',...labels});
-    db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,updated_at) VALUES(?,?,?,'held',?,NULL,?,${LABELS.map(()=>'?').join(',')},?,?)`)
-     .run(key,account,kind,held,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
-    move(id,'held',held);
+    insertHold(key,account,kind,held,units,labels);
     return {ok:true,available:current.available-held,received:current.received};
    });
   },
@@ -268,13 +314,7 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    */
   rehold(key,amount,labels={},{within=false}={}){
    checkKey(key);micros(amount,'amount');
-   return atomic(()=>{
-    const row=getCharge.get(key);if(!row||row.state!=='held')return false;
-    const values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
-    const held=within?Math.min(amount,Math.max(0,view(getWallet.get('p:'+row.account)).available+Number(row.held))):amount;
-    db.prepare(`UPDATE charges SET held=?,${set.map(name=>name+'=?,').join('')}updated_at=? WHERE key=?`).run(held,...set.map(name=>values[name]),now(),key);
-    move('p:'+row.account,'held',held-Number(row.held));return true;
-   });
+   return atomic(()=>updateHold(key,amount,labels,within));
   },
   /**
    * Charge a call: the hold (if any) is replaced by the amount. Settling a settled key again changes only `exact`
@@ -286,7 +326,8 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   settle({key,micros:amount,state='estimated',account,kind,units,labels={}}){
    checkKey(key);micros(amount,'amount');if(state!=='estimated'&&state!=='exact')throw new CreditError('invalid_state');
    return atomic(()=>{
-    let row=getCharge.get(key);const time=now(),values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
+    const row=getCharge.get(key),time=now(),values=cleanLabels(labels);
+    if(protectedChat(row))throw new CreditError('trial_settlement_required');
     if(!row){
      if(account===undefined)return null;checkAccount(account);if(!CHARGE_KINDS.includes(kind))throw new CreditError('invalid_kind');
      ensure('p:'+account);
@@ -294,13 +335,7 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
       .run(key,account,kind,state,amount,JSON.stringify(units??{}),...LABELS.map(name=>values[name]),time,time,time);
      move('p:'+account,'spent',amount);tally(account,time,kind,amount,1);return {moved:amount,micros:amount,account};
     }
-    const wallet='p:'+row.account,before=row.micros===null?0:Number(row.micros);
-    if(row.state==='exact'||row.state==='released'||(row.state==='estimated'&&state==='estimated'))return {moved:0,micros:before,account:row.account};
-    db.prepare(`UPDATE charges SET state=?,held=0,micros=?,${units?'units_json=?,':''}${set.map(name=>name+'=?,').join('')}settled_at=COALESCE(settled_at,?),updated_at=? WHERE key=?`)
-     .run(state,amount,...units?[JSON.stringify(units)]:[],...set.map(name=>values[name]),time,time,key);
-    if(row.state==='held')move(wallet,'held',-Number(row.held));
-    move(wallet,'spent',amount-before);tally(row.account,row.created_at,row.kind,amount-before,row.state==='held'?1:0);
-    return {moved:amount-before,micros:amount,account:row.account};
+    return finishCharge(row,state,amount,units,values,time);
    });
   },
   /** Release a held call that charged nothing (failed before the supplier charged, or stopped). Only a held key changes.
@@ -310,7 +345,7 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   release(key){
    checkKey(key);
    return atomic(()=>{
-    const row=getCharge.get(key);if(!row||row.state!=='held')return false;
+    const row=getCharge.get(key);if(!row||row.state!=='held'||protectedChat(row))return false;
     db.prepare("UPDATE charges SET state='released',held=0,micros=0,basis='released',settled_at=?,updated_at=? WHERE key=?").run(now(),now(),key);
     move('p:'+row.account,'held',-Number(row.held));return true;
    });
@@ -472,8 +507,8 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    const rows=account?db.prepare('SELECT * FROM notices WHERE account=? ORDER BY id DESC LIMIT ?').all(account,limit):db.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT ?').all(limit);
    return rows.map(row=>({id:Number(row.id),account:row.account,step:Number(row.step),received:Number(row.received),at:Number(row.at),state:row.state}));
   },
-  /** Charges still held, oldest first (calls the gateway lost track of, for example across a restart). @param {number} olderThan ms timestamp. @returns {object[]} Charges. */
-  staleHolds(olderThan){return db.prepare("SELECT * FROM charges WHERE state='held' AND created_at<? ORDER BY created_at LIMIT 500").all(olderThan).map(chargeView);},
+  /** Holds eligible for age-based recovery, oldest first. Trials require a signed final. @param {number} olderThan ms timestamp. @returns {object[]} Charges. */
+  staleHolds(olderThan){return db.prepare("SELECT * FROM charges WHERE state='held' AND basis IS NOT 'trial_hold' AND created_at<? ORDER BY created_at LIMIT 500").all(olderThan).map(chargeView);},
   /**
    * Charges last written at or after `since` that are still `estimated` and name 剧变's request id, in the order they were
    * settled: the charges waiting for 剧变's own amount (credit.mjs `supplierResume`). At most 50000.
@@ -543,6 +578,7 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
    checkCorrection(correctionId,reason);
    return atomic(()=>{
     const row=getCharge.get(chargeKey);if(!row)throw new CreditError('unknown_charge',404);
+    if(protectedChat(row))throw new CreditError('trial_settlement_required');
     return writeCorrection(row,correctionId,amount,reason);
    });
   },

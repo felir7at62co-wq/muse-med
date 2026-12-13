@@ -2,8 +2,10 @@ import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER
 const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
 import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
+import {createHash} from 'node:crypto';
+import {trialError} from './trial-spend.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
-import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,completionEndpoint,forwardModel,resolveModelReasoning} from './model-relay.mjs';
 import {payloadTooLarge} from './model-errors.mjs';
 import {creditLabels,quotaErrorBody} from './credit-labels.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
@@ -79,12 +81,35 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
  return {providers};
 }
 
+const hash=data=>createHash('sha256').update(data).digest('hex');
+const connectionHash=(route,endpoint,config)=>hash(JSON.stringify([route,endpoint,config.model,config.apiKey]));
+
+function directTarget(directory,route,model){
+ if(directory?.credentialPool?.(route)?.length)return;
+ const settings=directory?.resolve(route,model,{directOnly:true});
+ if(!settings?.apiKey)return;
+ return {upstreamModel:settings.model,connectionSha256:connectionHash(route,completionEndpoint(settings.baseURL).href,settings),
+  maxTokens:settings.maxTokens,catalogRevision:directory.metadata().revision};
+}
+
+/** Read the direct, server-side mapping for comparison with the controller's approved configuration.
+ * @param {object} directory Existing model directory.
+ * @param {string} route Public provider.
+ * @param {string} model Public model ID.
+ * @returns {object|undefined} Current destination and version, without credentials. This grants no access.
+ */
+export function trialModelMapping(directory,route,model){
+ const target=directTarget(directory,route,model);
+ if(!target||!Number.isSafeInteger(target.catalogRevision))return;
+ return {upstreamModelId:target.upstreamModel,revision:target.catalogRevision,connectionSha256:target.connectionSha256};
+}
+
 /** Own model requests by login session so logout, account revocation and expiry cancel them.
- * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock and optional synchronous metadata sink. Chat checks no quota stop list.
- * @returns {object} Request handling and stream cancellation operations.
+ * @param {object} options Model configuration, optional DeepSeek Flash routing, public catalog policy, forwarding operation, login clock and optional synchronous metadata sink. A trial requires the original transport and a live session check.
+ * @returns {object} Dedicated trial readiness, login activity, request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,availability,fallback,credit}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,availability,fallback,credit,validSession}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  // Every finished request also feeds the availability marks; the journal line is written as before.
@@ -93,9 +118,29 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
  const pool=keyPool??createModelKeyPool({keys:poolKeys,...keyPoolPolicy});
  const pooled=id=>id==='zhipu-official'&&poolKeys().length>0;
  const revoke=token=>{for(const item of active.get(token)??[])item.controller.abort();};
- return {revoke,close(){for(const token of active.keys())revoke(token);if(!keyPool)pool.close();},async handle(req,res,session,path){
+ function currentTarget({route,model}){
+  const permitted=forward===forwardModel&&!flashRouting?.matches(route,model)&&!pooled(route)&&
+   !fallback?.plan(route,model,{messages:[]},{metadata:globalModels?.metadata(),availability})?.retired;
+  if(permitted)return directTarget(globalModels,route,model);
+ }
+ function prepareTrial(session,scope){
+  if(!credit?.trialSpend)return {ready:false,managed:false,reason:'disabled'};
+  if(!session?.token||!validSession?.(session))return {ready:false,managed:false,reason:'login'};
+  return credit.trialSpend.prepare(session,scope,currentTarget(scope));
+ }
+ return {revoke,prepareTrial,busy:token=>active.has(token),close(){for(const token of active.keys())revoke(token);if(!keyPool)pool.close();},async handle(req,res,session,path){
   let metadata;
   const fail=(status,message,headers={},code,error)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:error??(code?{code,message}:{message})}));};
+  const refuseTrial=reason=>fail(402,'',{},undefined,trialError(reason));
+  const clientId=req.headers?.['x-muse-client-request-id'];
+  if(session.trialOnly&&path!=='/api/desktop-models/providers'&&!credit?.trialSpend?.managed(session)){
+   refuseTrial('source_missing');return;
+  }
+  if(path==='/api/desktop-models/trial-budget'&&req.method==='GET'){
+   const result=credit?.trialSpend?.status(session,clientId,currentTarget);
+   if(!result){fail(404,'本次登录没有可查的试写记录');return;}
+   res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(result));return;
+  }
   if(path==='/api/desktop-models/providers'&&req.method==='GET'){
    const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles,availability,fallback);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
@@ -116,10 +161,14 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    metadata.ingress(size,true);bodyBytes=size;
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}
+   const managed=credit?.trialSpend?.managed(session);
+   if(session.trialOnly&&!managed){refuseTrial('source_missing');return;}
    const isFlash=flashRouting?.matches(route,body.model);
+   if(managed&&(isFlash||pooled(route)||!globalModels||forward!==forwardModel)){refuseTrial('route');return;}
    const flash=isFlash?flashRouting.resolve():undefined;
    if(isFlash&&!flash){fail(503,'该模型线路暂不可用，请联系管理员检查配置');return;}
-   let config=flash?.config??globalModels?.resolve(route,body.model);
+   let config=flash?.config??globalModels?.resolve(route,body.model,managed?{directOnly:true}:undefined);
+   if(managed&&!config){refuseTrial('route');return;}
    if(!globalModels&&route==='muse-shared'&&body.model==='muse-shared')config=modelConfig?.private();
    if(!config){fail(400,'模型已撤回或不属于此供应商，请刷新模型列表');return;}
    metadata.request(body.model);const requested=body.model;
@@ -132,7 +181,9 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
     if(!current?.apiKey||!poolKeys().includes(lease.key)){fail(503,'模型配置已变化，请刷新模型列表');return;}
     config={...current,apiKey:lease.key};
    }
-   const plan=flash?undefined:fallback?.plan(route,requested,body,{metadata:globalModels?.metadata(),availability});
+   const candidates=flash?undefined:fallback?.plan(route,requested,body,{metadata:globalModels?.metadata(),availability});
+   if(managed&&candidates?.retired){refuseTrial('route');return;}
+   const plan=managed?undefined:candidates;
    const original=plan?requestSnapshot(body):undefined;
    const shape=(settings,target)=>{
     target.model=settings.model;
@@ -145,13 +196,33 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    }
    if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    // The money ledger holds this request's upper cost before any model sees it; a refusal is final (no model of the chain is tried).
-   const refused=credit?.chatBegin({account:session.id,requestId:metadata.serverRequestId,model:requested,bytes:size,maxTokens:body.max_tokens??body.max_completion_tokens,labels:creditLabels(req.headers)});
-   if(refused){fail(402,refused.reason,{},undefined,quotaErrorBody(refused));return;}
-   charged=!!credit;
-   const release=holdSupplierRefusals(res,requested);
+   const labels=creditLabels(req.headers);
+   if(credit&&!managed){
+    const refused=credit.chatBegin({account:session.id,requestId:metadata.serverRequestId,model:requested,bytes:size,maxTokens:body.max_tokens??body.max_completion_tokens,labels});
+    if(refused){fail(402,refused.reason,{},undefined,quotaErrorBody(refused));return;}
+    charged=true;
+   }
+   const beforePost=managed?(endpoint,serialized)=>{
+    const catalogRevision=globalModels.metadata().revision,connectionSha256=connectionHash(route,endpoint,config);
+    const reason=credit.trialSpend.reserve(session,{
+     clientId:validatedModelClientId(clientId),serverId:metadata.serverRequestId,route,model:requested,upstreamModel:config.model,
+     catalogRevision,connectionSha256,messages:body.messages,labels,
+     bodySha256:hash(Buffer.concat(chunks)),wireSha256:hash(serialized),bytes:Buffer.byteLength(serialized),
+     maxTokens:Math.max(body.max_tokens??0,body.max_completion_tokens??0),valid:()=>{
+      if(controller.signal.aborted||!validSession?.(session)||pooled(route)||flashRouting?.matches(route,requested))return false;
+      const current=globalModels.resolve(route,requested,{directOnly:true});
+      return current?.apiKey&&current.maxTokens===config.maxTokens&&catalogRevision===globalModels.metadata().revision&&
+       connectionHash(route,completionEndpoint(current.baseURL).href,current)===connectionSha256;
+     },
+    });
+    if(reason)refuseTrial(reason);
+    else charged=true;
+    return !reason;
+   }:undefined;
+   const release=managed?undefined:holdSupplierRefusals(res,requested);
    const send=(settings,provider,target,moveOn)=>forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider,model:settings.model,entry:'desktop',
     forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):options=>forward({...options,...moveOn?{moveOn}:{}}),
-    request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata}});
+    request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata,...beforePost?{beforePost}:{}}});
    try{
     if(!plan)await send(config,route,body);
     else await forwardAlongChain({candidates:plan.candidates,res,signal:controller.signal,
@@ -172,7 +243,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
       credit?.chatAttempt({requestId:metadata.serverRequestId,model:candidate.id,bytes:size,maxTokens:target.max_tokens??target.max_completion_tokens});
       return send(settings,candidate.route,target,last?undefined:movesOn);
      }});
-   }finally{release();}
+   }finally{release?.();}
   }catch(error){metadata.failed(controller.signal.aborted?'cancelled':'transport',error);if(error instanceof ModelKeyPoolError&&!controller.signal.aborted)fail(503,'模型请求正在排队，请稍后重试',{'retry-after':'1'});else fail(controller.signal.aborted?401:502,controller.signal.aborted?'Muse 登录已失效或请求已取消':'模型服务暂不可用，请稍后重试');}
   finally{
    const record=metadata.finish(res.statusCode);lease?.release();cancelExpiry();req.off('aborted',abort);res.off('close',abort);items.delete(item);if(!items.size)active.delete(session.token);

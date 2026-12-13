@@ -51,6 +51,7 @@ import {loadPortfolioReaders} from './kb-portfolio-config.mjs';
 import {AUTH_MARK,AUTH_SESSION,openModelConfig,createModelRelay} from './model-relay.mjs';
 import {openGlobalModels,restrictModelSchema} from './global-models.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
+import {trialError,trialRouteAllowed} from './trial-spend.mjs';
 import {SUPPLIER_ACCESS_CONNECTOR,createSupplierCharges,createSupplierSelfLog,createSupplierSource,readSupplierAccess,resolveSupplierChargeOptions,testSupplierAccess} from './supplier-charges.mjs';
 import {createModelAvailability} from './model-availability.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
@@ -159,7 +160,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  if(!/^__Host-[A-Za-z0-9_-]+$/.test(cookieName))throw Error('Invalid secure session cookie name');
  if(!Number.isSafeInteger(sessionTtlMs)||sessionTtlMs<=0)throw Error('Invalid session TTL');
  if(!Number.isSafeInteger(asrRequestRatePerMinute)||asrRequestRatePerMinute<=0)throw Error('Invalid ASR request rate');
-  function authorizeKbToken(token){const grant=kbAccessTokens.get(token);if(!grant)return null;const active=sessionStore.get(grant.sessionToken),account=active&&store.get(active.id);if(!active||!account||account.disabled||account.revision!==active.revision||active.id!==grant.accountId||active.expiry<=now()||grant.expiry<=now()){kbAccessTokens.delete(token);return null;}return {account,mode:'account'};}
+  function authorizeKbToken(token){const grant=kbAccessTokens.get(token);if(!grant)return null;const active=sessionStore.get(grant.sessionToken),account=active&&store.get(active.id);if(!active||active.trialOnly||!account||account.disabled||account.revision!==active.revision||active.id!==grant.accountId||active.expiry<=now()||grant.expiry<=now()){kbAccessTokens.delete(token);return null;}return {account,mode:'account'};}
   const kbEndpoint=kb?.vaultRoot&&typeof kb.secret==='string'&&kb.secret.length>=32?createKbMcp({vaultRoot:kb.vaultRoot,personalRoot:kb.personalRoot,accounts:store,secret:kb.secret,documentGrants:kb.documentGrants,portfolioReaders:kb.portfolioReaders,authorize:authorizeKbToken,embedder:kb.embedder,vectors:kb.vectors,semanticWeight:kb.semanticWeight,semanticFloor:kb.semanticFloor,onWarn:message=>console.error('[muse-kb]',message)}):null;
  // The generation MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
  let genMcp=null,agentOAuth=null;
@@ -167,9 +168,13 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  let agentConnections=null;
  async function maintenance(){if(!maintenanceFile)return false;try{await access(maintenanceFile);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
  function workspaceMutation(path){return /^\/api\/workspace[./](create|delete|rename|update|change|insertBefore)(?:\/|$)/.test(decodeURIComponent(path));}
- const validWebSearchSession=s=>{const current=sessionStore.get(s.token),account=current&&store.get(current.id);return !!current&&current.id===s.id&&current.expiry>now()&&!!account&&!account.disabled&&account.revision===current.revision;};
- const webSearch=createWebSearch({...webSearchOptions,credit,globalModels,now,validSession:validWebSearchSession});
- const desktopModels=createDesktopModels({credit,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelConfig,forward:modelForward,now,keyPoolPolicy:modelKeyPoolPolicy,keyPool:modelKeyPool,modelUsage,usageLedger,availability:modelAvailability,fallback:modelFallback});
+ function validLogin(s,trialOnly=false){
+  const current=sessionStore.get(s.token),account=current&&store.get(current.id);
+  return !!current&&!!current.trialOnly===trialOnly&&current.id===s.id&&current.expiry>now()&&!!account&&!account.disabled&&account.revision===current.revision;
+ }
+ const webSearch=createWebSearch({...webSearchOptions,credit,globalModels,now,validSession:s=>validLogin(s)});
+ const validTrialSession=s=>validLogin(s,true);
+ const desktopModels=createDesktopModels({credit,validSession:validTrialSession,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelConfig,forward:modelForward,now,keyPoolPolicy:modelKeyPoolPolicy,keyPool:modelKeyPool,modelUsage,usageLedger,availability:modelAvailability,fallback:modelFallback});
  const archiveAdmission=createAccountDataAdmission(archiveAdmissionOptions);
 
  publicOrigin=new URL(publicOrigin).origin;const rates=new Map(),connections=new Map(),cookies=new Map(),httpStreams=new Map(),kbAccessTokens=new Map(),activeTokens=new Map(),accountRevocations=new Map();
@@ -197,11 +202,42 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   refusedClients.set(key,time);
   console.error(`[muse-accounts] refused ${printable(path,80)} (${reason}) for ${client?'client '+client:'a client without a sign-in'} from ${from}, agent "${printable(req.headers['user-agent'],120)}"; next line for this client in an hour at most`);
  }
- function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1]:undefined)??req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);renew(token);return {token,...s,account:a};}
+ const bearerOf=req=>req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]+)$/)?.[1];
+ const cookieOf=req=>req.headers.cookie?.split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+ // Consent handlers run before the general session gate. Both native transports refer to authenticated logins.
+ const trialLogin=s=>s.trialOnly===true||credit?.trialSpend?.managed(s);
+ function restricted(req){
+  const cookie=cookieOf(req),bearer=bearerOf(req);
+  for(const token of [cookie,bearer]){
+   if(!token)continue;
+   const current=sessionStore.get(token);
+   if(current&&trialLogin({token,...current}))return true;
+  }
+  return false;
+ }
+ function trialPath(req,mount,path){
+  const cookie=cookieOf(req),bearer=bearerOf(req);
+  return !mount&&!(cookie&&bearer&&cookie!==bearer)&&trialRouteAllowed(req,path,workspaceMode);
+ }
+ // Reject unused consents that point to a login now restricted to a trial.
+ const consentSessions={
+  issue:options=>sessionStore.issue(options),
+  revoke:(token,reason)=>sessionStore.revoke(token,reason),
+  get(token){
+   const current=sessionStore.get(token);
+   return current&&trialLogin({token,...current})?undefined:current;
+  },
+ };
+ function authorizingSession(req){
+  const current=session(req);
+  return current&&trialLogin(current)?null:current;
+ }
+ const rejectTrial=res=>reply(res,402,JSON.stringify({error:trialError('route')}),{'content-type':'application/json','cache-control':'no-store'});
+ function session(req){const token=((req.url?.split('?')[0]==='/studio'||req.url?.startsWith('/studio/')||req.url?.startsWith('/api/desktop-models/')||req.url?.startsWith('/api/jubian/voice-slots')||req.url?.startsWith('/api/muse/')||req.url?.startsWith('/api/admin/usage')||req.url?.startsWith('/api/admin/accounts')||req.url?.startsWith('/api/admin/studio-usage'))?bearerOf(req):undefined)??cookieOf(req);const s=sessionStore.get(token),a=s&&store.get(s.id);if(s&&a&&!a.disabled&&a.revision===s.revision&&(!devOnlyAdmin||a.admin)){activeTokens.set(token,s.id);renew(token);return {token,...s,account:a};}
   const code=!token?'no_token':!s?sessionStore.ended(token)??'no_session':!a?'account_missing':a.disabled?'account_disabled':a.revision!==s.revision?'session_revoked':'not_admin';
   if(token)revokeSoon(token,code);refusals.set(req,{token,code,reason:!token?'no sign-in':!s?'unknown or expired sign-in':!a?'account missing':a.disabled?'account disabled':a.revision!==s.revision?'sign-in ended by an account change':'not an administrator'});return null;}
  function originOK(req,required=false){return req.headers.origin?req.headers.origin===publicOrigin:!required&&req.headers['sec-fetch-site']!=='cross-site';}
- desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,sessionExpiry:s=>latestExpiry(s.token),validSession:s=>{const current=sessionStore.get(s.token),account=store.get(s.id);return !!current&&current.id===s.id&&!!account&&!account.disabled&&account.revision===current.revision;}});
+ desktopRelay=createDesktopRelay({...desktopRelayOptions,store,publicOrigin,now,sessionExpiry:s=>latestExpiry(s.token),validSession:s=>validLogin(s)});
  const workbench=createWorkbench({store,desktopRelay,orgSnapshot:()=>feishuOrgSync?.getSnapshot(),usage:modelUsage,now,cloudDeviceId:workbenchOptions.cloudDeviceId});
  // What the account page says when the account store refuses who may change an account; undefined for any other failure.
  function accountRefusal(error){return {ADMINISTRATOR_PROTECTED:'只有主人能改管理员的账号',ACCOUNT_PROTECTED:'只有主人能改主人的账号',LAST_ADMINISTRATOR:'至少要留一个启用的管理员'}[error?.code];}
@@ -246,18 +282,19 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  async function backend(id){if(!validId(id)&&!adminHosts[id])throw Error('Invalid account');const config=adminHosts[id]||await runtime.ensure(id);const target=new URL(config.upstream);if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.username||target.password)throw Error('Invalid backend');const url=(await readFile(config.bootstrapPath,'utf8')).trim();if(new URL(url).origin!==target.origin)throw Error('Invalid bootstrap');let cached=cookies.get(id);if(!cached||cached.url!==url){const promise=(async()=>{const r=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(10000)});const c=r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');if(r.status>=400||!c)throw Error('Bootstrap failed');return c;})();cached={url,promise};cookies.set(id,cached);promise.catch(()=>{if(cookies.get(id)===cached)cookies.delete(id);});while(cookies.size>1000)cookies.delete(cookies.keys().next().value);}return {target,cookie:await cached.promise};}
  function scope(req,s){const value=new URL(req.url,publicOrigin).searchParams.get('muse_admin');if(value===null)return null;if(!adminAccess)throw Object.assign(Error('管理员完整版未开启'),{status:403});return {...adminAccess.resolve(s.account,s.token,value),token:value};}
  function cleanUrl(req){return req.url.replace(/([?&])muse_admin=[a-f0-9]{64}(?=&|$)/g,(_m,sep)=>sep==='?'?'?':'').replace('?&','?').replace(/\?$/,'');}
- function scopeValid(req,s){try{const current=session(req);if(!current||current.token!==s.token)return false;scope(req,current);return true;}catch{return false;}}
+ function scopeValid(req,s){try{const current=session(req);if(!current||current.token!==s.token||current.trialOnly)return false;scope(req,current);return true;}catch{return false;}}
  function headers(req,backend){const h={...req.headers};for(const k of Object.keys(h))if(['cookie','authorization','host','forwarded','x-real-ip'].includes(k)||k.startsWith('x-forwarded-')||k.startsWith('x-muse-')||k==='x-account-id')delete h[k];h.host=backend.target.host;h.cookie=backend.cookie;if(h.origin)h.origin=backend.target.origin;return h;}
  function fetchHeaders(req,b){const h=headers(req,b);for(const k of ['connection','upgrade','keep-alive','transfer-encoding','te','trailer','proxy-authorization','proxy-authenticate','content-length'])delete h[k];return h;}
  function responseHeaders(h,target){const result={...h};delete result['set-cookie'];if(result.location){const u=new URL(result.location,target);if(u.origin===target.origin)result.location=u.pathname+u.search+u.hash;}return result;}
  const renderLoginPage=(register,continuation,consent)=>loginPage(register,continuation,!!feishuLoginOptions.config,feishuLoginOptions.config?.appType,consent,{selfRegistration,devOnlyAdmin,keepPasswordLogin});
- const desktopLogin=createDesktopLogin({...desktopLoginOptions,publicOrigin,store,sessionStore,sessionTtlMs,cookieName,session,originOK,rate,form,reply,html,page,loginPage:renderLoginPage,escape,feishuEnabled:!!feishuLoginOptions.config,feeIssuers:productionFees,now});
- const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session,sessionStore,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:id=>agentOAuth?.returnPath(id)??desktopLogin.returnPath(id),desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
- const workbenchLogin=createWorkbenchLogin({clients:workbenchClients,publicOrigin,session,sessionStore,store,now,rate,form,reply,page,escape,cookieName});
+ const desktopLogin=createDesktopLogin({...desktopLoginOptions,publicOrigin,store,sessionStore:consentSessions,sessionTtlMs,cookieName,session:authorizingSession,originOK,rate,form,reply,html,page,loginPage:renderLoginPage,escape,feishuEnabled:!!feishuLoginOptions.config,feeIssuers:productionFees,now});
+ const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session:authorizingSession,sessionStore:consentSessions,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:id=>agentOAuth?.returnPath(id)??desktopLogin.returnPath(id),desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
+ const workbenchLogin=createWorkbenchLogin({clients:workbenchClients,publicOrigin,session:authorizingSession,sessionStore:consentSessions,store,now,rate,form,reply,page,escape,cookieName});
  const server=httpServer??http.createServer();
  server.on('request',async(req,res)=>{try{
   if(!req.url.startsWith('/')||req.url.startsWith('//')){reply(res,400);return;}
   const mount=workspaceMode==='desktop'?desktopRoute(req.url):null,path=new URL(mount?.path??req.url,'http://localhost').pathname;
+  if(restricted(req)&&!trialPath(req,mount,path)){rejectTrial(res);return;}
   if(!mount&&await workbenchLogin(req,res,path))return;
   // Bot task proposals and the production board were retired (owner 12-07). An old client still calling them gets an answer that says so.
   if(!mount&&(path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/'))){reply(res,410,JSON.stringify({ok:false,error:'Bot task proposals and the production board were retired'}),{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});return;}
@@ -318,6 +355,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    return;
   }
   const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')||path.startsWith('/api/muse/video-projects/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired',reason:refusals.get(req).code}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots')){reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});}else if(path.startsWith('/api/desktop-models/')){logRefused(req,path);reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json',[AUTH_MARK]:AUTH_SESSION});}else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
+  // A trusted controller may have bound this login while an earlier async handler was running.
+  if(trialLogin(s)&&!trialPath(req,mount,path)){rejectTrial(res);return;}
   if(!mount&&(path==='/api/muse/credit'||path.startsWith('/api/muse/credit/'))){
    if(!creditHttp){reply(res,503,JSON.stringify({code:'credit_not_configured',reason:'额度服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
    if(req.method==='POST'&&!rate(req,'credit-transfer:'+s.id,60)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
@@ -620,6 +659,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   // A write to a peer that has already gone (EPIPE, ECONNRESET) is an 'error' event; with no listener it ends the whole gateway (12-11 09:28).
   socket.on('error',()=>socket.destroy());
   const reject=code=>socket.end(`HTTP/1.1 ${code} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);const s=session(req);
+  try{if(restricted(req)){reject(403);return;}}catch(error){reject(503);return;}
   // A refused upgrade leaves one line per client an hour, as a refused request does: a desktop told to stop is otherwise invisible here.
   const upgradePath=()=>{try{return new URL(req.url,publicOrigin).pathname;}catch{return '-';}};
   if(!s)logRefused(req,upgradePath());
@@ -643,10 +683,35 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   */
  server.openAgentDoor=({access})=>{
   if(!genRelay?.read)return {door:false};
-  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,session,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   genMcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,now,onWarn:message=>console.error('[muse-mcp]',message)});
   agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};
+ };
+ /**
+  * Check a trusted launcher's existing dedicated login before it is handed to a trial. No request can select a grant.
+  * @param {object} selected Authenticated server-side session.
+  * @param {object} assignment Approved scope from the same server-side controller.
+  * @returns {Promise<object>} Only a positive decision for this exact binding permits handoff.
+  */
+ server.prepareTrial=async(selected,assignment)=>{
+  const denied=reason=>({ready:false,reason});
+  if(!credit?.trialSpend||admissionStopped)return denied('disabled');
+  if(!selected?.token||!assignment)return denied('unselected');
+  const login=sessionStore.get(selected.token),account=login&&store.get(login.id);
+  if(!login||login.id!==selected.id||login.revision!==selected.revision||!account||account.disabled||
+    account.revision!==login.revision||devOnlyAdmin&&!account.admin)return denied('login');
+  const token=selected.token,session={token,...login};
+  if(desktopModels.busy(token)||connections.has(token)||httpStreams.has(token)||desktopRelay?.devices(session).some(device=>
+    desktopRelay.authorizeDevice({session,deviceId:device.id})))return denied('in_use');
+  try{
+   if(login.trialOnly&&!credit.trialSpend.managed(session))return denied('source_missing');
+   credit.trialSpend.select(session,assignment);
+   if(!login.trialOnly&&!await sessionStore.restrictTrial(token))return denied('login');
+   if(admissionStopped||!validTrialSession(session))return denied('login');
+   return desktopModels.prepareTrial({token,...sessionStore.get(token)},assignment);
+  }
+  catch(error){return denied('unavailable');}
  };
  server.stopAdmission=()=>{admissionStopped=true;genRelay?.stopAdmission();};server.closeFeishuLogin=()=>feishuLogin.close();server.closeWebSearch=()=>webSearch.close();server.closeFeishuOrganization=()=>feishuOrgSync?.close();server.closeNativeJubian=()=>nativeJubianHttp.close();return server;
 }

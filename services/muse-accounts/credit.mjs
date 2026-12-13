@@ -86,6 +86,9 @@ export function parseMoneyTree(value){
  * `onSupplierSettled({key, micros})` runs synchronously after the ledger write each time a charge's amount becomes 剧变's: when 剧变's amount
  * settles it and when a reconciliation by 剧变 corrects it (`micros` is then the corrected total). `onSupplierQuoted({key, micros})` runs when an
  * image settles at its quote that way. A throw from either is logged once and never undoes the write.
+ * An optional server-only `trialAuthority` provides the final payer's pinned Ed25519 public key and synchronous, inclusive
+ * ceilings for dedicated logins. The independent, synchronous `trialWalletPolicy` must authorize the same request and
+ * maximum with `{basis:'supplier_final', evidenceId, requestSha256, maxMicros}`. Without either, trials cannot dispatch.
  * `chatRates` (chat-rates.mjs, one per gateway by default) learns each model's price from the chat calls 剧变's amount settles, seeded at
  * creation from the calls the ledger settled that way in the last day; a model 剧变's list prices only with a ratio is charged at the
  * learned price (basis `learned`, never above the ratio's price) and, without one, at the ratio's price capped by
@@ -94,7 +97,7 @@ export function parseMoneyTree(value){
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrRate`, `asrSettle`, `searchCharge`, `embeddingCharge`), 剧变's own charges
  * (`supplierResume`, `supplierLookups`, `supplierCharges`, `supplierSweep`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,supplierCatchUpMs=172800000,supplierCatchUpEveryMs=1800000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now,chatRates=createChatRates({now})}){
+export function createCredit({store,trialAuthority,trialWalletPolicy,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,supplierUnmatchedMs=null,supplierImageWaitMs=3600000,supplierCatchUpMs=172800000,supplierCatchUpEveryMs=1800000,onSupplierSettled=()=>{},onSupplierQuoted=()=>{},now=Date.now,chatRates=createChatRates({now})}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -396,6 +399,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  /** The rule every charge's department label follows; `restampDepartments` brings older charges in line once. */
  const DEPT_RULE='bu-suffix-1';
  return {
+  trialSpend:store.trialSpend?.forRelay(trialAuthority,{mode,placeLabels,walletPolicy:trialWalletPolicy,wallet:id=>store.wallet('p:'+id)}),
   mode,deptOf,groupOf,nameOf,isAdmin,allowed,
   /** A department's display name. @param {string} id Department id. @returns {string|null} Name, or null when unknown. */
   deptName(id){deptOf('');return deptNames.get(id)??null;},
@@ -429,12 +433,19 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Settle a finished chat request from its metadata record: measured usage at the answering model's 剧变 price; no usage
-   * after the supplier answered charges the input estimate; a request no supplier answered is released.
+   * after the supplier answered charges the input estimate. A request no supplier answered is released.
+   * A dedicated trial keeps its full hold until a signed terminal statement settles it.
    * @param {object} input `{requestId, bytes, record}` (`record` from model-request-metadata `finish`).
    * @returns {void}
    */
   chatFinish({requestId,bytes,record}){
+   const upstreamId=record?.upstream_request_id;
+   if(upstreamId&&store.trialSpend){
+    store.trialSpend.link(requestId,upstreamId);
+    if(early.has(upstreamId))store.trialSpend.observe(upstreamId,early.get(upstreamId).micros);
+   }
    const key=chatKey(requestId),charge=store.charge(key);if(!charge||charge.state!=='held')return;
+   if(charge.basis==='trial_hold')return;
    chargeSkipped(key,charge,record?.model_fallbacks);
    const model=record?.answered_model??record?.requested_model??charge.model_requested;
    const priceModel=record?.forwarded_model??model;
@@ -496,6 +507,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   supplierCharges(entries){
    let changed=0;
    for(const {requestId,micros,model:named} of entries){
+    store.trialSpend?.observe(requestId,micros);
     const waiting=awaiting.get(requestId)??catching.get(requestId)??zeroChats.get(requestId);
     if(waiting){
      awaiting.delete(requestId);catching.delete(requestId);learnName(waiting.model,named);

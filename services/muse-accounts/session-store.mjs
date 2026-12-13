@@ -12,6 +12,9 @@ const MIN_CONFIGURED_SESSION_TTL_MS=60*1000;
 const MAX_SESSIONS=10000;
 const EXPIRED='session_expired';
 const tokenHash=token=>createHash('sha256').update(token).digest('hex');
+// The dedicated login keeps its original token, expiry and account. A separate digest makes its restriction durable
+// even when the credit store is missing. Older gateways read the same file but cannot resolve this login as ordinary.
+const trialHash=token=>createHash('sha512-256').update('muse-trial-login-v1').update(token).digest('hex');
 
 function validRecord(record){
  return record&&typeof record==='object'&&!Array.isArray(record)
@@ -34,7 +37,27 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
   queue=run.catch(error=>{void error;});return run;
  }
  return {
-  get(token){if(typeof token!=='string')return;const hash=tokenHash(token);if(revoked.has(hash))return;const record=current.get(hash);return record?.expiry>now()?{id:record.id,revision:record.revision,expiry:record.expiry}:undefined;},
+  get(token){
+   if(typeof token!=='string')return;
+   const hash=tokenHash(token);if(revoked.has(hash))return;
+   const ordinary=current.get(hash),record=ordinary??current.get(trialHash(token));
+   if(record?.expiry>now())return {id:record.id,revision:record.revision,expiry:record.expiry,...ordinary?{}:{trialOnly:true}};
+  },
+  /** Restrict this existing login for its entire lifetime. Only revocation or expiry removes that restriction.
+   * @param {string} token Existing server-side login token.
+   * @returns {Promise<boolean>} Whether the live login was durably restricted.
+   */
+  restrictTrial(token){
+   if(typeof token!=='string')return Promise.resolve(false);
+   const hash=tokenHash(token),restricted=trialHash(token);
+   return transaction(records=>{
+    const prior=records.get(restricted),record=records.get(hash);
+    if(revoked.has(hash)||record&&prior)return {changed:false,value:false};
+    if(!record)return {changed:false,value:!!prior&&prior.expiry>now()};
+    if(record.expiry<=now())return {changed:false,value:false};
+    records.delete(hash);records.set(restricted,{...record,tokenHash:restricted});return {changed:true,value:true};
+   });
+  },
   issue(session){if(!validId(session?.id)||!Number.isSafeInteger(session.revision)||session.revision<1||!Number.isSafeInteger(session.expiry)||session.expiry<=now())throw Error('Invalid session');return transaction(records=>{
    for(const [hash,record] of records)if(record.expiry<=now()){records.delete(hash);remember(hash,EXPIRED);}
    // At capacity the session used longest ago (earliest expiry, since every use renews it) makes room.
@@ -46,13 +69,23 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
    * @param {string|undefined} reason Lowercase reason code, such as `session_signed_out`; undefined records none.
    * @returns {Promise<boolean>} Whether a record was removed.
    */
-  revoke(token,reason){if(typeof token!=='string')return Promise.resolve(false);const hash=tokenHash(token);if(!current.has(hash))return Promise.resolve(false);remember(hash,reason);revoked.add(hash);const pending=transaction(records=>{const changed=records.delete(hash);return {changed,value:changed};});pending.then(()=>revoked.delete(hash),error=>{void error;});return pending;},
+  revoke(token,reason){
+   if(typeof token!=='string')return Promise.resolve(false);
+   const hash=tokenHash(token),restricted=trialHash(token);
+   if(!current.has(hash)&&!current.has(restricted))return Promise.resolve(false);
+   remember(hash,reason);revoked.add(hash);
+   const pending=transaction(records=>{
+    const ordinary=records.delete(hash),changed=records.delete(restricted)||ordinary;
+    return {changed,value:changed};
+   });
+   pending.then(()=>revoked.delete(hash),error=>{void error;});return pending;
+  },
   /** Move a live session's expiry later; a revoked, expired or unknown token, or an earlier expiry, changes nothing.
    * @returns {Promise<boolean>} Whether the expiry moved.
    */
   extend(token,expiry){if(typeof token!=='string'||!Number.isSafeInteger(expiry))return Promise.resolve(false);const hash=tokenHash(token);return transaction(records=>{
-   const record=records.get(hash);if(revoked.has(hash)||!record||record.expiry<=now()||expiry<=record.expiry)return {changed:false,value:false};
-   records.set(hash,{...record,expiry});return {changed:true,value:true};
+   const record=records.get(hash)??records.get(trialHash(token));if(revoked.has(hash)||!record||record.expiry<=now()||expiry<=record.expiry)return {changed:false,value:false};
+   records.set(record.tokenHash,{...record,expiry});return {changed:true,value:true};
   });},
   /** End every login of one account; `ended` reports `reason` for each of their tokens afterwards.
    * @param {string} id Account id.
@@ -64,7 +97,11 @@ function createSessionStore({records=[],save=async()=>{},now=Date.now,maxSession
    * @param {string} token Session token.
    * @returns {string|undefined} The reason its revocation gave, `session_expired` for a login past its expiry, or undefined for a token this process cannot place.
    */
-  ended(token){if(typeof token!=='string')return;const hash=tokenHash(token);return endings.get(hash)??(current.get(hash)?.expiry<=now()?EXPIRED:undefined);},
+  ended(token){
+   if(typeof token!=='string')return;
+   const hash=tokenHash(token),restricted=trialHash(token);
+   return endings.get(hash)??endings.get(restricted)??((current.get(hash)??current.get(restricted))?.expiry<=now()?EXPIRED:undefined);
+  },
   flush(){return latest;},
   size(){return current.size;},
  };
