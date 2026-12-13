@@ -22,7 +22,7 @@ const rangeOK=(from,to,closed)=>(from===undefined||DAY.test(from))&&(to===undefi
 const pageOK=(page,limit)=>Number.isInteger(page)&&page>=1&&page<=100_000&&Number.isInteger(limit)&&limit>=1&&limit<=100;
 const VIEWS=['all','active','archived'];
 
-/** Typed failure of a source call. `status` is always 502 unless the caller's own arguments were wrong (400). */
+/** Typed failure of a source call. `status` is 502 unless the caller's arguments were wrong (400); a 429 may carry a validated `retryAfter` delay in seconds. */
 export class SourceError extends Error{
  /**
   * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid.
@@ -57,7 +57,9 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
     const words=reason?[answer?.error,answer?.reason].find(item=>typeof item==='string'):undefined;
     if(words!==undefined)said=words.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
    }catch{/* not a JSON error answer: the status says enough */}
-   throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{});
+   const delay=response.status===429?response.headers.get('retry-after'):null;
+   const retryAfter=delay!==null&&/^\d+$/.test(delay)&&Number.isSafeInteger(Number(delay))?Number(delay):undefined;
+   throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{},retryAfter===undefined?{}:{retryAfter});
   }
   try{return bytes?Buffer.from(await response.arrayBuffer()):await response.json();}
   catch{throw new SourceError('bad_response',200);}

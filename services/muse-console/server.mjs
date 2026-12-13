@@ -1001,10 +1001,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // play from the gateway's signed links, so this page also allows https media. A refusal after a form is kept here for ten
  // minutes for the account that met it and shown once by its key, so no text travels in the address.
  const workbenchNotes=new Map();
- function keepNote(ctx,text,{confirmAgain=false,receiptId=null}={}){
+ function keepNote(ctx,text,{confirmAgain=false,receiptId=null,receiptRefused=false}={}){
   for(const [key,note] of workbenchNotes)if(ctx.now-note.at>600_000)workbenchNotes.delete(key);
   if(workbenchNotes.size>2000)workbenchNotes.delete(workbenchNotes.keys().next().value);
-  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now,confirmAgain,receiptId});return key;
+  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now,confirmAgain,receiptId,receiptRefused});return key;
  }
  const noteOf=(ctx,key)=>{const note=typeof key==='string'?workbenchNotes.get(key):undefined;return note&&note.account===ctx.me.id&&ctx.now-note.at<=600_000?note:null;};
  const videoConfirmations=new Map();
@@ -1045,6 +1045,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(!data.project&&!data.error){const found=projectDetail(ctx.records(),name,{scope:projectScope(ctx),state,opens:projectOpener(ctx)});data.overviewVideos=found?found.episodes.reduce((sum,entry)=>sum+(entry.done??0)+(entry.running??0),0):0;}
   const saved=videoConfirmations.get(receiptId);
   const receipt=!partial&&receiptId?{
+   refused:note.receiptRefused,
    retry:saved&&saved.account===ctx.me.id&&saved.name===name&&saved.episode===episode&&ctx.now-saved.at<=600_000
     ?{episode,shot:saved.shot,rev:saved.rev,requestId:receiptId}:null,
   }:null;
@@ -1114,7 +1115,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     const receiptOnly=saved.attempted;
     saved.attempted=true;
-    attempted={requestId,saved};
+    attempted={requestId,saved,receiptOnly};
     const result=await source.submit(cookie,{...saved.job,request_id:saved.generationRequestId,expected_quote_fen:saved.quoteFen,...receiptOnly?{receipt_only:true}:{}},origin);
     if(result.state==='failed'){redirect(res,back({w:'jobs',note:keepNote(ctx,'这笔原单未出片，请核对失败原因和已记录费用；核对原单不会重新生成')})+'#'+shot);return;}
    }
@@ -1123,6 +1124,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
    if(op==='generate'&&error.detail==='quote_changed'){if(attempted)videoConfirmations.delete(attempted.requestId);confirmAgain(text);return;}
    if(attempted&&error.detail==='clip_not_recorded'){redirect(res,back({w:'jobs',note:keepNote(ctx,text)})+'#'+shot);return;}
+   if(op==='generate'&&error.upstream===429){
+    const wait=Number.isSafeInteger(error.retryAfter)&&error.retryAfter>=0?`网关建议等待 ${error.retryAfter} 秒后再操作`:'请稍后再操作';
+    if(attempted){
+     attempted.saved.at=ctx.now;
+     const receiptRefused=!attempted.receiptOnly&&error.detail==='rate_limited';
+     const disposition=receiptRefused?'本次提交未受理；如此前提交过，请先核对原单':'原单结果仍待确认';
+     redirect(res,back({note:keepNote(ctx,`${disposition}：${text}。${wait}；核对原单只读原号，不会重新生成或新增额度预留`,{receiptId:attempted.requestId,receiptRefused})})+'#'+shot);return;
+    }
+    redirect(res,back({note:keepNote(ctx,`尚未提交生成请求：${text}。${wait}；再次生成须重新报价并确认`)})+'#'+shot);return;
+   }
    if(attempted&&(error.detail==='receipt_missing'||error.upstream>=500||['timeout','unreachable','bad_response'].includes(error.code))){
     attempted.saved.at=ctx.now;
     const note=keepNote(ctx,error.detail==='receipt_missing'?'暂未查到已受理原单，请稍后再核对；这不代表在途请求已被拒绝。重新生成须重新报价后确认':'暂时无法确认是否已提交。核对原单只读原号，不会发起生成或新的额度预留',{receiptId:attempted.requestId});

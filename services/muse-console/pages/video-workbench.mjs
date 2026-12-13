@@ -242,7 +242,8 @@ function receiptVeil(data){
  const jobs=workbenchHref(data.base,data.name,{w:'jobs'});
  const form=data.receipt.retry?generateForm(data,data.receipt.retry,'核对原单'):'';
  const message=form?data.why:'暂时无法确认是否已提交，请先查看生成任务';
- return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wreceipt"><div class="wconfirm"><h3 id="wreceipt">提交结果待确认</h3><p class="wwhy" role="alert">${escape(message)}</p><div class="acts"><a class="btn" href="${escape(jobs)}">查看生成任务</a>${form}</div></div></div>`;
+ const title=form&&data.receipt.refused?'本次提交未受理':'提交结果待确认';
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wreceipt"><div class="wconfirm"><h3 id="wreceipt">${title}</h3><p class="wwhy" role="alert">${escape(message)}</p><div class="acts"><a class="btn" href="${escape(jobs)}">查看生成任务</a>${form}</div></div></div>`;
 }
 
 // ---- 溯源 ----

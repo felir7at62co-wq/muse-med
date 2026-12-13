@@ -171,6 +171,16 @@ test('a feedback refusal keeps the gateway\'s own words, cleaned and short; othe
  assert.equal(listed.reason,undefined,'a read does not pass the text on');
 });
 
+test('source rate refusals retain only a valid gateway Retry-After delay',async()=>{
+ for(const delay of ['0','30','47','', '-1','1.5','later','9007199254740992']){
+  const {fetch}=fake(()=>new Response(JSON.stringify({code:'rate_limited',reason:'请求太多'}),{status:429,headers:{'content-type':'application/json',...delay?{'retry-after':delay}:{}}}));
+  const source=createFeedbackSource({origin:'http://g',cookieName:'c',fetch});
+  const error=await source.list('tok').catch(error=>error);
+  assert.equal(error.retryAfter,['0','30','47'].includes(delay)?Number(delay):undefined);
+  assert.equal(error.upstream,429);
+ }
+});
+
 test('the Douyin accounts and the 绿泡泡 collector are read and changed with the station\'s administrator routes',async()=>{
  const list={identities:[{id:'dtk_1',label:'小号'},'junk',{label:'no id'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
  const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,7,7]);

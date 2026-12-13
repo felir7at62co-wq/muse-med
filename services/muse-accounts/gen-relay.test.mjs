@@ -1137,6 +1137,28 @@ test('video receipt-only requests recover originals but never admit a missing, r
  assert.equal(holds,1);
 });
 
+test('receipt-only reads share the bounded job-read allowance without consuming or bypassing video admission limits',async t=>{
+ let holds=0;
+ const credit={genHold:()=>{holds++;return null;},genSettle(){},reconcileGenHolds(){}};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-rate'}),status:async()=>({state:'queued'})});
+ const s=await setup(t,{credit,jubian,start:false,limits:{jobReadsPerMinute:3,submitTotal:0}});
+ const body={request_id:'rate-original',model:'doubao-seedance-2-0-260128',prompt:'合成限流原单',resolution:'480p',duration_sec:5,carded:true};
+ const accepted=await s.call('POST','/api/muse/gen/video',{body});assert.equal(accepted.status,202);
+ const read=()=>s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+ for(let i=0;i<2;i++)assert.equal((await read()).body.job_id,accepted.body.job_id);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+accepted.body.job_id)).status,200);
+ const limited=await read();assert.equal(limited.status,429);assert.equal(limited.body.code,'rate_limited');
+ assert.ok(Number(limited.headers.get('retry-after'))>0);assert.ok(Number(limited.headers.get('retry-after'))<=60);
+ assert.equal(holds,1);assert.equal(jubian.calls.length,0);
+ for(let i=1;i<60;i++)assert.equal((await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'rate-'+i}})).status,202);
+ const refused=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'rate-overflow'}});
+ assert.equal(refused.status,429);assert.equal(holds,60);assert.equal(s.store.byRequest('acct','rate-overflow'),undefined);
+ const missing=await s.call('POST','/api/muse/gen/video',{account:'other',body:{...body,receipt_only:true}});
+ assert.equal(missing.status,404);assert.equal(missing.body.code,'receipt_missing');assert.equal(holds,60);
+ s.offset.ms+=60000;
+ assert.equal((await read()).body.job_id,accepted.body.job_id);assert.equal(holds,60);assert.equal(jubian.calls.length,0);
+});
+
 test('receipt-only lookup before a concurrent admission completes cannot create it or prevent later recovery',async t=>{
  const entered=Promise.withResolvers(),release=Promise.withResolvers();let holds=0;
  const stopList={check:async()=>{entered.resolve();await release.promise;return null;}};

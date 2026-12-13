@@ -1132,8 +1132,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
 
  // ---- routes ----
  async function submit(kind,req,res,session,currentSession,answer){
-  rate('submit:'+kind,session.id,kind==='image'?limits.imageSubmitsPerMinute:60);
   const body=await readJson(req);
+  const receiptOnly=kind==='video'&&body?.receipt_only===true;
+  rate(receiptOnly?'jobs':'submit:'+kind,session.id,receiptOnly?limits.jobReadsPerMinute:kind==='image'?limits.imageSubmitsPerMinute:60);
   const requestId=plain(body)?body.request_id:undefined;
   if(body?.receipt_only!==undefined&&(kind!=='video'||body.receipt_only!==true))throw invalid('receipt_only 仅用于核对视频原单');
   // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,

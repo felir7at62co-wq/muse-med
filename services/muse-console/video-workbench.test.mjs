@@ -806,6 +806,72 @@ test('a rejected or unanswered old confirmation can only look up its original af
  });
 });
 
+test('a throttled original lookup retains its query-only form, task link and gateway wait without a new quote',async()=>{
+ const app=await serve();
+ try{
+  const {fields}=await confirmation(app),received=[];
+  app.videoProjects.submit=async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(received.length===1)throw new SourceError('timeout');
+   if(received.length===2)throw Object.assign(new SourceError('rate_limited',429,'rate_limited'),{retryAfter:47});
+   return {job_id:'gj_'+hex(9),state:'queued'};
+  };
+  await app.post('c',fields);
+  const quotes=app.videoProjects.calls.filter(call=>call[0]==='quote').length;
+  const limited=await app.post('c',fields);
+  const html=await (await app.page('c',limited.headers.get('location').split('#')[0])).text();
+  assert.match(html,/47 秒/);assert.match(html,/核对原单/);assert.match(html,/查看生成任务/);assert.match(html,/仍待确认/);
+  assert.doesNotMatch(html,/本次提交未受理|>确认<|重新报价/);
+  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='quote').length,quotes);
+  await app.post('c',fields);
+  assert.equal(received.length,3);assert(received.slice(1).every(job=>job.receipt_only));
+  assert(received.every(job=>JSON.stringify(generationFields(job))===JSON.stringify(received[0])));
+ }finally{await app.close();}
+});
+
+test('a first explicit admission refusal states no acceptance and the gateway wait; an unclassified 429 remains unknown',async t=>{
+ for(const detail of ['rate_limited',null])await t.test(String(detail),async()=>{
+  const app=await serve();
+  try{
+   const {fields}=await confirmation(app),received=[];
+   app.videoProjects.submit=async(cookie,job)=>{
+    received.push(structuredClone(job));
+    if(received.length===1)throw Object.assign(new SourceError('rate_limited',429,detail),{reason:'生成任务太多，请稍后再试',retryAfter:30});
+    throw new SourceError('not_found',404,'receipt_missing');
+   };
+   const reply=await app.post('c',fields);
+   const html=await (await app.page('c',reply.headers.get('location').split('#')[0])).text();
+   assert.match(html,/30 秒/);
+   assert.match(html,/核对原单/);assert.match(html,/查看生成任务/);assert.doesNotMatch(html,/>确认<|>重新报价</);
+   if(detail){assert.match(html,/<h3 id="wreceipt">本次提交未受理<\/h3>/);assert.match(html,/如此前提交过，请先核对原单/);}
+   else{assert.match(html,/仍待确认/);assert.doesNotMatch(html,/本次提交未受理/);}
+   await app.post('c',fields);
+   assert.equal(received.length,2);assert.equal(received[1].receipt_only,true);assert.deepEqual(generationFields(received[1]),received[0]);
+  }finally{await app.close();}
+ });
+});
+
+test('a first-attempt 429 on another confirmation for the same request can still recover an earlier accepted original',async()=>{
+ const app=await serve();
+ try{
+  const first=await confirmation(app),second=await confirmation(app),received=[];
+  const original={job_id:'gj_'+hex(9),state:'queued'};let admissions=0;
+  app.videoProjects.submit=async(cookie,job)=>{
+   received.push(structuredClone(job));
+   if(job.receipt_only)return original;
+   if(admissions)throw Object.assign(new SourceError('rate_limited',429,'rate_limited'),{retryAfter:60});
+   admissions++;return original;
+  };
+  await app.post('c',first.fields);
+  const limited=await app.post('c',second.fields);
+  const html=await (await app.page('c',limited.headers.get('location').split('#')[0])).text();
+  assert.match(html,/本次提交未受理/);assert.match(html,/核对原单/);assert.match(html,/查看生成任务/);
+  await app.post('c',second.fields);
+  assert.equal(admissions,1);assert.equal(received.length,3);assert.equal(received[2].receipt_only,true);
+  assert.equal(new Set(received.map(job=>job.request_id)).size,1);
+ }finally{await app.close();}
+});
+
 test('an absent receipt stays query-only across 503 then 429 and can later recover an in-flight original',async()=>{
  const app=await serve();
  try{
@@ -818,7 +884,11 @@ test('an absent receipt stays query-only across 503 then 429 and can later recov
    if(!receipt)throw new SourceError('not_found',404,'receipt_missing');
    return receipt;
   };
-  await app.post('c',fields);await app.post('c',fields);await app.post('c',fields);
+  await app.post('c',fields);
+  const limited=await app.post('c',fields);
+  const html=await (await app.page('c',limited.headers.get('location').split('#')[0])).text();
+  assert.match(html,/核对原单/);assert.match(html,/查看生成任务/);assert.match(html,/请稍后再操作/);assert.doesNotMatch(html,/建议等待 \d+ 秒/);
+  await app.post('c',fields);
   receipt={job_id:'gj_'+hex(9),state:'queued'};
   await app.post('c',fields);
   assert.equal(received.length,4);assert(received.slice(1).every(job=>job.receipt_only));
