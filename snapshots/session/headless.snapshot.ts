@@ -3182,6 +3182,35 @@ describe('headless recorded-session snapshots', () => {
               expectedWorkspaceRoot = await prepareCompanyMediaExpectedWorkspace(cwd, scenario.dir,
                 scenario.name === 'muse-media-tools' ? 'fixture.mp4' : 'video (1).mp4')
             }
+            if (scenario.name === 'muse-video-exposed-revisit') {
+              const events = parseSessionLog(actualLogs[0]!.content)
+              const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(results.map(result => result.isError)).toEqual([false, false, true, true, false, false, false])
+              const body = (index: number) => {
+                const block = results[index]?.content.find(block => block.type === 'text')
+                if (block?.type !== 'text') throw Error('Missing exposed-frame revisit result')
+                return JSON.parse(block.text) as { complete: boolean; total: number; recorded: number; pending: number;
+                  frames: { id: string; decoded_time?: number; observation?: object; revisited?: boolean }[] }
+              }
+              const initial = body(0), revisited = body(1)
+              expect(revisited).toMatchObject({ total: initial.total, recorded: 0, pending: initial.pending, complete: false,
+                frames: [{ id: 'F00001', revisited: true }] })
+              expect(revisited.frames[0]?.observation).toBeUndefined()
+              const image = results[0]!.content.find(block => block.type === 'image')
+              expect(image).toBeDefined()
+              expect(results[1]!.content.filter(block => block.type === 'image')).toEqual([image])
+              expect(results[1]!.content.some(block => block.type === 'text' && block.text.includes('目标0s，实际0s'))).toBe(true)
+              for (const index of [4, 5, 6]) expect(body(index)).toMatchObject({
+                total: initial.total, recorded: 1, pending: initial.pending - 1, complete: false,
+              })
+              const revisitIndex = events.findIndex(event => event.type === 'tool/result'
+                && event.data.message.toolCallId === 'call_exposed_2')
+              expect(revisitIndex).toBeGreaterThan(0)
+              const before = events.slice(0, revisitIndex).flatMap(event => event.type !== 'video/review' ? []
+                : event.data.kind === 'start' ? event.data.review.frames : event.data.frames)
+              expect(before.some(frame => frame.id === 'F00001' && frame.exposed)).toBe(true)
+              expect(before.some(frame => frame.observation !== undefined)).toBe(false)
+            }
             if (scenario.name === 'muse-video-review-lifecycle') {
               const events = parseSessionLog(actualLogs[0]!.content)
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])

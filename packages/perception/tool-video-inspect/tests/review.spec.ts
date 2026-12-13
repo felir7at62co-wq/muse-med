@@ -1803,6 +1803,132 @@ it('puts referenced event observations beside their summary even when those fram
     evidence: [{ frame_id: frame.id, visible: frame.observation!.visible }] })
 }, 30_000)
 
+it('revisits one exposed cached frame before observation without decoding or advancing its record', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), undefined)
+  const frame = h.review().frames.find(frame => frame.exposed && frame.image !== undefined)!
+  expect(frame).toMatchObject({ exposed: true })
+  expect(frame.grid).toBeUndefined()
+  expect(frame.observation).toBeUndefined()
+  const before = JSON.stringify(h.review()), pending = pendingReview(h.review())
+  const media = vi.spyOn(Media, 'runMedia')
+  await h.run(h.call('revisit', { frame_ids: [frame.id] }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.results().at(-1)!.content.filter(block => block.type === 'image'))
+    .toEqual([{ type: 'image', attachment: reviewImage(frame) }])
+  expect(JSON.stringify(h.review())).toBe(before)
+  expect(pendingReview(h.review())).toBe(pending)
+  expect(h.review().frames.filter(frame => frame.observation !== undefined)).toHaveLength(0)
+  expect(media).not.toHaveBeenCalled()
+  await h.run(h.call('observe', { observations: [{ frame_id: frame.id,
+    visible: '画面为红色背景，没有可见人物或道具。', change: '合成片开头。', uncertainty: '' }] }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(pendingReview(h.review())).toBe(pending - 1)
+  expect(h.review().frames.filter(frame => frame.observation !== undefined)).toHaveLength(1)
+}, 30_000)
+
+it('refuses an unexposed cache after a failed image request and preserves pending work', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), 'fail')
+  const frame = h.review().frames.find(frame => frame.image !== undefined)!
+  expect(frame.exposed).toBe(false)
+  expect(frame.grid).toBeUndefined()
+  const before = JSON.stringify(h.review()), media = vi.spyOn(Media, 'runMedia')
+  const result = await executeToolFixture(h.ctx, { name: h.reviewTool,
+    arguments: h.call('revisit', { frame_ids: [frame.id] }).args, agent: h.agent,
+    callId: ToolCallId('unexposed-cache'), signal: new AbortController().signal })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result)).toContain('VIDEO_REVISIT_FRAME')
+  expect(JSON.stringify(h.review())).toBe(before)
+  expect(media).not.toHaveBeenCalled()
+}, 30_000)
+
+it('keeps unrecorded non-grid revisits single even when both cached frames were exposed', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), undefined)
+  const frames = h.review().frames.filter(frame => frame.exposed)
+  expect(frames).toHaveLength(2)
+  const before = JSON.stringify(h.review())
+  await h.run(h.call('revisit', { frame_ids: frames.map(frame => frame.id) }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_REVISIT_FRAME')
+  expect(JSON.stringify(h.review())).toBe(before)
+}, 30_000)
+
+it.each(['permission', 'version', 'changed-while-reading', 'model', 'cache'] as const)(
+  'preserves the exposed single-frame revisit checks after %s changes', async (failure) => {
+    const h = await fixture()
+    await h.run(h.call('scan'), undefined)
+    const frame = h.review().frames.find(frame => frame.exposed)!, before = JSON.stringify(h.review())
+    const media = vi.spyOn(Media, 'runMedia')
+    if (failure === 'permission') vi.spyOn(h.ctx.fs, 'readByteRange').mockRejectedValue(new Error('Synthetic source read revoked'))
+    if (failure === 'version') await appendFile(h.input, 'source version changed')
+    if (failure === 'changed-while-reading') {
+      const read = h.ctx.attachments.readImage.bind(h.ctx.attachments)
+      vi.spyOn(h.ctx.attachments, 'readImage').mockImplementation(async (...args) => {
+        const image = await read(...args)
+        await appendFile(h.input, 'source changed while reading cached image')
+        return image
+      })
+    }
+    if (failure === 'model') vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockResolvedValue({
+      provider: 'synthetic', id: 'vision', name: 'text-only route', inputModalities: ['text'],
+    })
+    if (failure === 'cache') vi.spyOn(h.ctx.attachments, 'readImage').mockRejectedValue(new Error('Synthetic cache unavailable'))
+    const result = await executeToolFixture(h.ctx, { name: h.reviewTool,
+      arguments: h.call('revisit', { frame_ids: [frame.id] }).args, agent: h.agent,
+      callId: ToolCallId(`exposed-${failure}`), signal: new AbortController().signal })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain(failure === 'permission' ? 'Synthetic source read revoked'
+      : failure === 'model' ? 'VIDEO_MODEL_NO_IMAGES' : failure === 'cache' ? 'VIDEO_REVISIT_IMAGE_MISSING' : 'VIDEO_REVIEW_SOURCE_CHANGED')
+    expect(result.content.some(block => block.type === 'image')).toBe(false)
+    expect(JSON.stringify(h.review())).toBe(before)
+    expect(media).not.toHaveBeenCalled()
+  }, 30_000)
+
+it('retains the request image limit when selecting exposed frames before observation', async () => {
+  const h = await fixture({ offload: true })
+  await h.run(h.call('scan'), 'offload', undefined)
+  expect(h.review().frames.filter(frame => frame.exposed)).toHaveLength(1)
+  const frames = h.review().frames.filter(frame => frame.image !== undefined)
+  expect(frames).toHaveLength(2)
+  const before = JSON.stringify(h.review())
+  await h.run(h.call('revisit', { frame_ids: frames.map(frame => frame.id) }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_REVISIT_INPUT: frame_ids须为1至1个')
+  expect(JSON.stringify(h.review())).toBe(before)
+}, 30_000)
+
+it('separates the requested time from the decoded time while retaining the single original image', async () => {
+  const h = await fixture({ config: { reviewBatchFrames: 16 } })
+  await h.run(h.call('scan', { timestamps_seconds: [0.05] }), undefined)
+  const frame = h.review().frames.find(frame => frame.time === 0.05)!
+  expect(frame).toMatchObject({ exposed: true, decoded_time: 0.1 })
+  const image = reviewImage(frame)
+  if (image === undefined) throw Error('Missing requested frame image')
+  const bytes = (await h.ctx.attachments.readImage(image)).data
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  await h.run(h.call('revisit', { frame_ids: [frame.id] }), undefined)
+  const result = h.results().at(-1)!
+  expect(result.isError).toBe(false)
+  expect(result.content).toContainEqual({ type: 'text',
+    text: `VIDEO_FRAME ${h.review().id}/${frame.id} 第80集 目标0.05s，实际0.1s：重看缓存原图；待逐图观察记录。` })
+  expect(result.content.filter(block => block.type === 'image')).toEqual([{ type: 'image', attachment: image }])
+  expect(createHash('sha256').update((await h.ctx.attachments.readImage(image)).data).digest('hex')).toBe(digest)
+  expect(h.review().frames.every(frame => frame.observation === undefined)).toBe(true)
+}, 30_000)
+
+it.each([undefined, 0])('does not invent a decoded time for the single-image marker: %s', async (decodedTime) => {
+  const h = await fixture()
+  await h.run(h.call('scan'), undefined)
+  const result = h.results()[0]!.content.find(block => block.type === 'text')
+  if (result?.type !== 'text') throw Error('Missing review result')
+  const { decoded_time: _decoded, ...frame } = h.review().frames.find(frame => frame.image !== undefined)!
+  const value = { ...z.record(z.string(), z.unknown()).parse(JSON.parse(result.text)),
+    frames: [{ ...frame, time: 0.05, status: '待记录', ...decodedTime === undefined ? {} : { decoded_time: decodedTime } }] }
+  const rendered = h.ctx.tools.get(h.reviewTool)!.output.render({}, JSON.stringify(value))
+  expect(rendered).toContainEqual({ type: 'text', text: `VIDEO_FRAME ${h.review().id}/${value.frames[0]!.id} 第80集 `
+    + `目标0.05s，实际${decodedTime === undefined ? '未知' : '0s'}：待逐图观察记录。` })
+}, 30_000)
+
 it('revisits recorded cached images beside the original notes without decoding, resetting progress or rewriting reports', async () => {
   const h = await fixture()
   await h.run(h.call('scan'), h.record, undefined)
@@ -2397,7 +2523,7 @@ it.each([true, false])('offloads the images of observed frames only when offload
   for (const image of images) expect(image.offloaded).toBe(enabled && image.label !== undefined && observed.has(image.label))
 })
 
-const FRAME_REMOVED = '该帧图已在之前的步骤中展示给你，为控制请求大小已从之后的请求中移除。你当时记录的observe仍有效；需要再看时，已记录帧用video_inspect的revisit，未记录帧用next。'
+const FRAME_REMOVED = '该帧图已在之前的步骤中展示给你，为控制请求大小已从之后的请求中移除。你当时记录的observe仍有效；需要再看时，单帧用video_inspect的revisit，待查看帧用next。'
 const retainedImages = (h: Awaited<ReturnType<typeof fixture>>, index: number) => h.adapter.requests[index]!.messages
   .flatMap(message => message.content).filter(block => block.type === 'image' && block.offloaded !== true).length
 
@@ -2846,7 +2972,7 @@ it('revisits a tiled frame at full size before its observation and keeps other s
   await h.run(h.call('revisit', { frame_ids: [tile.id] }), undefined)
   const revisit = h.results().at(-1)!
   expect(revisit.isError).toBe(false)
-  expect(texts(revisit.content)).toContain(`VIDEO_FRAME ${review.id}/${tile.id} 第80集 ${tile.time}s附近：网格中该帧的原图；待逐图观察记录。`)
+  expect(texts(revisit.content)).toContain(`VIDEO_FRAME ${review.id}/${tile.id} 第80集 目标${tile.time}s，实际${tile.decoded_time}s：重看缓存原图；待逐图观察记录。`)
   expect(revisit.content.filter(block => block.type === 'image')).toEqual([{ type: 'image', attachment: reviewImage(tile) }])
   expect(h.review().frames.find(frame => frame.id === tile.id)?.observation).toBeUndefined()
   for (const frame_ids of [[untiled.id], ['missing']]) {
