@@ -1716,13 +1716,13 @@ interface ToolArgsMap {
     episode?: string;
     /** 仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。新帧重新编号，结果的frame_map按原片时间给出旧帧号→新帧号；引用帧以原片时间为准。 */
     fresh_scan?: boolean;
-    /** 默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。 */
+    /** 默认scan；next查看下一批，revisit重显缓存原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。 */
     method?: "scan" | "next" | "revisit" | "observe" | "events" | "status" | "metadata" | "timeline" | "compare" | "close" | "reopen";
     /** timeline可选的来源开始秒数；仅选择核对材料，不改变全片扫描和观察进度。 */
     timeline_start_seconds?: number;
     /** timeline可选的来源结束秒数；局部材料不代表整集已核对。省略则到本集结尾。 */
     timeline_end_seconds?: number;
-    /** revisit需要重看的已记录或网格中的frame_id，数量不超过当前批上限；返回缓存原图及已有观察，不重新抽帧、不重置记录。 */
+    /** revisit的frame_id：已记录或网格帧可在当前批上限内多选；已成功送达但未记录的非网格帧只可单选。只读原图缓存，不重新抽帧或重置记录。 */
     frame_ids?: string[];
     /** scan、next或observe返回一批画面时，true将本批拼成网格图：每格是一帧，标注帧号和时间，计为已查看；单帧原图可用revisit。 */
     contact_sheet?: boolean;

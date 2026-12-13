@@ -906,7 +906,7 @@
           },
           "method": {
             "type": "string",
-            "description": "默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。",
+            "description": "默认scan；next查看下一批，revisit重显缓存原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。",
             "enum": [
               "scan",
               "next",
@@ -931,7 +931,7 @@
           },
           "frame_ids": {
             "type": "array",
-            "description": "revisit需要重看的已记录或网格中的frame_id，数量不超过当前批上限；返回缓存原图及已有观察，不重新抽帧、不重置记录。",
+            "description": "revisit的frame_id：已记录或网格帧可在当前批上限内多选；已成功送达但未记录的非网格帧只可单选。只读原图缓存，不重新抽帧或重置记录。",
             "items": {
               "type": "string"
             }

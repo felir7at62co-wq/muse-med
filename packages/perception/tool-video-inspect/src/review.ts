@@ -133,7 +133,7 @@ const resultSchema = z.object({ review_id: z.string(), episode: z.string(), tota
 
 /** Model-facing note on frame images that later requests omit once seen. */
 const FRAME_IMAGE_NOTE = '历史帧图的移除说明只记录此前展示，不代表本次图片缺失，也不否定原观察。'
-  + '请按本次附带图片记录observe；需要再看已记录帧用revisit，待查看帧用next。'
+  + '请按本次附带图片记录observe；重看单帧用revisit，待查看帧用next。'
 
 /** Model-facing note for an observe whose following batch could not get a media slot. */
 const NEXT_BATCH_LATER = '本批观察已记录；看视频的名额暂时都在用，下一批图片没有取出，稍后用next继续。'
@@ -222,7 +222,7 @@ async function preparedScan(prep: VideoPrep, source: PrepSource, signal: AbortSi
  * @returns Text sent after each removed frame image's identity.
  */
 function frameRemovedNotice(toolName: string): string {
-  return `该帧图已在之前的步骤中展示给你，为控制请求大小已从之后的请求中移除。你当时记录的observe仍有效；需要再看时，已记录帧用${toolName}的revisit，未记录帧用next。`
+  return `该帧图已在之前的步骤中展示给你，为控制请求大小已从之后的请求中移除。你当时记录的observe仍有效；需要再看时，单帧用${toolName}的revisit，待查看帧用next。`
 }
 
 /**
@@ -246,9 +246,9 @@ function content(serialized: string, note: string | undefined): ContentBlock[] {
   for (const frame of value.frames) {
     const image = reviewImage(frame)
     if (image !== undefined && !tiled.has(frame.id) && (frame.observation === undefined || frame.revisited === true)) {
-      result.push({ type: 'text', text:  `VIDEO_FRAME ${value.review_id}/${frame.id} ${value.episode} ${frame.time}s附近：`
+      result.push({ type: 'text', text: `VIDEO_FRAME ${value.review_id}/${frame.id} ${value.episode} 目标${frame.time}s，实际${frame.decoded_time === undefined ? '未知' : `${frame.decoded_time}s`}：`
         + (frame.revisited !== true ? '待逐图观察记录。'
-          : frame.observation === undefined ? '网格中该帧的原图；待逐图观察记录。' : '重看缓存原图；原观察保留，供核对。') },
+          : frame.observation === undefined ? '重看缓存原图；待逐图观察记录。' : '重看缓存原图；原观察保留，供核对。') },
       { type: 'image', attachment: image })
     }
   }
@@ -262,7 +262,7 @@ function content(serialized: string, note: string | undefined): ContentBlock[] {
     result.push({ type: 'text', text: '帧图说明：' + (attached > 0
       ? `本次工具结果附带${attached}张图片${grids.length > 0 ? `（其中${grids.length}张网格图共${tiled.size}帧）` : ''}，位于各VIDEO_FRAME标记后。${note}`
       : '本次工具结果仅返回文字，没有新图片；status等进度查询不会重新附图，不能据此判断此前图片是否送达。'
-        + '待记录帧仍可见时按图observe；需要图片时，已记录帧用revisit，待查看帧用next。') })
+        + '待记录帧仍可见时按图observe；重看单帧用revisit，待查看帧用next。') })
   }
   return result
 }
@@ -394,7 +394,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
       + 'timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。'
       + 'compare配合draft_path只读对照事件、对白时间与实际正文，不自动判定覆盖或拦截交付。'
       + '待查看或未记录帧保留为当前视频的证据缺口，不拦截Word导出或present。不把声学编号当角色身份，不凭单帧编造动作。'
-      + (config.offloadObservedFrames ? '图片结果注明本次附图数量；status只查进度，不重新附图。历史的“已在之前的步骤中展示给你”说明不代表图片缺失；待记录帧保留到observe，重看已记录帧用revisit。' : '')
+      + (config.offloadObservedFrames ? '图片结果注明本次附图数量；status只查进度，不重新附图。历史的“已在之前的步骤中展示给你”说明不代表图片缺失；待记录帧保留到observe，重看单帧用revisit。' : '')
       + (config.reviewObserveNextBatch ? 'observe记录后若仍有待看帧，结果直接附带下一批图片，不必再调用next。' : ''),
     parameters: { file_path: { type: 'string', description: '当前集实际完整视频路径；与review_id至少提供一项，同时提供时须指向同一记录。' },
       review_id: { type: 'string', description: '本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。' },
@@ -402,10 +402,10 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
       reason: { type: 'string', description: 'close或reopen的可选原因；不改变未查看、未记录帧。' },
       episode: { type: 'string', description: '首次scan时标记集号；省略则使用实际视频路径。' },
       fresh_scan: { type: 'boolean', description: '仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。新帧重新编号，结果的frame_map按原片时间给出旧帧号→新帧号；引用帧以原片时间为准。' },
-      method: { type: 'string', enum: ['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen'], description: '默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。' },
+      method: { type: 'string', enum: ['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen'], description: '默认scan；next查看下一批，revisit重显缓存原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。' },
       timeline_start_seconds: { type: 'number', description: 'timeline可选的来源开始秒数；仅选择核对材料，不改变全片扫描和观察进度。' },
       timeline_end_seconds: { type: 'number', description: 'timeline可选的来源结束秒数；局部材料不代表整集已核对。省略则到本集结尾。' },
-      frame_ids: { type: 'array', items: { type: 'string' }, description: 'revisit需要重看的已记录或网格中的frame_id，数量不超过当前批上限；返回缓存原图及已有观察，不重新抽帧、不重置记录。' },
+      frame_ids: { type: 'array', items: { type: 'string' }, description: 'revisit的frame_id：已记录或网格帧可在当前批上限内多选；已成功送达但未记录的非网格帧只可单选。只读原图缓存，不重新抽帧或重置记录。' },
       contact_sheet: { type: 'boolean', description: 'scan、next或observe返回一批画面时，true将本批拼成网格图：每格是一帧，标注帧号和时间，计为已查看；单帧原图可用revisit。' },
       timestamps_seconds: { type: 'array', items: { type: 'number' }, description: 'scan可选的补看来源秒数，最多256项且0≤t<真实视频时长；合入常规扫描，保留同版本已有帧ID，新帧仍须next实际看图并observe，不能凭时间补记完成。' },
       draft_path: { type: 'string', description: 'compare使用的本集已保存UTF-8剧本路径；返回完整正文与时间顺序观察记录，不写稿、不自动审核。Word请使用其对应文本源稿。' },
@@ -752,13 +752,15 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         if (args.method === 'revisit') {
           const current = review
           if (!args.frame_ids?.length || args.frame_ids.length > batchFrames || new Set(args.frame_ids).size !== args.frame_ids.length) {
-            throw Error(`VIDEO_REVISIT_INPUT: frame_ids须为1至${batchFrames}个不重复的已记录帧。`)
+            throw Error(`VIDEO_REVISIT_INPUT: frame_ids须为1至${batchFrames}个不重复的帧。`)
           }
+          const single = args.frame_ids.length === 1
           const selected = args.frame_ids.map((id) => {
             const frame = current.frames.find(frame => frame.id === id)
-            // A frame shown as a grid tile may be viewed singly before its observation is recorded.
-            if (frame === undefined || frame.observation === undefined && frame.grid === undefined) {
-              throw Error(`VIDEO_REVISIT_FRAME: ${id}不是本集已记录或网格中的帧；未记录画面请使用next。`)
+            // Pending non-grid frames qualify only singly, after a successful image request exposed them.
+            if (frame === undefined || frame.observation === undefined && frame.grid === undefined
+              && !(single && frame.exposed)) {
+              throw Error(`VIDEO_REVISIT_FRAME: ${id}不符合本集重看条件：已记录或网格帧可多选；其余只接受已送达单帧。`)
             }
             return frame
           })
