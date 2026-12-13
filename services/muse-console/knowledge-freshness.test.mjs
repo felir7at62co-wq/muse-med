@@ -11,6 +11,7 @@ import {abilitiesFor} from './muse-abilities.mjs';
 import {STATE_SCHEMAS,createConsole} from './server.mjs';
 import {openState} from './state.mjs';
 import {createPrices} from './prices.mjs';
+import {createGatewayReader} from './gateway.mjs';
 
 const marked=(body,extra='')=>'---\ntitle: Synthetic method\nsummary: Independent local method.\nprivacy: company\nskill: company-freshness-method\n'+extra+'---\n'+body;
 const write=(root,path,text)=>{const file=join(root,path);mkdirSync(join(file,'..'),{recursive:true});writeFileSync(file,text);};
@@ -135,18 +136,22 @@ test('an unavailable owner source does not release its previously restricted com
  assert.equal(pages.page(viewer,'company','methods/current.md').body,shared);
 });
 
-test('the real HTTP reader refuses an in-flight skill after access narrows and reports the replacement version',async t=>{
- const {company,pages,state}=fixture(t),path='methods/current.md',id=docId('company',path);
- write(company,path,marked('Synthetic HTTP segment. '.repeat(1300)));
+async function serve(t,pages,state,gateway){
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',publicOrigin:'https://fixture.invalid',services:[],cookieName:'fixture',
   roles:{owner:'fixture-owner',admins:[]},candidates:false,stopListFile:null,viewersFile:null};
- const gateway={viewer:async cookie=>cookie==='fixture=offline-token'?{state:'signed-in',account:{id:'fixture-member',name:'Synthetic member'},session:'offline-session'}:{state:'anonymous',reason:'no_cookie'}};
  const app=createConsole({config,gateway,prices:createPrices({version:'offline',currency:'CNY',rows:[]}),state,records:()=>null,
   org:{current:()=>({members:[{id:'fixture-member',name:'Synthetic member',departmentPaths:[]}],organization:{departments:[]}})},secret:Buffer.alloc(32,9),
   sources:{},segments:[],knowledgePages:pages,audit:{unauthorized(){}},now:()=>1});
  const server=createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
- const origin='http://127.0.0.1:'+server.address().port;
+ return 'http://127.0.0.1:'+server.address().port;
+}
+
+test('the real HTTP reader refuses an in-flight skill after access narrows and reports the replacement version',async t=>{
+ const {company,pages,state}=fixture(t),path='methods/current.md',id=docId('company',path);
+ write(company,path,marked('Synthetic HTTP segment. '.repeat(1300)));
+ const gateway={viewer:async cookie=>cookie==='fixture=offline-token'?{state:'signed-in',account:{id:'fixture-member',name:'Synthetic member'},session:'offline-session'}:{state:'anonymous',reason:'no_cookie'}};
+ const origin=await serve(t,pages,state,gateway);
  const get=async(name,args)=>{const response=await fetch(origin+'/console/api/muse/abilities/knowledge.'+name+'?'+new URLSearchParams({...args,audience:'company'}),
   {headers:{'x-muse-account-token':'offline-token','x-muse-bot-id':'offline-http'}});return {status:response.status,value:await response.json()};};
  const listed=await get('list',{skills:true}),first=await get('read',{page:id});assert.equal(listed.status,200);assert.ok(first.value.result.more>0);
@@ -159,4 +164,85 @@ test('the real HTTP reader refuses an in-flight skill after access narrows and r
  assert.equal((await get('list',{skills:true})).value.result.docs[0].sha256,current.value.result.sha256);
  renameSync(company,company+'-offline');assert.equal((await get('read',{page:id})).status,404);
  assert.equal((await get('list',{skills:true})).value.result.sources[0].unavailable,true);
+});
+
+async function loginFixture(t){
+ const {company,pages,state}=fixture(t),path='methods/current.md',id=docId('company',path);
+ write(company,path,marked('Synthetic instructions. '.repeat(1300)));
+ const cookie='fixture=offline-token';
+ let identity=200,calls=0;
+ const gateway=createGatewayReader({origin:'http://fixture.invalid',cookieName:'fixture',now:()=>1,fetch:async(url,{headers})=>{
+  assert.equal(url,'http://fixture.invalid/api/muse/identity');
+  assert.equal(headers.cookie,cookie);
+  calls++;
+  if(identity==='offline')throw Error('Offline');
+  if(identity==='missing')return Response.json({});
+  if(identity==='wrong type')return Response.json({accountId:7});
+  if(identity==='blank')return Response.json({accountId:' '});
+  if(identity==='bad JSON')return new Response('{');
+  return Response.json(identity===200?{accountId:'fixture-member',username:'Synthetic member'}:{error:{reason:'session_revoked'}},{status:identity});
+ }});
+ const origin=await serve(t,pages,state,gateway);
+ const get=async(route,method='GET')=>{
+  const headers=route.startsWith('api/')?{'x-muse-account-token':'offline-token','x-muse-bot-id':'offline-http'}:{cookie};
+  const response=await fetch(origin+'/console/'+route,{method,headers,redirect:'manual'});
+  return {status:response.status,text:await response.text()};
+ };
+ return {get,id,checks:()=>calls,reads:()=>state.prepare("SELECT COUNT(*) AS n FROM knowledge_reads WHERE outcome='ok'").get().n,
+  async prime(next){
+   identity=200;
+   assert.equal((await gateway.viewer(cookie,{fresh:true})).state,'signed-in');
+   identity=next;
+  }};
+}
+
+test('each native knowledge request revalidates a warm login, including continuation pages',async t=>{
+ const {get,id,checks,reads,prime}=await loginFixture(t);
+ const api='api/muse/abilities/knowledge.',list=api+'list?skills=true&audience=company',read=api+'read?page='+id+'&audience=company';
+ const directory=await get(list);
+ assert.equal(directory.status,200);assert.equal(JSON.parse(directory.text).result.docs[0].id,id);
+ const first=JSON.parse((await get(read)).text).result;
+ assert.ok(first.more>0);assert.match(first.body,/Synthetic instructions/);
+ const previous=reads();
+ for(const route of [list,api+'list',read,read+'&from='+first.more,api+'links','api/muse/abilities/knowledge%2Elist']){
+  await prime(401);const before=checks(),reply=await get(route);
+  assert.equal(reply.status,401,route);assert.equal(checks(),before+1);
+  assert.deepEqual(JSON.parse(reply.text),{error:'sign_in_required'});
+ }
+ assert.equal(reads(),previous);
+ await prime(403);
+ assert.equal((await get(list)).status,401);
+ await prime(200);
+ assert.equal((await get(read)).status,200);
+});
+
+test('a signed-out browser cannot reuse an earlier login on the knowledge pages or company graph',async t=>{
+ const {get,id,checks,prime}=await loginFixture(t);
+ assert.equal((await get('knowledge')).status,200);
+ for(const route of ['knowledge?q=method','knowledge/'+id+'?embed=card','graph','graph/data']){
+  for(const method of ['GET','HEAD']){
+   await prime(401);const before=checks(),reply=await get(route,method);
+   assert.equal(reply.status,401,route);assert.equal(checks(),before+1);
+   assert.doesNotMatch(reply.text,/Synthetic instructions|company-freshness-method/);
+  }
+ }
+});
+
+test('knowledge fails closed when the gateway cannot confirm identity and other reads retain their cache',async t=>{
+ const {get,id,checks,reads,prime}=await loginFixture(t);
+ await prime('offline');const before=checks();
+ assert.equal((await get('api/muse/abilities')).status,200);
+ assert.equal((await get('')).status,302);
+ assert.equal(checks(),before);
+ for(const failure of [503,'offline','missing','wrong type','blank','bad JSON']){
+  await prime(failure);
+  for(const route of ['api/muse/abilities/knowledge.list?skills=true','api/muse/abilities/knowledge.read?page='+id,'knowledge/'+id]){
+   const reply=await get(route);
+   assert.equal(reply.status,502,route);
+   assert.doesNotMatch(reply.text,/Synthetic instructions|company-freshness-method/);
+  }
+ }
+ assert.equal(reads(),0);
+ await prime(200);
+ assert.equal((await get('api/muse/abilities/knowledge.read?page='+id)).status,200);
 });

@@ -2030,9 +2030,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
    if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
-   // A form post asks the gateway again rather than trusting the cached identity, so a person disabled or signed out
-   // anywhere changes nothing here from that moment on.
-   const viewer=await gateway.viewer(req.headers.cookie,{fresh:req.method==='POST'});
+   const knowledgePage=path==='/knowledge'||path.startsWith('/knowledge/');
+   const fresh=req.method==='POST'||knowledgePage||path==='/graph'||path==='/graph/data';
+   const viewer=await gateway.viewer(req.headers.cookie,{fresh});
    if(viewer.state==='anonymous'){audit.unauthorized({reason:viewer.reason,path:url.pathname,method:req.method});send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
    if(path.startsWith('/asset-library/media/')){
     if(req.method!=='GET'&&req.method!=='HEAD'){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
@@ -2050,7 +2050,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(!framed&&(embedAsked==='card'||embedAsked==='off'))res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
    if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
    if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
-   if(path==='/knowledge'||path.startsWith('/knowledge/')){
+   if(knowledgePage){
     if(!await knowledge(req,res,ctx,path,params))throw status('not_found',404);
     return;
    }

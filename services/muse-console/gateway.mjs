@@ -47,7 +47,10 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   // A refused session's body may name why (`error.reason`); every other non-200 body is dropped unread.
   if(response.status===401)return {status:401,body:await response.json().catch(()=>null)};
   if(response.status!==200){await response.body?.cancel().catch(()=>{});return {status:response.status};}
-  return {status:200,body:await response.json()};
+  let body;
+  try{body=await response.json();}
+  catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_invalid_json'),{status:502});}
+  return {status:200,body};
  }
  async function identify(value,{fresh=false}={}){
   const key=createHash('sha256').update(value).digest('hex'),hit=cache.get(key);
@@ -60,8 +63,9 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   }
   else if(identity.status!==200)throw Object.assign(Error('gateway_identity_unavailable'),{status:502});
   else{
-   const account={id:String(identity.body?.accountId??''),name:String(identity.body?.username??'')};
-   if(!account.id)throw Object.assign(Error('gateway_identity_invalid'),{status:502});
+   const id=identity.body?.accountId;
+   if(typeof id!=='string'||!/^\S+$/.test(id))throw Object.assign(Error('gateway_identity_invalid'),{status:502});
+   const account={id,name:String(identity.body.username??'')};
    result={state:'signed-in',account,gatewayAdmin:identity.body.admin===true};
   }
   cache.set(key,{expires:now()+cacheMs,result});
@@ -82,7 +86,7 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   * Resolve who is viewing. For a viewer the gateway calls an administrator, also refresh the organization copy in the
   * background when it is older than `organizationMs`; the answer never waits for that refresh.
   * @param {string|undefined} cookieHeader Raw Cookie header from the browser, or `name=token` built from an account token.
-  * @param {{fresh?:boolean}} options Bypass cached identity before writing to an external service.
+  * @param {{fresh?:boolean}} options Ask the gateway again for requests that require a current login, including knowledge reads.
   * @returns {Promise<{state:'anonymous',reason:string}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state; an anonymous one says why: `no_cookie`, `session_rejected`, or the gateway's own reason code.
   */
  async function viewer(cookieHeader,options){

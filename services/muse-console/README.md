@@ -119,6 +119,8 @@ One question reached through `/api/<name>` and through `muse/abilities/<name>` m
 
 ### Approved company methods
 
+The console checks the current login with the account gateway on every `knowledge.list`, `knowledge.read` and `knowledge.links` request, including continuations. The knowledge pages, the company graph and its live data require the same check. A rejected login returns 401. The gateway must return valid JSON with a nonempty string account ID containing no whitespace. If the response fails that check or the gateway is unavailable, the console returns 502 without the requested data. Text already delivered to a conversation or browser stays there.
+
 Set `skillDirectories` on a company Markdown source to a list of visible relative directories. A method needs explicit `privacy: company`, a nonempty `summary`, a valid lowercase hyphenated `skill` name and no department restriction. Ordinary pages remain readable under their existing rules. A source without approved directories contributes no methods.
 
 The native account reader requests `knowledge.list` with `skills=true` and `audience=company`. The console filters restricted and exam-held pages before pagination. It returns `skillCatalog: true`, a `docsSha256` digest of the ordered visible matches and each method's name, summary and `sha256`. Discard an incomplete or changed catalog and start again at offset zero. Read selected pages through `knowledge.read`, checking the page ID, skill name and digest on every part. A successful source read in the audit log records neither client acceptance nor use.

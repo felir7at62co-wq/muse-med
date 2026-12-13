@@ -3,8 +3,8 @@
  *
  * The caller sends that person's own Muse account token; the gateway says who it is and the console applies the same
  * role rule as the pages (access.mjs). Scripts, releases and asset cards have dedicated writes. Muse prepares and
- * confirms changes through `muse/prepare` and `muse/commit`. A confirmation checks current identity with the gateway
- * before using a prepared change.
+ * confirms changes through `muse/prepare` and `muse/commit`. Each knowledge read and each confirmation checks
+ * the current login with the gateway.
  * Browser cookies are ignored and a request that carries an `Origin` is refused, so a web page cannot read it. `x-muse-bot-id`
  * names the Bot of the calling Muse session; only a grading Bot on the 对照考试名单 reads what the list holds (exams.mjs).
  * Answers carry metadata, names and figures; never conversation content, keys or tokens. Episode text of scripts is
@@ -62,11 +62,12 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  const refuse=reason=>{deps.audit.unauthorized({reason,path:deps.config.basePath+'/api'+path,method:req.method});send(401,{error:'sign_in_required'});};
  if(typeof token!=='string'||!TOKEN.test(token)){refuse('no_token');return;}
  try{
-  const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token,{fresh:changing&&name==='muse/commit'});
+  const knowledge=isKnowledgeRead(name);
+  const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token,{fresh:knowledge||(changing&&name==='muse/commit')});
   if(viewer.state==='anonymous'){refuse(viewer.reason);return;}
   // The Bot of the calling session as Muse labels it; only a grading Bot on the 对照考试名单 changes an answer (exams.mjs).
   const label=req.headers['x-muse-bot-id'],bot=typeof label==='string'&&BOT_ID.test(label)?label:null;
-  const allowed=muse&&KNOWLEDGE_READS.test(name)?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')
+  const allowed=knowledge?allow(deps,viewer.account.id,'knowledge')&&allow(deps,viewer.account.id+'\n'+(bot??''),'knowledge-bot')
    :allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'');
   if(!allowed){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const ctx={...contextOf(viewer,deps),params,bot};
@@ -209,3 +210,10 @@ function allow(deps,account,bucket){
 // Requests per minute by bucket; `allow` is called with the key each bucket counts by (an account, or an account and a Bot).
 const LIMITS={'':RATE_PER_MINUTE,releases:RELEASES_PER_MINUTE,knowledge:KNOWLEDGE_PER_MINUTE,'knowledge-bot':KNOWLEDGE_PER_BOT_PER_MINUTE};
 const KNOWLEDGE_READS=/^muse\/abilities\/knowledge\.(list|read|links)$/;
+
+// Match the ability name as answerMuse decodes it. That handler rejects malformed names after authentication.
+function isKnowledgeRead(name){
+ if(!name.startsWith('muse/abilities/'))return false;
+ try{return KNOWLEDGE_READS.test(decodeURIComponent(name));}
+ catch(error){if(error instanceof URIError)return false;throw error;}
+}
