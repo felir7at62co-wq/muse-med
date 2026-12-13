@@ -1,5 +1,6 @@
 /** Scripted terminal frames exercise PowerShell startup, completion extraction, and the Session log. */
 
+import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { BashTerminalBackend, Config, PWSH_PROMPT_SETUP } from '@deepseek-ai/dsh-terminal-bash'
 import { ENCODING_PREAMBLE } from '@deepseek-ai/dsh-pwsh-local'
@@ -23,10 +24,8 @@ class SnapshotSession {
   startSend(request) {
     if (this.startup < 2) {
       const first = this.startup++ === 0
-      const expected = first ? ENCODING_PREAMBLE + PWSH_PROMPT_SETUP : ''
-      if (request.text !== expected || request.submit !== first) {
-        throw new Error('PowerShell startup must submit setup once and wait through empty output')
-      }
+      assert.equal(request.text, '')
+      assert.equal(request.submit, false)
       const viewport = first ? '' : 'dsh> '
       this.scrollback += viewport
       return {
@@ -95,10 +94,17 @@ export function apply(ctx) {
     ...Config({ shellDialect: 'pwsh', shellPath: 'pwsh' }),
     shellArgs: ['-NoLogo', '-NoProfile'],
   }
+  let spawned = false
   ctx.terminals.registerBackend(new BashTerminalBackend(
     ctx,
     config,
-    async () => {
+    async ({ argv }) => {
+      assert.equal(spawned, false, 'Both commands must use the same PowerShell process')
+      spawned = true
+      assert.deepEqual(argv, [
+        'pwsh', '-NoLogo', '-NoProfile', '-NoExit', '-EncodedCommand',
+        Buffer.from(ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, 'utf16le').toString('base64'),
+      ])
       const output = new PassThrough()
       const done = Promise.withResolvers()
       return {

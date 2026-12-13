@@ -15,7 +15,7 @@ import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@dee
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { ENCODING_PREAMBLE } from '@deepseek-ai/dsh-pwsh-local'
-import { type Config, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
+import { type Config, DEFAULT_PWSH_ARGS, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
 import { LocalPtySession } from './session.ts'
 import { CONTROLLED_PROMPT } from './sanitize.ts'
 
@@ -100,8 +100,17 @@ function startupTimeout(): TerminalError {
   return new TerminalError('PTY shell did not reach readiness before startup timeout', 'STARTUP_TIMEOUT')
 }
 
+function usesDefaultPwshArgs(config: ResolvedConfig): boolean {
+  return config.shellDialect === 'pwsh'
+    && config.shellArgs.length === DEFAULT_PWSH_ARGS.length
+    && config.shellArgs.every((value, index) => value === DEFAULT_PWSH_ARGS[index])
+}
+
 async function spawnArgv(ctx: Context, config: ResolvedConfig, policy: SandboxExecutionPolicy, signal?: AbortSignal): Promise<string[]> {
   const argv = [config.shellPath, ...config.shellArgs]
+  if (usesDefaultPwshArgs(config)) {
+    argv.push('-NoExit', '-EncodedCommand', Buffer.from(ENCODING_PREAMBLE + PWSH_PROMPT_SETUP, 'utf16le').toString('base64'))
+  }
   if (policy.mode === 'danger-full-access') return argv
   const sandbox = ctx.get('sandbox')
   if (sandbox === undefined) {
@@ -118,6 +127,7 @@ async function startupSession(
   session: LocalPtySession,
   dialect: ShellDialect,
   timeoutMs: number,
+  bootstrapOnArgv: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
   let startupOperation: TerminalSendOperation | undefined
@@ -126,13 +136,10 @@ async function startupSession(
       await session.initialize(signal)
       return
     }
-    // pwsh cannot install its prompt from the environment. Submit the prompt
-    // function and UTF-8 setup once, including when startup produces no output, and
-    // accept only backend stdin_read evidence; echoed setup source containing
-    // the printable prompt is not readiness. Follow-up sends bridge silence
-    // settlements during startup, while one absolute deadline bounds them.
+    // Default PowerShell argv installs the prompt before entering its interactive
+    // input reader. Explicit argv retains its existing stdin bootstrap.
     let viewport = ''
-    let first = true
+    let first = !bootstrapOnArgv
     for (;;) {
       startupOperation = session.startSend({
         text: first ? ENCODING_PREAMBLE + PWSH_PROMPT_SETUP : '',
@@ -226,7 +233,7 @@ export class BashTerminalBackend implements TerminalBackend {
       return rejectAfterStartupCleanup(error, () => terminal.terminate())
     }
     try {
-      await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal)
+      await startupSession(session, this.config.shellDialect, this.config.timeoutMs, usesDefaultPwshArgs(this.config), spec.signal)
       return session
     } catch (error) {
       return rejectAfterStartupCleanup(error, () => session.close('PTY startup failed'))

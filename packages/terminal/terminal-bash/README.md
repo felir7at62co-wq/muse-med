@@ -100,7 +100,7 @@ Scrollback and unread send output retain independently owned strings with increm
 
 ### Readiness model
 
-Three bounded tiers settle a send: exact stdin-wait evidence from the subprocess provider (Linux only), the verified private prompt marker with an exact printable tail, and output silence (`inferred_idle`); an absolute timeout always bounds the wait. Pwsh submits its prompt and UTF-8 setup once; follow-up sends wait without submitting input, including after an empty `inferred_idle` result. Startup uses one deadline across that complete wait. Evidence collected before the provider write is discarded at the write boundary, a stdin wait that predates the write is not post-write readiness, and unknown foreground state is never a positive exact-idle signal.
+Three bounded tiers settle a send: exact stdin-wait evidence from the subprocess provider (Linux only), the verified private prompt marker with an exact printable tail, and output silence (`inferred_idle`); an absolute timeout always bounds the wait. With default pwsh arguments (`-NoLogo -NoProfile`), including an explicit identical array, PowerShell executes the fixed prompt and UTF-8 initialization once from its startup arguments before interactive input. Startup observes readiness without submitting initialization input. Other explicit `shellArgs` retain their configured argv and one stdin initialization; follow-up sends wait without submitting input. Startup requires `stdin_read` and uses one deadline across that complete wait. Evidence collected before a provider write is discarded at the write boundary, a stdin wait that predates the write is not post-write readiness, and unknown foreground state is never a positive exact-idle signal.
 
 ### Send cancellation and teardown
 
@@ -169,6 +169,7 @@ These limits define where the backend is a poor fit or needs special operational
 - **Line-oriented output only** — a headless xterm maintains control-sequence state only for terminal-protocol replies. Returned output remains normalized to lines, and full-screen alternate-buffer interaction is unsupported.
 - **Readiness is heuristic without an exact tier** — exact stdin-wait detection depends on the mounted subprocess provider; providers that cannot prove it (macOS, Windows) settle on prompt-marker and silence/timeout readiness.
 - **pwsh bootstrap in a constrained sandbox** — the prompt function and UTF-8 pin write through `[Console]::`, which the Windows ACL sandbox's read-only mode may deny. When that prevents marker readiness, startup rejects at `timeoutMs` instead of publishing an incomplete shell.
+- **Non-default pwsh arguments** — custom `shellArgs` keep stdin initialization, which can miss startup readiness if the interactive reader does not accept that first submission. Startup rejects at its existing deadline; it does not resend initialization or accept a user command before readiness.
 - **Cleanup guarantees belong to the provider** — process-tree teardown is the `SubprocessTerminalHandle` contract, not this backend's.
 - **Sessions do not survive process exit** — a harness restart destroys every session.
 
