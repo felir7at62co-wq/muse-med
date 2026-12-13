@@ -298,6 +298,10 @@ export function resolveGenConfig(env,{accountFile}){
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
 const invalid=reason=>new HttpError(400,'invalid_request',reason);
+const videoDurationChoices=values=>{
+ const durations=[...values].sort((a,b)=>a-b),min=durations[0],max=durations.at(-1);
+ return durations.length===max-min+1?`${min}–${max} 秒（整数，含两端）`:`${durations.join('、')} 秒（整数）`;
+};
 const quotaLabels=stop=>({...stop.kind?{quota_kind:stop.kind}:{},...stop.leadName?{lead_name:stop.leadName}:{}});
 const notAvailable=(what,entry)=>new HttpError(400,'model_unavailable',`${what}模型 ${entry.id} 暂不可用：${entry.unavailable.reason}`);
 const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':plain(value)?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
@@ -687,7 +691,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
    const ratio=body.ratio??VIDEO_DEFAULT_RATIO,duration=body.duration_sec??5,resolution=body.resolution??VIDEO_DEFAULT_RESOLUTION,audio=body.audio??entry.audio;
    if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
-   if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
+   if(!entry.durations.includes(duration))throw invalid(`生成时长可选 ${videoDurationChoices(entry.durations)}`);
    if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
    if(typeof audio!=='boolean'||audio&&!entry.audio)throw invalid('这个模型不支持出声音');
    if(Array.isArray(body.refs)&&body.refs.length>entry.maxImages)throw invalid(`此模型最多参考 ${entry.maxImages} 张图片，这一镜有 ${body.refs.length} 张；请减少参考图后重新报价`);
@@ -1235,7 +1239,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const entry=typeof item.model==='string'?models.video.models.get(item.model):undefined;if(!entry)throw invalid(`第 ${index+1} 项：没有这个出视频模型`);
    const resolution=item.resolution??VIDEO_DEFAULT_RESOLUTION;if(!entry.resolutions.includes(resolution))throw invalid(`第 ${index+1} 项：这个模型不支持这个分辨率`);
    if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
-   if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
+   if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：生成时长可选 ${videoDurationChoices(entry.durations)}`);
    if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
    if(item.portraits!==undefined){
     if(!Array.isArray(item.portraits)||item.portraits.length>entry.maxImages)throw invalid(`第 ${index+1} 项：portraits 最多 ${entry.maxImages} 个`);
