@@ -18,6 +18,8 @@ Dev does not run cloud Muse, the script library copy, the 剧壳 import or the F
 
 Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-console`), data in `/var/lib/muse-dev`, settings in `/etc/muse-dev`, and releases in `/opt/muse/dev/releases` with `/opt/muse/dev/current` pointing at the live one. Production's data, settings and keys are invisible to every dev process, except the copy of production's 剧变 model key described under Model spending below. `muse-dev.slice` caps all of dev at 4 CPUs and 4 GB of memory. The sign-in cookie is `__Host-muse-dev`, so a dev sign-in never stands in for a production one. Dev has no Feishu sign-in and refuses self-registration.
 
+`setup` writes `MUSE_ENVIRONMENT=development` from the [gateway template](config/gateway.env) to `/etc/muse-dev/gateway.env`. For signed-in members, `/api/muse.account` reports `development` in the `environment` field. Activating a release leaves this file unchanged.
+
 ## Access
 
 The dev site is `https://<dev host>`. A door check stands in front of it: a door password (basic auth, the default) or an address allowlist. The door password stays at nginx and never reaches the gateway. Desktop apps that sign in with a bearer token cannot pass the password door. The browser asks for the door user (for example `team`) and its password first; the dev account is entered on the sign-in page after that. `./dev.sh door-mode open` removes the door so only the gateway's sign-in remains, and `./dev.sh door-mode basic` puts it back; door users and their password files stay. Without the door, anyone who reaches the site can try dev account passwords, and a signed-in account spends real 剧变 money from its dev credit.

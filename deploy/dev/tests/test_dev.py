@@ -141,6 +141,13 @@ class Settings(unittest.TestCase):
         self.assertIn('\nCPUQuota=400%\n', text)
         self.assertIn('\nMemoryMax=4G\n', text)
 
+    def test_gateway_declares_development_without_admin_only_sign_in(self):
+        self.assertIn('EnvironmentFile=/etc/muse-dev/gateway.env', self.units()[dev.GW].splitlines())
+        template = (DEV / 'config' / 'gateway.env').read_text(encoding='utf-8')
+        rendered = dev.render(template, 'dev.example.cn')
+        flags = re.findall(r'^[ \t]*(MUSE_ENVIRONMENT|MUSE_DEV_ONLY_ADMIN)[ \t]*=(.*)$', rendered, re.MULTILINE)
+        self.assertEqual(flags, [('MUSE_ENVIRONMENT', 'development')])
+
     def test_settings_point_only_at_dev_paths_and_loopback(self):
         for name in ('gateway.env', 'console.env'):
             values = dict(l.split('=', 1) for l in (DEV / 'config' / name).read_text().splitlines() if l and not l.startswith('#'))

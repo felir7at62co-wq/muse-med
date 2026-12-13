@@ -18,6 +18,8 @@
 
 开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见，只有下面「模型花费」里说的那份正式剧变 key 的副本例外。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册。
 
+`setup` 把[网关模板](config/gateway.env)里的 `MUSE_ENVIRONMENT=development` 写入 `/etc/muse-dev/gateway.env`。成员登录后，`/api/muse.account` 返回的 `environment` 字段为 `development`。切换版本会保留这个文件的原有内容。
+
 ## 怎么进
 
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。浏览器先弹框要门口用户（比如 `team`）和它的密码，进门以后才在登录页填开发版账号。`./dev.sh door-mode open` 去掉门口，只剩网关自己的登录；`./dev.sh door-mode basic` 恢复门口；门口用户和密码文件都留着。没有门口时，能打开网站的人都能试开发版账号的密码，登进去的账号会用开发额度花剧变的真钱。
