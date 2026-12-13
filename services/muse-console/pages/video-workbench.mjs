@@ -26,8 +26,21 @@ export const WORKBENCH_TABS=Object.freeze(['video','jobs']);
 
 const fen=value=>Number.isFinite(value)?'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
 const sec=value=>Number.isFinite(value)?(Math.round(value*10)/10)+' 秒':'—';
-const hm=ms=>new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
-const when=(ms,now)=>!ms?'—':new Date(ms+28800000).toISOString().slice(0,10)===new Date(now+28800000).toISOString().slice(0,10)?hm(ms):new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'})+' '+hm(ms);
+const beijingHM=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
+const beijingMD=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});
+const beijingFull=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+// Timestamp text is reused only within this synchronous render, never across accounts or requests.
+function timesOf(now){
+ const values=new Map();let today;
+ return ms=>{
+  if(!ms)return '—';
+  const hit=values.get(ms);if(hit!==undefined)return hit;
+  today??=new Date(now+28800000).toISOString().slice(0,10);
+  const date=new Date(ms),sameDay=new Date(ms+28800000).toISOString().slice(0,10)===today;
+  const value=(sameDay?'':beijingMD.format(date)+' ')+beijingHM.format(date);
+  values.set(ms,value);return value;
+ };
+}
 const waited=ms=>{const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
 const upper=value=>typeof value==='string'?value.toUpperCase():'—';
 
@@ -86,7 +99,7 @@ function manualResult(data){
  const fallback={queued:'本机待发',running:'服务方阶段未核实',done:'已完成',failed:'已失败',canceled:'已取消',uncertain:'结果不明'};
  const state=facts?generationStatusText(facts,fallback[facts.state]??'原单状态待核实'):'原单状态待核实';
  const recorded=facts?generationObservationText(facts):'';
- const time=new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+ const date=new Date(at),time=Number.isNaN(date.valueOf())?date.toString():beijingFull.format(date);
  return `<section class="wread" aria-labelledby="wread-title"><h2 id="wread-title">核对原单</h2><p class="wread-meta">本次只读取这一条历史记录，不自动刷新</p>
  <p class="wread-project">${escape(data.name)}${place?` · 第 ${number(place.episode)} 集 · ${number(place.shots)} 个已登记镜头`:''}</p>
  <p class="wread-state ${STATE_CLASS[facts?.state]??'s-warn'}" role="status">${escape(state)}</p>
@@ -325,7 +338,7 @@ function clipStateText(clip){
  return STATE_WORDS[clip.originalState]??'原单状态待核实';
 }
 
-function traceDrawer(data,clip,place){
+function traceDrawer(data,clip,place,when=timesOf(data.now)){
  const {nameOf,now,thumbs,clipsById}=data;
  const jb=clip.entrance==='jubian',m=clip.model??{};
  const board=clip.jubian?.storyboard_id?`剧变分镜卡 ${clip.jubian.storyboard_id}`:'';
@@ -336,8 +349,8 @@ function traceDrawer(data,clip,place){
   [Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?`报价 ${fen(clip.quote_fen)}`:'',MAKING.includes(clip.state)?Number.isSafeInteger(clip.quote_fen)&&clip.quote_fen>=0?'额度预占中':'费用与预占待核对':recordedCost(clip),`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
  const old=clip.replaces?clipsById?.get(clip.replaces):null;
  const rows=[['入口',jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'],['任务号',task],['镜头',!clip.shots?.length?`<span class="wmiss">没对上：${escape(who(clip,nameOf))}</span>`:''],['模型',escape(model||'—')],['花费',escape(cost)],
-  ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.reason?' · '+escape(clip.reason):''}`],
-  ['替换了',old?`第 ${old.n??'?'} 版（${escape(when(old.created_at,now))}，留着能换回）`:clip.replaces?`<span class="mono">${escape(clip.replaces)}</span>`:''],['片子',jb?'在剧变项目里，点开时去剧变取':'']]
+  ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${escape(clipStateText(clip))}</span>${clip.reason?' · '+escape(clip.reason):''}`],
+  ['替换了',old?`第 ${old.n??'?'} 版（${escape(when(old.created_at))}，留着能换回）`:clip.replaces?`<span class="mono">${escape(clip.replaces)}</span>`:''],['片子',jb?'在剧变项目里，点开时去剧变取':'']]
   .filter(([,value])=>value).map(([label,value])=>`<dt>${label}</dt><dd>${value}</dd>`).join('');
  const ask=clip.ask?`<div class="wask">${escape(clip.ask)}</div>`:'';
  const prompt=clip.prompt?`<h4>提示词</h4><div class="wptxt">${escape(clip.prompt)}</div>`:'';
@@ -360,7 +373,7 @@ function shotSpan(ids,shots){
 // ---- 生成任务 ----
 
 function jobsTab(data){
- const {jobs,nameOf,now,base,name}=data;
+ const {jobs,nameOf,now,base,name}=data,when=timesOf(now);
  const originals=data.originals?.items??[];
  const checkable=jobs.clips.filter(clip=>jobs.checkable?.has(clip.id)),position=new Map(checkable.map((clip,index)=>[clip.id,index]));
  const pending=jobs.unverified?`<p class="wnote wpending" id="unverified-summary" tabindex="-1" role="status">本次还有 ${number(jobs.unverified)} 条本人任务的原单待核实${checkable.length?
@@ -379,15 +392,15 @@ function jobsTab(data){
   const check=index===undefined?'':` <a class="wcheck" id="check-${escape(clip.id)}" href="${escape(workbenchHref(base,'',{check:clip.id}))}" aria-label="核对原单，第 ${escape(place.episode)} 集，镜头 ${escape(place.span)}">核对原单</a>
    <small class="wcheck-place">第 ${escape(place.episode)} 集 · 镜头 ${escape(place.span)} · 待核 ${number(index+1)}/${number(checkable.length)}
    ${next?` · <a class="wnext" href="#check-${escape(next.id)}">下一条</a>`:' · <a class="wnext" href="#unverified-summary">回汇总</a>'}</small>`;
-  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${check}${link}</td></tr>`;
+  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${check}${link}</td></tr>`;
  }).join('');
  const originalRows=originals.map(job=>{
   const cost=job.cost,known=Number.isSafeInteger(cost?.fen)&&cost.fen>=0&&['exact','estimated'].includes(cost.state);
   const paid=known?(cost.state==='estimated'?'约 ':'')+fen(cost.fen):'费用待核对';
   const place=jobs.places.get(job.job_id),at=place?`${escape(place.episode)} · ${escape(place.span)}<br><span class="wmiss">片段未登记</span>`:`${Number.isSafeInteger(job.episode)?job.episode+' · ':''}<span class="wmiss">片段未读到</span>`;
-  return `<tr data-key="original-${escape(job.job_id)}"><td>${escape(when(Date.parse(job.finished_at??job.started_at),now))}</td><td>${escape(nameOf(data.viewer))}</td><td><span class="wtag us">我们</span></td><td>${at}</td><td>${escape(modelName(job.model))}</td><td class="num">—</td><td><span class="bad">没出来</span></td><td class="num">${escape(paid)}</td><td><div style="min-width:240px;max-width:320px;white-space:normal;overflow-wrap:anywhere">${escape(job.error?.text??'原单失败，未读到失败原因')}<br><span class="mono">${escape(job.job_id)}</span></div></td></tr>`;
+  return `<tr data-key="original-${escape(job.job_id)}"><td>${escape(when(Date.parse(job.finished_at??job.started_at)))}</td><td>${escape(nameOf(data.viewer))}</td><td><span class="wtag us">我们</span></td><td>${at}</td><td>${escape(modelName(job.model))}</td><td class="num">—</td><td><span class="bad">没出来</span></td><td class="num">${escape(paid)}</td><td><div style="min-width:240px;max-width:320px;white-space:normal;overflow-wrap:anywhere">${escape(job.error?.text??'原单失败，未读到失败原因')}<br><span class="mono">${escape(job.job_id)}</span></div></td></tr>`;
  }).join('');
- const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined);}).join('');
+ const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined,when);}).join('');
  return `${note}<div class="wscroll"><table class="wtable"><thead><tr><th>时间</th><th>人</th><th>入口</th><th>集 · 镜</th><th>模型</th><th class="num">秒</th><th>状态</th><th class="num">花费</th><th></th></tr></thead><tbody>${rows}${originalRows}</tbody></table></div>${traces}`;
 }
 
