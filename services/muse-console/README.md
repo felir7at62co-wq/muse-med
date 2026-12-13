@@ -115,6 +115,14 @@ One question reached through `/api/<name>` and through `muse/abilities/<name>` m
 
 `generations` follows the contract agreed with the generative cards (`state`, `kind`, `from`, `to`, `cursor`, `q`, `who`, `project`, `limit` 1–50). `who` defaults to the viewer and is checked against the viewer's role. Windows over 31 days are cut to 31 days and the answer's `window` says so. A filtered request scans at most 2,000 rows, so a short page with `next` means more may follow. A cursor reused with other filters returns 400 `cursor_mismatch`. Costs are `estimated` until reconciled; unpriced jobs have `fen: null`. A cost settled at 剧变's own charge also carries `micros` (micro-yuan), and its `fen` is their whole-fen ceiling. Outputs are references only; links are signed by the gateway. A failed image job that the gateway stored with its old hint (「…用 muse-image 会自动换其他渠道」) reads 「这个模型现在不能用」 in `error.text`, as the gateway reads it back; the stored text is unchanged.
 
+### Approved company methods
+
+Set `skillDirectories` on a company Markdown source to a list of visible relative directories. A method needs explicit `privacy: company`, a nonempty `summary`, a valid lowercase hyphenated `skill` name and no department restriction. Ordinary pages remain readable under their existing rules. A source without approved directories contributes no methods.
+
+The native account reader requests `knowledge.list` with `skills=true` and `audience=company`. The console filters restricted and exam-held pages before pagination. It returns `skillCatalog: true`, a `docsSha256` digest of the ordered visible matches and each method's name, summary and `sha256`. Discard an incomplete or changed catalog and start again at offset zero. Read selected pages through `knowledge.read`, checking the page ID, skill name and digest on every part. A successful source read in the audit log records neither client acceptance nor use.
+
+Publish a complete source directory atomically. The reader checks indexed metadata before listing and rechecks the requested file and its parents before reading. Missing or unreadable sources withhold cached text. Another page's unpublished in-place changes that affect copy restrictions can remain unseen until the next listing, publication or 60-second refresh.
+
 ### The inbox command (on one person's own computer)
 
 `muse-feedback-cli.mjs` is what the feedback processor runs on the owner's computer, with the Muse sign-in already saved there (`~/.muse/muse-account/session.json` by default, or `--session` / `$MUSE_SESSION_FILE`). The command reads that sign-in itself: the token never appears in an answer, an error or a results file. It reaches only the inbox — `list`, `get`, `attachment`, `update` (a status with a reply, optionally archiving), `reply` (a reply alone), `archive`, `restore`, and `apply` for a whole decisions file. It cannot submit, delete, or export everything.

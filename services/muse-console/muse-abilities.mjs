@@ -261,14 +261,16 @@ export function abilitiesFor(reach){
    +'文档按标题和摘要先、正文后匹配，一次 50 篇，`docsNext` 是下一页的 `doc_from`；`sources` 是各个来源，`unavailable` 为真表示暂时读不到，`copied` 是和只给主人的页有大段相同、只有主人看得到的页数。'
    +'剧本正文用 scripts.read，榜单和播放数据用 data.boards，任务和交付用 tasks.list。用 knowledge.read 查正文。',
   args:{q:'规矩、剧名或文档里的字',cursor:'剧的上一页的 next',source:'只看一个来源的文档，填 sources 里的 id',doc_from:'文档的上一页的 docsNext',
-   audience:'填 company 时只给全员能读的页，回包带 audience'},
+   audience:'填 company 时只给全员能读的页，回包带 audience',skills:'true 时只列获准目录中显式标记的可读技能，不给正文'},
   run:(viewer,args)=>{
    const ctx=reachOf(viewer,args);
-   const found=listKnowledge(ctx,{q:typeof args.q==='string'?args.q.slice(0,100):'',cursor:args.cursor,source:typeof args.source==='string'?args.source:undefined,docFrom:args.doc_from});
+   const skillsOnly=args.skills===true||args.skills==='true';
+   const found=listKnowledge(skillsOnly?{...ctx,includeDocsVersion:true}:ctx,{q:typeof args.q==='string'?args.q.slice(0,100):'',cursor:args.cursor,source:typeof args.source==='string'?args.source:undefined,docFrom:args.doc_from,skillsOnly});
    // A page the exam list holds stays listed with `exam`, as scripts.list lists a held script, so Muse knows why it cannot read it.
    const held=knowledgeHeldFor(ctx);
    return {...found,dramas:found.dramas.map(row=>{const exam=held({id:row.id,title:row.title,body:''});return exam===null?row:{...row,exam};}),
-    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),...echoOf(args)};
+    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),
+    ...skillsOnly?{skillCatalog:true}:{},...echoOf(args)};
   }});
  add({name:'knowledge.read',kind:'read',title:'知识库：阅读',
   summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。文档（`doc-` 开头的 ID）存在 git 里，只读、不收建议：'
@@ -285,6 +287,7 @@ export function abilitiesFor(reach){
    if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
    return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,body:part,
+    ...doc.skill?{skill:doc.skill}:{},
     ...doc.narrow?{notice:narrowNotice(doc.readers)}:{},...doc.copies.length?{copiedFrom:doc.copies.map(item=>item.title)}:{},
     more:part!==null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null,...exam===null?{}:{exam}};
   }});

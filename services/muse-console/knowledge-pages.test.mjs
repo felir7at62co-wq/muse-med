@@ -137,7 +137,7 @@ test('a source shows only readable, marked pages to the viewers they name, and r
    {id:'owner',title:'主人',error:null,pages:1,refused:1,copied:0,manifest:{generatedAt:5,fromCommit:'abc1234',pages:1}},
    {id:'cloud',title:'云上笔记',error:'ENOENT',pages:0,refused:0,copied:0,manifest:null}]);
   write(company,'新页.md','新');
-  assert.equal(store.page({scope:member,org},'company','新页.md'),null,'read again only after the time to live');
+  assert.equal(store.page({scope:member,org},'company','新页.md').title,'新页','a changed source directory refreshes before the time to live');
   clock=1000;
   assert.equal(store.page({scope:member,org},'company','新页.md').title,'新页');
   // Windows keeps no POSIX permission bits, and root reads any file.

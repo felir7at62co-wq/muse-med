@@ -33,7 +33,7 @@
  * read that owner page too, so a Bot's note that copies one is not passed on to others; each page lists them in `copies`.
  * Which way the text went is not known: an owner page that quotes a company page holds the company page as well.
  */
-import {readdirSync,readFileSync,lstatSync,existsSync} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,existsSync,openSync,closeSync,fstatSync,constants} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join,isAbsolute,posix} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -75,8 +75,8 @@ const fail=message=>{throw Error('Invalid knowledge sources: '+message);};
 
 /**
  * Validate the sources file (`MUSE_CONSOLE_KNOWLEDGE_SOURCES`).
- * @param {unknown} value Parsed JSON: `{version:1,sources:[{id,title,path,default,skip?,pages?}]}`.
- * @returns {ReadonlyArray<Readonly<{id:string,title:string,path:string,default:string|null,skip:ReadonlyArray<string>,pages:number}>>} Sources
+ * @param {unknown} value Parsed JSON: `{version:1,sources:[{id,title,path,default,skip?,pages?,skillDirectories?}]}`.
+ * @returns {ReadonlyArray<Readonly<{id:string,title:string,path:string,default:string|null,skip:ReadonlyArray<string>,pages:number,skillDirectories?:ReadonlyArray<string>}>>} Sources
  *  in file order; `pages` is the most pages read from the source, `PAGES_DEFAULT` when the entry does not set it.
  */
 export function parseKnowledgeSources(value){
@@ -85,15 +85,20 @@ export function parseKnowledgeSources(value){
  const ids=new Set(),paths=new Set();
  return Object.freeze(value.sources.map(item=>{
   if(!item||typeof item!=='object')fail('each source must be an object');
-  const {id,title,path,skip=[],pages=PAGES_DEFAULT}=item;
+  const {id,title,path,skip=[],pages=PAGES_DEFAULT,skillDirectories=[]}=item;
   if(typeof id!=='string'||!SOURCE_ID.test(id)||ids.has(id))fail('source id must be unique lowercase text');
   if(typeof title!=='string'||!title.trim()||title.length>20||CONTROL.test(title))fail('source '+id+' needs a title of at most 20 characters');
   if(typeof path!=='string'||!isAbsolute(path)||paths.has(path))fail('source '+id+' needs its own absolute path');
   if(!Object.hasOwn(item,'default')||(item.default!==null&&!SHOWN_PRIVACY.includes(item.default)))fail('source '+id+' default must be company, leads, admins, owner or null');
   if(!Array.isArray(skip)||skip.length>20||skip.some(name=>typeof name!=='string'||!name||name.includes('/')||name.startsWith('.')||CONTROL.test(name)))fail('source '+id+' skip must list top-level directory names');
   if(!Number.isSafeInteger(pages)||pages<1||pages>PAGES_LIMIT)fail('source '+id+' pages must be a whole number from 1 to '+PAGES_LIMIT);
+  if(!Array.isArray(skillDirectories)||skillDirectories.length>20||new Set(skillDirectories).size!==skillDirectories.length
+   ||skillDirectories.some(dir=>typeof dir!=='string'||dir.length>200||CONTROL.test(dir)||dir.includes('\\')
+    ||dir.split('/').some(part=>!part||part.startsWith('.'))))fail('source '+id+' skillDirectories must list relative, visible directories');
+  if(skillDirectories.length&&item.default!=='company')fail('source '+id+' skillDirectories require a company source');
   ids.add(id);paths.add(path);
-  return Object.freeze({id,title:title.trim(),path,default:item.default,skip:Object.freeze([...skip]),pages});
+  return Object.freeze({id,title:title.trim(),path,default:item.default,skip:Object.freeze([...skip]),pages,
+   ...skillDirectories.length?{skillDirectories:Object.freeze([...skillDirectories])}:{}});
  }));
 }
 
@@ -240,9 +245,20 @@ export function docTarget(key){
  return SOURCE_ID.test(source)&&path&&docId(source,path)===key?{source,path}:null;
 }
 
+const fileState=stat=>[stat.dev,stat.ino,stat.mode,stat.uid,stat.gid,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
+const READ_FAILURES=new Set(['ENOENT','EACCES','EPERM','ENOTDIR','ELOOP','EAGAIN']);
+function fileStateAt(path){
+ try{return fileState(lstatSync(path));}
+ catch(error){if(READ_FAILURES.has(error?.code))return null;throw error;}
+}
+const sourceState=source=>['','.git','.projection.json'].map(path=>fileStateAt(join(source.path,path))).join('|');
+
 function readSource(source,{maxBytes}){
- const pages=[],skipped={hidden:0,link:0,other:0,large:0,unreadable:0,more:0};
+ const pages=[],stamps=new Map(),skipped={hidden:0,link:0,other:0,large:0,unreadable:0,more:0};
  const walk=(dir,rel,depth)=>{
+  const directory=lstatSync(dir);
+  if(!directory.isDirectory())return false;
+  stamps.set(rel,fileState(directory));
   for(const entry of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
    if(entry.name.startsWith('.')){skipped.hidden++;continue;}
    if(CONTROL.test(entry.name)){skipped.other++;continue;}
@@ -250,7 +266,7 @@ function readSource(source,{maxBytes}){
    if(entry.isSymbolicLink()){skipped.link++;continue;}
    if(entry.isDirectory()){
     if(depth===0&&source.skip.includes(entry.name))continue;
-    if(depth<DEPTH_MAX)walk(join(dir,entry.name),path,depth+1);else skipped.other++;
+    if(depth<DEPTH_MAX){if(!walk(join(dir,entry.name),path,depth+1))return false;}else skipped.other++;
     continue;
    }
    if(!entry.isFile()||!entry.name.endsWith('.md')){skipped.other++;continue;}
@@ -259,18 +275,32 @@ function readSource(source,{maxBytes}){
    let bytes;
    try{
     const stat=lstatSync(file);
+    stamps.set(path,fileState(stat));
+    if(!stat.isFile()){skipped.link++;continue;}
     if(stat.size>maxBytes){skipped.large++;continue;}
-    bytes=readFileSync(file);
+    const fd=openSync(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+    try{
+     if(fileState(fstatSync(fd))!==fileState(stat)){skipped.unreadable++;continue;}
+     bytes=readFileSync(fd);
+     if(fileState(fstatSync(fd))!==fileState(stat)||fileStateAt(file)!==fileState(stat)){skipped.unreadable++;continue;}
+    }finally{closeSync(fd);}
    }catch(error){
     // A file removed or made unreadable between listing and reading: counted, and the rest of the source is still read.
-    if(['ENOENT','EACCES','EPERM'].includes(error?.code)){skipped.unreadable++;continue;}
+    if(READ_FAILURES.has(error?.code)){skipped.unreadable++;continue;}
     throw error;
    }
    pages.push(pageOf(source,path,bytes));
   }
+  return true;
  };
- walk(source.path,'',0);
- return {pages,skipped};
+ if(!walk(source.path,'',0))return {error:'ENOTDIR'};
+ return {pages,skipped,stamps};
+}
+
+function changedPaths(source,entry,path){
+ const paths=path===undefined?entry.stamps.keys():[path,...path.split('/').slice(0,-1).map((_,index)=>path.split('/').slice(0,index+1).join('/'))];
+ for(const key of paths)if(entry.stamps.has(key)&&fileStateAt(join(source.path,key))!==entry.stamps.get(key))return true;
+ return false;
 }
 
 function pageOf(source,path,bytes){
@@ -287,7 +317,11 @@ function pageOf(source,path,bytes){
  const refused=fields.privacy!==undefined&&typeof fields.privacy!=='string'?'privacy':
   privacy===null?'no_privacy':!PRIVACY.includes(privacy)?'privacy':privacy==='private-local'?'private':null;
  const title=typeof fields.title==='string'&&fields.title.trim()?fields.title.trim():firstHeading(body)??posix.basename(path,'.md');
- return {...base,title:title.slice(0,200),summary:typeof fields.summary==='string'?fields.summary.slice(0,400):null,
+ const summary=typeof fields.summary==='string'?fields.summary.slice(0,400):null;
+ const skill=fields.privacy==='company'&&listOf(fields.departments).length===0&&summary?.trim()
+  &&typeof fields.skill==='string'&&fields.skill.length<=200&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(fields.skill)
+  &&(source.skillDirectories??[]).some(dir=>path.startsWith(dir+'/'))?fields.skill:null;
+ return {...base,title:title.slice(0,200),summary,...skill===null?{}:{skill},
   updated:typeof fields.updated==='string'?fields.updated.slice(0,40):null,author:typeof fields.author==='string'&&fields.author.trim()?fields.author.trim().slice(0,AUTHOR_MAX):null,
   privacy:refused?null:privacy,
   departments:listOf(fields.departments).map(String).slice(0,20),peopleDefault,
@@ -362,7 +396,10 @@ export function ownerCopies(pages,min=COPY_CHARS){
 }
 
 /**
- * Pages of every configured source, read again at most once per `ttlMs`; each page carries `copies`. In a source whose
+ * Parsed pages remain cached for `ttlMs`. Each operation checks source publication metadata; page reads also check that
+ * page and its indexed parents, and listings check indexed file metadata. Changes reload only the affected source;
+ * unchanged page reads do not enumerate it. An unrelated unpublished in-place edit is found by listing or TTL refresh.
+ * Each page carries `copies`. In a source whose
  * directory holds `.git`, a page whose frontmatter names no `author` takes the author of the newest commit that touched it
  * (`lastAuthors`), read again only when the source's HEAD moved. When git fails there (missing, refusing a tree owned by
  * another user, timing out), the pages are still shown without commit authors and one `knowledge_authors_failed` warning
@@ -373,7 +410,7 @@ export function ownerCopies(pages,min=COPY_CHARS){
  */
 export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes=PAGE_BYTES_MAX,git=runGit}){
  const byId=new Map(sources.map(source=>[source.id,source]));
- let cache={at:-Infinity,value:null},copies={print:null,value:new Map()};
+ let cached=null,copies={print:null,value:new Map()};
  // The copy check runs again only when a shown page's content or privacy changed.
  const copiesOf=shown=>{
   const print=createHash('sha256').update(shown.map(page=>page.id+' '+page.sha256+' '+page.privacy).join('\n')).digest('hex');
@@ -403,25 +440,45 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
   }
  };
  const readable=(state,scope,org,page)=>page.privacy!==null&&mayRead(scope,page,org)&&page.copies.every(id=>{const from=state.byId.get(id);return from!==undefined&&mayRead(scope,from,org);});
- const read=()=>{
-  if(cache.value&&now()-cache.at<ttlMs)return cache.value;
+ const read=({listing=false,target}={})=>{
   const value=new Map();
+  let refreshed=cached===null;
   for(const source of sources){
+   const previous=cached?.entries.get(source.id),signal=sourceState(source);
+   const unavailable=error=>({source,pages:[],byPath:new Map(),skipped:null,stamps:new Map(),manifest:null,error,signal,at:now()});
+   if(previous&&now()-previous.at<ttlMs&&previous.signal===signal
+     &&(!listing||!changedPaths(source,previous))
+     &&(target?.source!==source.id||!changedPaths(source,previous,target.path))){value.set(source.id,previous);continue;}
+   refreshed=true;
    try{
-    const {pages,skipped}=readSource(source,{maxBytes}),authors=authorsOf(source);
-    if(authors)for(const page of pages)page.author??=authors.get(page.path)??null;
-    value.set(source.id,{source,pages,byPath:new Map(pages.map(page=>[page.path,page])),skipped,manifest:manifestOf(source.path),error:null});
+    const loaded=readSource(source,{maxBytes});
+    if(loaded.error)value.set(source.id,unavailable(loaded.error));
+    else{
+     const {pages,skipped,stamps}=loaded,authors=authorsOf(source),manifest=manifestOf(source.path);
+     if(sourceState(source)!==signal)value.set(source.id,unavailable('EAGAIN'));
+     else{
+      if(authors)for(const page of pages)page.author??=authors.get(page.path)??null;
+      value.set(source.id,{source,pages,byPath:new Map(pages.map(page=>[page.path,page])),skipped,stamps,manifest,error:null,signal,at:now()});
+     }
+    }
    }catch(error){
     // The whole directory is missing or unreadable (the copy has not run yet, or permissions changed): reported per source.
-    if(!['ENOENT','EACCES','EPERM','ENOTDIR'].includes(error?.code))throw error;
-    value.set(source.id,{source,pages:[],byPath:new Map(),skipped:null,manifest:null,error:error.code});
+    if(!READ_FAILURES.has(error?.code))throw error;
+    value.set(source.id,unavailable(error.code));
    }
+   const next=value.get(source.id),priorOwners=[...(previous?.guardPages??[]),...(previous?.pages??[]).filter(page=>page.privacy==='owner')];
+   next.guardPages=[...new Map(priorOwners.filter(page=>{
+    const current=next.byPath.get(page.path);
+    return !current||current.privacy!=='owner'&&(current.privacy!=='company'||current.departments.length>0||current.peopleDefault);
+   }).map(page=>[page.id,page])).values()];
   }
-  const all=[...value.values()].flatMap(entry=>entry.pages),found=copiesOf(all.filter(page=>page.privacy!==null));
+  if(!refreshed)return cached;
+  // An unavailable original never widens access to its previously restricted copies.
+  const guards=[...value.values()].flatMap(entry=>entry.guardPages??[]),all=[...value.values()].flatMap(entry=>entry.pages),found=copiesOf([...all,...guards].filter(page=>page.privacy!==null));
   for(const page of all)page.copies=found.get(page.id)??[];
   const version=createHash('sha256').update(copies.print+'\n'+sources.map(source=>commits.get(source.id)?.head??'').join('\n')).digest('hex');
-  cache={at:now(),value:{entries:value,byId:new Map(all.map(page=>[page.id,page])),version}};
-  return cache.value;
+  cached={entries:value,byId:new Map([...guards,...all].map(page=>[page.id,page])),version};
+  return cached;
  };
  return {
   /** @returns {ReadonlyArray<object>} The configured sources. */
@@ -432,7 +489,7 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
    * @returns {object[]} Pages.
    */
   pages({scope,org,source}){
-   const state=read(),out=[];
+   const state=read({listing:true}),out=[];
    for(const [id,entry] of state.entries)if(source===undefined||source===id)
     for(const page of entry.pages)if(readable(state,scope,org,page))out.push(page);
    return out;
@@ -447,7 +504,7 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
    */
   page({scope,org},source,path){
    if(!byId.has(source))return null;
-   const state=read(),page=state.entries.get(source)?.byPath.get(path);
+   const state=read({target:{source,path}}),page=state.entries.get(source)?.byPath.get(path);
    return page&&readable(state,scope,org,page)?page:null;
   },
   /**

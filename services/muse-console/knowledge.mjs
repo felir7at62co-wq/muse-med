@@ -6,6 +6,7 @@
  * whether the exam list held it), kept for `knowledgeReadsDays`; the owner and full administrators see a page's recent
  * readers on the page itself.
  */
+import {createHash} from 'node:crypto';
 import {transaction} from './state.mjs';
 import {docTarget,linkedPath,readersOf,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
 import {heldFor,pageHeldFor} from './exams.mjs';
@@ -104,6 +105,7 @@ function docSource(ctx,key){
  const source=docs.sources().find(item=>item.id===page.source);
  return {kind:'doc',title:page.title,body:page.body,links:[...docLinks(ctx,page).values()].map(({title,href})=>({title,href})),related:[],rules:[],
   doc:{source:page.source,sourceTitle:source.title,path:page.path,summary:page.summary,updated:page.updated,privacy:page.privacy,departments:page.departments,
+   ...page.skill?{skill:page.skill}:{},
    readers:readersOf(page),narrow:page.privacy!=='company'||page.departments.length>0||page.peopleDefault,copies:page.copies.map(id=>docTarget(id)).map(at=>at&&docs.page(viewerOf(ctx),at.source,at.path)).filter(Boolean)
     .map(found=>({title:found.title,href:byKey(ctx.config.basePath,found.id)})),sha256:page.sha256,scripts:page.scripts,shells:page.shells,dramas:page.dramas}};
 }
@@ -214,37 +216,52 @@ export function readKnowledge(ctx,key,at){
 
 const foldedText=value=>String(value??'').normalize('NFKC').toLowerCase();
 
+// A changed match on any page can shift an offset. Only the ordered matches this reader may see contribute.
+function docsDigest(pages,held,query,source,skillsOnly){
+ const digest=createHash('sha256').update(JSON.stringify([query,source,skillsOnly]));
+ for(const page of pages){
+  const hidden=!skillsOnly&&held({id:page.id,title:page.title,body:page.body,doc:page})!==null;
+  digest.update(JSON.stringify([page.id,hidden?null:page.sha256]));
+ }
+ return digest.digest('hex');
+}
+
 /**
  * The markdown pages a viewer may read that match a search, titles and summaries before text matches.
- * @param {object} ctx Console context.
- * @param {{q?:string,source?:string,from?:number}} [filter] Search words, one source id, and the offset of this page.
- * @returns {{docs:object[],next:number|null,sources:Array<{id:string,title:string,unavailable:boolean}>}} Matching pages and each source.
+ * @param {object} ctx Console context. Authorized readers request a digest of visible matches with `includeDocsVersion`.
+ * @param {{q?:string,source?:string,from?:number,skillsOnly?:boolean}} [filter] Search, source, offset, or only approved skills.
+ * @returns {{docs:object[],next:number|null,docsSha256?:string,sources:Array<{id:string,title:string,unavailable:boolean}>}} Matching pages and each source.
  */
-export function listDocs(ctx,{q='',source,from=0}={}){
+export function listDocs(ctx,{q='',source,from=0,skillsOnly=false}={}){
  const docs=docsOf(ctx);
  if(!docs)return {docs:[],next:null,sources:[]};
  const want=foldedText(q).trim(),base=ctx.config.basePath;
  const all=docs.pages({...viewerOf(ctx),...source===undefined?{}:{source}});
+ const held=knowledgeHeldFor(ctx);
  const head=[],rest=[];
  for(const page of all){
+  if(skillsOnly&&(!page.skill||held({id:page.id,title:page.title,body:page.body,doc:page})!==null))continue;
   if(!want){head.push(page);continue;}
   if(foldedText(page.title+'\n'+(page.summary??'')+'\n'+page.path).includes(want))head.push(page);
   else if(foldedText(page.body).includes(want))rest.push(page);
  }
  const matched=[...head,...rest],start=Number.isSafeInteger(from)&&from>0?from:0;
  return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,summary:page.summary,updated:page.updated,
-   readers:readersOf(page)})),
-  next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status().map(({id,title,error,copied})=>({id,title,unavailable:error!==null,copied}))};
+   readers:readersOf(page),...skillsOnly?{skill:page.skill,sha256:page.sha256}:{}})),
+  ...ctx.includeDocsVersion&&(skillsOnly||start>0||matched.length>DOCS_PAGE)?{docsSha256:docsDigest(matched,held,want,source,skillsOnly)}:{},
+  next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status()
+   .filter(entry=>!skillsOnly||docs.sources().some(source=>source.id===entry.id&&source.skillDirectories?.length))
+   .map(({id,title,error,copied})=>({id,title,unavailable:error!==null,copied}))};
 }
 
 /** List rules, source-backed dramas and markdown pages. @param {object} ctx Console context. @param {object} [filter] Search, script library cursor, markdown source and offset. @returns {object} Current page of results. */
-export function listKnowledge(ctx,{q='',cursor,source,docFrom}={}){
+export function listKnowledge(ctx,{q='',cursor,source,docFrom,skillsOnly=false}={}){
  const base=ctx.config.basePath;
- const rules=[...RULES].filter(([,page])=>!q||page.title.includes(q)).map(([id])=>({id,...ruleLink(base,id)}));
- const dramas=listScripts(ctx.state,{q,cursor,limit:30});
- const markdown=listDocs(ctx,{q,source,from:docFrom});
+ const rules=skillsOnly?[]:[...RULES].filter(([,page])=>!q||page.title.includes(q)).map(([id])=>({id,...ruleLink(base,id)}));
+ const dramas=skillsOnly?{rows:[],next:null}:listScripts(ctx.state,{q,cursor,limit:30});
+ const markdown=listDocs(ctx,{q,source,from:docFrom,skillsOnly});
  return {rules,dramas:dramas.rows.map(row=>({id:'drama-'+row.id,title:row.title,href:byKey(base,'drama-'+row.id)})),next:dramas.next,
-  docs:markdown.docs,docsNext:markdown.next,sources:markdown.sources};
+  docs:markdown.docs,docsNext:markdown.next,sources:markdown.sources,...markdown.docsSha256?{docsSha256:markdown.docsSha256}:{}};
 }
 
 /**
