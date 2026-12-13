@@ -8,7 +8,7 @@
 #   dev.sh follow                         deploy main when main has moved since it last reached dev; a commit deployed by hand
 #                                         stays until then
 #   dev.sh schedule-on <HH:MM> | schedule-off   run `follow` every day at <HH:MM> on this Mac's clock under launchd, from a copy of
-#                                         the committed deploy/dev in ~/.muse-dev/follow (or remove that schedule and copy)
+#                                         deploy/dev and deploy/common/server-host.sh in ~/.muse-dev/follow (or remove the schedule and copy)
 #   dev.sh build [commit] | activate [release] | smoke | status | rollback
 #   dev.sh accounts add <username> [--owner | --admin] [--gateway-admin]   a named dev account; its first password stays on the server
 #   dev.sh accounts password <username> [--generate]   set a dev account's password (typed without echo, or one line on
@@ -38,6 +38,21 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${MUSE_DEV_REPO:-$(cd "$HERE/../.." && pwd)}"
+die(){ echo "STOP: $*" >&2; exit 1; }
+
+# Pin the daily copy before loading its destination helper.
+FOLLOW_HELPER=deploy/common/server-host.sh
+has_follow_helper(){ [[ -f "$1/$FOLLOW_HELPER" && -r "$1/$FOLLOW_HELPER" && ! -L "$1/$FOLLOW_HELPER" ]]; }
+if [ "${1:-}" = schedule-on ]; then
+  FOLLOW_TOP="$(git -C "$HERE" rev-parse --show-toplevel)"
+  FOLLOW_HEAD="$(git -C "$FOLLOW_TOP" rev-parse HEAD)"
+  FOLLOW_INPUTS=(deploy/dev "$FOLLOW_HELPER")
+  has_follow_helper "$FOLLOW_TOP" || die "missing or invalid $FOLLOW_HELPER"
+  git -C "$FOLLOW_TOP" cat-file -e "$FOLLOW_HEAD:$FOLLOW_HELPER" || die "$FOLLOW_HELPER must be committed"
+  untracked="$(git -C "$FOLLOW_TOP" ls-files --others --exclude-standard -- "${FOLLOW_INPUTS[@]}")"
+  [ -z "$untracked" ] && git -C "$FOLLOW_TOP" diff --quiet "$FOLLOW_HEAD" -- "${FOLLOW_INPUTS[@]}" \
+    || die "deploy/dev or $FOLLOW_HELPER has uncommitted changes; the daily copy takes committed files only"
+fi
 . "$HERE/../common/server-host.sh"
 HOST="$(muse_server_destination "${MUSE_RELEASE_SERVER:-}")" || exit 2
 MASTER="${MUSE_RELEASE_MASTER:-$HOME/.ssh/muse-server-control}"
@@ -47,7 +62,6 @@ FOLLOW_DIR="$HOME/.muse-dev/follow"
 FOLLOW_PLIST="$HOME/Library/LaunchAgents/$FOLLOW_LABEL.plist"
 FOLLOW_LOG="$HOME/Library/Logs/muse-dev-follow.log"
 FOLLOWED="$HOME/.muse-dev/followed-main"  # the last main commit that reached dev
-die(){ echo "STOP: $*" >&2; exit 1; }
 case "${1:-}" in
   schedule-on|schedule-off|scheduled-follow) ;;
   *) ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1 || die "no ssh master connection at $MASTER";;
@@ -149,22 +163,22 @@ follow(){
   deploy "$want"
 }
 
-# launchd runs `scheduled-follow` daily at <HH:MM> from a copy of the committed deploy/dev, with git reading the main checkout.
+# launchd runs `scheduled-follow` from the pinned copy, with git reading the main checkout.
 schedule_on(){
-  local top head main_checkout hour minute
+  local top="$FOLLOW_TOP" head="$FOLLOW_HEAD" main_checkout hour minute
   [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || die "usage: dev.sh schedule-on <HH:MM> (this Mac's clock)"
   hour=$((10#${BASH_REMATCH[1]})); minute=$((10#${BASH_REMATCH[2]}))
   [ "$(uname)" = Darwin ] || die "schedule-on needs launchd (macOS)"
-  top="$(git -C "$HERE" rev-parse --show-toplevel)"
-  git -C "$top" diff --quiet HEAD -- deploy/dev && [ -z "$(git -C "$top" ls-files --others --exclude-standard -- deploy/dev)" ] \
-    || die "deploy/dev has uncommitted changes; the daily copy takes committed files only"
-  head="$(git -C "$top" rev-parse HEAD)"
   main_checkout="$(cd "$top" && cd "$(git rev-parse --git-common-dir)/.." && pwd)"
   [[ "$main_checkout$FOLLOW_DIR$FOLLOW_LOG" != *[\&\<\>]* ]] || die "a path has &, < or >, which the launchd file cannot hold as written"
   [ ! -e "$FOLLOW_DIR" ] || [ -f "$FOLLOW_DIR/deploy/dev/dev.sh" ] || die "$FOLLOW_DIR exists and is not an earlier copy"
   rm -rf "$FOLLOW_DIR.new"
   mkdir -p "$FOLLOW_DIR.new" "$(dirname "$FOLLOW_PLIST")" "$(dirname "$FOLLOW_LOG")"
-  git -C "$top" archive --format=tar "$head" deploy/dev | tar -x -C "$FOLLOW_DIR.new"
+  git -C "$top" archive --format=tar "$head" -- "${FOLLOW_INPUTS[@]}" | tar -x -C "$FOLLOW_DIR.new"
+  if ! has_follow_helper "$FOLLOW_DIR.new"; then
+    rm -rf "$FOLLOW_DIR.new"
+    die "daily archive lacks a regular $FOLLOW_HELPER"
+  fi
   rm -rf "$FOLLOW_DIR"
   mv "$FOLLOW_DIR.new" "$FOLLOW_DIR"
   cat > "$FOLLOW_PLIST" <<EOF

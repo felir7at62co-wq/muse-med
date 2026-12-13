@@ -498,12 +498,38 @@ class Spend(unittest.TestCase):
         self.assertEqual(dev.spend_records([]), ([], None))
 
 
+def script_repo(repo: Path):
+    shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
+    helper = Path('deploy/common/server-host.sh')
+    (repo / helper).parent.mkdir(exist_ok=True)
+    shutil.copyfile(DEV.parents[1] / helper, repo / helper)
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-qm', 'tools')
+
+
+def script_env(home: Path, path: str):
+    return {'HOME': str(home), 'PATH': path, 'TMPDIR': tempfile.gettempdir(),
+            'MUSE_RELEASE_MASTER': str(home / 'no-socket'), 'MUSE_RELEASE_SERVER': 'dev@example.invalid'}
+
+
+def status_only_ssh(fake: Path):
+    # Report the fixture commit and reject every changing call.
+    write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n'
+          '  *"\'status\'"*) printf \'{"commit": "%s"}\\n\' "$(cat "$HOME/have")";;\n'
+          '  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
+
+
 class Script(unittest.TestCase):
     def test_dev_sh_parses_and_stops_without_the_master_connection(self):
         script = DEV / 'dev.sh'
         subprocess.run(['bash', '-n', str(script)], check=True)
-        env = {**os.environ, 'MUSE_RELEASE_MASTER': '/nonexistent/muse-dev-test-socket', 'MUSE_RELEASE_SERVER': 'root@192.0.2.1'}
-        result = subprocess.run(['bash', str(script), 'status'], env=env, capture_output=True, text=True, timeout=30)
+        with tempfile.TemporaryDirectory() as t:
+            fake = Path(t) / 'bin'
+            write(fake / 'ssh', '#!/bin/sh\nexit 1\n')
+            (fake / 'ssh').chmod(0o755)
+            env = script_env(Path(t), f'{fake}{os.pathsep}{os.environ["PATH"]}')
+            result = subprocess.run(['bash', str(script), 'status'], cwd=t, env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertIn('no ssh master connection', result.stderr)
 
@@ -511,21 +537,19 @@ class Script(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             repo, home, fake = t / 'repo', t / 'home', t / 'bin'
-            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
-            git(repo, 'init', '-q')
-            git(repo, 'add', '-A')
-            git(repo, 'commit', '-qm', 'tools')
+            write(repo / 'deploy/common/unrelated.txt', 'excluded\n')
+            script_repo(repo)
             git(repo, 'worktree', 'add', '-q', '--detach', str(t / 'wt'))
             write(fake / 'uname', '#!/bin/sh\necho Darwin\n')
             write(fake / 'launchctl', '#!/bin/sh\necho "$@" >> "$HOME/launchctl.log"\n')
+            write(fake / 'osascript', '#!/bin/sh\nexit 1\n')
+            status_only_ssh(fake)
             for f in fake.iterdir():
                 f.chmod(0o755)
-            env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}',
-                   'MUSE_RELEASE_MASTER': '/nonexistent/muse-dev-test-socket'}
-            env.pop('MUSE_DEV_REPO', None)
+            env = script_env(home, f'{fake}{os.pathsep}{os.environ["PATH"]}')
 
             def sh(*args):
-                return subprocess.run(['bash', str(t / 'wt' / 'deploy' / 'dev' / 'dev.sh'), *args], env=env, capture_output=True, text=True, timeout=60)
+                return subprocess.run(['bash', str(t / 'wt' / 'deploy' / 'dev' / 'dev.sh'), *args], cwd=t, env=env, capture_output=True, text=True, timeout=60)
 
             plist_path = home / 'Library' / 'LaunchAgents' / 'cn.muse.dev-follow.plist'
             copy = home / '.muse-dev' / 'follow' / 'deploy' / 'dev' / 'dev.sh'
@@ -535,14 +559,55 @@ class Script(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             plist = plistlib.loads(plist_path.read_bytes())
             self.assertEqual(plist['ProgramArguments'], ['/bin/zsh', '-lc', 'exec "$0" scheduled-follow', str(copy)])
+            self.assertEqual(set(plist['EnvironmentVariables']), {'MUSE_DEV_REPO'})
             self.assertEqual(Path(plist['EnvironmentVariables']['MUSE_DEV_REPO']).resolve(), repo.resolve())
             self.assertEqual(plist['StartCalendarInterval'], {'Hour': 6, 'Minute': 5})
             self.assertEqual(copy.read_bytes(), (repo / 'deploy' / 'dev' / 'dev.sh').read_bytes())
             self.assertEqual([line.split()[0] for line in (home / 'launchctl.log').read_text().splitlines()], ['bootout', 'bootstrap'])
 
+            helper = Path('deploy/common/server-host.sh')
+            installed = home / '.muse-dev' / 'follow' / helper
+            self.assertTrue(installed.is_file())
+            self.assertEqual(list(installed.parent.iterdir()), [installed])
+            self.assertEqual(installed.read_bytes(), (repo / helper).read_bytes())
+            scheduled = {**env, **plist['EnvironmentVariables']}
+            del scheduled['MUSE_RELEASE_SERVER']
+
+            def daily():
+                return subprocess.run([str(copy), 'scheduled-follow'], cwd=home, env=scheduled, capture_output=True, text=True, timeout=30)
+
+            result = daily()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('The server address is not set', result.stderr)
+            write(home / '.config/muse/server.env', 'MUSE_SERVER_HOST=dev.example.invalid\n')
+            write(home / 'have', git(repo, 'rev-parse', 'main'))
+            result = daily()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('already runs main', result.stdout)
+            self.assertFalse((home / 'ssh.log').exists())
+
             write(t / 'wt' / 'deploy' / 'dev' / 'README.md', 'changed\n')
             self.assertIn('uncommitted', sh('schedule-on', '06:05').stderr)
             git(t / 'wt', 'checkout', '--', 'deploy/dev/README.md')
+
+            write(t / 'wt' / helper, 'exit 77\n')
+            result = sh('schedule-on', '07:00')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('uncommitted', result.stderr)
+            (t / 'wt' / helper).unlink()
+            result = sh('schedule-on', '07:00')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('server-host.sh', result.stderr)
+            git(t / 'wt', 'checkout', '--', str(helper))
+            write(t / 'wt' / '.gitattributes', f'{helper} export-ignore\n')
+            git(t / 'wt', 'add', '.gitattributes')
+            git(t / 'wt', 'commit', '-qm', 'omit helper from archive')
+            result = sh('schedule-on', '07:00')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('server-host.sh', result.stderr)
+            self.assertEqual(installed.read_bytes(), (repo / helper).read_bytes())
+            self.assertEqual(plistlib.loads(plist_path.read_bytes()), plist)
+            self.assertEqual(len((home / 'launchctl.log').read_text().splitlines()), 2)
 
             result = sh('schedule-off')
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -553,26 +618,18 @@ class Script(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             repo, home, fake = t / 'repo', t / 'home', t / 'bin'
-            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
-            git(repo, 'init', '-q', '-b', 'main')
-            git(repo, 'add', '-A')
-            git(repo, 'commit', '-qm', 'tools')
-            # The server reports the commit in $HOME/have; every changing call fails and is logged, so a deploy stops at its first step.
-            write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n'
-                  '  *"\'status\'"*) printf \'{"commit": "%s"}\\n\' "$(cat "$HOME/have")";;\n'
-                  '  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
+            script_repo(repo)
+            status_only_ssh(fake)
             write(fake / 'pnpm', '#!/bin/sh\nexit 0\n')
             for f in fake.iterdir():
                 f.chmod(0o755)
             home.mkdir()
-            env = {**os.environ, 'HOME': str(home), 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}',
-                   'MUSE_RELEASE_MASTER': str(t / 'socket')}
-            env.pop('MUSE_DEV_REPO', None)
+            env = script_env(home, f'{fake}{os.pathsep}{os.environ["PATH"]}')
             followed, log = home / '.muse-dev' / 'followed-main', home / 'ssh.log'
 
             def follow(have):
                 (home / 'have').write_text(have)
-                return subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'follow'], env=env, capture_output=True, text=True, timeout=60)
+                return subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'follow'], cwd=t, env=env, capture_output=True, text=True, timeout=60)
 
             first = git(repo, 'rev-parse', 'HEAD').strip()
             result = follow(first)
@@ -601,17 +658,13 @@ class Script(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             repo, home, fake = t / 'repo', t / 'home', t / 'bin'
-            shutil.copytree(DEV, repo / 'deploy' / 'dev', ignore=shutil.ignore_patterns('__pycache__'))
-            git(repo, 'init', '-q', '-b', 'main')
-            git(repo, 'add', '-A')
-            git(repo, 'commit', '-qm', 'tools')
+            script_repo(repo)
             write(fake / 'ssh', '#!/bin/sh\ncase "$*" in\n  *"-O check"*) exit 0;;\n  *) echo "$*" >> "$HOME/ssh.log"; exit 1;;\nesac\n')
             (fake / 'ssh').chmod(0o755)
             home.mkdir()
             path = [str(fake)] + [d for d in os.environ['PATH'].split(os.pathsep) if d and not (Path(d) / 'pnpm').exists()]
-            env = {**os.environ, 'HOME': str(home), 'PATH': os.pathsep.join(path), 'MUSE_RELEASE_MASTER': str(t / 'socket')}
-            env.pop('MUSE_DEV_REPO', None)
-            result = subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'build'], env=env, capture_output=True, text=True, timeout=60)
+            env = script_env(home, os.pathsep.join(path))
+            result = subprocess.run(['bash', str(repo / 'deploy' / 'dev' / 'dev.sh'), 'build'], cwd=t, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 1)
             self.assertIn('pnpm is not on PATH', result.stderr)
             self.assertFalse((home / 'ssh.log').exists())

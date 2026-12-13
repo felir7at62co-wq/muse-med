@@ -42,7 +42,9 @@
 
 `./dev.sh deploy [提交]` 构建一个提交（默认 `main`），切过去，跑冒烟；不在 main 上的提交（比如合进 main 之前先试的分支）要设 `ALLOW_OFF_MAIN=1`。`./dev.sh follow` 只在 main 比上次装到开发版时变了才装 main（上次的记在 `~/.muse-dev/followed-main`），所以手动装上去的提交会一直留着，直到 main 变了或者有人跑 `./dev.sh deploy main`。
 
-`./dev.sh schedule-on <时:分>` 让这台 Mac 每天在这个钟点（按 Mac 自己的时钟）用 launchd 跑一次 `follow`，跑的是已提交的 `deploy/dev` 复制到 `~/.muse-dev/follow` 的那一份。没跑成会弹一条 macOS 通知；每次运行都写进 `~/Library/Logs/muse-dev-follow.log`。Mac 要醒着，主连接要开着。`deploy/dev` 改过以后再跑一次 `schedule-on`；`./dev.sh schedule-off` 去掉定时和那份复制。
+`./dev.sh schedule-on <时:分>` 让 launchd 按这台 Mac 的本地时间每天运行一次 `follow`。它把同一提交的 `deploy/dev` 和 `deploy/common/server-host.sh` 复制到 `~/.muse-dev/follow`。缺少所需文件或有未提交的改动时，安装会停止，原副本保持不变。任一路径更新后，重新运行 `schedule-on` 才能更新副本。`./dev.sh schedule-off` 会移除定时任务和副本。
+
+运行时 Mac 要保持唤醒，主连接要开着。定时任务的登录 shell 需要能从 `MUSE_SERVER_HOST` 或 `~/.config/muse/server.env` 等来源取得服务器地址。每次运行的日志都写入 `~/Library/Logs/muse-dev-follow.log`。`follow` 失败时会弹出 macOS 通知。
 
 开发版的版本 = 正式网关正在用的版本 + 从它的 `SOURCE_COMMIT` 到这个提交的 git 差异：整个换掉 `services/muse-accounts`（保留它的 `node_modules`），再换上 `integrations/localminidrama/cloud` 里改了的文件。文件差异和 git 差异不完全一样时，或者 `package.json`、`package-lock.json` 变了时，构建拒绝；依赖变了要走完整的网关发版（[deploy/gateway](../gateway/README.zh.md)）。管理台也取这个提交。下载页在本机的一个临时 worktree 里构建，构建完就删掉。git 只读提交、加这个临时 worktree，所以哪个工作区、哪个分支、main 都不会动，有人在主工作区干活时也能构建。
 
