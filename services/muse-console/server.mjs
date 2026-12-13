@@ -1107,7 +1107,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const target=episode.shots.find(item=>item.id===shot);
      const assets=assetsByName(assetCardsOf(state,{project:name,scope:projectScope(ctx)}),full.owner);
      const selection=target&&shotSelection(target,assets);
-     const current=target&&videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
+     const current=target&&videoJob({project:full,episode,shot:target,selection,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null});
      if(!saved.attempted&&(!target||target.rev!==saved.rev||(target.latest?.id??null)!==saved.latestClip||JSON.stringify(current)!==JSON.stringify(saved.job)||JSON.stringify(selection)!==JSON.stringify(saved.selection))){
       videoConfirmations.delete(requestId);confirmAgain('镜头或出片参数刚改过，请查看新的确认单并核对资产版本与引用');return;
      }

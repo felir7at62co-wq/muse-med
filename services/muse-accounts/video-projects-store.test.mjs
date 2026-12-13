@@ -15,6 +15,31 @@ function episodeWithShots(store,count=4){
  return {project,episode:store.getEpisode(episode.id),shots};
 }
 
+test('clip asset snapshots survive shot edits, finalization and reopening without changing legacy records',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'vp-asset-history-')),file=join(dir,'projects.sqlite');let store;
+ try{
+  store=await openVideoProjectStore(file);
+  const {project,episode,shots}=episodeWithShots(store,1);
+  const assets=[{asset:'沈知意',version:2,kind:'character',snapshot:{id:'a1',account:'amy',ref:'go_'+'a'.repeat(24)+'_0'}}];
+  const input={entrance:'ours',job_id:'gj_'+'b'.repeat(24),account:'amy',via:'console',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id],assets};
+  const recorded=store.insertClip(input);
+  assert.deepEqual(recorded.assets,assets);
+  const legacy=store.insertClip({...input,job_id:'gj_'+'c'.repeat(24),assets:[{asset:'沈知意',version:null}]});
+  const imported=store.insertClip({...input,entrance:'jubian',job_id:undefined,jubian:{task_id:'synthetic-history'}});
+  assert.deepEqual(imported.assets,[{asset:'沈知意',version:2,kind:'character'}],'manual external clip records cannot assert submission snapshots');
+  for(const snapshot of [null,[],{...assets[0].snapshot,account:null},{...assets[0].snapshot,id:'../x'},{...assets[0].snapshot,ref:42}])
+   refused(()=>store.checkClip({...input,assets:[{...assets[0],snapshot}]}),'invalid');
+  refused(()=>store.checkClip({...input,assets:[{...assets[0],version:null}]}),'invalid');
+  store.updateShot(shots[0].id,shots[0].rev,{assets:[{asset:'沈知意',version:1}]});
+  store.updateClip(recorded.id,{state:'done',cost_fen:0,cost_state:'exact',media:{tos_key:'muse-gen/out/2026-12/gj_'+'b'.repeat(24)+'/0.mp4'}});
+  assert.deepEqual(store.getClip(recorded.id).assets,assets);
+  store.close();store=await openVideoProjectStore(file);
+  for(let i=0;i<2;i++)assert.deepEqual(store.getClip(recorded.id).assets,assets);
+  assert.deepEqual(store.getClip(legacy.id).assets,[{asset:'沈知意',version:null}]);
+  assert.equal(store.getEpisode(episode.id).shots[0].assets[0].version,1);
+ }finally{store?.close();await rm(dir,{recursive:true,force:true});}
+});
+
 test('the database file and its directory are private',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'vp-'));
  try{

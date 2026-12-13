@@ -5,8 +5,8 @@
  * decides what this viewer may read or change; the console keeps no copy of the records. Writes send the site's public
  * origin, which the gateway checks on every write.
  *
- * Asset previews come from the asset cards Muse sends the console (asset-cards.mjs): a shot names its assets by name and
- * version, and the card of the same drama gives each version's picture and whether it is in the 剧变 asset library.
+ * Editable shots resolve pictures from the visible asset cards. A submitted clip keeps its resolved versions and picture
+ * references; historical previews sign those saved references for the viewer without consulting current card selections.
  */
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 
@@ -267,11 +267,11 @@ export function versionsByShot(clips){
  * newest card the viewer may see.
  * @param {Array<{account:string,items:object[]}>} cards Asset cards of the drama, newest first (`assetCardsOf`).
  * @param {string|null} owner The video project's owner.
- * @returns {Map<string,{id:string,name:string,category:string,picked:number|null,versions:object[]}>} Asset name → card item.
+ * @returns {Map<string,{id:string,account:string,name:string,category:string,picked:number|null,versions:object[]}>} Asset name → card item with its source account.
  */
 export function assetsByName(cards,owner){
  const ordered=[...cards.filter(card=>card.account===owner),...cards.filter(card=>card.account!==owner)],out=new Map();
- for(const card of ordered)for(const item of card.items??[])if(!out.has(item.name))out.set(item.name,item);
+ for(const card of ordered)for(const item of card.items??[])if(!out.has(item.name))out.set(item.name,{...item,account:card.account});
  return out;
 }
 
@@ -300,7 +300,7 @@ export function shotSelection(shot,assets){
    const which=Number.isSafeInteger(use.version)&&use.version>0?`第 ${use.version} 版`:'版本';
    throw Object.assign(new SourceError('invalid'),{reason:`「${String(use.asset).slice(0,100)}」指定的${which}图片不可用，请核对后重新报价`});
   }
-  return {asset:use.asset,requested:use.version??null,id:item?.id??null,category:item?.category??null,
+  return {asset:use.asset,requested:use.version??null,id:item?.id??null,account:item?.account??null,category:item?.category??null,
    version:version?.n??null,ref:version?.ref??null,jubian:version?.jubian??false};
  });
 }
@@ -309,17 +309,22 @@ export function shotSelection(shot,assets){
  * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
  * defaults; distinct references are forwarded whole for the gateway's configured capacity check before pricing.
  * Its clip is recorded as asked for in the console.
- * @param {{project:object,episode:object,shot:object,refs:string[],replaces?:string|null}} input Project, episode, shot, the gateway result references of its asset pictures, and the clip it replaces.
+ * @param {{project:object,episode:object,shot:object,refs:string[],selection?:object[],replaces?:string|null}} input Project, episode, shot, picture references and replaced clip. When supplied, `selection` preserves the resolved card identities and pictures; absent selections supply no historical picture evidence.
  * @returns {object} Body for the quote and submit calls, without `request_id`.
  */
-export function videoJob({project,episode,shot,refs,replaces=null}){
+export function videoJob({project,episode,shot,refs,selection,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
  const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
  const pictures=[...new Set(refs)];
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
   ...pictures.length?{refs:pictures}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
-  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console'}};
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console',
+   ...selection===undefined?{}:{assets:selection.map(item=>({asset:item.asset,version:item.version,...item.category?{kind:item.category}:{},
+    snapshot:{id:item.id,account:item.account,ref:item.ref}}))}}};
 }
+
+/** Exact historical picture references; an old clip without snapshots contributes none. */
+const clipRefs=clips=>clips.flatMap(clip=>(clip.assets??[]).map(item=>item.snapshot?.ref).filter(Boolean));
 
 const quiet=async promise=>{try{return await promise;}catch(error){if(error?.name!=='SourceError')throw error;return undefined;}};
 /** The sentence a page shows when the video records cannot be read. */
@@ -502,7 +507,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    if(places.every(n=>n>0))out.jobs.places.set(job.job_id,{episode:numbers.get(target.episode_id),span:places.join('、')});
   }
   out.jobs.jubianProject=full.jubian_script_id??null;
-  const refs=out.jobs.clips.flatMap(clip=>(clip.assets??[]).map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref)).filter(Boolean);
+  const refs=clipRefs(out.jobs.clips);
   out.thumbs=await sign(refs,'thumb');
   return out;
  }
@@ -514,7 +519,7 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
  const recordedShots=new Set(out.clips.filter(clip=>clip.project_id===full.id&&clip.episode_id===out.episode.id).flatMap(clip=>clip.shots??[]));
  if(out.episode.shots.some(shot=>!shot.chosen_clip&&!shot.latest&&!shot.clips&&!recordedShots.has(shot.id)))
   out.originals=await failedOriginals(source,cookie,name,{viewer,project:full,episode:out.episode,clips:out.clips});
- const refs=[...out.episode.shots.flatMap(shot=>shot.assets??[]),...out.clips.flatMap(clip=>clip.assets??[])].map(item=>assetVersion(out.assets.get(item.asset),item.version)?.ref).filter(Boolean);
+ const refs=[...out.episode.shots.flatMap(shot=>shotRefs(shot,out.assets)),...clipRefs(out.clips)];
  out.thumbs=await sign(refs,'thumb');
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
  if(shot&&(full.owner===viewer||(full.members??[]).includes(viewer))){
@@ -522,6 +527,8 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
   out.confirm={shot:shot.id,seconds:job.duration_sec,job};
   try{
    const selection=shotSelection(shot,out.assets);
+   const job=videoJob({project:full,episode:out.episode,shot,selection,refs:selection.map(item=>item.ref).filter(Boolean),replaces:shot.chosen_clip??shot.latest?.id??null});
+   Object.assign(out.confirm,{seconds:job.duration_sec,job});
    out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;

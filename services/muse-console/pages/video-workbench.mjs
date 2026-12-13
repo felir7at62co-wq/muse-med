@@ -107,6 +107,11 @@ function summaryClip(value){
   ?{...value,n:null,summaryOnly:true}:null;
 }
 
+/** Saved clip pictures only; missing historical evidence never resolves against today's asset cards. */
+const recordedVersion=item=>item.snapshot?{n:item.version,ref:item.snapshot.ref}:null;
+/** A saved version can be known while its historical picture remains unverified. */
+const recordedLabel=item=>[item.version!=null?`第 ${item.version} 版`:'',item.snapshot?item.snapshot.ref?'':'未用图片':'图片未核实'].filter(Boolean).join(' · ');
+
 function promptHtml(text,assets,{items,thumbs}){
  const names=[...new Set(assets.map(item=>item.asset))].filter(Boolean).sort((a,b)=>b.length-a.length);
  if(!names.length)return escape(text);
@@ -141,11 +146,12 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
  const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,originalIssue)}</div><div class="vm vhist">${vers}</div>`;
  const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
   ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
- const mats=(shot.assets??[]).map(item=>{
-  const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
-  return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没在资产卡'}</div>`;
+ const mats=(shown?shown.assets??[]:shot.assets??[]).map(item=>{
+  const version=shown?recordedVersion(item):assetVersion(items.get(item.asset),item.version),link=version?.ref?thumbs.get(version.ref):null;
+  const label=shown?recordedLabel(item):version?`第 ${version.n} 版`:'没在资产卡';
+  return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${escape(label)}</div>`;
  }).join('');
- const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
+ const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats||(shown?'<div class="mat"><b>未记录资产图片</b></div>':'')}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
  return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
 }
 
@@ -264,7 +270,7 @@ function clipStateText(clip){
 }
 
 function traceDrawer(data,clip,place){
- const {nameOf,now,assets:items,thumbs,clipsById}=data;
+ const {nameOf,now,thumbs,clipsById}=data;
  const jb=clip.entrance==='jubian',m=clip.model??{};
  const board=clip.jubian?.storyboard_id?`剧变分镜卡 ${clip.jubian.storyboard_id}`:'';
  const where=!clip.shots?.length?board:place??(data.episode?`第 ${data.episode.number} 集 · 镜头 ${shotSpan(clip.shots,data.episode.shots)}`:'');
@@ -280,12 +286,12 @@ function traceDrawer(data,clip,place){
  const ask=clip.ask?`<div class="wask">${escape(clip.ask)}</div>`:'';
  const prompt=clip.prompt?`<h4>提示词</h4><div class="wptxt">${escape(clip.prompt)}</div>`:'';
  const used=(clip.assets??[]).map(item=>{
-  const card=items.get(item.asset),version=item.unmatched?null:assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
-  const kind=KINDS[item.kind??card?.category]??'';
-  return `<div class="wam"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</i><span class="two"><b>${escape(item.unmatched?'剧变资产':item.asset)}</b><span>${item.unmatched?'没对上我们的资产':[kind,item.version?`第 ${item.version} 版`:''].filter(Boolean).join(' · ')}</span></span><span class="sp"></span>${item.jubian_asset_id?`<span class="wid">剧变资产 ${escape(item.jubian_asset_id)}</span>`:''}</div>`;
+  const version=item.unmatched?null:recordedVersion(item),link=version?.ref?thumbs.get(version.ref):null;
+  const kind=KINDS[item.kind]??'';
+  return `<div class="wam"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</i><span class="two"><b>${escape(item.unmatched?'剧变资产':item.asset)}</b><span>${item.unmatched?'没对上我们的资产':[kind,recordedLabel(item)].filter(Boolean).join(' · ')}</span></span><span class="sp"></span>${item.jubian_asset_id?`<span class="wid">剧变资产 ${escape(item.jubian_asset_id)}</span>`:''}</div>`;
  }).join('');
  return `<aside class="wdr" id="tr-${clip.id}" aria-label="溯源"><div class="wdh"><h3>溯源</h3><span>${escape(where)}${clip.n?` · 第 ${clip.n} 版`:''}</span><span class="sp"></span><a class="wx" href="#-" aria-label="关上">×</a></div>
-<div class="wdb"><dl class="wtr">${rows}</dl>${ask}${prompt}${used?`<h4>用到的资产</h4>${used}`:''}</div></aside>`;
+<div class="wdb"><dl class="wtr">${rows}</dl>${ask}${prompt}<h4>用到的资产</h4>${used||'<p class="muted">未记录资产图片</p>'}</div></aside>`;
 }
 
 /** Shot numbers a clip covers in an episode's order, such as `2` or `2–7`. */

@@ -123,7 +123,7 @@ const tokens={own:'u0',c:'u3',d:'u4'};
 const NAME='新婚夜替嫁',MODEL='doubao-seedance-2-0-260128';
 const shot=(n,extra)=>({id:S(n),project_id:PJ,episode_id:EP,seconds:5,prompt:'第'+n+'镜，@沈知意 走进来',line:n===1?'沈知意：你掀错人了。':null,assets:[{asset:'沈知意',version:2}],params:{},chosen_clip:null,rev:4,...extra});
 const clip=(n,extra)=>({id:C(n),project_id:PJ,episode_id:EP,shots:[S(1)],replaces:null,entrance:'ours',account:'u3',via:'muse',job_id:'gj_'+hex(n),jubian:null,model:{model:MODEL,resolution:'720p',ratio:'9:16',seconds:5,audio:true},
- prompt:'新婚夜',assets:[{asset:'沈知意',version:2}],ask:null,quote_fen:497,cost_fen:497,cost_state:'exact',state:'done',reason:null,media:{tos_key:'muse-gen/out/x.mp4'},seconds:5.2,created_at:Date.now()-60_000*(10-n),...extra});
+ prompt:'新婚夜',assets:[{asset:'沈知意',version:2,kind:'character',snapshot:{id:'a1',account:'u3',ref:'go_two'}}],ask:null,quote_fen:497,cost_fen:497,cost_state:'exact',state:'done',reason:null,media:{tos_key:'muse-gen/out/x.mp4'},seconds:5.2,created_at:Date.now()-60_000*(10-n),...extra});
 
 function gatewayFake(){
  const calls=[];
@@ -190,7 +190,7 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
   assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
   assert.match(html,/<b>暂无片段记录<\/b>/);
-  assert.match(html,/<em>剧变<\/em><\/i><b>沈知意<\/b>第 2 版/);
+  assert.match(html,/<\/i><b>沈知意<\/b>第 2 版/);
   assert.match(html,/第 2 版 · 实付 ¥4.97/);
   assert.match(html,/报价 ¥4.97 · 已占住额度/);
   assert.match(html,/<aside class="wdr" id="tr-cl_0000000000000002"[\s\S]*?第 1 集 · 镜头 1 · 第 2 版[\s\S]*?替换了<\/dt><dd>第 1 版/,'溯源 says which version it replaced');
@@ -292,7 +292,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
   assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt">¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
-  assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console'},'a clip asked for in the console is recorded so');
+  assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console',assets:[]},'a clip asked for in the console records its resolved assets');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
   const sent=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:requestId});
   assert.equal(sent.status,303);
@@ -743,6 +743,92 @@ test('an explicit available version survives a different card selection while an
    }
   }finally{await app.close();}
  });
+});
+
+test('submitted asset versions and pictures stay with the original video across card changes and receipt reads',async t=>{
+ for(const bound of [true,false])await t.test(bound?'explicit version':'implicit selection',async()=>{
+  const source=gatewayFake(),app=await serve({videoProjects:source});
+  try{
+   const episode=await source.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意',...bound?{version:2}:{}}];
+   const clips=await source.clips('c',{episode:EP}),received=[];
+   source.submit=async(cookie,job)=>{
+    received.push(structuredClone(job));
+    if(!job.receipt_only){
+     clips.push(clip(9,{assets:structuredClone(job.clip.assets??[]),via:'console'}));
+     episode.shots[0].chosen_clip=C(9);episode.shots[0].latest={id:C(9),state:'done'};
+    }
+    return {job_id:'gj_'+hex(9),state:'done'};
+   };
+   const {fields}=await confirmation(app,1);
+   await app.post('c',fields);
+   assert.equal(received.length,1);
+   assert.deepEqual(received[0].refs,['go_two']);
+   assert.deepEqual(received[0].clip.assets,[{asset:'沈知意',version:2,kind:'character',snapshot:{id:'a1',account:'u3',ref:'go_two'}}]);
+   const original=structuredClone(clips.at(-1));
+   putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'replacement',category:'character',name:'沈知意',picked:1,versions:[
+    {n:1,state:'done',ref:'go_one'},{n:2,state:'done',ref:'go_replaced'}]}]}});
+   putAssetCard(app.state,{account:'u4',now:3,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:2,state:'done',ref:'go_foreign'}]}]}});
+   for(const who of ['c','own'])for(const tab of ['','&w=jobs']){
+    const html=await (await app.page(who,HREF+tab)).text();
+    const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
+    assert.ok(trace);
+    assert.match(trace,/go_two\.png/);
+    assert.match(trace,/第 2 版/);
+    assert.doesNotMatch(trace,/go_one|go_replaced|go_foreign/);
+    if(!tab){
+     const article=html.match(new RegExp('<article class="vc[^>]*id="'+S(1)+'"[\\s\\S]*?</article>'))?.[0];
+     const previews=article?.match(/<div class="mats">[\s\S]*?<div class="acts">/)?.[0];
+     assert.match(previews,/go_two\.png/);assert.doesNotMatch(previews,/go_one|go_replaced|go_foreign/);
+    }
+   }
+   putAssetCard(app.state,{account:'u3',now:4,body:{project:NAME,items:[]}});
+   putAssetCard(app.state,{account:'u4',now:4,body:{project:NAME,items:[]}});
+   const withoutCards=await (await app.page('c',HREF+'&w=jobs')).text();
+   assert.match(withoutCards.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0],/go_two\.png/);
+   await app.post('c',fields);
+   assert.equal(received.length,2);assert.equal(received[1].receipt_only,true);
+   assert.deepEqual(received[1].clip.assets,received[0].clip.assets);
+   assert.deepEqual(clips.at(-1),original);
+  }finally{await app.close();}
+ });
+});
+
+test('historical assets without a saved picture never inherit a current or another account picture',async()=>{
+ const source=gatewayFake(),app=await serve({videoProjects:source});
+ try{
+  const clips=await source.clips('c',{episode:EP});
+  clips[0].assets=[{asset:'沈知意',version:null}];
+  clips[1].assets=[{asset:'沈知意',version:2}];
+  clips[2].assets=[];
+  for(const tab of ['','&w=jobs']){
+   const html=await (await app.page('c',HREF+tab)).text();
+   for(const id of [C(1),C(2)]){
+    const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+id+'"[\\s\\S]*?</aside>'))?.[0];
+    assert.ok(trace);assert.match(trace,/图片未核实/);assert.doesNotMatch(trace,/<img/);
+   }
+   const empty=html.match(new RegExp('<aside class="wdr" id="tr-'+C(3)+'"[\\s\\S]*?</aside>'))?.[0];
+   assert.match(empty,/未记录资产图片/);assert.doesNotMatch(empty,/<img/);
+  }
+ }finally{await app.close();}
+});
+
+test('an unbound asset without a picture records that absence even after a later picture arrives',async()=>{
+ const source=gatewayFake(),app=await serve({videoProjects:source});
+ try{
+  const episode=await source.episode('c',EP);episode.shots[0].assets=[{asset:'沈知意'}];
+  putAssetCard(app.state,{account:'u3',now:2,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',versions:[]}]}});
+  const {fields,html}=await confirmation(app,1),clips=await source.clips('c',{episode:EP});
+  assert.match(html,/还没有图/);
+  source.submit=async(cookie,job)=>{clips.push(clip(9,{assets:job.clip.assets}));return {job_id:'gj_'+hex(9),state:'done'};};
+  await app.post('c',fields);
+  assert.deepEqual(clips.at(-1).assets,[{asset:'沈知意',version:null,kind:'character',snapshot:{id:'a1',account:'u3',ref:null}}]);
+  putAssetCard(app.state,{account:'u3',now:3,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:1,versions:[{n:1,state:'done',ref:'go_one'}]}]}});
+  for(const tab of ['','&w=jobs']){
+   const page=await (await app.page('c',HREF+tab)).text();
+   const trace=page.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
+   assert.match(trace,/未用图片/);assert.doesNotMatch(trace,/<img/);
+  }
+ }finally{await app.close();}
 });
 
 test('an unanswered submit offers the original request and never re-quotes it during refresh',async()=>{

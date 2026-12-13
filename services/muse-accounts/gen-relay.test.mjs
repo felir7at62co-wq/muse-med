@@ -965,6 +965,53 @@ test('a video job that names shots records its clip before it runs and lands it 
  assert.equal(projects.getEpisode(episode.id).shots[2].chosen,null);
 });
 
+test('clip picture snapshots must match authorized submitted references and survive original recovery',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ const project=projects.createProject({owner:'acct',name:'合成历史引用',members:['member']}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'合成镜头',assets:[{asset:'合成人物',version:null}]});
+ let holds=0;
+ const credit={genHold(){holds++;return null;},genSettle(){},reconcileGenHolds(){}};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-history'}),status:async()=>({state:'succeeded',resultUrl:'https://ark.example/history.mp4',tokens:100,durationSec:5})});
+ const s=await setup(t,{videoProjects:projects,jubian,credit,start:false});
+ const ref=await uploadedImage(s);
+ const asset={asset:'合成人物',version:2,kind:'character',snapshot:{id:'character-1',account:'acct',ref}};
+ const body={request_id:'asset-history',model:'doubao-seedance-2-0-260128',prompt:'合成历史镜头',resolution:'480p',duration_sec:5,carded:true,refs:[ref],
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],via:'console',assets:[asset]}};
+ const forged={...body,clip:{...body.clip,assets:[{...asset,snapshot:{...asset.snapshot,ref:'go_'+'f'.repeat(24)+'_0'}}]}};
+ for(const path of ['/api/muse/gen/video/quote','/api/muse/gen/video']){
+  const denied=await s.call('POST',path,{body:forged});assert.equal(denied.status,400);assert.match(denied.body.reason,/快照要和本次参考图一致/);
+ }
+ const privateInput=await s.call('POST','/api/muse/gen/video',{account:'member',body});
+ assert.equal(privateInput.status,400);assert.equal(privateInput.body.reason,'参考文件不存在或还没上传','project membership does not grant access to a private input');
+ const missingIdentity={...body,clip:{...body.clip,assets:[{...asset,snapshot:{...asset.snapshot,account:null}}]}};
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body:missingIdentity})).status,400);
+ assert.equal(holds,0);assert.equal(s.store.byRequest('acct',body.request_id),undefined);assert.equal(jubian.calls.length,0);
+ const {refs:_refs,...firstFrame}=body;
+ assert.equal((await s.call('POST','/api/muse/gen/video/quote',{body:{...firstFrame,first_frame:ref}})).status,200,'a saved first frame is also an authorized image actually used');
+ const accepted=await s.call('POST','/api/muse/gen/video',{body});assert.equal(accepted.status,202);assert.equal(holds,1);
+ assert.deepEqual(projects.clipByJob(accepted.body.job_id).assets,[asset]);
+ projects.updateShot(shot.id,shot.rev,{assets:[{asset:'合成人物',version:1}]});
+ const recovered=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+ assert.equal(recovered.body.job_id,accepted.body.job_id);assert.equal(holds,1);
+ const originalOnly=await s.call('POST','/api/muse/gen/video',{body:{...forged,receipt_only:true}});
+ assert.equal(originalOnly.status,202);assert.equal(originalOnly.body.job_id,accepted.body.job_id);
+ assert.deepEqual(projects.clipByJob(accepted.body.job_id).assets,[asset],'receipt metadata cannot replace the original snapshot');
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body:{...body,refs:[],receipt_only:true}})).status,409,'changed provider inputs cannot reuse the request');
+ assert.equal((await s.call('POST','/api/muse/gen/video',{account:'member',body:{...body,receipt_only:true}})).status,404);
+ assert.equal((await s.call('POST','/api/muse/gen/media',{account:'member',body:{refs:[ref]}})).body.items[0].code,'not_found');
+ s.relay.start();assert.equal((await s.settled(accepted.body.job_id)).state,'done');
+ assert.deepEqual(projects.clipByJob(accepted.body.job_id).assets,[asset]);
+ assert.equal(jubian.calls.filter(call=>call.op==='submit').length,1);
+ await s.relay.close();
+ const never=fakeJubian({submit:async()=>{assert.fail('recovering a completed video cannot submit again');}});
+ const reopened=await setup(t,{videoProjects:projects,jubian:never,credit,storeFile:join(s.root,'generations','generations.sqlite')});
+ await reopened.recovered;
+ const receipt=await reopened.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
+ assert.equal(receipt.body.job_id,accepted.body.job_id);assert.equal(receipt.body.state,'done');
+ assert.deepEqual(projects.clipByJob(accepted.body.job_id).assets,[asset]);assert.equal(holds,1);assert.equal(never.calls.length,0);
+ await reopened.relay.close();projects.close();
+});
+
 test('a clip named while video projects are off is refused before anything is charged',async t=>{
  const s=await setup(t,{jubian:fakeJubian({images:success(),submit:async()=>({taskId:'x'}),status:async()=>({state:'running'})})});
  const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'d1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:true,clip:{project_id:'pj_0000000000000000',episode_id:'ep_0000000000000000',shot_ids:['sh_0000000000000000']}}});

@@ -75,8 +75,8 @@ function text(value,name,max,required=false){
  if(out.length>max)throw refuse('invalid',`${name} 太长（最多 ${max} 字）`);
  return out;
 }
-/** Asset references `[{asset, version}]` a shot or clip uses. */
-function assetsOf(value){
+/** Asset references a shot or clip uses; only clip writes retain optional historical picture snapshots. */
+function assetsOf(value,{snapshots=false}={}){
  if(value===undefined||value===null)return [];
  if(!Array.isArray(value)||value.length>LIMITS.assets)throw refuse('invalid',`资产最多 ${LIMITS.assets} 个`);
  return value.map(item=>{
@@ -86,7 +86,18 @@ function assetsOf(value){
   const kind=text(item.kind,'资产类别',20),jubian=text(item.jubian_asset_id,'剧变资产编号',64),hosting=text(item.hs_asset_id,'剧变素材库编号',64);
   const material=item.material_id===undefined||item.material_id===null?null:item.material_id;
   if(material!==null&&(!Number.isSafeInteger(material)||material<1))throw refuse('invalid','剧变素材版本编号要是正整数');
-  return {asset,version,...kind?{kind}:{},...jubian?{jubian_asset_id:jubian}:{},...hosting?{hs_asset_id:hosting}:{},...material===null?{}:{material_id:material}};
+  let snapshot;
+  if(snapshots&&item.snapshot!==undefined){
+   const source=item.snapshot;
+   if(!plain(source))throw refuse('invalid','资产图片快照不对');
+   const id=source.id??null,account=source.account??null,ref=source.ref??null;
+   if(id!==null&&(typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(id))||
+    account!==null&&(typeof account!=='string'||!ACCOUNT.test(account))||ref!==null&&(typeof ref!=='string'||!FILE_REF.test(ref))||
+    ref!==null&&(version===null||id===null||account===null))throw refuse('invalid','资产图片快照缺少版本、身份或有效引用');
+   snapshot={id,account,ref};
+  }
+  return {asset,version,...kind?{kind}:{},...jubian?{jubian_asset_id:jubian}:{},...hosting?{hs_asset_id:hosting}:{},...material===null?{}:{material_id:material},
+   ...snapshot===undefined?{}:{snapshot}};
  });
 }
 /** Generation parameters a shot asks for; unknown keys are refused so typos are visible. */
@@ -354,7 +365,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    const prompt=text(input.prompt,'提示词',LIMITS.prompt),model=plain(input.model)?paramsOf(Object.fromEntries(Object.entries(input.model).filter(([key])=>['model','resolution','ratio','seconds','audio'].includes(key)))):{};
    return {jubian,shots,values:[input.project_id,input.episode_id??null,JSON.stringify(shots),unmatched?null:input.replaces??null,input.entrance,input.account,
     ['muse','console','jubian_web'].includes(input.via)?input.via:'muse',input.entrance==='ours'?input.job_id:null,jubian?.task_id??null,jubian&&JSON.stringify(jubian),JSON.stringify(model),
-    prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),
+    prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets,{snapshots:input.entrance==='ours'})),
     text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,
     text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false)]};
  }

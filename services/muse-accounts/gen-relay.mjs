@@ -600,13 +600,16 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   * Check the video project place a video job names, before anything is charged.
   * @param {unknown} value `{project_id, episode_id, shot_ids, replaces?, ask?, assets?}` from the request.
   * @param {{id:string}} session Caller.
+  * @param {object[]} refs Image references already authorized for this request. Saved pictures must be among them; snapshot identities grant no access.
   * @returns {object} The checked place, with shot ids in episode order.
   */
- function clipTarget(value,session){
+ function clipTarget(value,session,refs){
   if(!videoProjects)throw invalid('视频项目还没开，不能把片子记到镜头上');
   if(!plain(value))throw invalid('clip 要是对象');
   for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets','via'].includes(key))throw invalid(`clip 里没有 ${key}`);
   if(value.via!==undefined&&!['muse','console'].includes(value.via))throw invalid('clip.via 要是 muse 或 console');
+  for(const item of Array.isArray(value.assets)?value.assets:[])
+   if(item?.snapshot?.ref!=null&&!refs.some(ref=>ref.ref===item.snapshot.ref))throw invalid('资产图片快照要和本次参考图一致');
   try{
    const {shots}=videoProjects.checkTarget({account:session.id,project_id:value.project_id,episode_id:value.episode_id,shot_ids:value.shot_ids,replaces:value.replaces});
    return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,via:value.via??'muse',...value.replaces?{replaces:value.replaces}:{},
@@ -698,7 +701,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    for(const charId of portraits){const row=await portraitState(charId);if(row.status==='failed')fallback.push(fallbackEntry(row));}
    if(!quote&&fallback.length&&body.confirm_portrait_fallback!==true)throw new HttpError(409,'portrait_fallback_unconfirmed','有人像入库没通过，会改用原图生成，确认后带上 confirm_portrait_fallback 再提交',{portrait_fallback:fallback});
    const imageParams=ref=>ref.portrait?{ref:ref.ref,portrait:ref.portrait}:{ref:ref.ref,key:ref.key,mime:ref.mime,bytes:ref.bytes};
-   const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
+   const clip=body.clip===undefined?undefined:clipTarget(body.clip,session,[...refs,...first?[first]:[]]);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},...fallback.length?{portraitFallback:fallback}:{},
     units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{},
      ...clip?{clip_target:{project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shot_ids}}:{},
