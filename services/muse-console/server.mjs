@@ -44,6 +44,8 @@ import {serviceStates} from './status.mjs';
 import {timeGateway} from './timing.mjs';
 import {createAuditLog,answerResult,errorResult} from './audit-log.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
+import {createMediaStatusSource,serviceStatusData,serviceResultUrl} from './service-status.mjs';
+import {serviceStatusBody} from './pages/service-status.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
@@ -2112,6 +2114,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/quota'){await quotaPage(res,ctx,{params});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
+   if(path==='/service-status'){
+    const data=await serviceStatusData({...ctx,params});
+    page(res,ctx,{active:'records',title:'服务状态',body:serviceStatusBody({base,data})});return;
+   }
+   if(path==='/service-status/result'){
+    const target=await serviceResultUrl(ctx,params.get('ref'));
+    if(target){res.writeHead(303,{...HEADERS,'referrer-policy':'no-referrer',location:target});res.end();return;}
+    send(res,404,messagePage({title:'无法打开成片',text:'文件可能已过期，或者当前账号没有查看权限。',href:base+'/service-status',label:'返回服务状态'}));return;
+   }
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     // ADX is company-wide and administrators only: its credentials and last collections come from the station, each read on its own.
@@ -2348,6 +2359,7 @@ async function main(){
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   agentConnections:createAgentConnectionsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  mediaStatus:createMediaStatusSource({origin:config.gatewayOrigin,cookieName:config.cookieName,capacityEnabled:config.mediaCapacity,timeoutMs:config.mediaStatusTimeoutMs}),
   videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   delivery:createDeliverySource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   images:createImageSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),

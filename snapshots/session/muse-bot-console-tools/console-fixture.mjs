@@ -1,5 +1,6 @@
 /** Record the shipped console tools against one deterministic console answer. */
 import assert from 'node:assert/strict'
+import { serviceStatusData } from '../../../services/muse-console/service-status.mjs'
 import { importSnapshotModule } from '../muse-fixture-import.mjs'
 
 const [{ mountMuseConsoleTools }, { mountMuseScriptFetch }, { mountMuseScriptHandIn }] = await Promise.all([
@@ -28,6 +29,7 @@ const abilities = {
   me: { id: 'u0', name: '主理人', role: 'owner' },
   abilities: [
     { name: 'knowledge.read', kind: 'read', title: '知识库：阅读', summary: '读正式正文和当前版本。', available: true, asker: 'account', args: { page: '知识页 ID' } },
+    { name: 'services.status', kind: 'read', title: '服务状态', summary: '媒体任务和已接入的容量。', available: true, asker: 'account', args: {} },
     { name: 'tasks.list', kind: 'read', title: '任务表', summary: '任务表的每一行。', available: true, asker: 'account', args: {} },
     { name: 'scripts.claim', kind: 'change', title: '剧本：认领', summary: '认领一部剧。', available: true, asker: 'owner', confirm: 'card', args: { id: '剧本编号' } },
     { name: 'records.save', kind: 'read', title: '生成记录：导出', summary: '导出成 CSV 存进工作区。', available: true, asker: 'account', args: {} },
@@ -52,7 +54,9 @@ const card = '认领剧本：出走的夏天\n现在没人认领，认领以后�
 export function apply(ctx) {
   const client = {
     abilities: async () => abilities,
-    ability: async (name) => answers[name] ?? {},
+    ability: async (name) => name === 'services.status'
+      ? { version: 2, at: 0, do: name, result: await serviceStatusData({ sources: {}, viewer: { session: 'snapshot-own-session' }, params: new URLSearchParams() }) }
+      : answers[name] ?? {},
     prepare: async (name) => ({ state: 'prepared', token: 'plan-1', ability: name, card, expiresInMs: 600_000 }),
     commit: async (token) => ({ state: 'done', at: 0, ability: 'scripts.claim', result: { token, claim: { account: 'u0', name: '主理人' } } }),
     recordsCsv: async () => ({ body: null }),
@@ -79,6 +83,9 @@ export function apply(ctx) {
       const list = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-1', name: 'muse_console_read', arguments: JSON.stringify({ do: 'abilities' }) }], signal: new AbortController().signal, agent: exec.agent })
       const read = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-2', name: 'muse_console_read', arguments: JSON.stringify({ do: 'tasks.list' }) }], signal: new AbortController().signal, agent: exec.agent })
       const knowledge = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-4', name: 'muse_console_read', arguments: JSON.stringify({ do: 'knowledge.read', args: { page: 'rule-platform' } }) }], signal: new AbortController().signal, agent: exec.agent })
+      const status = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: 'call-5', name: 'muse_console_read', arguments: JSON.stringify({ do: 'services.status' }) }], signal: new AbortController().signal, agent: exec.agent })
+      assert.match(JSON.stringify(status), /not_connected/)
+      assert.doesNotMatch(JSON.stringify(status), /\"available\":0/)
       assert.ok(list !== undefined && read !== undefined)
       assert.match(JSON.stringify(knowledge), /番茄小说 IP 剧只上红果/)
       return { abilities: 'listed', tasks: 'read', knowledge: 'rule-platform@2' }

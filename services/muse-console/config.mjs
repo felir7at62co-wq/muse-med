@@ -203,6 +203,8 @@ export function loadConfig(env=process.env){
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
+  mediaCapacity:flag(env,'MUSE_CONSOLE_MEDIA_CAPACITY'),
+  mediaStatusTimeoutMs:wholeNumber(env,'MUSE_CONSOLE_MEDIA_STATUS_TIMEOUT_MS',10_000,100,30_000),
   // Days before a connector token's own expiry when the top line and its card start warning (P-C1); 0, the default, warns
   // only once it has expired (owner 12-05: fill it in again after it expires).
   connectorWarnDays:wholeNumber(env,'MUSE_CONSOLE_CONNECTOR_WARN_DAYS',0,0,30),

@@ -71,6 +71,8 @@ export const ROUTES={
  '/quota/department':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
  '/leads':{never:'按月的额度入口已停用；额度统一走网关账本，Muse 用自己的额度工具转。'},
  '/server':{ability:'server.status'},
+ '/service-status':{ability:'services.status'},
+ '/service-status/result':{never:'浏览器按原账号权限打开成片；Muse 用 generation_job 的 save 保存同一任务。'},
  '/connectors':{ability:'connectors.states'},
  '/connectors/token':{never:'token 只在网页上填，不经过模型；Muse 给出网页链接。'},
  '/connectors/delete':{ability:'connectors.delete'},
@@ -132,6 +134,7 @@ export const ROUTES={
  '/releases':{never:'放行记录是给人查的台账；Muse 读自己的放行用 Host 的 transcribe_release（list），那里已经是同一份记录。'},
  '/api/connector-calls':{ability:'connectors.calls'},
  '/api/generations':{ability:'generations.list'},
+ '/api/service-status':{ability:'services.status'},
  '/api/people':{ability:'people.list'},
  '/api/person':{ability:'usage.person'},
  '/api/quota':{ability:'quota.view'},
@@ -362,6 +365,11 @@ export function abilitiesFor(reach){
   summary:'公司的每个服务（账号网关、数据站、云端 Muse 等）的状态、启动时间和版本，以及最近 24 小时每条模型线路的请求。'
    +'只有管理员能看。',
   args:{}}));
+ add(twinRead('service-status',{name:'services.status',title:'服务状态：去字幕和转高清',
+  summary:'读取本人近7天的去字幕、转高清任务，或按提交回执查一笔当前账号有权看的任务；含状态、已报告的进度和成片编号。'
+   +'容量未接入、读取失败、读到空列表分别标明；空位、服务方受理和前方等待没有观测值时为未知，不能由运行中任务数推算。'
+   +'只读，不提交或重试任务。成片可用 generation_job 的 save 按原任务编号保存。',
+  args:{job:'可选，原回执的 job_id；不填返回本人近7天最多12笔媒体任务。'}}));
  add({name:'tasks.list',kind:'read',title:'任务表',asker:'account',
   summary:'一次最多 100 行（`limit` 最多 300），`total` 是一共几行，`next` 是下一页的 `cursor`；`note` 超过 200 字会截断并带 `note_more`，要全文传 `note_full:true`。只看一个组或一个人用 `group`、`person`。'
    +'任务表的每一行：剧名、原作者、责任编辑、集数、出图出片数、组、周次、开始和交付日期、风格、版权、分镜表、'

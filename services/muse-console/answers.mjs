@@ -21,6 +21,7 @@ import {candidatesOf,LINES} from './candidates.mjs';
 import {countScripts} from './scripts-count.mjs';
 import {categoryId} from './categories.mjs';
 import {serviceStates} from './status.mjs';
+import {serviceStatusData} from './service-status.mjs';
 import {groupsOf,groupOfReader,rightsOf,projectScope,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader,guideReader} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
@@ -159,6 +160,7 @@ export const answers={
    spend:{chatFen:spend.fen,heldFen:spend.held,unpriced:spend.unpriced,error:spend.error},priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
  },
  generations:ctx=>generationsData(ctx,ctx.params),
+ 'service-status':ctx=>serviceStatusData(ctx),
  // The 额度管理 page's people (quota-people.mjs), in the viewer's ledger scope: 额度 is the money each wallet received,
  // `state` and `label` are the page's words, and `mode` says whether the gateway stops a person whose money is spent.
  async quota(ctx){

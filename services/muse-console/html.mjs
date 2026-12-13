@@ -355,7 +355,7 @@ ${pill(state,label)}</div>`;
  const empty=filtered?`<span class="note">当前筛选下没有生成记录，<a class="t" href="${escape(base+'/records?'+query({before:null,status:'',provider:'',model:'',dept:null,group:null,person:null,department:null,page:null}))}">清除筛选</a>看全部</span>`
   :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
  return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
-<a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
+<a class="btn" href="${escape(base+'/service-status')}">服务状态</a><a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
 <div class="stats${jobs?'':' s5'}" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>

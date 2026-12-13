@@ -71,6 +71,12 @@ Live-region HTML carries an opaque account/role comparison marker made from the 
 
 A workbench becoming unavailable also dismisses its outstanding confirmation, including its amount and action. Losing edit access while keeping view access dismisses that confirmation while preserving readable media. A paid confirmation performs one bounded same-origin region read before its existing form POST: the account marker and existing hidden form fields must still match an editable workbench. A changed session or unverified response cannot submit the old confirmation. Temporary refresh failures still retain the page; a failed confirmation check removes the old quote and asks the viewer to reopen confirmation. These checks only prevent stale UI actions; the existing backend identity, permission, price and receipt checks remain authoritative.
 
+### Service status
+
+The service status page (`/console/service-status`), opened from 生成记录, and Muse's `services.status` read the same media-task data under the viewer's existing gateway permissions. The default list contains the viewer's latest twelve erase/upscale tasks within seven days; `job` reads one permitted original by its receipt ID. Only states, reported progress, times, output references and a bounded error are returned, without prompts or storage URLs. An unreadable list is distinct from a successfully read empty list. The recorded task time does not establish provider acceptance.
+
+Shared-capacity queries are off by default. Enable `MUSE_CONSOLE_MEDIA_CAPACITY=true` only when the configured gateway provides `GET /api/muse/gen/media-capacity`; without it the page and answer say not connected and leave every capacity figure unknown. `MUSE_CONSOLE_MEDIA_STATUS_TIMEOUT_MS` sets each read's timeout (100–30000 ms, default 10000). Read failures remain unavailable; job state never supplies a missing capacity, acceptance or queue position. Opening a completed result uses the gateway's existing media-signing permissions. This interface does not submit, retry, reroute or settle tasks.
+
 ## Roles
 
 - The owner and the full administrators listed in the roles file see everything and manage quotas, leads and feedback. Only the owner changes that file.
