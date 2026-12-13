@@ -1,0 +1,279 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chmod,mkdtemp,rm,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {createAgentAccessStore} from './agent-access.mjs';
+import {createGenMcp} from './gen-mcp.mjs';
+import {withRegisteredJobs} from './test-fixtures/gen-jobs-mcp.mjs';
+import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+
+const skip=process.platform==='win32'?'the private server uses a POSIX Unix socket':false;
+
+async function standIn(t,answer){
+ const dir=await mkdtemp(join(tmpdir(),'kt-')),socket=join(dir,'s'),requests=[];
+ const server=createServer(async(req,res)=>{const parts=[];for await(const part of req)parts.push(part);
+  requests.push({path:req.url,body:JSON.parse(Buffer.concat(parts))});
+  const value=await answer(requests.at(-1));
+  res.writeHead(value.status??200,{'content-type':'application/json'});res.end(JSON.stringify(value.body));
+ });
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+ await new Promise(resolve=>server.listen(socket,resolve));await chmod(socket,0o660);
+ return {socket,requests};
+}
+
+function door(t,socket){
+ const account={id:'member',revision:1,disabled:false,feishuIdentities:[{appId:'fixture',openId:'fixture-member'}]};
+ const access=createAgentAccessStore(new DatabaseSync(':memory:'));t.after(()=>access.close());
+ const client=access.registerClient({name:'offline',redirectUris:['http://127.0.0.1/callback']});
+ const token=access.connect(account,client.id,'knowledge.read').access;
+ const knowledge=createCompanyKnowledgeTools({socket});
+ const handler=createGenMcp({access,accounts:{get:id=>id===account.id?account:undefined},contributions:[knowledge],publicOrigin:'https://fixture.invalid'});
+ const call=async(name,args={})=>{
+  const result=await handler({method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+  return JSON.parse(result.body).result;
+ };
+ return {handler,token,call,revoke:()=>access.revokeCredential(token)};
+}
+
+test('company knowledge works without a generation relay and the wire names only the authenticated account',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:{version:1,account:entry.body.account,connection:entry.body.connection,audience:'company',result:{audience:'company',docs:[],docsNext:null,sources:[]}}}));
+ const d=door(t,service.socket);
+ const found=await d.handler({method:'POST',headers:{authorization:'Bearer '+d.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+ assert.deepEqual(JSON.parse(found.body).result.tools.map(x=>x.name),['company_knowledge_search','company_knowledge_read']);
+ const opened=await d.handler({method:'POST',headers:{authorization:'Bearer '+d.token},body:JSON.stringify({jsonrpc:'2.0',id:2,method:'initialize'})});
+ const actual={instructions:JSON.parse(opened.body).result.instructions,tools:JSON.parse(found.body).result.tools};
+ assert.deepEqual(actual,JSON.parse(await readFile(new URL('./test/company-knowledge-mcp.expected.json',import.meta.url),'utf8')));
+ assert.equal((await d.call('company_knowledge_search',{q:'转写'})).isError,undefined);
+ assert.deepEqual(service.requests[0].path,'/v1/search');
+ assert.equal(service.requests[0].body.account,'member');assert.match(service.requests[0].body.connection,/^[0-9a-f]{12}$/);
+ assert.deepEqual(service.requests[0].body.args,{q:'转写'});
+ assert.equal(JSON.stringify(service.requests).includes(d.token),false,'no credential is forwarded');
+});
+
+const SHA='a'.repeat(64);
+const skillEntry={id:'doc-fixture',title:'离线规则',summary:'在需要本条离线规则时按需阅读',skill:'arbitrary-approved-method',source:'company',path:'approved/rule.md',updated:null,sha256:SHA,readers:'全员可读'};
+const envelope=(entry,result)=>({version:1,account:entry.body.account,connection:entry.body.connection,audience:'company',result:{audience:'company',...result}});
+const catalog=(docs=[skillEntry],docsNext=null)=>({skillCatalog:true,docs,docsNext,docsSha256:SHA,sources:[]});
+const skillPage={...skillEntry,readOnly:true,body:'OFFLINE_SKILL_BODY',more:null};
+
+test('callers cannot supply a different reader or continue a body without the original version',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,skillPage)})),d=door(t,service.socket);
+ for(const extra of [{account:'x'},{connection:'x'},{bot:'x'},{audience:'x'},{from:1},{from:-1},{expected_skill:''},{expected_sha256:'x'}]){
+  assert.equal((await d.call('company_knowledge_read',{page:skillPage.id,...extra})).structuredContent.code,'invalid_request');
+ }
+ for(const extra of [{q:''},{source:'X'},{source:'x/y'},{source:'x',skills:'true'},{skills:true,account:'x'}]){
+  assert.equal((await d.call('company_knowledge_search',extra)).structuredContent.code,'invalid_request');
+ }
+ assert.equal(service.requests.length,0);
+});
+
+test('skill discovery returns the provider name, usage summary and version without a body; ordinary mode remains available',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,entry.body.args.skills?catalog():{docs:[],docsNext:null,sources:[]})})),d=door(t,service.socket);
+ const listed=await d.call('company_knowledge_search',{skills:true,doc_from:0});
+ assert.equal(listed.isError,undefined);assert.equal(listed.structuredContent.skillCatalog,true);
+ assert.equal(listed.structuredContent.docs[0].skill,skillEntry.skill);assert.equal(listed.structuredContent.docs[0].summary,skillEntry.summary);
+ assert.equal(listed.structuredContent.docs[0].sha256,SHA);assert.equal(Object.hasOwn(listed.structuredContent.docs[0],'body'),false);
+ assert.deepEqual(service.requests[0].body.args,{skills:true,doc_from:0});
+ await d.call('company_knowledge_search',{skills:false,q:'普通'});
+ assert.deepEqual(service.requests[1].body.args,{q:'普通'},'false remains compatible with an old bridge');
+});
+
+test('old servers and catalog entries without explicit markers cannot become a skill directory',{skip},async t=>{
+ const answers=[{docs:[{...skillEntry,skill:undefined}],docsNext:null},catalog([{...skillEntry,skill:undefined}]),catalog([{...skillEntry,summary:null}]),catalog([{...skillEntry,body:'NOT_A_DIRECTORY'}])];
+ for(const value of answers){
+  const service=await standIn(t,entry=>({body:envelope(entry,value)})),d=door(t,service.socket);
+  const result=await d.call('company_knowledge_search',{skills:true});
+  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'skills_unsupported');assert.doesNotMatch(JSON.stringify(result),/NOT_A_DIRECTORY/);
+ }
+ const old=await standIn(t,()=>({status:400,body:{code:'invalid_request'}})),d=door(t,old.socket);
+ assert.equal((await d.call('company_knowledge_search',{skills:true})).structuredContent.code,'skills_unsupported');
+ assert.equal((await d.call('company_knowledge_read',{page:'doc-fixture',expected_skill:skillEntry.skill,expected_sha256:SHA})).structuredContent.code,'skills_unsupported');
+});
+
+test('held skill entries expose no name, summary, references or body',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,catalog([{...skillEntry,exam:'考试限制',body:null,references:['PRIVATE_REFERENCE']}]))})),d=door(t,service.socket);
+ const result=await d.call('company_knowledge_search',{skills:true});
+ assert.equal(result.isError,undefined);assert.deepEqual(result.structuredContent.docs,[{id:'doc-fixture',body:null,exam:'考试限制'}]);
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE_REFERENCE|arbitrary-approved-method|按需阅读/);
+});
+
+test('guarded skill reads require the catalog version, current provider marker and a readable company document',{skip},async t=>{
+ let current=skillPage;
+ const service=await standIn(t,entry=>({body:envelope(entry,current)})),d=door(t,service.socket);
+ const args={page:'doc-fixture',expected_skill:skillEntry.skill,expected_sha256:SHA};
+ assert.equal((await d.call('company_knowledge_read',args)).structuredContent.body,skillPage.body);
+ assert.equal((await d.call('company_knowledge_read',{page:'doc-fixture',expected_skill:skillEntry.skill})).structuredContent.code,'invalid_request');
+ assert.equal(service.requests.length,1,'a missing version is rejected before the service');
+ for(const change of [{id:'doc-other'},{skill:undefined},{skill:'different-approved-method'},{summary:null},{readOnly:false},{body:null},{exam:'考试限制'},{source:undefined}]){
+  current={...skillPage,...change};const result=await d.call('company_knowledge_read',args);
+  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'skill_unavailable');assert.doesNotMatch(JSON.stringify(result),/OFFLINE_SKILL_BODY/);
+ }
+ current={...skillPage,sha256:'b'.repeat(64)};
+ const stale=await d.call('company_knowledge_read',args);assert.equal(stale.structuredContent.code,'knowledge_changed');assert.doesNotMatch(JSON.stringify(stale),/OFFLINE_SKILL_BODY/);
+});
+
+test('directory and body pagination keep skill selection and versions, and reject a nonadvancing catalog cursor',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,entry.path==='/v1/search'
+  ?{...catalog([{...skillEntry,id:entry.body.args.doc_from?'doc-second':'doc-fixture'}],entry.body.args.doc_from?null:50),docsSha256:SHA}
+  :{...skillPage,body:entry.body.args.from?'second':'first',more:entry.body.args.from?null:12000})})),d=door(t,service.socket);
+ const first=await d.call('company_knowledge_search',{skills:true});
+ const second=await d.call('company_knowledge_search',{skills:true,doc_from:first.structuredContent.docsNext});
+ assert.equal(second.structuredContent.docs[0].id,'doc-second');assert.equal(second.structuredContent.docsNext,null);
+ const args={page:'doc-fixture',expected_skill:skillEntry.skill,expected_sha256:SHA};
+ const head=await d.call('company_knowledge_read',args),tail=await d.call('company_knowledge_read',{...args,from:head.structuredContent.more});
+ assert.equal(head.structuredContent.body+tail.structuredContent.body,'firstsecond');
+ assert.deepEqual(service.requests.at(-1).body.args,{...args,from:12000});
+ const bad=await standIn(t,entry=>({body:envelope(entry,catalog([],50))})),other=door(t,bad.socket);
+ assert.equal((await other.call('company_knowledge_search',{skills:true,doc_from:50})).structuredContent.code,'skills_unsupported');
+});
+
+test('only a verified continuation may return a second page from the private reader',{skip},async t=>{
+ const search='company_knowledge_search',args={skills:true,doc_from:50,expected_docs_sha256:SHA};
+ let reply={...catalog(),docsSha256:SHA};
+ const service=await standIn(t,entry=>reply===null?{status:400,body:{code:'invalid_request'}}:{body:envelope(entry,reply)});
+ const d=door(t,service.socket);
+ for(const invalid of [{...args,doc_from:0},{expected_docs_sha256:SHA},{...args,expected_docs_sha256:'bad'}]){
+  assert.equal((await d.call(search,invalid)).structuredContent.code,'invalid_request');
+ }
+ assert.equal(service.requests.length,0);
+ assert.equal((await d.call(search,args)).structuredContent.docsSha256,SHA);
+ assert.deepEqual(service.requests[0].body.args,args);
+ const denied=async(query,code)=>{
+  const result=await d.call(search,query);
+  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,code);
+  assert.match(result.structuredContent.reason,/丢弃.*第一页/);
+  assert.doesNotMatch(JSON.stringify(result),/离线规则|doc-fixture|docsSha256|summary/);
+ };
+ reply={...catalog(),docsSha256:'b'.repeat(64)};
+ await denied(args,'knowledge_changed');
+ reply={...catalog(),docsSha256:undefined};
+ await denied({skills:true,doc_from:50},'knowledge_unavailable');
+ await denied({doc_from:50},'knowledge_unavailable');
+ reply={...catalog(),docsSha256:'untrusted'};
+ await denied(args,'knowledge_unavailable');
+ reply=null;
+ await denied(args,'knowledge_unavailable');
+});
+
+test('a wrong account, missing company echo or wrong service version never returns source contents',{skip},async t=>{
+ const bad=[{version:1,account:'another',audience:'company',result:{audience:'company',body:'NOT_FOR_CALLER'}},
+  {version:1,account:'member',result:{audience:'company',body:'NOT_FOR_CALLER'}},
+  {version:1,account:'member',audience:'company',result:{body:'NOT_FOR_CALLER'}},
+  {version:2,account:'member',audience:'company',result:{audience:'company',body:'NOT_FOR_CALLER'}}];
+ for(const value of bad){
+  const service=await standIn(t,()=>({body:value})),d=door(t,service.socket);
+  const result=await d.call('company_knowledge_read',{page:'doc-fixture'});
+  assert.equal(result.isError,true);assert.equal(result.structuredContent.code,'knowledge_unavailable');
+  assert.doesNotMatch(JSON.stringify(result),/NOT_FOR_CALLER/);
+ }
+});
+
+test('missing service and unknown upstream failures are clear tool failures with no path or upstream text',{skip},async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'ku-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const missing=door(t,join(dir,'absent'));
+ assert.equal((await missing.call('company_knowledge_search')).structuredContent.code,'knowledge_unavailable');
+ const service=await standIn(t,()=>({status:500,body:{code:'sqlite_error',detail:'PRIVATE_FIXTURE_PATH'}})),d=door(t,service.socket);
+ const result=await d.call('company_knowledge_search');assert.equal(result.isError,true);
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE_FIXTURE_PATH|sqlite_error/);
+});
+
+test('an absolute private socket is required before the tool contribution can be configured',()=>{
+ assert.throws(()=>createCompanyKnowledgeTools({socket:'relative/s'}),/MUSE_COMPANY_KNOWLEDGE_SOCKET/);
+ assert.throws(()=>createCompanyKnowledgeTools({socket:'/verylong'+'x'.repeat(101)}),/100 bytes/);
+});
+
+test('a revoked connection cannot receive a pending reply and a newly public socket is not contacted',{skip},async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ const service=await standIn(t,async entry=>{started.resolve();await release.promise;return {body:envelope(entry,skillPage)};});
+ const d=door(t,service.socket);
+ const pending=d.handler({method:'POST',headers:{authorization:'Bearer '+d.token},
+  body:JSON.stringify({jsonrpc:'2.0',id:7,method:'tools/call',params:{name:'company_knowledge_read',arguments:{page:skillPage.id}}})});
+ await started.promise;
+ try{assert.equal(d.revoke(),true);}finally{release.resolve();}
+ const response=await pending;assert.equal(response.status,401);assert.doesNotMatch(response.body,/OFFLINE_SKILL_BODY/);
+ await chmod(service.socket,0o666);
+ const another=door(t,service.socket);
+ assert.equal((await another.call('company_knowledge_search')).structuredContent.code,'knowledge_unavailable');
+ assert.equal(service.requests.length,1);
+});
+
+test('duplicate tool names and mismatched scopes cannot be registered',()=>{
+ const service=createCompanyKnowledgeTools({socket:join(tmpdir(),'unused')});
+ const build=contributions=>createGenMcp({access:{},accounts:{},relay:{read(){}},publicOrigin:'https://fixture.invalid',contributions});
+ assert.throws(()=>build([service,service]),/Duplicate/);
+ assert.throws(()=>build([{...service,scope:'gen.read'}]),/default generation/);
+ assert.throws(()=>build([{...service,tools:service.tools.map(tool=>({...tool,scope:'gen.read'}))}]),/mismatched/);
+ assert.throws(()=>build([{...service,scope:'other'}]),/Invalid/);
+});
+
+test('a private reply must identify this grant and omit unrelated fields before reaching an agent',{skip},async t=>{
+ let mismatch=true;
+ const service=await standIn(t,entry=>{
+  const extra={links:['OUTSIDE_THE_READER'],references:['OUTSIDE_THE_READER'],account:'OUTSIDE_THE_READER'};
+  const result=entry.path==='/v1/search'
+   ?{...catalog([{...skillEntry,...extra}]),sources:[{id:'company',title:'公开方法',unavailable:false,...extra}]}
+   :{...skillPage,...extra};
+  const body=envelope(entry,result);
+  if(mismatch)delete body.connection;
+  return {body};
+ });
+ const d=door(t,service.socket);
+ const read=()=>d.call('company_knowledge_read',{page:skillEntry.id});
+ const prior=await read();
+ assert.equal(prior.structuredContent.code,'knowledge_unavailable');
+ assert.doesNotMatch(JSON.stringify(prior),/OFFLINE_SKILL_BODY|OUTSIDE_THE_READER/);
+ mismatch=false;
+ for(const ok of [await read(),await d.call('company_knowledge_search',{skills:true}),await d.call('company_knowledge_search')]){
+  assert.equal(ok.isError,undefined);
+  assert.doesNotMatch(JSON.stringify(ok),/OUTSIDE_THE_READER/);
+ }
+});
+
+test('combined discovery preserves personal video queries, project revocation and each scope in both protocols',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,catalog())}));
+ const contributions=[createCompanyKnowledgeTools({socket:service.socket})];
+ const expected=async name=>JSON.parse(await readFile(new URL('./test/'+name+'-mcp.expected.json',import.meta.url),'utf8'));
+ const gen=await expected('gen-jobs'),company=await expected('company-knowledge');
+ for(const scope of ['gen.read','knowledge.read','gen.read knowledge.read'])await withRegisteredJobs(async f=>{
+  const included=[...scope.includes('gen.read')?[gen]:[],...scope.includes('knowledge.read')?[company]:[]];
+  const initial=f.snapshot(),reads=service.requests.length;
+  for(const modern of [false,true]){
+   const found=await f.request(modern?'server/discover':'initialize',modern?{}:{protocolVersion:'2025-06-18'},modern);
+   const listed=await f.request('tools/list',{},modern);
+   const info=modern?found.body.result._meta['io.modelcontextprotocol/serverInfo']:found.body.result.serverInfo;
+   assert.equal(info.name,'muse-gen');
+   assert.equal(info.title,scope==='gen.read'?'Muse 生成服务':scope==='knowledge.read'?'Muse 公司知识':'Muse 生成服务与公司知识');
+   assert.equal(found.body.result.instructions,included.map(item=>item.instructions).join('\n\n'));
+   assert.deepEqual(listed.body.result.tools,included.flatMap(item=>item.tools));
+   if(modern)for(const value of [found,listed]){
+    assert.equal(value.body.result.cacheScope,'private');assert.equal(value.body.result.ttlMs,0);
+   }
+   const call=(name,args={})=>f.request('tools/call',{name,arguments:args},modern);
+   const search=await call('company_knowledge_search',{skills:true});
+   if(scope==='gen.read')assert.equal(search.status,403);
+   else assert.equal(search.body.result.structuredContent.docs[0].sha256,SHA);
+   const batch=await call('gen_jobs',f.batch);
+   if(scope==='knowledge.read'){
+    assert.equal(batch.status,403);
+    for(const kind of ['account_balance','gen_models','gen_job'])assert.equal((await call(kind)).status,403);
+   }else{
+    assert.deepEqual(batch.body.result.structuredContent.items.map(row=>row.job_id),[f.job(1),f.job(2)]);
+    assert.deepEqual((await call('gen_jobs')).body.result.structuredContent.items.map(row=>row.job_id),[f.job(2)]);
+    assert.equal((await call('gen_jobs',{...f.batch,who:'bob'})).body.result.structuredContent.code,'invalid_request');
+   }
+  }
+  assert.equal(service.requests.length-reads,scope==='gen.read'?0:2);
+  assert.deepEqual(f.snapshot(),initial);
+  f.revokeProject();
+  if(scope.includes('gen.read')){
+   const denied=await f.request('tools/call',{name:'gen_jobs',arguments:f.batch});
+   assert.equal(denied.body.result.structuredContent.code,'not_found');
+  }
+  f.revokeConnection();
+  const attempted=await f.request('tools/call',{name:'company_knowledge_search',arguments:{}});
+  assert.equal(attempted.status,401);assert.deepEqual(f.effects,[]);
+ },{scope,contributions});
+});

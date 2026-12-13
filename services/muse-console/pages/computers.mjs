@@ -12,11 +12,12 @@ const desktopHref=id=>'/desktop/'+encodeURIComponent(id)+'/';
 export const COMPUTERS_CSS=`.pc{grid-template-columns:36px minmax(200px,1fr) 150px;min-width:480px;min-height:64px}.pc .act{display:flex;align-items:center;justify-content:flex-end;gap:6px}
 .pi{width:36px;height:36px;border-radius:10px;background:var(--hover);display:inline-flex;align-items:center;justify-content:center;color:var(--ink2)}.pi.cloud{background:var(--soft);color:var(--accent)}
 .pc .btn{height:28px;padding:0 12px;font-size:12px}
-.pa{grid-template-columns:36px minmax(160px,1fr) 130px 130px 90px;min-width:560px;min-height:64px}.pa .act{display:flex;justify-content:flex-end}.pa .btn{height:28px;padding:0 12px;font-size:12px}.pa .tm{font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
-.pa b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pcs{margin-top:12px}.pcn{padding:10px 14px;border-radius:10px;background:var(--hover);color:var(--ink)}.pcn.bad{color:var(--danger)}
+.pa{grid-template-columns:36px minmax(0,1fr) 120px 120px 72px;min-height:64px}.pa .act{display:flex;justify-content:flex-end}.pa .btn{height:28px;padding:0 12px;font-size:12px}.pa .tm{font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.pa .two{gap:4px}.pa .granted{white-space:normal;overflow:visible;text-wrap:pretty}.card.pcs{container-type:inline-size}.pcs{margin-top:12px}.pcn{padding:10px 14px;border-radius:10px;background:var(--hover);color:var(--ink)}.pcn.bad{color:var(--danger)}
 .pce code{padding:1px 6px;border-radius:6px;background:var(--hover);font-size:12px}
-@media (max-width:760px){.pc.th,.pa.th{display:none}.pc,.pa{grid-template-columns:36px minmax(0,1fr);min-width:0;row-gap:8px;column-gap:12px;padding:12px 14px}.pc .act,.pa .act{grid-column:2;justify-content:flex-start}
-.pa .tm{grid-column:2;margin-top:-6px}.pa .tm::before{content:attr(data-l)' '}}`;
+@media (max-width:760px){.pc.th{display:none}.pc{grid-template-columns:36px minmax(0,1fr);min-width:0;row-gap:8px;column-gap:12px;padding:12px 14px}.pc .act{grid-column:2;justify-content:flex-start}}
+@container (max-width:680px){.pa.th{display:none}.pa{grid-template-columns:36px minmax(0,1fr);gap:8px 12px;padding:12px 14px}.pa .act{grid-column:2;justify-content:flex-start}
+.pa .btn{height:40px;padding:0 16px}.pa .tm{grid-column:2}.pa .tm+.tm{margin-top:-6px}.pa .tm::before{content:attr(data-l)' '}}`;
 
 const SHAPES={
  cloud:'<path d="M4.6 12.5h6.9a2.9 2.9 0 0 0 .3-5.8 4 4 0 0 0-7.6.9 2.5 2.5 0 0 0 .4 4.9z"></path>',
@@ -42,17 +43,32 @@ const whenUsed=(at,now)=>{
  return one.date===today?'今天 '+one.clock:one.date===yesterday?'昨天 '+one.clock:whenDay(at,now);
 };
 
+// Only describe a fully recognized grant. A missing scope says nothing about the tools available now.
+function grantedAccess(scope){
+ const generation='查看模型与价格、我的生成任务与成品、余额与额度',knowledge='读取公司知识';
+ switch(scope){
+  case 'gen.read':return '已授权'+generation;
+  case 'knowledge.read':return '已授权'+knowledge;
+  case 'gen.read knowledge.read':
+  case 'knowledge.read gen.read':return '已授权'+knowledge+'，'+generation;
+  default:return '授权范围未知';
+ }
+}
+
 /**
  * The outside agents the viewer connected, each with 「断开」, or how to connect one when there is none.
- * @param {{items:{id:string,agent:string,connectedAt:number,lastUsedAt:number|null}[],mcpUrl:string|null}|{unread:true}} agents The connections, or that they could not be read.
+ * @param {{items:{id:string,agent:string,scope?:string|null,connectedAt:number,lastUsedAt:number|null}[],mcpUrl:string|null}|{unread:true}} agents The connections, or that they could not be read.
  * @param {{base:string,csrf:string,now:number}} context Console path prefix, form token and the time now.
  * @returns {string} HTML.
  */
 function agentsCard(agents,{base,csrf,now}){
  if(agents.unread)return '<p class="note pcs">连着的智能体现在读不到，过一会儿再看</p>';
- const rows=agents.items.map(item=>`<div class="row pa"><span class="pi">${icon(AGENT_SHAPE)}</span><b title="${escape(item.agent)}">${escape(item.agent)}</b>
+ const rows=agents.items.map(item=>{
+  const granted=grantedAccess(item.scope);
+  return `<div class="row pa"><span class="pi">${icon(AGENT_SHAPE)}</span><span class="two"><b class="nm" dir="auto">${escape(item.agent)}</b><span class="granted">${granted}</span></span>
 <span class="tm" data-l="连上">${escape(whenDay(item.connectedAt,now))}</span><span class="tm" data-l="最后用">${escape(whenUsed(item.lastUsedAt,now))}</span>
-<span class="act"><form method="post" action="${escape(base)}/computers/disconnect"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="id" value="${item.id}"><button class="btn" aria-label="断开 ${escape(item.agent)}">断开</button></form></span></div>`);
+<span class="act"><form method="post" action="${escape(base)}/computers/disconnect"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="id" value="${item.id}"><button class="btn" aria-label="断开 ${escape(item.agent)}，${granted}">断开</button></form></span></div>`;
+ });
  const empty=`<div class="row pce" style="grid-template-columns:1fr"><span class="note">没有连着的智能体：在 Codex、Claude Code 里加上 ${agents.mcpUrl?`<code>${escape(agents.mcpUrl)}</code>`:'Muse 的 MCP 地址'}，用飞书登录</span></div>`;
  return `<div class="card pcs"><div class="tw"><div class="row pa th"><span></span><span>智能体</span><span>连上</span><span>最后用</span><span></span></div>${rows.join('')||empty}</div></div>`;
 }

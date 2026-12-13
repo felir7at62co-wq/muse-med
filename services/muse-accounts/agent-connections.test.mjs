@@ -19,26 +19,40 @@ function fixture(){
   reply:(res,status,text,headers)=>{Object.assign(res,{status,headers,body:JSON.parse(text)});}});
  const ask=(who,method,path,headers={})=>{const res={};routes.handle({method,headers},res,{path,session:{id:who,account:people.get(who)}});return res;};
  return {clock,people,accounts,access,agents,ask,
-  connect:(who,agent='Claude Code')=>access.connect(people.get(who),agents[agent].id,'gen.read'),
+  connect:(who,agent='Claude Code',scope='gen.read')=>access.connect(people.get(who),agents[agent].id,scope),
   seen:who=>ask(who,'GET',CONNECTIONS_PATH),
   disconnect:(who,id,headers={origin:ORIGIN})=>ask(who,'POST',CONNECTIONS_PATH+'/'+id+'/disconnect',headers)};
 }
 
 test('a person sees the agents still connected to their own account, the most recently used first',()=>{
  const f=fixture(),first=f.connect('ann');
- f.clock.ms+=1000;const second=f.connect('ann','Codex');
- f.clock.ms+=1000;const third=f.connect('ann'),theirs=f.connect('bob','Codex');
+ f.clock.ms+=1000;const second=f.connect('ann','Codex','gen.read knowledge.read');
+ f.clock.ms+=1000;const third=f.connect('ann','Claude Code','knowledge.read'),theirs=f.connect('bob','Codex');
  f.clock.ms+=120_000;assert.ok(f.access.verify(first.access,f.accounts),'the oldest connection is the one used last');
  const seen=f.seen('ann');
  assert.equal(seen.status,200);assert.equal(seen.headers['cache-control'],'no-store');assert.match(seen.headers['content-type'],/^application\/json/);
  assert.deepEqual(seen.body,{items:[
-  {id:first.grantId,agent:'Claude Code',connected_at:T0,last_used_at:T0+122_000},
-  {id:third.grantId,agent:'Claude Code',connected_at:T0+2000,last_used_at:null},
-  {id:second.grantId,agent:'Codex',connected_at:T0+1000,last_used_at:null},
+  {id:first.grantId,agent:'Claude Code',connected_at:T0,last_used_at:T0+122_000,scope:'gen.read'},
+  {id:third.grantId,agent:'Claude Code',connected_at:T0+2000,last_used_at:null,scope:'knowledge.read'},
+  {id:second.grantId,agent:'Codex',connected_at:T0+1000,last_used_at:null,scope:'gen.read knowledge.read'},
  ],mcp_url:ORIGIN+'/api/muse/mcp'},'the same agent on two computers is two connections; one never used counts from when it was made');
  assert.deepEqual(f.seen('bob').body.items.map(item=>item.id),[theirs.grantId],'another person sees only their own');
  const text=JSON.stringify([seen.body,f.seen('bob').body]);
  for(const pair of [first,second,third,theirs])assert.ok(!text.includes(pair.access.slice(4))&&!text.includes(pair.refresh.slice(4)),'no credential in any answer');
+});
+
+test('two grants for one client keep their own scope on renewal and only the selected grant ends',()=>{
+ const f=fixture(),first=f.connect('ann'),second=f.connect('ann','Claude Code','knowledge.read');
+ const renewal=f.access.renew(second.refresh,f.agents['Claude Code'].id,f.accounts);
+ assert.equal(renewal.scope,'knowledge.read');
+ const known=()=>Object.fromEntries(f.seen('ann').body.items.map(item=>[item.id,item.scope]));
+ assert.deepEqual(known(),{[first.grantId]:'gen.read',[second.grantId]:'knowledge.read'});
+ assert.equal(f.disconnect('bob',second.grantId).status,404);
+ assert.equal(f.access.verify(renewal.access,f.accounts).grantId,second.grantId);
+ assert.equal(f.disconnect('ann',second.grantId).status,200);
+ assert.deepEqual(known(),{[first.grantId]:'gen.read'});
+ assert.equal(f.access.verify(renewal.access,f.accounts),null);
+ assert.equal(f.access.verify(first.access,f.accounts).grantId,first.grantId);
 });
 
 test('a connection that ended or lapsed is not shown',()=>{

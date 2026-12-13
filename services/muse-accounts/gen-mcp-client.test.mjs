@@ -14,7 +14,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {ACCESS_TTL_MS,createAgentAccessStore} from './agent-access.mjs';
 import {INSTRUCTIONS} from './gen-mcp.mjs';
 import {openStore} from './store.mjs';
-import {createAccountServer} from './gateway.mjs';
+import {configureAgentDoor,createAccountServer} from './gateway.mjs';
+import {createMemorySessionStore} from './session-store.mjs';
 
 const sdkFile=new URL('../../packages/mcp/mcp-client/node_modules/@modelcontextprotocol/client/dist/index.mjs',import.meta.url);
 const skip=existsSync(fileURLToPath(sdkFile))?false:'the MCP client SDK of packages/mcp/mcp-client is not installed';
@@ -23,7 +24,7 @@ const QUOTA={period:'month',month:'2026-12',limit_fen:50000,used_fen:1234,left_f
 const callback='http://127.0.0.1:43110/callback';
 const unescape=s=>s.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'");
 
-async function start(t,{door=true}={}){
+async function start(t,{door=true,knowledge=false,generation=true}={}){
  const dir=await mkdtemp(join(tmpdir(),'muse-gen-mcp-client-'));
  const store=await openStore(join(dir,'accounts.json')),requests=[],clock={ms:Date.now()};
  const genRelay={stopAdmission(){},async handle(){throw Error('the HTTP routes are not used here');},
@@ -33,14 +34,16 @@ async function start(t,{door=true}={}){
  const origin='http://127.0.0.1:'+httpServer.address().port;
  // Feishu answers the gateway's code exchange and profile read with one fixed person.
  const feishu=async url=>new Response(JSON.stringify(String(url).endsWith('/token')?{code:0,access_token:'fixture-feishu-access',token_type:'Bearer',expires_in:7200}:{code:0,data:{open_id:'ou_editor',name:'编辑'}}),{status:200,headers:{'content-type':'application/json'}});
- const server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},publicOrigin:origin,environment:'development',httpServer,genRelay,
+ const sessionStore=createMemorySessionStore();
+ const server=createAccountServer({store,sessionStore,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},publicOrigin:origin,environment:'development',httpServer,genRelay:generation?genRelay:undefined,
   feishuLoginOptions:{config:{appId:'cli_fixture',appSecret:'fixture-server-secret-only',appType:'custom',redirectUri:origin+'/auth/feishu/callback',organizationSync:false},fetchImpl:feishu}});
  const access=createAgentAccessStore(new DatabaseSync(':memory:'),{now:()=>clock.ms});
- if(door)assert.deepEqual(server.openAgentDoor({access}),{door:true});
+ const env=knowledge?{MUSE_COMPANY_KNOWLEDGE_SOCKET:join(dir,'absent')}:{};
+ if(door)assert.deepEqual(configureAgentDoor({accountServer:server,env})(access),{door:generation||knowledge});
  // What each request to the door carried, to see which revision the client spoke and whether it was let in.
  server.prependListener('request',(req,res)=>{if(req.url==='/api/muse/mcp'){const entry={method:req.method,version:req.headers['mcp-protocol-version'],rpc:req.headers['mcp-method'],session:req.headers['mcp-session-id']};requests.push(entry);res.once('finish',()=>{entry.status=res.statusCode;});}});
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await server.closeFeishuLogin();await rm(dir,{recursive:true,force:true});});
- const {Client,StreamableHTTPClientTransport}=await import(sdkFile);
+ const {auth,Client,StreamableHTTPClientTransport}=await import(sdkFile);
  const url=new URL(origin+'/api/muse/mcp');
 
  // The person's browser: follows our own forwards, keeps cookies, and stops at the agent's callback address.
@@ -67,7 +70,9 @@ async function start(t,{door=true}={}){
     }
     const id=/name="request" value="([A-Za-z0-9_-]{43})"/.exec(page.text)?.[1];
     assert.ok(id,'the allow page is shown');
-    const answered=await visit('/oauth/authorize',{method:'POST',body:new URLSearchParams({request:id,decision}).toString()});
+    const review=/name="review" value="([A-Za-z0-9_-]{43})"/.exec(page.text)?.[1];
+    assert.ok(review);
+    const answered=await visit('/oauth/authorize',{method:'POST',body:new URLSearchParams({request:id,decision,review}).toString()});
     assert.ok(answered.next.startsWith(callback+'?'),'the browser goes back to the agent');
     return {page,feishu:!!feishuLink,back:new URL(answered.next)};
    },
@@ -97,14 +102,15 @@ async function start(t,{door=true}={}){
   return {kept,provider,transport,connect};
  }
  // The first connection of an agent: it is refused, asks for a browser, the person answers, and it finishes with the code.
- async function signIn(who,person,mode){
-  await assert.rejects(who.connect(mode),'without credentials the agent is not let in and asks for the browser');
+ async function signIn(who,person,mode,scope){
+  if(scope)assert.equal(await auth(who.provider,{serverUrl:url,scope}),'REDIRECT');
+  else await assert.rejects(who.connect(mode),'without credentials the agent is not let in and asks for the browser');
   assert.equal(who.kept.asked.length,1);
   const answered=await person.answer(who.kept.asked.pop());
   await who.transport().finishAuth(answered.back.searchParams);
   return {answered,client:await who.connect(mode)};
  }
- return {origin,store,access,clock,requests,browser,agent,signIn};
+ return {origin,store,sessionStore,access,clock,requests,browser,agent,signIn};
 }
 
 // The same session a client runs after connecting: read the instructions, list the tools, call three of them.
@@ -198,7 +204,7 @@ test('the person sees their connected agents and disconnects one, which is refus
  const listed=await seen();
  assert.equal(listed.status,200);assert.equal(listed.body.mcp_url,s.origin+'/api/muse/mcp');
  assert.deepEqual(listed.body.items.map(item=>item.agent).sort(),['Claude Code','Codex']);
- assert.ok(listed.body.items.every(item=>/^[0-9a-f]{12}$/.test(item.id)&&Object.keys(item).join()==='id,agent,connected_at,last_used_at'&&typeof item.last_used_at==='number'));
+ assert.ok(listed.body.items.every(item=>/^[0-9a-f]{12}$/.test(item.id)&&Object.keys(item).join()==='id,agent,connected_at,last_used_at,scope'&&item.scope==='gen.read'&&typeof item.last_used_at==='number'));
  for(const kept of [who.kept.tokens,other.kept.tokens])assert.ok(!JSON.stringify(listed.body).includes(kept.access_token.slice(4))&&!JSON.stringify(listed.body).includes(kept.refresh_token.slice(4)));
  const target=listed.body.items.find(item=>item.agent==='Claude Code'),path='/api/muse/agent-connections/'+target.id+'/disconnect';
  const cookie=[...person.jar].map(([name,value])=>name+'='+value).join('; ');
@@ -224,4 +230,60 @@ test('where the door is not open, the connections card has nothing to ask',{skip
  const answer=await person.visit('/api/muse/agent-connections');
  assert.equal(answer.status,503);assert.equal(JSON.parse(answer.text).code,'mcp_not_configured');
  assert.equal((await fetch(s.origin+'/api/muse/agent-connections')).status,401,'still nothing without a sign-in');
+});
+
+for(const mode of [undefined,'auto'])test('the '+(mode??'handshake')+' client chooses knowledge explicitly while its default connection keeps generation only',{skip},async t=>{
+ const s=await start(t,{knowledge:true}),person=s.browser(),ordinary=s.agent('Original'),reader=s.agent('Reader');
+ const original=await s.signIn(ordinary,person,mode);
+ assert.equal(ordinary.kept.tokens.scope,'gen.read');
+ assert.doesNotMatch(original.answered.page.text,/公司全员/);
+ await useDoor(original.client);
+ const {client,answered}=await s.signIn(reader,person,mode,'knowledge.read');
+ assert.equal(reader.kept.tokens.scope,'knowledge.read');assert.equal(answered.feishu,false);
+ assert.match(answered.page.text,/Reader/);assert.match(answered.page.text,/公司全员可见/);
+ assert.doesNotMatch(answered.page.text,/余额和额度/);assert.match(answered.page.text,/断开后/);
+ assert.deepEqual((await client.listTools()).tools.map(t=>t.name),['company_knowledge_search','company_knowledge_read']);
+ assert.equal((await client.callTool({name:'company_knowledge_search',arguments:{skills:true}})).structuredContent.code,'knowledge_unavailable');
+ const both=s.agent('Both'),combined=await s.signIn(both,person,mode,'gen.read knowledge.read');
+ assert.match(combined.answered.page.text,/允许以上两项/);
+ assert.equal(both.kept.tokens.scope,'gen.read knowledge.read');
+ assert.deepEqual((await combined.client.listTools()).tools.map(t=>t.name),['gen_models','gen_jobs','gen_job','account_balance','company_knowledge_search','company_knowledge_read']);
+ const shown=async()=>JSON.parse((await person.visit('/api/muse/agent-connections')).text).items.map(row=>[row.agent,row.scope]).sort();
+ assert.deepEqual(await shown(),[['Both','gen.read knowledge.read'],['Original','gen.read'],['Reader','knowledge.read']],'approval does not depend on the knowledge service answering');
+ assert.equal(s.access.revokeCredential(reader.kept.tokens.access_token),true);
+ assert.deepEqual(await shown(),[['Both','gen.read knowledge.read'],['Original','gen.read']]);
+ await assert.rejects(client.callTool({name:'company_knowledge_search',arguments:{}}));
+ await useDoor(original.client);
+ s.clock.ms+=ACCESS_TTL_MS;
+ assert.equal((await combined.client.listTools()).tools.length,6);
+ assert.equal(both.kept.tokens.scope,'gen.read knowledge.read');
+});
+
+test('an otherwise eligible sign-in restricted between consent display and submission cannot create an MCP grant',{skip},async t=>{
+ const s=await start(t,{knowledge:true}),person=s.browser(),who=s.agent();
+ await s.signIn(who,person);
+ const reader=s.agent(),{auth}=await import(sdkFile);
+ await auth(reader.provider,{serverUrl:s.origin+'/api/muse/mcp',scope:'knowledge.read'});
+ const address=(await person.visit(reader.kept.asked.pop())).next,page=await person.visit(address);
+ const id=/name="request" value="([^"]+)"/.exec(page.text)[1],review=/name="review" value="([^"]+)"/.exec(page.text)[1];
+ const login=person.jar.get('__Host-muse'),user=s.store.get(s.sessionStore.get(login).id);
+ assert.equal(await s.sessionStore.restrictTrial(login),true);
+ assert.equal((await person.visit(address)).status,402);
+ assert.equal((await person.visit('/api/muse/agent-connections')).status,402);
+ assert.equal((await person.visit('/oauth/authorize',{method:'POST',body:new URLSearchParams({request:id,review,decision:'allow'}).toString()})).status,402);
+ assert.deepEqual(s.access.list(user).map(row=>row.scope),['gen.read']);
+});
+
+test('the gateway with no generation relay opens only explicitly configured knowledge reads',{skip},async t=>{
+ const idle=await start(t,{generation:false});
+ assert.equal((await fetch(idle.origin+'/api/muse/mcp',{method:'POST'})).status,503);
+ const active=await start(t,{generation:false,knowledge:true});
+ const metadata=await (await fetch(active.origin+'/.well-known/oauth-protected-resource/api/muse/mcp')).json();
+ assert.deepEqual(metadata.scopes_supported,['knowledge.read']);
+ const reader=active.agent('Read only');
+ const {client,answered}=await active.signIn(reader,active.browser(),'auto','knowledge.read');
+ assert.doesNotMatch(answered.page.text,/余额和额度/);
+ assert.equal(reader.kept.tokens.scope,'knowledge.read');
+ assert.deepEqual((await client.listTools()).tools.map(tool=>tool.name),['company_knowledge_search','company_knowledge_read']);
+ assert.equal((await client.callTool({name:'company_knowledge_search',arguments:{}})).structuredContent.code,'knowledge_unavailable');
 });

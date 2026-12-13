@@ -41,7 +41,8 @@ import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolveSessionFile,resolveSessionTtlMs,SESSION_COOKIE_MAX_AGE_S} from './session-store.mjs';
 import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
-import {openAgentAccessStore} from './agent-access.mjs';
+import {DEFAULT_SCOPE,openAgentAccessStore} from './agent-access.mjs';
+import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
 import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
@@ -113,6 +114,17 @@ export function applyFeishuOrganizationSync(config,value){
  return config&&{...config,organizationSync:value==='on'};
 }
 
+/**
+ * Resolve the optional private console transport before opening the connection store.
+ * @param {{accountServer:object,env:object}} options Gateway and its startup environment.
+ * @returns {Function} Open the enabled reads with the existing connection store.
+ */
+export function configureAgentDoor({accountServer,env}){
+ const socket=env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim();
+ const knowledge=socket?createCompanyKnowledgeTools({socket}):undefined;
+ return access=>accountServer.openAgentDoor({access,knowledge});
+}
+
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function page(title,body,auth=false,context={}){
  const active=context.active??(title==='模型用量'?'usage':title.includes('管理员')||title.includes('模型配置')?'users':title==='选择电脑'?'computers':'account');
@@ -162,7 +174,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  if(!Number.isSafeInteger(asrRequestRatePerMinute)||asrRequestRatePerMinute<=0)throw Error('Invalid ASR request rate');
   function authorizeKbToken(token){const grant=kbAccessTokens.get(token);if(!grant)return null;const active=sessionStore.get(grant.sessionToken),account=active&&store.get(active.id);if(!active||active.trialOnly||!account||account.disabled||account.revision!==active.revision||active.id!==grant.accountId||active.expiry<=now()||grant.expiry<=now()){kbAccessTokens.delete(token);return null;}return {account,mode:'account'};}
   const kbEndpoint=kb?.vaultRoot&&typeof kb.secret==='string'&&kb.secret.length>=32?createKbMcp({vaultRoot:kb.vaultRoot,personalRoot:kb.personalRoot,accounts:store,secret:kb.secret,documentGrants:kb.documentGrants,portfolioReaders:kb.portfolioReaders,authorize:authorizeKbToken,embedder:kb.embedder,vectors:kb.vectors,semanticWeight:kb.semanticWeight,semanticFloor:kb.semanticFloor,onWarn:message=>console.error('[muse-kb]',message)}):null;
- // The generation MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
+ // The MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
  let genMcp=null,agentOAuth=null;
  // What a signed-in person asks about their own connected agents (agent-connections.mjs): there only while the door is.
  let agentConnections=null;
@@ -677,14 +689,18 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  });
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);});
  /**
-  * Open the generation MCP door and the sign-in agents reach it by. Without the generation relay both stay closed.
-  * @param {{access:object}} options The connection store (agent-access.mjs).
-  * @returns {{door:boolean}} Whether the door opened.
+  * Open the site sign-in and MCP together for the enabled services. Each contribution requires its own permission.
+  * @param {{access:object,knowledge?:object}} options Connection store and optional console reads.
+  * @returns {{door:boolean}} Whether any read service is available.
   */
- server.openAgentDoor=({access})=>{
-  if(!genRelay?.read)return {door:false};
-  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
-  genMcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,now,onWarn:message=>console.error('[muse-mcp]',message)});
+ server.openAgentDoor=({access,knowledge})=>{
+  if(genMcp)throw Error('MCP is already open');
+  const contributions=knowledge?[knowledge]:[];
+  const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
+  if(!scopes.length)return {door:false};
+  const mcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,contributions,now,onWarn:message=>console.error('[muse-mcp]',message)});
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  genMcp=mcp;
   agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};
  };
@@ -963,14 +979,15 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
  const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,keepPasswordLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
- // The generation MCP door and the sign-in agents reach it by (owner 12-11) open only with MUSE_MCP_DOOR=on. A connection store
+ // The MCP door and the sign-in agents reach it by open only with MUSE_MCP_DOOR=on. A connection store
  // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
  if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');
  if(process.env.MUSE_MCP_DOOR==='on'){
+  const openAgentDoor=configureAgentDoor({accountServer,env:process.env});
   try{
    const agentAccess=await openAgentAccessStore(process.env.MUSE_AGENT_ACCESS_DB||join(dirname(accountFile),'agent-access','agent-access.sqlite'));
    process.once('exit',()=>{try{agentAccess.close();}catch{/* the process is ending */}});
-   console.log('[muse-mcp] agent connections ready; the MCP door is '+(accountServer.openAgentDoor({access:agentAccess}).door?'open':'closed: the generation relay is unavailable'));
+   console.log('[muse-mcp] agent connections ready; the MCP door is '+(openAgentDoor(agentAccess).door?'open':'closed: no read service is enabled'));
   }catch(error){console.error('[muse-mcp] agent connection store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});

@@ -264,24 +264,24 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 ## MCP 的门和智能体怎么登录
 
-外面的智能体（Claude Code、Codex 这类）经一个 MCP 的门 `POST /api/muse/mcp` 用 Muse 的生成服务。人只在智能体里填这个地址；智能体打开网关上的一个浏览器页面，本人用飞书登录并点允许，浏览器再回到智能体。没有人复制令牌。门和登录都要 `MUSE_MCP_DOOR=on` 才开，还要有生成中转；默认关着，门回 503 `mcp_not_configured`，登录的几个地址不存在。
+外部智能体使用 `POST /api/muse/mcp`。网关请本人用飞书登录，核对智能体和权限，决定允许或拒绝。无需复制令牌。入口需要 `MUSE_MCP_DOOR=on` 和至少一项读取服务。只配生成中转时保留原来四个工具。入口关闭时，MCP 返回 503 `mcp_not_configured`，登录路由也不开。
 
 **登录**（`agent-oauth.mjs`）走 MCP 的授权流程，即带 PKCE 的 OAuth 2.1，网关自己当授权服务器，issuer 是公开地址。智能体都是公开客户端：不发密钥，也不收密钥，所以只有门读 `Authorization` 头。
 
 - `GET /.well-known/oauth-protected-resource` 和 `GET /.well-known/oauth-protected-resource/api/muse/mcp` 回答去哪里登录（RFC 9728）；门的 401 指向第二个。`GET /.well-known/oauth-authorization-server` 列出下面几个地址（RFC 8414）。
 - `POST /oauth/register` 登记一个智能体（RFC 7591）：它的 `client_name` 和 1 到 10 个 `redirect_uris`，每个要么是 `https`，要么是 `localhost`、`127.0.0.1` 或 `[::1]` 上的 `http`。回 201，带 `client_id`（`mac_…`）和 `token_endpoint_auth_method: "none"`。每个来源地址每分钟 20 次。
-- `GET /oauth/authorize` 是浏览器页面。参数是 `response_type=code`、`client_id`、`redirect_uri`（要和登记的一模一样；本机地址的端口可以不同）、`code_challenge` 加 `code_challenge_method=S256`，另可带 `state`、`scope`、`resource`。智能体没登记过或回跳地址没登记过，就停在我们的页面上；别的错都带着 `error` 回到智能体。页面上唯一的登录方式是飞书（`/auth/feishu/start`，登完回到等着的这次请求）；然后页面写出智能体的名字、浏览器要回到的主机和智能体能做什么，本人点「允许」或「拒绝」（`POST /oauth/authorize`，只收本站发来的）。一次等着的请求留 10 分钟，只能回答一次。浏览器带着 `code`、`state`、`iss` 回去，或带 `error=access_denied`。
+- `GET /oauth/authorize` 是浏览器页面。参数是 `response_type=code`、`client_id`、`redirect_uri`（要和登记的一模一样；本机地址的端口可以不同）、`code_challenge` 加 `code_challenge_method=S256`，另可带 `state`、`scope`、`resource`。智能体没登记过或回跳地址没登记过，就停在我们的页面上；别的错都带着 `error` 回到智能体。页面上唯一的登录方式是飞书（`/auth/feishu/start`，登完回到等着的这次请求）；然后页面写出智能体的名字、浏览器要回到的主机和智能体能做什么，本人点「允许」或「拒绝」（`POST /oauth/authorize`，只收本站发来的）。请求保留 10 分钟，只有最后一次展示的表单能提交一次，账号和登录须与展示时一致。确认页用 `strict-origin` 让浏览器发送本站来源，省去页面路径和参数。回跳页用 `no-referrer`，也不转交表单标识。浏览器带着 `code`、`state`、`iss` 回去，或带 `error=access_denied`。
 - `POST /oauth/token` 用授权码（一分钟内、只能用一次、要带它的 `code_verifier`）换 `{access_token, token_type, expires_in, refresh_token, scope}`，带 `grant_type=refresh_token` 时续期。错误是 OAuth 的 `{error, error_description}`：`invalid_grant`、`invalid_client`、`invalid_target`、`unsupported_grant_type`。同一个授权码被拿来用第二次，它第一次换出的连接就结束。`POST /oauth/revoke` 用两种凭据里的任意一个结束连接（RFC 7009）。
 
 谁能允许智能体，是 `agent-access.mjs` 里 `mayConnectAgents` 这一个函数：账号没有停用，并且有核实过的飞书身份。门上每个请求都会再查一遍这条。
 
-**连接**（`agent-access.mjs`）：允许一个智能体就建一条连接，带一个范围 `gen.read`。通行凭据（`maa_…`）一小时有效；续期凭据（`mar_…`）用来换下一对，每换一次自己也换掉。被换掉的续期凭据在一分钟内还能再换一次，照顾同一个智能体的两个进程同时续期；过后再拿出来用，整条连接就结束。网关只存 SHA-256 摘要，放在账号文件旁边的 `agent-access/agent-access.sqlite`（`MUSE_AGENT_ACCESS_DB` 可以另指地方；目录 0700，文件 0600）；凭据不进日志，也不进报错。连接绑着允许时账号的 revision，所以账号被停用、退出所有设备、改密码或重置密码都会让它结束。智能体自己退出，或者 30 天没有续期，连接也结束。每个账号最多 50 条，满了以后最久没用的那条让位。等人回答的请求和没用掉的授权码只在内存里，网关重启只会让登录到一半的智能体重来一次。现在还没有页面列出一个人的连接；库里已经有 `list` 和 `disconnect`。
+**连接**（`agent-access.mjs`）：一条连接只保留本人同意的权限。未指定或只指定不认识的权限时，默认请求 `gen.read`，该项不可用时拒绝。读取公司文档须明确请求 `knowledge.read` 并经本人同意。要同时申请两项，用空格分开。续期不会增加权限。通行凭据（`maa_…`）一小时有效；续期凭据（`mar_…`）用来换下一对，每换一次自己也换掉。被换掉的续期凭据在一分钟内还能再换一次，照顾同一个智能体的两个进程同时续期；过后再拿出来用，整条连接就结束。网关只存 SHA-256 摘要，放在账号文件旁边的 `agent-access/agent-access.sqlite`（`MUSE_AGENT_ACCESS_DB` 可以另指地方；目录 0700，文件 0600）；凭据不进日志，也不进报错。连接绑着允许时账号的 revision，所以账号被停用、退出所有设备、改密码或重置密码都会让它结束。智能体自己退出，或者 30 天没有续期，连接也结束。每个账号最多 50 条，满了以后最久没用的那条让位。等人回答的请求和没用掉的授权码只在内存里，网关重启只会让登录到一半的智能体重来一次。在管理台「我的电脑」里可断开智能体。对方可能保留已经读到的文字。
 
-**看连接、断开连接**（`agent-connections.mjs`）：管理台的页面带着本人的登录 Cookie 替登录的人来问。`GET /api/muse/agent-connections` 回 `{items, mcp_url}`；每一项是一条还能用的连接 `{id, agent, connected_at, last_used_at}`，最后用的排前。`last_used_at` 在第一次用之前是 null，最多每分钟记一次；`agent` 是智能体登记时自己报的名字，是外面来的文字。`POST /api/muse/agent-connections/<id>/disconnect` 断开本人自己的一条连接，回 `{id, agent}`：它的凭据从下一次请求起就被拒绝，再断一次回的一样。不存在的编号和别人的连接都回 404 `not_found`。POST 要带公开地址的 `Origin`，每人每分钟最多 30 次（429 `rate_limited`）。带了 `Authorization` 头的请求不受理：头里不是登录回 401，是登录也回 403 `browser_only`。门关着的时候两个地址都回 503 `mcp_not_configured`。任何回答里都没有凭据或摘要。
+**看连接、断开连接**（`agent-connections.mjs`）。管理台用本人的登录 Cookie 调用 `GET /api/muse/agent-connections`，返回 `{items, mcp_url}`。每条有效连接有 `{id, agent, connected_at, last_used_at, scope}`，最近用过的排在前面。`scope` 取自本人对这条连接的授权，工具可用性发生变化时授权范围不变。`agent` 是客户端登记的名称。`last_used_at` 在第一次使用前为 null，最多每分钟更新一次。`POST /api/muse/agent-connections/<id>/disconnect` 断开本人的一条连接，返回 `{id, agent}`，重复断开返回相同结果。这条连接的凭据从下一次请求起失效。编号不存在或属于他人时都返回 404 `not_found`。POST 要求提供公开地址的 `Origin`，每人每分钟最多请求 30 次（429 `rate_limited`）。请求带 `Authorization` 头时，登录无效返回 401，登录有效返回 403 `browser_only`。MCP 未启用时两个接口都返回 503 `mcp_not_configured`。响应均不含凭据或摘要。
 
-**门**（`gen-mcp.mjs`）：MCP 的 Streamable HTTP，在登录检查之前用普通 JSON 回答：不认 Cookie，没有 SSE，`GET` 和 `DELETE` 回 405，通知回 202，批量回 400。只认 `Authorization: Bearer <通行凭据>`；别的一律 401 `{code: "unauthorized", reason}`，带 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/muse/mcp", scope="gen.read"`，送了凭据的再加 `error="invalid_token"`，从不说原因。连接没有工具要的范围时回 403，带 `error="insufficient_scope"`。`Origin` 不是公开地址的回 403。两代协议都接：握手的几版 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize`；不发也不要会话号），和不握手的 `2026-07-28`（`server/discover`；`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 这几个头要和正文对得上，错误 `-32020`、`-32022`）。工具的名字、参数、说明，和服务端 `instructions` 里那段简短的工作方法，都出自这个文件，所以改它们不用发客户端。
+**门**（`gen-mcp.mjs`）：MCP 的 Streamable HTTP，在登录检查之前用普通 JSON 回答：不认 Cookie，没有 SSE，`GET` 和 `DELETE` 回 405，通知回 202，批量回 400。只认 `Authorization: Bearer <通行凭据>`；别的一律 401 `{code: "unauthorized", reason}`，带 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/muse/mcp", scope="<first enabled scope>"`，送了凭据的再加 `error="invalid_token"`，从不说原因。连接没有工具要的范围时回 403，带 `error="insufficient_scope"`。`Origin` 不是公开地址的回 403。两代协议都接：握手的几版 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize`；不发也不要会话号），和不握手的 `2026-07-28`（`server/discover`；`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 这几个头要和正文对得上，错误 `-32020`、`-32022`）。发现时只返回已启用且本人同意的工具和对应的 `instructions`。启用公司知识时，发现结果仅供当前连接使用，缓存有效期为零。
 
-工具都是只读，以连接所属账号的身份，走网页接口现成的读法（`gen-relay.mjs` 的 `read`，`credit-http.mjs` 的 `me`）。门自己没有价格、权限或账本的逻辑，也不开任何库。
+四个 `gen.read` 工具按连接所属账号调用原有读取接口（`gen-relay.mjs` 的 `read`、`credit-http.mjs` 的 `me`）。要开启两个 `knowledge.read` 工具，把 `MUSE_COMPANY_KNOWLEDGE_SOCKET` 指向[管理台私有套接字](../muse-console/README.zh.md)。网关传入已核实的账号和连接，收到答复时核对两者，交付前再查授权。私有连接不可用时返回 `knowledge_unavailable`，不返回文档。
 
 | 工具 | 回什么 |
 | --- | --- |
@@ -289,8 +289,10 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 | `gen_jobs` | 这个账号自己的任务，筛选条件同 `GET /api/muse/gen/jobs`（`state`、`kind`、`project`、`q`、`from`、`to`、`limit`、`cursor`），或已登记视频的批量形式（`kind:video`、`project_id`、逗号分隔的 `ids`）；没有 `who`。 |
 | `gen_job` | 按 `job_id` 查这个账号自己的一条任务；带 `links: true` 时每个成品多一个签名链接。别人的任务读出来是 `not_found`。 |
 | `account_balance` | `{balance, quota}`：`GET /api/muse/credit/me` 的余额，和 `GET /api/muse/gen/quota` 的生成额度。 |
+| `company_knowledge_search` | 查全员可见文档。用 `skills:true` 查看方法、简介和版本。翻页时沿用原筛选，把 `docsNext` 填到 `doc_from`，把 `docsSha256` 填到 `expected_docs_sha256`。 |
+| `company_knowledge_read` | 按选中的 `page` 读正文。读专业方法时传 `expected_skill` 和 `expected_sha256`。续读时把 `more` 填到 `from`，保持相同摘要。遇 `knowledge_changed` 时丢弃已取部分，重新查找。 |
 
-工具里的拒绝是带 `isError: true` 和 `structuredContent: {code, reason}` 的结果；不认识的工具是 JSON-RPC `-32602`。每条连接每分钟最多 120 次工具调用（`rate_limited`），请求正文最大 256 KiB，出错时日志里只有 `[muse-mcp]` 加一个代码。提交生成、花钱、知识库都还没有放到这个门后面。
+工具里的拒绝是带 `isError: true` 和 `structuredContent: {code, reason}` 的结果；不认识的工具是 JSON-RPC `-32602`。每条连接每分钟最多 120 次工具调用（`rate_limited`），请求正文最大 256 KiB，出错时日志里只有 `[muse-mcp]` 加一个代码。这些工具不能提交生成任务、花钱或编辑文档。
 
 ## Release inputs
 

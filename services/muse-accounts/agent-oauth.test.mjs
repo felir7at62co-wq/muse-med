@@ -9,20 +9,21 @@ import {createAgentOAuth,doorChallenge,redirectTarget} from './agent-oauth.mjs';
 const origin='https://muse.test',resource=origin+'/api/muse/mcp',callback='http://127.0.0.1:43110/callback';
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const unescape=s=>s.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>');
+const reviewOf=page=>/name="review" value="([A-Za-z0-9_-]{43})"/.exec(page.text)?.[1];
 const pkce=()=>{const verifier=randomBytes(32).toString('base64url');return {verifier,challenge:createHash('sha256').update(verifier).digest('base64url')};};
 
 // The sign-in routes behind a real HTTP server, with the gateway's helpers replaced by small ones: a browser is signed in
 // when its `sid` cookie names a person; ann has a Feishu identity, pat signed up with a password and has none.
-async function fixture(t,{feishuEnabled=true,rateLimits={}}={}){
+async function fixture(t,{feishuEnabled=true,rateLimits={},scopes}={}){
  const clock={ms:1_797_000_000_000},now=()=>clock.ms;
  const people=new Map([['ann',{id:'ann',username:'ann<b>',revision:1,disabled:false,feishuIdentities:[{appId:'cli_test',openId:'ou_ann'}]}],['pat',{id:'pat',username:'pat',revision:1,disabled:false,feishuIdentities:[]}]]);
  const accounts={get:id=>people.get(id)},access=createAgentAccessStore(new DatabaseSync(':memory:'),{now});
- const session=req=>{const account=people.get(/(?:^|;\s*)sid=(\w+)/.exec(req.headers.cookie??'')?.[1]);return account&&!account.disabled?{account}:null;};
+ const session=req=>{const account=people.get(/(?:^|;\s*)sid=(\w+)/.exec(req.headers.cookie??'')?.[1]);return account&&!account.disabled?{account,token:req.headers.cookie}:null;};
  const reply=(res,status,text='',extra={})=>{res.writeHead(status,{'cache-control':'no-store',...extra});res.end(text);};
  const form=async(req,max=8192)=>{let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(Error('too large'),{status:413});chunks.push(chunk);}return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));};
  const counts=new Map(),rate=(req,type,limit)=>{counts.set(type,(counts.get(type)??0)+1);return counts.get(type)<=(rateLimits[type]??limit);};
  const oauth=createAgentOAuth({access,accounts,publicOrigin:origin,session,originOK:(req,required=false)=>req.headers.origin?req.headers.origin===origin:!required,rate,form,reply,
-  page:(title,body)=>`<!doctype html><title>${escape(title)}</title>${body}`,escape,feishuEnabled,now});
+  page:(title,body)=>`<!doctype html><title>${escape(title)}</title>${body}`,escape,feishuEnabled,now,scopes});
  const server=http.createServer(async(req,res)=>{if(!await oauth.handle(req,res,new URL(req.url,origin).pathname)){res.writeHead(404);res.end('not ours');}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
@@ -40,7 +41,10 @@ async function fixture(t,{feishuEnabled=true,rateLimits={}}={}){
  const authorizeUrl=(client,proof,extra={})=>'/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:client.client_id,redirect_uri:callback,state:'st-1',code_challenge:proof.challenge,code_challenge_method:'S256',resource,scope:'gen.read',...extra});
  // Open the agent's address in a browser and follow our own forward to the page that waits for the person.
  const open=async(client,proof,extra)=>{const first=await call(authorizeUrl(client,proof,extra)),next=forwarded(first);assert.equal(first.status,200);assert.match(next,/^\/oauth\/authorize\?request=[A-Za-z0-9_-]{43}$/);return next.slice(next.indexOf('=')+1);};
- const decide=(id,decision,{who='ann',headers={origin}}={})=>post('/oauth/authorize',{request:id,decision},{who,headers});
+ const decide=async(id,decision,{who='ann',headers={origin},page}={})=>{
+  const review=reviewOf(page??await call('/oauth/authorize?request='+id,{who}));
+  return post('/oauth/authorize',{request:id,review,decision},{who,headers});
+ };
  // The whole way to an authorization code: register, open, allow.
  const allowed=async(who='ann')=>{const client=(await register()).json,proof=pkce(),id=await open(client,proof),page=await decide(id,'allow',{who}),back=new URL(forwarded(page));return {client,proof,code:back.searchParams.get('code'),back};};
  const trade=(client,proof,code,extra={})=>post('/oauth/token',{grant_type:'authorization_code',code,client_id:client.client_id,redirect_uri:callback,code_verifier:proof.verifier,resource,...extra});
@@ -123,10 +127,16 @@ test('a person signs in with Feishu, allows the agent, and the agent trades its 
  assert.ok(ask.text.includes('<strong>127.0.0.1:43110</strong>')&&ask.text.includes('你这台电脑上的程序'));
  assert.ok(ask.text.includes('ann&lt;b&gt;')&&ask.text.includes('查看模型和价格'));
  assert.ok(ask.text.includes(`<input type="hidden" name="request" value="${id}">`)&&ask.text.includes('value="allow"')&&ask.text.includes('value="deny"'));
- const page=await f.decide(id,'allow');
+ assert.equal(ask.headers.get('referrer-policy'),'strict-origin');
+ assert.equal(anonymous.headers.get('referrer-policy'),'no-referrer');
+ assert.match(ask.headers.get('content-security-policy'),/form-action 'self'/);
+ const page=await f.decide(id,'allow',{page:ask});
+ assert.equal(page.headers.get('referrer-policy'),'no-referrer');
  assert.equal(page.status,200);
  const back=new URL(f.forwarded(page));
  assert.equal(back.origin+back.pathname,callback);assert.equal(back.searchParams.get('state'),'st-1');assert.equal(back.searchParams.get('iss'),origin);
+ assert.deepEqual([...back.searchParams.keys()].sort(),['code','iss','state']);
+ assert.ok(!page.text.includes(id)&&!page.text.includes(reviewOf(ask)));
  const code=back.searchParams.get('code');assert.match(code,/^[A-Za-z0-9_-]{43}$/);
  const traded=await f.trade(client,proof,code);
  assert.equal(traded.status,200);assert.equal(traded.headers.get('cache-control'),'no-store');
@@ -182,6 +192,36 @@ test('a request the agent got wrong goes back to the agent with the reason',asyn
   assert.equal(back.searchParams.has('state'),false);
   assert.equal((await f.trade(client,proof,back.searchParams.get('code'),{resource:undefined})).json.scope,'gen.read');
  }
+});
+
+test('the browser must answer the displayed form once with the same sign-in and a first-party Origin',async t=>{
+ const f=await fixture(t),client=(await f.register()).json,open=()=>f.open(client,pkce());
+ f.people.set('other',{...f.people.get('ann'),id:'other'});
+ const display=async id=>f.call('/oauth/authorize?request='+id,{who:'ann'});
+ const send=(id,review,who='ann',headers={origin})=>f.post('/oauth/authorize',{request:id,review,decision:'allow'},{who,headers});
+ assert.equal((await send(await open(),undefined)).status,403);
+ for(const change of ['account','login','revision','reload','missing']){
+  const id=await open(),page=await display(id);
+  const review=reviewOf(page);assert.ok(review);
+  if(change==='reload')await display(id);
+  if(change==='revision')f.people.get('ann').revision++;
+  const result=await send(id,change==='missing'?undefined:review,change==='account'?'other':'ann',change==='login'?{origin,cookie:'sid=ann; rotated=yes'}:{origin});
+  assert.equal(result.status,403,change);assert.equal(f.forwarded(result),'');
+  assert.equal((await send(id,review)).status,410);
+ }
+ const id=await open(),page=await display(id),review=reviewOf(page);
+ for(const headers of [{},{origin:'null'},{origin:'https://other.test'}])
+  assert.equal((await send(id,review,'ann',headers)).status,403);
+ const refused=await f.decide(id,'deny',{page}),back=new URL(f.forwarded(refused));
+ assert.equal(refused.headers.get('referrer-policy'),'no-referrer');
+ assert.deepEqual([...back.searchParams.keys()].sort(),['error','iss','state']);
+ assert.equal(back.searchParams.get('error'),'access_denied');
+ assert.ok(!refused.text.includes(review)&&!refused.text.includes(id));
+ assert.equal((await send(id,review)).status,410);
+ const late=await open(),last=await display(late);
+ f.clock.ms+=600000;
+ assert.equal((await send(late,reviewOf(last))).status,410);
+ for(const account of f.people.values())assert.deepEqual(f.access.list(account),[]);
 });
 
 test('only the person, on our page, in time, answers once',async t=>{
@@ -256,4 +296,62 @@ test('nothing here reads an Authorization header, and no answer or page carries 
  assert.equal(renewed.status,200);
  const signedIn=await f.call('/oauth/authorize?request='+await f.open(a.client,a.proof),{headers:{authorization:'Bearer '+traded.access_token}});
  assert.match(signedIn.text,/请先用飞书登录/,'an agent credential is not a browser sign-in');
+});
+
+test('an enabled knowledge scope is advertised but never substitutes for a missing request or expands an existing connection',async t=>{
+ const scopes=['gen.read','knowledge.read'],f=await fixture(t,{scopes});
+ const client=(await f.register()).json;
+ assert.equal(client.scope,scopes.join(' '));
+ for(const path of ['/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource/api/muse/mcp'])
+  assert.deepEqual((await f.call(path)).json.scopes_supported,scopes);
+ for(const scope of [undefined,'unknown','gen.read']){
+  const proof=pkce(),fields=new URLSearchParams(f.authorizeUrl(client,proof).split('?')[1]);
+  if(scope)fields.set('scope',scope);else fields.delete('scope');
+  const request=f.forwarded(await f.call('/oauth/authorize?'+fields)).split('=')[1];
+  const prompt=await f.call('/oauth/authorize?request='+request,{who:'ann'});
+  assert.doesNotMatch(prompt.text,/全员可见/);
+  const allowed=await f.post('/oauth/authorize',{request,review:reviewOf(prompt),decision:'allow',scope:'knowledge.read'},{who:'ann',headers:{origin}});
+  const code=new URL(f.forwarded(allowed)).searchParams.get('code');
+  const pair=(await f.trade(client,proof,code,{scope:'knowledge.read'})).json;
+  assert.equal(pair.scope,'gen.read');
+  const renewed=await f.post('/oauth/token',{grant_type:'refresh_token',refresh_token:pair.refresh_token,client_id:client.client_id,scope:'knowledge.read'});
+  assert.equal(renewed.json.scope,'gen.read');
+ }
+});
+
+test('knowledge consent belongs to the displayed request, person and sign-in; denial and changed pages grant nothing',async t=>{
+ const f=await fixture(t,{scopes:['gen.read','knowledge.read']}),client=(await f.register()).json;
+ f.people.set('other',{...f.people.get('ann'),id:'other'});
+ const open=()=>f.open(client,pkce(),{scope:'knowledge.read'});
+ const display=async id=>{
+  const response=await f.call('/oauth/authorize?request='+id,{who:'ann'});
+  assert.match(response.text,/允许读取公司知识/);assert.match(response.text,/我的电脑/);
+  assert.doesNotMatch(response.text,/余额和额度/);
+  return reviewOf(response);
+ };
+ const post=(request,review,who='ann')=>f.post('/oauth/authorize',{request,review,decision:'allow'},{who,headers:{origin}});
+ assert.equal((await post(await open(),'never-displayed')).status,403);
+ const first=await open(),nonce=await display(first);
+ assert.equal((await post(first,nonce,'other')).status,403);
+ assert.equal((await post(first,nonce)).status,410);
+ const second=await open(),prior=await display(second);
+ await display(second);
+ assert.equal((await post(second,prior)).status,403);
+ const third=await open(),n=await display(third);
+ f.people.get('ann').revision++;
+ assert.equal((await post(third,n)).status,403);
+ const last=await open();await display(last);
+ assert.equal(new URL(f.forwarded(await f.decide(last,'deny'))).searchParams.get('error'),'access_denied');
+ assert.deepEqual(f.access.list(f.people.get('ann')),[]);
+ assert.deepEqual(f.access.list(f.people.get('other')),[]);
+});
+
+test('a knowledge-only service requires an explicit request and a generation-only service cannot grant knowledge',async t=>{
+ for(const [enabled,asked] of [['knowledge.read',''],['knowledge.read','gen.read'],['gen.read','knowledge.read']]){
+  const f=await fixture(t,{scopes:[enabled]}),client=(await f.register()).json;
+  assert.equal(client.scope,enabled);
+  const response=await f.call(f.authorizeUrl(client,pkce(),{scope:asked}));
+  assert.equal(response.status,303);
+  assert.equal(new URL(response.headers.get('location')).searchParams.get('error'),'invalid_scope');
+ }
 });

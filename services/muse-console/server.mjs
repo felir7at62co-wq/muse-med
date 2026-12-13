@@ -67,6 +67,7 @@ import {writeExamGuardFile} from './exam-guard.mjs';
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
+import {createCompanyKnowledgeHandler,listenCompanyKnowledge} from './company-knowledge.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -2331,6 +2332,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
+ // Only the local socket owns these reads. The public HTTP router never receives a caller-supplied identity.
+ handle.openCompanyKnowledge=()=>config.companyKnowledgeSocket?listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
+  handler:createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()})}):null;
  return handle;
 }
 
@@ -2410,6 +2414,7 @@ async function main(){
  };
  const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,production,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
  const server=createServer(app);
+ const knowledgeSocket=await app.openCompanyKnowledge();
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(config.candidates===false||!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
  const tick=()=>{try{
@@ -2430,7 +2435,21 @@ async function main(){
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000),setInterval(knowledgeCheck,60_000)];
  viewers();holds();tick();sync();watcher.check();knowledgeCheck();collector?.start();candidates();reconcile();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
- const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
+ let stopping=false;
+ const stop=async()=>{
+  if(stopping)return;
+  stopping=true;
+  for(const timer of timers)clearInterval(timer);
+  live.close();collector?.stop();server.close();server.closeAllConnections();
+  if(knowledgeSocket)await knowledgeSocket.close();
+  feishuJournal?.close();db?.close();state.close();
+  setTimeout(()=>process.exit(process.exitCode??0),2000).unref();
+ };
+ if(knowledgeSocket)server.once('error',error=>{
+  process.exitCode=1;
+  console.error(JSON.stringify({level:'fatal',code:error.code??'listen_failed'}));
+  void stop();
+ });
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 
