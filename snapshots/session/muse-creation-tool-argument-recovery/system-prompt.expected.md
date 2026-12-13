@@ -1639,6 +1639,17 @@ interface ToolArgsMap {
     /** With action wait: optional owned job to watch for new output or settlement. */
     job_id?: string;
   } & Record<string, JsonValue>;
+  /** 从当前有权读取的原视频第一条音轨提取一个原声片段，返回可回听的 WAV、来源版本、实际声音起止和摘要。仅供回听，未听到；不调用 ASR 或音频模型，不发出付费请求，也不判定声源、次数或因果。 */
+  video_audio_clip: {
+    /** 原视频路径。 */
+    file_path: string;
+    /** 原片时间轴开始秒数，包含该时刻；须非负。 */
+    start_seconds: number;
+    /** 原片时间轴结束秒数，不含该时刻；范围须在片内且不超过 30 秒。 */
+    end_seconds: number;
+    /** 已知的来源版本；提供时须与当前原片一致。 */
+    source_version?: string;
+  } & Record<string, JsonValue>;
   /** View a local video as timestamp-labelled image grids. Defaults to a nine-cell overview; use columns=3, rows=2 for six cells. Returns actual overview images, ordered cell timecodes, unviewed cut candidates and a saved manifest. Extra frames form further pages. Use video_inspect at a doubtful cell timecode for a larger frame. Overview thumbnails do not establish detailed or continuous coverage. */
   video_contact_sheet: {
     /** Local source video in the current Session filesystem. */
@@ -3822,6 +3833,26 @@ interface ToolOutputMap {
       message: string;
       wakeAt?: number;
       jobId?: string;
+    };
+  };
+  video_audio_clip: {
+    status: "replay_only";
+    listening_verified: boolean;
+    paid_request: boolean;
+    source_path: string;
+    source_version: string;
+    requested_start_seconds: number;
+    requested_end_seconds: number;
+    audio_start_seconds: number;
+    audio_end_seconds: number;
+    duration_seconds: number;
+    sample_rate: number;
+    channels: number;
+    sha256: string;
+    wav: {
+      attachmentId: string;
+      name: string;
+      bytes: number;
     };
   };
   video_contact_sheet: {

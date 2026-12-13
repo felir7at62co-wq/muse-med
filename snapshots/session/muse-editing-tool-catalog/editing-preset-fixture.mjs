@@ -62,6 +62,8 @@ export async function apply(ctx, config) {
       source = source.replace("'@deepseek-ai/dsh-desktop-host/file-history'",
         JSON.stringify(new URL('./file-history.mjs', import.meta.url).href))
       if (presetId === 'short-drama') {
+        source = source.replace("'@deepseek-ai/dsh-desktop-host/bot-trash'",
+          JSON.stringify(new URL('./bot-trash.mjs', import.meta.url).href))
         source = source.replace("'@deepseek-ai/dsh-desktop-host/short-drama-guidance'",
           JSON.stringify(new URL('../muse-short-drama-draft-ending/short-drama-guidance.mjs', import.meta.url).href))
         source = source.replace("'@deepseek-ai/dsh-desktop-host/editing-policy'",
