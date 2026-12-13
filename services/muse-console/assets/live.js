@@ -212,6 +212,13 @@
     if(accessChanged||incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset')||confirmation&&!canConfirm(incoming,confirmation))dismissConfirmations();
     if(accessChanged)document.title=incoming.dataset.workbenchTitle;
    }
+   const dialog=region.name==='wb'?document.querySelector('.wveil[aria-labelledby="wconfirm"][data-quote-inputs]'):null;
+   if(dialog){
+    const form=dialog.querySelector('form[method="post"] input[name="op"][value="generate"]')?.form;
+    const shot=form?.querySelector('input[name="shot"]')?.value;
+    const card=shot?[...incoming.querySelectorAll('article.vc')].find(item=>item.dataset.key===shot):null;
+    if(form&&card?.dataset.quoteInputs!==dialog.dataset.quoteInputs){dialog.setAttribute('data-quote-stale','');durationChanged(form);}
+   }
    if(accessChanged||incoming.hasAttribute('data-live-reset')&&!region.el.hasAttribute('data-live-reset'))reset(region.el,accessChanged?null:region.el.querySelector('[data-key="workbench-head"]'));
    if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
    else morph(region.el,incoming);
@@ -304,11 +311,17 @@
   return !select||select.value===[...select.options].find(option=>option.defaultSelected)?.value;
  }
  function durationChanged(form){
-  const dialog=form.closest('.wveil[aria-labelledby="wconfirm"]'),changed=!quotedDuration(form);
+  const dialog=form.closest('.wveil[aria-labelledby="wconfirm"]'),changed=!quotedDuration(form),stale=changed||dialog.hasAttribute('data-quote-stale');
   let notice=dialog.querySelector('[data-quote-notice]');
-  if(changed&&!notice){notice=document.createElement('p');notice.className='wwhy';notice.dataset.quoteNotice='';notice.setAttribute('role','alert');notice.textContent='时长已更改，显示的费用尚未更新，请先查看费用';dialog.querySelector('.acts').before(notice);}
-  if(notice)notice.hidden=!changed;
-  for(const button of form.querySelectorAll('button'))button.disabled=changed||form.getAttribute('aria-busy')==='true';
+  if(stale&&!notice){notice=document.createElement('p');notice.className='wwhy';notice.dataset.quoteNotice='';notice.setAttribute('role','alert');dialog.querySelector('.acts').before(notice);}
+  if(notice){notice.hidden=!stale;notice.textContent=dialog.hasAttribute('data-quote-stale')?'出片参数已更改，请重新查看费用':'时长已更改，请先查看费用';}
+  for(const cell of dialog.querySelectorAll('[data-quote-price]'))cell.hidden=stale;
+  for(const cell of dialog.querySelectorAll('[data-quote-pending]'))cell.hidden=!stale;
+  for(const button of form.querySelectorAll('button')){
+   button.dataset.quoteLabel??=button.textContent;
+   button.textContent=stale?'待重新报价':button.dataset.quoteLabel;
+   button.disabled=stale||form.getAttribute('aria-busy')==='true';
+  }
   return changed;
  }
  document.addEventListener('change',event=>{
@@ -355,6 +368,15 @@
    }
   }finally{checking=false;form.removeAttribute('aria-busy');}
  },true);
+ // Browsers can restore a picker without a change event, including after pageshow is dispatched.
+ function reconcileQuote(){
+  const form=document.querySelector('.wveil[aria-labelledby="wconfirm"] form[method="post"] input[name="op"][value="generate"]')?.form;
+  if(form)durationChanged(form);
+ }
+ function restoredQuote(){reconcileQuote();setTimeout(reconcileQuote,0);}
+ window.addEventListener('pageshow',restoredQuote);
+ window.addEventListener('popstate',restoredQuote);
+ reconcileQuote();
  // A page out of sight for half a minute gives its stream back and catches up when it is looked at again.
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden){hiddenAt=Date.now();setTimeout(()=>{if(document.hidden&&hiddenAt!==null&&Date.now()-hiddenAt>=29_000){stream?.close();stream=null;}},30_000);return;}

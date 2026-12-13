@@ -327,7 +327,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
  const app=await serve();
  try{
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
-  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt">¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
+  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt" data-quote-price>¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
   assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console',assets:[]},'a clip asked for in the console records its resolved assets');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
@@ -398,8 +398,8 @@ test('an explicit supported duration is priced and submitted unchanged without r
   assert.match(html,/<option value="8" selected>8 秒<\/option>/);
   assert.match(html,/<dt>模型支持<\/dt><dd>4、8、12、15 秒（整数）<\/dd>/);
   assert.equal(episode.shots[3].seconds,6.1);
-  assert.match(html,/预计费用<\/dt><dd class="amt">¥3.48<\/dd>/);
-  assert.match(html,/费用上限<\/dt><dd class="amt">¥3.83<\/dd>/);
+  assert.match(html,/预计费用<\/dt><dd class="amt" data-quote-price>¥3.48<\/dd>/);
+  assert.match(html,/费用上限<\/dt><dd class="amt" data-quote-price>¥3.83<\/dd>/);
   await app.post('c',fields);
   assert.deepEqual(quotes.map(job=>job.duration_sec),[8,8]);
   assert.equal(sent.length,1);
@@ -819,7 +819,7 @@ test('explicit free and known-price confirmations keep their amounts and duplica
    app.videoProjects.quote=async()=>({model:MODEL,...price});
    const {html,fields}=await confirmation(app),received=[],jobs=new Map();
    assert.match(html,price.fen===0?/免费 · ¥0\.00/:/预计费用/);
-   if(price.cap_fen!=null)assert.match(html,new RegExp('费用上限</dt><dd class="amt">¥'+(price.cap_fen/100).toFixed(2).replace('.','\\.')));
+   if(price.cap_fen!=null)assert.match(html,new RegExp('费用上限</dt><dd class="amt" data-quote-price>¥'+(price.cap_fen/100).toFixed(2).replace('.','\\.')));
    app.videoProjects.submit=async(cookie,job)=>{received.push(structuredClone(job));if(!jobs.has(job.request_id))jobs.set(job.request_id,{job_id:'gj_'+hex(9),state:'queued'});return jobs.get(job.request_id);};
    const replies=await Promise.all([app.post('c',{...fields,expected_quote_fen:'0',cap_fen:'0'}),app.post('c',fields)]);
    assert.ok(replies.every(reply=>reply.status===303));assert.equal(jobs.size,1);

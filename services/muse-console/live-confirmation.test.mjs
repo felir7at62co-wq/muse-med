@@ -7,11 +7,12 @@ import {workbenchBody} from './pages/video-workbench.mjs';
 
 const script=readFileSync(new URL('./assets/live.js',import.meta.url),'utf8');
 const model='doubao-seedance-2-0-260128',shot='sh_0000000000000001';
-function body({csrf='synthetic-token',visible=true,editable=true,context='same-account'}={}){
- const project={id:'pj_0000000000000001',owner:editable?'synthetic-viewer':'someone-else',members:[],ratio:'9:16',defaults:{model,seconds:5,resolution:'720p'},episodes:[{id:'ep_0000000000000001',number:1,shots:1,done:0,making:0,failed:0,seconds:6.1}]};
- const episode={id:project.episodes[0].id,number:1,shots:[{id:shot,rev:1,prompt:'Synthetic scene',seconds:6.1,assets:[],params:{},chosen_clip:null}]};
- const html=workbenchBody({base:'/console',name:'Synthetic project',tab:'video',projectVisible:visible,csrf,viewer:'synthetic-viewer',project,episode,clips:[],assets:new Map(),thumbs:new Map(),now:1,
-  confirm:{shot,job:{model,resolution:'720p',ratio:'9:16',duration_sec:5,refs:[]},durations:[4,5,6,7,8,9,10,11,12,13,14,15],requestedSeconds:5,durationLimit:'4–15 秒，整数',quote:{fen:596,cap_fen:656},requestId:'wb-'+'a'.repeat(24)}});
+function body({csrf='synthetic-token',visible=true,editable=true,context='same-account',generationModel=model,revision=1,version=1,reference='synthetic/ref-1',preview='https://synthetic.invalid/first.jpg',quote={fen:596,cap_fen:656},requestId='wb-'+'a'.repeat(24)}={}){
+ const project={id:'pj_0000000000000001',owner:editable?'synthetic-viewer':'someone-else',members:[],ratio:'9:16',defaults:{model:generationModel,seconds:5,resolution:'720p'},episodes:[{id:'ep_0000000000000001',number:1,shots:1,done:0,making:0,failed:0,seconds:6.1}]};
+ const episode={id:project.episodes[0].id,number:1,shots:[{id:shot,rev:revision,prompt:'Synthetic scene',seconds:6.1,assets:[{asset:'Synthetic actor',version:null}],params:{},chosen_clip:null}]};
+ const assets=new Map([['Synthetic actor',{id:'synthetic-card',account:'synthetic-viewer',category:'character',picked:version,versions:version===null?[]:[{n:version,state:'done',ref:reference}]}]]);
+ const html=workbenchBody({base:'/console',name:'Synthetic project',tab:'video',projectVisible:visible,csrf,viewer:'synthetic-viewer',project,episode,clips:[],thumbs:new Map([[reference,{url:preview}]]),now:1,
+  assets,confirm:{shot,job:{model:generationModel,resolution:'720p',ratio:'9:16',duration_sec:5,refs:[]},durations:[4,5,6,7,8,9,10,11,12,13,14,15],requestedSeconds:5,durationLimit:'4–15 秒，整数',quote,requestId}});
  return html.replace('data-live-part="wb"','data-live-part="wb"'+(context===null?'':' data-live-context="'+context+'"'));
 }
 function client(t){
@@ -30,6 +31,14 @@ function client(t){
  const form=()=>confirmation()?.querySelector('form[method="post"]');
  const choice=()=>confirmation()?.querySelector('select[name="seconds"]');
  return {document,window,requests,confirmation,form,choice,submits:()=>submits,
+  restore(value,event,{late=false}={}){
+   if(!late)choice().value=value;
+   window.dispatchEvent(new window.Event(event));
+   if(late)choice().value=value;
+  },
+  settleRestoration(){
+   for(const [id,item]of timers)if(item.ms===0){timers.delete(id);item.fn();}
+  },
   async refresh(html=body()){
    document.dispatchEvent(new window.CustomEvent('muse:changed',{detail:'video'}));
    const entry=[...timers].find(([,item])=>item.fn.name==='refresh');assert.ok(entry);timers.delete(entry[0]);
@@ -62,6 +71,9 @@ test('an unchanged paid confirmation checks the current write token before one f
 test('a changed duration cannot confirm the previous quote and asks to read its fee first',async t=>{
  const page=client(t);page.select('8');
  assert.equal(page.form().querySelector('button').disabled,true);assert.match(page.confirmation().textContent,/先查看费用/);
+ assert.equal(page.form().querySelector('button').textContent,'待重新报价');
+ assert.ok([...page.confirmation().querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));
+ assert.ok([...page.confirmation().querySelectorAll('[data-quote-pending]')].every(cell=>!cell.hidden));
  page.submit();await setImmediate();assert.equal(page.requests.length,0);assert.equal(page.submits(),0);assert.equal(page.choice().value,'8');
 });
 
@@ -72,5 +84,74 @@ test('a duration changed during the final region check cannot submit the old quo
 
 test('returning to the quoted duration keeps the original fee and permits its checked confirmation',async t=>{
  const page=client(t);page.select('8');page.select('5');assert.equal(page.form().querySelector('button').disabled,false);
+ assert.equal(page.form().querySelector('button').textContent,'确认');
+ assert.ok([...page.confirmation().querySelectorAll('[data-quote-price]')].every(cell=>!cell.hidden));
+ assert.ok([...page.confirmation().querySelectorAll('[data-quote-pending]')].every(cell=>cell.hidden));
  page.submit();await page.answer();assert.equal(page.submits(),1);assert.match(page.confirmation().textContent,/¥5\.96/);
+});
+
+for(const [name,options]of [['model changed',{generationModel:'doubao-seedance-2-5-260628'}],['asset version changed',{version:2}],['same version picture changed',{reference:'synthetic/ref-2'}],['asset unavailable',{version:null}],['shot revision changed',{revision:2}]])test(name+' invalidates visible prices while retaining the original confirmation and repricing action',async t=>{
+ const page=client(t),original=page.confirmation(),request=page.form().querySelector('[name="request_id"]').value;page.select('8');await page.refresh(body(options));
+ assert.equal(page.confirmation(),original);assert.equal(page.submits(),0);assert.equal(page.requests.length,1);
+ assert.ok([...original.querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));
+ assert.equal(page.form().querySelector('[name="request_id"]').value,request);
+ assert.equal(page.form().querySelector('button').disabled,true);assert.equal(page.form().querySelector('button').textContent,'待重新报价');
+ assert.equal(original.querySelector('[name="requote"]').disabled,false);assert.equal(page.choice().value,'8');
+});
+
+test('refreshing a signed preview URL preserves the same known quotation',async t=>{
+ const page=client(t),dialog=page.confirmation();await page.refresh(body({preview:'https://synthetic.invalid/refreshed.jpg'}));
+ assert.equal(page.confirmation(),dialog);assert.equal(page.form().querySelector('button').disabled,false);
+ assert.match(dialog.querySelector('.amt').textContent,/¥5\.96/);assert.equal(page.submits(),0);
+});
+
+test('an unknown or unusable quote renders a pending fee without a generation form',()=>{
+ for(const options of [{quote:null},{requestId:null}]){
+  const dom=new JSDOM(body(options)),dialog=dom.window.document.querySelector('.wveil');
+  assert.equal(dialog.querySelector('form[method="post"]'),null);
+  assert.ok([...dialog.querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));
+  assert.ok([...dialog.querySelectorAll('[data-quote-pending]')].every(cell=>!cell.hidden));dom.window.close();
+ }
+});
+
+test('recorded confirmation displays separate current, expired and restored quote states',t=>{
+ const page=client(t),states=[];
+ for(const seconds of ['5','8','5']){
+  page.select(seconds);const dialog=page.confirmation();states.push({seconds,prices:[...dialog.querySelectorAll('[data-quote-price]')].filter(cell=>!cell.hidden).map(cell=>cell.textContent),
+   pending:[...dialog.querySelectorAll('[data-quote-pending]')].filter(cell=>!cell.hidden).map(cell=>cell.textContent),button:page.form().querySelector('button').textContent,disabled:page.form().querySelector('button').disabled});
+ }
+ assert.deepEqual(states,JSON.parse(readFileSync(new URL('./test/workbench-quote-states.json',import.meta.url),'utf8')));
+});
+
+
+for(const event of ['pageshow','popstate'])for(const late of [false,true])test(event+' reconciles browser-restored seconds '+(late?'after':'before')+' the lifecycle event without requesting a new quote',t=>{
+ const page=client(t),dialog=page.confirmation(),request=page.form().querySelector('[name="request_id"]').value;
+ page.restore('8',event,{late});page.settleRestoration();
+ assert.equal(page.choice().value,'8');assert.equal(page.form().querySelector('button').disabled,true);
+ assert.equal(page.form().querySelector('button').textContent,'待重新报价');
+ assert.ok([...dialog.querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));
+ assert.ok([...dialog.querySelectorAll('[data-quote-pending]')].every(cell=>!cell.hidden));
+ assert.equal(page.requests.length,0);assert.equal(page.submits(),0);
+ assert.equal(page.form().querySelector('[name="request_id"]').value,request);
+ page.restore('5',event,{late});page.settleRestoration();
+ assert.equal(page.form().querySelector('button').disabled,false);assert.equal(page.form().querySelector('button').textContent,'确认');
+ assert.ok([...dialog.querySelectorAll('[data-quote-price]')].every(cell=>!cell.hidden));
+ assert.equal(page.requests.length,0);
+});
+
+test('history restoration cannot revive a confirmation invalidated by changed source inputs',async t=>{
+ const page=client(t);await page.refresh(body({version:2}));
+ page.restore('5','pageshow');page.settleRestoration();
+ assert.equal(page.form().querySelector('button').disabled,true);
+ assert.ok([...page.confirmation().querySelectorAll('[data-quote-price]')].every(cell=>cell.hidden));
+ assert.equal(page.requests.length,1);assert.equal(page.submits(),0);
+});
+
+test('history restoration preserves an in-flight confirmation check and never relabels an original receipt',t=>{
+ const page=client(t),form=page.form();form.setAttribute('aria-busy','true');
+ page.restore('5','popstate');page.settleRestoration();
+ assert.equal(form.querySelector('button').disabled,true);
+ const dialog=page.confirmation();dialog.setAttribute('aria-labelledby','wreceipt');form.querySelector('button').textContent='核对原单';
+ const before=dialog.outerHTML;page.window.dispatchEvent(new page.window.Event('pageshow'));page.settleRestoration();
+ assert.equal(dialog.outerHTML,before);assert.equal(page.requests.length,0);assert.equal(page.submits(),0);
 });

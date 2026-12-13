@@ -9,6 +9,7 @@
  * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open by their
  * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
  */
+import {createHash} from 'node:crypto';
 import {escape,seg,number} from '../html.mjs';
 import {whoText,MUSE} from '../who.mjs';
 import {projectHref} from './projects.mjs';
@@ -160,7 +161,18 @@ ${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHt
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${escape(label)}</div>`;
  }).join('');
  const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats||(shown?'<div class="mat"><b>未记录资产图片</b></div>':'')}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
- return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
+ return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}" data-quote-inputs="${quoteInputs(data,shot)}">${left}${middle}${right}</article>`;
+}
+
+// Display invalidation only: exclude signed preview URLs and generation progress from the comparison.
+function quoteInputs({project,assets},shot){
+ const params={...project.defaults??{},...shot.params??{}};
+ const references=(shot.assets??[]).map(use=>{
+  const item=assets.get(use.asset);
+  return [use.asset,use.version??null,item?.id??null,item?.account??null,item?.category??null,assetVersion(item,use.version)];
+ });
+ return createHash('sha256').update(JSON.stringify([project.id,project.owner,shot.rev,shot.prompt,params.model,params.resolution,
+  params.ratio??project.ratio??'9:16',params.seconds,shot.chosen_clip??null,shot.latest?.id??null,references])).digest('hex');
 }
 
 /** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
@@ -248,11 +260,11 @@ function confirmVeil(data){
  const query=`<input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="confirm" value="${shot.id}">`;
  const duration=durations.length?(formId?`<div class="wduration"><select name="seconds" form="${formId}" required aria-label="生成时长">${options}</select><button class="btn sm" type="submit" form="${formId}" name="requote" value="1">查看费用</button></div>`:`<form id="wquote-${shot.id}" class="wduration" method="get" action="${escape(base)}/workbench">${query}<select name="seconds" required aria-label="生成时长">${options}</select><button class="btn sm">${confirm.why?'重新报价':'查看费用'}</button></form>`):escape(sec(value));
  const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
-<dt>生成时长</dt><dd>${duration}</dd><dt>模型支持</dt><dd>${escape(confirm.durationLimit??'暂不可核实')}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt">${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt>费用上限</dt><dd class="amt">${fen(quote.cap_fen)}</dd>`:''}<dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+<dt>生成时长</dt><dd>${duration}</dd><dt>模型支持</dt><dd>${escape(confirm.durationLimit??'暂不可核实')}</dd><dt>参考图</dt><dd>${confirm.job.refs?.length??0} 张${references?` · ${escape(references)}`:''}</dd>${quote?`<dt data-quote-price${mayConfirm?'':' hidden'}>${quote.fen===0&&!quote.cap_fen?'本次费用':'预计费用'}</dt><dd class="amt" data-quote-price${mayConfirm?'':' hidden'}>${quote.fen===0&&!quote.cap_fen?'免费 · ':''}${fen(quote.fen)}</dd>${quote.cap_fen!=null?`<dt data-quote-price${mayConfirm?'':' hidden'}>费用上限</dt><dd class="amt" data-quote-price${mayConfirm?'':' hidden'}>${fen(quote.cap_fen)}</dd>`:''}<dt data-quote-price${mayConfirm?'':' hidden'}>扣</dt><dd data-quote-price${mayConfirm?'':' hidden'}>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}<dt data-quote-pending${mayConfirm?' hidden':''}>费用</dt><dd class="wquote-pending" data-quote-pending${mayConfirm?' hidden':''} role="status">待重新报价</dd>`;
  const form=mayConfirm?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId,formId},'确认'):'';
  const retry=confirm.why&&!durations.length?`<form method="get" action="${escape(base)}/workbench">${query}${value===undefined?'':`<input type="hidden" name="seconds" value="${escape(String(value))}">`}<button class="btn">重新读取</button></form>`:'';
  const bare=confirm.why?'':bareNote(shot,index,data.assets);
- return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${refusal?`<p class="wwhy" role="alert">${escape(refusal)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm" data-quote-inputs="${quoteInputs(data,shot)}"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${refusal?`<p class="wwhy" role="alert">${escape(refusal)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
 }
 
 // What the confirmation says when a shot goes without an asset picture: it names none, or an asset it names has none yet.
@@ -440,6 +452,8 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wconfirm h3{margin:0 0 12px;font-size:15px}.wconfirm dl{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 12px;margin:0 0 14px}.wconfirm dt{color:var(--ink2)}.wconfirm dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
+.wconfirm .acts button.go:disabled{background:var(--hover);color:var(--ink2);cursor:not-allowed}
+.wconfirm .wquote-pending{font-size:13px;line-height:20px;font-weight:500;color:var(--ink2)}
 .wduration{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.wduration select{min-width:0;max-width:100%;padding:5px;border:.5px solid var(--line2);border-radius:8px;background:var(--main);color:var(--ink);font:inherit}
 @media(pointer:coarse){.wduration select{font-size:16px}}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}

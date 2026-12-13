@@ -1,0 +1,5 @@
+[
+  {"seconds":"5","prices":["预计费用","¥5.96","费用上限","¥6.56","扣","你的额度"],"pending":[],"button":"确认","disabled":false},
+  {"seconds":"8","prices":[],"pending":["费用","待重新报价"],"button":"待重新报价","disabled":true},
+  {"seconds":"5","prices":["预计费用","¥5.96","费用上限","¥6.56","扣","你的额度"],"pending":[],"button":"确认","disabled":false}
+]
