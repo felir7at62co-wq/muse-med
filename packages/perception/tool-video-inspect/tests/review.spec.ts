@@ -148,6 +148,32 @@ function reportPath(h: Awaited<ReturnType<typeof fixture>>): string {
   return z.object({ observation_report: z.string() }).parse(JSON.parse(block.text)).observation_report
 }
 
+it('keeps decoded sampling facts separate from completion in a Loader-owned review and reads earlier tool results', async () => {
+  const h = await fixture({ loader: true, config: { reviewBatchFrames: 1 } })
+  const body = () => {
+    const block = h.results().at(-1)?.content.find(value => value.type === 'text')
+    if (block?.type !== 'text') throw Error('Missing review result')
+    return z.object({ complete: z.boolean(), sampling: z.object({
+      coverage: z.literal('decoded_samples_only'), candidates_with_decoded_time: z.number(),
+      distinct_decoded_time_count: z.number(), repeated_decoded_time_candidates: z.number(), candidates_without_decoded_time: z.number(),
+      decoded_span: z.object({ first_seconds: z.number(), last_seconds: z.number() }), largest_gap: z.unknown().nullable(),
+    }) }).parse(JSON.parse(block.text))
+  }
+  await h.run(h.call('scan'), undefined)
+  expect(body()).toMatchObject({ complete: false, sampling: { candidates_with_decoded_time: 1, distinct_decoded_time_count: 1,
+    repeated_decoded_time_candidates: 0, candidates_without_decoded_time: h.review().frames.length - 1,
+    decoded_span: { first_seconds: 0, last_seconds: 0 }, largest_gap: null } })
+  await finishReview(h)
+  expect(body()).toMatchObject({ complete: true, sampling: { coverage: 'decoded_samples_only',
+    candidates_with_decoded_time: h.review().frames.length, candidates_without_decoded_time: 0 } })
+  const block = h.results().at(-1)?.content.find(value => value.type === 'text')
+  if (block?.type !== 'text') throw Error('Missing completed review result')
+  const { sampling: _sampling, ...earlier } = z.record(z.string(), z.unknown()).parse(JSON.parse(block.text))
+  expect(h.ctx.tools.get('video_inspect')?.output.presentationMeta?.({}, JSON.stringify(earlier)))
+    .toMatchObject({ videoReviewEvidence: { observationReport: reportPath(h) } })
+  expect(JSON.parse(await readFile(reportPath(h), 'utf8'))).not.toHaveProperty('sampling')
+})
+
 type RoutedCall = { name: string; args: object }
 function toolRoute(ptc: boolean, call: RoutedCall): RoutedCall {
   return ptc ? { name: 'run_code', args: { description: 'Inspect this actual local source without external providers.',
@@ -1918,8 +1944,10 @@ it('retains cumulative within-shot appearance changes rather than comparing only
   const config = Video.Config({ reviewAnalysisFps: 4, reviewChangeThreshold: 0.12, reviewCheckpointSeconds: 20 })
   const size = 48 * 32 * 3
   const bytes = Buffer.concat([0, 10, 20, 30, 40, 50].map(value => Buffer.alloc(size, value)))
-  expect(appearanceCandidates(bytes, config, 0, 1.5)).toEqual([0, 1])
-  expect(() => appearanceCandidates(bytes.subarray(1), config, 0, 1.5)).toThrow('VIDEO_SCAN_INCOMPLETE')
+  const samples = Array.from({ length: 6 }, (_, index) => ({ time: index / 4,
+    decode: { start_seconds: 0, frame_index: index } }))
+  expect(appearanceCandidates(bytes, config, samples)).toEqual([0, 4])
+  expect(() => appearanceCandidates(bytes.subarray(1), config, samples)).toThrow('VIDEO_SCAN_INCOMPLETE')
 })
 
 const acceptanceSource = process.env.MUSE_VIDEO_REVIEW_ACCEPT_SOURCE
@@ -2215,14 +2243,16 @@ it('rejects a durable update that omits a newly introduced frame', async () => {
   }).toThrow('missing a frame')
 })
 
-it('checks thumbnail coverage and discards a duplicated sampling endpoint', () => {
+it('requires one original frame location per analysis image and retains source-time continuity', () => {
   const config = Video.Config({ reviewAnalysisFps: 4, reviewCheckpointSeconds: 20 })
   const size = 48 * 32 * 3
-  expect(() => appearanceCandidates(Buffer.alloc(size * 2), config, 0, 2)).toThrow('coverage')
-  expect(appearanceCandidates(Buffer.alloc(size * 5), config, 0, 1)).toEqual([0])
+  const samples = Array.from({ length: 5 }, (_, index) => ({ time: index / 4,
+    decode: { start_seconds: 0, frame_index: index } }))
+  expect(() => appearanceCandidates(Buffer.alloc(size * 2), config, samples)).toThrow('incomplete')
+  expect(appearanceCandidates(Buffer.alloc(size * 5), config, samples)).toEqual([0])
 })
 
-it('rejects invalid scan times and removes candidates beyond the last decoded source frame', async () => {
+it('rejects invalid scan times and an original frame inventory that cannot identify the analysis images', async () => {
   const h = await fixture(), media = Media.runMedia
   const spy = vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
     const output = await media(...args)
@@ -2238,7 +2268,7 @@ it('rejects invalid scan times and removes candidates beyond the last decoded so
     return args[1].some(argument => argument.includes('gte(scene,0)'))
       ? { ...output, bytes: Buffer.from('frame:0 pts:0 pts_time:0.9\nlavfi.scene_score=0.9\n') } : output
   })
-  expect((await scan()).every(frame => frame.time <= 0.9)).toBe(true)
+  await expect(scan()).rejects.toThrow('analysis source time is missing or ambiguous')
 })
 
 it('refuses a changed video during batch extraction and requires scanning its new revision', async () => {
@@ -2544,6 +2574,10 @@ it('decodes the exact first frame after a cut in a later scan chunk', async () =
   const first = h.review().frames.filter(frame => frame.image !== undefined).map(frame => ({ frame_id: frame.id,
     visible: '画面是红色背景，没有人物、动作或道具。', change: '此时仍是切镜前的红色画面。', uncertainty: '' }))
   await h.run(h.call('observe', { observations: first }), h.call('next'), undefined)
+  for (let batch = 0; batch < h.review().frames.length
+    && h.review().frames.find(frame => frame.reasons.includes('cut'))?.image === undefined; batch++) {
+    await h.run(h.record, h.call('next'), undefined)
+  }
   const frame = h.review().frames.find(frame => frame.reasons.includes('cut'))!
   expect(frame.decode).toEqual({ start_seconds: 2, frame_index: 5 })
   expect(frame.decoded_time).toBe(2.5)
@@ -2575,6 +2609,7 @@ it('keeps a chunk-boundary cut when the output cutoff allows decoder lookahead',
     }
     // Filter evaluation can run ahead of the output -t cutoff.
     // Delay only the output cutoff; retain real decoding and filter evaluation.
+    if (!argv.includes('-t')) return media(ctx, argv, ...rest)
     const delayed = [...argv], duration = delayed.indexOf('-t') + 1
     delayed[duration] = String(Number(delayed[duration]) + 0.5)
     return media(ctx, delayed, ...rest)

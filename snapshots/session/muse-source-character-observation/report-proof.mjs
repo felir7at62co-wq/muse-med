@@ -22,7 +22,7 @@ export function apply(ctx) {
     assert.equal(report.id, body.review_id)
     assert.equal(resolve(report.path), resolve('fixture.mp4'))
     assert.equal(report.source_version, body.source_version)
-    assert.equal(report.frames.length, 5)
+    assert.equal(report.frames.length, 7)
     const marked = report.frames.find(frame => frame.id === 'F00001')
     assert(marked?.observation, 'The report retains the reviewed first frame')
     const unmarked = report.frames.filter(frame => frame.id !== 'F00001')

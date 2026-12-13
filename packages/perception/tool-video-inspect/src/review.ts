@@ -25,6 +25,7 @@ import { reviewBatchAfterOffload } from './review-batch.ts'
 import { buildVideoSourceTimeline, type VideoSourceTimeline } from './review-timeline.ts'
 import { frameMapSummary, relaidFrames, type FrameMapSummary } from './review-frame-map.ts'
 import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQaStateReader } from './source-qa-state.ts'
+import { reviewSamplingFacts, reviewSamplingSchema } from './review-sampling.ts'
 
 const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen']).default('scan'),
   file_path: z.string().min(1).optional(), review_id: z.string().min(1).optional(), fresh_scan: z.boolean().optional(),
@@ -47,6 +48,7 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
     complete: pendingReview(review) === 0,
+    sampling: reviewSamplingFacts(review.frames),
     event_groups: (review.event_groups ?? []).map(event => ({ ...event, evidence_current: reviewEventCurrent(event, review.frames),
       evidence_source: 'model_authored_observations', evidence: reviewEventEvidence(event, review.frames) })),
     ...review.transcript_reference === undefined ? {} : { transcript_reference: review.transcript_reference },
@@ -125,6 +127,7 @@ function savedSourceRecords(readSourceQa: SourceQaStateReader, session: Session,
 
 const resultSchema = z.object({ review_id: z.string(), episode: z.string(), total: z.number(), recorded: z.number(), pending: z.number(),
   complete: z.boolean(), follow_up: z.object({ status: z.enum(['active', 'closed']), reason: z.string().optional() }).default({ status: 'active' }),
+  sampling: reviewSamplingSchema.optional(),
   frames: z.array(reviewFrameSchema.extend({ status: z.string(), revisited: z.boolean().optional() })),
   frame_grids: z.array(z.object({ frame_ids: z.array(z.string()).min(2), image: reviewImageSchema })).optional() }).loose()
 

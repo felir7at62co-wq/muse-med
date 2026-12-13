@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { runMedia } from './media.ts'
 import type { ReviewFrame } from './review-state.ts'
+import { bindAnalysisFrames, incompleteScan, scanSourceFrames, type AnalysisFrame } from './review-analysis.ts'
 
 /** Product-owned scan sensitivity and resource budgets, never model-selected. */
 export interface ReviewScanConfig {
@@ -24,30 +25,26 @@ export interface ReviewScanConfig {
  * Find cumulative appearance changes against the last retained observation.
  * @param bytes - Complete 48 by 32 RGB thumbnail frames.
  * @param config - Product sensitivity and checkpoint frequency.
- * @param start - Source time of the first thumbnail.
- * @param end - Exclusive source interval end.
- * @returns Chronological appearance or continuity candidates.
+ * @param samples - Original frame locations in RGB-image order.
+ * @returns RGB-image indices of chronological appearance or continuity candidates.
  */
-export function appearanceCandidates(bytes: Uint8Array, config: ReviewScanConfig, start: number, end: number): number[] {
+export function appearanceCandidates(bytes: Uint8Array, config: ReviewScanConfig, samples: readonly AnalysisFrame[]): number[] {
   const size = 48 * 32 * 3
-  if (!bytes.length || bytes.length % size !== 0) throw Error('VIDEO_SCAN_INCOMPLETE: thumbnail stream is incomplete')
-  const expected = Math.ceil((end - start) * config.reviewAnalysisFps)
-  if (Math.abs(bytes.length / size - expected) > 1) throw Error('VIDEO_SCAN_INCOMPLETE: thumbnail coverage does not match the requested interval')
-  const times: number[] = [start]
-  let anchor = bytes.subarray(0, size), anchorTime = start
+  if (!bytes.length || bytes.length !== samples.length * size) throw incompleteScan('thumbnail stream is incomplete')
+  const indices: number[] = [0]
+  let anchor = bytes.subarray(0, size), anchorTime = (samples[0] as AnalysisFrame).time
   for (let offset = size; offset < bytes.length; offset += size) {
-    const time = start + offset / size / config.reviewAnalysisFps
-    if (time >= end) break
+    const index = offset / size, time = (samples[index] as AnalysisFrame).time
     const frame = bytes.subarray(offset, offset + size)
     let difference = 0
     const reference = new DataView(anchor.buffer, anchor.byteOffset, anchor.byteLength)
     let pixel = 0
     for (const value of frame) difference += Math.abs(value - reference.getUint8(pixel++))
     if (difference / (size * 255) >= config.reviewChangeThreshold || time - anchorTime >= config.reviewCheckpointSeconds) {
-      times.push(time); anchor = frame; anchorTime = time
+      indices.push(index); anchor = frame; anchorTime = time
     }
   }
-  return times
+  return indices
 }
 
 /**
@@ -56,11 +53,9 @@ export function appearanceCandidates(bytes: Uint8Array, config: ReviewScanConfig
  * `reviewDiffCutRatio` times the median difference of the surrounding second, so steady motion does not.
  * @param bytes - Complete 48 by 32 RGB thumbnail frames.
  * @param config - Product sensitivity.
- * @param start - Source time of the first thumbnail.
- * @param end - Exclusive source interval end.
- * @returns Source times of the thumbnails that start a new shot, in time order.
+ * @returns RGB-image indices of the thumbnails that start a new shot, in image order.
  */
-export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig, start: number, end: number): number[] {
+export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig): number[] {
   const size = 48 * 32 * 3, count = bytes.length / size
   if (config.reviewDiffCutThreshold <= 0 || count < 2) return []
   const gray = (frame: number, pixel: number) => {
@@ -75,8 +70,8 @@ export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig, star
   }
   const window = Math.max(1, Math.round(config.reviewAnalysisFps)), cuts: number[] = []
   for (let frame = 1; frame < count; frame += 1) {
-    const time = start + frame / config.reviewAnalysisFps, value = differences[frame] as number
-    if (time >= end || value < config.reviewDiffCutThreshold) continue
+    const value = differences[frame] as number
+    if (value < config.reviewDiffCutThreshold) continue
     const around: number[] = []
     for (let other = Math.max(1, frame - window); other <= Math.min(count - 1, frame + window); other += 1) {
       if (other !== frame) around.push(differences[other] as number)
@@ -85,7 +80,7 @@ export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig, star
     const median = around.length === 0 ? 0 : around[Math.floor(around.length / 2)] as number
     // Only the largest jump of a run counts, so one cut spread over two thumbnails adds one candidate.
     const peak = value >= (differences[frame - 1] ?? 0) && value >= (differences[frame + 1] ?? 0)
-    if (peak && value >= config.reviewDiffCutRatio * median) cuts.push(time)
+    if (peak && value >= config.reviewDiffCutRatio * median) cuts.push(frame)
   }
   return cuts
 }
@@ -126,20 +121,18 @@ export async function scanReviewFrames(ctx: Context, source: string, duration: n
     if (duration - end < 1 / config.reviewAnalysisFps) end = duration
     const maxLocalTime = end - start + 0.001
     const common = [ffmpeg, '-nostdin', '-hide_banner', '-v', 'error', '-protocol_whitelist', 'file,pipe',
-      '-ss', String(start), '-i', source, '-t', String(end - start), '-map', '0:v:0', '-an', '-sn', '-dn']
+      '-ss', String(start), '-i', source, '-map', '0:v:0', '-an', '-sn', '-dn']
     const limits = { timeoutMs: config.commandTimeoutMs, graceMs: config.graceMs }
     // Output -t does not bound upstream filter metadata or thumbnail lookahead.
     // Keep the boundary frame for cut continuity without admitting later frames.
-    const cuts = await runMedia(ctx, [...common, '-vf',
-      `scale=320:-2,select='gte(scene,0)*lt(t,${maxLocalTime})',metadata=print:file=-`, '-f', 'null', '-'], policy, signal,
+    const cuts = await runMedia(ctx, [...common, '-t', String(end - start), '-vf',
+      `scale=320:-2,select='gte(scene,0)*lt(t,${maxLocalTime})',metadata=print:key=lavfi.scene_score:file=-`,
+      '-f', 'null', '-'], policy, signal,
     { ...limits, maxBytes: config.reviewMaxScanBytes })
-    const scores = new TextDecoder('utf-8', { fatal: true }).decode(cuts.bytes)
-    let seen = false
+    const decoded = scanSourceFrames(new TextDecoder('utf-8', { fatal: true }).decode(cuts.bytes), maxLocalTime)
     const sceneCuts: number[] = []
-    for (const row of scores.matchAll(/frame:\s*(\d+)\s+pts:\s*\S+\s+pts_time:(\S+)[^\n]*\r?\n\s*lavfi\.scene_score=([\d.e+-]+)/g)) {
-      const index = Number(row[1]), local = Number(row[2]), score = Number(row[3])
-      if (!Number.isSafeInteger(index) || !Number.isFinite(local) || !Number.isFinite(score) || local < 0 || local >= maxLocalTime) throw Error('VIDEO_SCAN_INCOMPLETE: invalid decoded timecode')
-      seen = true; closing = Math.max(closing, start + local)
+    for (const { index, time: local, score } of decoded) {
+      closing = Math.max(closing, start + local)
       if (score > config.sceneThreshold) {
         add(start + local - config.scenePaddingSeconds, 'before_cut')
         add(start + local, 'cut', { start_seconds: start, frame_index: index })
@@ -147,16 +140,26 @@ export async function scanReviewFrames(ctx: Context, source: string, duration: n
         add(start + local + config.scenePaddingSeconds, 'after_cut')
       }
     }
-    if (!seen) throw Error('VIDEO_SCAN_INCOMPLETE: no decoded frame metadata for scan interval')
+    // An output -t can discard an RGB image after printing its source metadata; the filter owns both cutoffs.
     const thumbnails = await runMedia(ctx, [...common, '-vf',
-      `fps=${config.reviewAnalysisFps},select='lt(t,${maxLocalTime})',scale=48:32,format=rgb24`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], policy, signal,
-    { ...limits, maxBytes: Math.ceil((end - start) * config.reviewAnalysisFps + 2) * 48 * 32 * 3 })
-    for (const time of appearanceCandidates(thumbnails.bytes, config, start, end)) add(time, 'appearance_or_continuity')
+      `trim=end=${maxLocalTime},scdet=threshold=0,fps=${config.reviewAnalysisFps},select='lt(t,${end - start})',`
+        + 'scale=48:32,format=rgb24,metadata=print:key=lavfi.scd.time:file=\'pipe\\:2\'',
+      '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], policy, signal,
+    { ...limits, maxBytes: Math.ceil((end - start) * config.reviewAnalysisFps + 2) * 48 * 32 * 3,
+      maxDiagnosticBytes: config.reviewMaxScanBytes })
+    const samples = bindAnalysisFrames(thumbnails.diagnostic, thumbnails.bytes.length / (48 * 32 * 3), decoded,
+      start, end, config.reviewAnalysisFps)
+    for (const index of appearanceCandidates(thumbnails.bytes, config, samples)) {
+      const frame = samples[index] as AnalysisFrame
+      add(frame.time, 'appearance_or_continuity', frame.decode)
+    }
     const near = 1 / config.reviewAnalysisFps + config.scenePaddingSeconds
-    for (const time of differenceCuts(thumbnails.bytes, config, start, end)) {
+    for (const index of differenceCuts(thumbnails.bytes, config)) {
+      const frame = samples[index] as AnalysisFrame, time = frame.time
       if (sceneCuts.some(cut => Math.abs(cut - time) <= near)) continue
-      add(Math.max(start, time - 1 / config.reviewAnalysisFps), 'before_cut')
-      add(time, 'cut_frame_diff')
+      const before = samples[index - 1] as AnalysisFrame
+      add(before.time, 'before_cut', before.decode)
+      add(time, 'cut_frame_diff', frame.decode)
     }
     progress(end, frames())
   }

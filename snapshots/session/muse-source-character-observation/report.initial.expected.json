@@ -11,8 +11,7 @@
       "id": "F00001",
       "time": 0,
       "reasons": [
-        "opening",
-        "appearance_or_continuity"
+        "opening"
       ],
       "exposed": true,
       "image": {
@@ -40,6 +39,32 @@
     },
     {
       "id": "F00002",
+      "time": 0.1,
+      "reasons": [
+        "appearance_or_continuity"
+      ],
+      "exposed": true,
+      "image": {
+        "attachmentId": "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+        "mediaType": "image/png",
+        "width": 1,
+        "height": 1,
+        "bytes": 69,
+        "name": "video-{{id:1}}-F00002.png"
+      },
+      "decoded_time": 0.1,
+      "observation": {
+        "visible": "画面是匿名合成的单色背景，没有可辨识的人脸或人物。",
+        "change": "记录相邻合成画面的背景颜色。",
+        "uncertainty": ""
+      },
+      "decode": {
+        "start_seconds": 0,
+        "frame_index": 1
+      }
+    },
+    {
+      "id": "F00003",
       "time": 1.88,
       "reasons": [
         "before_cut"
@@ -51,7 +76,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00002.png"
+        "name": "video-{{id:1}}-F00003.png"
       },
       "decoded_time": 1.88,
       "observation": {
@@ -61,11 +86,10 @@
       }
     },
     {
-      "id": "F00003",
+      "id": "F00004",
       "time": 2,
       "reasons": [
-        "cut",
-        "appearance_or_continuity"
+        "cut"
       ],
       "exposed": true,
       "image": {
@@ -74,7 +98,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00003.png"
+        "name": "video-{{id:1}}-F00004.png"
       },
       "decoded_time": 2,
       "observation": {
@@ -88,7 +112,33 @@
       }
     },
     {
-      "id": "F00004",
+      "id": "F00005",
+      "time": 2.1,
+      "reasons": [
+        "appearance_or_continuity"
+      ],
+      "exposed": true,
+      "image": {
+        "attachmentId": "sha256:b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+        "mediaType": "image/png",
+        "width": 1,
+        "height": 1,
+        "bytes": 69,
+        "name": "video-{{id:1}}-F00005.png"
+      },
+      "decoded_time": 2.1,
+      "observation": {
+        "visible": "画面是匿名合成的单色背景，没有可辨识的人脸或人物。",
+        "change": "记录相邻合成画面的背景颜色。",
+        "uncertainty": ""
+      },
+      "decode": {
+        "start_seconds": 0,
+        "frame_index": 21
+      }
+    },
+    {
+      "id": "F00006",
       "time": 2.12,
       "reasons": [
         "after_cut"
@@ -100,7 +150,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00004.png"
+        "name": "video-{{id:1}}-F00006.png"
       },
       "decoded_time": 2.12,
       "observation": {
@@ -110,7 +160,7 @@
       }
     },
     {
-      "id": "F00005",
+      "id": "F00007",
       "time": 3.899999,
       "reasons": [
         "closing"
@@ -122,7 +172,7 @@
         "width": 1,
         "height": 1,
         "bytes": 69,
-        "name": "video-{{id:1}}-F00005.png"
+        "name": "video-{{id:1}}-F00007.png"
       },
       "decoded_time": 3.899999,
       "observation": {

@@ -23,7 +23,7 @@ export interface ReviewFrameImage {
 }
 
 /**
- * Decode one review frame: a cut frame at its exact decode position, any other frame at its time.
+ * Decode one review frame at its retained source-frame position when available, otherwise at its requested time.
  * @param ctx - Same-world subprocess runtime.
  * @param ffmpeg - Resolved media executable.
  * @param source - Verified process-local video path.
