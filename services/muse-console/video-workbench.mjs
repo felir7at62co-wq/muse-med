@@ -490,7 +490,7 @@ async function failedOriginals(source,cookie,name,{refresh=false,...scope}){
  * Everything one workbench view shows, read with the viewer's own sign-in.
  * @param {{source:ReturnType<typeof createVideoProjectsSource>,cookie:string,viewer:string,name:string,tab:'video'|'jobs',episode?:number|null,confirm?:string|null,seconds?:number,cards:Array<{account:string,items:object[]}>,sign:(refs:string[],size:'thumb'|'full')=>Promise<Map<string,{url:string}>>,origin:string,saveConfirmation:(terms:object)=>string,money?:boolean,now?:number}} input
  *  Gateway source, viewer identity, current view and optional explicit generation seconds, asset cards, link signer, public origin, writer returning the form confirmation id, wallet flag and request time in ms. Without a time, each call advances one refresh.
- * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`.
+ * @returns {Promise<object>} Fields for `workbenchBody` besides `base`, `stage`, `csrf`, `why`, `nameOf` and `now`. A rate-limited quotation keeps `confirm.error` with its stable code and nullable retry seconds; no submission token is made.
  */
 export async function workbenchData({source,cookie,viewer,name,tab,episode:number=null,confirm=null,seconds,cards,sign,origin,saveConfirmation,money=true,now}){
  const out={name,tab,viewer,project:null,episode:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,error:null,originals:{items:[],next:null,error:null,incomplete:false},jobs:{clips:[],places:new Map(),byId:new Map()}};
@@ -560,7 +560,11 @@ export async function workbenchData({source,cookie,viewer,name,tab,episode:numbe
    out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,latestClip:shot.latest?.id??null,
     previousJob:quote.previous_job_id??null,job,seconds,selection,quoteFen:quote.fen,quoteCapFen:quote.cap_fen??null});
   }
-  catch(error){if(error?.name!=='SourceError')throw error;out.confirm.why=error.reason??'报不了价，请稍后再试';}
+  catch(error){
+   if(error?.name!=='SourceError')throw error;
+   out.confirm.why=error.reason??'报不了价，请稍后再试';
+   if(error.code==='rate_limited'&&error.upstream===429)out.confirm.error={code:'rate_limited',retryAfter:Number.isSafeInteger(error.retryAfter)&&error.retryAfter>=0?error.retryAfter:null};
+  }
  }
  return out;
 }

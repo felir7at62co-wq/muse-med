@@ -237,6 +237,9 @@ function confirmVeil(data){
  const index=episode.shots.indexOf(shot),params=confirm.job;
  const back=workbenchHref(base,name,{ep:episode.number})+'#'+shot.id;
  const why=confirm.why??data.why;
+ const delay=confirm.error?.code==='rate_limited'?confirm.error.retryAfter:undefined;
+ const wait=delay===undefined?'':delay===0?'网关未要求等待，可重新读取并报价':delay===null?'请稍后重新读取并报价':`网关建议等待 ${delay} 秒后重新读取并报价`;
+ const refusal=wait?`本次尚未提交生成请求。${why??'查询太频繁'}。${wait}`:why;
  const quote=confirm.quote;
  const references=confirm.assets?.map(item=>`${item.asset} · ${item.version==null?'未绑定图片':`第 ${item.version} 版`}`).join('、');
  const durations=confirm.durations??[],value=confirm.requestedSeconds;
@@ -249,7 +252,7 @@ function confirmVeil(data){
  const form=mayConfirm?generateForm(data,{episode:episode.number,shot:shot.id,rev:shot.rev,requestId:confirm.requestId,formId},'确认'):'';
  const retry=confirm.why&&!durations.length?`<form method="get" action="${escape(base)}/workbench">${query}${value===undefined?'':`<input type="hidden" name="seconds" value="${escape(String(value))}">`}<button class="btn">重新读取</button></form>`:'';
  const bare=confirm.why?'':bareNote(shot,index,data.assets);
- return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${bare?`<p class="wbare">${escape(bare)}</p>`:''}${refusal?`<p class="wwhy" role="alert">${escape(refusal)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form||retry}</div></div></div>`;
 }
 
 // What the confirmation says when a shot goes without an asset picture: it names none, or an asset it names has none yet.
