@@ -1684,7 +1684,8 @@ test('M02 failed clip admission retains its checked IDs across reads and restart
  try{assert.equal((await s.call('POST','/api/muse/gen/video',{body})).status,500);}finally{projects.insertClip=insert;}
  const row=s.store.byRequest('acct',body.request_id);
  assert.equal(row.status,'failed');assert.equal(projects.clipByJob(row.id),undefined);
- assert.deepEqual(JSON.parse(row.units_json).clip_target,target);
+ assert.equal(JSON.parse(row.units_json).clip_target,undefined,'target IDs stay out of generic consumption metadata');
+ assert.deepEqual(JSON.parse(row.params_json).clip_target,target);
  assert.deepEqual((await s.job(row.id)).clip_target,target);
  assert.deepEqual((await s.call('GET','/api/muse/gen/jobs?kind=video')).body.items[0].clip_target,target);
  assert.deepEqual((await s.relay.read('job',{id:row.id},{id:'acct'})).value.clip_target,target);
@@ -1717,4 +1718,24 @@ test('M02 a readable original does not disclose target IDs after project members
  assert.equal((await s.relay.read('job',{id},{id:'acct'})).value.clip_target,undefined);
  assert.equal((await s.relay.read('job',{id},{id:'lead'})).status,404,'MCP keeps its existing own-account scope');
  assert.equal(s.jubian.calls.length,0);
+});
+
+test('M02 successful video billing and supplier input never receive target IDs from private admission metadata',async t=>{
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:')),ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ t.after(()=>{projects.close();ledger.close();});
+ const accounts={ownerId:'owner',get:id=>({id,username:id}),list:()=>[{id:'owner',username:'owner'},{id:'acct',username:'acct'}]};
+ const credit=createCredit({store:ledger,mode:()=>'enforce',accounts});
+ credit.transfer({actor:'owner',requestId:'m02-private-funding',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const project=projects.createProject({owner:'acct',name:'演示·私有归属'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'演示门口'}),target={project_id:project.id,episode_id:episode.id,shot_ids:[shot.id]};
+ const jubian=fakeJubian({submit:async()=>({taskId:'synthetic-private-target'}),status:async()=>({state:'succeeded',resultUrl:'https://ark.example/synthetic.mp4',tokens:48038})});
+ const s=await setup(t,{jubian,credit,videoProjects:projects});
+ const accepted=await s.call('POST','/api/muse/gen/video',{body:{request_id:'m02-private-ledger',project:project.name,episode:1,
+  model:'doubao-seedance-2-0-260128',prompt:'演示门口',resolution:'480p',duration_sec:5,carded:true,clip:{...target,via:'console'}}});
+ assert.equal(accepted.status,202);
+ const done=await s.settled(accepted.body.job_id);assert.equal(done.state,'done');assert.deepEqual(done.clip_target,target);
+ assert.equal(JSON.parse(s.store.get(done.job_id).units_json).clip_target,undefined);
+ assert.equal(ledger.charge('gen:acct:m02-private-ledger').units.clip_target,undefined);
+ assert.equal(ledger.wallet('p:acct').held,0);
+ assert.doesNotMatch(JSON.stringify(jubian.calls.find(call=>call.op==='submit').input),/clip_target|project_id|episode_id|shot_ids/);
 });

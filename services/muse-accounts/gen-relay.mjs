@@ -704,7 +704,6 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const clip=body.clip===undefined?undefined:clipTarget(body.clip,session,[...refs,...first?[first]:[]]);
    return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},...fallback.length?{portraitFallback:fallback}:{},
     units:{seconds:duration,resolution,requested_model:entry.id,...portraits.length?{portraits}:{},
-     ...clip?{clip_target:{project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shot_ids}}:{},
      ...clip?.via==='console'?{workbench_target:sha256(canonical(clip))}:{}},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(imageParams),
      ...first?{first_frame:imageParams(first)}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
@@ -781,7 +780,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   return out;
  }
  async function jobView(row,{list,viewer}){
-  const target=await generationClipTarget(row,{store:videoProjects,viewers,viewer});
+  const original=row.kind==='video'&&row.params_json===undefined?store.get(row.id)??row:row;
+  const target=await generationClipTarget(original,{store:videoProjects,viewers,viewer});
   const outputs=parse(row.outputs_json,[]).filter(item=>plain(item)&&!item.gone).map(item=>({ref:item.ref,kind:item.kind,...Number.isFinite(item.w)?{w:item.w}:{},...Number.isFinite(item.h)?{h:item.h}:{},...Number.isFinite(item.sec)?{sec:item.sec}:{}}));
   const attempts=parse(row.attempts_json,[]);
   let error;
@@ -852,7 +852,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(clip)videoProjects.updateClip(clip.id,{state:'failed',reason:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact'});
   const version=row.kind==='image'?videoProjects?.assetVersionByJob(row.id):undefined;
   if(version?.state==='making')videoProjects.updateAssetVersion(row.id,{state:'failed',reason:TEXT.assetNotRecorded,cost_fen:0,cost_state:'exact'});
-  if(!store.update(row.id,{params_json:'{}'},['failed']))throw Error('Generation admission failure could not be recorded');
+  const target=parse(row.params_json,{})?.clip_target;
+  if(!store.update(row.id,{params_json:JSON.stringify(target?{clip_target:target}:{})},['failed']))throw Error('Generation admission failure could not be recorded');
  }
  function failure(row,params,kind,{attempts=[],model=row.model}={}){
   const charged=attempts.filter(item=>item.possible_double_charge).length;
@@ -1179,7 +1180,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
    ...clip?CLIP_ADMISSION_FAILED:version?ASSET_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,
-   params_json:clip?'{"clip_admission_pending":true}':version?'{"asset_admission_pending":true}':'{"admission_pending":true}'};
+   params_json:JSON.stringify(clip?{clip_admission_pending:true,clip_target:{project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shot_ids}}:version?{asset_admission_pending:true}:{admission_pending:true})};
   if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status,...versionOf(existing.id)});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   if(clip){
    try{videoProjects.insertClip(clip);}catch(error){

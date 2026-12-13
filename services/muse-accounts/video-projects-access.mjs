@@ -32,9 +32,11 @@ export async function generationClipTarget(row,{store,viewers,viewer}){
   if(clip.entrance!=='ours'||clip.account!==row.account_id)return null;
   target={project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shots};
  }else{
-  let units;
-  try{units=JSON.parse(row.units_json);}catch(error){void error;return null;}// Old or damaged metadata cannot identify shots.
-  target=units?.clip_target;
+  try{
+   const params=JSON.parse(row.params_json??'{}');
+   if(!plain(params))return null;
+   target=Object.hasOwn(params,'clip_target')?params.clip_target:JSON.parse(row.units_json)?.clip_target;
+  }catch(error){void error;return null;}// Old or damaged metadata cannot identify shots.
  }
  if(!plain(target)||!ID.project.test(target.project_id)||!ID.episode.test(target.episode_id)||
   !Array.isArray(target.shot_ids)||!target.shot_ids.length||target.shot_ids.length>30||

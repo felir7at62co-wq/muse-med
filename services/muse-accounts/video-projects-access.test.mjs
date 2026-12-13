@@ -42,3 +42,11 @@ test('M02 an existing native clip supplies IDs to old jobs without name or promp
  assert.deepEqual(read,f.target);assert.deepEqual(Object.keys(read),['project_id','episode_id','shot_ids']);
  assert.equal(await generationClipTarget({...f.row,account_id:'another'},{store:f.store,viewer:'member'}),null);
 });
+
+test('M02 private admission metadata is readable without entering generic consumption units',async t=>{
+ const f=fixture(t),options={store:f.store,viewer:'member'};
+ const row={...f.row,units_json:'{}',params_json:JSON.stringify({clip_target:f.target})};
+ assert.deepEqual(await generationClipTarget(row,options),f.target);
+ for(const target of [null,{...f.target,shot_ids:[]}])
+  assert.equal(await generationClipTarget({...f.row,params_json:JSON.stringify({clip_target:target})},options),null,'a malformed private target does not fall back to a different historical snapshot');
+});
