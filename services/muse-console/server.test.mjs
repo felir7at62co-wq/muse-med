@@ -2878,7 +2878,10 @@ test('视频生成 reports current readability without declaring that the projec
  try{
   const page=await (await app.get('c','/console/workbench?p='+encodeURIComponent('空剧'))).text();
   const note=/<p class="wnote"[^>]*>([^]*?)<\/p>/.exec(page)?.[1]??'(no wnote: '+(/<title>([^<]*)/.exec(page)?.[1]??'')+')';
-  assert.match(note,/当前没有可读取的视频项目。这里只列当前登录可读取的网关视频项目，本机剪辑的视频要在桌面端打开。/);
+  assert.equal(note,'当前没有可读取的视频项目');
+  assert.match(page,/<h1>视频生成<\/h1>/);
+  assert.match(page,/href="\/console\/projects">回项目/);
+  assert.doesNotMatch(page,/空剧/);
   assert.doesNotMatch(note,/这部剧还没有视频项目/);
   assert.doesNotMatch(note,/去看这些视频/);
  }finally{await app.close();}
