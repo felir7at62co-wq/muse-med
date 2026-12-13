@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {getEventListeners} from 'node:events';
 
 const script=readFileSync(new URL('./assets/live.js',import.meta.url),'utf8');
 
@@ -17,7 +18,7 @@ function client(){
  const listeners=new Map(),timers=new Map(),requests=[],streams=[];let serial=0,parsed=0;
  const timer=(fn,ms)=>{const id=++serial;timers.set(id,{fn,ms});return id;};
  const document={body,title:'private project',currentScript:{src:'https://console.test/console/assets/live.js'},hidden:false,
-  querySelectorAll:()=>[region],addEventListener:(name,fn)=>listeners.set(name,fn),
+  querySelector:()=>null,querySelectorAll:()=>[region],addEventListener:(name,fn)=>listeners.set(name,fn),
   createElement(tag){
    if(tag!=='template')return element(tag);
    const template={content:{querySelector:()=>null,querySelectorAll:()=>[]}};
@@ -31,10 +32,11 @@ function client(){
   close(){this.readyState=2;}
  }
  const fetch=(url,options)=>{const pending=Promise.withResolvers();requests.push({url:String(url),options,...pending});return pending.promise;};
- runInNewContext(script,{document,window:{fetch,EventSource:Stream,matchMedia:()=>({matches:true})},fetch,EventSource:Stream,URL,location:{href:'https://console.test/console/workbench?p=private'},Date,
+ const window=Object.assign(new EventTarget(),{fetch,EventSource:Stream,matchMedia:()=>({matches:true})});
+ runInNewContext(script,{document,window,fetch,EventSource:Stream,URL,location:{href:'https://console.test/console/workbench?p=private'},Date,
   setTimeout:timer,clearTimeout:id=>timers.delete(id),setInterval:timer,clearInterval:id=>timers.delete(id)});
  function run(name){const entry=[...timers].find(([,item])=>item.fn.name===name);assert.ok(entry,'scheduled '+name);timers.delete(entry[0]);return entry[1].fn();}
- return {media,body,document,requests,streams,timers,parsed:()=>parsed,
+ return {media,body,document,window,requests,streams,timers,parsed:()=>parsed,
   refresh(){listeners.get('muse:changed')({detail:'video'});return run('refresh');},
   poll(){const stream=streams.at(-1);stream.close();stream.listeners.get('error')();return run('poll');},
   visible(){listeners.get('visibilitychange')();}};
@@ -82,4 +84,21 @@ for(const kind of ['503','offline'])test(kind+' leaves the current account page 
  await done;assert.equal(page.media.paused,false);assert.equal(page.media.src,'private.mp4');assert.ok(page.media.srcObject);
  assert.deepEqual(page.body.children,[page.media,'private cards and selection']);assert.equal(page.document.title,'private project');assert.equal(page.media.loads,0);
  assert.equal(page.timers.size,1);assert.equal(page.parsed(),0);
+});
+
+test('history events on an unquoted page preserve the account and media without an automatic read',async()=>{
+ const page=client();
+ for(const name of ['pageshow','popstate']){
+  assert.equal(getEventListeners(page.window,name).length,1,'binds '+name);
+  assert.equal(page.window.dispatchEvent(new Event(name)),true);
+  assert.equal(page.timers.size,1);
+  const [id,task]=[...page.timers][0];assert.equal(task.ms,0);page.timers.delete(id);task.fn();
+  assert.equal(page.timers.size,0);assert.equal(page.requests.length,0);assert.equal(page.parsed(),0);
+  assert.deepEqual(page.body.children,[page.media,'private cards and selection']);assert.equal(page.document.title,'private project');
+  assert.equal(page.media.paused,false);assert.equal(page.media.src,'private.mp4');assert.ok(page.media.srcObject);assert.equal(page.media.loads,0);
+  assert.equal(page.streams.length,1);assert.equal(page.streams[0].readyState,1);
+ }
+ const done=page.refresh();assert.equal(page.requests.length,1);page.requests[0].resolve(answer(503));await done;
+ assert.equal(page.timers.size,1);assert.deepEqual(page.body.children,[page.media,'private cards and selection']);assert.equal(page.document.title,'private project');
+ assert.equal(page.media.paused,false);assert.equal(page.media.src,'private.mp4');assert.ok(page.media.srcObject);assert.equal(page.media.loads,0);
 });
