@@ -54,7 +54,7 @@ export function ocrProcessingVersion(inputs: OcrVersionInputs): string {
 export const PREP_SCAN_FORMAT_VERSION = 1
 
 /** Complete-review scan algorithm whose candidate list a stored scan holds. */
-export const PREP_SCAN_ALGORITHM = 'review-scan-cuts-appearance-diff-v2'
+export const PREP_SCAN_ALGORITHM = 'review-scan-source-frame-times-v3'
 
 /**
  * Deployment values whose change alters which candidates a complete-review scan finds. Deadlines and byte limits only

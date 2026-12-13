@@ -26,15 +26,17 @@ class SnapshotMedia extends SubprocessRuntime {
     const filter = spec.argv[spec.argv.indexOf('-vf') + 1] ?? ''
     const bound = /lt\(t,([\d.e+-]+)\)/.exec(filter)
     const end = bound === null ? Infinity : Number(bound[1])
-    const metadata = [{ index: 0, time: 0, score: 0 }, { index: 20, time: 2, score: 0.9 },
-      { index: 39, time: 3.9, score: 0 }, { index: 41, time: 4.1, score: 0 }]
+    const metadata = [...Array.from({ length: 40 }, (_, index) => ({ index, time: index / 10, score: index === 20 ? 0.9 : 0 })),
+      { index: 41, time: 4.1, score: 0 }]
+    const analysis = Array.from({ length: 20 }, (_, index) => ({ index, nominal: index / 4,
+      source: (Math.ceil((index + 0.5) * 10 / 4) - 1) / 10 })).filter(frame => frame.nominal < end)
     const bytes = scanning ? Buffer.from(metadata.filter(frame => frame.time < end)
       .map(frame => `frame:${frame.index} pts:${frame.index} pts_time:${frame.time}\nlavfi.scene_score=${frame.score}\n`).join(''))
-      : thumbnails ? Buffer.concat(Array.from({ length: 20 }, (_, i) => i).filter(i => i / 4 < end)
-        .map(i => Buffer.alloc(48 * 32 * 3, i < 8 ? 0 : 255)))
+      : thumbnails ? Buffer.concat(analysis.map(frame => Buffer.alloc(48 * 32 * 3, frame.source < 2 ? 0 : 255)))
         : probing ? Buffer.from(JSON.stringify({ format: { duration: '4' },
           streams: [{ codec_type: 'video', codec_name: 'h264', width: 1, height: 1 }] })) : PNG
-    const diagnostic = probing ? '' : `[showinfo] pts_time:${time}`
+    const diagnostic = probing ? '' : thumbnails ? analysis.map(frame => `frame:${frame.index} pts:${frame.index}`
+      + ` pts_time:${frame.nominal}\nlavfi.scd.time=${frame.source}\n`).join('') : `[showinfo] pts_time:${time}`
     return { stdin: undefined, stdout: Readable.from([bytes]), stderr: undefined, control: undefined,
       collected: { stderr: { readFrom: () => ({ text: diagnostic, nextOffset: diagnostic.length, lossy: false }) } },
       done: Promise.resolve({ exitCode: 0, signal: null }), terminate() {}, waitForExit: async () => true,

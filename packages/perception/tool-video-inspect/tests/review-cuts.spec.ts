@@ -24,11 +24,11 @@ function thumbnails(levels: readonly number[]): Uint8Array {
 }
 
 it('finds a jump between two still shots and ignores a slow fade and steady motion', () => {
-  expect(differenceCuts(thumbnails([...Array<number>(8).fill(100), ...Array<number>(8).fill(130)]), config, 10, 14)).toEqual([12])
-  expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => 100 + index * 3)), config, 0, 4)).toEqual([])
-  expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => index % 2 === 0 ? 100 : 130)), config, 0, 4)).toEqual([])
+  expect(differenceCuts(thumbnails([...Array<number>(8).fill(100), ...Array<number>(8).fill(130)]), config)).toEqual([8])
+  expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => 100 + index * 3)), config)).toEqual([])
+  expect(differenceCuts(thumbnails(Array.from({ length: 16 }, (_, index) => index % 2 === 0 ? 100 : 130)), config)).toEqual([])
   const steps = [...Array<number>(8).fill(100), ...Array<number>(8).fill(130)]
-  expect(differenceCuts(thumbnails(steps), { ...config, reviewDiffCutThreshold: 0 }, 0, 4))
+  expect(differenceCuts(thumbnails(steps), { ...config, reviewDiffCutThreshold: 0 }))
     .toEqual([])
 })
 
