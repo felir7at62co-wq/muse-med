@@ -1,8 +1,8 @@
 /**
- * Usage pages (overview and one person), read from the gateway's money ledger, and the old monthly quota page bodies
- * (no longer routed). Bodies only; the shell comes from `layout` in html.mjs. Amounts are fen; chat also shows tokens.
+ * Usage pages (overview and one person), read from the gateway's money ledger. Bodies only; the shell comes from
+ * `layout` in html.mjs. Amounts are fen; chat also shows tokens.
  */
-import {escape,number,yuan,yuanCents,time,day,tint,initial,seg,tokenText,departmentText,nameAndDepartment,pill,pager,pageAt} from '../html.mjs';
+import {escape,number,yuan,yuanCents,time,day,tint,initial,seg,tokenText,departmentText,pager,pageAt} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
 import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
@@ -230,90 +230,4 @@ export function personBody({base,person,range,ranges,data,projects=[],recordsHre
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
 ${focus?ledgerStats(focus.wallet,data.spent,false,ranges,range)+figures():''}
 ${projectLines.length?`<div class="card"><div class="bh"><b>花在哪些剧上</b><span class="sp"></span>${legend(['image','video'])}</div><div class="rows">${projectLines.join('')}</div></div>`:''}`;
-}
-
-// A quota status as a word and a pill state; while the console does not enforce quotas nothing is stopped.
-const STATUS_WORDS={free:['ok','不设上限'],unset:['bad','没分'],stop:['bad','用完'],near:['warn','快用完'],ok:['ok','']};
-const statusPill=(status,enforced)=>{const [state,word]=STATUS_WORDS[status.kind]??['off',''];return word&&status.kind!=='ok'&&status.kind!=='free'?pill(state,enforced&&(status.kind==='unset'||status.kind==='stop')?word+'，已停':word):'';};
-
-const hidden=csrf=>`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
-const yuanInput=fenValue=>fenValue===null||fenValue===undefined?'':String(fenValue/100);
-
-const money=(name,fenValue,label)=>`<label class="money"><span>¥</span><input name="${escape(name)}" inputmode="decimal" placeholder="—" value="${escape(yuanInput(fenValue))}" aria-label="${escape(label)}"></label>`;
-const usedBar=(split,whole)=>{const base=Math.max(whole||0,split.image+split.video,1);return `<span class="sb" role="img" aria-label="视频 ${fen(split.video)}，图片 ${fen(split.image)}"><i style="background:var(--k-video);width:${(100*split.video/base).toFixed(2)}%"></i><i style="background:var(--k-image);width:${(100*split.image/base).toFixed(2)}%"></i></span>`;};
-const quotaLegend=`<span class="leg"><span class="sw" style="background:var(--k-video)"></span>视频</span><span class="leg"><span class="sw" style="background:var(--k-image)"></span>图片</span>`;
-
-/**
- * The quota page of the owner and full administrators (mockup quota.html): each group's monthly amount in one form,
- * a group opening in place to show how its lead shared it out, the people outside groups, leads, reminders and the record.
- * @param {object} data `adminQuotaData` plus `base`, `csrf`, `open` (the lead whose group is open), `stopListAgeMs`, `nameOf`, `personHref`, `notice`,
- *  `bar` (the shared filter bar) and `href` (this page with the filter or `open` changed).
- * @returns {string} Page body.
- */
-export function adminQuotaBody({base,csrf,open,bar='',href=changes=>base+'/quota'+(changes.open?'?open='+encodeURIComponent(changes.open):''),month,poolsFen,groups,others,counts,outside,departments,defaults,leads,people,notices,history,enforced,stopListAgeMs,nameOf,personHref,notice,today}){
- const options=(list,current)=>list.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('');
- const flags=group=>[['near','warn','快用完'],['stop','bad',enforced?'已停':'用完'],['unset','bad',enforced?'没分，已停':'没分']].map(([key,state,word])=>group.counts[key]?pill(state,word+' '+group.counts[key]):'').filter(Boolean).join(' ');
- const groupRows=groups.map(group=>{
-  const opened=open===group.lead;
-  const members=opened?group.members.map(row=>`<div class="row qm"><a class="who" href="${escape(personHref(row.account))}"><span class="av mini" style="background:${tint(row.account)};width:20px;height:20px;font-size:10px" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,'')}</a><span class="num off">${row.kind==='free'?'不设上限':row.quotaFen===null?'没分':fen(row.quotaFen)}</span><span></span><span class="used">${usedBar(row.split,row.quotaFen)}<span>${fen(row.usedFen)} ${statusPill(row,enforced)}</span></span></div>`).join(''):'';
-  return `<div class="row qg"><a class="who" href="${escape(href({open:opened?null:group.lead}))}" aria-expanded="${opened}"><span class="av" style="background:${tint(group.lead)}" aria-hidden="true">${escape(initial(group.leadName))}</span><span class="two"><b>${escape(group.name)}</b><span>${escape(group.leadName)} · ${number(group.size??group.members.length)} 人</span></span></a>
-${money('pool_'+group.lead,group.poolFen,group.name+' 本月额度（元）')}
-<span class="num${group.poolFen!==null&&group.givenFen>group.poolFen?' bad':' off'}">${fen(group.givenFen)}</span>
-<span class="used">${usedBar(group.split,group.poolFen)}<span>${(group.unpriced?'至少 ':'')+fen(group.usedFen)} ${flags(group)}</span></span></div>${members}`;
- }).join('');
- const otherRows=others.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,row.place??row.department,'',row.department)}</a>
-${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row.account,row.source==='person'?row.quotaFen:null,row.name+' 本月生成额度（元）')}
-<span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}${row.source&&row.source!=='person'?' · 部门统一':''}</span></span>
-<span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- const defaultRows=defaults.map(item=>`<div class="log"><span>${escape(item.departmentName)}</span><span>${fen(item.fen)} / 人 / 月</span><span class="tm"><form method="post" action="${escape(base+'/quota/department')}" style="display:inline">${hidden(csrf)}<input type="hidden" name="department" value="${escape(item.department)}"><input type="hidden" name="yuan" value=""><button class="btn" type="submit" style="height:26px;padding:0 10px">清掉</button></form></span></div>`);
- const leadRows=leads.map(item=>`<div class="log"><span><b>${escape(item.name)}</b></span><span>${item.departments.length?item.departments.map(dep=>escape(dep.name)+(dep.source==='manager'?'（飞书上级）':'')).join('、'):'—'} · 看 ${number(item.members)} 人</span><span class="tm">${escape(item.note??'')}</span></div>`);
- const noticeRows=notices.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.recipients.map(nameOf).join('、'))} · ${item.state==='pending'?'待发（飞书出口还没接）':item.state==='sent'?'已发':'没发出去'}</span></div>`);
- const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.actor?nameOf(item.actor):'系统')}</span></div>`);
- const stale=stopListAgeMs!==null&&stopListAgeMs>600_000,stopped=counts.stop+counts.unset;
- return `<div class="head"><h1>额度管理</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
-${bar?`<div class="bar">${bar}</div>`:''}
-${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
-<div class="stats"><div class="stat"><span class="sl">本月生成花费 · 今天 ${fen(today.totalFen)}</span><span class="sv big">${(month.unpriced?'至少 ':'')+fen(month.totalFen)}</span></div>
-<div class="stat"><span class="sl">分给各组</span><span class="sv">${fen(poolsFen)}</span></div>
-<div class="stat"><span class="sl">快用完</span><span class="sv${counts.near?' warn':''}">${number(counts.near)} 人</span></div>
-<div class="stat"><span class="sl">${enforced?'已停（含没分）':'用完或没分'}</span><span class="sv${stopped?' bad':''}">${number(stopped)} 人</span></div></div>
-${stale?'<p class="note" style="color:var(--danger)">停用名单 10 分钟没更新，网关已放行</p>':''}
-<form method="post" action="${escape(base+'/quota/groups')}" class="card">${hidden(csrf)}<div class="bh"><b>各组本月额度</b><span class="sp"></span>${quotaLegend}</div>
-<div class="tw"><div class="row qg th"><span>组</span><span>组额度</span><span style="text-align:right">已分</span><span>已用</span></div>${groupRows||'<div class="row" style="grid-template-columns:1fr"><span class="note">还没有组：先在下面给组长配部门</span></div>'}</div>
-${groups.length?'<div class="qsave"><button class="btn dark" type="submit">保存</button></div>':''}</form>
-<form method="post" action="${escape(base+'/quota/people')}" class="card">${hidden(csrf)}<div class="bh"><b>不在组里的人</b><span class="sp"></span><label><span hidden>加一个人</span><select name="add" aria-label="加一个人"><option value="">加一个人</option>${options(outside,'')}</select></label>${money('add_yuan',null,'这个人的本月生成额度（元）')}</div>
-<div class="tw"><div class="row qt th"><span>人</span><span>额度</span><span>已用</span><span style="text-align:right">剩余</span></div>${otherRows||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有</span></div>'}</div>
-<div class="qsave"><button class="btn dark" type="submit">保存</button></div></form>
-<div class="two-col"><div class="card"><div class="bh"><b>组长看哪些人</b></div>
-<form class="qf" method="post" action="${escape(base+'/leads')}">${hidden(csrf)}<select name="lead" aria-label="组长">${options(people,'')}</select><select name="department" aria-label="部门">${options(departments,'')}</select>
-<select name="action" aria-label="操作"><option value="add">加上</option><option value="remove">去掉</option></select><button class="btn" type="submit">确定</button></form>
-${leadRows.join('')}</div>
-${defaultRows.length?`<div class="card"><div class="bh"><b>按部门统一的旧额度</b></div>${defaultRows.join('')}</div>`:''}</div>
-<div class="card"><div class="bh"><b>提醒</b></div>${noticeRows.length?noticeRows.join(''):'<p class="note" style="padding:10px 16px">还没有提醒</p>'}</div>
-<div class="card"><div class="bh"><b>改动记录</b></div>${historyRows.length?historyRows.join(''):'<p class="note" style="padding:10px 16px">还没有改动</p>'}</div>`;
-}
-
-// The small line under a person in the lead's list: the lead, or where a quota the lead did not give came from.
-const noteOf=(row,lead,head=lead)=>row.account===head?'组长':row.quotaFen===null?'':row.source!=='person'?'部门统一':row.group===null?(row.giver?row.giver+' 分的':''):row.group!==lead?'别的组分的':'';
-
-/**
- * The quota page of a lead (mockup quota.html, 组长): the group's monthly amount, what is shared out and left, and each
- * person's share in one form; shares that pass the group's amount are refused when saved.
- * @param {object} data `leadQuotaData` plus `base`, `csrf`, `personHref`, `notice`, `values` (amounts in fen to show again after a refused save) and `bar` (the shared filter bar).
- * @returns {string} Page body.
- */
-export function leadQuotaBody({base,csrf,lead,head=lead,name,poolFen,givenFen,usedFen,unpriced,rows,enforced,personHref,notice,values=null,section=false,bar=''}){
- const shown=account=>values&&Object.hasOwn(values,account)?values[account]:rows.find(row=>row.account===account)?.quotaFen??null;
- const free=(poolFen??0)-givenFen;
- const lines=rows.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,noteOf(row,lead,head))}</a>
-${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
-<span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
-<span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度管理</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>${bar?`<div class="bar">${bar}</div>`:''}`}
-${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
-<div class="stats"><div class="stat"><span class="sl">本组额度</span><span class="sv big">${poolFen===null?'没分':fen(poolFen)}</span></div><div class="stat"><span class="sl">已分</span><span class="sv">${fen(givenFen)}</span></div>
-<div class="stat"><span class="sl">${free<0?'超出':'未分'}</span><span class="sv${free<0?' bad':''}">${fen(Math.abs(free))}</span></div><div class="stat"><span class="sl">本月已用</span><span class="sv">${(unpriced?'至少 ':'')+fen(usedFen)}</span></div></div>
-<form method="post" action="${escape(base+'/quota/members')}" class="card">${hidden(csrf)}<div class="bh"><b>每人本月生成额度</b><span class="sp"></span>${quotaLegend}</div>
-<div class="tw"><div class="row qt th"><span>人</span><span>额度</span><span>已用</span><span style="text-align:right">剩余</span></div>${lines}</div>
-<div class="qsave"><button class="btn dark" type="submit">保存</button></div></form>`;
 }
