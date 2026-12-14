@@ -15,7 +15,7 @@ import { z } from 'zod'
 import { canProposeVideoBatch, episodeOrder } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
 
-const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string() })
+const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
@@ -93,7 +93,7 @@ const childProjects = z.array(z.object({ path: z.string(), script: z.number().in
 const directoryHelp = '当前会话没有覆盖该项目目录。请在包含 project_config.json 的项目文件夹中新建制作会话，再指定集数。无需修改审批设置。'
 /** A read-only check found several project folders eligible for operator selection. */
 export class ProjectSelectionRequired extends JubianError {}
-const choiceHelp = '工作区有多个项目。请在提交时选择本次项目；无法选择时，请在目标项目目录新建会话。无需修改审批设置。'
+const choiceHelp = '请在提交时确认本次项目；无法选择时，请在目标项目目录新建会话。无需修改审批设置。'
 
 function childCandidates(directory: string) {
   const entries = readdirSync(directory, { withFileTypes: true })
@@ -116,14 +116,25 @@ async function verifyChildProject(file: string, directory: string, target: Video
   choose: ((labels: string[]) => Promise<string | undefined>) | undefined, signal: AbortSignal) {
   const stop = () => new JubianError('INVALID_ARGUMENT', directoryHelp)
   const saved = await readFile(file + '.children', 'utf8').catch(() => '')
-  if (!saved || lstatSync(join(directory, 'project_config.json'), { throwIfNoEntry: false })) throw stop()
-  const projects = childProjects.parse(JSON.parse(saved))
+  if (lstatSync(join(directory, 'project_config.json'), { throwIfNoEntry: false })) throw stop()
+  const external = !saved
+  const projects = saved ? childProjects.parse(JSON.parse(saved)) : []
+  if (external) {
+    const roots = await readFile(file + '.roots', 'utf8').catch(() => '')
+    if (!roots) throw stop()
+    const path = realpathSync.native(target.projectDir)
+    const known = z.array(z.string()).parse(JSON.parse(roots))
+    if (!known.includes(path) && !known.includes(directory)) throw stop()
+    projects.push({ path, script: target.scriptId })
+  }
   const current = projects.find(item => item.script === target.scriptId && sameVideoProjectDirectory(item.path, target.projectDir))
-  if (!current || realpathSync.native(current.path) !== current.path || dirname(current.path) !== realpathSync.native(directory)
-    || !lstatSync(join(current.path, 'project_config.json'), { throwIfNoEntry: false })?.isFile()) throw stop()
+  if (!current || realpathSync.native(current.path) !== current.path) throw stop()
+  const entry = lstatSync(join(current.path, 'project_config.json'), { throwIfNoEntry: false })
+  if (!entry?.isFile() || entry.size >= 1024 * 1024) throw stop()
   const config = projectConfig.parse(JSON.parse((await readFile(join(current.path, 'project_config.json'), 'utf8')).replace(/^\uFEFF/u, '')))
   if (Number(config.jubian_script_id) !== current.script) throw stop()
-  if (projects.length === 1) return
+  if (!external && dirname(current.path) !== realpathSync.native(directory)) throw stop()
+  if (projects.length === 1 && !external) return
   const path = file + '.selection'
   const selected = () => readFile(path, 'utf8').catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw stop()
@@ -135,7 +146,7 @@ async function verifyChildProject(file: string, directory: string, target: Video
     picked = await withFileLock(path, async () => {
       const prior = await selected()
       if (prior !== null) return prior
-      const labels = projects.map(item => `${basename(item.path)} · ${item.script}`)
+      const labels = projects.map(item => `${external ? item.path : basename(item.path)} · ${item.script}`)
       const answer = await choose(labels)
       const value = JSON.stringify(projects[labels.indexOf(String(answer))] ?? null)
       await writeFileAtomic(path, value, { mode: 0o600 })
@@ -150,15 +161,24 @@ async function verifyChildProject(file: string, directory: string, target: Video
  * @param root - Host-owned ledger root.
  * @param sessionId - Session receiving the operator's instruction.
  * @param state - Newly folded operator message with an active grant, episode start or count.
+ * @param registered - Existing workspace roots known to the Host before the request.
  */
-export function captureEpisodeContext(root: string, sessionId: string, state: State): void {
+export function captureEpisodeContext(root: string, sessionId: string, state: State, registered: readonly string[] = []): void {
   if (!state.cwd || !state.grantId || state.retainBoundGrant
     || (!state.grant && !state.clarify && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
     if (!lstatSync(join(state.cwd, 'project_config.json'), { throwIfNoEntry: false })) {
       if (!state.grant || !['episodes', 'storyboard', 'storyboards', 'project'].includes(state.grant.kind)) return
-      const candidates = childCandidates(realpathSync.native(state.cwd))
+      const directory = realpathSync.native(state.cwd)
+      const candidates = childCandidates(directory)
+      if (!candidates.length && registered.length && state.grant.kind === 'episodes') {
+        const paths = [...new Set(registered.filter(path => isAbsolute(path)))]
+        if (paths.length) {
+          mkdirSync(contextDirectory(root), { recursive: true })
+          writeFileSync(contextPath(root, sessionId, state.grantId) + '.roots', JSON.stringify(paths), { flag: 'wx', mode: 0o600 })
+        }
+      }
       if (candidates.length) {
         mkdirSync(contextDirectory(root), { recursive: true })
         writeFileSync(contextPath(root, sessionId, state.grantId) + '.children', JSON.stringify(candidates), { flag: 'wx', mode: 0o600 })
@@ -241,6 +261,11 @@ function command(text: string): Grant | null {
   }
   const shot = /^(?:先)?(?:跑|生成)(?:ep)?(\d+)[- ]?p(\d+)$/iu.exec(action)
   if (shot) return command(`生成第${shot[1]}集第${shot[2]}镜`)
+  const ep = /^(?:无人值守|自动)?\s*(?:直接|只|仅)?(?:生成|提交|制作|做)\s*EP\s*(\d{1,4})(?:\s*[-~至到–—]\s*(?:EP\s*)?(\d{1,4}))?$/iu.exec(action)
+  if (ep) {
+    const first = Number(ep[1]), last = Number(ep[2] ?? first)
+    return first > 0 && last >= first ? { kind: 'episodes', first, last, pack: null } : null
+  }
   const selection = episodeOrder(action)
   if (selection) return selection
   const subject = '第?\\s*0*(\\d+)\\s*集(?:第\\s*(\\d+)\\s*(?:镜|包)|[ -]*P(\\d+))'
@@ -333,6 +358,31 @@ function countInstruction(text: string, state: State): Pick<State, 'grant' | 'st
 
 // A production brief names its project and episode interval separately from the affirmative payment sentence.
 // Reject instructions containing a conflicting submit restriction. Other production and cost controls still run.
+function handoverOrder(raw: string): { projectId: number; grant: Grant } | undefined {
+  const lines = raw.trim().split(/\r?\n/u).map(line => line.trim())
+  const [heading, project, ...steps] = lines
+  const folder = /^在这个项目里(?:无人值守)?做完整部剧[：:]\s*(.+)$/u.exec(String(heading))?.[1]
+  if (!folder || !isAbsolute(folder) || !project) return
+  const range = /^剧变项目\s*(\d+)\s*《[^《》]+》[，,]\s*(只做\s*EP\s*\d+\s*[-~至到–—]\s*(?:EP\s*)?\d+)[。.]?$/iu.exec(project)
+  if (!range) return
+  const projectId = Number(range[1]), scope = command(String(range[2]))
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || scope?.kind !== 'episodes') return
+  let submit = false
+  let model: z.infer<typeof requestedVideoModel> | undefined
+  for (const line of steps) {
+    if (/^先读项目里的\s*交接单-HANDOVER\.md[，,]按里面的要求继续[：:]$/iu.test(line)) continue
+    const settings = /^生成用\s*([\w.-]+)\s*\/\s*([\w-]+)\s*\/\s*(\d+p)\s*\/\s*9:16\s*\/\s*genType 3[（(]参考图[）)][。.]?$/u.exec(line)
+    if (settings && !model) {
+      model = { modelId: String(settings[1]), platformId: String(settings[2]), resolution: String(settings[3]) }
+      continue
+    }
+    if (/^EP\d+\s*[一二三四五六七八九十\d]+张卡[（(]\d+(?:\/\d+)*[）)]已备好预览[，,]直接提交生成[；;。]?$/iu.test(line)) submit = true
+    else if (!/^然后\s*EP\d+(?:、EP\d+)*\s*补\s*prepare_video\s*后提交[；;]再继续\s*EP\d+\s*起往后做。?$/iu.test(line)) return
+    if ([...line.matchAll(/EP(\d+)/giu)].some(match => !selectedEpisode(scope, Number(match[1])))) return
+  }
+  if (submit) return { projectId, grant: { ...scope, directory: folder, model } }
+}
+
 function productionBrief(text: string): { projectId: number; grant: Grant } | undefined {
   const t = text.normalize('NFKC')
   if (/^(?:请)?(?:分析|检查|看看|阅读|总结|复述|假设|如果|引用|示例)|```/u.test(t.trim())
@@ -494,7 +544,7 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 11,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 12,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -537,7 +587,7 @@ export const paidVideoIntent = {
     const count = countInstruction(text, state)
     if (count) return { ...state, ...count, human: true, messageId: event.data.id,
       grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
-    const brief = productionBrief(text) ?? (!extra && part ? episodeDelivery(part.text) : undefined)
+    const brief = productionBrief(text) ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
     const outputClause = /^(?:跑完|完成|生成)(?:之后|以后|后)?你?(?:把|将)?(?:视频|成片)下载(?:下来)?(?:放进|放到|保存到)?.*$/u
@@ -840,7 +890,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         && selectedEpisode(scope, target.episode)
         && (scope.pack === null || scope.pack === target.pack)
         && (scope.model === undefined || scope.model.modelId === target.model?.modelId
-          && scope.model.resolution === target.model.resolution)
+          && scope.model.resolution === target.model.resolution
+          && (!scope.model.platformId || scope.model.platformId === target.model.platformId))
     }
   }
   const pin = async (identity: string, state: State) => {
@@ -848,7 +899,11 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     const original = contextPath(ledgerRoot, identity, state.grantId)
     if (state.cwd && !sameVideoProjectDirectory(state.cwd, target.projectDir)) {
       await verifyChildProject(original, state.cwd, target, persist ? chooseProject : undefined, signal)
-    } else if (lstatSync(original + '.children', { throwIfNoEntry: false })) {
+      if (persist) {
+        signal.throwIfAborted()
+        await ctx.get('workspaceRegistry')?.create(target.projectDir)
+      }
+    } else if (lstatSync(original + '.children', { throwIfNoEntry: false }) || lstatSync(original + '.selection', { throwIfNoEntry: false })) {
       throw new JubianError('INVALID_ARGUMENT', directoryHelp)
     }
     if (state.grant?.kind === 'prepared') {
@@ -937,7 +992,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     `本次只做 ${missingStart} 集，尚未指定从哪一集开始。请在此项目会话告知“从第几集开始”；收到起点后按这个数量连续制作。已保留预览。`)
   const feedback = compoundRepairScopeFeedback(ctx, projection, agent, target)
   if (feedback) throw new JubianError('INVALID_ARGUMENT', compoundRepairExplanation(feedback))
-  throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令，保留已有预览。只绑卡、改卡、预览或查原单就到此。用户要制作时，可在该项目会话直接说“生成第17集”“生成第17集第2镜”“提交分镜卡123、456”或“无人值守生成整部剧”；重试指定原单可说“重试任务123”。同批卡号可用顿号列在一条消息里，无需逐卡确认。')
+  throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令，保留已有预览。请核对项目、集数和分镜，不要反复重试或建议开启无人值守。普通生成可指定单集、多集或多张分镜卡，无需逐卡确认。')
 }
 
 function countedBatchHint(count: number): string {

@@ -644,6 +644,7 @@ it('binds a fresh episode order to its only direct project without requiring a p
   expect(inspect.value).toMatchObject({ items: [{ status: 'covered', episode: 1 }], put_sent: false })
   expect((await fixture.invoke({ method: 'submit_video', ...other })).isError).toBe(true)
   expect((await fixture.invoke({ method: 'submit_video', ...first })).isError).toBe(false)
+  expect(fixture.ctx.workspaceRegistry.list().some(item => item.path === fixture.project)).toBe(true)
   expect(fixture.paidWrites).toEqual([101])
 })
 

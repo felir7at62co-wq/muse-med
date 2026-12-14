@@ -52,6 +52,66 @@ function repairOperator(parts: string[]) {
   return { owner, current: paidVideoIntent.apply(blank(directory), event) }
 }
 
+it('pins registered external workspaces only after an explicit choice and keeps the range', async () => {
+  const parent = await ledger(), root = await ledger(), projectDir = await ledger()
+  await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const current = state('生成 EP8–EP10', blank(parent))
+  captureEpisodeContext(root, operator.id, current, [projectDir])
+  const choose = vi.fn(async (labels: string[]) => labels[0])
+  const pay = (episode: number, persist = true) => assertPaidVideoIntent(ctx, projection(current), operator,
+    { ...board, projectDir, episode }, root, undefined, persist, undefined, choose)
+  await expect(pay(8, false)).rejects.toThrow('确认本次项目')
+  await expect(pay(7)).rejects.toThrow()
+  expect(choose).not.toHaveBeenCalled()
+  await pay(8)
+  await pay(10)
+  await expect(pay(11)).rejects.toThrow()
+  expect(choose).toHaveBeenCalledOnce()
+})
+
+it('only offers a verified external project to an eligible workspace and never trusts a moved receipt', async () => {
+  const parent = await ledger(), projectDir = await ledger()
+  await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const current = state('提交 EP8', blank(parent))
+  for (const paths of [['relative'], [directory], [parent]]) {
+    const root = await ledger()
+    captureEpisodeContext(root, operator.id, current, paths)
+    const pay = () => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, projectDir }, root)
+    await expect(pay()).rejects.toThrow(paths.includes(parent) ? '确认本次项目' : '项目目录')
+    if (paths.includes(parent)) {
+      const folder = join(root, 'video-episode-contexts')
+      const file = (await readdir(folder))[0]!
+      await writeFile(join(folder, file.replace(/\.roots$/u, '.children')), JSON.stringify([{ path: projectDir, script: board.scriptId }]))
+      await expect(pay()).rejects.toThrow('项目目录')
+    }
+  }
+})
+
+it('bounds a multi-line handover by directory, project, provider and both EP endpoints', async () => {
+  const parent = await ledger(), root = await ledger(), projectDir = join(parent, '工作流')
+  await mkdir(projectDir)
+  await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const brief = ['在这个项目里无人值守做完整部剧：' + projectDir, '剧变项目 900000123《测试剧》，只做 EP17–EP33。',
+    '先读项目里的 交接单-HANDOVER.md，按里面的要求继续：', 'EP17 四张卡（1/2/3/4）已备好预览，直接提交生成；',
+    '然后 EP18、EP19 补 prepare_video 后提交；再继续 EP20 起往后做。',
+    '生成用 example / demo / 480p / 9:16 / genType 3（参考图）。'].join('\r\n')
+  expect(state(brief.split('\r\n').slice(0, 2).join('\n')).grant).toBeNull()
+  expect(state(brief.replace('剧变项目', '示例')).grant).toBeNull()
+  const current = state(brief, blank(parent))
+  captureEpisodeContext(root, operator.id, current)
+  const pay = (episode: number, platformId = 'demo') => assertPaidVideoIntent(ctx, projection(current), operator,
+    { ...board, projectDir, episode, model: { modelId: 'example', resolution: '480p', platformId } }, root)
+  await pay(17)
+  await pay(33)
+  await expect(pay(16)).rejects.toThrow()
+  await expect(pay(34)).rejects.toThrow()
+  await expect(pay(17, 'other')).rejects.toThrow()
+  for (const invalid of [brief + '\n先不要提交', brief.replace('EP20', 'EP34'), brief.replace('EP33', 'EP0'),
+    brief.replace('直接提交生成', '仅预览'), brief.replace('900000123', '0'), '只做 EP8–EP2']) {
+    expect(state(invalid).grant).toBeNull()
+  }
+})
+
 it('pins direct children when the human speaks, not when the model later selects a preview', async () => {
   const parent = await ledger(), root = await ledger()
   await writeFile(join(parent, 'notes.txt'), 'work')

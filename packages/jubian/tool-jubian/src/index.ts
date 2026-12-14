@@ -696,7 +696,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.on('session/event', (session, event) => {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       const current = handle.stateOf(session)
-      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current)
+      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current,
+        scope.get('workspaceRegistry')?.list().map(workspace => workspace.path))
     })
     scope.effect(() => {
       intentHandles.add(handle)
@@ -1564,7 +1565,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           && questions && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
           ? async (labels: string[]) => {
             const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id: 'jubian-production-project',
-              question: '当前工作区有多个项目。请选择本次生成的项目，仅按原指令的集数或分镜提交。',
+              question: '请确认本次付费生成的项目，将关联此工作区，仅按原指令的集数或分镜提交。不确定时仅保留预览。',
               options: ['仅保留预览', ...labels].map(label => ({ label })) }] })
             return answer.answers[0]?.selected.length === 1 ? answer.answers[0].selected[0] : undefined
           } : undefined

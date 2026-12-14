@@ -174,7 +174,8 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   }
   const config = typeof preview.payload.modelConfig === 'string' ? object(JSON.parse(preview.payload.modelConfig)) : {}
   const model = typeof config.modelId === 'string' && typeof config.resolution === 'string'
-    ? { modelId: config.modelId, resolution: config.resolution } : undefined
+    ? { modelId: config.modelId, resolution: config.resolution,
+      ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
     storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName), ...(model ? { model } : {}) }
 }
