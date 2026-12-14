@@ -49,9 +49,26 @@ export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'aut
   if (text.length > 4096) return
   const order = text.trim().replace(/\s+/gu, ' ').replace(/[。.!！]$/u, '')
     .replace(/[,，]\s*(?:(?:后面|其他集|其余集)先?(?:(?:别|不要)动|只更新视频包)|别1集1集问我|不用逐集确认)$/u, '')
+    .replace(/,?\s*并行处理$/u, '')
+    .replace(/^(?:按原片节奏|(?:按原片)?1:1复刻)(?=生成第)/u, '')
+    .replace(/^(?:按原片)?1:1复刻(第[\d至到第、-]+集)并生成视频$/u, '生成$1')
     .replace(/(?:看看效果|看效果|看1下效果|看看)$/u, '')
+  const trial = /^(?:按原片)?1:1复刻第?(\d+)(?:至|到|-)第?(\d+)集,\s*(先.*)$/u.exec(order)
+  if (trial) {
+    const first = Number(trial[1]), last = Number(trial[2])
+    const sample = String(trial[3])
+    const single = /第(\d+)集/u.exec(sample)
+    if (!single || !isOrder(sample.slice(0, single.index), sample.slice(single.index + single[0].length))) return
+    const episode = Number(single[1])
+    if (first > 0 && first <= episode && episode <= last && Number.isSafeInteger(last)) {
+      return { kind: 'episodes', first: episode, last: episode, pack: null }
+    }
+    return
+  }
   const match = chinese.exec(order) ?? english.exec(order) ?? japanese.exec(order)
   if (!match) return
+  const rest = order.slice(match.index + match[0].length)
+  if (chinese.test(rest) || english.test(rest) || japanese.test(rest)) return
   const target = match[0].trim()
   const values = Array.from(target.matchAll(/\d+/gu), part => Number(part[0]))
   if (values.some(value => !Number.isSafeInteger(value) || value < 1)) return
@@ -71,11 +88,13 @@ export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'aut
  * @returns Whether a human may be asked about the proposed batch. This never grants payment.
  */
 export function canProposeVideoBatch(text: string): boolean {
+  if (/\d+\s*张|\d+\s*-\s*\d+(?!\d)(?!\s*集)/u.test(text)) return false
   if (!text || /[?？“”"'‘’「」<>《》￥¥$`]|示例|引用|假如|假设|如果|等我|预算|报价|费用|元|预览|暂停|取消|停止|等确认/u.test(text)) return false
   if (/不|别|勿|禁止|手动|自己|改卡|绑定|更新|只读|查单|分镜卡|第\d+\s*(?:镜|包)|[零〇一二两三四五六七八九十百千]+集/u.test(text)) return false
   if (/\b(?:not|never|stop|cancel|wait|preview|edit|update|quote|example|if|budget|skip|except)\b/iu.test(text)
     || /\b(?:after|before|no|without|unless|cost|price)\b|しない|ないで/iu.test(text)) return false
   if (/查看|查1下|修改|编辑|调整|预估|修正|翻译|下载|保存|更新|分镜|字幕|配音|看看进度|核对|检查|分析|状态|素材|脚本|吗|能否|是否|仅改|只改|等.{0,4}确认/u.test(text)) return false
+  if (/(?:\d+\s*集|\bepisodes?\s*\d+|\d+話)/iu.test(text) && !episodeOrder(text, 'limit')) return false
   return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
     || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
 }
