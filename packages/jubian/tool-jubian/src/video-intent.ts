@@ -95,19 +95,34 @@ const directoryHelp = '当前会话没有覆盖该项目目录。请在包含 pr
 export class ProjectSelectionRequired extends JubianError {}
 const choiceHelp = '请在提交时确认本次项目；无法选择时，请在目标项目目录新建会话。无需修改审批设置。'
 
+function projectContainers(directory: string) {
+  const roots = [directory]
+  for (const folder of [join(directory, 'short-drama'), join(directory, 'projects'), join(directory, 'short-drama', 'projects')]) {
+    if (!roots.includes(dirname(folder))) continue
+    const stat = lstatSync(folder, { throwIfNoEntry: false })
+    if (stat?.isDirectory() && realpathSync.native(folder) === folder
+      && !lstatSync(join(folder, 'project_config.json'), { throwIfNoEntry: false })) roots.push(folder)
+  }
+  return roots
+}
+
 function childCandidates(directory: string) {
-  const entries = readdirSync(directory, { withFileTypes: true })
-  if (entries.length > 256) return []
   const projects: z.infer<typeof childProjects> = []
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    const path = join(directory, entry.name)
-    const file = join(path, 'project_config.json')
-    const stat = lstatSync(file, { throwIfNoEntry: false })
-    if (!stat) continue
-    if (!stat.isFile() || stat.size >= 1024 * 1024 || dirname(realpathSync.native(path)) !== directory) return []
-    const parsed = projectConfig.parse(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, '')))
-    projects.push({ path, script: Number(parsed.jubian_script_id) })
+  let remaining = 256
+  for (const root of projectContainers(directory)) {
+    const entries = readdirSync(root, { withFileTypes: true })
+    remaining -= entries.length
+    if (remaining < 0) return []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const path = join(root, entry.name)
+      const file = join(path, 'project_config.json')
+      const stat = lstatSync(file, { throwIfNoEntry: false })
+      if (!stat) continue
+      if (!stat.isFile() || stat.size >= 1024 * 1024 || dirname(realpathSync.native(path)) !== root) return []
+      const parsed = projectConfig.parse(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, '')))
+      projects.push({ path, script: Number(parsed.jubian_script_id) })
+    }
   }
   return childProjects.parse(projects)
 }
@@ -133,7 +148,8 @@ async function verifyChildProject(file: string, directory: string, target: Video
   if (!entry?.isFile() || entry.size >= 1024 * 1024) throw stop()
   const config = projectConfig.parse(JSON.parse((await readFile(join(current.path, 'project_config.json'), 'utf8')).replace(/^\uFEFF/u, '')))
   if (Number(config.jubian_script_id) !== current.script) throw stop()
-  if (!external && dirname(current.path) !== realpathSync.native(directory)) throw stop()
+  const workspace = realpathSync.native(directory)
+  if (!external && !projectContainers(workspace).includes(dirname(current.path))) throw stop()
   if (projects.length === 1 && !external) return
   const path = file + '.selection'
   const selected = () => readFile(path, 'utf8').catch((error: unknown) => {
@@ -146,7 +162,7 @@ async function verifyChildProject(file: string, directory: string, target: Video
     picked = await withFileLock(path, async () => {
       const prior = await selected()
       if (prior !== null) return prior
-      const labels = projects.map(item => `${external ? item.path : basename(item.path)} · ${item.script}`)
+      const labels = projects.map(item => `${external ? item.path : relative(workspace, item.path)} · ${item.script}`)
       const answer = await choose(labels)
       const value = JSON.stringify(projects[labels.indexOf(String(answer))] ?? null)
       await writeFileAtomic(path, value, { mode: 0o600 })
@@ -544,7 +560,7 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 12,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 13,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -576,8 +592,10 @@ export const paidVideoIntent = {
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
+    if (blocks.length === 1 && state.grant?.kind === 'episodes'
+      && /^(?:这样|这么)(?:说|写|发)?(?:行吗|对吗|可以了?吗|能识别吗)[?。]?$/u.test(text)) return state
     if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)
-      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:如何|怎么样|到哪了))[?？。]?$/u.test(text)) return state
+      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:呢|如何|怎么样了?|到哪了))[?？。]?$/u.test(text)) return state
     if (/^(?:那(?:就|你)|就)\s*提交(?:吧|啊|呀|了吧)?[。.!！]?$/u.test(text) && state.grant !== null) {
       return { ...state, messageId: event.data.id, retainBoundGrant: true }
     }

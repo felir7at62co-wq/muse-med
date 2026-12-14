@@ -57,7 +57,7 @@ async function host(options: {
   projectId?: number
   generationWatch?: boolean
   sessionVideoSelection?: boolean
-  nestedProject?: boolean
+  nestedProject?: boolean | 'managed'
   parentSession?: boolean
   sharedWatch?: string
   requireVideoIntent?: boolean
@@ -70,7 +70,8 @@ async function host(options: {
   sourceEpisodes?: number
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
-  const project = options.nestedProject ? join(root, 'current-project') : root
+  const project = options.nestedProject === 'managed' ? join(root, 'short-drama', 'projects', 'current-project')
+    : options.nestedProject ? join(root, 'current-project') : root
   const scriptId = options.projectId ?? 2708
   const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
   const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
@@ -154,7 +155,7 @@ async function host(options: {
     })
     resources.restoreTransport = () => { transport.mockRestore() }
   }
-  if (options.nestedProject) await mkdir(project)
+  if (options.nestedProject) await mkdir(project, { recursive: true })
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   if (options.sourceEpisodes) {
     await mkdir(join(project, 'source'))
@@ -629,6 +630,25 @@ it('sends one paid write across simultaneous submissions and a later replay of t
   await submit()
   expect(f.paidWrites).toEqual([1])
   expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it('checks a managed project after a wording question and submits only the last episode once', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
+  for (const text of ['生成第2集', '这样可以吗']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  for (const id of [101, 102, 103]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+      .toMatchObject({ items: [{ status: id === 102 ? 'covered' : 'not_covered' }], put_sent: false })
+    await fixture.invoke({ method: 'submit_video', ...item })
+    await fixture.invoke({ method: 'submit_video', ...item })
+  }
+  expect(fixture.paidWrites).toEqual([102])
 })
 
 it('binds a fresh episode order to its only direct project without requiring a prompt', async () => {

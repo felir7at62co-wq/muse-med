@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -39,7 +39,7 @@ const projection = (current: State) => ({ stateOf: () => current })
 async function ledger() {
   const folder = await mkdtemp(join(tmpdir(), 'muse-paid-intent-'))
   onTestFinished(() => rm(folder, { recursive: true, force: true }))
-  return folder
+  return realpath(folder)
 }
 const ctx = new Context()
 
@@ -51,6 +51,55 @@ function repairOperator(parts: string[]) {
     content: parts.map(text => ({ type: 'text', text })) }), { surfaceOp: 'append' })
   return { owner, current: paidVideoIntent.apply(blank(directory), event) }
 }
+
+it('keeps a plain wording check within the last episode and never promotes a question into a grant', () => {
+  const previous = state('生成第30集')
+  const current = state('生成第31集', previous)
+  for (const question of ['这样可以吗', '这样发可以了吗？', '这么说能识别吗？', '进度呢', '进度怎么样了']) {
+    expect(state(question, current)).toBe(current)
+    expect(state(question).grant).toBeNull()
+  }
+  for (const restriction of ['这样可以吗？先不提交', '等我确认', '暂停', '只预览', '不用提交了，我手动了', '这样可以吗？改成32集']) {
+    expect(state(restriction, current).grant).toBeNull()
+  }
+  expect(state('生成第32集', current).grant).toMatchObject({ first: 32, last: 32 })
+  expect(state('这样可以吗', state('停止', current)).grant).toBeNull()
+  expect(state('这样可以吗', state('提交分镜卡123')).grant).toBeNull()
+})
+
+it('distinguishes duplicate projects in standard folders without searching arbitrary descendants', async () => {
+  const parent = await ledger(), root = await ledger()
+  const selected = join('short-drama', 'projects', 'series')
+  const child = join('projects', 'series')
+  const other = join('notes', 'series')
+  for (const name of [selected, child, other]) {
+    await mkdir(join(parent, name), { recursive: true })
+    await writeFile(join(parent, name, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  }
+  const current = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, current)
+  const choose = vi.fn(async (options: string[]) => options.find(label => label.startsWith(selected)))
+  const pay = (name: string) => assertPaidVideoIntent(ctx, projection(current), operator,
+    { ...board, projectDir: join(parent, name) }, root, undefined, true, undefined, choose)
+  await expect(pay(other)).rejects.toThrow('项目目录')
+  await pay(selected)
+  expect(choose.mock.calls[0]?.[0]).toHaveLength(2)
+  await expect(pay(child)).rejects.toThrow('未选择当前项目')
+  await writeFile(join(parent, 'short-drama', 'project_config.json'), JSON.stringify({ jubian_script_id: 99 }))
+  await expect(pay(selected)).rejects.toThrow('项目目录')
+  expect(choose).toHaveBeenCalledOnce()
+})
+
+it('excludes linked project containers and unrelated nested directories', async () => {
+  const parent = await ledger(), root = await ledger(), external = await ledger()
+  const projectDir = join(external, 'series')
+  await mkdir(projectDir)
+  await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  await symlink(external, join(parent, 'short-drama'), 'junction')
+  const current = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, current)
+  await expect(assertPaidVideoIntent(ctx, projection(current), operator, { ...board, projectDir }, root)).rejects.toThrow('项目目录')
+})
 
 it('pins registered external workspaces only after an explicit choice and keeps the range', async () => {
   const parent = await ledger(), root = await ledger(), projectDir = await ledger()
