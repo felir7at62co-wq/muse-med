@@ -1,0 +1,81 @@
+/** Independent evidence for the episode selection proposed by a model's frozen storyboard calls. */
+interface Selection {
+  kind: 'episodes'
+  first: number
+  last: number
+  pack: null
+  only?: number[]
+}
+
+// Match the target as one unit. A list must never become its enclosing interval.
+const chinese = /(?:第\s*)?\d+\s*(?:集?\s*(?:到|至|[-–—~])\s*第?\s*\d+\s*|(?:集?\s*(?:、|,|和|及|与)\s*第?\s*\d+\s*)+)?集/u
+const english = /\b(?:episodes?|eps?)\s*#?\d+(?:\s*(?:through|to|[-–—~])\s*(?:episode\s*)?\d+|(?:\s*(?:,|and|&)\s*\d+)+)?\b/iu
+const japanese = /第?\d+話(?:から第?\d+話まで)?/u
+
+// Consume the entire remainder as independent action, politeness, mode and delivery tokens.
+// Never discard an unknown modifier, second action, quote, price or negative condition.
+const actionWord = /提交生成|提交视频生成|生成|制作|做成成片|做完|做|出个片|出个|出1个|出片|跑完|跑|提交|生出来|\b(?:generate|render|produce)\b/iyu
+const modifier = new RegExp([
+  /麻烦你|麻烦|请你|请|帮我|替我|给我|把|将|你|就|现在|开始|继续|直接|自动|无人值守|全自动|批量/.source,
+  /先|只|仅|都|全部|全都|1起|连续|统统|的?视频|的?成片|1下|1遍|吧|呀|啊|を|してください|して下さい|お願いします/.source,
+  /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
+].join('|'), 'iyu')
+
+function isOrder(prefix: string, suffix: string): boolean {
+  let actions = 0
+  for (const fragment of [prefix, suffix]) {
+    let offset = 0
+    while (offset < fragment.length) {
+      if (/\s/u.test(fragment.charAt(offset))) { offset++; continue }
+      actionWord.lastIndex = offset
+      modifier.lastIndex = offset
+      if (actionWord.test(fragment)) {
+        actions++
+        offset = actionWord.lastIndex
+      } else if (modifier.test(fragment)) offset = modifier.lastIndex
+      else return false
+    }
+  }
+  return actions === 1
+}
+
+/**
+ * Extract an explicit selection independently of word order. Counts need the separate start/count resolver.
+ * @param text - Normalized original human instruction, including any qualifiers.
+ * @param purpose - A confirmation limit can narrow a human question, never authorize a purchase.
+ * @returns The independently identified episode selection, if any.
+ */
+export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'authorize'): Selection | undefined {
+  if (text.length > 4096) return
+  const order = text.trim().replace(/\s+/gu, ' ').replace(/[。.!！]$/u, '')
+    .replace(/[,，]\s*(?:(?:后面|其他集|其余集)先?别动|别1集1集问我|不用逐集确认)$/u, '')
+    .replace(/(?:看看效果|看效果|看1下效果|看看)$/u, '')
+  const match = chinese.exec(order) ?? english.exec(order) ?? japanese.exec(order)
+  if (!match) return
+  const target = match[0].trim()
+  const values = Array.from(target.matchAll(/\d+/gu), part => Number(part[0]))
+  if (values.some(value => !Number.isSafeInteger(value) || value < 1)) return
+  // Bare "11集" can mean eleven episodes. Even a model proposing episode 11 cannot disambiguate it.
+  if (values.length === 1 && /^\d+\s*集$/u.test(target)) return
+  if (purpose === 'authorize' && !isOrder(order.slice(0, match.index), order.slice(match.index + match[0].length))) return
+  const list = /[、,和及与&]|\band\b/iu.test(target)
+  const selected = list ? [...new Set(values)].sort((a, b) => a - b) : values
+  const first = Number(selected[0]), last = Number(selected.at(-1))
+  if (last < first) return
+  return { kind: 'episodes', first, last, pack: null, ...(list ? { only: selected } : {}) }
+}
+
+/**
+ * A model may propose exact frozen previews when an instruction cannot be independently interpreted.
+ * @param text - Normalized original operator message.
+ * @returns Whether a human may be asked about the proposed batch. This never grants payment.
+ */
+export function canProposeVideoBatch(text: string): boolean {
+  if (!text || /[?？“”"'‘’「」<>《》￥¥$`]|示例|引用|假如|假设|如果|等我|预算|报价|费用|元|预览|暂停|取消|停止|等确认/u.test(text)) return false
+  if (/不|别|勿|禁止|手动|自己|改卡|绑定|更新|只读|查单|分镜卡|第\d+\s*(?:镜|包)|[零〇一二两三四五六七八九十百千]+集/u.test(text)) return false
+  if (/\b(?:not|never|stop|cancel|wait|preview|edit|update|quote|example|if|budget|skip|except)\b/iu.test(text)
+    || /\b(?:after|before|no|without|unless|cost|price)\b|しない|ないで/iu.test(text)) return false
+  if (/查看|查1下|修改|编辑|调整|预估|修正|翻译|下载|保存|更新|分镜|字幕|配音|看看进度|核对|检查|分析|状态|素材|脚本|吗|能否|是否|仅改|只改|等.{0,4}确认/u.test(text)) return false
+  return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
+    || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
+}

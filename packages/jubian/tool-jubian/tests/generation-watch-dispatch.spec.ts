@@ -513,6 +513,62 @@ it('submits a scoped human production request once and only reads it after a lat
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
 
+it('checks a model-selected batch against the original language and pauses after a human changes to edits', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
+    humanRequest: '给我把6到15集都跑一遍' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const prepare = async (episode: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    const plan = result.value as typeof f.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+  }
+  const [six, eleven, fifteen, sixteen] = await Promise.all([6, 11, 15, 16].map(prepare))
+  const batch = (...video_previews: (typeof six)[]) => f.invoke({ method: 'submit_video_batch', video_previews })
+  expect((await batch(six, sixteen)).isError).toBe(true)
+  expect(f.paidWrites).toEqual([])
+  expect((await batch(six, fifteen)).isError).toBe(false)
+  await say('Render episode 11 only.')
+  expect((await batch(sixteen)).isError).toBe(true)
+  expect((await batch(eleven)).isError).toBe(false)
+  await say('第16話を生成してください')
+  expect((await f.invoke({ method: 'check_video_scope', ...sixteen })).value)
+    .toMatchObject({ put_sent: false, items: [{ episode: 16, status: 'covered' }] })
+  await say('接下来只更新第16集视频包')
+  expect((await batch(sixteen)).isError).toBe(true)
+  expect((await f.invoke({ method: 'submit_video', ...eleven })).isError).toBe(false)
+  expect(f.paidWrites.slice(0, 2).sort((a, b) => a - b)).toEqual([106, 115])
+  expect(f.paidWrites.slice(2)).toEqual([111])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('offers one actual batch for an unverified translation and never repeats the question on refusal', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const inspect = () => f.invoke({ method: 'check_video_scope', ...item })
+  const submit = () => f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect((await inspect()).value).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }] })
+  expect(ask).not.toHaveBeenCalled()
+  const declined = await Promise.all([submit(), submit()])
+  expect(declined.every(result => result.isError)).toBe(true)
+  expect((await inspect()).value).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect((await submit()).isError).toBe(true)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.paidWrites).toEqual([])
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧' }] }))
+  await f.agent.whenIdle()
+  ask.mockResolvedValueOnce({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] })
+  expect((await submit()).isError).toBe(false)
+  expect(ask).toHaveBeenCalledTimes(2)
+  expect(f.paidWrites).toEqual([1])
+})
+
 it('delivers real HTTP requests only for the user’s episode range and recovers submitted orders without resending', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
     humanRequest: '先生成第11集看看效果' })
@@ -542,7 +598,8 @@ it('delivers real HTTP requests only for the user’s episode range and recovers
   await say('提交不了就继续从12集开始往下更新视频包')
   expect((await submit(ep13)).isError).toBe(true)
   expect((await submit(ep11)).isError).toBe(false)
-  expect(f.paidWrites).toEqual([111, 106, 112])
+  expect(f.paidWrites[0]).toBe(111)
+  expect(f.paidWrites.slice(1).sort((a, b) => a - b)).toEqual([106, 112])
   expect(ask).not.toHaveBeenCalled()
 })
 

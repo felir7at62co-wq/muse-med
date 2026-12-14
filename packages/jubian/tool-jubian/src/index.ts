@@ -31,7 +31,7 @@ import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
-  preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+  canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -686,6 +686,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  const proposedVideoTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
@@ -1359,7 +1360,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
       + '用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。'
       + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。'
-      + '单卡用 edit_preview，多卡用 edit_batch_preview（edits 每项含 storyboard_id 和 changes）查看 before/after，再用同一项目、preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。批次过长时按分集拆分。保持原分镜 ID。'
+      + '单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。'
       + STORYBOARD_WRITE_REMINDER + '单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。'
       + '配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。'
       + '命中须对照剧本来源区分原台词与自行描述；修正后重新预览、保存并核对真实回读，生成前重新 prepare_video。'
@@ -1380,7 +1381,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
       + (config.requireVideoIntent
         ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-          + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 或 unavailable 时暂停该项付费提交。此检查不提交、不代表订单或预算已通过。'
+          + '根据用户原话理解动作、目标集和限制，按实际集号选择预览。勿要求固定口令，勿用自己的改写代替用户授权。'
+          + 'covered 时沿原键对账并按现有预算和素材规则继续；needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
+          + 'not_covered 或 unavailable 时暂停该项付费提交。此检查不提交、不代表订单或预算已通过。'
+          + '批量改卡由 edit_batch_preview 预览，edits 仅传 storyboard_id 和 changes，不传整卡或生成标记。过长时按分集拆分。'
+          + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
@@ -1390,7 +1395,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
-      + '剧变的远端改卡和付费操作均用 Muse 工具。范围或预算拒绝后，' + PAID_ROUTE_STOP
+      + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
+      + 'storyboard PUT 创建的 335343 保留了全部七项身份。'
       + (config.mediaKitPostprocess === true
         ? '**erase_subtitle 必填 task_id 与画面尺寸**（script_id 从任务行读取）：新镜头省略 model_id，依次选剧变羽点、剧变火山、Muse 网关火山。'
           + '区域擦除、要求免费或传入人工估价时须指定 model_id。受理中或状态不明时继续查原单。明确失败或验片仍有旧字才换渠道，网关用 jubian_media 查询。'
@@ -1462,7 +1468,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         episode_id: { type: 'integer', description: '项目内的远端分集 ID；先读 episodes，不是集号。' },
         sort_order: { type: 'integer' },
       } },
-      edits: { type: 'array', description: 'edit_batch_preview 必填：每项 storyboard_id 与 changes，分镜 ID 不重复。changes 与单卡修改字段相同，不能传供应商整卡或生成标记。',
+      edits: { type: 'array', description: 'edit_batch_preview 必填：全部改动检查后一次传入；每项 storyboard_id 与 changes，分镜 ID 不重复。',
         items: { type: 'object', additionalProperties: false, properties: {
           storyboard_id: { type: 'integer', required: true }, changes: { type: 'object', required: true, additionalProperties: true },
         } } },
@@ -1475,9 +1481,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       continuity_storyboard_id: { type: 'number',
         description: 'select_assets 可选。剧本明确延续同一场或同一通话时，传同项目已核造型的前卡 ID（可跨集），沿用该角色原选资产。独立场景按本镜要求选；明确换装时在素材标记写完整造型名。' },
       project_dir: { ...ARGS.project_dir,
-        description: 'edit_preview / edit_batch_preview / edit_apply / audio_preview / audio_apply / prepare_video 必填；generate 准备阶段必填、submit_video 可选。project_config.json 的 jubian_script_id 须与远端项目一致。' },
+        description: 'audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。' },
       preview_path: { ...ARGS.preview_path,
-        description: 'edit_apply 或 audio_apply 使用对应免费预览返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入；新 generate 不带此项时仅准备预览。' },
+        description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
       video_previews: ARGS.video_previews,
       ...VIDEO_ESTIMATE_ARGS,
     },
@@ -1542,6 +1548,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         let confirmed: ConfirmedVideoPreviews | undefined
         const intent = operatorIntent()
+        const current = agent && intent?.stateOf(agent.session)
+        const propose = current?.clarify && !current.grant && agent && !historyReadOnly
+          && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
+          && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
         const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
           const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
           return await Promise.all(frozen.map(async (pack, index) => {
@@ -1556,6 +1566,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                if (propose && canOfferPreview(current, target)) {
+                  return { ...identity, status: 'needs_confirmation',
+                    reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
+                }
                 const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
                 return { ...identity, status: 'not_covered', reason: error.detail,
                   ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
@@ -1572,11 +1586,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             idempotency_key: requireKey(input.idempotency_key) }]
           const scopes = await inspectScopes(items)
           return { items: scopes, put_sent: false,
-            ...(scopes.some(item => item.status !== 'covered') ? { next: PAID_ROUTE_STOP } : {}) }
+            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable') ? { next: PAID_ROUTE_STOP } : {}) }
         }
-        const current = agent && intent?.stateOf(agent.session)
-        if (current?.clarify && !current.grant && agent && !historyReadOnly
-          && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+        if (propose) {
           const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
           if (method === 'submit_video' || method === 'submit_video_batch') {
             const items = method === 'submit_video_batch' ? input.video_previews :
@@ -1586,7 +1598,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             for (const pack of frozen) {
               if (!await ledger.find(pack.idempotency_key)) targets.push(paymentTarget(pack.preview_path, pack.preview))
             }
-            confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
+            if (intent?.stateOf(agent.session).messageId === current.messageId) {
+              confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal, proposedVideoTurns)
+            }
           }
         }
         const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed)

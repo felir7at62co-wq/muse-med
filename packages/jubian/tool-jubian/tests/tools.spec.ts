@@ -439,6 +439,9 @@ describe('tool-jubian registration', () => {
     expect(methods.method.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('video_submission_scope')).toBe(enabled)
+    expect(storyboard?.description.includes('needs_confirmation')).toBe(enabled)
+    expect(storyboard?.description.includes('勿要求固定口令')).toBe(enabled)
+    expect(storyboard?.description.includes('不得用终端、脚本、浏览器或供应商 API 代交')).toBe(enabled)
   })
 
   it('keeps a video budget refusal actionable without routing to another submission', async () => {

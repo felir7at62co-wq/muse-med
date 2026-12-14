@@ -487,6 +487,64 @@ it('preserves the exact list and clears generation intent on an edit-only follow
   }
 })
 
+it('composes actions, episode ranges and conversational modifiers without a sentence template', () => {
+  for (const message of ['麻烦把第6到15集都生成一下', '生成第6-15集吧', '给我把6到15集都跑一遍',
+    '第6到第15集都帮我生成吧', '帮我将第六集至第十五集一起制作', '生成第6到15集，别一集一集问我',
+    'Generate episodes 6 through 15.', 'Generate episodes 6-15', 'please render episodes 6 to 15 now!',
+    '第6話から第15話まで生成してください', '请直接生成第六至十五集', '先生成第6—15集的成片']) {
+    const scope = state(message)
+    expect(scope.grant, message).toEqual({ kind: 'episodes', first: 6, last: 15, pack: null })
+    expect(paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(scope)))).toEqual(scope)
+  }
+  for (const message of ['只提交第11集看效果', '就先出个第11集看看', '生成第11集，后面先别动',
+    'Render episode 11 only', '第11話を生成してください', '第11集先出个片看看']) {
+    expect(state(message).grant, message).toEqual({ kind: 'episodes', first: 11, last: 11, pack: null })
+  }
+  for (const message of ['Please generate episodes 10, 6 and 8', '第10集、6集、8集都帮我生成吧']) {
+    expect(state(message).grant, message).toEqual({ kind: 'episodes', first: 6, last: 10, only: [6, 8, 10], pack: null })
+  }
+})
+
+it('never converts a quote, extra action, count, conditional or unknown restriction into automatic approval', () => {
+  for (const message of ['生成11集吧', '先生成第11集，如果效果好再生成第12集', '把第11集生成两遍', '生成第6-15集除了第8集',
+    '生成第6到15集，预算只有1元', '生成第11集，用我选的另一个模型', '“生成第11集吧”', '看看第11集生成',
+    '第11集生成了吗', '先预览第11集再生成', '第11集生成，第12集只修改', '生成第11集，后面也生成',
+    'Generate 11 episodes', 'Generate episodes 6-15, except episode 8', 'Generate episode 11 if ready',
+    'Please do not render episode 11', 'Generate episodes 8-6', 'Generate episodes 6, 0 and 9',
+    '第11話を生成しないでください', '生成第11集'.padStart(4100, '呀'), '生成第11集生成', '第11集']) {
+    expect(state(message, permanent).grant, message).toBeNull()
+  }
+  for (const message of ['只修改第11集', '查一下第11集', '不要生成第11集', '先更新第11集视频包',
+    'Do not generate episode 11', 'Preview episode 11', 'Generate episode 11 without payment', '第11話を生成しないでください']) {
+    expect(state(message, permanent), message).toMatchObject({ grant: null, clarify: false })
+  }
+})
+
+it('restricts an interpreted proposal to named episodes and discards late confirmations', async () => {
+  const open = state('第6、8、10集帮我整成视频吧')
+  expect(open).toMatchObject({ grant: null, clarify: { only: [6, 8, 10] } })
+  expect(paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(open)))).toEqual(open)
+  const signal = new AbortController()
+  const ui = new Context(), proposed = new WeakMap<Agent['session'], string>()
+  let current = open
+  const ask = vi.fn(async () => {
+    current = state('只更新视频包', open)
+    return { answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }
+  })
+  ui.provide('userQuestions', { ask })
+  const attempt = (episode: number) => confirmImplicitVideoTargets(ui, { stateOf: () => current }, operator,
+    [{ ...board, episode }], signal.signal, proposed)
+  await expect(attempt(7)).resolves.toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+  await expect(attempt(8)).resolves.toBeUndefined()
+  current = open
+  await expect(attempt(8)).resolves.toBeUndefined()
+  signal.abort()
+  current = state('生成这一镜')
+  await expect(attempt(8)).resolves.toBeUndefined()
+  expect(ask).toHaveBeenCalledOnce()
+})
+
 it('combines only a human-selected start and count and never expands an ordinal into a series', () => {
   const range = (first: number, last: number) => ({ kind: 'episodes', first, last, pack: null })
   expect(state('做第五集').grant).toEqual(range(5, 5))
