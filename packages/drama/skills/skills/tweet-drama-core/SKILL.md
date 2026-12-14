@@ -9,6 +9,8 @@ description: 仿真人剧变流水线公共能力：项目结构、唯一状态�
 
 恢复已冻结的视频预览时，用 `jubian_storyboard check_video_scope` 逐包回读当前会话的制作范围。传每份预览的原 `preview_path` 和 `idempotency_key`，多包可传 `video_previews`。把历史回执用作已有进度和原请求键的依据。`covered` 说明当前制作指令覆盖此包，继续核对原订单、实时估价和预算，再按原键提交。`not_covered` 或 `unavailable` 时，保留预览并在当前任务回报具体缺项，其他能做的步骤继续。
 
+计费提交被范围、权限、预算或预检拦下时，保留原预览、原键和原因。已受理、超时或结果未知的项目先用原键走 `reconcile_video` 或查原单。需要工具时先用 `tool_search` 查当前定义；远端改卡与付费操作都调用对应的 Muse 工具，包括 `run_code` 中的 `tools.jubian_storyboard`。不得用终端、脚本、浏览器或供应商 API 替代受阻操作，也不得为同一待核任务换 key。全权限和无人值守仍按本轮用户给定的制作范围及预算执行，受阻期间可继续独立且已获授权的工作。
+
 pipeline_state.json 是唯一流程状态源，assets_manifest.json、matches 和 video manifest 是业务产物。所有状态原子写入；并行分片由总控统一合并。上游输入变化时只把受影响下游标为 stale。
 
 ## 标准阶段

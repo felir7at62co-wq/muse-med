@@ -184,7 +184,7 @@ function targetOf(board: Row, next: Row, version: Plan['version']): Target {
     expected_hash: stableSha256(comparable(next, version)), request_hash: bodyHash(next), before: view(board), after: view(next),
     selection_status: needsReselect ? 'needs_reselect' : 'unchanged', prompt_keys: promptKeys, selected_keys: selectedKeys }
 }
-async function build(client: JubianClient, scriptId: number, edits: Edit[], version: Plan['version'] = 2): Promise<Plan> {
+async function build(client: JubianClient, scriptId: number, edits: Edit[], version: Plan['version'] = 2) {
   const catalogue = edits.some(edit => MODEL_KEYS.some(key => edit.changes[key] !== undefined))
     ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
   const episodes = edits.some(edit => edit.changes.episode_id !== undefined) ? await episodeIds(client, scriptId) : new Set<number>()
@@ -197,7 +197,7 @@ async function build(client: JubianClient, scriptId: number, edits: Edit[], vers
     targets.push(targetOf(board, patched(board, edit.changes, catalogue), version))
   }
   const plan = { version, operation: 'storyboard_edit', script_id: scriptId, edits, targets } as const
-  return { ...plan, fingerprint: stableSha256(plan) }
+  return { plan: { ...plan, fingerprint: stableSha256(plan) }, catalogue }
 }
 function destination(root: string, key: string): string { return join(root, 'video_tasks', `${key}.storyboard-edit.prepared.json`) }
 function parsePlan(value: unknown, limits: ImageBatchOptions): Plan {
@@ -259,7 +259,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
     return { status: 'replayed', replayed: true, paid_requests: 0, items,
       next: '没有重复保存。unknown 先 get 对账；needs_reselect 先 select_assets；原计划不会继续发送。' }
   }
-  const live = await build(client, scriptId, plan.edits, plan.version)
+  const { plan: live, catalogue } = await build(client, scriptId, plan.edits, plan.version)
   if (live.fingerprint !== key) fail('Stale storyboard, episode catalogue or model selectors; preview again')
   const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_save', scriptId, requestSha256: `sha256:${key}` })
   if (claim.replayed) return apply(client, ledger, args, limits)
@@ -274,18 +274,11 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
       try {
         const board = await readBoard(client, scriptId, target.storyboard_id)
         if (stableSha256(snapshot(board)) !== target.before_hash) { item.status = 'stale'; state.stopped = true; return }
-        const config = { ...configOf(board) }
-        // Frozen request hashes include the JSON member order for newly added configuration.
-        const body: Row = { ...board, isGenerate: 0, modelConfig: config }
-        for (const [key, value] of Object.entries(target.after)) {
-          if (key === 'name' || key === 'episode_id' || key === 'sort_order') {
-            if (edit.changes[key] !== undefined) body[BOARD_FIELDS[key]] = value
-          }
-          else if (value !== null) config[key] = value
-        }
-        body.modelConfig = typeof board.modelConfig === 'string' ? JSON.stringify(config) : config
+        const body = patched(board, edit.changes, catalogue)
         if (bodyHash(body) !== target.request_hash) fail('Preview request differs from the approved edit')
-        if (target.selection_status === 'needs_reselect') await markReselection(ledger, scriptId, target.storyboard_id, config.prompt)
+        if (target.selection_status === 'needs_reselect') {
+          await markReselection(ledger, scriptId, target.storyboard_id, configOf(body).prompt)
+        }
         const result = await writeUnderLedger(client, ledger, `${key}:${target.storyboard_id}`, 'storyboard_save', () => body,
           (payload) => { send.started = true; return client.request({ method: 'PUT', path: '/aigc/storyboard', body: need(payload) }) },
           undefined, { scriptId })
@@ -324,7 +317,7 @@ export async function storyboardEditMethod(client: JubianClient, ledger: JubianL
     : need(args.edits, 'edits'), limits)
   const scriptId = positiveInteger(need(args.script_id, 'script_id'))
   const binding = await validateProjectBinding(need(args.project_dir, 'project_dir'), scriptId)
-  const plan = await build(client, scriptId, edits)
+  const { plan } = await build(client, scriptId, edits)
   const path = destination(binding.project_root, plan.fingerprint)
   await atomicWriteJson(path, plan)
   return { ...plan, status: plan.targets.some(target => target.selection_status === 'needs_reselect') ? 'needs_reselect' : 'ready',

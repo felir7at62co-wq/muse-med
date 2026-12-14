@@ -9,6 +9,21 @@ type Row = Record<string, unknown>
 type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period' | 'identify_speaker'
 
 const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|那边|另一[端头]))/iu
+const promptHeading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u
+const numberedShotHeading = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu
+const promptListPrefix = /^(?:[-*+]\s+|\d+[.)、]\s*)/u
+const quotedText = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu
+const speechLabel = /台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue/u
+const speechField = new RegExp(String.raw`^(?:${speechLabel.source})\s*(?:[（(][^（）()]*[）)]\s*)?[：:]`, 'iu')
+const wardrobeLabel = /服装(?:口径|说明|锁定)?/u
+const wardrobeHeading = new RegExp(String.raw`^${wardrobeLabel.source}\s*[：:]?$`, 'u')
+const inlineWardrobe = new RegExp(
+  String.raw`${quotedText.source}|(${numberedShotHeading.source}|^|[；;])\s*`
+    + String.raw`(?:${wardrobeLabel.source}\s*[：:]|(?:【${wardrobeLabel.source}】|\*\*${wardrobeLabel.source}\*\*)\s*[：:]?)`
+    + String.raw`(?:${quotedText.source}|[^；;])*`,
+  'giu',
+)
+
 /** One explicit speaking role and the evidence on this exact paid preview. */
 export interface SpeakingVoice {
   name: string
@@ -42,7 +57,25 @@ export async function readVoiceCharacters(root: string): Promise<Row[]> {
   return rows(config.project_bible?.characters)
 }
 
-/** Detect speech and off-screen thoughts outside action, visual and negative fields.
+function withoutWardrobeDescriptions(prompt: string): string {
+  if (!prompt.includes('服装')) return prompt
+  let inWardrobe = false
+  return prompt.split(/\r?\n/u).map((raw) => {
+    const line = raw.trimStart().replace(promptListPrefix, '')
+    const heading = promptHeading.exec(line.trimEnd())
+    const title = heading?.[1] ?? heading?.[2] ?? heading?.[3] ?? line.replace(numberedShotHeading, '')
+    if (wardrobeHeading.test(title.trim())) {
+      inWardrobe = true
+      return '【服装】'
+    }
+    if (heading || numberedShotHeading.test(line) || speechField.test(line)) inWardrobe = false
+    if (inWardrobe) return ''
+    const content = line.replace(inlineWardrobe, (match, separator: string | undefined) => separator ?? match)
+    return raw.slice(0, raw.length - line.length) + content
+  }).join('\n')
+}
+
+/** Detect speech and off-screen thoughts outside action, wardrobe, visual and negative fields.
  * @param prompt - Provider-saved video instructions with the original line boundaries.
  * @returns Whether the prompt contains a positive spoken cue.
  */
@@ -73,7 +106,7 @@ export function hasPromptSpeech(prompt: string): boolean {
   const negatedCue = /(?:不要|不得|禁止|避免|不写|无|没有|不|并未)(?:使用|通过|用)?\s*$/u
   const speakerName = /^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u
   const explicitSpeech = new RegExp(
-    String.raw`(?:^|[\s，,；;：:。！？.!?—–])(?:台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue)`
+    String.raw`(?:^|[\s，,；;：:。！？.!?—–])(?:${speechLabel.source})`
       + String.raw`\s*(?:[（(]([^（）()]*)[）)]\s*)?[：:]\s*([^；;]+)`,
     'giu',
   )
@@ -83,23 +116,23 @@ export function hasPromptSpeech(prompt: string): boolean {
     'gu',
   )
   let inVoiceInstructions = false
-  for (const raw of prompt.split(/\r?\n/u)) {
-    const heading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u.exec(raw.trim())
+  for (const raw of withoutWardrobeDescriptions(prompt).split(/\r?\n/u)) {
+    const heading = promptHeading.exec(raw.trim())
     if (heading !== null) {
       inVoiceInstructions = /^(?:配音指令|配音台词|对白台词)$/u.test((heading[1] ?? heading[2] ?? heading[3] ?? heading[0]).replace(/[：:]$/u, '').trim())
       continue
     }
-    const line = raw.trim().replace(/^(?:[-*+]\s+|\d+[.)、]\s*)/u, '')
+    const line = raw.trim().replace(promptListPrefix, '')
     if (/^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/iu.test(line)) {
       inVoiceInstructions = false
       continue
     }
-    const numberedShot = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu.test(line)
+    const numberedShot = numberedShotHeading.test(line)
     if (numberedShot) inVoiceInstructions = false
     const ignored = [...line.matchAll(
       /(?:^|[\s：:，,；;。！？.!?])(场景|场景名称|核心场景|动作|人物动作|动作状态|主体状态追踪|字幕|画面文字|屏幕文字|屏幕显示|文字内容|负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/giu,
     )]
-    const quotes = [...line.matchAll(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu)]
+    const quotes = [...line.matchAll(quotedText)]
     const outsideQuote = (index: number): boolean => !quotes.some(quote => index > quote.index
       && index < quote.index + quote[0].length)
     const speechAt = (index: number, explicitField = false): boolean => outsideQuote(index) && !ignored.some((field) => {
@@ -157,7 +190,8 @@ export function hasPromptSpeech(prompt: string): boolean {
  */
 export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[]): SpeakingVoice[] {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
-  let prompt = text(config.prompt)
+  const prompt = text(config.prompt)
+  const cuePrompt = withoutWardrobeDescriptions(prompt)
   const materials = storyboardMaterials(preview.payload).materials
   const modelRows = rows(typeof config.materialList === 'string' ? JSON.parse(config.materialList) : config.materialList)
   const audio = materials.filter(row => row.materialType === 'audio')
@@ -166,7 +200,7 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
   // A phone or voice-over role may have no visual asset and no character entry on its first appearance.
   const offscreenCue = new RegExp(String.raw`(?:^|[。！？.!?；;])\s*([\p{L}\p{N}·]{1,30})\s*[（(]([^（）()\r\n]*)[）)]`
     + String.raw`\s*(?:@\[[^\]\n]+\]\([^()\s]+\)\s*)?[：:]\s*(?=[“"「『])`, 'gmu')
-  for (const cue of prompt.matchAll(offscreenCue)) {
+  for (const cue of cuePrompt.matchAll(offscreenCue)) {
     const name = cue[1] as string
     const direction = cue[2] as string
     if (!offscreenDirection.test(direction) || /^(?:旁白|解说|画外音|画外声|心声|内心独白|VO|OS)$/iu.test(name)) continue
@@ -185,26 +219,29 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
   }
   const result = new Map<string, SpeakingVoice>()
   const cardReferenceKeys = new Set([...prompt.matchAll(/@\[[^\]\n]+\]\(([^()\s]+)\)/gu)].map(match => match[1]))
-  const speechReferenceKeys = new Set([...prompt.matchAll(/@\[[^\]\n]+\]\(([^()\s]+)\)\s*[：:]/gu)].map(match => match[1]))
+  const speechReferenceKeys = new Set([...cuePrompt.matchAll(/@\[[^\]\n]+\]\(([^()\s]+)\)\s*[：:]/gu)].map(match => match[1]))
   const projectProfiles = characters.flatMap(voiceProfiles)
   const uncatalogued = audio.filter(row => cardReferenceKeys.has(text(row.materialKey))
     && !speechReferenceKeys.has(text(row.materialKey))
     && !projectProfiles.some(profile => sameAudioSource(profile.reference_audio, row.materialUrl)))
-  prompt = prompt.replace(/@\[([^\]\n]+)\]\(([^()\s]+)\)(?=\s*(?:[（(][^（）()\r\n]*[）)]\s*)?[：:])/gu,
-    (full, name: string) => faces.has(name) ? name : full)
+  const withFaceNames = (input: string) => input.replace(
+    /@\[([^\]\n]+)\]\(([^()\s]+)\)(?=\s*(?:[（(][^（）()\r\n]*[）)]\s*)?[：:])/gu,
+    (full, name: string) => faces.has(name) ? name : full,
+  )
   // Reuse the production grammar for negative prompts, on-screen text and silent actions.
   // Speaker-bound @audio markers may occur between a stage direction and its colon.
-  const voiced = prompt.replace(/@\[[^\]\n]+\]\([^()\s]+\)(?=\s*[：:])/gu, '')
+  const voiced = withFaceNames(prompt).replace(/@\[[^\]\n]+\]\([^()\s]+\)(?=\s*[：:])/gu, '')
   const hasSpeech = hasPromptSpeech(voiced)
+  const speechPrompt = withFaceNames(cuePrompt)
   for (const name of names) {
     if (!hasSpeech && !offscreenNames.has(name)) continue
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
     const cue = new RegExp('(?:^|[\\s：:，,；;。！？.!?])' + escaped
       + '\\s*(?:[（(]([^（）()\\n]*)[）)]\\s*)?(?:@\\[[^\\]\\n]+\\]\\(([^()\\s]+)\\)\\s*)?'
       + '[：:]\\s*([^\\r\\n；;]+)', 'gimu')
-    const spoken = [...prompt.matchAll(cue)].filter((match) => {
-      const lineStart = prompt.lastIndexOf('\n', match.index)
-      const before = prompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
+    const spoken = [...speechPrompt.matchAll(cue)].filter((match) => {
+      const lineStart = speechPrompt.lastIndexOf('\n', match.index)
+      const before = speechPrompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
       const content = String(match[3]).trim().replace(/^[“"「『](.*)[”"」』]$/u, '$1').trim()
       if (/(?:不说话|不发声|没有发声|无对白|无台词)/u.test(match[1] ?? '')
         || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(content)

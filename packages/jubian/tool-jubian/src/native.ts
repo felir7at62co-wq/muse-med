@@ -154,7 +154,11 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
 export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode' | 'pack'> {
   const title = typeof name === 'string'
     ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
-  return title ? { episode: Number(title[1]), pack: Number(title[2]) } : { episode: null }
+  const group = typeof name === 'string' ? /^EP(\d+)[-_]G\d+$/iu.exec(name) : null
+  // Group titles identify the episode. They do not satisfy a P-pack or shot-specific grant.
+  const episode = Number(title?.[1] ?? group?.[1])
+  if (!Number.isSafeInteger(episode) || episode < 1) return { episode: null }
+  return title ? { episode, pack: Number(title[2]) } : { episode }
 }
 
 /** Read the addressed video job identity from a validated frozen preview.

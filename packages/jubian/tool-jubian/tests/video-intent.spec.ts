@@ -466,6 +466,27 @@ it('parses exact operator scopes and rejects invalid episode, pack and record bo
     '生成第8至9集第2镜']) expect(state(command).grant, command).toBeNull()
 })
 
+it.each([
+  ['直接生成第6-15集', 6, 15], ['生成6-15集', 6, 15], ['帮我把第6集到第15集生成一下', 6, 15],
+  ['无人值守生成第1到60集', 1, 60], ['先生成第11集看看效果', 11, 11],
+] as const)('honours the operator’s natural episode order %s', (message, first, last) => {
+  expect(state(message).grant).toEqual({ kind: 'episodes', first, last, pack: null })
+})
+
+it('preserves the exact list and clears generation intent on an edit-only followup', async () => {
+  const only = state('生成第6、8、10集')
+  expect(only.grant).toEqual({ kind: 'episodes', first: 6, last: 10, pack: null, only: [6, 8, 10] })
+  const root = await ledger()
+  const pay = (current: State, episode: number) => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode }, root)
+  await expect(pay(only, 8)).resolves.toBeUndefined()
+  await expect(pay(only, 7)).rejects.toThrow('没有覆盖')
+  await expect(pay(state('提交不了就继续从12集开始往下更新视频包', only), 8)).rejects.toThrow('没有覆盖')
+  for (const text of ['能直接生成第6-15集吗？', '先生成第11集看看效果，如果合适再继续', '只改第6、8、10集的视频包',
+    '示例：直接生成第6-15集', '生成第6、0、10集', '生成第6、8、10集后暂停提交']) {
+    expect(state(text).grant, text).toBeNull()
+  }
+})
+
 it('combines only a human-selected start and count and never expands an ordinal into a series', () => {
   const range = (first: number, last: number) => ({ kind: 'episodes', first, last, pack: null })
   expect(state('做第五集').grant).toEqual(range(5, 5))

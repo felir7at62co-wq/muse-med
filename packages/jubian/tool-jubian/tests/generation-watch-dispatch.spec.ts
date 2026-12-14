@@ -1,6 +1,8 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
@@ -61,6 +63,7 @@ async function host(options: {
   humanRequest?: string
   sharedLedger?: string
   numberedBoards?: boolean
+  loopback?: boolean
   sharedCanvas?: boolean
   sourceEpisodes?: number
 } = {}) {
@@ -69,10 +72,10 @@ async function host(options: {
   const scriptId = options.projectId ?? 2708
   const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
   const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
-  const resources: { ctx?: Context; restoreTransport?: () => void } = {}
+  const resources: { ctx?: Context; restoreTransport?: () => Promise<void> | void } = {}
   onTestFinished(async () => {
     try { await resources.ctx?.fiber.dispose() }
-    finally { resources.restoreTransport?.(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }
+    finally { await resources.restoreTransport?.(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }
   })
   vi.stubEnv('DSH_HOME', root)
   const imageUrl = 'https://cdn.invalid/lead.png'
@@ -84,11 +87,9 @@ async function host(options: {
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
   const historicalTasks: Record<string, unknown>[] = []
-  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input.toString())
-    const method = String(init?.method), path = url.pathname
+  const paidWrites: number[] = []
+  const dispatch = (method: string, path: string) => {
     requests.push({ method, path })
-    if (url.origin !== 'https://watch-dispatch.invalid') throw new Error('Offline dispatch fixture rejects external traffic')
     if (method === 'PUT' && path === '/aigc/storyboard' && options.recorded === false) return Response.json({ code: 200, data: 1 })
     if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') return Response.json({ code: 200, data: { rows: [], total: 0 } })
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
@@ -103,7 +104,7 @@ async function host(options: {
     }
     else if (options.numberedBoards && /^\/aigc\/storyboard\/1\d\d$/u.test(path)) {
       const id = Number(path.split('/').at(-1)), episodeCount = id - 100
-      data = { ...board, id, episodeCount, episodeId: id + 100, storyboardName: `EP${episodeCount}-P1` }
+      data = { ...board, id, episodeCount, episodeId: id + 100, storyboardName: `EP${episodeCount}-${options.loopback ? 'G' : 'P'}1` }
     }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
@@ -114,8 +115,43 @@ async function host(options: {
     else if (path === '/admin/aigc/video/task/list') data = { total: historicalTasks.length, rows: historicalTasks }
     else throw new Error(`Unexpected offline route: ${method} ${path}`)
     return Response.json({ code: 200, data })
-  })
-  resources.restoreTransport = () => { transport.mockRestore() }
+  }
+  let baseUrl = 'https://watch-dispatch.invalid'
+  if (options.loopback) {
+    const serve = async (request: IncomingMessage, response: ServerResponse) => {
+      try {
+        request.setEncoding('utf8')
+        let body = ''
+        for await (const chunk of request) body += String(chunk)
+        if (request.method === 'PUT') {
+          const payload = JSON.parse(body) as { isGenerate?: number; id?: number }
+          if (payload.isGenerate === 1 && payload.id !== undefined) paidWrites.push(payload.id)
+        }
+        const result = dispatch(request.method ?? '', new URL(request.url ?? '/', baseUrl).pathname)
+        response.writeHead(result.status, { 'content-type': 'application/json' }).end(await result.text())
+      } catch (error) {
+        response.writeHead(500).end(String(error))
+      }
+    }
+    const server = createServer((request, response) => { void serve(request, response) })
+    resources.restoreTransport = () => new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error)
+        else resolve()
+      })
+    })
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing local Jubian fixture port')
+    baseUrl = 'http://127.0.0.1:' + String(address.port)
+  } else {
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      if (url.origin !== baseUrl) throw new Error('Offline dispatch fixture rejects external traffic')
+      return dispatch(String(init?.method), url.pathname)
+    })
+    resources.restoreTransport = () => { transport.mockRestore() }
+  }
   if (options.nestedProject) await mkdir(project)
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   if (options.sourceEpisodes) {
@@ -131,7 +167,7 @@ async function host(options: {
     { id: 'persistence', name: 'cordis:persistence', config: { root: join(root, 'sessions'), compression: 'none' } },
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
-    { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
+    { id: 'jubian', name: 'cordis:jubian', config: { baseUrl, workspaceSecrets: false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
       requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
@@ -187,7 +223,7 @@ async function host(options: {
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, project, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
+  return { ctx: current, root, project, requests, paidWrites, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, ownedFiber, board, model, coordinator }
 }
 
@@ -475,6 +511,39 @@ it('submits a scoped human production request once and only reads it after a lat
   expect((await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })).isError).toBe(true)
   expect((await f.invoke({ method: 'submit_video', ...item })).isError).toBe(false)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('delivers real HTTP requests only for the user’s episode range and recovers submitted orders without resending', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
+    humanRequest: '先生成第11集看看效果' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const planFor = async (storyboardId: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
+    expect(result.isError).toBe(false)
+    const plan = result.value as typeof f.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const ep11 = await planFor(111), ep12 = await planFor(112), ep13 = await planFor(113)
+  const submit = (plan: typeof ep11) => f.invoke({ method: 'submit_video', ...plan })
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+  }
+  expect((await submit(ep12)).isError).toBe(true)
+  expect((await submit(ep11)).isError).toBe(false)
+  expect(f.paidWrites).toEqual([111])
+  await say('直接生成第6-12集')
+  const ep6 = await planFor(106)
+  const batch = (video_previews: (typeof ep11)[]) => f.invoke({ method: 'submit_video_batch', video_previews })
+  expect((await batch([ep6, ep13])).isError).toBe(true)
+  expect(f.paidWrites).toEqual([111])
+  expect((await batch([ep6, ep12])).isError).toBe(false)
+  await say('提交不了就继续从12集开始往下更新视频包')
+  expect((await submit(ep13)).isError).toBe(true)
+  expect((await submit(ep11)).isError).toBe(false)
+  expect(f.paidWrites).toEqual([111, 106, 112])
+  expect(ask).not.toHaveBeenCalled()
 })
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('submits only the named final-script episode once through %s', async (method) => {

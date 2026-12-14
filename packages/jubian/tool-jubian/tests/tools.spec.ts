@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { apply, inject, name, workspacePipelineToken } from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 import { JubianImageRoutes } from '../src/image.ts'
@@ -438,6 +439,18 @@ describe('tool-jubian registration', () => {
     expect(methods.method.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('video_submission_scope')).toBe(enabled)
+  })
+
+  it('keeps a video budget refusal actionable without routing to another submission', async () => {
+    const method = vi.spyOn(Methods, 'storyboardMethod').mockRejectedValue(new JubianError('BUDGET_EXCEEDED', '项目额度不足。'))
+    onTestFinished(() => { method.mockRestore() })
+    const { registered, root } = await mount()
+    const storyboard = registered.find(tool => tool.name === 'jubian_storyboard')!
+    const refused = storyboard.execute({ method: 'submit_video', preview_path: join(root, 'preview.json'),
+      idempotency_key: 'fixture-key' }, {})
+    await expect(refused).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    await expect(refused).rejects.toThrow('项目额度不足。 暂停受阻项的付费操作')
+    expect(method).toHaveBeenCalledOnce()
   })
 
   it('states the paid and side-effecting nature in the description itself', async () => {

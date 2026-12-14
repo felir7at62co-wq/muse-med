@@ -19,7 +19,7 @@ const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
   z.object({ kind: z.literal('prepared'), round: z.string() }),
   z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(),
-    directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional(),
+    only: z.array(z.number().int().positive()).optional(), directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional(),
     boundProjectRequired: z.literal(true).optional(), projectName: z.string().optional(),
     model: requestedVideoModel.optional(), episodeBudgetCents: z.number().int().positive().optional() }),
   z.object({ kind: z.literal('storyboard'), id: z.number() }),
@@ -126,9 +126,19 @@ function productionText(text: string): string {
   })
 }
 
+function listedEpisodeOrder(action: string): Grant | undefined {
+  const list = action.replace(/^(?:(?:全自动|无人值守|自动)\s*)?(?:直接|先|只|继续)?(?:生成(?:视频)?|提交(?:视频)?生成)\s*/u, '')
+  if (list === action || !/^(?:第?\s*\d+\s*集?\s*[、,和及与]\s*)+第?\s*\d+\s*集$/u.test(list)) return
+  const episodes = list.split(/[、,和及与]/u).map(item => Number(item.replace(/[第集\s]/gu, '')))
+  if (episodes.some(episode => !Number.isSafeInteger(episode) || episode < 1)) return
+  const only = [...new Set(episodes)].sort((a, b) => a - b)
+  const first = only[0], last = only.at(-1)
+  if (first !== undefined && last !== undefined) return { kind: 'episodes', first, last, pack: null, only }
+}
+
 function command(text: string): Grant | null {
   const action = text.replace(/[。.!！]$/u, '').replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
-    .replace(/^(?:现在就|现在)[,，\s]*/u, '').replace(/[,，]?\s*并导出剪映草稿$/u, '')
+    .replace(/^帮我\s*/u, '').replace(/^(?:现在就|现在)[,，\s]*/u, '').replace(/[,，]?\s*并导出剪映草稿$/u, '')
   const [main, ...tail] = action.split(/[,，。]\s*/u)
   const full = /^(?:全自动|无人值守|自动)?(?:开始)?(?:制作|生成|跑完|完成)(?:本项目的?|本剧的?)?(?:整部剧|整剧|全剧|全季)(?:的?视频|并交付)?$/u
   const finish = /^(?:请)?(?:把|将)?这部(?:(\d+)集的?)?(?:剧|短剧)(?:(?:从头到尾|全部|全都|整部|全自动)(?:做完|跑完|生成完|制作完|完成)|做成整部成片)$/u
@@ -150,10 +160,14 @@ function command(text: string): Grant | null {
   }
   const shot = /^(?:先)?(?:跑|生成)(?:ep)?(\d+)[- ]?p(\d+)$/iu.exec(action)
   if (shot) return command(`生成第${shot[1]}集第${shot[2]}镜`)
-  const subject = '(?:第\\s*0*(\\d+)\\s*(?:集?(?:到|至|[-–—~])\\s*第?0*(\\d+)\\s*)?集)(?:(?:第\\s*(\\d+)\\s*(?:镜|包)|[ -]*P(\\d+)))?'
+  const list = listedEpisodeOrder(action)
+  if (list) return list
+  const subject = '(?:第?\\s*0*(\\d+)\\s*(?:集?\\s*(?:到|至|[-–—~])\\s*第?\\s*0*(\\d+)\\s*)?集)(?:(?:第\\s*(\\d+)\\s*(?:镜|包)|[ -]*P(\\d+)))?'
   const generate = '(?:生成(?:视频)?|制作(?:成片)?|提交(?:视频)?生成|生出来|做成成片|做完|做)'
-  const match = new RegExp('^(?:全自动|无人值守|自动)?(?:把|将)?' + subject + generate + '$', 'iu').exec(action)
-    ?? new RegExp('^(?:全自动|无人值守|自动)?(?:开始)?' + generate + subject + '(?:的?视频|的?成片)?$', 'iu').exec(action)
+  const prefix = '^(?:全自动|无人值守|自动)?\\s*(?:直接|继续|先只|先|只)?\\s*'
+  const sample = '(?:\\s*看(?:看|1下)?效果)?'
+  const match = new RegExp(prefix + '(?:把|将)?\\s*' + subject + '\\s*' + generate + '(?:1下)?' + sample + '$', 'iu').exec(action)
+    ?? new RegExp(prefix + '(?:开始)?' + generate + subject + '(?:的?视频|的?成片)?' + sample + '$', 'iu').exec(action)
   if (!match) return null
   const first = Number(match[1]), last = Number(match[2] ?? match[1])
   const packText = match[3] ?? match[4], pack = packText === undefined ? null : Number(packText)
@@ -183,7 +197,7 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
   const last = Number(range?.[2] ?? (named || fromScript ? first : episodes?.last))
   if (!Number.isSafeInteger(first) || first < 1 || !Number.isSafeInteger(last) || last < first
     || (!heading && !model && !named && !fromScript && !range && clauses.length === 0)
-    || (episodes !== undefined && episodes.pack !== null)) return
+    || (episodes !== undefined && (episodes.pack !== null || episodes.only !== undefined))) return
   let serialDelivery: true | 'candidate' | undefined
   let episodeBudgetCents: number | undefined
   for (const clause of clauses) {
@@ -400,7 +414,7 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 8,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 9,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -716,6 +730,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'storyboard': return scope.id === target.storyboardId
       case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
         && target.episode !== null && scope.first <= target.episode && scope.last >= target.episode
+        && (scope.only === undefined || scope.only.includes(target.episode))
         && (scope.pack === null || scope.pack === target.pack)
         && (scope.model === undefined || scope.model.modelId === target.model?.modelId
           && scope.model.resolution === target.model.resolution)
