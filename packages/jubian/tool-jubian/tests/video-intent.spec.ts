@@ -64,7 +64,34 @@ it('keeps a plain wording check within the last episode and never promotes a que
   }
   expect(state('生成第32集', current).grant).toMatchObject({ first: 32, last: 32 })
   expect(state('这样可以吗', state('停止', current)).grant).toBeNull()
-  expect(state('这样可以吗', state('提交分镜卡123')).grant).toBeNull()
+  const card = state('提交分镜卡123')
+  expect(state('这样可以吗', card)).toBe(card)
+})
+
+it('keeps only the original payment scope across neutral clauses, not mixed or unknown instructions', () => {
+  const current = state('暂停第30集', state('生成第30-31集'))
+  expect(current.grant).toMatchObject({ first: 30, last: 31 })
+  expect(current.excluded).toEqual([30])
+  for (const text of ['我这样说可以吗？谢谢', '这样行不行', '这样可以吗～', '请问，能正常提交吗？',
+    '你收到没', '到哪一步了', '现在怎么样了', '还有多久', '好', '收到', 'How is it going? Thanks!',
+    'Is this okay?', '進度怎麼樣了？', 'これでいいですか？', '不打断，目前进度如何？']) {
+    expect(state(text, current), text).toBe(current)
+    expect(state(text).grant).toBeNull()
+    expect(state(text, state('暂停', current)).grant).toBeNull()
+  }
+  for (const text of ['？', '谢谢，等我确认', '收到。先暂停', '还有多久？只预览', 'Is this okay? Stop!',
+    'これでいいですか？中止', '進度如何？不要提交', '好，改预算', '请换个项目', 'Stop?', '好，改第32集']) {
+    expect(state('继续', state(text, current)).grant, text).toBeNull()
+  }
+  expect(paidVideoIntent.apply(current, input(['收到', '停止'])).grant).toBeNull()
+})
+
+it('explains an interrupted order without allowing a generic continuation to revive it', async () => {
+  const held = state('继续', state('请等我确认后再操作', state('生成第8集')))
+  await expect(assertPaidVideoIntent(ctx, projection(held), operator, board, directory)).rejects.toThrow('已停止沿用')
+  const next = state('生成第9集', held)
+  expect(next.interrupted).toBe(false)
+  expect(next.grant).toMatchObject({ first: 9, last: 9 })
 })
 
 it('distinguishes duplicate projects in standard folders without searching arbitrary descendants', async () => {

@@ -37,6 +37,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.union([z.boolean(), proposalLimit]),
   clarifyCount: z.number().int().positive().nullable().optional(),
+  interrupted: z.boolean().optional(),
   startEpisode: z.number().nullable(),
   episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
   serialPresentations: z.record(z.string(), z.object({ file: z.string(), seq: z.number(), archive: archiveProof.optional() })),
@@ -558,16 +559,30 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
   return settle(key, nested.data.data.isError || !matching, nested.data.data.content)
 }
 
+function preservesVideoIntent(text: string, active: boolean): boolean {
+  if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)) return true
+  const clauses = text.replace(/^(?:不打断|不打斷|请问|請問|想问1下)[\s,]*/u, '')
+    .split(/[\n,、。.!?~;…]+/u).map(value => value.trim()).filter(Boolean)
+  if (!clauses.length) return false
+  const status = /^(?:现在|現在|目前|当前|當前)?(?:什么进度|進度|进度|到哪1?步|还有多久|還有多久|还要多久|還要多久|怎么样|怎麼樣)(?:呢|如何|怎么样|怎麼樣|到哪)?了?$/u
+  const wording = /^(?:我)?(?:这样|这么|這樣|這麼)(?:说|說|写|寫|发|發)?(?:行不行|可不可以|行吗|行嗎|对吗|對嗎|可以了?[吗嗎]|能[识識][别別][吗嗎])$/u
+  const feedback = /^(?:你?收到(?:了?[吗嗎]|没|沒)|能正常提交[吗嗎]|好[的哒]?|收到|明白了?|谢谢你?|謝謝你?|辛苦了)$/u
+  const english = /^(?:how(?:'s| is) (?:it going|the progress)|any updates?|is (?:this|that) (?:ok|okay|fine)|thanks?|thank you)$/iu
+  const japanese = /^(?:これで(?:いい|大丈夫)ですか|進捗はどうですか)$/u
+  return clauses.every(clause => status.test(clause)
+    || active && (wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause)))
+}
+
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 13,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 14,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
   apply(state, event) {
     const seq = event.seq
     if (seq < state.inherited) return state
-    if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null,
+    if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       retainBoundGrant: false }
@@ -592,10 +607,7 @@ export const paidVideoIntent = {
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
-    if (blocks.length === 1 && state.grant?.kind === 'episodes'
-      && /^(?:这样|这么)(?:说|写|发)?(?:行吗|对吗|可以了?吗|能识别吗)[?。]?$/u.test(text)) return state
-    if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)
-      || /^(?:不打断[,， ]*)?(?:现在|目前|当前)?(?:什么进度|进度(?:呢|如何|怎么样了?|到哪了))[?？。]?$/u.test(text)) return state
+    if (blocks.length === 1 && preservesVideoIntent(text, state.grant !== null)) return state
     if (/^(?:那(?:就|你)|就)\s*提交(?:吧|啊|呀|了吧)?[。.!！]?$/u.test(text) && state.grant !== null) {
       return { ...state, messageId: event.data.id, retainBoundGrant: true }
     }
@@ -603,7 +615,7 @@ export const paidVideoIntent = {
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
       human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
     const count = countInstruction(text, state)
-    if (count) return { ...state, ...count, human: true, messageId: event.data.id,
+    if (count) return { ...state, ...count, human: true, messageId: event.data.id, interrupted: false,
       grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
     const brief = productionBrief(text) ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
@@ -617,7 +629,7 @@ export const paidVideoIntent = {
       .exec(order)
     const countToReview = counted && Number(counted[1]) > 0 && Number.isSafeInteger(Number(counted[1])) ? Number(counted[1]) : null
     const scope = ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null
-    return { ...state, human: true, grant: scope,
+    return { ...state, human: true, grant: scope, interrupted: !scope && state.grant !== null,
       projectId: brief?.projectId ?? null, excluded: [], retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
@@ -1010,6 +1022,9 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     `本次只做 ${missingStart} 集，尚未指定从哪一集开始。请在此项目会话告知“从第几集开始”；收到起点后按这个数量连续制作。已保留预览。`)
   const feedback = compoundRepairScopeFeedback(ctx, projection, agent, target)
   if (feedback) throw new JubianError('INVALID_ARGUMENT', compoundRepairExplanation(feedback))
+  if (currentIntent?.interrupted && !currentIntent.clarify) {
+    throw new JubianError('INVALID_ARGUMENT', '最新消息没有覆盖这次付费提交，已停止沿用之前的制作范围。保留预览，尊重暂停或取消，不要重试。若用户希望继续，只需确认要生成的集数或分镜，不必逐卡发送或开启无人值守。')
+  }
   throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令，保留已有预览。请核对项目、集数和分镜，不要反复重试或建议开启无人值守。普通生成可指定单集、多集或多张分镜卡，无需逐卡确认。')
 }
 

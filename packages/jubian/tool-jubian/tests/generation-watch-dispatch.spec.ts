@@ -635,7 +635,7 @@ it('sends one paid write across simultaneous submissions and a later replay of t
 it('checks a managed project after a wording question and submits only the last episode once', async () => {
   const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
     loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
-  for (const text of ['生成第2集', '这样可以吗']) {
+  for (const text of ['生成第2集', '我这样说可以吗？谢谢', '到哪一步了？', 'How is it going?']) {
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
     await fixture.agent.whenIdle()
   }
