@@ -107,6 +107,41 @@ describe('character dialogue voice evidence', () => {
     ])
   })
 
+  it.each(['造型锁定', '服饰', '发型', '妆发设定', '衣着说明', '穿搭描述'])('ignores %s even with dialogue on the same card', (label) => {
+    const prompt = '【' + label + '】 顾明昭：黑色长袍。\n小星@[儿童声线](voice)：「走吧。」'
+    expect(speakingVoices(card(prompt), [dressed, actor])).toEqual([
+      { name: '小星', slot: 'asset:11/child', status: 'bound', clear_dialogue: true },
+    ])
+  })
+
+  it.each([
+    '【服装锁定】 顾明昭：黑色长袍。小星：「走吧。」',
+    '【服饰】\n顾明昭：黑色长袍。\n小星：「走吧。」',
+    '【服装锁定】\n顾明昭：黑色长袍。台词：小星：走吧。',
+    '【发型】 顾明昭：长发；镜头二：小星：「走吧。」',
+    '【造型】\n- 顾明昭：黑色长袍。\n- 小星：白色长裙。\n小星：「走吧。」',
+    '顾明昭（沉默）：点了点头。\n小星：「走吧。」',
+    '顾明昭（默不作声）：点了点头。\n小星：「走吧。」',
+    '顾明昭（一言不发）：点了点头。\n小星：「走吧。」',
+    '【造型锁定】 顾明昭：“袖口印有字样；小星：到此为止。”。小星：「走吧。」',
+  ])('retains the only speaker after an appearance or silent action in %s', (prompt) => {
+    expect(hasPromptSpeech('人物：顾明昭、小星\n' + prompt)).toBe(true)
+    expect(speakingVoices(card(prompt, [face]), [dressed, actor])).toEqual([
+      { name: '小星', slot: 'asset:11/child', status: 'bind_existing', clear_dialogue: true },
+    ])
+  })
+
+  it('keeps quoted styling, actual words after a pause and silent offscreen thoughts distinct', () => {
+    const look = '【造型锁定】 顾明昭：“袖口印有字样；小星：停下。”'
+    expect(hasPromptSpeech(look)).toBe(false)
+    expect(speakingVoices(card(look), [actor, dressed])).toEqual([])
+    expect(hasPromptSpeech('人物：顾明昭\n顾明昭（沉默）：点了点头。')).toBe(false)
+    const call = '【服装】\n顾明昭：黑衣。\n小星（沉默，OS）@[儿童声线](voice)：「还好。」'
+    expect(speakingVoices(card(call), [dressed, actor])).toMatchObject([{ name: '小星', status: 'bound', clear_dialogue: false }])
+    const real = '【发型】 顾明昭：长发。小星（沉默片刻后说）：「发型：和昨天一样。」'
+    expect(speakingVoices(card(real), [actor, dressed])).toMatchObject([{ name: '小星', clear_dialogue: true }])
+  })
+
   it('keeps an offscreen speaker offscreen when the same character has a costume entry', () => {
     const prompt = '服装口径：小星：黑色长袍。\n小星（OS）@[儿童声线](voice)：「我看到了。」'
     expect(speakingVoices(card(prompt), [actor])).toEqual([

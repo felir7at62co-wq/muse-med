@@ -2471,6 +2471,24 @@ describe('submit_video_batch', () => {
     expect(putCalls(provider)).toHaveLength(1)
   })
 
+  it('defers the real repeat speaker after a wardrobe note and sends the independent silent shot', async () => {
+    const { provider, items } = await batch(4, [
+      '陆沉舟：「等我。」',
+      '【造型锁定】 陆沉舟：深色外套。\n陆沉舟（沉默）：看向窗外。',
+      '【服装锁定】 苏晚：白裙。陆沉舟：「别走。」',
+      '【发型】\n苏晚：长发。\n陆沉舟：「我到了。」',
+    ])
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+    expect(result).toMatchObject({ total: 4, waiting_for_voice_reference: 2 })
+    expect(result.results[0]).toMatchObject({ voice_sample_slots: ['asset:81285/'] })
+    expect(result.results[1]).not.toHaveProperty('voice_sample_slots')
+    for (const deferred of result.results.slice(2)) {
+      expect(deferred).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false,
+        waiting_speakers: [{ speaker: '陆沉舟', original_idempotency_key: items[0]?.idempotency_key }] })
+    }
+    expect(putCalls(provider).map(call => call.body?.id).sort()).toEqual([916953, 916954])
+  })
+
   it('defers a repeated role while independently submitting a different speaker and a silent shot', async () => {
     const { provider, items } = await batch(4, ['陆沉舟：「来了。」', '陆沉舟：「回家。」', '苏晚：「到了。」', '两人无声点头。'])
     const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
@@ -2803,6 +2821,25 @@ describe('submit_video_batch', () => {
       undefined, false, undefined, undefined, undefined, approve)).rejects.toThrow('超出基础视频额度 30.00')
     expect(putCalls(provider)).toHaveLength(1)
     expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([[401, '16.00']])
+  })
+
+  it.each(['single', 'batch'])('honors a stop while persisting the %s send fence', async (mode) => {
+    const { provider, items } = await batch(1, [], [401])
+    let stopped = false
+    const beforeSend = vi.fn(async () => { stopped = true })
+    const check = async () => {
+      if (stopped) throw new Error('operator stopped')
+    }
+    if (mode === 'single') {
+      await expect(submitVideoMethod(clientFor(provider), ledger, items[0]!, undefined, false, undefined,
+        beforeSend, undefined, check)).rejects.toThrow('operator stopped')
+    } else {
+      await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items },
+        resolveVideoBatchOptions(), undefined, beforeSend, undefined, check))
+        .resolves.toMatchObject({ results: [{ put_sent: false, put_ambiguous: false }] })
+    }
+    expect(beforeSend).toHaveBeenCalledOnce()
+    expect(putCalls(provider)).toHaveLength(0)
   })
 
   it('withholds the provider PUT if the operator lowers the episode ceiling after reservation', async () => {

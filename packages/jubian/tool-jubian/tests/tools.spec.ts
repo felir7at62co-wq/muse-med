@@ -453,7 +453,10 @@ describe('tool-jubian registration', () => {
       idempotency_key: 'fixture-key' }, {})
     await expect(refused).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
     await expect(refused).rejects.toThrow('项目额度不足。 暂停受阻项的付费操作')
-    expect(method).toHaveBeenCalledOnce()
+    method.mockRejectedValueOnce(new JubianError('BUDGET_EXCEEDED'))
+    await expect(storyboard.execute({ method: 'submit_video', preview_path: join(root, 'preview.json'),
+      idempotency_key: 'fixture-key' }, {})).rejects.toThrow('暂停受阻项的付费操作')
+    expect(method).toHaveBeenCalledTimes(2)
   })
 
   it('states the paid and side-effecting nature in the description itself', async () => {

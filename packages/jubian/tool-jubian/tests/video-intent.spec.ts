@@ -52,6 +52,13 @@ function repairOperator(parts: string[]) {
   return { owner, current: paidVideoIntent.apply(blank(directory), event) }
 }
 
+it('refuses an otherwise covered episode when the turn was stopped', async () => {
+  const { owner, current } = repairOperator(['生成第8集'])
+  const signal = AbortSignal.abort(new Error('operator stopped'))
+  await expect(assertPaidVideoIntent(ctx, projection(current), owner, board, await ledger(), undefined, true, signal))
+    .rejects.toThrow('operator stopped')
+})
+
 it('explains observed repair fields while keeping compound payment and all confirmation evidence ungranted', async () => {
   const { owner, current } = repairOperator([repair])
   const read = (target = board) => compoundRepairScopeFeedback(ctx, projection(current), owner, target)
@@ -497,6 +504,7 @@ it('composes actions, episode ranges and conversational modifiers without a sent
     expect(paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(scope)))).toEqual(scope)
   }
   for (const message of ['只提交第11集看效果', '就先出个第11集看看', '生成第11集，后面先别动',
+    '只生成第11集，其他集不要动', '只生成第11集，其他集只更新视频包',
     'Render episode 11 only', '第11話を生成してください', '第11集先出个片看看']) {
     expect(state(message).grant, message).toEqual({ kind: 'episodes', first: 11, last: 11, pack: null })
   }

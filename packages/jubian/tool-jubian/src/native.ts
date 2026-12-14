@@ -1315,7 +1315,11 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
       if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
-      await beforeSend?.(key)
+      if (beforeSend) {
+        await beforeSend(key)
+        // The operator may stop or narrow the order while the watch fence is being persisted.
+        if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
+      }
       state.sent = true
       try {
         response = await client.request({ method: 'PUT', path: '/aigc/storyboard',
@@ -1598,8 +1602,12 @@ Promise<{ response_sha256: string | null
   let errorDetail: { code: string; message: string } | null = null
   let putSent = false
   try {
-    assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
-    await beforeSend?.(item.idempotency_key)
+    const target = assertIntent && paymentTarget(item.preview_path, item.preview)
+    if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
+    if (beforeSend) {
+      await beforeSend(item.idempotency_key)
+      if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
+    }
     putSent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }

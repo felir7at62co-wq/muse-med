@@ -1815,7 +1815,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       try {
         return await guarded('jubian_storyboard', dispatchInput)(args)
       } catch (error) {
-        if (error instanceof JubianError && error.code === 'BUDGET_EXCEEDED') throw paidRouteRefusal(error)
+        if (error instanceof JubianError && error.code === 'BUDGET_EXCEEDED'
+          && (args.method === 'submit_video' || args.method === 'submit_video_batch' || args.method === 'generate')) {
+          throw paidRouteRefusal(error)
+        }
         throw error
       }
     },

@@ -725,6 +725,7 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
   target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true,
   signal = new AbortController().signal): Promise<number | undefined> {
+  signal.throwIfAborted()
   const permits = (state: State) => {
     if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
@@ -808,6 +809,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         await assertSerialEpisode(ctx, actor, state, target, signal)
         await pin(actor.id, state)
       }
+      signal.throwIfAborted()
       const current = scopes()
       if (approved.length === current.length && approved.every(({ actor, state }, index) =>
         actor === current[index]?.actor && state.messageId === current[index].state.messageId

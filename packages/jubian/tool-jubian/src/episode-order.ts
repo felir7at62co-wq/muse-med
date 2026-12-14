@@ -48,7 +48,7 @@ function isOrder(prefix: string, suffix: string): boolean {
 export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'authorize'): Selection | undefined {
   if (text.length > 4096) return
   const order = text.trim().replace(/\s+/gu, ' ').replace(/[。.!！]$/u, '')
-    .replace(/[,，]\s*(?:(?:后面|其他集|其余集)先?别动|别1集1集问我|不用逐集确认)$/u, '')
+    .replace(/[,，]\s*(?:(?:后面|其他集|其余集)先?(?:(?:别|不要)动|只更新视频包)|别1集1集问我|不用逐集确认)$/u, '')
     .replace(/(?:看看效果|看效果|看1下效果|看看)$/u, '')
   const match = chinese.exec(order) ?? english.exec(order) ?? japanese.exec(order)
   if (!match) return

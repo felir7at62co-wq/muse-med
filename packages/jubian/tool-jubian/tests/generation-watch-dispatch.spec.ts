@@ -364,6 +364,9 @@ it('keeps a free preview when its scope cannot be inspected and reports unreadab
   await writeFile(pin, 'unreadable directory')
   const request = { method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
   expect((await f.invoke(request)).value).toMatchObject({ items: [{ status: 'unavailable' }] })
+  const refused = await f.invoke({ ...request, method: 'submit_video' })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused.content)).not.toContain('暂停受阻项的付费操作')
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
 })
 
@@ -513,6 +516,17 @@ it('submits a scoped human production request once and only reads it after a lat
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
 
+it('sends one paid write across simultaneous submissions and a later replay of the same preview', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: '只提交第9集看效果' })
+  const submit = () => f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  const attempts = await Promise.all([submit(), submit()])
+  expect(attempts.some(result => !result.isError)).toBe(true)
+  expect(f.paidWrites).toEqual([1])
+  await submit()
+  expect(f.paidWrites).toEqual([1])
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
 it('checks a model-selected batch against the original language and pauses after a human changes to edits', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
     humanRequest: '给我把6到15集都跑一遍' })
@@ -546,6 +560,27 @@ it('checks a model-selected batch against the original language and pauses after
   expect(ask).not.toHaveBeenCalled()
 })
 
+it('discards a proposal if the operator switches to edits while reading the previews', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const original = nativeVideo.readVideoBatchPreviews
+  const read = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockImplementationOnce(async (...args) => {
+    const items = await original(...args)
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '只改卡，不生成' }] }))
+    await f.agent.whenIdle()
+    return items
+  })
+  try {
+    const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+    expect(read).toHaveBeenCalled()
+    expect(result.isError).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+    expect(f.paidWrites).toEqual([])
+    expect(await f.ledger.records()).toHaveLength(0)
+  } finally { read.mockRestore() }
+})
+
 it('offers one actual batch for an unverified translation and never repeats the question on refusal', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
   const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
@@ -564,6 +599,9 @@ it('offers one actual batch for an unverified translation and never repeats the 
   f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧' }] }))
   await f.agent.whenIdle()
   ask.mockResolvedValueOnce({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] })
+  expect((await submit()).isError).toBe(false)
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Genera el episodio 9, por favor.' }] }))
+  await f.agent.whenIdle()
   expect((await submit()).isError).toBe(false)
   expect(ask).toHaveBeenCalledTimes(2)
   expect(f.paidWrites).toEqual([1])

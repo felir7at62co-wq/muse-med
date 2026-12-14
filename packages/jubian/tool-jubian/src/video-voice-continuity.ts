@@ -15,14 +15,16 @@ const promptListPrefix = /^(?:[-*+]\s+|\d+[.)、]\s*)/u
 const quotedText = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu
 const speechLabel = /台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue/u
 const speechField = new RegExp(String.raw`^(?:${speechLabel.source})\s*(?:[（(][^（）()]*[）)]\s*)?[：:]`, 'iu')
-const wardrobeLabel = /服装(?:口径|说明|锁定)?/u
+const silentDirection = /不说话|不发声|没有发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音)|^\s*(?:沉默|默不作声|一言不发|闭口不言|静默)\s*$/u
+const wardrobeLabel = /(?:服装|服饰|衣着|穿搭|造型|妆发|发型)(?:口径|说明|描述|锁定|设定)?/u
 const wardrobeHeading = new RegExp(String.raw`^${wardrobeLabel.source}\s*[：:]?$`, 'u')
 const inlineWardrobe = new RegExp(
   String.raw`${quotedText.source}|(${numberedShotHeading.source}|^|[；;])\s*`
-    + String.raw`(?:${wardrobeLabel.source}\s*[：:]|(?:【${wardrobeLabel.source}】|\*\*${wardrobeLabel.source}\*\*)\s*[：:]?)`
-    + String.raw`(?:${quotedText.source}|[^；;])*`,
+    + String.raw`(?:${wardrobeLabel.source}\s*[：:]|(?:【${wardrobeLabel.source}】|\*\*${wardrobeLabel.source}\*\*)\s*[：:]?)`,
   'giu',
 )
+const visualBreak = new RegExp(quotedText.source + '|[。！？；;]', 'gu')
+const dialogueLine = /^(?:[\p{L}\p{N}·]{1,30}|@\[[^\]]+\]\([^)]+\))\s*(?:[（(][^（）()]*[）)]\s*)?(?:@\[[^\]]+\]\([^)]+\)\s*)?[：:]\s*[“"「『]/u
 
 /** One explicit speaking role and the evidence on this exact paid preview. */
 export interface SpeakingVoice {
@@ -57,21 +59,43 @@ export async function readVoiceCharacters(root: string): Promise<Row[]> {
   return rows(config.project_bible?.characters)
 }
 
+// A quote inside a costume value belongs to the description. Only a new speech cue can end it.
+function dialogueAfterAppearance(value: string): string {
+  for (const part of value.matchAll(visualBreak)) {
+    if (part[0].length !== 1) continue
+    const next = value.slice(part.index + 1).trimStart()
+    if (speechField.test(next) || dialogueLine.test(next) || numberedShotHeading.test(next)) return next
+  }
+  return ''
+}
+
 function withoutWardrobeDescriptions(prompt: string): string {
-  if (!prompt.includes('服装')) return prompt
-  let inWardrobe = false
+  if (!wardrobeLabel.test(prompt)) return prompt
+  let section: 'start' | 'described' | undefined
   return prompt.split(/\r?\n/u).map((raw) => {
-    const line = raw.trimStart().replace(promptListPrefix, '')
+    const trimmed = raw.trimStart()
+    const line = trimmed.replace(promptListPrefix, '')
     const heading = promptHeading.exec(line.trimEnd())
     const title = heading?.[1] ?? heading?.[2] ?? heading?.[3] ?? line.replace(numberedShotHeading, '')
     if (wardrobeHeading.test(title.trim())) {
-      inWardrobe = true
+      section = 'start'
       return '【服装】'
     }
-    if (heading || numberedShotHeading.test(line) || speechField.test(line)) inWardrobe = false
-    if (inWardrobe) return ''
-    const content = line.replace(inlineWardrobe, (match, separator: string | undefined) => separator ?? match)
-    return raw.slice(0, raw.length - line.length) + content
+    if (heading || numberedShotHeading.test(line) || speechField.test(line)
+      || (section === 'described' && line === trimmed && dialogueLine.test(line))) section = undefined
+    if (section) {
+      const speech = dialogueAfterAppearance(line)
+      if (speech) section = undefined
+      else if (line.trim()) section = 'described'
+      return speech
+    }
+    for (const match of line.matchAll(inlineWardrobe)) {
+      if (match[1] === undefined) continue
+      const prefix = raw.slice(0, raw.length - line.length + match.index) + match[1]
+      const speech = dialogueAfterAppearance(line.slice(match.index + match[0].length))
+      return prefix + '\n' + speech
+    }
+    return raw
   }).join('\n')
 }
 
@@ -101,7 +125,6 @@ export function hasPromptSpeech(prompt: string): boolean {
     '风格', '声音', '声音参考', '音色', '语气', '语速', '音量', '停顿', '音效', '配乐', '说明', '参考',
     '字幕', '画面', '画面文字', '屏幕显示', '发声类型', '语音类型', '负面提示', '负向提示', '禁止', '规则', '提示词'])
   const emptySpeech = /^(?:无(?:对白|台词|旁白|语音|声音)?|没有(?:台词|对白|旁白)?|暂无(?:台词|对白|旁白)?|不说话|不发声|none|null)[。.!！]?$/iu
-  const silentDirection = /(?:不说话|不发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音))/u
   const negativeField = /^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)$/iu
   const negatedCue = /(?:不要|不得|禁止|避免|不写|无|没有|不|并未)(?:使用|通过|用)?\s*$/u
   const speakerName = /^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u
@@ -243,7 +266,7 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
       const lineStart = speechPrompt.lastIndexOf('\n', match.index)
       const before = speechPrompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
       const content = String(match[3]).trim().replace(/^[“"「『](.*)[”"」』]$/u, '$1').trim()
-      if (/(?:不说话|不发声|没有发声|无对白|无台词)/u.test(match[1] ?? '')
+      if (silentDirection.test(match[1] ?? '')
         || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(content)
         || /(?:^|[\s；;：:])(?:负面提示|负向提示|禁止|规则)\s*[:：]/u.test(before)
         || /(?:^|[\s；;：:])(?:场景名称|场景|字幕|画面文字|屏幕文字|屏幕显示|动作|主体状态追踪)\s*[:：][^；;。！？]*$/u.test(before)
