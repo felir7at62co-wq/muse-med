@@ -19,7 +19,7 @@ const { outputFiles } = await build({
   stdin: {
     contents: [
       "export { SHELL_CSS } from './src/client/styles.js'",
-      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar } from './src/client/sidebar.js'",
+      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar, UserCapsule } from './src/client/sidebar.js'",
       "export { dshCollapsed, installFrameWatch } from './src/client/frame-watch.js'",
       "export { noteClientError, startFailures } from './src/client/diagnostics.js'",
       "export { installLocale } from './src/client/i18n.js'",
@@ -73,7 +73,7 @@ const sandbox = {
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
-const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar, dshCollapsed, installFrameWatch, noteClientError, startFailures, installLocale } = module.exports
+const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar, UserCapsule, dshCollapsed, installFrameWatch, noteClientError, startFailures, installLocale } = module.exports
 
 function navigationSidebar(wide, { leftDrawer = false } = {}) {
   const calls = []
@@ -1144,7 +1144,7 @@ test('TeamSidebar leaves an already-collapsed DSH Desktop sidebar alone', async 
   })
 })
 
-test('the account usage bar shows what is left of the person\'s money, red with the lead\'s name once it is used up', () => {
+test('the account quota shows what is left beside the capsule, red with the lead\'s name once it is used up, its sentence on hover', () => {
   const textOf = node => (node === null || node === undefined || typeof node === 'boolean' ? ''
     : typeof node === 'string' || typeof node === 'number' ? String(node)
       : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children))
@@ -1153,15 +1153,47 @@ test('the account usage bar shows what is left of the person\'s money, red with 
   assert.equal(bar.props.role, 'meter')
   assert.equal(bar.props['aria-valuenow'], 80)
   assert.equal(bar.props['data-out'], undefined)
-  assert.equal(textOf(bar), '¥1,000.00 left of ¥5,000.00')
-  assert.equal(bar.props.title, 'Used ¥4,000.00 · left ¥1,000.00 · total ¥5,000.00')
+  assert.equal(textOf(bar), '¥1,000.00 left')
+  assert.equal(bar.props.title, '¥1,000.00 left of ¥5,000.00')
+  assert.match(bar.props['aria-valuetext'], /Used ¥4,000.00 · left ¥1,000.00 · total ¥5,000.00/)
   const out = QuotaBar({ credit: { ...me, used_fen: 500_000, left_fen: 0 } })
   assert.equal(out.props['data-out'], '')
   assert.equal(textOf(out), 'Quota used up · ask 王五')
+  assert.equal(out.props.title, 'Quota used up · ask 王五')
   assert.equal(textOf(QuotaBar({ credit: { ...me, total_fen: 0, used_fen: 0, left_fen: 0, lead_name: null } })), 'No quota yet')
-  const rail = QuotaBar({ credit: me, rail: true })
-  assert.equal(rail.props['data-rail'], '')
-  assert.equal(textOf(rail), '')
-  assert.match(rail.props.title, /¥1,000.00 left of ¥5,000.00/)
   for (const hidden of [null, undefined, { ...me, mode: 'off' }]) assert.equal(QuotaBar({ credit: hidden }), null)
+})
+
+test('the quota is a ring round the avatar: the used share, red when used up, none when the money cannot be read', () => {
+  const find = (node, match) => {
+    if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean)
+    if (!node || typeof node !== 'object') return undefined
+    return match(node) ? node : find(node.props?.children, match)
+  }
+  const me = { mode: 'enforce', total_fen: 500_000, used_fen: 400_000, left_fen: 100_000, lead_name: null }
+  const actions = { canOpenAccount: () => true, openSettings: () => {} }
+  const capsule = credit => UserCapsule({ actions, user: 'ylk', look: {}, wide: true, credit })
+  const ring = tree => find(tree, node => node.type?.name === 'QuotaRing')
+  const fillOf = tree => find(ring(tree).type(ring(tree).props), node => String(node.props?.className) === 'bt-quota-ring-fill')
+  const dash = tree => fillOf(tree).props.strokeDasharray.split(' ').map(Number)
+  const [filled, whole] = dash(capsule(me))
+  assert.ok(Math.abs(filled / whole - 0.8) < 0.01)
+  assert.equal(ring(capsule(me)).props.quota.out, false)
+  assert.equal(ring(capsule({ ...me, used_fen: 500_000, left_fen: 0 })).props.quota.out, true)
+  assert.equal(dash(capsule({ ...me, used_fen: 500_000, left_fen: 0 }))[0], dash(capsule({ ...me, used_fen: 500_000, left_fen: 0 }))[1])
+  for (const hidden of [null, undefined, { ...me, mode: 'off' }]) assert.equal(ring(capsule(hidden)), undefined)
+  // Wide, the capsule's own title stays the name; the rail has no room for the amounts, so its title carries them.
+  assert.equal(capsule(me).props.title, 'ylk')
+  const rail = UserCapsule({ actions, user: 'ylk', look: {}, credit: me })
+  assert.match(rail.props.title, /^ylk\n¥1,000.00 left of ¥5,000.00\nUsed ¥4,000.00/)
+  assert.equal(UserCapsule({ actions, user: 'ylk', look: {}, credit: null }).props.title, 'ylk')
+})
+
+test('the quota ring keeps the bar\'s colours, does not animate for reduced motion and adds no purple or gradient', () => {
+  const rules = SIDEBAR_CSS.split('\n').filter(line => /bt-quota/.test(line))
+  assert.ok(rules.some(line => /\.bt-quota-ring-fill\{stroke:var\(--bt-accent\)/.test(line)))
+  assert.ok(rules.some(line => /\.bt-quota-ring\[data-out\] \.bt-quota-ring-fill\{stroke:var\(--bt-danger\)/.test(line)))
+  assert.ok(rules.some(line => /prefers-reduced-motion:reduce\)\{\.bt-quota-ring-fill\{transition:none/.test(line)))
+  assert.equal(rules.some(line => /gradient|#[0-9a-f]{3,6}\b|purple|violet/i.test(line)), false)
+  assert.equal(/bt-quota-track|bt-quota-fill/.test(SIDEBAR_CSS), false)
 })

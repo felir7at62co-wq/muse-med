@@ -2494,6 +2494,7 @@ var JA = {
   "New replies": "新しい返信",
   "Filter by Bot or group chat": "Bot またはグループチャットで絞り込む",
   "{left} left of {total}": "残り {left} / 合計 {total}",
+  "{left} left": "残り {left}",
   "Quota used up": "クォータを使い切りました",
   "Quota used up · ask {lead}": "クォータを使い切りました · {lead} に追加を依頼",
   "No quota yet": "まだクォータがありません",
@@ -5603,6 +5604,7 @@ var KO = {
   "New replies": "새 답장",
   "Filter by Bot or group chat": "Bot 또는 그룹 채팅으로 필터",
   "{left} left of {total}": "남은 {left} / 총 {total}",
+  "{left} left": "남은 {left}",
   "Quota used up": "할당량을 모두 썼습니다",
   "Quota used up · ask {lead}": "할당량을 모두 썼습니다 · {lead}에게 요청",
   "No quota yet": "아직 할당량이 없습니다",
@@ -8713,6 +8715,7 @@ var ES = {
   "New replies": "Respuestas nuevas",
   "Filter by Bot or group chat": "Filtrar por Bot o chat de grupo",
   "{left} left of {total}": "Quedan {left} de {total}",
+  "{left} left": "Quedan {left}",
   "Quota used up": "Cuota agotada",
   "Quota used up · ask {lead}": "Cuota agotada · pídesela a {lead}",
   "No quota yet": "Aún sin cuota",
@@ -11783,6 +11786,7 @@ var FR = {
   "New replies": "Nouvelles réponses",
   "Filter by Bot or group chat": "Filtrer par Bot ou discussion de groupe",
   "{left} left of {total}": "Reste {left} sur {total}",
+  "{left} left": "Reste {left}",
   "Quota used up": "Quota épuisé",
   "Quota used up · ask {lead}": "Quota épuisé · demandez à {lead}",
   "No quota yet": "Pas encore de quota",
@@ -14892,6 +14896,7 @@ var DE = {
   "New replies": "Neue Antworten",
   "Filter by Bot or group chat": "Nach Bot oder Gruppenchat filtern",
   "{left} left of {total}": "{left} von {total} übrig",
+  "{left} left": "{left} übrig",
   "Quota used up": "Kontingent aufgebraucht",
   "Quota used up · ask {lead}": "Kontingent aufgebraucht · {lead} fragen",
   "No quota yet": "Noch kein Kontingent",
@@ -18066,6 +18071,7 @@ var HOST_ZH = {
   "{name} · foreground": "{name} · 前台",
   "{name} waits for the computer": "{name} 等你停手",
   "{left} left of {total}": "剩 {left} / 共 {total}",
+  "{left} left": "剩 {left}",
   "Quota used up": "额度用完了",
   "Quota used up · ask {lead}": "额度用完了 · 找 {lead} 加",
   "No quota yet": "还没有分到额度",
@@ -48193,13 +48199,12 @@ function TeamSidebar(props) {
   const user = useUi((value) => value.museUser ?? "");
   const me = { actions, user, look: youLook(roster.prefs, user) };
   const credit = useUi((value) => value.museCredit ?? null);
-  const foot = wideContent ? (0, import_react65.createElement)(import_react65.Fragment, null, credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit }), (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, wide: true }))) : (0, import_react65.createElement)(
+  const foot = wideContent ? (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, credit, wide: true }), credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit })) : (0, import_react65.createElement)(
     "div",
     { className: "bt-leftcol-foot bt-leftcol-foot-rail" },
     (0, import_react65.createElement)(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
     (0, import_react65.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react65.createElement)(PlusIcon)),
-    credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit, rail: true }),
-    (0, import_react65.createElement)(UserCapsule, me)
+    (0, import_react65.createElement)(UserCapsule, { ...me, credit })
   );
   const content = (0, import_react65.createElement)(
     "div",
@@ -48669,17 +48674,19 @@ function BrandMark({ size = 24 }) {
 function BrandName() {
   return (0, import_react65.createElement)(import_react65.Fragment, null, (0, import_react65.createElement)(MuseGlyph, { size: 24 }), (0, import_react65.createElement)("span", { style: { fontWeight: 700, fontSize: 16 } }, "Muse"));
 }
-function UserCapsule({ actions, user, look, wide = false }) {
+function UserCapsule({ actions, user, look, wide = false, credit = null }) {
   if (!actions.canOpenAccount?.()) return (0, import_react65.createElement)(AccountLauncher, { seat: false, actions, user, look, wide });
   const label = user || t("Account");
+  const quota2 = quotaOf(credit);
+  const title = wide || quota2 === null ? user || void 0 : [user, quota2.text, quota2.amounts].filter(Boolean).join("\n");
   return (0, import_react65.createElement)(
     "button",
-    { type: "button", className: wide ? "bt-account bt-me" : "bt-account", "aria-label": label, title: user || void 0, onClick: () => actions.openSettings("overview") },
-    (0, import_react65.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react65.createElement)(BotMark, { look, size: wide ? 24 : 26 })),
+    { type: "button", className: wide ? "bt-account bt-me" : "bt-account", "aria-label": label, title, onClick: () => actions.openSettings("overview") },
+    (0, import_react65.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react65.createElement)(BotMark, { look, size: wide ? 24 : 26 }), quota2 === null ? null : (0, import_react65.createElement)(QuotaRing, { quota: quota2 })),
     wide ? (0, import_react65.createElement)("span", { className: "bt-me-name" }, label) : null
   );
 }
-function QuotaBar({ credit, rail = false }) {
+function quotaOf(credit) {
   if (credit === null || credit === void 0 || credit.mode === "off" || !Number.isFinite(credit.total_fen)) return null;
   const total = Math.max(0, credit.total_fen);
   const used = Math.max(0, credit.used_fen);
@@ -48689,36 +48696,44 @@ function QuotaBar({ credit, rail = false }) {
   const money2 = (fen) => yuanText(fen / 100);
   const lead = typeof credit.lead_name === "string" && credit.lead_name !== "" ? credit.lead_name : void 0;
   const text = total <= 0 ? lead ? t("No quota yet · ask {lead}", { lead }) : t("No quota yet") : left <= 0 ? lead ? t("Quota used up · ask {lead}", { lead }) : t("Quota used up") : t("{left} left of {total}", { left: money2(left), total: money2(total) });
+  const short2 = out ? text : t("{left} left", { left: money2(left) });
   const amounts = t("Used {used} · left {left} · total {total}", { used: money2(used), left: money2(left), total: money2(total) });
-  const percent3 = Math.round(share * 100);
+  return { out, share, percent: Math.round(share * 100), text, short: short2, amounts };
+}
+var RING_RADIUS = 14.5;
+var RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+function QuotaRing({ quota: quota2 }) {
   return (0, import_react65.createElement)(
-    "div",
-    {
-      className: "bt-quota",
-      "data-out": out ? "" : void 0,
-      "data-rail": rail ? "" : void 0,
-      role: "meter",
-      "aria-label": t("Quota"),
-      "aria-valuemin": 0,
-      "aria-valuemax": 100,
-      "aria-valuenow": percent3,
-      "aria-valuetext": rail ? `${text} · ${amounts}` : amounts,
-      title: rail ? `${text}
-${amounts}` : amounts
-    },
-    (0, import_react65.createElement)("span", { className: "bt-quota-track", "aria-hidden": true }, (0, import_react65.createElement)("span", { className: "bt-quota-fill", style: { width: `${percent3}%` } })),
-    rail ? null : (0, import_react65.createElement)("span", { className: "bt-quota-text" }, text)
+    "svg",
+    { className: "bt-quota-ring", "data-out": quota2.out ? "" : void 0, viewBox: "0 0 32 32", "aria-hidden": true },
+    (0, import_react65.createElement)("circle", { className: "bt-quota-ring-track", cx: 16, cy: 16, r: RING_RADIUS }),
+    (0, import_react65.createElement)("circle", { className: "bt-quota-ring-fill", cx: 16, cy: 16, r: RING_RADIUS, strokeDasharray: `${(quota2.share * RING_LENGTH).toFixed(1)} ${RING_LENGTH.toFixed(1)}`, transform: "rotate(-90 16 16)" })
   );
 }
+function QuotaBar({ credit }) {
+  const quota2 = quotaOf(credit);
+  if (quota2 === null) return null;
+  return (0, import_react65.createElement)("span", {
+    className: "bt-quota-text",
+    "data-out": quota2.out ? "" : void 0,
+    role: "meter",
+    "aria-label": t("Quota"),
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-valuenow": quota2.percent,
+    "aria-valuetext": `${quota2.text} · ${quota2.amounts}`,
+    title: quota2.text
+  }, quota2.short);
+}
 var SIDEBAR_CSS = `
-.bt-quota{display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;padding:8px 8px 0;cursor:default}
-.bt-quota-track{position:relative;display:block;height:4px;border-radius:999px;background:var(--bt-line-2);overflow:hidden}
-.bt-quota-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:var(--bt-accent);transition:width .3s ease}
-.bt-quota[data-out] .bt-quota-fill{background:var(--bt-danger)}
-.bt-quota-text{font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
-.bt-quota[data-out] .bt-quota-text{color:var(--bt-danger)}
-.bt-quota[data-rail]{width:28px;padding:0;align-self:center}
-@media (prefers-reduced-motion:reduce){.bt-quota-fill{transition:none}}
+.bt-account .bt-you{position:relative}
+.bt-quota-ring{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;fill:none;stroke-width:2;pointer-events:none}
+.bt-quota-ring-track{stroke:var(--bt-line-2)}
+.bt-quota-ring-fill{stroke:var(--bt-accent);stroke-linecap:round;transition:stroke-dasharray .3s ease}
+.bt-quota-ring[data-out] .bt-quota-ring-fill{stroke:var(--bt-danger)}
+.bt-quota-text{flex:1 1 0;min-width:0;padding:0 8px 0 6px;font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:default}
+.bt-quota-text[data-out]{color:var(--bt-danger)}
+@media (prefers-reduced-motion:reduce){.bt-quota-ring-fill{transition:none}}
 .bt-central { display:flex; flex-direction:column; gap:4px; padding:8px 0; }
 .bt-central-plain { font:inherit; font-size:12px; color:var(--bt-ink-2); background:transparent; border:0; cursor:pointer; border-radius:6px; padding:6px; }
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }

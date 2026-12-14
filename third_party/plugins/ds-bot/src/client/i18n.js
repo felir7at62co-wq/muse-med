@@ -2473,6 +2473,7 @@ const HOST_ZH = {
   '{name} · foreground': '{name} · 前台',
   '{name} waits for the computer': '{name} 等你停手',
   '{left} left of {total}': '剩 {left} / 共 {total}',
+  '{left} left': '剩 {left}',
   'Quota used up': '额度用完了',
   'Quota used up · ask {lead}': '额度用完了 · 找 {lead} 加',
   'No quota yet': '还没有分到额度',

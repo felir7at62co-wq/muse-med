@@ -403,6 +403,7 @@
     "test/work-dir.test.js"
   ],
   "changes": [
+    "Show the account quota as a ring around the Bot sidebar avatar and keep the remaining balance and full hover text in the user capsule.",
     "The Muse spider in Bot details indicates thinking, work and pending user input. A successful turn plays a short animation in its own conversation. The avatar respects reduced-motion settings",
     "NOTICE is the upstream repository's root NOTICE, copied beside the plugin so the packaged plugin carries its attribution",
     "`config.agentPreset` names the product preset every Bot conversation is created on (own chat, group member Sessions, new parts); a group's relay Session stays on `standard`; a configured preset the host does not serve fails the creation",

@@ -2364,6 +2364,7 @@ export const FR = {
   'New replies': "Nouvelles réponses",
   'Filter by Bot or group chat': "Filtrer par Bot ou discussion de groupe",
   '{left} left of {total}': 'Reste {left} sur {total}',
+  '{left} left': 'Reste {left}',
   'Quota used up': 'Quota épuisé',
   'Quota used up · ask {lead}': 'Quota épuisé · demandez à {lead}',
   'No quota yet': 'Pas encore de quota',

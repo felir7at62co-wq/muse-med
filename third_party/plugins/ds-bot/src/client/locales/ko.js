@@ -2395,6 +2395,7 @@ export const KO = {
   'New replies': "새 답장",
   'Filter by Bot or group chat': "Bot 또는 그룹 채팅으로 필터",
   '{left} left of {total}': '남은 {left} / 총 {total}',
+  '{left} left': '남은 {left}',
   'Quota used up': '할당량을 모두 썼습니다',
   'Quota used up · ask {lead}': '할당량을 모두 썼습니다 · {lead}에게 요청',
   'No quota yet': '아직 할당량이 없습니다',

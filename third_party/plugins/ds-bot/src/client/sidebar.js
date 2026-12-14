@@ -793,12 +793,11 @@ export function TeamSidebar(props) {
   // Muse: the person's money as a usage bar right above the capsule (index.js reads it).
   const credit = useUi(value => value.museCredit ?? null)
   const foot = wideContent
-    ? h(Fragment, null, credit === null ? null : h(QuotaBar, { credit }), h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true })))
+    ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, credit, wide: true }), credit === null ? null : h(QuotaBar, { credit }))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
         h(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
-        credit === null ? null : h(QuotaBar, { credit, rail: true }),
-        h(UserCapsule, me))
+        h(UserCapsule, { ...me, credit }))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },
     top,
     wideContent && roster.readOnly ? h('div', { className: 'bt-hint bt-read-only', role: 'status' }, hostText(roster.readOnly)) : null,
@@ -1236,20 +1235,22 @@ export function BrandName() {
 }
 
 // Muse: the user's capsule opens Settings at Account where the Muse account page is
-// there, and the account menu elsewhere.
-export function UserCapsule({ actions, user, look, wide = false }) {
+// there, and the account menu elsewhere. `credit` puts the person's money as a ring round the avatar.
+export function UserCapsule({ actions, user, look, wide = false, credit = null }) {
   if (!actions.canOpenAccount?.()) return h(AccountLauncher, { seat: false, actions, user, look, wide })
   const label = user || t('Account')
-  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title: user || undefined, onClick: () => actions.openSettings('overview') },
-    h('span', { className: 'bt-you', 'aria-hidden': true }, h(BotMark, { look, size: wide ? 24 : 26 })),
+  const quota = quotaOf(credit)
+  // The rail has no room for the amounts, so the capsule's title carries them there.
+  const title = wide || quota === null ? user || undefined : [user, quota.text, quota.amounts].filter(Boolean).join('\n')
+  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title, onClick: () => actions.openSettings('overview') },
+    h('span', { className: 'bt-you', 'aria-hidden': true }, h(BotMark, { look, size: wide ? 24 : 26 }), quota === null ? null : h(QuotaRing, { quota })),
     wide ? h('span', { className: 'bt-me-name' }, label) : null)
 }
 
-// Muse: the person's money from the account gateway's ledger (`museAccount.credit`) as a usage bar: the used share of
-// everything received, what is left of it, and red once nothing is left, naming the group lead who adds money. The rail
-// keeps the bar alone; its title and accessible value carry the amounts. Nothing shows while the ledger is off or the
-// money cannot be read (signed out, an older gateway).
-export function QuotaBar({ credit, rail = false }) {
+// Muse: the person's money from the account gateway's ledger (`museAccount.credit`): the used share of everything
+// received, what is left of it, and red once nothing is left, naming the group lead who adds money. Nothing shows
+// while the ledger is off or the money cannot be read (signed out, an older gateway).
+function quotaOf(credit) {
   if (credit === null || credit === undefined || credit.mode === 'off' || !Number.isFinite(credit.total_fen)) return null
   const total = Math.max(0, credit.total_fen)
   const used = Math.max(0, credit.used_fen)
@@ -1258,32 +1259,47 @@ export function QuotaBar({ credit, rail = false }) {
   const share = total > 0 ? Math.min(1, used / total) : 1
   const money = fen => yuanText(fen / 100)
   const lead = typeof credit.lead_name === 'string' && credit.lead_name !== '' ? credit.lead_name : undefined
+  // The whole sentence is the hover title; beside the capsule only what is left shows (or the used-up words).
   const text = total <= 0 ? (lead ? t('No quota yet · ask {lead}', { lead }) : t('No quota yet'))
     : left <= 0 ? (lead ? t('Quota used up · ask {lead}', { lead }) : t('Quota used up'))
       : t('{left} left of {total}', { left: money(left), total: money(total) })
+  const short = out ? text : t('{left} left', { left: money(left) })
   const amounts = t('Used {used} · left {left} · total {total}', { used: money(used), left: money(left), total: money(total) })
-  const percent = Math.round(share * 100)
-  return h('div', {
-    className: 'bt-quota', 'data-out': out ? '' : undefined, 'data-rail': rail ? '' : undefined,
-    role: 'meter', 'aria-label': t('Quota'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percent,
-    'aria-valuetext': rail ? `${text} · ${amounts}` : amounts, title: rail ? `${text}\n${amounts}` : amounts,
-  },
-  h('span', { className: 'bt-quota-track', 'aria-hidden': true }, h('span', { className: 'bt-quota-fill', style: { width: `${percent}%` } })),
-  rail ? null : h('span', { className: 'bt-quota-text' }, text))
+  return { out, share, percent: Math.round(share * 100), text, short, amounts }
+}
+
+// The used share as a ring round the avatar, in the colour the bar had; it does not animate for reduced motion.
+const RING_RADIUS = 14.5
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+function QuotaRing({ quota }) {
+  return h('svg', { className: 'bt-quota-ring', 'data-out': quota.out ? '' : undefined, viewBox: '0 0 32 32', 'aria-hidden': true },
+    h('circle', { className: 'bt-quota-ring-track', cx: 16, cy: 16, r: RING_RADIUS }),
+    h('circle', { className: 'bt-quota-ring-fill', cx: 16, cy: 16, r: RING_RADIUS, strokeDasharray: `${(quota.share * RING_LENGTH).toFixed(1)} ${RING_LENGTH.toFixed(1)}`, transform: 'rotate(-90 16 16)' }))
+}
+
+// What is left, to the right of the capsule; the whole sentence and the amounts are its title.
+export function QuotaBar({ credit }) {
+  const quota = quotaOf(credit)
+  if (quota === null) return null
+  return h('span', {
+    className: 'bt-quota-text', 'data-out': quota.out ? '' : undefined,
+    role: 'meter', 'aria-label': t('Quota'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': quota.percent,
+    'aria-valuetext': `${quota.text} · ${quota.amounts}`, title: quota.text,
+  }, quota.short)
 }
 
 // With the whale holding the settings seat, the Bot row is just the account menu;
 // FooterAccount only shows when the seat went to no one. The shell's footer classes
 // are CSS-module names, so they match on their stems.
 export const SIDEBAR_CSS = `
-.bt-quota{display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;padding:8px 8px 0;cursor:default}
-.bt-quota-track{position:relative;display:block;height:4px;border-radius:999px;background:var(--bt-line-2);overflow:hidden}
-.bt-quota-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:var(--bt-accent);transition:width .3s ease}
-.bt-quota[data-out] .bt-quota-fill{background:var(--bt-danger)}
-.bt-quota-text{font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
-.bt-quota[data-out] .bt-quota-text{color:var(--bt-danger)}
-.bt-quota[data-rail]{width:28px;padding:0;align-self:center}
-@media (prefers-reduced-motion:reduce){.bt-quota-fill{transition:none}}
+.bt-account .bt-you{position:relative}
+.bt-quota-ring{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;fill:none;stroke-width:2;pointer-events:none}
+.bt-quota-ring-track{stroke:var(--bt-line-2)}
+.bt-quota-ring-fill{stroke:var(--bt-accent);stroke-linecap:round;transition:stroke-dasharray .3s ease}
+.bt-quota-ring[data-out] .bt-quota-ring-fill{stroke:var(--bt-danger)}
+.bt-quota-text{flex:1 1 0;min-width:0;padding:0 8px 0 6px;font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:default}
+.bt-quota-text[data-out]{color:var(--bt-danger)}
+@media (prefers-reduced-motion:reduce){.bt-quota-ring-fill{transition:none}}
 .bt-central { display:flex; flex-direction:column; gap:4px; padding:8px 0; }
 .bt-central-plain { font:inherit; font-size:12px; color:var(--bt-ink-2); background:transparent; border:0; cursor:pointer; border-radius:6px; padding:6px; }
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }

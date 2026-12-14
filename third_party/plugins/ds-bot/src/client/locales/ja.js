@@ -2364,6 +2364,7 @@ export const JA = {
   'New replies': "新しい返信",
   'Filter by Bot or group chat': "Bot またはグループチャットで絞り込む",
   '{left} left of {total}': '残り {left} / 合計 {total}',
+  '{left} left': '残り {left}',
   'Quota used up': 'クォータを使い切りました',
   'Quota used up · ask {lead}': 'クォータを使い切りました · {lead} に追加を依頼',
   'No quota yet': 'まだクォータがありません',

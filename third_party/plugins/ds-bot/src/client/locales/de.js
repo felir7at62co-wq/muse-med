@@ -2395,6 +2395,7 @@ export const DE = {
   'New replies': "Neue Antworten",
   'Filter by Bot or group chat': "Nach Bot oder Gruppenchat filtern",
   '{left} left of {total}': '{left} von {total} übrig',
+  '{left} left': '{left} übrig',
   'Quota used up': 'Kontingent aufgebraucht',
   'Quota used up · ask {lead}': 'Kontingent aufgebraucht · {lead} fragen',
   'No quota yet': 'Noch kein Kontingent',
