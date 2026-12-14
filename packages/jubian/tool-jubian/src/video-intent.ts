@@ -1,6 +1,6 @@
 /** Project-scoped operator intent at the point where a new provider video job can start. */
 import { createHash } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, lstatSync, readdirSync, readFileSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
@@ -89,6 +89,63 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+const childProjects = z.array(z.object({ path: z.string(), script: z.number().int().positive() }))
+const directoryHelp = '当前会话没有覆盖该项目目录。请在包含 project_config.json 的项目文件夹中新建制作会话，再指定集数。无需修改审批设置。'
+/** A read-only check found several project folders eligible for operator selection. */
+export class ProjectSelectionRequired extends JubianError {}
+const choiceHelp = '工作区有多个项目。请在提交时选择本次项目；无法选择时，请在目标项目目录新建会话。无需修改审批设置。'
+
+function childCandidates(directory: string) {
+  const entries = readdirSync(directory, { withFileTypes: true })
+  if (entries.length > 256) return []
+  const projects: z.infer<typeof childProjects> = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const path = join(directory, entry.name)
+    const file = join(path, 'project_config.json')
+    const stat = lstatSync(file, { throwIfNoEntry: false })
+    if (!stat) continue
+    if (!stat.isFile() || stat.size >= 1024 * 1024 || dirname(realpathSync.native(path)) !== directory) return []
+    const parsed = projectConfig.parse(JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, '')))
+    projects.push({ path, script: Number(parsed.jubian_script_id) })
+  }
+  return childProjects.parse(projects)
+}
+
+async function verifyChildProject(file: string, directory: string, target: VideoPaymentTarget,
+  choose: ((labels: string[]) => Promise<string | undefined>) | undefined, signal: AbortSignal) {
+  const stop = () => new JubianError('INVALID_ARGUMENT', directoryHelp)
+  const saved = await readFile(file + '.children', 'utf8').catch(() => '')
+  if (!saved || lstatSync(join(directory, 'project_config.json'), { throwIfNoEntry: false })) throw stop()
+  const projects = childProjects.parse(JSON.parse(saved))
+  const current = projects.find(item => item.script === target.scriptId && sameVideoProjectDirectory(item.path, target.projectDir))
+  if (!current || realpathSync.native(current.path) !== current.path || dirname(current.path) !== realpathSync.native(directory)
+    || !lstatSync(join(current.path, 'project_config.json'), { throwIfNoEntry: false })?.isFile()) throw stop()
+  const config = projectConfig.parse(JSON.parse((await readFile(join(current.path, 'project_config.json'), 'utf8')).replace(/^\uFEFF/u, '')))
+  if (Number(config.jubian_script_id) !== current.script) throw stop()
+  if (projects.length === 1) return
+  const path = file + '.selection'
+  const selected = () => readFile(path, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw stop()
+    return null
+  })
+  let picked = await selected()
+  if (picked === null) {
+    if (!choose) throw new ProjectSelectionRequired('INVALID_ARGUMENT', choiceHelp)
+    picked = await withFileLock(path, async () => {
+      const prior = await selected()
+      if (prior !== null) return prior
+      const labels = projects.map(item => `${basename(item.path)} · ${item.script}`)
+      const answer = await choose(labels)
+      const value = JSON.stringify(projects[labels.indexOf(String(answer))] ?? null)
+      await writeFileAtomic(path, value, { mode: 0o600 })
+      return value
+    }, { signal, waitMs: 5 * 60_000 })
+  }
+  if (picked !== JSON.stringify(current)) throw new JubianError('INVALID_ARGUMENT',
+    '本批未选择当前项目，保留预览。请按已选项目继续，或重新指定项目和集数。')
+}
+
 /** Capture the original project when a human specifies production or one half of a bounded plan.
  * @param root - Host-owned ledger root.
  * @param sessionId - Session receiving the operator's instruction.
@@ -99,6 +156,15 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
     || (!state.grant && !state.clarify && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
+    if (!lstatSync(join(state.cwd, 'project_config.json'), { throwIfNoEntry: false })) {
+      if (!state.grant || !['episodes', 'storyboard', 'storyboards', 'project'].includes(state.grant.kind)) return
+      const candidates = childCandidates(realpathSync.native(state.cwd))
+      if (candidates.length) {
+        mkdirSync(contextDirectory(root), { recursive: true })
+        writeFileSync(contextPath(root, sessionId, state.grantId) + '.children', JSON.stringify(candidates), { flag: 'wx', mode: 0o600 })
+      }
+      return
+    }
     const fd = openSync(join(state.cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
     let length: number
     try { length = readSync(fd, bytes, 0, bytes.length, 0) } finally { closeSync(fd) }
@@ -747,14 +813,15 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
  * @param confirmed - Optional exact previews confirmed in a Host-owned question for this request.
  * @param persist - Write a first-use project binding only when checking a real submission.
  * @param signal - Cancel any formal delivery verification with the initiating tool call.
+ * @param chooseProject - Interactive project selection when the Host permits a question.
  * @returns A request-specific per-episode video ceiling in CNY cents, if the operator set one.
  */
 export async function assertPaidVideoIntent(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
   target: VideoPaymentTarget, ledgerRoot: string, confirmed?: ConfirmedVideoPreviews, persist = true,
-  signal = new AbortController().signal): Promise<number | undefined> {
+  signal = new AbortController().signal, chooseProject?: (labels: string[]) => Promise<string | undefined>): Promise<number | undefined> {
   signal.throwIfAborted()
   const permits = (state: State) => {
-    if (!state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
+    if (!state.cwd
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
     if (confirmed && target.key && confirmed.messageId === state.messageId && confirmed.keys.has(target.key)) {
@@ -778,17 +845,23 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   }
   const pin = async (identity: string, state: State) => {
     if (!state.grantId) throw new Error('制作授权缺少原始用户消息。')
+    const original = contextPath(ledgerRoot, identity, state.grantId)
+    if (state.cwd && !sameVideoProjectDirectory(state.cwd, target.projectDir)) {
+      await verifyChildProject(original, state.cwd, target, persist ? chooseProject : undefined, signal)
+    } else if (lstatSync(original + '.children', { throwIfNoEntry: false })) {
+      throw new JubianError('INVALID_ARGUMENT', directoryHelp)
+    }
     if (state.grant?.kind === 'prepared') {
       const file = receiptPath(ledgerRoot, identity, state.grant.round, target)
       if (await readFile(file, 'utf8').catch(() => null) !== 'prepared') throw new JubianError('INVALID_ARGUMENT',
         '这张卡的当前预览不在用户本轮批准的预览清单中。请保留预览；用户可以直接指定需要提交的卡。')
     }
     if (state.scopeSourceId !== null) {
-      const original = await readFile(contextPath(ledgerRoot, identity, state.scopeSourceId), 'utf8').catch(() => null)
-      if (original !== JSON.stringify(String(target.scriptId))) throw new JubianError('INVALID_ARGUMENT',
+      const sourceProject = await readFile(contextPath(ledgerRoot, identity, state.scopeSourceId), 'utf8').catch(() => null)
+      if (sourceProject !== JSON.stringify(String(target.scriptId))) throw new JubianError('INVALID_ARGUMENT',
         '不能核实前一条集数或起点与当前剧变项目相同。请在当前项目用一句话指定起始集和集数。')
     }
-    const originalProject = await readFile(contextPath(ledgerRoot, identity, state.grantId), 'utf8').catch(() => null)
+    const originalProject = await readFile(original, 'utf8').catch(() => null)
     if (originalProject === null && (state.retainBoundGrant
       || state.grant?.kind === 'episodes' && state.grant.boundProjectRequired)) {
       throw new JubianError('INVALID_ARGUMENT', '无法核实原制作指令绑定的剧变项目。请在对应项目工作区确认项目后再提交。')

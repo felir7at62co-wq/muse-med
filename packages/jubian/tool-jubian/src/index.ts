@@ -30,7 +30,8 @@ import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-characte
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
+import { ProjectSelectionRequired, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
+  confirmImplicitVideoTargets, paidVideoIntent,
   canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -702,10 +703,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return () => { intentHandles.delete(handle) }
     })
   })
-  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
+    chooseProject?: (labels: string[]) => Promise<string | undefined>) => config.requireVideoIntent
     ? async (target: VideoPaymentTarget) => {
       try {
-        return await assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal)
+        return await assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal, chooseProject)
       } catch (error) {
         if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
           throw paidRouteRefusal(error)
@@ -1557,6 +1559,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         let confirmed: ConfirmedVideoPreviews | undefined
         const intent = operatorIntent()
         const current = agent && intent?.stateOf(agent.session)
+        const questions = ctx.get('userQuestions')
+        const chooseProject = current?.grant && agent && !historyReadOnly && agent.session.header.origin !== 'subagent'
+          && questions && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+          ? async (labels: string[]) => {
+            const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id: 'jubian-production-project',
+              question: '当前工作区有多个项目。请选择本次生成的项目，仅按原指令的集数或分镜提交。',
+              options: ['仅保留预览', ...labels].map(label => ({ label })) }] })
+            return answer.answers[0]?.selected.length === 1 ? answer.answers[0].selected[0] : undefined
+          } : undefined
         const propose = current?.clarify && !current.grant && agent && !historyReadOnly
           && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
           && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
@@ -1574,6 +1585,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                if (chooseProject && error instanceof ProjectSelectionRequired) {
+                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
                   return { ...identity, status: 'needs_confirmation',
                     reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
@@ -1616,7 +1630,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             }
           }
         }
-        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed)
+        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed, chooseProject)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)

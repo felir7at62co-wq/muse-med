@@ -52,6 +52,93 @@ function repairOperator(parts: string[]) {
   return { owner, current: paidVideoIntent.apply(blank(directory), event) }
 }
 
+it('pins direct children when the human speaks, not when the model later selects a preview', async () => {
+  const parent = await ledger(), root = await ledger()
+  await writeFile(join(parent, 'notes.txt'), 'work')
+  captureEpisodeContext(root, operator.id, state('生成第8集', blank(parent)))
+  const projectDir = join(parent, 'season')
+  await mkdir(projectDir)
+  const config = join(projectDir, 'project_config.json')
+  const write = (script: number) => writeFile(config, JSON.stringify({ jubian_script_id: script }))
+  await write(board.scriptId)
+  const vague = state('改好的四张卡生成视频', blank(parent))
+  captureEpisodeContext(root, operator.id, vague)
+  expect(await readdir(root)).toEqual([])
+  const initial = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, initial)
+  const pay = (target = projectDir) => assertPaidVideoIntent(ctx, projection(initial), operator, { ...board, projectDir: target }, root)
+  await expect(pay()).resolves.toBeUndefined()
+  await expect(pay(parent)).rejects.toThrow('项目目录')
+  const sibling = join(parent, 'new')
+  await mkdir(sibling)
+  await writeFile(join(sibling, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  await expect(pay(sibling)).rejects.toThrow('项目目录')
+  await write(board.scriptId + 1)
+  await expect(pay()).rejects.toThrow('项目目录')
+  await rm(config)
+  await expect(pay()).rejects.toThrow('项目目录')
+  await mkdir(config)
+  await expect(pay()).rejects.toThrow('项目目录')
+  const damaged = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, damaged)
+  await expect(assertPaidVideoIntent(ctx, projection(damaged), operator, { ...board, projectDir: sibling }, root))
+    .rejects.toThrow('项目目录')
+})
+
+it('serializes competing choices and refuses an unreadable project selection', async () => {
+  const parent = await ledger(), root = await ledger()
+  const projectDir = join(parent, 'first')
+  for (const path of [projectDir, join(parent, 'other')]) {
+    await mkdir(path)
+    await writeFile(join(path, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  }
+  const initial = state('提交分镜卡123', blank(parent))
+  captureEpisodeContext(root, operator.id, initial)
+  const choose = vi.fn(async () => 'first · ' + String(board.scriptId))
+  const pay = (path: string) => assertPaidVideoIntent(ctx, projection(initial), operator, { ...board, projectDir: path },
+    root, undefined, true, new AbortController().signal, choose)
+  await Promise.all([pay(projectDir), pay(projectDir)])
+  expect(choose).toHaveBeenCalledOnce()
+  await expect(pay(join(parent, 'other'))).rejects.toThrow('未选择当前项目')
+  const folder = join(root, 'video-episode-contexts')
+  const receipt = join(folder, (await readdir(folder)).find(name => name.endsWith('.selection'))!)
+  await rm(receipt)
+  await mkdir(receipt)
+  await expect(pay(projectDir)).rejects.toThrow('项目目录')
+})
+
+it('does not follow a replaced child directory or apply a selection after a stop', async () => {
+  const parent = await ledger(), root = await ledger()
+  const projectDir = join(parent, 'first'), sibling = join(parent, 'second')
+  for (const path of [projectDir, sibling]) {
+    await mkdir(path)
+    await writeFile(join(path, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  }
+  const initial = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, initial)
+  let live = initial
+  const choose = async () => {
+    live = state('停止', initial)
+    return 'first · ' + String(board.scriptId)
+  }
+  await expect(assertPaidVideoIntent(ctx, { stateOf: () => live }, operator, { ...board, projectDir },
+    root, undefined, true, new AbortController().signal, choose)).rejects.toThrow('没有覆盖')
+  await rm(projectDir, { recursive: true })
+  await symlink(sibling, projectDir, 'junction')
+  await expect(assertPaidVideoIntent(ctx, projection(initial), operator, { ...board, projectDir }, root)).rejects.toThrow('项目目录')
+})
+
+it('declines automatic selection in oversized workspaces', async () => {
+  const parent = await ledger(), root = await ledger()
+  const projectDir = join(parent, 'first')
+  await mkdir(projectDir)
+  await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  for (let index = 0; index < 256; index++) await writeFile(join(parent, String(index)), '')
+  const initial = state('生成第8集', blank(parent))
+  captureEpisodeContext(root, operator.id, initial)
+  await expect(assertPaidVideoIntent(ctx, projection(initial), operator, { ...board, projectDir }, root)).rejects.toThrow('项目目录')
+})
+
 it('refuses an otherwise covered episode when the turn was stopped', async () => {
   const { owner, current } = repairOperator(['生成第8集'])
   const signal = AbortSignal.abort(new Error('operator stopped'))

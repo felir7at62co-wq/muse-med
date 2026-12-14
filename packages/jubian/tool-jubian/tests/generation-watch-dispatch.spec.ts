@@ -58,6 +58,7 @@ async function host(options: {
   generationWatch?: boolean
   sessionVideoSelection?: boolean
   nestedProject?: boolean
+  parentSession?: boolean
   sharedWatch?: string
   requireVideoIntent?: boolean
   videoBatchMaxItems?: number
@@ -198,7 +199,7 @@ async function host(options: {
   await current.plugin(WorkspaceRegistry)
   const workspace = await current.workspaceRegistry.create(root)
   await workspace.attachSession(agent.id)
-  if (options.nestedProject) await current.workingDirectory.set(agent, project)
+  if (options.nestedProject && !options.parentSession) await current.workingDirectory.set(agent, project)
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: ledgerRoot })
@@ -448,7 +449,7 @@ it('submits a parallel episode list after a progress query without filling gaps 
     expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
     const plan = prepared.value as typeof f.plan
     const result = await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
-    expect(result.isError, `episode ${episode}`).toBe(episode === 5 || episode === 6)
+    expect(result.isError, `episode ${episode}: ${JSON.stringify(result.content)}`).toBe(episode === 5 || episode === 6)
   }
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(2)
 })
@@ -505,7 +506,9 @@ it.each([
 
   const sent = await submit(previews)
   expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
-  expect(sent.value).toMatchObject({ results: previews.map(item => ({ idempotency_key: item.idempotency_key, put_sent: true })) })
+  expect(sent.value, JSON.stringify(sent.content)).toMatchObject({
+    results: previews.map(item => ({ idempotency_key: item.idempotency_key, put_sent: true })),
+  })
   expect(paidWrites()).toBe(5)
   const replay = await submit(previews)
   expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
@@ -626,6 +629,47 @@ it('sends one paid write across simultaneous submissions and a later replay of t
   await submit()
   expect(f.paidWrites).toEqual([1])
   expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it('binds a fresh episode order to its only direct project without requiring a prompt', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: true, parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
+  const prepare = async (id: number) => {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const first = await prepare(101), other = await prepare(102)
+  const inspect = await fixture.invoke({ method: 'check_video_scope', ...first })
+  expect(inspect.value).toMatchObject({ items: [{ status: 'covered', episode: 1 }], put_sent: false })
+  expect((await fixture.invoke({ method: 'submit_video', ...other })).isError).toBe(true)
+  expect((await fixture.invoke({ method: 'submit_video', ...first })).isError).toBe(false)
+  expect(fixture.paidWrites).toEqual([101])
+})
+
+it.each(['choose', 'cancel'])('asks once about a parent workspace with two projects: %s', async (choice) => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: true, parentSession: true,
+    loopback: true, numberedBoards: true })
+  await mkdir(join(fixture.root, 'other'))
+  await writeFile(join(fixture.root, 'other', 'project_config.json'), JSON.stringify({ jubian_script_id: 7000 }))
+  const ask = vi.fn(async () => ({ answers: [{ selected: choice === 'choose' ? ['current-project · 2708'] : [] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '生成第1到2集' }] }))
+  await fixture.agent.whenIdle()
+  for (const id of [101, 102]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    if (id === 101) {
+      expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+        .toMatchObject({ items: [{ status: 'needs_confirmation' }], put_sent: false })
+      expect(ask).not.toHaveBeenCalled()
+    }
+    const result = await fixture.invoke({ method: 'submit_video', ...item })
+    expect(result.isError, JSON.stringify(result.content)).toBe(choice === 'cancel')
+  }
+  expect(ask).toHaveBeenCalledOnce()
+  expect(fixture.paidWrites).toEqual(choice === 'choose' ? [101, 102] : [])
 })
 
 it('limits a replication trial before confirmation, then resumes only the new unattended order', async () => {
