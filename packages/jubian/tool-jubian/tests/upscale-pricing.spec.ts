@@ -7,6 +7,7 @@ import type { MuseMediaPostprocessJobKey, MuseMediaPostprocessStatus, MuseMediaP
 import { describe, expect, it, onTestFinished } from 'vitest'
 import type { MediaPostprocessClient } from '../src/mediakit.ts'
 import { videoMethod } from '../src/methods.ts'
+import { readUpscaleCharges } from '../src/upscale-orders.ts'
 import { readUpscaleQuote } from '../src/upscale-price.ts'
 import { bodyHash } from '../src/write.ts'
 
@@ -55,6 +56,10 @@ async function fixture(options: {
   existingOrder?: boolean
   orderStatus?: string
   secondOrder?: boolean
+  missingEpisode?: boolean
+  episodeRows?: unknown[]
+  sourceParent?: number
+  sourceId?: number
   failAccounting?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-upscale-price-'))
@@ -78,7 +83,11 @@ async function fixture(options: {
           .replace('"unitPrice":1', '"unitPrice":1e400'), { status: 200 })
         data = options.catalogue ?? [MEDIAKIT_ROW, SEED_ROW]
       } else if (call.method === 'GET' && call.path === '/admin/aigc/video/task/42') {
-        data = { id: 42, taskType: 1, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+        data = { id: options.sourceId ?? 42, taskType: 1, scriptId: 2708,
+          episodeId: options.missingEpisode ? null : 46744, episodeCount: options.missingEpisode ? 211 : 1 }
+      } else if (url.pathname === '/aigc/episode/list') {
+        const rows = options.episodeRows ?? [{ id: 46744, scriptId: 2708, episodeCount: 211 }]
+        data = { rows, total: rows.length }
       } else if (url.pathname === '/admin/aigc/video/task/list' || url.pathname.startsWith('/admin/aigc/video/task/42900')) {
         const order = { id: 429001, taskType: 20, scriptId: 2708, episodeId: 46744, parentResultId: 123,
           taskStatus: options.orderStatus ?? 'running', estimatedCost: '1.6' }
@@ -86,7 +95,8 @@ async function fixture(options: {
         if (options.secondOrder) rows.push({ ...order, id: 429002 })
         data = url.pathname.endsWith('/list') ? { rows, total: rows.length } : { ...order, id: Number(url.pathname.split('/').at(-1)) }
       } else if (call.method === 'POST' && url.pathname === '/admin/aigc/video/task/sub/list') {
-        data = call.body?.aigcVideoTaskId !== 42 ? { rows: [], total: 0 } : { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        data = call.body?.aigcVideoTaskId !== 42 ? { rows: [], total: 0 } : { total: 1, rows: [{
+          id: 990, aigcVideoTaskId: options.sourceParent ?? 42, taskStatus: 'succeeded',
           duration: options.duration ?? 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ tosVideoUrl: options.sourceUrl?.() ?? 'https://media.example.test/source.mp4' }] }] }
       } else if (call.method === 'POST' && call.path === '/aigc/storyboard/hdConversion') {
@@ -126,6 +136,66 @@ function mediaKit(accepted: MuseMediaPostprocessSubmission, queried: MuseMediaPo
 }
 
 describe('approved MediaKit upscale pilot', () => {
+  it('resolves missing episode identity from the source project and keeps the exact order on replay', async () => {
+    const { client, ledger, paidCalls } = await fixture({ missingEpisode: true })
+    await videoMethod(client, ledger, ARGS)
+    await videoMethod(client, ledger, ARGS)
+    expect(paidCalls()).toHaveLength(1)
+    expect(paidCalls()[0]?.body).toMatchObject({ scriptId: 2708, episodeId: 46744, episodeCount: 211 })
+  })
+
+  it('finds a manual order before sending a recovered source to either provider', async () => {
+    const { client, ledger, paidCalls } = await fixture({ missingEpisode: true, existingOrder: true })
+    const gateway = mediaKit({ state: 'accepted' }, { state: 'pending' })
+    await expect(videoMethod(client, ledger, ARGS, { postprocess: gateway.client })).rejects.toThrow('已有剧变高清订单')
+    expect(await videoMethod(client, ledger, { ...ARGS, upscale_provider: 'jubian' })).toMatchObject({
+      submitted: false, accepted_task_id: '429001' })
+    expect(paidCalls()).toEqual([])
+    expect(gateway.attempts().submissions).toBe(0)
+  })
+
+  it('reconciles a manual conversion without a selected preview and rejects source drift before a new charge', async () => {
+    const { client, paidCalls } = await fixture({ missingEpisode: true, existingOrder: true })
+    expect(await readUpscaleCharges(client, 2708, [42])).toMatchObject([{ source_task_id: 42, order_id: '429001' }])
+    const selected = { firstResultId: 123, parentResultId: 123, episodeId: 46744, episodeCount: 212 }
+    await expect(readUpscaleCharges(client, 2708, [42], undefined, selected)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    const other = await fixture()
+    await expect(readUpscaleCharges(other.client, 2708, [42], undefined, { ...selected, episodeCount: 1, episodeId: 9 }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(paidCalls()).toEqual([])
+    expect(other.paidCalls()).toEqual([])
+  })
+
+  it('reads a single inventory for multiple source tasks with missing episode IDs in one batch', async () => {
+    let inventories = 0
+    const client = new JubianClient({ credential: async () => 'fixture', baseUrl: 'https://provider.test', fetch: async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input)
+      let data: unknown
+      if (pathname.endsWith('/episode/list')) {
+        inventories++
+        data = { total: 2, rows: [{ id: 19, episodeCount: 2 }, { id: 11, episodeCount: 1 }] }
+      } else if (pathname.endsWith('/sub/list') && typeof init?.body === 'string') {
+        const { aigcVideoTaskId } = JSON.parse(init.body) as { aigcVideoTaskId: number }
+        data = { rows: [{ id: 7, aigcVideoTaskId, firstResultId: aigcVideoTaskId + 100 }], total: 1 }
+      } else if (pathname.endsWith('/task/list')) data = { total: 0, rows: [] }
+      else {
+        const id = Number(pathname.split('/').at(-1))
+        data = { id, scriptId: 7, taskType: 1, episodeCount: id - 40 }
+      }
+      return new Response(JSON.stringify({ code: 200, data }))
+    } })
+    expect(await readUpscaleCharges(client, 7, [41, 42])).toEqual([])
+    expect(inventories).toBe(1)
+  })
+
+  it.each([{ episodeRows: [] }, { episodeRows: [{ id: 72, scriptId: 8, episodeCount: 211 }] },
+    { episodeRows: [{ id: 1, episodeCount: 211 }, { id: 2, episodeCount: '211' }] },
+    { sourceParent: 7 }, { sourceId: 9 }])('does not pay on ambiguous or foreign source %j', async (options) => {
+    const { client, ledger, paidCalls } = await fixture({ missingEpisode: true, ...options })
+    await expect(videoMethod(client, ledger, ARGS)).rejects.toThrow()
+    expect(paidCalls()).toEqual([])
+  })
+
   it('finds the existing manual conversion or a differently keyed pending gateway job before buying a backup', async () => {
     const args = { ...ARGS, upscale_provider: 'jubian' as const }
     const gateway = mediaKit({ state: 'accepted' }, { state: 'pending' })

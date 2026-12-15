@@ -196,6 +196,8 @@ it('mounts a PTC-only creation persona and a complete creative tool union withou
     expect(text).toContain('加载 character-reference-library，检索并实际看图后决定是否参考')
     expect(text).toContain('人物库只读，候选不等于已批准使用')
     expect(text).not.toContain('再加载 muse-creation')
+    expect(CreationPolicy.CREATION_TOOL_NAMES).toContain('video_compress')
+    expect(CREATION_GUIDANCE).toContain('达标即交付')
     expect(CreationPolicy.CREATION_TOOL_NAMES).toContain('video_ocr')
     expect(CreationPolicy.CREATION_TOOL_NAMES).toContain('video_source_review')
     expect(text).toContain('按8个有效字/秒计算预算')

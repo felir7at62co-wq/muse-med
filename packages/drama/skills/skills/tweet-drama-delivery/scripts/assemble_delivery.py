@@ -27,6 +27,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -460,6 +461,84 @@ def publish_film(project: Path, episode: int, master: Path, target: Path, digest
         die(f"第 {episode} 集成片发布失败，未替换已交付文件：{error}")
 
 
+def editor_library(local: Path) -> Path:
+    """Use only the current editor's existing library; never change its settings or index."""
+    home = local / "JianyingPro" / "User Data"
+    settings = home / "Config" / "globalSetting"
+    if not local.is_absolute() or settings.stat().st_size > 262144:
+        raise ValueError("无法确认剪映设置")
+    section = re.search(r"(?ms)^\[General\]\s*$(.*?)(?=^\[|\Z)", settings.read_text(encoding="utf-8-sig"))
+    values = re.findall(r"(?m)^currentCustomDraftPath=(.*)$", section[1]) if section else []
+    if len(values) != 1:
+        raise ValueError("未能唯一确定剪映草稿库")
+    value = values[0].strip()
+    root = Path(value.replace("\\\\", "\\")) if value else home / "Projects" / "com.lveditor.draft"
+    if not root.is_absolute() or not root.is_dir() or root.resolve() != root:
+        raise ValueError("剪映草稿库不可用")
+    return root
+
+
+def publish_editor_draft(project: Path, episode: int, master: Path, digest: str, library: Path) -> Path:
+    """Make one editable library entry from the approved staged pair, retaining project media."""
+    base = master.parent.parent
+    if (not base.is_relative_to(project) or master != base / "01_可交付视频" / f"第{episode:02d}集.mp4"
+            or master.resolve() != master or library.is_relative_to(base) or project.is_relative_to(library)):
+        raise ValueError("需要项目内已归档的同版成片和草稿")
+    receipt = json.loads((base / "成片与草稿回执.json").read_text(encoding="utf-8-sig"))
+    draft = Path(receipt["draft"])
+    if (receipt["version"] != 1 or receipt["status"] != "candidate" or receipt["episode"] != f"{episode:02d}"
+            or receipt["sha256"] != digest or Path(receipt["video"]) != master
+            or draft.parent != base / "02_剪映草稿" or draft.resolve() != draft):
+        raise ValueError("同版草稿回执不匹配")
+    proof_path = draft / "muse-episode-source.json"
+    if proof_path.resolve() != proof_path:
+        raise ValueError("草稿来源回执指向其他位置")
+    proof = proof_path.read_bytes()
+    if hashlib.sha256(proof).hexdigest() != receipt["draft_source_sha256"]:
+        raise ValueError("草稿来源已变化")
+    source = json.loads(proof)
+    if source["episode"] != receipt["episode"] or not source["materials"]:
+        raise ValueError("草稿集号或素材记录缺失")
+    for item in source["materials"]:
+        media = Path(item["path"])
+        if not media.is_absolute() or not media.resolve().is_relative_to(project) or not media.is_file():
+            raise ValueError("草稿引用的项目素材不可用")
+    config = json.loads((project / "project_config.json").read_text(encoding="utf-8-sig"))
+    title = config["project_bible"]["title"].strip()
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).strip(" .")
+    if not name:
+        raise ValueError("未找到有效剧名")
+    target = library / f"{name}第{episode}集"
+    marker = ".muse-delivery.json"
+    identity = {"project": str(project), "video": digest, "source": receipt["draft_source_sha256"]}
+    if target.exists():
+        if (target.resolve() == target and (target / marker).is_file()
+                and json.loads((target / marker).read_bytes()) == identity
+                and all((target / file).is_file() for file in ("draft_content.json", "draft_meta_info.json"))):
+            return target
+        raise ValueError(f"已有同名草稿，未覆盖：{target}")
+    hashes = {item["path"]: item["sha256"] for item in source["files"]}
+    with tempfile.TemporaryDirectory(dir=library, prefix=".muse-stage-") as temp:
+        output = Path(temp) / "draft"
+        output.mkdir()
+        for file in ("draft_content.json", "draft_meta_info.json"):
+            native = draft / file
+            if native.resolve() != native:
+                raise ValueError("草稿文件指向其他位置")
+            data = native.read_bytes()
+            if hashlib.sha256(data).hexdigest() != hashes[file]:
+                raise ValueError(f"归档后草稿已变化：{file}")
+            if file == "draft_meta_info.json":
+                meta = json.loads(data)
+                meta.update(draft_name=target.name, draft_fold_path=target.as_posix(),
+                            draft_root_path=library.as_posix(), draft_id=str(uuid.uuid4()).upper())
+                data = json.dumps(meta, ensure_ascii=False).encode()
+            (output / file).write_bytes(data)
+        (output / marker).write_text(json.dumps(identity), encoding="utf-8")
+        output.rename(target)
+    return target
+
+
 def pick_leads(project: Path) -> list[dict]:
     """主角按 _probe\\delivery-config\\主角.json 的人工声明取（整部剧只放一次）。
 
@@ -635,6 +714,19 @@ def main() -> int:
 
     # Last write: only publish a complete copy after the other delivery inputs are in place.
     publish_film(project, episode, master, shot / film_name, review["source_sha256"], approved_entry)
+    editor = {}
+    if sys.platform == "win32" and master.parent.name == "01_可交付视频":
+        try:
+            library = editor_library(Path(os.environ["LOCALAPPDATA"]))
+            with film_publish_lock(config_dir(project) / f".publish-{episode:02d}.lock"):
+                if confirmed_film_entry(project, episode) != approved_entry:
+                    raise ValueError("母版确认已变化")
+                saved = publish_editor_draft(project, episode, master, review["source_sha256"], library)
+            editor = {"editor_draft": str(saved)}
+            print(f"[剪映草稿] {saved}（使用项目原素材）")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as error:
+            editor = {"editor_draft_warning": str(error)}
+            print(f"[剪映草稿未入库] {error}。保留原稿，成片已交付。")
     print(f"[00成片] {film_name}  <-  {master.name}  (SHA-256 {review['source_sha256']})")
 
     # 6) 其余 5 个：显式跳过
@@ -646,6 +738,7 @@ def main() -> int:
     print()
     ffprobe = find_ffprobe()
     report = {
+        **editor,
         "episode": episode,
         "out": str(out),
         "template": str(TEMPLATE),

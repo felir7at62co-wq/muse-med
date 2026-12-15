@@ -30,6 +30,8 @@ Create and review drama scripts, reuse assets, maintain project state, prepare e
 
 The [unattended delivery standard](skills/tweet-drama-delivery-standards/SKILL.md) applies to active unattended production and explicit opt-ins. It guides subtitle cleanup, picture and sound review, and verification of the MP4 and editable draft from the same edit, respecting the project's confirmed settings and existing authorization.
 
+On Windows, formal delivery of a confirmed staged episode also saves its matching editable draft in Jianying’s configured library as the drama title followed by `第N集`. The draft references retained project media. Assembly never opens the editor or overwrites a same-name draft. The report gives the library path or a warning without blocking MP4 delivery.
+
 Before generating, redrawing, or changing a protagonist's costume, load [the protagonist asset sheet skill](skills/protagonist-asset-sheet/SKILL.md). It preserves the approved identity across costume and story-state versions, with generation and visual review following the project's photorealistic or 3D asset guidance. This is a skill workflow requirement; it does not intercept paid tool calls.
 
 The [Jubian project-upload skill](skills/jubian-project-upload/SKILL.md) guides authorized document upload, manuscript registration, manual project creation and migration into a separate local project directory with native tools. It keeps source files, copyright metadata, manuscript IDs and production project IDs distinct, and reconciles original operation keys after an unknown result.

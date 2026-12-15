@@ -64,11 +64,65 @@ class DeliveryEpisodeTests(unittest.TestCase):
     def rewrite_reviews(self, films):
         (self.config / 'film-reviews.json').write_text(json.dumps({'films': films}), encoding='utf-8')
 
-    def assemble(self, episode):
+    def test_editor_draft_after_delivery(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        library = Path(temporary.name).resolve()
+        local = self.project / "app"
+        settings = "app/JianyingPro/User Data/Config/globalSetting"
+        self.write(settings, f"[General]\ncurrentCustomDraftPath={library.as_posix()}\n".encode())
+        self.assertEqual(self.delivery.editor_library(local), library)
+        self.write("project_config.json", json.dumps({"project_bible": {"title": "裴总，你女儿长了乌鸦嘴"}}).encode())
+        master = self.write("ep01/01_可交付视频/第01集.mp4", self.masters[1].read_bytes())
+        digest = hashlib.sha256(master.read_bytes()).hexdigest()
+        draft = self.project / "ep01/02_剪映草稿/candidate"
+        draft.mkdir(parents=True)
+        files = []
+        for name in ("draft_meta_info.json", "draft_content.json"):
+            (draft / name).write_bytes(b"{}")
+            files.append({"path": name, "sha256": hashlib.sha256(b"{}").hexdigest()})
+        media = self.write("ep01/clip.mp4", b"clip")
+        proof = json.dumps({"episode": "01", "files": files, "materials": [{"path": str(media)}]}).encode()
+        (draft / "muse-episode-source.json").write_bytes(proof)
+        receipt = {"version": 1, "status": "candidate", "episode": "01", "video": str(master), "draft": str(draft),
+                   "sha256": digest, "draft_source_sha256": hashlib.sha256(proof).hexdigest()}
+        self.write("ep01/成片与草稿回执.json", json.dumps(receipt).encode())
+        mapping = self.config / "confirmed-films.json"
+        mapping.write_text(json.dumps({"films": {"01": str(master)}}), encoding="utf-8")
+        with patch.object(sys, "platform", "win32"), patch.object(self.delivery, "editor_library", return_value=library):
+            self.write("ep01/成片与草稿回执.json", json.dumps({
+                **receipt, "speech_pending": ["待核对字幕"],
+            }).encode())
+            self.assertIn("待人工复核", self.assemble_failure(1))
+            self.assertFalse(list(library.iterdir()))
+            self.write("ep01/成片与草稿回执.json", json.dumps(receipt).encode())
+            (draft / "draft_content.json").write_bytes(b"changed")
+            self.assertIn("归档后草稿已变化", self.assemble(1, local)["editor_draft_warning"])
+            self.assertFalse(list(library.iterdir()))
+            (draft / "draft_content.json").write_bytes(b"{}")
+            report = self.assemble(1, local)
+            target = library / "裴总，你女儿长了乌鸦嘴第1集"
+            self.assertEqual(report["editor_draft"], str(target))
+            meta = json.loads((target / "draft_meta_info.json").read_bytes())
+            self.assertEqual(meta["draft_name"], target.name)
+            self.assertEqual(Path(meta["draft_fold_path"]), target)
+            self.assertEqual((draft / "draft_meta_info.json").read_bytes(), b"{}")
+            content = target / "draft_content.json"
+            content.write_bytes(b"manual edit")
+            self.assertEqual(self.assemble(1, local)["editor_draft"], str(target))
+            self.assertEqual(list(library.iterdir()), [target])
+            (target / ".muse-delivery.json").unlink()
+            self.assertIn("未覆盖", self.assemble(1, local)["editor_draft_warning"])
+            self.assertEqual(content.read_bytes(), b"manual edit")
+            media.unlink()
+            self.assertIn("素材", self.assemble(1, local)["editor_draft_warning"])
+            self.assertTrue((self.project / "delivery/00成片/01.mp4").is_file())
+
+    def assemble(self, episode, local=None):
         argv = ['assemble_delivery.py', '--project', str(self.project), '--episode', str(episode)]
         output = io.StringIO()
         with patch.object(sys, 'argv', argv), \
-                patch.dict(os.environ, {}, clear=True), \
+                patch.dict(os.environ, {"LOCALAPPDATA": str(local)} if local else {}, clear=True), \
                 patch.object(self.delivery, 'find_ffprobe', return_value=None), \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.delivery.main(), 0)

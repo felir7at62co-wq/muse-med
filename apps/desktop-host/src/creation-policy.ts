@@ -108,6 +108,7 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'todo_update',
   'todo_write',
   'update_goal',
+  'video_compress',
   'video_contact_sheet',
   'video_inspect',
   'video_ocr',
