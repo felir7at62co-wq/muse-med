@@ -147,18 +147,26 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
   return 'submit_video'
 }
 
+function revisedVideoPack(name: string) {
+  return /^EP(\d+)[-_]P(\d+)[-_][vr][1-9]\d*$/iu.exec(name)
+    ?? /^EP(\d+)[-_][vr][1-9]\d*[-_]P(\d+)$/iu.exec(name)
+}
+
 /** Read the logical pack from the provider's numbered title. A canvas can contain several episodes.
  * @param name - Saved storyboard or task name read from the provider.
  * @returns Verified logical episode and pack when the provider names them unambiguously.
  */
 export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode' | 'pack'> {
-  const title = typeof name === 'string'
-    ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
-  const group = typeof name === 'string' ? /^EP(\d+)[-_]G\d+$/iu.exec(name) : null
+  if (typeof name !== 'string') return { episode: null }
+  const title = /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? revisedVideoPack(name)
+    ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name)
+  const group = /^EP(\d+)[-_]G\d+$/iu.exec(name)
   // Group titles identify the episode. They do not satisfy a P-pack or shot-specific grant.
   const episode = Number(title?.[1] ?? group?.[1])
   if (!Number.isSafeInteger(episode) || episode < 1) return { episode: null }
-  return title ? { episode, pack: Number(title[2]) } : { episode }
+  if (!title) return { episode }
+  const pack = Number(title[2])
+  return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
 /** Read the addressed video job identity from a validated frozen preview.
@@ -1567,6 +1575,7 @@ export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
     if (assertIntent) targets.push(paymentTarget(item.preview_path, preview, previewPath))
     fresh.push(item)
   }
+  assertDistinctVideoSlots(fresh, false)
   if (assertIntent) for (const target of targets) await assertIntent(target)
   return planFreshVideoVoices(ledger, fresh)
 }
@@ -1718,15 +1727,31 @@ export async function reconcileMixedVideoBatch(client: JubianClient, ledger: Jub
   return reconcileFrozenBatch(client, ledger, await readVideoBatchPreviews(raw, options.maxItems), recorded, options, signal, warnings)
 }
 
+function assertDistinctVideoSlots(items: FrozenBatchItem[], reviewAll: boolean) {
+  const slots = new Map<string, boolean>()
+  for (const { preview } of items) {
+    const name = String(preview.payload.storyboardName)
+    const { episode, pack } = namedVideoPack(name)
+    const slot = pack === undefined ? name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
+      : `EP${episode}-P${pack}`
+    const revised = revisedVideoPack(name) !== null
+    const prior = slots.get(slot)
+    if (prior !== undefined && (reviewAll || revised || prior)) {
+      throw new JubianError('INVALID_ARGUMENT', '同一分镜包含多版候选：' + slot + '。请只保留已核实版本，不要按卡号猜测新旧。')
+    }
+    slots.set(slot, revised)
+  }
+}
+
 /**
  * Verify the original batch shape and project before dispatching any independent subset.
  * @param raw - Caller-approved list of frozen previews.
  * @param maxItems - Deployment limit on total items.
- * @param review - Additional read-only inventory and binding checks before proposing an ungenerated batch.
+ * @param review - Check versions before splitting a dispatch, or also verify inventory and bindings for a filtered proposal.
  * @returns Validated frozen previews in input order.
  */
 export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, maxItems: number,
-  review?: { client: JubianClient; signal: AbortSignal; filter: { voice: boolean; sceneAndCast: boolean }; concurrency: number }):
+  review?: 'dispatch' | { client: JubianClient; signal: AbortSignal; filter: { voice: boolean; sceneAndCast: boolean }; concurrency: number }):
 Promise<FrozenBatchItem[]> {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > maxItems) {
     throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
@@ -1741,8 +1766,8 @@ Promise<FrozenBatchItem[]> {
       || projectRootOfPreview(item.preview_path) !== root)) {
     throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
   }
-  if (review) {
-    const slots = new Set<string>()
+  if (review) assertDistinctVideoSlots(items, review !== 'dispatch')
+  if (review && review !== 'dispatch') {
     for (const { preview } of items) {
       const { materials } = storyboardMaterials(preview.payload)
       const config = object(JSON.parse(String(preview.payload.modelConfig)))
@@ -1754,12 +1779,6 @@ Promise<FrozenBatchItem[]> {
         || review.filter.voice && !references.some(row => row.materialType === 'audio')) {
         throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 未能核实用户指定的图像或声线绑定。保留预览，先核对素材。`)
       }
-      const name = String(preview.payload.storyboardName)
-      const { episode, pack } = namedVideoPack(name)
-      const slot = pack === undefined ? name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
-        : `EP${episode}-P${pack}`
-      if (slots.has(slot)) throw new JubianError('INVALID_ARGUMENT', '同一分镜包含多版候选：' + slot + '。请只保留已核实版本，不要按卡号猜测新旧。')
-      slots.add(slot)
     }
     const history = await listAllVideoTasks(review.client, first.preview.scriptId, { signal: review.signal })
     const limitedRead = readLimiter(review.concurrency)
@@ -1800,6 +1819,7 @@ Promise<VideoBatchReport> {
     return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
   }
 
+  assertDistinctVideoSlots(items, false)
   for (const item of items) await assertIntent?.(paymentTarget(item.preview_path, item.preview))
   const limitedRead = readLimiter(options.concurrency)
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))

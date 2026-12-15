@@ -34,8 +34,13 @@ it('checks provider episode identity against named packs before matching operato
   const path = join(tmpdir(), 'demo', 'video_tasks', 'pack', 'preview.json')
   const target = (payload: Record<string, unknown>) => paymentTarget(path,
     { scriptId: 12, storyboardId: 34, idempotencyKey: 'sample', payload } as NativeVideoPreview)
-  for (const storyboardName of ['EP08-P02', '第8集-分镜2', '第8集第2镜']) {
+  for (const storyboardName of ['EP08-P02', '第8集-分镜2', '第8集第2镜', 'EP08-P02-v4', 'EP08-r2-P2',
+    'ep8_V3_p02', 'EP08_P2_R2']) {
     expect(target({ storyboardName, episodeCount: 8 })).toMatchObject({ episode: 8, pack: 2 })
+  }
+  for (const storyboardName of ['EP08-PV1', 'EP08-v2-P1-r3', 'EP08-P2-v0', 'EP08-P02-v2-EP09', 'EP08-P02-去字幕',
+    'EP08-P00-v2', 'EP08-P9999999999999999999-r3', 'EP0-v2-P1', '备注 EP08-P02-v2']) {
+    expect(target({ storyboardName, episodeCount: 8 })).toMatchObject({ episode: null })
   }
   expect(target({ modelConfig: JSON.stringify({ modelId: 'demo', resolution: '480p' }) }).model)
     .toEqual({ modelId: 'demo', resolution: '480p' })
