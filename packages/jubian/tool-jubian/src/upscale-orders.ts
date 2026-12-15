@@ -52,7 +52,7 @@ async function projectOrders(client: JubianClient, scriptId: number, signal?: Ab
  * @param signal - Cancellation for inventory pages.
  * @returns Lookup by provider episode number, rejecting absent or ambiguous records.
  */
-export function sourceEpisodeLookup(client: JubianClient, scriptId: number, signal?: AbortSignal) {
+export function sourceEpisodeLookup(client: JubianClient, scriptId: number, signal?: AbortSignal): (episode: number) => Promise<number> {
   const { pageSize, pageLimit } = defaultProjectInventoryLimits
   let inventory: Promise<ReturnType<typeof readEpisodes>['rows']> | undefined
   return async (episode: number) => {
