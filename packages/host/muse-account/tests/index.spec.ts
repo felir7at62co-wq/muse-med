@@ -128,6 +128,33 @@ it('validates the optional model stream idle timeout', () => {
   }
 })
 
+it('applies the configured idle timeout to an account model stream', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=account-private' })
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname
+    if (path === '/api/desktop-models/providers') return Response.json(catalog)
+    expect(path).toBe('/api/desktop-models/studio/chat/completions')
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+    if (!signal) throw new Error('The upstream request has no abort signal')
+    signal.throwIfAborted()
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('Mock provider request was aborted')) }, { once: true })
+    })
+  }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, modelStreamIdleTimeoutMs: 1_000 }))
+  await account(ctx).status({})
+  const call = await ctx.llm.prepareCall({ provider: 'muse-cloud-studio', model: 'writer' })
+  const signal = AbortSignal.timeout(4_000)
+  const output = call.stream({ ...call.config, signal, messages: [
+    createUserMessage({ content: [{ type: 'text', text: 'Continue the draft.' }], source: { kind: 'user' } }),
+  ] })
+  const chunks = []
+  for await (const chunk of output) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'TIMEOUT' } } })
+  expect(signal.aborted).toBe(false)
+})
+
 it('rejects invalid model retry policies before activation', async () => {
   expect(Config({ baseUrl }).modelRetryPolicy).toBeUndefined()
   for (const modelRetryPolicy of [{ mode: 'sometimes' }, { mode: 'normal', maxRetries: -1 }, { mode: 'normal', maxRetries: 1.5 },
