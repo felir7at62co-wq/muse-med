@@ -11,6 +11,8 @@ The Host awaits application teardown and IPC delivery of its shutdown acknowledg
 
 The Host supplies file URLs for its packaged plugin overrides so the Loader can import them from Windows and POSIX installation paths, including spaces and non-ASCII characters.
 
+For a local MP4 or MOV recording, `video_compress` accepts `input` and decimal `max_mb` (default 9.5). It returns an already small MP4 unchanged or creates a new MP4 in the workspace without replacing files. It checks duration, audio presence and size, retrying only once for oversize output. It does not compare image samples or judge legibility.
+
 ## Ordinary Sessions and retained data
 
 For a `muse_notify` notice in a standalone Feishu group, quote the original notice and mention the bot to send a text reply to its originating production Session. Muse checks the accepted message ID, account, group, current workspace and existing chat ownership. Opening another Session requires the sender’s native Session-selection permission. Unquoted messages keep the group’s usual Session. Direct and external-consumer targets retain one-way notices.
