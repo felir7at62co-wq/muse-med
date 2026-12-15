@@ -124,7 +124,7 @@ it('validates the optional model stream idle timeout', () => {
   expect(Config({ baseUrl }).modelStreamIdleTimeoutMs).toBeUndefined()
   expect(Config({ baseUrl, modelStreamIdleTimeoutMs: 120_000 }).modelStreamIdleTimeoutMs).toBe(120_000)
   for (const modelStreamIdleTimeoutMs of [999, 1000.5, 2_147_483_648, '120000']) {
-    expect(() => Reflect.apply(Config, undefined, [{ baseUrl, modelStreamIdleTimeoutMs }])).toThrow()
+    expect(() => { Reflect.apply(Config, undefined, [{ baseUrl, modelStreamIdleTimeoutMs }]) }).toThrow()
   }
 })
 
