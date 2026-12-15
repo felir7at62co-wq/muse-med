@@ -55,6 +55,34 @@ it.each(['expired', 'cancelled'] as const)('returns to sign-in when browser appr
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 
+it('copies only the active login link on demand, without starting a second attempt', async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  try {
+    render(<MuseAccountSection {...props({ startBrowserLogin: async () => ({ ok: true, value: attempt }) })} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'browserSignIn' }))
+    const copy = await screen.findByRole('button', { name: 'browserCopy' })
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(copy)
+    expect(await screen.findByText('browserCopied')).toBeDefined()
+    expect(writeText).toHaveBeenCalledWith(attempt.authorizeUrl)
+    fireEvent.click(copy)
+    expect(await screen.findByText('error.generic')).toBeDefined()
+    const stale = commands.get('browserCopy')!
+    const late = Promise.withResolvers<undefined>()
+    const denied = Promise.withResolvers<undefined>()
+    writeText.mockReturnValueOnce(late.promise).mockReturnValueOnce(denied.promise)
+    fireEvent.click(copy)
+    fireEvent.click(copy)
+    fireEvent.click(screen.getByRole('button', { name: 'browserCancel' }))
+    await act(async () => { late.resolve(undefined); denied.reject(new Error('denied')) })
+    expect(screen.queryByText('browserCopied')).toBeNull()
+    expect(screen.queryByText('error.generic')).toBeNull()
+    stale()
+    expect(writeText).toHaveBeenCalledTimes(4)
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('reopens the same approval page without creating a new attempt', async () => {
   const start = vi.fn<MuseAccountInjected['startBrowserLogin']>(async () => ({ ok: true, value: attempt }))
   render(<MuseAccountSection {...props({ startBrowserLogin: start })} />)

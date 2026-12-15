@@ -147,6 +147,16 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
   }
 
+  const copyBrowserLink = async (attempt: MuseBrowserLoginAttempt): Promise<void> => {
+    if (activeBrowser.current !== attempt.id) return
+    try {
+      await navigator.clipboard.writeText(attempt.authorizeUrl)
+      if (activeBrowser.current === attempt.id) setNotice('browserCopied')
+    } catch {
+      if (activeBrowser.current === attempt.id) setNotice('error.generic')
+    }
+  }
+
   const cancelBrowser = async (): Promise<void> => {
     const id = activeBrowser.current
     if (id === undefined) return
@@ -235,6 +245,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
                 <p className={css.status} role="status">{t('browserWaiting', { code: browserAttempt.code })}</p>
                 <div className={css.actions}>
                   <Button onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
+                  <Button onClick={() => { void copyBrowserLink(browserAttempt) }}>{t('browserCopy')}</Button>
                   {notice === undefined ? null : <Button onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
                   <Button disabled={busy} onClick={() => { void cancelBrowser() }}>{t('browserCancel')}</Button>
                 </div>
