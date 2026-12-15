@@ -69,7 +69,7 @@ try {
   // The shipped policy; only the backoff is shortened below.
   const shippedPolicy: NormalRetryPolicyConfig = {
     mode: 'normal', maxRetries: 8,
-    retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODE],
+    retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TRANSPORT', CODE],
     consecutiveRetryLimits: { [CODE]: 1 },
     backoff: { initialDelayMs: 2000, maxDelayMs: 60000 },
   }

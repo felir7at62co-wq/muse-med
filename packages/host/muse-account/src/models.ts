@@ -138,6 +138,7 @@ export interface MuseModelsOptions {
   readonly defaultModelRollout?: { readonly revision: string; readonly providerId: string; readonly modelId: string }
   /** Base64 image-byte budget resolved by the provider adapter; omission keeps its default. */
   readonly modelRequestImageMaxBytes?: number
+  readonly modelStreamIdleTimeoutMs?: number
   /** Provider retry policy given to every account route; omission keeps the adapter default. */
   readonly modelRetryPolicy?: RetryPolicyConfig
 }
@@ -414,6 +415,7 @@ export class MuseModels {
         ...(provider.access === undefined ? { headers: { origin: this.options.baseUrl } } : {}),
         ...(this.options.modelRequestImageMaxBytes === undefined ? {}
           : { maxRequestImageBytes: this.options.modelRequestImageMaxBytes }),
+        ...(this.options.modelStreamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: this.options.modelStreamIdleTimeoutMs }),
         ...(this.options.modelRetryPolicy === undefined ? {} : { retryPolicy: this.options.modelRetryPolicy }),
         models: allowedModels.map((model) => {
           const arkDeepSeek = provider.id === 'volcengine-ark'

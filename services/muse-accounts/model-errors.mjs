@@ -27,9 +27,11 @@ function publicModelFailure(status,error){
  const fields=error&&typeof error==='object'?['code','type','message'].map(key=>typeof error[key]==='string'?error[key]:''):[];
  const detail=fields.join(' '),tags=fields.slice(0,2);
  let code='upstream_error';
- if(status===401||status===403)code='authentication_error';
+ const quotaTag=tags.some(tag=>['insufficient_quota','insufficient_balance','quota_exceeded'].includes(tag));
+ if(status===403&&(quotaTag||/^Insufficient user quota,\s*remaining quota:\s*¥-?\d+(?:\.\d+)?(?:\s|$)/i.test(fields[2]??'')))code='insufficient_quota';
+ else if(status===401||status===403)code='authentication_error';
  else if(status>=400&&status<500){
-  if(status===402||tags.some(tag=>['insufficient_quota','insufficient_balance','quota_exceeded'].includes(tag)))code='insufficient_quota';
+  if(status===402||quotaTag)code='insufficient_quota';
   else if(tags.some(tag=>['rate_limit_exceeded','rate_limit_error','too_many_requests'].includes(tag))
    ||/\b(?:rate[\s_-]+limit|(?:tokens?|requests?) per (?:minute|second))\b|请求(?:频率|速率)|并发.*(?:上限|限制)/i.test(detail))code='rate_limit_exceeded';
   else if(/\bcontext[\s_-]+(?:length|window)[\s_-]+(?:exceeded|overflow)\b|\bmaximum context length\b|上下文.*(?:超过|超出|上限)/i.test(detail))code='context_length_exceeded';

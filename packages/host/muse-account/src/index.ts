@@ -95,6 +95,8 @@ export interface Config {
   readonly searchRequestTimeoutMs: number
   /** Optional base64 image-byte budget per model request; omission keeps the adapter default. */
   readonly modelRequestImageMaxBytes?: number
+  /** Maximum wait in milliseconds for the next model stream chunk, including the first. */
+  readonly modelStreamIdleTimeoutMs?: number
   /** Optional provider retry policy for every account model route; omission keeps the adapter default. */
   readonly modelRetryPolicy?: RetryPolicyConfig
   /** Total time ceiling for a transcription request, including an upload and the gateway response. */
@@ -190,6 +192,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   webSearch: Schema.boolean().default(false),
   searchRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
   modelRequestImageMaxBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  modelStreamIdleTimeoutMs: Schema.number().step(1).min(1_000).max(2_147_483_647),
   modelRetryPolicy: RetryPolicySchema,
   asrRequestTimeoutMs: Schema.number().step(1).min(10_000).max(1_800_000).default(300_000),
   asrUploadIdleTimeoutMs: Schema.number().step(1).min(1_000).max(1_800_000).default(30_000),
@@ -281,6 +284,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     visibleModels: config.visibleModels,
     ...(config.defaultModelRollout === undefined ? {} : { defaultModelRollout: config.defaultModelRollout }),
     ...(config.modelRequestImageMaxBytes === undefined ? {} : { modelRequestImageMaxBytes: config.modelRequestImageMaxBytes }),
+    ...(config.modelStreamIdleTimeoutMs === undefined ? {} : { modelStreamIdleTimeoutMs: config.modelStreamIdleTimeoutMs }),
     ...(config.modelRetryPolicy === undefined ? {} : { modelRetryPolicy: config.modelRetryPolicy }) })
   let remote: MuseDesktopRemote | undefined
   if (config.remoteAccess) {

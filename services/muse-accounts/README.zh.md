@@ -233,6 +233,8 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 <a id="model-key-pools"></a>
 ### 模型请求诊断
 
+供应商返回 HTTP 403 且带有明确的额度错误码或符合“Insufficient user quota, remaining quota”格式的余额提示时，模型中继向客户端返回 HTTP 402（`insufficient_quota`）。诊断记录保留上游原始状态。其他 403 仍按拒绝访问处理。
+
 两个模型中转入口将 `x-muse-client-request-id` 严格校验为 UUID，并为每次 HTTP 请求生成独立的 `server_request_id`，通过 `x-muse-server-request-id` 返回。诊断把这些标识关联到收到与转发的请求字节数、请求与实际模型 ID、HTTP 状态、长度受限的响应标识、提供方原始结束原因及可用的数值用量。客户端标识重复可能表示 SDK 重试，不代表同一次 HTTP 尝试。
 
 有界响应观察器保持转发字节不变，记录是否看到了 `[DONE]`、普通 EOF、取消或传输错误。元数据过大或格式无效时保持不可用，不作为语义核对成功。诊断不包含请求和响应正文、凭据、Cookie、完整标头或异常原文，不保存原始请求或 SSE 正文，不证明稿件质量，也不改变准入、重试与计费。网关改动的部署与桌面构建分别进行。

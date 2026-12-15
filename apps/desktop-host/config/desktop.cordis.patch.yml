@@ -238,12 +238,13 @@
           providerId: jubian
           modelId: deepseek-v4-flash
         requestTimeoutMs: 60000
+        modelStreamIdleTimeoutMs: 120000
         # Keep the outage budget. A reply discarded by prompt-usage-guard gets one recovery
         # before a consecutive shortfall ends the step.
         modelRetryPolicy:
           mode: normal
           maxRetries: 8
-          retryableCodes: [EMPTY_RESPONSE, INVALID_TOOL_ARGUMENTS, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, PROMPT_USAGE_SHORTFALL]
+          retryableCodes: [EMPTY_RESPONSE, INVALID_TOOL_ARGUMENTS, RATE_LIMIT, SERVER, TRANSPORT, PROMPT_USAGE_SHORTFALL]
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1 }
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
         remoteAccess: true

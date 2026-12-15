@@ -12,6 +12,10 @@ test('provider refusals preserve distinct recovery codes without echoing private
   [400,{message:'余额不足 synthetic-private-key'},'insufficient_quota'],
   [400,{message:'检查配置或额度 synthetic-private-key'},'invalid_request_error'],
   [400,{message:'Unsupported thinking type synthetic-private-key'},'invalid_request_error'],
+  [403,{code:'insufficient_quota'},'insufficient_quota'],
+  [403,{message:'Insufficient user quota, remaining quota: ¥-14.74 (synthetic-private-key)'},'insufficient_quota'],
+  [403,{message:'Not allowed to read remaining quota'},'authentication_error'],
+  [401,{code:'insufficient_quota'},'authentication_error'],
   [401,{message:'synthetic-private-key'},'authentication_error'],
   [500,{message:'synthetic-private-key insufficient quota'},'upstream_error'],
  ];
