@@ -1623,7 +1623,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 estimated_cost_cny: input.estimated_cost_cny, estimate_basis: input.estimate_basis }]
             const filter = typeof current.clarify === 'object' && current.clarify.filtered
             const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, filter
-              ? { client, signal: exec.signal, filter, concurrency: videoBatch.concurrency } : undefined)
+              ? { client, signal: exec.signal, filter, concurrency: videoBatch.concurrency } : 'dispatch')
             const targets = []
             for (const pack of frozen) {
               if (await ledger.find(pack.idempotency_key)) continue
@@ -1722,7 +1722,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const reason = '原键的独立发送记录仍在，正按原分包只读对账；其他未提交分包可独立继续。'
             if (method !== 'submit_video_batch') return replayPacks(reason, fences)
             const originalBatch = need(input.video_previews, 'video_previews')
-            await readVideoBatchPreviews(originalBatch, videoBatch.maxItems)
+            await readVideoBatchPreviews(originalBatch, videoBatch.maxItems, 'dispatch')
             const held = packs.filter(pack => fences.has(pack.key) || !missing.has(pack.key))
             if (held.length < packs.length && packs.some((pack, index) => fences.has(pack.key) && !records[index])) {
               return replayPacks('原键的收费预留金额暂时无法核实；同批独立分包已完成免费预览核对，待恢复该笔预留后再核算剩余额度。', fences)
@@ -1794,7 +1794,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')
             // Check the original batch before narrowing it, including duplicate cards and cross-project inputs.
-            await readVideoBatchPreviews(original, videoBatch.maxItems)
+            await readVideoBatchPreviews(original, videoBatch.maxItems, 'dispatch')
             input = { ...input, video_previews: original.filter(item => !waiting.has(item.idempotency_key)) }
           }
           const ready = packs.filter(pack => !waiting.has(pack.key))

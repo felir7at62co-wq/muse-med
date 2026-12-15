@@ -1108,6 +1108,9 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       state.grant?.kind === 'episodes' && (!selectedEpisode(state.grant, target.episode)
         || target.episode !== null && state.excluded.includes(target.episode)))
     if (restricted) {
+      if (target.episode === null) {
+        throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务：无法从卡名核实集号。保留预览，先核对分镜卡及所属集数。这不是付费通道故障，不要反复重试或扩大范围。')
+      }
       throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的集数，或用户已排除该集。保留预览，仅继续原范围内的工作，不要扩大范围或切换为无人值守。')
     }
   }

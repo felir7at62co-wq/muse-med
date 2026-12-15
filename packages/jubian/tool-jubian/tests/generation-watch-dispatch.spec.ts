@@ -67,6 +67,7 @@ async function host(options: {
   numberedBoards?: boolean
   loopback?: boolean
   sharedCanvas?: boolean
+  canvasTitles?: Record<number, string>
   sourceEpisodes?: number
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
@@ -103,7 +104,7 @@ async function host(options: {
     else if (options.sharedCanvas && /^\/aigc\/storyboard\/20[1-4]$/u.test(path)) {
       const id = Number(path.split('/').at(-1))
       const titles: Record<number, string> = { 201: 'EP26-P1', 202: 'EP26-P2', 203: 'EP27-P1', 204: '庭院' }
-      data = { ...board, id, episodeCount: 5, storyboardName: titles[id] }
+      data = { ...board, id, episodeCount: 5, storyboardName: options.canvasTitles?.[id] ?? titles[id] }
     }
     else if (options.numberedBoards && /^\/aigc\/storyboard\/1\d\d$/u.test(path)) {
       const id = Number(path.split('/').at(-1)), episodeCount = id - 100
@@ -620,6 +621,40 @@ it('submits a scoped human production request once and only reads it after a lat
   expect((await f.invoke({ method: 'submit_video', ...item })).isError).toBe(false)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
+
+it('submits revised packs once within the requested interval, never by the shared canvas number', async () => {
+  const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
+    videoBatchMaxItems: 4, humanRequest: '生成第 51–56 集', canvasTitles: { 201: 'EP51-P07-v4', 202: 'EP52-r2-P1', 203: 'EP57-P01-v2' } })
+  const [first, second, outside, unknown] = await Promise.all([201, 202, 203, 204].map(id => freezeForSubmit(fixture, id)))
+  const check = await fixture.invoke({ method: 'check_video_scope', video_previews: [first, second, outside, unknown] })
+  expect(check.value).toMatchObject({ put_sent: false, items: [
+    { episode: 51, status: 'covered' }, { episode: 52, status: 'covered' },
+    { episode: 57, status: 'not_covered' }, { episode: null, status: 'not_covered' },
+  ] })
+  expect(JSON.stringify(check.value)).toContain('卡名')
+  const submit = (...previews: (typeof first)[]) => fixture.invoke({ method: 'submit_video_batch', video_previews: previews })
+  expect((await submit(first, outside)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect((await submit(first, second)).isError).toBe(false)
+  await submit(first, second)
+  expect(fixture.paidWrites.sort((left, right) => left - right)).toEqual([201, 202])
+})
+
+it.each([['EP01-P1', 'EP01-v2-P1'], ['EP01-P01-r2', 'ep1_p1_V3'], ['EP01-v2-P1', '第1集第1镜']])(
+  'rejects sibling versions %s and %s before sending any part of the batch', async (original, revised) => {
+    const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
+      videoBatchMaxItems: 3, humanRequest: '生成第1集', canvasTitles: { 201: original, 202: revised, 203: 'EP01-v2-P2' } })
+    const [first, second, other] = await Promise.all([201, 202, 203].map(id => freezeForSubmit(fixture, id)))
+    const mixed = await fixture.invoke({ method: 'submit_video_batch', video_previews: [other, first, second] })
+    expect(mixed.isError).toBe(true)
+    expect(JSON.stringify(mixed.content)).toContain('多版候选')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toHaveLength(0)
+    expect(await fixture.store.listAll()).toHaveLength(0)
+    const selected = await fixture.invoke({ method: 'submit_video', ...second })
+    expect(selected.isError, JSON.stringify(selected.content)).toBe(false)
+    expect(fixture.paidWrites).toEqual([202])
+  })
 
 it('sends one paid write across simultaneous submissions and a later replay of the same preview', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: '只提交第9集看效果' })
