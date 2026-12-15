@@ -2438,6 +2438,7 @@ describe('submit_video_batch', () => {
   })
 
   async function batch(count = 2, speeches: string[] = [], episodeIds: number[] = []): Promise<{ provider: FakeProvider
+    directory: string
     items: { preview_path: string
       idempotency_key: string }[] }> {
     const ids = Array.from({ length: count }, (_, index) => 916953 + index)
@@ -2452,9 +2453,28 @@ describe('submit_video_batch', () => {
     const previews = await Promise.all(ids.map(storyboard_id =>
       prepareVideoMethod(clientFor(provider), ledger, { storyboard_id, project_dir: directory })))
     provider.calls.length = 0
-    return { provider, items: previews.map(preview => ({ preview_path: String(preview.preview_path),
+    return { provider, directory, items: previews.map(preview => ({ preview_path: String(preview.preview_path),
       idempotency_key: String(preview.idempotencyKey) })) }
   }
+
+  it('rejects two versions of the same episode slot before proposing a paid batch', async () => {
+    const { provider, items, directory } = await batch()
+    const client = clientFor(provider)
+    const copy = { ...STORYBOARD, id: 916955, storyboardName: 'EP01-P01' }
+    provider.storyboards!['916955'] = copy
+    const plan = await prepareVideoMethod(client, ledger, { storyboard_id: copy.id, project_dir: directory })
+    const review = { client, filter: { voice: false, sceneAndCast: true }, signal: new AbortController().signal, concurrency: 1 }
+    await expect(readVideoBatchPreviews([items[0]!, { preview_path: String(plan.preview_path),
+      idempotency_key: String(plan.idempotencyKey) }], 3, review)).rejects.toThrow('多版候选')
+    const grouped = []
+    for (const [id, storyboardName] of [[916956, 'EP9-G1'], [916957, 'EP09_G01']] as const) {
+      provider.storyboards![String(id)] = { ...STORYBOARD, id, storyboardName }
+      const preview = await prepareVideoMethod(client, ledger, { storyboard_id: id, project_dir: directory })
+      grouped.push({ preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) })
+    }
+    await expect(readVideoBatchPreviews(grouped, 3, review)).rejects.toThrow('多版候选')
+    expect(provider.calls.some(call => call.method === 'PUT')).toBe(false)
+  })
 
   it('reserves only the first sample per role, including two workers using different original cards', async () => {
     const { provider, items } = await batch(2, ['陆沉舟（平静）：「欢迎。」', '陆沉舟：「请坐。」'])

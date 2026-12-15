@@ -31,8 +31,11 @@ const grant = z.discriminatedUnion('kind', [
 const archiveProof = z.object({ project: z.string().min(1), draft: z.string().min(1), receipt: z.string().min(1),
   sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const stageRequest = z.object({ method: z.literal('stage_delivery'), project: z.string().min(1), episode: z.number().int().positive() })
+const batchFilter = z.object({ scriptId: z.number().int().positive().optional(), modelId: z.string().optional(),
+  voice: z.boolean(), sceneAndCast: z.boolean(),
+  resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
-  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional() })
+  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional() })
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.union([z.boolean(), proposalLimit]),
@@ -186,7 +189,7 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
     if (!lstatSync(join(state.cwd, 'project_config.json'), { throwIfNoEntry: false })) {
-      const continuation = typeof state.clarify === 'object' && state.clarify.continuation
+      const continuation = typeof state.clarify === 'object' && (state.clarify.continuation || state.clarify.filtered?.scriptId)
       if (!continuation && (!state.grant || !['episodes', 'storyboard', 'storyboards', 'project'].includes(state.grant.kind))) return
       const directory = realpathSync.native(state.cwd)
       const candidates = childCandidates(directory)
@@ -235,6 +238,31 @@ function productionText(text: string): string {
     if (token.length > 1 && !/[十百千]/u.test(token)) return token
     return String(episodeNumber(token) ?? token)
   })
+}
+
+function filteredProposal(text: string): z.infer<typeof proposalLimit> | undefined {
+  if (text.length > 4096 || /[?？“”"'‘’]|不|勿|别|先|禁止|取消|暂停|等待|确认|假如|如果|报价|预览|示例|询价/u.test(text)) return
+  const bound = /(?:已经?|都已)?绑(?:定好?|好)/u
+  const unmade = /(?:尚未|未|还没|没有|没)生成/u
+  const action = /提交生成|生成|提交/u
+  if (!bound.test(text) || !unmade.test(text)) return
+  const rest = text.replace(/^授权提交\s*:\s*/u, '').replace(unmade, '').replace(bound, '')
+  if (!action.test(rest)) return
+  const range = /第?\s*\d+\s*(?:集?\s*[-~至到–—]\s*第?\s*\d+\s*)?集/u
+  const selection = episodeOrder(range.exec(rest)?.[0] ?? '', 'limit')
+  if (!selection) return
+  const project = /(?:[\p{L}\d]{1,60}\s*)?\(\s*script\s*(\d+)\s*\)|(?:项目(?:编号|号)?|script)\s*[:#]?\s*(\d+)/iu
+  const model = /(?:按|用|使用)\s*([a-z][a-z0-9._-]*)(?:\s*\/\s*|\s+)(\d{3,4}p)/iu
+  const price = /(?:预计费用|费用|预估费用|预计|预估|预算)\s*(?:约|为)?\s*(\d+(?:\.\d{1,2})?)\s*元/u
+  const script = project.exec(rest), video = model.exec(rest), quote = price.exec(rest)
+  const remaining = rest.replace(project, '').replace(model, '').replace(price, '').replace(range, '').replace(action, '')
+    .replace(/麻烦你?|请|帮我|给我|把|将|全部|所有|已经|人物|角色|场景|声线|分镜卡?|视频包?|卡片?|直接|1起|批量|且|并|但|和|的|都|[、,，。.!！\s]/gu, '')
+  if (remaining) return
+  const parsed = batchFilter.safeParse({ voice: text.includes('声线'), sceneAndCast: /人物|角色/u.test(text) && text.includes('场景'),
+    ...(script ? { scriptId: Number(script[1] ?? script[2]) } : {}),
+    ...(video ? { modelId: video[1], resolution: video[2] } : {}),
+    ...(quote ? { maxCents: Math.round(Number(quote[1]) * 100) } : {}) })
+  return parsed.success ? { ...selection, pack: null, filtered: parsed.data } : undefined
 }
 
 function listedIds(items: string[], token: RegExp): number[] | null {
@@ -598,7 +626,7 @@ function preservesVideoIntent(text: string, active: boolean): boolean {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 18,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 19,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -663,7 +691,7 @@ export const paidVideoIntent = {
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
       clarify: resume !== undefined && !scope
         ? { kind: 'episodes', first: resume, last: resume, pack: null, continuation: true }
-        : !scope && (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true)) }
+        : !scope && (filteredProposal(text) ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true))) }
   },
 } satisfies ProjectionDefinition<'jubianPaidVideoIntent', State>
 
@@ -678,8 +706,12 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
  * @returns Whether project and any independently read episodes agree.
  */
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
+  const filter = typeof state.clarify === 'object' && state.clarify.filtered
+  if (filter && (!target.model || filter.scriptId !== undefined && filter.scriptId !== target.scriptId
+    || filter.modelId !== undefined
+      && (target.model.modelId !== filter.modelId || target.model.resolution !== filter.resolution))) return false
   return !!state.clarify && !!state.cwd && target.retryId === undefined && (sameVideoProjectDirectory(state.cwd, target.projectDir)
-    || state.clarify !== true && state.clarify.continuation === true)
+    || state.clarify !== true && (state.clarify.continuation === true || !!state.clarify.filtered?.scriptId))
     && (state.clarify === true || selectedEpisode(state.clarify, target.episode))
 }
 
@@ -1094,7 +1126,7 @@ function countedBatchHint(count: number): string {
   return `请免费收齐同项目的 ${count} 张不同分镜卡和各自的原预览键，再用 submit_video_batch 整批询问一次。保留已有预览，无需用户逐卡发指令。`
 }
 
-const countedDecision = z.object({ approved: z.boolean(), scriptId: z.number().int().positive(),
+const countedDecision = z.object({ approved: z.boolean(), scriptId: z.number().int().positive(), projectDir: z.string().optional(),
   estimates: z.record(z.string(), z.number().int().positive().nullable()) })
 
 /** Ask once about the exact prepared batch when a person's generation request leaves its target implicit.
@@ -1133,19 +1165,25 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
     if (stale() || proposed?.get(agent.session) === messageId) return
   }
   const location = outside ? '项目目录：' + first.projectDir + '。' : ''
+  const filtered = current.clarify !== true && current.clarify.filtered ? current.clarify : undefined
   const ask = async () => {
     const cost = (cents: number) => `¥${(cents / 100).toFixed(2)}`
     const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? `第${item.episode}集` : '集号未登记'}，`
       + (item.estimatedCents === undefined ? '费用待定' : `预估 ${cost(item.estimatedCents)}`) + '）').join('、')
     const total = targets.reduce((sum, item) => sum + (item.estimatedCents ?? NaN), 0)
     const estimate = Number.isSafeInteger(total) ? `预估合计 ${cost(total)}` : '总费用待定'
+    if (filtered && (!Number.isSafeInteger(total) || total > (filtered.filtered?.maxCents ?? Number.MAX_SAFE_INTEGER))) {
+      throw new JubianError('INVALID_ARGUMENT', '本批预估费用不全或超过用户给出的金额，保留预览，不要拆单。')
+    }
+    const note = filtered ? '仅提交下列候选，不包含同名的其他卡。请核实角色、场景、声线和卡片版本。模型：'
+      + [...new Set(targets.map(item => item.model?.modelId + '/' + item.model?.resolution))].join('、') + '。' : ''
     const answer = await questions.ask({ agent, signal, questions: [{ id: 'jubian-confirm-exact-previews',
-      question: `剧变项目 ${first.scriptId}，${location}本次准备了 ${list}。${estimate}。现在提交这 ${targets.length} 张卡生成视频吗？`,
+      question: `剧变项目 ${first.scriptId}，${location}${note}本次准备了 ${list}。${estimate}。现在提交这 ${targets.length} 张卡生成视频吗？`,
       options: [{ label: '仅保留预览' }, { label }] }] })
     return !stale() && answer.answers[0]?.selected.length === 1 && answer.answers[0].selected[0] === label
   }
   const approval = { messageId, keys, ...(outside ? { projectDir: first.projectDir, scriptId: first.scriptId } : {}) }
-  const count = current.clarifyCount
+  const count = current.clarifyCount ?? (filtered && targets.length)
   if (!count) {
     proposed?.set(agent.session, messageId)
     return await ask() ? approval : undefined
@@ -1164,17 +1202,22 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
     if (stored !== null) {
       const prior = countedDecision.parse(JSON.parse(stored))
       if (!prior.approved) throw new JubianError('INVALID_ARGUMENT', '本轮用户已选择保留预览。')
-      if (prior.scriptId !== first.scriptId || [...keys].some(key => !Object.hasOwn(prior.estimates, key)
+      if (prior.scriptId !== first.scriptId || filtered && prior.projectDir !== first.projectDir
+        || [...keys].some(key => !Object.hasOwn(prior.estimates, key)
         || prior.estimates[key] !== estimates.get(key))) {
         throw new JubianError('INVALID_ARGUMENT', '本轮整批确认仅覆盖原预览键及原预估费用，当前范围已变化。')
       }
       return approval
     }
+    if (filtered && new Set(targets.map(item => item.episode)).size !== filtered.last - filtered.first + 1) {
+      throw new JubianError('INVALID_ARGUMENT', '请先收齐指令范围内各集待选的原预览，整批核对一次；不要逐张发送或加入重复卡。')
+    }
     if (keys.size !== count || targets.length !== count || new Set(targets.map(item => item.storyboardId)).size !== count) {
       throw new JubianError('INVALID_ARGUMENT', countedBatchHint(count))
     }
     const approved = await ask()
-    const decision = { approved, scriptId: first.scriptId, estimates: Object.fromEntries(estimates) }
+    const decision = { approved, scriptId: first.scriptId, ...(filtered ? { projectDir: first.projectDir } : {}),
+      estimates: Object.fromEntries(estimates) }
     await writeFileAtomic(file, JSON.stringify(decision), { mode: 0o600 })
     if (!approved) throw new JubianError('INVALID_ARGUMENT', '本轮未批准付费提交，已保留预览。')
     return approval

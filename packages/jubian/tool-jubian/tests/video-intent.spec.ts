@@ -807,6 +807,51 @@ it('composes actions, episode ranges and conversational modifiers without a sent
   }
 })
 
+it('only proposes bound ungenerated cards within the stated project, model, range and price', async () => {
+  const root = await ledger()
+  const request = '授权提交：春山（script 900000123），第 7–8 集所有已绑定人物、场景、声线且未生成的卡，按 doubao-seedance-2.5 / 480p 提交生成，费用约 20 元。'
+  const current = state(request, permanent)
+  expect(current).toMatchObject({ grant: null, clarify: { first: 7, last: 8,
+    filtered: { scriptId: board.scriptId, modelId: 'doubao-seedance-2.5', resolution: '480p', maxCents: 2000 } } })
+  for (const text of ['帮我把第七到八集已绑定且未生成的分镜卡提交生成', '第7-8集，提交已绑好且还没生成的视频包',
+    '项目号900000123，第7到8集已绑定且未生成的卡一起提交',
+    '请生成第7至8集已经绑定好但尚未生成的卡，预计费用20元']) {
+    expect(state(text), text).toMatchObject({ grant: null, clarify: { first: 7, last: 8 } })
+  }
+  for (const text of ['不要' + request, '如果同意就' + request, request + '等我确认', request + '先只做预览',
+    request + '不要第8集', request + '第9集也做', request + '？', request + '预算50元',
+    request.replace('20 元', '0 元'), request.replace('900000123', '0'), request.replace('7–8', '8–7'),
+    request.replace('未生成', '已生成'), request.replace('提交生成', '询价'), '检查第7集已绑定且未生成的卡',
+    '生成已绑定且未生成的卡',
+    '只改第7集已绑定且未生成的卡，不要提交', '暂停提交第7集已绑定且未生成的卡']) {
+    expect(state(text, permanent), text).toMatchObject({ grant: null, clarify: false })
+  }
+  const model = { modelId: 'doubao-seedance-2.5', resolution: '480p' }
+  const target = { ...board, model, estimatedCents: 1000 }
+  const first = { ...target, episode: 7, storyboardId: 122, key: 'p1' }
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const approve = (cards: VideoPaymentTarget[]) =>
+    confirmImplicitVideoTargets(ui, projection(current), operator, cards, new AbortController().signal, root)
+  await expect(assertPaidVideoIntent(ctx, projection(current), operator, target, root)).rejects.toThrow('没有覆盖')
+  for (const other of [{ ...target, episode: 9 }, { ...target, scriptId: 111 }, { ...target, model: { ...model, resolution: '720p' } },
+    { ...target, model: { ...model, modelId: 'other' } }]) expect(await approve([first, other])).toBeUndefined()
+  await expect(approve([first, { ...target, estimatedCents: 1001 }])).rejects.toThrow('预估')
+  await expect(approve([first, { ...board, model }])).rejects.toThrow('预估')
+  await expect(approve([first])).rejects.toThrow('整批')
+  expect(ask).not.toHaveBeenCalled()
+  const confirmed = await approve([first, target])
+  expect(confirmed?.keys.size).toBe(2)
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+    questions: [expect.objectContaining({ question: expect.stringContaining('doubao-seedance-2.5/480p') })],
+  }))
+  await expect(assertPaidVideoIntent(ctx, projection(current), operator, target, root, confirmed)).resolves.toBeUndefined()
+  await expect(approve([first, { ...target, key: 'changed' }])).rejects.toThrow('原预览键')
+  await expect(approve([target])).resolves.toBeDefined()
+  expect(ask).toHaveBeenCalledOnce()
+})
+
 it('separates a trial episode from instructions to leave other episodes alone', async () => {
   const root = await ledger()
   const prior = state('无人值守生成第1至34集')

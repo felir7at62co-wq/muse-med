@@ -1590,6 +1590,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                   return { ...identity, status: 'needs_confirmation', reason: error.detail }
                 }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
+                  if (typeof current.clarify === 'object' && current.clarify.filtered) {
+                    return { ...identity, status: 'needs_confirmation',
+                      reason: '已识别按条件筛选的生成请求，尚未付费。先核对原任务、同名卡版本和素材，收齐用户指定各集的候选原预览，附每卡预估费用和依据，用 submit_video_batch 一次展示整批清单。不要拆批试投或改为整集授权。' }
+                  }
                   return { ...identity, status: 'needs_confirmation',
                     reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
                 }
@@ -1617,7 +1621,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const items = method === 'submit_video_batch' ? input.video_previews :
               [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key),
                 estimated_cost_cny: input.estimated_cost_cny, estimate_basis: input.estimate_basis }]
-            const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+            const filter = typeof current.clarify === 'object' && current.clarify.filtered
+            const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, filter
+              ? { client, signal: exec.signal, filter, concurrency: videoBatch.concurrency } : undefined)
             const targets = []
             for (const pack of frozen) {
               if (await ledger.find(pack.idempotency_key)) continue
