@@ -47,7 +47,8 @@ class Rendering(unittest.TestCase):
         self.assertIn('auth_basic_user_file /etc/nginx/muse-dev.htpasswd;', site)
         self.assertNotIn('@', site.replace('$request_uri', ''))
         self.assertNotIn('deny all', site)
-        self.assertEqual(site.count('proxy_pass '), site.count('proxy_set_header Authorization "";'))
+        self.assertEqual(site.count('proxy_set_header Authorization "";'), 3)
+        self.assertEqual(site.count('proxy_set_header Authorization $muse_dev_desktop_model_bearer;'), 1)
         self.assertIn('ssl_certificate /etc/letsencrypt/live/dev.example.cn/fullchain.pem;', site)
         self.assertIn('location = /auth/feishu/callback { return 404; }', site)
         self.assertNotIn('muse.aigc-pipeline.cn', site)
@@ -69,7 +70,45 @@ class Rendering(unittest.TestCase):
         self.assertNotIn('deny all', site)
         self.assertNotIn('@', site.replace('$request_uri', ''))
         self.assertIn('location = /auth/feishu/callback { return 404; }', site)
-        self.assertEqual(site.count('proxy_pass '), site.count('proxy_set_header Authorization "";'))
+        self.assertEqual(site.count('proxy_set_header Authorization "";'), 3)
+        self.assertEqual(site.count('proxy_set_header Authorization $muse_dev_desktop_model_bearer;'), 1)
+
+    def test_only_existing_desktop_model_routes_forward_the_gateway_bearer(self):
+        for door, allow in (('basic', ()), ('open', ()), ('ip', ('203.0.113.7',))):
+            with self.subTest(door=door):
+                site = dev.nginx_site('dev.example.cn', door, allow)
+                mapping = re.search(r'map \$http_authorization \$muse_dev_desktop_model_bearer \{\n(.*?)\n\}', site, re.S)
+                self.assertIsNotNone(mapping)
+                self.assertIn('    default "";', mapping.group(1))
+                token_rule = re.search(r'"(~\^[^"]+)" \$http_authorization;', mapping.group(1))
+                self.assertIsNotNone(token_rule)
+                bearer = re.compile(token_rule.group(1)[1:])
+                for value in ('Bearer abc_ABC-123', 'Bearer a'):
+                    self.assertIsNotNone(bearer.fullmatch(value), value)
+                for value in ('', 'Basic abc', 'bearer abc', 'Bearer ', 'Bearer abc/def', 'Bearer abc def', 'Bearer abc='):
+                    self.assertIsNone(bearer.fullmatch(value), value)
+                model = re.search(r'^    location ~ "([^"]+)" \{\n(.*?)^    \}', site, re.M | re.S)
+                default = re.search(r'^    location / \{\n(.*?)^    \}', site, re.M | re.S)
+                self.assertIsNotNone(model)
+                self.assertIsNotNone(default)
+                path = re.compile(model.group(1))
+                for value in ('/api/desktop-models/providers', '/api/desktop-models/trial-budget',
+                              '/api/desktop-models/studio/chat/completions',
+                              '/api/desktop-models/a/direct/chat/completions',
+                              '/api/desktop-models/' + 'a' * 64 + '/chat/completions'):
+                    self.assertIsNotNone(path.fullmatch(value), value)
+                for value in ('/api/desktop-models', '/api/desktop-models/access',
+                              '/api/desktop-models/providers/extra', '/api/desktop-models/A/chat/completions',
+                              '/api/desktop-models/' + 'a' * 65 + '/chat/completions',
+                              '/api/desktop-models/studio/chat/completions/extra', '/api/muse.account',
+                              '/console/', '/auth/feishu/callback'):
+                    self.assertIsNone(path.fullmatch(value), value)
+                self.assertEqual(model.group(2).replace(
+                    'proxy_set_header Authorization $muse_dev_desktop_model_bearer;',
+                    'proxy_set_header Authorization "";'), default.group(1))
+                self.assertNotIn('proxy_set_header Authorization $http_authorization;', site)
+                self.assertNotIn('auth_basic off', site)
+                self.assertNotIn('satisfy any', site)
 
     def test_site_without_tls_only_answers_acme(self):
         site = dev.nginx_site('dev.example.cn', 'basic', with_tls=False)
@@ -77,6 +116,7 @@ class Rendering(unittest.TestCase):
         self.assertNotIn('443', site)
         self.assertNotIn('ssl_certificate', site)
         self.assertNotIn('proxy_pass', site)
+        self.assertNotIn('muse_dev_desktop_model_bearer', site)
 
     def test_registration_settings_keep_production_activity_and_point_at_dev(self):
         prod = {'activity': {'id': 'week'}, 'trustedStoreSha256': ['a' * 64], 'reconcileMs': 15000, 'finishGraceMs': 60000,
