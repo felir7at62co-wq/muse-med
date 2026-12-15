@@ -142,12 +142,12 @@ const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSE
  * The body is sent as `forwardedToolSchemas` gives it: unchanged except for a Gemini model's non-string tool `enum` values.
  * A lookup or TCP/TLS connect failure on a new socket is retried at most `transport.connectRetries` times after `transport.connectRetryDelayMs`,
  * only before the socket's TLS `secureConnect` (no request byte sent) and never after cancellation, on a reused socket, or after any upstream status.
- * Attempts that request supplier failover leave pre-connection failures to that failover. A protected trial requires
+ * Attempts that request supplier failover leave pre-connection failures to that failover. A single-attempt request never reconnects. A protected trial requires
  * a synchronous reservation for the serialized POST and never reuses it for another connection attempt.
  * @param {object} options Private settings, body, client response, cancellation, optional admission wait, bounded metadata and usage observers, supplier failover callbacks, and optional transport policy (the deployment policy by default).
  * @returns {Promise<void|object>} Resolves after forwarding and upstream teardown. When requested, returns a retryable refusal before writing any client response.
  */
-export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy,moveOn,beforePost}){
+export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy,moveOn,beforePost,singleAttempt=false}){
  const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(forwardedToolSchemas(body));
  if(beforePost&&!beforePost(target.href,serialized))return;
  metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey});
@@ -169,7 +169,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
     });
     break;
    }catch(error){
-    if(beforePost||allowSupplierFailover||connected||signal?.aborted||retries>=transport.connectRetries||!connectRetryError.has(error?.code))throw error;
+    if(singleAttempt||beforePost||allowSupplierFailover||connected||signal?.aborted||retries>=transport.connectRetries||!connectRetryError.has(error?.code))throw error;
     metadata?.connectRetry(error);
     // The retry resolves again instead of reusing an address that just failed.
     publicLookup.forget(target.hostname);

@@ -1417,7 +1417,7 @@ def model_chat(host: str, member: str) -> tuple[bool, bool, dict]:
     """One short chat as the probe member through the desktop model route, then its record in the spending file. Returns whether
     the chat answered, whether its 剧变 request id was recorded, and notes."""
     route, model = SMOKE_CHAT
-    st, h, raw = request(GW_PORT, 'POST', f'/api/desktop-models/{route}/chat/completions', host, cookie=member, timeout=120,
+    st, h, raw = request(GW_PORT, 'POST', f'/api/desktop-models/{route}/direct/chat/completions', host, cookie=member, timeout=120,
                          body={'model': model, 'messages': [{'role': 'user', 'content': '只回复一个字：好'}], 'max_tokens': 16, 'stream': False})
     try:
         answer = json.loads(raw)

@@ -52,6 +52,8 @@ A release folder is `/opt/muse/dev/releases/<date>-<time>-<first 10 characters o
 
 Smoke checks that every dev unit runs the current release inside the dev slice with dev settings only, sign-in works with the dev cookie, the ledger takes a grant and 24 concurrent writes without errors, the console pages answer, the registration worker scans the current gateway, the export ran, and nothing crashed or restarted. With a real model key, one chat as the probe member answers and its 剧变 request id reaches the spending file. It writes `/opt/muse/dev/operations/smoke-<release>.json`.
 
+The paid model smoke uses the direct Desktop route for one configured upstream attempt with `max_tokens: 16`; a 404 or refusal fails the same model and spending gates, with no fallback to ordinary chat. Count its real charge or unresolved hold in the authorized project budget when it is run for that project.
+
 ## Model spending
 
 The owner chose on 12-04 that dev calls models with production's 剧变 key. `./dev.sh model-key --from-production` copies, on the server, every provider of production's live model directory whose address is `https://gw.jubianai.net` and the one credential they share into dev's model directory (`/var/lib/muse-dev/gateway/model.json.native`, readable only by the dev gateway). Production's other credentials stay behind, and the key never leaves the server. `/opt/muse/dev/operations/model-key.json` records where the key came from, never the key.

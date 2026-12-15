@@ -145,7 +145,9 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles,availability,fallback);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
   }
-  const route=/^\/api\/desktop-models\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/.exec(path)?.[1];
+  const directRoute=/^\/api\/desktop-models\/([a-z][a-z0-9-]{0,63})\/direct\/chat\/completions$/.exec(path)?.[1];
+  const direct=directRoute!==undefined;
+  const route=directRoute??/^\/api\/desktop-models\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/.exec(path)?.[1];
   if(!route||req.method!=='POST'){fail(404,'模型接口不存在');return;}
   metadata=createModelRequestMetadata({clientId:req.headers?.['x-muse-client-request-id'],route,sink,sensitiveTokens:[session.token]});
   res.setHeader('x-muse-server-request-id',metadata.serverRequestId);
@@ -163,12 +165,15 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}
    const managed=credit?.trialSpend?.managed(session);
    if(session.trialOnly&&!managed){refuseTrial('source_missing');return;}
+   if(direct&&(session.trialOnly||managed)){refuseTrial('route');return;}
    const isFlash=flashRouting?.matches(route,body.model);
    if(managed&&(isFlash||pooled(route)||!globalModels||forward!==forwardModel)){refuseTrial('route');return;}
+   if(direct&&(isFlash||pooled(route)||!globalModels||forward!==forwardModel)){fail(409,'当前模型无法使用固定线路',{},'direct_route_unavailable');return;}
    const flash=isFlash?flashRouting.resolve():undefined;
    if(isFlash&&!flash){fail(503,'该模型线路暂不可用，请联系管理员检查配置');return;}
-   let config=flash?.config??globalModels?.resolve(route,body.model,managed?{directOnly:true}:undefined);
+   let config=flash?.config??globalModels?.resolve(route,body.model,managed||direct?{directOnly:true}:undefined);
    if(managed&&!config){refuseTrial('route');return;}
+   if(direct&&(!config||config.model!==body.model)){fail(409,'当前模型无法使用固定线路',{},'direct_route_unavailable');return;}
    if(!globalModels&&route==='muse-shared'&&body.model==='muse-shared')config=modelConfig?.private();
    if(!config){fail(400,'模型已撤回或不属于此供应商，请刷新模型列表');return;}
    metadata.request(body.model);const requested=body.model;
@@ -183,7 +188,8 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    }
    const candidates=flash?undefined:fallback?.plan(route,requested,body,{metadata:globalModels?.metadata(),availability});
    if(managed&&candidates?.retired){refuseTrial('route');return;}
-   const plan=managed?undefined:candidates;
+   if(direct&&fallback?.plan(route,requested,{messages:[]},{metadata:globalModels?.metadata(),availability})?.retired){fail(409,'已下架模型不能使用固定线路',{},'direct_route_unavailable');return;}
+   const plan=managed||direct?undefined:candidates;
    const original=plan?requestSnapshot(body):undefined;
    const shape=(settings,target)=>{
     target.model=settings.model;
@@ -222,7 +228,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    const release=managed?undefined:holdSupplierRefusals(res,requested);
    const send=(settings,provider,target,moveOn)=>forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider,model:settings.model,entry:'desktop',
     forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):options=>forward({...options,...moveOn?{moveOn}:{}}),
-    request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata,...beforePost?{beforePost}:{}}});
+    request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata,...direct?{singleAttempt:true}:{},...beforePost?{beforePost}:{}}});
    try{
     if(!plan)await send(config,route,body);
     else await forwardAlongChain({candidates:plan.candidates,res,signal:controller.signal,
