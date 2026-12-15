@@ -26,7 +26,13 @@ function within(root: string, file: string) {
  * @param signal - Cancellation of the initiating request.
  * @returns The usable path, measured size and number of encoding attempts.
  */
-export async function compressRecording(runtime: Subprocess, input: string, cwd: string, limit: number, signal: AbortSignal) {
+export async function compressRecording(
+  runtime: Pick<Subprocess, 'resolveExecutable' | 'spawn'>,
+  input: string,
+  cwd: string,
+  limit: number,
+  signal: AbortSignal,
+) {
   if (!Number.isFinite(limit) || limit <= 0 || limit > 10000) throw new Error('请指定有效的 MB 上限。')
   const cap = Math.floor(limit * 1_000_000)
   const source = await stat(input)

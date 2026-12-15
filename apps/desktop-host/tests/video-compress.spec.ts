@@ -2,7 +2,6 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type Subprocess from '@deepseek-ai/dsh-subprocess'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { compressRecording } from '../src/video-compress.ts'
 
@@ -17,24 +16,34 @@ afterEach(async () => { await rm(cwd, { recursive: true, force: true }) })
 
 function fixture(sizes: number[], duration = 2, audio = true) {
   const controller = new AbortController()
-  const encodes: string[][] = []
-  const runtime = {
+  const encodes: (readonly string[])[] = []
+  const runtime: Parameters<typeof compressRecording>[0] = {
     resolveExecutable: async (name: string) => name,
-    spawn({ argv }: { argv: string[] }) {
+    spawn({ argv }) {
       const encode = argv.includes('libx264')
       if (encode) {
+        const output = argv.at(-1)
+        if (!output) throw new Error('Missing recording output path')
         encodes.push(argv)
-        writeFileSync(argv[argv.length - 1], Buffer.alloc(sizes.shift() ?? 400000))
+        writeFileSync(output, Buffer.alloc(sizes.shift() ?? 400000))
       }
       const text = JSON.stringify({
         format: { duration: encodes.length ? duration : 2 },
         streams: [{ codec_type: 'video', width: 2560, height: 1440 },
           ...(!encodes.length || audio ? [{ codec_type: 'audio' }] : [])],
       })
-      return { done: Promise.resolve({ exitCode: 0 }), waitForExit: async () => {},
-        collected: { stdout: { readFrom: () => ({ text }) } } }
+      return {
+        stdin: undefined,
+        stdout: undefined,
+        stderr: undefined,
+        control: undefined,
+        done: Promise.resolve({ exitCode: 0, signal: null }),
+        waitForExit: async () => true,
+        terminate() {},
+        collected: { stdout: { readFrom: () => ({ text, nextOffset: Buffer.byteLength(text), lossy: false }) } },
+      }
     },
-  } as unknown as Subprocess
+  }
   return { encodes, controller, run: (limit = 0.2) => compressRecording(runtime, input, cwd, limit, controller.signal) }
 }
 
@@ -56,8 +65,9 @@ it('reuses a small recording without encoding', async () => {
 it('lowers the bitrate only on overshoot', async () => {
   const { run, encodes } = fixture([220000, 190000])
   expect((await run()).attempts).toBe(2)
-  const rates = encodes.map(args => Number.parseInt(args[args.indexOf('-b:v') + 1], 10))
-  expect(rates[1]).toBeLessThan(rates[0])
+  const [first, second] = encodes.map(args => Number.parseInt(args[args.indexOf('-b:v') + 1] ?? '', 10))
+  if (!first || !second) throw new Error('Expected two positive recording bitrates')
+  expect(second).toBeLessThan(first)
 })
 
 it('limits overshoot to two attempts and cleans temporary files', async () => {
