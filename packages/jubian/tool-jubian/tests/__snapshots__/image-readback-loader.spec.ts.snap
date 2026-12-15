@@ -60,6 +60,31 @@ exports[`passes ambiguous regenerated image rows through the real tool chain for
     ],
     "isError": false,
   },
+  {
+    "content": [
+      {
+        "text": "{
+  "image": null,
+  "requires_review": true,
+  "unverified_candidates": [
+    {
+      "asset_id": 212498,
+      "material_id": 9002,
+      "url": "https://media.example/unverified.png",
+      "task_id": 71,
+      "result_status": "succeeded",
+      "asset_status": null,
+      "is_used": null
+    }
+  ],
+  "rows_observed": 1,
+  "guidance": "生成图的任务或结果编号格式异常，仅供人工核对。请核对原任务，不要自动绑定、确认出演或重新提交。"
+}",
+        "type": "text",
+      },
+    ],
+    "isError": false,
+  },
 ]
 `;
 
