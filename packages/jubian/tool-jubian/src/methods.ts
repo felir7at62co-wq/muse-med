@@ -925,15 +925,16 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
         throw new JubianError('CONTRACT_CHANGED', 'Generated-image response has no verified target asset')
       }
       // A task ID identifies the caller's requested attempt; its magnitude does not establish recency.
-      const taskId = (row: Record<string, unknown>): number => {
-        const value = row.taskId
-        if (typeof value !== 'number' && (typeof value !== 'string' || !/^[0-9]+$/u.test(value.trim()))) return -1
+      const generationId = (value: unknown): number | null => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^[1-9][0-9]*$/u.test(value))) return null
         const parsed = Number(value)
-        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : -1
+        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
       }
-      const matches = requestedTask === null ? scoped : scoped.filter(row => taskId(row) === requestedTask)
+      const matches = requestedTask === null ? scoped : scoped.filter(row => generationId(row.taskId) === requestedTask)
       const [selected] = matches
-      if (matches.length !== 1 || selected === undefined) {
+      const malformedIdentity = typeof selected?.resultStatus === 'string' && selected.resultStatus.trim() !== ''
+        && [selected.taskId, selected.resultId].some(value => value !== null && value !== undefined && generationId(value) === null)
+      if (matches.length !== 1 || selected === undefined || malformedIdentity) {
         const unverifiedCandidates = scoped.map((row) => {
           const rawMaterialId = row.id ?? row.materialId
           const parsedMaterialId = typeof rawMaterialId === 'number' || typeof rawMaterialId === 'string'
@@ -946,7 +947,7 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
             material_id: Number.isSafeInteger(parsedMaterialId) && parsedMaterialId > 0
               ? parsedMaterialId : null,
             url: typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl : null,
-            task_id: taskId(row) > 0 ? taskId(row) : null,
+            task_id: generationId(row.taskId),
             result_status: resultStatus === 'succeeded' || resultStatus === 'failed'
               ? resultStatus : ['submit', 'waiting', 'pending', 'running', 'processing'].includes(resultStatus ?? '')
                 ? 'pending' : resultStatus === undefined ? null : 'unknown',
@@ -957,7 +958,9 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
         })
         return { image: null, requires_review: true, unverified_candidates: unverifiedCandidates,
           rows_observed: scoped.length,
-          guidance: '该资产的生成图无法按已知任务 ID 唯一关联；任务 ID 大小不能确定新旧。图片仅供人工审图；不能把旧图当作本次新图，不能自动绑定或确认出演。' }
+          guidance: malformedIdentity
+            ? '生成图的任务或结果编号格式异常，仅供人工核对。请核对原任务，不要自动绑定、确认出演或重新提交。'
+            : '该资产的生成图无法按已知任务 ID 唯一关联；任务 ID 大小不能确定新旧。图片仅供人工审图；不能把旧图当作本次新图，不能自动绑定或确认出演。' }
       }
       const generation = readImageGeneration(selected)
       if (generation !== null && generation.status !== 'succeeded') {

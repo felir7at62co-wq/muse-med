@@ -1009,6 +1009,22 @@ describe('jubian_asset reads and the side-effecting GET', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it.each([
+    { taskId: '', resultId: 42 }, { taskId: 0, resultId: 42 }, { taskId: false, resultId: 42 },
+    { taskId: 17, resultId: 'invalid' }, { taskId: 17, resultId: 0 }, { taskId: 17, resultId: 2 ** 53 },
+  ])('keeps a malformed image identity for manual review without reordering: %j', async (identity) => {
+    const { client, calls } = stubClient(() => [{ assetId: 156575, id: 12, resultStatus: 'succeeded',
+      assetUrl: 'https://media.example/image.png', resultMsg: 'private provider detail', ...identity }])
+    const result = await assetMethod(client, ledger, { method: 'generated_image', asset_id: 156575,
+      ...(identity.taskId === 17 ? { task_id: 17 } : {}) })
+    expect(result).toMatchObject({ image: null, requires_review: true, rows_observed: 1,
+      unverified_candidates: [{ material_id: 12, task_id: identity.taskId === 17 ? 17 : null }] })
+    expect(result).not.toHaveProperty('generation')
+    expect(JSON.stringify(result)).not.toContain('private provider detail')
+    expect(calls).toHaveLength(1)
+    expect(await ledger.records()).toEqual([])
+  })
+
   it('keeps incomplete and unknown generated-image candidates unverified', async () => {
     const { client, calls } = stubClient(() => [
       { id: 11, taskId: null, resultStatus: 'provider-new-state', hsAssetStatus: 'Retired',

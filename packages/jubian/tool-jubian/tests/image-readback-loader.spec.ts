@@ -26,6 +26,12 @@ it('passes ambiguous regenerated image rows through the real tool chain for manu
     const url = input instanceof Request ? input.url : input.toString()
     const method = init?.method ?? 'GET'
     requests.push({ url, method })
+    if (method === 'GET' && url.endsWith('getGeneratedImageByAssetId?assetId=212498')) {
+      return new Response(JSON.stringify({ code: 200, data: [
+        { assetId: 212498, id: 9002, assetUrl: 'https://media.example/unverified.png',
+          resultStatus: 'succeeded', taskId: 71, resultId: 0, resultMsg: 'private provider detail' },
+      ] }))
+    }
     if (method !== 'GET' || !url.endsWith('getGeneratedImageByAssetId?assetId=212497')) {
       throw new Error('Unexpected provider request')
     }
@@ -44,6 +50,7 @@ it('passes ambiguous regenerated image rows through the real tool chain for manu
     await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
     const adapter = new MockAdapter([
       toolCallResponse('review-regenerated-image', 'jubian_asset', { method: 'generated_image', asset_id: 212497 }),
+      toolCallResponse('review-unknown-result', 'jubian_asset', { method: 'generated_image', asset_id: 212498, task_id: 71 }),
       textResponse('The image records need human review; no generated image has been confirmed.'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -54,7 +61,7 @@ it('passes ambiguous regenerated image rows through the real tool chain for manu
     await agent.whenIdle()
     const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
       .map(event => ({ isError: event.data.message.isError, content: event.data.message.content }))
-    expect(results).toHaveLength(1)
+    expect(results).toHaveLength(2)
     expect(results[0]).toMatchObject({ isError: false })
     const payload: unknown = JSON.parse(results[0]!.content.find(item => item.type === 'text')!.text)
     expect(payload).toMatchObject({ image: null, requires_review: true, rows_observed: 2,
@@ -63,11 +70,15 @@ it('passes ambiguous regenerated image rows through the real tool chain for manu
         { material_id: 9001, url: 'https://media.example/older.png', is_used: true },
       ] })
     expect(results).toMatchSnapshot('regenerated image candidates without selected newest image')
-    expect(adapter.requests).toHaveLength(2)
-    expect(adapter.requests[1]!.messages.filter(message => message.role === 'tool')
+    expect(results[1]).toMatchObject({ isError: false })
+    const candidate: unknown = JSON.parse(results[1]!.content.find(item => item.type === 'text')!.text)
+    expect(candidate).toMatchObject({ image: null, requires_review: true, rows_observed: 1,
+      unverified_candidates: [{ material_id: 9002, task_id: 71, url: 'https://media.example/unverified.png' }] })
+    expect(JSON.stringify(candidate)).not.toContain('private provider detail')
+    expect(adapter.requests).toHaveLength(3)
+    expect(adapter.requests[2]!.messages.filter(message => message.role === 'tool')
       .map(message => message.content)).toEqual(results.map(result => result.content))
-    expect(requests).toHaveLength(1)
-    expect(requests[0]!.method).toBe('GET')
+    expect(requests.map(request => request.method)).toEqual(['GET', 'GET'])
   } finally {
     fetch.mockRestore()
     await ctx.fiber.dispose()

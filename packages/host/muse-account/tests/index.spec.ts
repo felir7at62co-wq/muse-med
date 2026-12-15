@@ -120,6 +120,14 @@ it('rejects invalid model image budgets before activation', () => {
   }
 })
 
+it('validates the optional model stream idle timeout', () => {
+  expect(Config({ baseUrl }).modelStreamIdleTimeoutMs).toBeUndefined()
+  expect(Config({ baseUrl, modelStreamIdleTimeoutMs: 120_000 }).modelStreamIdleTimeoutMs).toBe(120_000)
+  for (const modelStreamIdleTimeoutMs of [999, 1000.5, 2_147_483_648, '120000']) {
+    expect(() => Reflect.apply(Config, undefined, [{ baseUrl, modelStreamIdleTimeoutMs }])).toThrow()
+  }
+})
+
 it('rejects invalid model retry policies before activation', async () => {
   expect(Config({ baseUrl }).modelRetryPolicy).toBeUndefined()
   for (const modelRetryPolicy of [{ mode: 'sometimes' }, { mode: 'normal', maxRetries: -1 }, { mode: 'normal', maxRetries: 1.5 },

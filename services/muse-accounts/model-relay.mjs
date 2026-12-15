@@ -95,11 +95,14 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata}){
    'upstream-headers;dur='+(performance.now()-started).toFixed(1),
   ].join(', ')};
   if(response.statusCode<200||response.statusCode>=300){
-   metadata?.failed('upstream_http');metadata?.client(response.statusCode>=400&&response.statusCode<500?response.statusCode:502);
+   metadata?.failed('upstream_http');
    console.error('[muse-model-relay] upstream status',response.statusCode);
    const {failure,credentialsRejected}=await readModelFailureDetails(response);
    const retryAfter=response.headers['retry-after'];
-   res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
+   const status=response.statusCode===403&&failure.error.code==='insufficient_quota'?402
+    :response.statusCode>=400&&response.statusCode<500?response.statusCode:502;
+   metadata?.client(status);
+   res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...timings,
     ...(response.statusCode===429&&typeof retryAfter==='string'&&/^\d{1,5}$/.test(retryAfter)?{'retry-after':retryAfter}:{}),
     ...credentialsRejected?{'x-muse-model-auth-error':'upstream-credentials-rejected'}:{}});
    res.end(JSON.stringify(failure));return;

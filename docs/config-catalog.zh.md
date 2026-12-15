@@ -3019,6 +3019,8 @@ export interface Config {
   readonly searchRequestTimeoutMs: number
   /** Optional base64 image-byte budget per model request; omission keeps the adapter default. */
   readonly modelRequestImageMaxBytes?: number
+  /** Maximum wait in milliseconds for the next model stream chunk, including the first. */
+  readonly modelStreamIdleTimeoutMs?: number
   /** Optional provider retry policy for every account model route; omission keeps the adapter default. */
   readonly modelRetryPolicy?: RetryPolicyConfig
   /** Total time ceiling for a transcription request, including an upload and the gateway response. */

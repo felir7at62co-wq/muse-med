@@ -232,6 +232,8 @@ Deployment must compare the current source to the receipt's `sourceSha256`, reta
 
 ### Model request diagnostics
 
+The model relay maps a supplier HTTP 403 with an explicit quota code or a matching “Insufficient user quota, remaining quota” balance message to HTTP 402 (`insufficient_quota`). Diagnostics retain the original upstream status. Other 403 responses remain access refusals.
+
 Both model relay entry points validate `x-muse-client-request-id` as a UUID and generate a separate `server_request_id` for each HTTP request, returned as `x-muse-server-request-id`. Diagnostic records correlate these identifiers with received and forwarded request byte counts, requested and actual model IDs, HTTP status, bounded response identifiers, raw provider finish reasons and numeric usage when available. A repeated client identifier can represent SDK retries; it does not identify a unique HTTP attempt.
 
 A bounded response observer preserves the forwarded bytes and records whether it observed `[DONE]`, ordinary EOF, cancellation or a transport error. Oversized or malformed metadata stays unavailable rather than being treated as a successful semantic assessment. Diagnostics exclude request and response text, credentials, Cookie, complete headers and exception messages. They do not archive raw requests or SSE bodies, certify manuscript quality or change admission, retries and accounting. Deployment of these gateway changes is separate from a Desktop build.
