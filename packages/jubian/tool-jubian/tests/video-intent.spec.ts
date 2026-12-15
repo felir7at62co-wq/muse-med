@@ -1058,6 +1058,61 @@ it('requires a valid immutable project capture for cross-message episode bounds'
     .rejects.toThrow('前一条')
 })
 
+it('checks the live root and each intervening operator before nested workers can spend', async () => {
+  const root = await ledger(), context = new Context()
+  const worker = agentFixture('worker', 'subagent', 'relay')
+  const relay = agentFixture('relay', 'subagent', 'maker')
+  const agents = new Map([[operator.session.id, operator], [relay.session.id, relay]])
+  context.provide('agents', { get: (id: SessionId) => agents.get(id) })
+  const local = blank(directory)
+  const attempt = (owner: State, middle: State = local, leaf: State = local, episode = 8) => assertPaidVideoIntent(context, {
+    stateOf: session => session === operator.session ? owner : session === relay.session ? middle : leaf,
+  }, worker, { ...board, episode }, root, undefined, false)
+  const allowed = state('只生成第8集看看，后面只更新视频包')
+  await expect(attempt(allowed)).resolves.toBeUndefined()
+  await expect(attempt(allowed, permanent, local, 9)).rejects.toThrow('没有覆盖')
+  await expect(attempt(allowed, state('只做预览'))).rejects.toThrow('没有覆盖')
+  await expect(attempt(state('暂停'), permanent, permanent)).rejects.toThrow('没有覆盖')
+  agents.set(operator.session.id, agentFixture('maker', undefined, undefined, 'user'))
+  await expect(attempt(allowed, permanent)).rejects.toThrow('没有覆盖')
+  agents.delete(operator.session.id)
+  await expect(attempt(allowed, permanent)).rejects.toThrow('没有覆盖')
+  agents.set(operator.session.id, agentFixture('wrong-parent'))
+  await expect(attempt(allowed, permanent)).rejects.toThrow('没有覆盖')
+  agents.set(operator.session.id, agentFixture('maker', 'subagent', 'relay'))
+  await expect(attempt(allowed, permanent)).rejects.toThrow('没有覆盖')
+})
+
+it('keeps the project, model, episode cap and final review when narrowing a reference batch', async () => {
+  const project = await ledger(), root = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const request = '请按原片节奏，用 HappyWan 480p 无人值守生成第8到10集，每集视频预算上限50元，含合理返工，人工终审后正式交付'
+  const start = state(request, blank(project))
+  captureEpisodeContext(root, operator.id, start)
+  const limited = state('先做两集', start)
+  expect(limited.grantId).toBe(start.grantId)
+  expect(state('从第9集起先做三集', limited).grant).toMatchObject({ first: 9, last: 9, episodeBudgetCents: 5000 })
+  expect(state('从第7集起先做两集', limited).grant).toBeNull()
+  const serial = state(request + '，逐集交付', blank(project))
+  expect(state('先做两集', serial).grant).toMatchObject({ serialDelivery: true, first: 8, last: 9 })
+  expect(state('从第9集起先做两集', serial).grant).toBeNull()
+  const target = { ...board, projectDir: project, model: { modelId: 'happywan', resolution: '480p' } }
+  const check = (overrides: Partial<VideoPaymentTarget>) =>
+    assertPaidVideoIntent(ctx, projection(limited), operator, { ...target, ...overrides }, root, undefined, false)
+  await expect(check({ episode: 9 })).resolves.toBe(5000)
+  for (const mismatch of [{ episode: 7 }, { episode: 10 }, { scriptId: 999 }, { model: { ...target.model, resolution: '720p' } }]) {
+    await expect(check(mismatch)).rejects.toThrow()
+  }
+  expect(state('照原片节奏制作第8集').grant).toMatchObject({ first: 8, last: 8 })
+  expect(state('生成第8至10集的候选成片和同版剪映草稿，单集视频预算最多12.32元，合理返工包含在内').grant)
+    .toMatchObject({ first: 8, last: 10, episodeBudgetCents: 1232 })
+  for (const text of ['按原片节奏', '按原片节奏只看第8集', '生成第8集，含合理返工', request + '吗？',
+    request + '，只做预览', request + '，别下单', request + '，每集预算80元', request + '，再做第11集',
+    request.replace('50元', '0元'), request.replace('50元', '50.001元'), request.replace('生成', '分析')]) {
+    expect(state(text).grant, text).toBeNull()
+  }
+})
+
 it('uses the live owner scope for a child, honors local restrictions and notices queued human changes before sending', async () => {
   const root = await ledger(), child = agentFixture('child', 'subagent', 'maker')
   const attempt = (parent: Agent | undefined, worker: Agent, parentState: State, localState: State) => {
