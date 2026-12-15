@@ -203,9 +203,32 @@ it('checks total consistency across pages and stops at the fixed forty-page limi
   expect(await preview({ episode_id: 199 })).toMatchObject({ status: 'ready' })
 })
 
-it('reselects the model platform when a changed model leaves the prior platform unspecified', async () => {
+it('applies a free batch with refreshed model selectors and disables generation on every request', async () => {
   boards[0]!.modelConfig = JSON.stringify({ ...config, modelId: 'old-model', platformId: 'old-platform' })
-  expect(await preview({ modelId })).toMatchObject({ targets: [{ after: { modelId, platformId: 'YU_DIAN' } }] })
+  const plan = await storyboardMethod(client, ledger, {
+    method: 'edit_batch_preview', project_dir: root, script_id: 2708, edits: [
+      { storyboard_id: 1, changes: { modelId } },
+      { storyboard_id: 2, changes: { prompt: '@[阿舟](lead)停在门口' } },
+    ],
+  })
+  expect(plan).toMatchObject({ targets: [{ after: { modelId, platformId: 'YU_DIAN' } }, { storyboard_id: 2 }] })
+  expect(writes()).toEqual([])
+  expect(await apply(plan)).toMatchObject({ status: 'applied', paid_requests: 0,
+    items: [{ verified_readback: true }, { verified_readback: true }] })
+  expect(writes().map(call => call.body)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 1, isGenerate: 0 }), expect.objectContaining({ id: 2, isGenerate: 0 }),
+  ]))
+  expect(writes()).toHaveLength(2)
+  expect(await apply(plan)).toMatchObject({ replayed: true, paid_requests: 0 })
+  expect(writes()).toHaveLength(2)
+})
+
+it('rejects a generation flag in a batch edit before reading or writing any card', async () => {
+  await expect(storyboardMethod(client, ledger, {
+    method: 'edit_batch_preview', project_dir: root, script_id: 2708,
+    edits: [{ storyboard_id: 1, changes: { prompt: 'Updated' } }, { storyboard_id: 2, changes: { isGenerate: 1 } }],
+  })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  expect(calls).toEqual([])
 })
 
 it.each([

@@ -30,15 +30,16 @@ import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-characte
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
-  preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { ProjectSelectionRequired, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
+  confirmImplicitVideoTargets, paidVideoIntent,
+  canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianError, JubianLedger,
+import { JUBIAN_TOKEN_REF, centsOf, configuredJubianClient, JubianError, JubianLedger,
   readProjectBudget, reconcileUpscaleBatchCharges, updateEpisodeVideoBudget, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets } from './budget.ts'
@@ -70,7 +71,7 @@ export { JubianVideoSelection } from './video-session.ts'
 export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
 export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
 export type { VideoModelOption, SessionVideoSelection } from './video-session-types.ts'
-import { need, requireArguments, requireKey } from './write.ts'
+import { estimatedCostReservation, need, requireArguments, requireKey } from './write.ts'
 import {
   CHARACTER_REFERENCE_PRIVATE_ENVIRONMENT,
   openCharacterReferenceQaAuthorizationStore,
@@ -554,6 +555,13 @@ function guarded<A = MethodArgs>(
   }
 }
 
+const PAID_ROUTE_STOP = '暂停受阻项的付费操作，保留已有预览与原键，通过 Muse 工具核对原单或解除阻塞。不得用终端、脚本、浏览器或供应商 API 代交。授权范围内的免费工作可继续。'
+
+function paidRouteRefusal(error: JubianError): JubianError {
+  const detail = error.detail ? `${error.detail} ${PAID_ROUTE_STOP}` : PAID_ROUTE_STOP
+  return new JubianError(error.code, detail, error.responseEvidence)
+}
+
 /** Resolve an existing parent only for the controller's registered live child. */
 function registeredVideoParent(ctx: Context, agent: Agent, owner: Awaited<ReturnType<Context['sessionController']['resolveAgent']>>) {
   const { header } = agent.session
@@ -679,6 +687,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.fiber.assertActive()
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
+  const proposedVideoTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
@@ -687,15 +696,26 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.on('session/event', (session, event) => {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       const current = handle.stateOf(session)
-      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current)
+      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current,
+        scope.get('workspaceRegistry')?.list().map(workspace => workspace.path))
     })
     scope.effect(() => {
       intentHandles.add(handle)
       return () => { intentHandles.delete(handle) }
     })
   })
-  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews) => config.requireVideoIntent
-    ? (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal)
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
+    chooseProject?: (labels: string[]) => Promise<string | undefined>) => config.requireVideoIntent
+    ? async (target: VideoPaymentTarget) => {
+      try {
+        return await assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal, chooseProject)
+      } catch (error) {
+        if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+          throw paidRouteRefusal(error)
+        }
+        throw error
+      }
+    }
     : undefined
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
@@ -1364,7 +1384,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
       + (config.requireVideoIntent
         ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-          + 'covered 时沿原键对账并按现有预算和素材规则继续；not_covered 时保留预览。此检查不提交、不代表订单或预算已通过。'
+          + '根据用户原话理解动作、目标集和限制，按实际集号选择预览。勿要求固定口令，勿用自己的改写代替用户授权。'
+          + 'covered 时沿原键对账并按现有预算和素材规则继续；needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
+          + '仅指定张数时先收齐同项目的原预览和原键，再一次提交整批确认费用。缺项免费准备，不逐张索要口令。'
+          + 'not_covered 或 unavailable 时暂停该项付费提交。此检查不提交、不代表订单或预算已通过。'
+          + '批量改卡由 edit_batch_preview 预览，edits 仅传 storyboard_id 和 changes，不传整卡或生成标记。过长时按分集拆分。'
+          + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
@@ -1511,7 +1536,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         })
         if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
           const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
-          if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
+          if (recovered) {
+            const counted = agent && operatorIntent()?.stateOf(agent.session)
+            const remaining = recovered.results.filter(item => item.recorded === false).map(item => item.storyboard_id)
+            return { ...recovered, ...(counted?.clarify && counted.clarifyCount && remaining.length ? {
+              next: `本批仅回查已有订单，本次没有发单。未预约的分镜卡：${remaining.join('、')}。`
+                + '将剩余原预览作为一批继续；已有本轮整批确认的原键可复用。若尚未确认，只需用户一条消息指定剩余卡号，无需逐卡授权。',
+            } : {}), ...warnings.size ? { warnings: [...warnings] } : {} }
+          }
         }
         if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(input.method)) {
           if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
@@ -1527,6 +1559,19 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         let confirmed: ConfirmedVideoPreviews | undefined
         const intent = operatorIntent()
+        const current = agent && intent?.stateOf(agent.session)
+        const questions = ctx.get('userQuestions')
+        const chooseProject = current?.grant && agent && !historyReadOnly && agent.session.header.origin !== 'subagent'
+          && questions && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+          ? async (labels: string[]) => {
+            const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id: 'jubian-production-project',
+              question: '请确认本次付费生成的项目，将关联此工作区，仅按原指令的集数或分镜提交。不确定时仅保留预览。',
+              options: ['仅保留预览', ...labels].map(label => ({ label })) }] })
+            return answer.answers[0]?.selected.length === 1 ? answer.answers[0].selected[0] : undefined
+          } : undefined
+        const propose = current?.clarify && !current.grant && agent && !historyReadOnly
+          && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
+          && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
         const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
           const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
           return await Promise.all(frozen.map(async (pack, index) => {
@@ -1541,6 +1586,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                if (chooseProject && error instanceof ProjectSelectionRequired) {
+                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                }
+                if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
+                  return { ...identity, status: 'needs_confirmation',
+                    reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
+                }
                 const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
                 return { ...identity, status: 'not_covered', reason: error.detail,
                   ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
@@ -1555,24 +1607,31 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           const items = input.video_previews ?? [{ preview_path: need(input.preview_path, 'preview_path'),
             idempotency_key: requireKey(input.idempotency_key) }]
-          return { items: await inspectScopes(items), put_sent: false }
+          const scopes = await inspectScopes(items)
+          return { items: scopes, put_sent: false,
+            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable') ? { next: PAID_ROUTE_STOP } : {}) }
         }
-        const current = agent && intent?.stateOf(agent.session)
-        if (current?.clarify && !current.grant && agent && !historyReadOnly
-          && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
+        if (propose) {
           const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
           if (method === 'submit_video' || method === 'submit_video_batch') {
             const items = method === 'submit_video_batch' ? input.video_previews :
-              [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key) }]
+              [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key),
+                estimated_cost_cny: input.estimated_cost_cny, estimate_basis: input.estimate_basis }]
             const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
             const targets = []
             for (const pack of frozen) {
-              if (!await ledger.find(pack.idempotency_key)) targets.push(paymentTarget(pack.preview_path, pack.preview))
+              if (await ledger.find(pack.idempotency_key)) continue
+              const target = paymentTarget(pack.preview_path, pack.preview)
+              const cents = centsOf(estimatedCostReservation(pack)?.amount)
+              if (cents !== null) target.estimatedCents = cents
+              targets.push(target)
             }
-            confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal)
+            if (intent?.stateOf(agent.session).messageId === current.messageId) {
+              confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal, ledger.root, proposedVideoTurns)
+            }
           }
         }
-        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed)
+        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed, chooseProject)
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
@@ -1781,7 +1840,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         } finally { captured.lease.release() }
       }
-      return await guarded('jubian_storyboard', dispatchInput)(args)
+      try {
+        return await guarded('jubian_storyboard', dispatchInput)(args)
+      } catch (error) {
+        if (error instanceof JubianError && error.code === 'BUDGET_EXCEEDED'
+          && (args.method === 'submit_video' || args.method === 'submit_video_batch' || args.method === 'generate')) {
+          throw paidRouteRefusal(error)
+        }
+        throw error
+      }
     },
   }))
 

@@ -71,6 +71,7 @@
     "src/video-submit-paths.ts",
     "src/generation-watch-delivery.ts",
     "src/video-session.ts",
+    "src/episode-order.ts",
     "src/video-intent.ts",
     "src/video-series-scope.ts",
     "src/video-session-types.ts",

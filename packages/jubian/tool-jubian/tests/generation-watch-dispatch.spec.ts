@@ -1,6 +1,8 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
@@ -55,24 +57,28 @@ async function host(options: {
   projectId?: number
   generationWatch?: boolean
   sessionVideoSelection?: boolean
-  nestedProject?: boolean
+  nestedProject?: boolean | 'managed'
+  parentSession?: boolean
   sharedWatch?: string
   requireVideoIntent?: boolean
+  videoBatchMaxItems?: number
   humanRequest?: string
   sharedLedger?: string
   numberedBoards?: boolean
+  loopback?: boolean
   sharedCanvas?: boolean
   sourceEpisodes?: number
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
-  const project = options.nestedProject ? join(root, 'current-project') : root
+  const project = options.nestedProject === 'managed' ? join(root, 'short-drama', 'projects', 'current-project')
+    : options.nestedProject ? join(root, 'current-project') : root
   const scriptId = options.projectId ?? 2708
   const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
   const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
-  const resources: { ctx?: Context; restoreTransport?: () => void } = {}
+  const resources: { ctx?: Context; restoreTransport?: () => Promise<void> | void } = {}
   onTestFinished(async () => {
     try { await resources.ctx?.fiber.dispose() }
-    finally { resources.restoreTransport?.(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }
+    finally { await resources.restoreTransport?.(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }
   })
   vi.stubEnv('DSH_HOME', root)
   const imageUrl = 'https://cdn.invalid/lead.png'
@@ -84,11 +90,9 @@ async function host(options: {
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
   const historicalTasks: Record<string, unknown>[] = []
-  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input.toString())
-    const method = String(init?.method), path = url.pathname
+  const paidWrites: number[] = []
+  const dispatch = (method: string, path: string) => {
     requests.push({ method, path })
-    if (url.origin !== 'https://watch-dispatch.invalid') throw new Error('Offline dispatch fixture rejects external traffic')
     if (method === 'PUT' && path === '/aigc/storyboard' && options.recorded === false) return Response.json({ code: 200, data: 1 })
     if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') return Response.json({ code: 200, data: { rows: [], total: 0 } })
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
@@ -103,7 +107,7 @@ async function host(options: {
     }
     else if (options.numberedBoards && /^\/aigc\/storyboard\/1\d\d$/u.test(path)) {
       const id = Number(path.split('/').at(-1)), episodeCount = id - 100
-      data = { ...board, id, episodeCount, episodeId: id + 100, storyboardName: `EP${episodeCount}-P1` }
+      data = { ...board, id, episodeCount, episodeId: id + 100, storyboardName: `EP${episodeCount}-${options.loopback ? 'G' : 'P'}1` }
     }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
@@ -114,9 +118,44 @@ async function host(options: {
     else if (path === '/admin/aigc/video/task/list') data = { total: historicalTasks.length, rows: historicalTasks }
     else throw new Error(`Unexpected offline route: ${method} ${path}`)
     return Response.json({ code: 200, data })
-  })
-  resources.restoreTransport = () => { transport.mockRestore() }
-  if (options.nestedProject) await mkdir(project)
+  }
+  let baseUrl = 'https://watch-dispatch.invalid'
+  if (options.loopback) {
+    const serve = async (request: IncomingMessage, response: ServerResponse) => {
+      try {
+        request.setEncoding('utf8')
+        let body = ''
+        for await (const chunk of request) body += String(chunk)
+        if (request.method === 'PUT') {
+          const payload = JSON.parse(body) as { isGenerate?: number; id?: number }
+          if (payload.isGenerate === 1 && payload.id !== undefined) paidWrites.push(payload.id)
+        }
+        const result = dispatch(request.method ?? '', new URL(request.url ?? '/', baseUrl).pathname)
+        response.writeHead(result.status, { 'content-type': 'application/json' }).end(await result.text())
+      } catch (error) {
+        response.writeHead(500).end(String(error))
+      }
+    }
+    const server = createServer((request, response) => { void serve(request, response) })
+    resources.restoreTransport = () => new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error)
+        else resolve()
+      })
+    })
+    await once(server.listen(0, '127.0.0.1'), 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing local Jubian fixture port')
+    baseUrl = 'http://127.0.0.1:' + String(address.port)
+  } else {
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      if (url.origin !== baseUrl) throw new Error('Offline dispatch fixture rejects external traffic')
+      return dispatch(String(init?.method), url.pathname)
+    })
+    resources.restoreTransport = () => { transport.mockRestore() }
+  }
+  if (options.nestedProject) await mkdir(project, { recursive: true })
   await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   if (options.sourceEpisodes) {
     await mkdir(join(project, 'source'))
@@ -131,10 +170,10 @@ async function host(options: {
     { id: 'persistence', name: 'cordis:persistence', config: { root: join(root, 'sessions'), compression: 'none' } },
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
-    { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
+    { id: 'jubian', name: 'cordis:jubian', config: { baseUrl, workspaceSecrets: false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: 2,
+      requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: options.videoBatchMaxItems ?? 2,
       sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
@@ -161,7 +200,7 @@ async function host(options: {
   await current.plugin(WorkspaceRegistry)
   const workspace = await current.workspaceRegistry.create(root)
   await workspace.attachSession(agent.id)
-  if (options.nestedProject) await current.workingDirectory.set(agent, project)
+  if (options.nestedProject && !options.parentSession) await current.workingDirectory.set(agent, project)
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: ledgerRoot })
@@ -187,7 +226,7 @@ async function host(options: {
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, project, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
+  return { ctx: current, root, project, requests, paidWrites, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, ownedFiber, board, model, coordinator }
 }
 
@@ -328,6 +367,9 @@ it('keeps a free preview when its scope cannot be inspected and reports unreadab
   await writeFile(pin, 'unreadable directory')
   const request = { method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
   expect((await f.invoke(request)).value).toMatchObject({ items: [{ status: 'unavailable' }] })
+  const refused = await f.invoke({ ...request, method: 'submit_video' })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused.content)).not.toContain('暂停受阻项的付费操作')
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
 })
 
@@ -399,6 +441,20 @@ it.each([
   expect(f.requests.filter(r => r.method === 'PUT')).toHaveLength(expected.size)
 })
 
+it('submits a parallel episode list after a progress query without filling gaps in the list', async () => {
+  const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, humanRequest: '生成第4集、第7集 并行处理' })
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '目前进度如何？' }] }))
+  await f.agent.whenIdle()
+  for (const episode of [4, 5, 6, 7]) {
+    const prepared = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
+    const plan = prepared.value as typeof f.plan
+    const result = await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })
+    expect(result.isError, `episode ${episode}: ${JSON.stringify(result.content)}`).toBe(episode === 5 || episode === 6)
+  }
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(2)
+})
+
 it('submits each of the fifty explicitly requested source episodes once and leaves episode 51 untouched', async () => {
   const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, sourceEpisodes: 50,
     humanRequest: '按定稿剧本制作第 1 至 50 集并交付' })
@@ -417,6 +473,94 @@ it('submits each of the fifty explicitly requested source episodes once and leav
       expect(written()).toBe(50)
     }
   }
+}, 60_000)
+
+async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
+  const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
+  expect(reply.isError, JSON.stringify(reply.content)).toBe(false)
+  const plan = reply.value as typeof f.plan
+  return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+}
+
+it.each([
+  '提交分镜卡1、201、202、106、107',
+  '提交分镜卡1\r\n提交分镜卡201\r\n提交分镜卡202\r\n提交分镜卡106\r\n提交分镜卡107',
+])('submits only the five cards named in one operator message: %s', async (humanRequest) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true, sharedCanvas: true,
+    videoBatchMaxItems: 5, humanRequest: '先准备预览，不要提交' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const requested = [1, 201, 202, 106, 107]
+  const previews: Array<Awaited<ReturnType<typeof freezeForSubmit>>> = []
+  for (const id of requested) previews.push(await freezeForSubmit(f, id))
+  const unlisted = await freezeForSubmit(f, 2)
+  const submit = (items: typeof previews) => f.invoke({ method: 'submit_video_batch', video_previews: items })
+  const paidWrites = () => f.requests.filter(request => request.method === 'PUT').length
+  expect((await submit(previews)).isError).toBe(true)
+  expect(paidWrites()).toBe(0)
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: humanRequest }] }))
+  await f.agent.whenIdle()
+  const mixed = await submit([...previews.slice(0, 4), unlisted])
+  expect(mixed.isError).toBe(true)
+  expect(paidWrites()).toBe(0)
+  expect(await f.ledger.records()).toHaveLength(0)
+
+  const sent = await submit(previews)
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  expect(sent.value, JSON.stringify(sent.content)).toMatchObject({
+    results: previews.map(item => ({ idempotency_key: item.idempotency_key, put_sent: true })),
+  })
+  expect(paidWrites()).toBe(5)
+  const replay = await submit(previews)
+  expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(paidWrites()).toBe(5)
+  expect((await f.ledger.records()).map(item => item.idempotency_key).sort()).toEqual(previews.map(item => item.idempotency_key).sort())
+  expect(ask).not.toHaveBeenCalled()
+}, 60_000)
+
+it.each([
+  { choice: '提交以上分镜生成视频（计费）', budget: '10', writes: 4 },
+  { choice: '仅保留预览', budget: '10', writes: 0 },
+  { choice: '提交以上分镜生成视频（计费）', budget: '2', writes: 0 },
+])('confirms the four edited cards once, honoring $choice and project budget $budget', async ({ choice, budget, writes }) => {
+  const f = await host({ recorded: false, requireVideoIntent: true, numberedBoards: true,
+    videoBatchMaxItems: 8, humanRequest: '改好的四张卡生成视频' })
+  await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { [f.board.scriptId]: { limit: budget, unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  const ask = vi.fn(async (_input: { questions: readonly { question: string }[] }) => ({ answers: [{ selected: [choice] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const plans: Array<Awaited<ReturnType<typeof freezeForSubmit>>> = []
+  for (const id of [101, 102, 103, 104, 105, 106, 107, 108]) plans.push(await freezeForSubmit(f, id))
+  const submit = (items: typeof plans) => f.invoke({ method: 'submit_video_batch',
+    video_previews: items.map(item => ({ ...item, estimated_cost_cny: '1.00', estimate_basis: 'Fixture price per card' })) })
+  const paidWrites = () => f.requests.filter(request => request.method === 'PUT').length
+  const requested = plans.slice(0, 4)
+  for (const partial of [plans.slice(0, 1), plans.slice(0, 3), plans.slice(0, 5)]) {
+    const blocked = await submit(partial)
+    expect(blocked.isError).toBe(true)
+    expect(JSON.stringify(blocked.content)).toContain('整批')
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(paidWrites()).toBe(0)
+  const first = await submit(requested)
+  if (writes) expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(ask).toHaveBeenCalledTimes(1)
+  const questions = ask.mock.calls[0]![0].questions
+  expect(questions).toHaveLength(1)
+  const message = questions[0]!.question
+  for (const id of [101, 102, 103, 104]) expect(message).toContain(`分镜卡 ${id}`)
+  expect(message).toContain('预估合计 ¥4.00')
+  expect(paidWrites()).toBe(writes)
+  await submit(requested)
+  if (writes) {
+    const mixed = await submit([plans[0]!, plans[4]!])
+    expect(mixed.value).toHaveProperty('next', expect.stringContaining('105'))
+    expect(mixed.value).toMatchObject({ results: [{ put_sent: false }, { put_sent: false, recorded: false }] })
+  }
+  await submit(plans.slice(4))
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(paidWrites()).toBe(writes)
+  for (const preview of requested) expect(JSON.parse(await readFile(preview.preview_path, 'utf8'))).toBeTruthy()
 }, 60_000)
 
 it('authorizes only already prepared original previews in a shared provider canvas', async () => {
@@ -475,6 +619,235 @@ it('submits a scoped human production request once and only reads it after a lat
   expect((await f.invoke({ method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })).isError).toBe(true)
   expect((await f.invoke({ method: 'submit_video', ...item })).isError).toBe(false)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
+})
+
+it('sends one paid write across simultaneous submissions and a later replay of the same preview', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: '只提交第9集看效果' })
+  const submit = () => f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  const attempts = await Promise.all([submit(), submit()])
+  expect(attempts.some(result => !result.isError)).toBe(true)
+  expect(f.paidWrites).toEqual([1])
+  await submit()
+  expect(f.paidWrites).toEqual([1])
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it('checks a managed project after a wording question and submits only the last episode once', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
+  for (const text of ['生成第2集', '我这样说可以吗？谢谢', '到哪一步了？', 'How is it going?']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  for (const id of [101, 102, 103]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+      .toMatchObject({ items: [{ status: id === 102 ? 'covered' : 'not_covered' }], put_sent: false })
+    await fixture.invoke({ method: 'submit_video', ...item })
+    await fixture.invoke({ method: 'submit_video', ...item })
+  }
+  expect(fixture.paidWrites).toEqual([102])
+})
+
+it('binds a fresh episode order to its only direct project without requiring a prompt', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: true, parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
+  const prepare = async (id: number) => {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const first = await prepare(101), other = await prepare(102)
+  const inspect = await fixture.invoke({ method: 'check_video_scope', ...first })
+  expect(inspect.value).toMatchObject({ items: [{ status: 'covered', episode: 1 }], put_sent: false })
+  expect((await fixture.invoke({ method: 'submit_video', ...other })).isError).toBe(true)
+  expect((await fixture.invoke({ method: 'submit_video', ...first })).isError).toBe(false)
+  const canonicalProject = await realpath(fixture.project)
+  expect(fixture.ctx.workspaceRegistry.list().map(item => item.path)).toContain(canonicalProject)
+  expect(fixture.paidWrites).toEqual([101])
+})
+
+it.each(['choose', 'cancel'])('asks once about a parent workspace with two projects: %s', async (choice) => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: true, parentSession: true,
+    loopback: true, numberedBoards: true })
+  await mkdir(join(fixture.root, 'other'))
+  await writeFile(join(fixture.root, 'other', 'project_config.json'), JSON.stringify({ jubian_script_id: 7000 }))
+  const ask = vi.fn(async () => ({ answers: [{ selected: choice === 'choose' ? ['current-project · 2708'] : [] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '生成第1到2集' }] }))
+  await fixture.agent.whenIdle()
+  for (const id of [101, 102]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    if (id === 101) {
+      expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+        .toMatchObject({ items: [{ status: 'needs_confirmation' }], put_sent: false })
+      expect(ask).not.toHaveBeenCalled()
+    }
+    const result = await fixture.invoke({ method: 'submit_video', ...item })
+    expect(result.isError, JSON.stringify(result.content)).toBe(choice === 'cancel')
+  }
+  expect(ask).toHaveBeenCalledOnce()
+  expect(fixture.paidWrites).toEqual(choice === 'choose' ? [101, 102] : [])
+})
+
+it('limits a replication trial before confirmation, then resumes only the new unattended order', async () => {
+  const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
+    humanRequest: '1:1复刻第4-7集，先生成第4集看效果' })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const [four, five, seven, eight] = await Promise.all([104, 105, 107, 108].map(id => freezeForSubmit(fixture, id)))
+  const submit = (...previews: (typeof four)[]) => fixture.invoke({ method: 'submit_video_batch', video_previews: previews })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  expect((await submit(four, five, seven)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect((await submit(four)).isError).toBe(false)
+  await say('继续')
+  expect((await submit(five)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([104])
+  await say('无人值守生成第5到7集')
+  expect((await submit(five, eight)).isError).toBe(true)
+  expect((await submit(five, seven)).isError).toBe(false)
+  expect(fixture.paidWrites.sort((left, right) => left - right)).toEqual([104, 105, 107])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('checks a model-selected batch against the original language and pauses after a human changes to edits', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
+    humanRequest: '给我把6到15集都跑一遍' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const prepare = async (episode: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id: 100 + episode, project_dir: f.root })
+    const plan = result.value as typeof f.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+  }
+  const [six, eleven, fifteen, sixteen] = await Promise.all([6, 11, 15, 16].map(prepare))
+  const batch = (...video_previews: (typeof six)[]) => f.invoke({ method: 'submit_video_batch', video_previews })
+  expect((await batch(six, sixteen)).isError).toBe(true)
+  expect(f.paidWrites).toEqual([])
+  expect((await batch(six, fifteen)).isError).toBe(false)
+  await say('Render episode 11 only.')
+  expect((await batch(sixteen)).isError).toBe(true)
+  expect((await batch(eleven)).isError).toBe(false)
+  await say('第16話を生成してください')
+  expect((await f.invoke({ method: 'check_video_scope', ...sixteen })).value)
+    .toMatchObject({ put_sent: false, items: [{ episode: 16, status: 'covered' }] })
+  await say('接下来只更新第16集视频包')
+  expect((await batch(sixteen)).isError).toBe(true)
+  expect((await f.invoke({ method: 'submit_video', ...eleven })).isError).toBe(false)
+  expect(f.paidWrites.slice(0, 2).sort((a, b) => a - b)).toEqual([106, 115])
+  expect(f.paidWrites.slice(2)).toEqual([111])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('discards a proposal if the operator switches to edits while reading the previews', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const original = nativeVideo.readVideoBatchPreviews
+  const read = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockImplementationOnce(async (...args) => {
+    const items = await original(...args)
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '只改卡，不生成' }] }))
+    await f.agent.whenIdle()
+    return items
+  })
+  try {
+    const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+    expect(read).toHaveBeenCalled()
+    expect(result.isError).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+    expect(f.paidWrites).toEqual([])
+    expect(await f.ledger.records()).toHaveLength(0)
+  } finally { read.mockRestore() }
+})
+
+it('confirms the entire named episode once from the parent and never orders the next episode', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '你接着把2集这一集处理完' })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const id of [103, 102]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+      .toMatchObject({ items: [{ status: id === 102 ? 'needs_confirmation' : 'not_covered' }], put_sent: false })
+    expect(ask).not.toHaveBeenCalled()
+    await fixture.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  }
+  expect(ask).toHaveBeenCalledOnce()
+  expect(fixture.paidWrites).toEqual([102])
+})
+
+it('offers one actual batch for an unverified translation and never repeats the question on refusal', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const inspect = () => f.invoke({ method: 'check_video_scope', ...item })
+  const submit = () => f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect((await inspect()).value).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }] })
+  expect(ask).not.toHaveBeenCalled()
+  const declined = await Promise.all([submit(), submit()])
+  expect(declined.every(result => result.isError)).toBe(true)
+  expect((await inspect()).value).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect((await submit()).isError).toBe(true)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.paidWrites).toEqual([])
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧' }] }))
+  await f.agent.whenIdle()
+  ask.mockResolvedValueOnce({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] })
+  expect((await submit()).isError).toBe(false)
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Genera el episodio 9, por favor.' }] }))
+  await f.agent.whenIdle()
+  expect((await submit()).isError).toBe(false)
+  expect(ask).toHaveBeenCalledTimes(2)
+  expect(f.paidWrites).toEqual([1])
+})
+
+it('delivers real HTTP requests only for the user’s episode range and recovers submitted orders without resending', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
+    humanRequest: '先生成第11集看看效果' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const planFor = async (storyboardId: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
+    expect(result.isError).toBe(false)
+    const plan = result.value as typeof f.plan
+    return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  }
+  const ep11 = await planFor(111), ep12 = await planFor(112), ep13 = await planFor(113)
+  const submit = (plan: typeof ep11) => f.invoke({ method: 'submit_video', ...plan })
+  const say = async (text: string) => {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+  }
+  expect((await submit(ep12)).isError).toBe(true)
+  expect((await submit(ep11)).isError).toBe(false)
+  expect(f.paidWrites).toEqual([111])
+  await say('直接生成第6-12集')
+  const ep6 = await planFor(106)
+  const batch = (video_previews: (typeof ep11)[]) => f.invoke({ method: 'submit_video_batch', video_previews })
+  expect((await batch([ep6, ep13])).isError).toBe(true)
+  expect(f.paidWrites).toEqual([111])
+  expect((await batch([ep6, ep12])).isError).toBe(false)
+  await say('提交不了就继续从12集开始往下更新视频包')
+  expect((await submit(ep13)).isError).toBe(true)
+  expect((await submit(ep11)).isError).toBe(false)
+  expect(f.paidWrites[0]).toBe(111)
+  expect(f.paidWrites.slice(1).sort((a, b) => a - b)).toEqual([106, 112])
+  expect(ask).not.toHaveBeenCalled()
 })
 
 it.each(['submit_video', 'submit_video_batch', 'generate'])('submits only the named final-script episode once through %s', async (method) => {

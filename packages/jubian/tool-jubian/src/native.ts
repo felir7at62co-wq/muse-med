@@ -154,7 +154,11 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
 export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode' | 'pack'> {
   const title = typeof name === 'string'
     ? /^EP(\d+)[-_]P(\d+)$/iu.exec(name) ?? /^第(\d+)集[-_ ]?(?:分镜|第)(\d+)镜?$/u.exec(name) : null
-  return title ? { episode: Number(title[1]), pack: Number(title[2]) } : { episode: null }
+  const group = typeof name === 'string' ? /^EP(\d+)[-_]G\d+$/iu.exec(name) : null
+  // Group titles identify the episode. They do not satisfy a P-pack or shot-specific grant.
+  const episode = Number(title?.[1] ?? group?.[1])
+  if (!Number.isSafeInteger(episode) || episode < 1) return { episode: null }
+  return title ? { episode, pack: Number(title[2]) } : { episode }
 }
 
 /** Read the addressed video job identity from a validated frozen preview.
@@ -170,7 +174,8 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   }
   const config = typeof preview.payload.modelConfig === 'string' ? object(JSON.parse(preview.payload.modelConfig)) : {}
   const model = typeof config.modelId === 'string' && typeof config.resolution === 'string'
-    ? { modelId: config.modelId, resolution: config.resolution } : undefined
+    ? { modelId: config.modelId, resolution: config.resolution,
+      ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
     storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName), ...(model ? { model } : {}) }
 }
@@ -1311,7 +1316,11 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
     async (payload): Promise<JubianResponse> => {
       let response: JubianResponse
       if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
-      await beforeSend?.(key)
+      if (beforeSend) {
+        await beforeSend(key)
+        // The operator may stop or narrow the order while the watch fence is being persisted.
+        if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
+      }
       state.sent = true
       try {
         response = await client.request({ method: 'PUT', path: '/aigc/storyboard',
@@ -1544,14 +1553,21 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>,
   assertIntent?: AssertVideoPaymentIntent): Promise<Map<string, VoiceWait>> {
-  const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
-    if (await ledger.find(key) !== undefined) return
+  const fresh: FrozenBatchItem[] = []
+  const targets: VideoPaymentTarget[] = []
+  for (const { previewPath, key } of packs) {
+    if (await ledger.find(key) !== undefined) continue
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
-    await assertIntent?.(paymentTarget(item.preview_path, item.preview, previewPath))
     await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
-    return item
-  }))
-  return planFreshVideoVoices(ledger, fresh.filter(item => item !== undefined))
+    const preview = item.preview
+    await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), preview.storyboardId,
+      String(object(JSON.parse(String(preview.payload.modelConfig))).prompt),
+      () => nativeEpisodeScope(preview.payload).episodeCount, preview)
+    if (assertIntent) targets.push(paymentTarget(item.preview_path, preview, previewPath))
+    fresh.push(item)
+  }
+  if (assertIntent) for (const target of targets) await assertIntent(target)
+  return planFreshVideoVoices(ledger, fresh)
 }
 
 async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {
@@ -1594,8 +1610,12 @@ Promise<{ response_sha256: string | null
   let errorDetail: { code: string; message: string } | null = null
   let putSent = false
   try {
-    assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
-    await beforeSend?.(item.idempotency_key)
+    const target = assertIntent && paymentTarget(item.preview_path, item.preview)
+    if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
+    if (beforeSend) {
+      await beforeSend(item.idempotency_key)
+      if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
+    }
     putSent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }

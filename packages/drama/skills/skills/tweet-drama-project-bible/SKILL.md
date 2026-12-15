@@ -90,6 +90,8 @@ characters 用稳定 character_id 记录角色姓名、aliases 和实际 asset_i
 
 package_bindings 把稳定 package_id 映射到实际 storyboard_id，可附真实 episode_id。package_id 表示视频包身份，内容或提示词修改后仍使用原 ID，不用内容哈希取代身份。先读取绑定和实时分镜，再通过 `jubian_storyboard edit_preview`/`edit_apply` 在原分镜上预览并应用已确认修改，避免复制新项目或重复建包。已有任务保持原 task ID；结果未知时继续查原任务，确认失败并查清费用后才评估重新生成。
 
-多包修改先发现并读取当前 `edit_batch_preview` 字段说明，汇总同一轮的分镜身份与影响，再使用返回的预览应用修改；错误的 episode_id 或 duration 可在原卡上修正。删除明确属于本轮范围的坏卡时，先用 `delete_preview` 回读每个目标的任务与费用，再用 `delete_apply` 应用完整已检查范围；读取当前工具 schema 取得具体授权理由、检查清单与指纹字段，不凭名称猜调用参数。未决任务和已有付费结果需要保留身份与费用证据，删卡不代表任务取消或费用退回。
+多包原卡修改用 `jubian_storyboard edit_batch_preview`，传绑定的 `project_dir`、`script_id` 和 `edits`。每项只给 `storyboard_id` 与需要改的 `changes`，如 `prompt`、`episode_id`、`duration`。批次过长就按分集拆分。若当前提供 `run_code`，可用 `tools.read` 读取本地变更清单，组装同样的 `edits`，调用 `tools.jubian_storyboard` 并返回预览供下一轮核对。检查 `before/after` 后，调用 `edit_apply` 并传原 `preview_path` 和 `idempotency_key=fingerprint`。工具强制免费保存，以 `verified_readback` 核对每项。遇到 `needs_reselect` 先用 `select_assets` 更新引用。成套分镜脚本沿用 `muse_production preview` 和复核后的免费 `apply`；统一的模型或画质修改用 `jubian_model preview` 与 `apply`。保留分镜 ID，勿将整卡 JSON 或旧生成标记传给供应商。
+
+删除明确属于本轮范围的坏卡时，先用 `delete_preview` 回读每个目标的任务与费用，再用 `delete_apply` 应用完整已检查范围；读取当前工具 schema 取得具体授权理由、检查清单与指纹字段，不凭名称猜调用参数。未决任务和已有付费结果需要保留身份与费用证据，删卡不代表任务取消或费用退回。
 
 completed_tasks 只追加真实已完成任务引用；工具保留旧任务、稳定映射与 history，不把参数修改写成历史任务失效或删除。affected_stages 是复核与重建范围建议；由流程状态 writer 标记真正受影响的下游 stale，保留输入未变的成功结果，不能批量抹掉已完成记录。角色、风格或脚本改变后先复核受影响镜头及相邻衔接，生成后继续实际视觉和听音 QA。所有非 Minimal 组合继续使用现有云 ASR；版本记录不替代真实音频的说话人与字幕校验。

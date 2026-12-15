@@ -17,12 +17,18 @@ import { configurationFixture } from '../../../settings/settings/tests/configura
 import * as Jubian from '../src/index.ts'
 
 /** Read the last tool response as the model receives it. */
-function lastResult(options: GenerateOptions): { fingerprint: string; preview_path: string } {
+function lastPreview(options: GenerateOptions): { preview_path: string; idempotency_key: string } {
   const message = options.messages.filter(message => message.role === 'tool').at(-1)
   const text = message?.content.filter(part => part.type === 'text').map(part => part.text).join('')
   if (!text) throw new Error('Missing model-visible tool result')
-  const result = JSON.parse(text) as { fingerprint: string; preview_path: string }
-  return { fingerprint: result.fingerprint, preview_path: result.preview_path }
+  const { fingerprint, preview_path, idempotencyKey } = JSON.parse(text) as {
+    fingerprint?: string
+    preview_path: string
+    idempotencyKey?: string
+  }
+  const idempotency_key = fingerprint ?? idempotencyKey
+  if (!idempotency_key) throw new Error('Missing preview key in model-visible tool result')
+  return { preview_path, idempotency_key }
 }
 
 it('keeps dirty previews actionable, reports saved prompt findings and clears them after a verified free edit', async () => {
@@ -36,7 +42,7 @@ it('keeps dirty previews actionable, reports saved prompt findings and clears th
     ratio: '9:16', resolution: '720p', prompt: '@[主角](lead)', materialList: [] }
   const url = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
   const boards = new Map([1, 2].map(id => [id, { id, scriptId: 2708, storyboardName: `EP01-P${id}`,
-    isGenerate: 0, modelConfig: JSON.stringify(config), storyboardMaterialList: [{
+    isGenerate: 1, modelConfig: JSON.stringify(config), storyboardMaterialList: [{
       assetId: 'lead-id', materialAssetId: 81285, fileName: '主角', materialKey: 'lead', materialType: 'image',
       materialUrl: url, sortOrder: 1 }] }]))
   const writes: Record<string, unknown>[] = []
@@ -59,7 +65,7 @@ it('keeps dirty previews actionable, reports saved prompt findings and clears th
     return new Response(JSON.stringify({ code: 200, data }))
   })
   try {
-    await ctx.loader.create({ name: 'cordis:jubian', config: { ledgerRoot: join(home, 'ledger'), workspaceSecrets: false,
+    await ctx.loader.create({ name: 'cordis:jubian', config: { ledgerRoot: join(home, 'ledger'), workspaceSecrets: false, requireVideoIntent: true,
       promptRiskReview: { terms: ['国旗', '国徽'], contextChars: 8 } } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
@@ -73,12 +79,13 @@ it('keeps dirty previews actionable, reports saved prompt findings and clears th
         project_dir: home, edits: [{ storyboard_id: 1, changes: { prompt: dirty } },
           { storyboard_id: 2, changes: { prompt: '@[主角](lead)说：“国旗。”' } }] }),
       options => toolCallResponse('save-dirty', 'jubian_storyboard', { method: 'edit_apply', script_id: 2708,
-        project_dir: home, ...lastResult(options), idempotency_key: lastResult(options).fingerprint }),
+        project_dir: home, ...lastPreview(options) }),
       toolCallResponse('prepare-dirty', 'jubian_storyboard', { method: 'prepare_video', storyboard_id: 1, project_dir: home }),
+      options => toolCallResponse('check-scope', 'jubian_storyboard', { method: 'check_video_scope', ...lastPreview(options) }),
       toolCallResponse('correct-preview', 'jubian_storyboard', { method: 'edit_preview', script_id: 2708,
         project_dir: home, storyboard_id: 1, changes: { prompt: clean } }),
       options => toolCallResponse('save-corrected', 'jubian_storyboard', { method: 'edit_apply', script_id: 2708,
-        project_dir: home, ...lastResult(options), idempotency_key: lastResult(options).fingerprint }),
+        project_dir: home, ...lastPreview(options) }),
       toolCallResponse('prepare-corrected', 'jubian_storyboard', { method: 'prepare_video', storyboard_id: 1, project_dir: home }),
       toolCallResponse('readback', 'jubian_storyboard', { method: 'get', storyboard_id: 1 }),
       textResponse('已修正描述并回读；原台词需对照来源保留。'),
@@ -88,8 +95,10 @@ it('keeps dirty previews actionable, reports saved prompt findings and clears th
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '检查并修正视频卡提示词，不生成视频。' }] }))
     await agent.whenIdle()
     const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
-    expect(results).toHaveLength(7)
-    for (const result of results) expect(result.data.message.isError).toBeFalsy()
+    expect(results).toHaveLength(8)
+    for (const result of results) {
+      expect(result.data.message.isError, JSON.stringify(result.data.message.content)).toBeFalsy()
+    }
     const values = results.map(result => JSON.parse(result.data.message.content.filter(part => part.type === 'text').map(part => part.text).join('')) as {
       status: string
       next?: string
@@ -100,14 +109,17 @@ it('keeps dirty previews actionable, reports saved prompt findings and clears th
     expect(values[1]).toMatchObject({ status: 'applied', items: [{ verified_readback: true }, { verified_readback: true }] })
     expect(values[2]).toMatchObject({ status: 'prepared', prompt_risk_review: { total_matches: 2 } })
     expect(values[2]?.next).toContain('不沿用此前制作授权进入付费提交')
-    expect(values[4]).toMatchObject({ status: 'applied', items: [{ verified_readback: true }] })
-    expect(values[5]).toMatchObject({ status: 'prepared', prompt_risk_review: { total_matches: 0 } })
-    expect(values[6]?.storyboard?.model_config.prompt).toBe(clean)
+    expect(values[3]).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+    expect(values[3]?.next).toContain('不得用终端、脚本、浏览器或供应商 API 代交')
+    expect(values[5]).toMatchObject({ status: 'applied', items: [{ verified_readback: true }] })
+    expect(values[6]).toMatchObject({ status: 'prepared', prompt_risk_review: { total_matches: 0 } })
+    expect(values[7]?.storyboard?.model_config.prompt).toBe(clean)
     expect(values.filter(value => value.prompt_risk_review).map(value => ({ status: value.status, review: value.prompt_risk_review })))
       .toMatchSnapshot('advisory findings before and after readback')
     expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('prompt_risk_review')
     expect(JSON.stringify(adapter.requests[3]!.messages)).toContain('不凭引号认定原台词')
     expect(JSON.stringify(adapter.requests[3]!.messages)).toContain('用户最新请求若为只预览或先看，到此展示结果')
+    expect(JSON.stringify(adapter.requests[4]!.messages)).toContain('不得用终端、脚本、浏览器或供应商 API 代交')
     expect(boards.get(2)?.modelConfig).toContain('国旗')
     expect(writes).toHaveLength(3)
   } finally { try { await ctx.fiber.dispose() } finally { transport.mockRestore() } }

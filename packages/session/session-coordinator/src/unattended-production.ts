@@ -5,7 +5,7 @@ const invocation = /^(?:请|帮我|麻烦你)?\s*(?:从主会话|在主会话(?:
 const unattendedTask = /^(?:一个|一次|一项)?\s*无人值守(?:制作任务|做剧任务|制作)(?=$|[\s，、。；：,.;:!！])/u
 const qualification = /^(?:但是?|不过)?\s*请?\s*先?\s*/u
 const postpone = /^(?:不(?:要|用|必)|别)\s*(?:真的?)?\s*(?:派发|启动|开始|进入无人值守|自动)(?:本任务|这项任务|无人值守)?(?:制作)?$/u
-const previewOnly = /^(?:只|仅)(?:做)?(?:预览|查看|分析|讨论|确认方案|检查|核对|准备)/u
+const previewOnly = /^(?:只|仅)(?:做|看|给我|给)?(?:预览|查看|分析|讨论|确认方案|检查|核对|准备|报价|估价|预算|方案)/u
 const scopedLead = /^(?:按|照|用|使用)\S/u
 const unattendedAction = /^(?:请|帮我|麻烦你)?\s*(?:(?:按|照|用|使用)[^“”‘’"'。！？；,，\n]{1,70}\s*)?无人值守\s*(?:生成|制作|做完|跑完|完成)/u
 const productionTarget = /^\s*(?:这(?:部|个)|整(?:部|剧)|《[^》]{1,100}》)/u
@@ -45,7 +45,7 @@ export function requestsUnattendedProduction(message: UserMessage): boolean {
   const target = run === null ? '' : runClause.slice(run[0].length)
   const natural = run !== null && !directPreparation.test(text)
     && (productionTarget.test(target) || episodeTarget.test(target) || configuredEpisodes.test(first) && target.length === 0)
-  if (!direct && !natural) return false
+  if ((!direct && !natural) || /[？?]/u.test(text)) return false
   return !clauses.some((clause) => {
     const scope = clause.trim().replace(qualification, '')
     return postpone.test(scope) || previewOnly.test(scope) || noOrders.test(scope)
