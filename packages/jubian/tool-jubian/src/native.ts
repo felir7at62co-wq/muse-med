@@ -1553,14 +1553,21 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>,
   assertIntent?: AssertVideoPaymentIntent): Promise<Map<string, VoiceWait>> {
-  const fresh = await Promise.all(packs.map(async ({ previewPath, key }) => {
-    if (await ledger.find(key) !== undefined) return
+  const fresh: FrozenBatchItem[] = []
+  const targets: VideoPaymentTarget[] = []
+  for (const { previewPath, key } of packs) {
+    if (await ledger.find(key) !== undefined) continue
     const item = await batchPreview({ preview_path: previewPath, idempotency_key: key })
-    await assertIntent?.(paymentTarget(item.preview_path, item.preview, previewPath))
     await assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)
-    return item
-  }))
-  return planFreshVideoVoices(ledger, fresh.filter(item => item !== undefined))
+    const preview = item.preview
+    await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), preview.storyboardId,
+      String(object(JSON.parse(String(preview.payload.modelConfig))).prompt),
+      () => nativeEpisodeScope(preview.payload).episodeCount, preview)
+    if (assertIntent) targets.push(paymentTarget(item.preview_path, preview, previewPath))
+    fresh.push(item)
+  }
+  if (assertIntent) for (const target of targets) await assertIntent(target)
+  return planFreshVideoVoices(ledger, fresh)
 }
 
 async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {

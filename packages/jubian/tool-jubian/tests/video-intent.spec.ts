@@ -86,6 +86,14 @@ it('keeps only the original payment scope across neutral clauses, not mixed or u
   expect(paidVideoIntent.apply(current, input(['收到', '停止'])).grant).toBeNull()
 })
 
+it('pins one project under concurrent requests and refuses a later rebind', async () => {
+  const root = await ledger()
+  const current = projection(state('生成第8集'))
+  const pay = (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, current, operator, target, root)
+  await Promise.all(Array.from({ length: 8 }, () => pay(board)))
+  await expect(pay({ ...board, scriptId: 123 })).rejects.toThrow('项目绑定已改变')
+})
+
 it('explains an interrupted order without allowing a generic continuation to revive it', async () => {
   const held = state('继续', state('请等我确认后再操作', state('生成第8集')))
   await expect(assertPaidVideoIntent(ctx, projection(held), operator, board, directory)).rejects.toThrow('已停止沿用')

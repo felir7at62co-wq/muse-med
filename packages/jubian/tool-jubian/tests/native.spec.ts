@@ -994,6 +994,8 @@ describe('prepare_video', () => {
       : submitVideoBatchMethod(clientFor(provider), ledger, { items: [item] }, { concurrency: 2, maxItems: 10 })
     const detail: unknown = expect.stringContaining('ASSET_REFERENCE_UNSETTLED: 分镜 916953 有未处理的资产提醒：玉佩')
     await expect(submit).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
+    await expect(assertNewNativeDispatchAllowed(ledger, [{ previewPath: item.preview_path, key: item.idempotency_key }]))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
     expect(putCalls(provider)).toEqual([])
     expect(await ledger.records()).toEqual([])
   })

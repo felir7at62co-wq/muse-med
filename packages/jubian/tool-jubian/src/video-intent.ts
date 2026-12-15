@@ -967,8 +967,9 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         }
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-        if (persist) await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
+        return false
       }
+      return true
     }
     if (!persist) {
       // Windows may report ENOENT for a child of a regular file. A damaged ledger is not a new binding.
@@ -976,8 +977,11 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       await checkBinding()
       return
     }
+    if (await checkBinding()) return
     await mkdir(folder, { recursive: true })
-    await withFileLock(path, checkBinding)
+    await withFileLock(path, async () => {
+      if (!await checkBinding()) await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
+    }, { signal })
   }
   if (agent && projection) {
     const scopes = () => {

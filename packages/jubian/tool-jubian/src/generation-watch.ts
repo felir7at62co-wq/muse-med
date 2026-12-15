@@ -150,7 +150,7 @@ export class GenerationWatchRuntime {
       if (overlapping) {
         if (overlapping.sessionId !== sessionId) throw new GenerationWatchOwnershipConflict()
         await this.options.store.claimOwnership(overlapping, this.controller.signal)
-        if (!await this.allRecorded(keys)) throw new Error('A different generation watch owns part of this request.')
+        if (!await this.allRecorded(keys)) throw new GenerationWatchOwnershipConflict('A different generation watch owns part of this request.')
         this.dispatching.delete(id)
         return { id: overlapping.id, initial: false }
       }

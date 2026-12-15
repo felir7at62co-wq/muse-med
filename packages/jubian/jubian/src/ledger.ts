@@ -9,7 +9,7 @@
  * never sends a second request.
  */
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { withLedgerQueue } from './claim-queue.ts'
 /** Per-process suffix for record identities created in the same millisecond. */
 let recordCounter = 0
@@ -436,7 +436,11 @@ export class JubianLedger {
   private async journalRows(file: string): Promise<Record<string, unknown>[]> {
     const retained = dirname(file) === join(this.root, 'video-reservations')
     return (await readFile(file, 'utf8')).split('\n').filter(line => line.trim()).map((line) => {
-      const row = JSON.parse(line) as Record<string, unknown>
+      let row: Record<string, unknown>
+      try { row = JSON.parse(line) as Record<string, unknown> }
+      catch {
+        throw new Error(`剧变本地账本无法解析（${basename(file).slice(0, 12)}）。暂停付费提交，请保留原文件，按原任务核对平台记录，勿删除账本或换键重试。`)
+      }
       // Only an intent read from the reservation file may carry this flag.
       row.retained_video_reservation = retained
       return row

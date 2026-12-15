@@ -10,6 +10,15 @@ beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'jubian-ledger-')) 
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
 describe('JubianLedger', () => {
+  it('stops on a zero-filled journal without discarding original evidence', async () => {
+    const ledger = new JubianLedger({ root })
+    const path = join(root, '2026-09-01.ndjson')
+    const damaged = Buffer.alloc(32)
+    await writeFile(path, damaged)
+    await expect(ledger.records()).rejects.toThrow('暂停付费提交')
+    expect(await readFile(path)).toEqual(damaged)
+  })
+
   it('refuses a prepared intent under another key without recording it', async () => {
     const ledger = new JubianLedger({ root })
     await expect(ledger.beginChecked('claimed', async () => ({ idempotencyKey: 'different',
