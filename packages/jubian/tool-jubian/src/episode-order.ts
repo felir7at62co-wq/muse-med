@@ -14,9 +14,9 @@ const japanese = /第?\d+話(?:から第?\d+話まで)?/u
 
 // Consume the entire remainder as independent action, politeness, mode and delivery tokens.
 // Never discard an unknown modifier, second action, quote, price or negative condition.
-const actionWord = /提交生成|提交视频生成|生成|制作|做成成片|做完|做|出个片|出个|出1个|出片|跑完|跑|提交|生出来|\b(?:generate|render|produce)\b/iyu
+const actionWord = /提交生成|提交视频生成|生成(?:出来|完)?|制作|做成成片|做完|做|出个片|出个|出1个|出片|跑完|跑|提交|生出来|\b(?:generate|render|produce)\b/iyu
 const modifier = new RegExp([
-  /麻烦你|麻烦|请你|请|帮我|替我|给我|把|将|你|就|现在|开始|继续|直接|自动|无人值守|全自动|批量/.source,
+  /麻烦你|麻烦|请你|请|帮我|替我|给我|把|将|你|就|现在|开始|继续|接着|直接|自动|无人值守|全自动|批量/.source,
   /先|只|仅|都|全部|全都|1起|连续|统统|的?视频|的?成片|1下|1遍|吧|呀|啊|を|してください|して下さい|お願いします/.source,
   /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
 ].join('|'), 'iyu')
@@ -48,6 +48,9 @@ function isOrder(prefix: string, suffix: string): boolean {
 export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'authorize'): Selection | undefined {
   if (text.length > 4096) return
   const order = text.trim().replace(/\s+/gu, ' ').replace(/[。.!！]$/u, '')
+    .replace(/^([^\d第]*)(?:第\s*)?(\d+)\s*集\s*这1?集(?!.*\d+\s*集)/u, '$1第$2集')
+    .replace(/,\s*(?:后面|其余集|其他集)(?:等我说|等我确认|先?(?:别|不要)生成)$/u, '')
+    .replace(/,\s*(?:别|不要)生成后面的(?:集数)?$/u, '')
     .replace(/[,，]\s*(?:(?:后面|其他集|其余集)先?(?:(?:别|不要)动|只更新视频包)|别1集1集问我|不用逐集确认)$/u, '')
     .replace(/,?\s*并行处理$/u, '')
     .replace(/^(?:按原片节奏|(?:按原片)?1:1复刻)(?=生成第)/u, '')

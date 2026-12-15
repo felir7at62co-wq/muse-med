@@ -25,6 +25,18 @@ const manifest = { items: [
 ] }
 
 describe('reviewAssetReferences', () => {
+  it('distinguishes numbered scene references from timings, frame numbers and camera angles', async () => {
+    const root = await project({ items: [
+      { type: 'scene', name: '全剧｜场景｜12 车站', aliases: ['12', '18', '20', '车站'] },
+    ] })
+    for (const text of ['总时长12秒。5.2–12.9秒', '镜头12，旋转180度，20.3秒', '场景120', '场景12秒', '第12帧']) {
+      await expect(assertAssetReferencesSettled(root, 7, text, () => 12)).resolves.toBeUndefined()
+    }
+    for (const text of ['场景12', '布景编号 12', '18号场景', '场地：２０', '穿过车站', '12秒后切换到场景12']) {
+      await expect(assertAssetReferencesSettled(root, 7, text, () => 12)).rejects.toThrow('未处理的资产提醒')
+    }
+  })
+
   it('lists registered assets named without a mention and scenes from other episodes', async () => {
     const root = await project(manifest)
     const review = await reviewAssetReferences(root,
@@ -82,6 +94,32 @@ describe('assertAssetReferencesSettled', () => {
     jubian_asset_id: id, episodes, ...extra,
   })
   const mention = '@[门厅](hall)'
+
+  it('accepts qualified labels only for the actual same-project official asset of that type', async () => {
+    const row = { type: 'character', name: '宫正明', official: true, jubian_asset_id: 25 }
+    const root = await project({ script_id: 7241, items: [row] })
+    const prompt = '@[全剧｜角色｜宫正明](hall) 宫正明坐下。'
+    await expect(assertAssetReferencesSettled(root, 7, prompt, () => 53, selected(25))).resolves.toBeUndefined()
+    const review = { status: 'review', unmentioned: [{ name: '宫正明' }] }
+    expect(await reviewAssetReferences(root, prompt, () => 53, selected(99))).toMatchObject(review)
+    expect(await reviewAssetReferences(root, prompt.replace('(hall)', '(elsewhere)'), () => 53, selected(25))).toMatchObject(review)
+    expect(await reviewAssetReferences(root, prompt.replace('｜角色｜', '｜道具｜'), () => 53, selected(25))).toMatchObject(review)
+    expect(await reviewAssetReferences(root, prompt, () => 53)).toMatchObject(review)
+    expect(await reviewAssetReferences(await project({ items: [row] }), prompt, () => 53, selected(25))).toMatchObject(review)
+    expect(await reviewAssetReferences(await project({ script_id: 7241, items: [{ ...row, official: false }] }),
+      prompt, () => 53, selected(25))).toMatchObject(review)
+  })
+
+  it('continues to block a qualified label bound to a confirmed same-name scene from another episode', async () => {
+    const root = await project({ script_id: 7241, items: [scene(11, ['1-3']), scene(12, ['4-50'])] })
+    const prompt = '@[全剧｜场景｜门厅](hall) 走入门厅。'
+    await notes(root, { 7: { 门厅: '旧说明不能替代场景身份' } })
+    expect(await reviewAssetReferences(root, prompt, () => 4, selected(11))).toMatchObject({ status: 'review',
+      off_episode: [{ bound_asset_id: 11, candidate_asset_ids: [12] }] })
+    const detail: unknown = expect.stringContaining('ASSET_REFERENCE_ID_CONFLICT')
+    await expect(assertAssetReferencesSettled(root, 7, prompt, () => 4, selected(11))).rejects.toMatchObject({ detail })
+    await expect(assertAssetReferencesSettled(root, 7, prompt, () => 4, selected(12))).resolves.toBeUndefined()
+  })
 
   it('uses the selected parent for same-name scenes and only resumes the repaired card', async () => {
     const root = await project({ script_id: 7241, jubian_script_id: 7241, items: [

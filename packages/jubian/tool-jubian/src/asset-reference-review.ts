@@ -54,6 +54,7 @@ export interface AssetReferenceReview {
 }
 
 interface Entry {
+  readonly officialParent?: number
   readonly confirmedParent?: number
   readonly group: string
   readonly name: string
@@ -64,6 +65,8 @@ interface Entry {
 }
 
 const MENTION = /@\[([^\]]+)\]\(([^()\s]+)\)/gu
+const QUALIFIED_LABEL = /^全剧｜(角色|场景|道具)｜([^｜]+)$/u
+const QUALIFIED_TYPES = new Map([['角色', 'character'], ['场景', 'scene'], ['道具', 'prop']])
 /** Ignore one-character names: they match ordinary words far too often. */
 const MIN_NAME_LENGTH = 2
 
@@ -89,10 +92,12 @@ function entries(document: unknown, evidence?: CardEvidence): Entry[] | 'project
       ? row.episodes.filter((episode): episode is number | string => typeof episode === 'number' || typeof episode === 'string')
       : []
     const group = typeof row.character_id === 'string' && row.character_id !== '' ? `character:${row.character_id}` : `${row.type}:${baseName(row.name)}`
-    const confirmed = evidence && projects.length > 0 && row.official === true && row.asset_confirmation === 'verified'
-      && row.review === 'approved' && typeof row.jubian_asset_id === 'number' && Number.isSafeInteger(row.jubian_asset_id)
+    const officialParent = evidence && projects.length > 0 && row.official === true
+      && typeof row.jubian_asset_id === 'number' && Number.isSafeInteger(row.jubian_asset_id)
       && row.jubian_asset_id > 0 ? row.jubian_asset_id : undefined
+    const confirmed = row.asset_confirmation === 'verified' && row.review === 'approved' ? officialParent : undefined
     return names.length === 0 ? [] : [{ group, name: row.name, type: row.type, names, episodes,
+      ...(officialParent === undefined ? {} : { officialParent }),
       ...(confirmed === undefined ? {} : { confirmedParent: confirmed }) }]
   })
 }
@@ -129,19 +134,38 @@ export async function reviewAssetReferences(projectRoot: string, prompt: string,
   const mentions = [...prompt.matchAll(MENTION)]
   const mentioned = mentions.map(match => String(match[1]).trim())
   const text = prompt.replace(MENTION, ' ')
+  const sceneNumbers = new Set(Array.from(text.normalize('NFKC').matchAll(
+    /(?:场景|布景|场地)\s*(?:编号|号|#|:)?\s*(\d+)(?![\d.]|秒|帧)|(?<![\d.])(\d+)\s*号(?:场景|布景|场地)/gu,
+  ), match => match[1] ?? match[2]))
   const mentionedGroups = new Set(rows.filter(row => row.names.some(name => mentioned.includes(name))).map(row => row.group))
+  const selectedParents = new Map(evidence?.assetSummary.orderedAssets.map(asset => [asset.materialKey, asset.materialAssetId]))
+  const qualifiedScenes = new Map<string, Entry[]>()
+  for (const mention of mentions) {
+    const label = String(mention[1]).trim()
+    const qualified = QUALIFIED_LABEL.exec(label)
+    const parent = selectedParents.get(String(mention[2]))
+    if (!qualified || parent === undefined) continue
+    const type = QUALIFIED_TYPES.get(String(qualified[1]))
+    const name = String(qualified[2]).trim()
+    const registered = rows.filter(row => row.type === type && row.names.includes(name))
+    const bound = registered.filter(row => row.officialParent === parent)
+    if (!bound.length) continue
+    for (const row of bound) mentionedGroups.add(row.group)
+    if (type === 'scene') qualifiedScenes.set(label, registered)
+  }
   const unmentioned: UnmentionedAsset[] = []
   const reported = new Set<string>()
   for (const row of rows) {
     if (reported.has(row.group) || mentionedGroups.has(row.group) || !appliesTo(row, episode)) continue
-    const found = row.names.find(name => text.includes(name))
+    const found = row.names.find(name => row.type === 'scene' && /^\d+$/u.test(name.normalize('NFKC'))
+      ? sceneNumbers.has(name.normalize('NFKC')) : text.includes(name))
     if (found === undefined) continue
     reported.add(row.group)
     unmentioned.push({ name: row.name, type: row.type, found })
   }
   const offEpisode: OffEpisodeAsset[] = []
   for (const name of new Set(mentioned)) {
-    const matches = rows.filter(row => row.type === 'scene' && row.names.includes(name))
+    const matches = qualifiedScenes.get(name) ?? rows.filter(row => row.type === 'scene' && row.names.includes(name))
     if (matches.length > 0 && !matches.some(row => appliesTo(row, episode))) {
       const [first] = matches as [Entry]
       offEpisode.push({ name, type: first.type, episodes: first.episodes })

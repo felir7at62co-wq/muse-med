@@ -136,6 +136,68 @@ it('excludes linked project containers and unrelated nested directories', async 
   await expect(assertPaidVideoIntent(ctx, projection(current), operator, { ...board, projectDir }, root)).rejects.toThrow('项目目录')
 })
 
+it('reads emphatic single-episode generation without treating a count or a condition as an order', () => {
+  for (const text of ['你接着把212集这一集生成完', '把第212集这一集生成一下', '先把第212集做完，后面等我说',
+    '你先生成第212集，别生成后面的', '请接着生成第212集', '接着把第212集生成出来']) {
+    expect(state(text).grant, text).toEqual({ kind: 'episodes', first: 212, last: 212, pack: null })
+  }
+  for (const text of ['生成212集', '第212集生成完了吗', '第212集这一集先改分镜', '别把212集这一集生成出来',
+    '第212集处理完了吗', '先生成第212集，等我确认', '生成第212集，后面等我说，先不要提交',
+    '生成第1到10集这一集', '生成第2集、第4集这一集', '生成第2集这一集、第3集']) {
+    expect(state(text).grant, text).toBeNull()
+  }
+})
+
+it('narrows a continuing production without turning an unrelated request into permission', async () => {
+  const root = await ledger()
+  const prior = state('生成第6到10集')
+  for (const text of ['你接着把8集这一集处理完', '请把第八集处理完吧', '继续把EP8处理好', '第8集继续完成']) {
+    const resumed = state(text, prior)
+    expect(resumed.grantId).toBe(prior.grantId)
+    await assertPaidVideoIntent(ctx, projection(resumed), operator, board, root)
+    await expect(assertPaidVideoIntent(ctx, projection(resumed), operator, { ...board, episode: 9 }, root)).rejects.toThrow()
+    expect(state(text).grant).toBeNull()
+    expect(state(text, state('暂停', prior)).grant).toBeNull()
+  }
+  const hold = state('接着把第8集处理完', state('暂停第8集', prior))
+  await expect(assertPaidVideoIntent(ctx, projection(hold), operator, board, root)).rejects.toThrow()
+  for (const text of ['把8集处理完', '把第8集处理完？', '只做预览', '接着把第8集处理完，先别提交', '第0集处理完']) {
+    expect(state(text, prior).grant).toBeNull()
+  }
+})
+
+it('requires a single explicit, scoped answer for finishing an episode in a registered project', async () => {
+  const parent = await ledger(), root = await ledger(), projectDir = await ledger()
+  const config = join(projectDir, 'project_config.json')
+  await writeFile(config, JSON.stringify({ jubian_script_id: board.scriptId }))
+  const current = state('你接着把212集这一集处理完', blank(parent))
+  expect(current).toMatchObject({ grant: null, clarify: { first: 212, last: 212, continuation: true } })
+  captureEpisodeContext(root, operator.id, current, [projectDir])
+  const target = { ...board, projectDir, episode: 212 }
+  const ui = new Context(), proposed = new WeakMap<Agent['session'], string>()
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  ui.provide('userQuestions', { ask })
+  const reader = projection(current)
+  const offer = (targets: VideoPaymentTarget[], folder?: string) =>
+    confirmImplicitVideoTargets(ui, reader, operator, targets, new AbortController().signal, folder, proposed)
+  await expect(offer([target])).resolves.toBeUndefined()
+  await expect(offer([target, { ...target, projectDir: parent }], root)).resolves.toBeUndefined()
+  await expect(offer([{ ...target, episode: 213 }], root)).resolves.toBeUndefined()
+  await expect(offer([{ ...target, retryId: 123 }], root)).resolves.toBeUndefined()
+  await expect(assertPaidVideoIntent(ui, reader, operator, target, root)).rejects.toThrow()
+  expect(ask).not.toHaveBeenCalled()
+  const approvals = await Promise.all([offer([target], root), offer([target], root)])
+  const approved = approvals.find(Boolean)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(approved?.projectDir).toBe(projectDir)
+  await assertPaidVideoIntent(ui, reader, operator, target, root, approved)
+  for (const changed of [{ scriptId: 4 }, { key: 'other' }, { episode: 213 }, { projectDir: directory }]) {
+    await expect(assertPaidVideoIntent(ui, reader, operator, { ...target, ...changed }, root, approved)).rejects.toThrow()
+  }
+  await writeFile(config, JSON.stringify({ jubian_script_id: 4 }))
+  await expect(assertPaidVideoIntent(ui, reader, operator, target, root, approved)).rejects.toThrow()
+})
+
 it('pins registered external workspaces only after an explicit choice and keeps the range', async () => {
   const parent = await ledger(), root = await ledger(), projectDir = await ledger()
   await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))

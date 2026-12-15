@@ -771,6 +771,24 @@ it('discards a proposal if the operator switches to edits while reading the prev
   } finally { read.mockRestore() }
 })
 
+it('confirms the entire named episode once from the parent and never orders the next episode', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
+    loopback: true, numberedBoards: true, humanRequest: '你接着把2集这一集处理完' })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const id of [103, 102]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+      .toMatchObject({ items: [{ status: id === 102 ? 'needs_confirmation' : 'not_covered' }], put_sent: false })
+    expect(ask).not.toHaveBeenCalled()
+    await fixture.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  }
+  expect(ask).toHaveBeenCalledOnce()
+  expect(fixture.paidWrites).toEqual([102])
+})
+
 it('offers one actual batch for an unverified translation and never repeats the question on refusal', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
   const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }

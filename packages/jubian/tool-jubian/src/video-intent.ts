@@ -32,7 +32,7 @@ const archiveProof = z.object({ project: z.string().min(1), draft: z.string().mi
   sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const stageRequest = z.object({ method: z.literal('stage_delivery'), project: z.string().min(1), episode: z.number().int().positive() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
-  pack: z.null(), only: z.array(z.number()).optional() })
+  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional() })
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.union([z.boolean(), proposalLimit]),
@@ -129,7 +129,7 @@ function childCandidates(directory: string) {
 }
 
 async function verifyChildProject(file: string, directory: string, target: VideoPaymentTarget,
-  choose: ((labels: string[]) => Promise<string | undefined>) | undefined, signal: AbortSignal) {
+  choose: ((labels: string[]) => Promise<string | undefined>) | undefined, signal: AbortSignal, exactProject = false) {
   const stop = () => new JubianError('INVALID_ARGUMENT', directoryHelp)
   const saved = await readFile(file + '.children', 'utf8').catch(() => '')
   if (lstatSync(join(directory, 'project_config.json'), { throwIfNoEntry: false })) throw stop()
@@ -151,7 +151,7 @@ async function verifyChildProject(file: string, directory: string, target: Video
   if (Number(config.jubian_script_id) !== current.script) throw stop()
   const workspace = realpathSync.native(directory)
   if (!external && !projectContainers(workspace).includes(dirname(current.path))) throw stop()
-  if (projects.length === 1 && !external) return
+  if (exactProject || projects.length === 1 && !external) return
   const path = file + '.selection'
   const selected = () => readFile(path, 'utf8').catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw stop()
@@ -186,10 +186,11 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
     if (!lstatSync(join(state.cwd, 'project_config.json'), { throwIfNoEntry: false })) {
-      if (!state.grant || !['episodes', 'storyboard', 'storyboards', 'project'].includes(state.grant.kind)) return
+      const continuation = typeof state.clarify === 'object' && state.clarify.continuation
+      if (!continuation && (!state.grant || !['episodes', 'storyboard', 'storyboards', 'project'].includes(state.grant.kind))) return
       const directory = realpathSync.native(state.cwd)
       const candidates = childCandidates(directory)
-      if (!candidates.length && registered.length && state.grant.kind === 'episodes') {
+      if (!candidates.length && registered.length && (continuation || state.grant?.kind === 'episodes')) {
         const paths = [...new Set(registered.filter(path => isAbsolute(path)))]
         if (paths.length) {
           mkdirSync(contextDirectory(root), { recursive: true })
@@ -559,6 +560,15 @@ function candidateStageEvent(state: State, event: SessionEvent, first: number, l
   return settle(key, nested.data.data.isError || !matching, nested.data.data.content)
 }
 
+function continuationEpisode(text: string): number | undefined {
+  const action = text.replace(/\s+/gu, '').replace(/[。!]$/u, '')
+    .replace(/^(?:麻烦|请)?你?(?:帮我)?(?:继续|接着|先)?(?:把|将)?/u, '')
+  const match = /^(?:第(\d+)集(?:这1?集)?|(\d+)集这1?集|EP(\d+))(?:接着|继续)?(?:处理完|处理好|完成)(?:吧|了)?$/iu.exec(action)
+  if (!match) return
+  const episode = Number(match[1] ?? match[2] ?? match[3])
+  if (Number.isSafeInteger(episode) && episode > 0) return episode
+}
+
 function preservesVideoIntent(text: string, active: boolean): boolean {
   if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)) return true
   const clauses = text.replace(/^(?:不打断|不打斷|请问|請問|想问1下)[\s,]*/u, '')
@@ -575,11 +585,11 @@ function preservesVideoIntent(text: string, active: boolean): boolean {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 14,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 15,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
-  apply(state, event) {
+  apply(state, event): State {
     const seq = event.seq
     if (seq < state.inherited) return state
     if (event.type === 'working-directory/change') return { ...state, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
@@ -608,6 +618,10 @@ export const paidVideoIntent = {
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
     if (blocks.length === 1 && preservesVideoIntent(text, state.grant !== null)) return state
+    const resume = blocks.length === 1 ? continuationEpisode(text) : undefined
+    if (resume !== undefined && state.grant?.kind === 'episodes' && selectedEpisode(state.grant, resume)) {
+      return { ...state, messageId: event.data.id, grant: { ...state.grant, only: [resume] } }
+    }
     if (/^(?:那(?:就|你)|就)\s*提交(?:吧|啊|呀|了吧)?[。.!！]?$/u.test(text) && state.grant !== null) {
       return { ...state, messageId: event.data.id, retainBoundGrant: true }
     }
@@ -633,7 +647,9 @@ export const paidVideoIntent = {
       projectId: brief?.projectId ?? null, excluded: [], retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
-      clarify: !scope && (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true)) }
+      clarify: resume !== undefined && !scope
+        ? { kind: 'episodes', first: resume, last: resume, pack: null, continuation: true }
+        : !scope && (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true)) }
   },
 } satisfies ProjectionDefinition<'jubianPaidVideoIntent', State>
 
@@ -648,12 +664,13 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
  * @returns Whether project and any independently read episodes agree.
  */
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
-  return !!state.clarify && !!state.cwd && sameVideoProjectDirectory(state.cwd, target.projectDir)
+  return !!state.clarify && !!state.cwd && target.retryId === undefined && (sameVideoProjectDirectory(state.cwd, target.projectDir)
+    || state.clarify !== true && state.clarify.continuation === true)
     && (state.clarify === true || selectedEpisode(state.clarify, target.episode))
 }
 
 /** One user-confirmed frozen batch, valid while its requesting human message is current. */
-export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<string> }
+export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<string>; projectDir?: string; scriptId?: number }
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
@@ -905,7 +922,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
     if (confirmed && target.key && confirmed.messageId === state.messageId && confirmed.keys.has(target.key)) {
-      return canOfferPreview(state, target)
+      return canOfferPreview(state, target) && (sameVideoProjectDirectory(state.cwd, target.projectDir)
+        || confirmed.projectDir === target.projectDir && confirmed.scriptId === target.scriptId)
     }
     const scope = state.grant
     if (!scope) return false
@@ -928,7 +946,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     if (!state.grantId) throw new Error('制作授权缺少原始用户消息。')
     const original = contextPath(ledgerRoot, identity, state.grantId)
     if (state.cwd && !sameVideoProjectDirectory(state.cwd, target.projectDir)) {
-      await verifyChildProject(original, state.cwd, target, persist ? chooseProject : undefined, signal)
+      await verifyChildProject(original, state.cwd, target, persist ? chooseProject : undefined, signal,
+        confirmed?.messageId === state.messageId && confirmed.projectDir === target.projectDir && confirmed.scriptId === target.scriptId)
       if (persist) {
         signal.throwIfAborted()
         await ctx.get('workspaceRegistry')?.create(target.projectDir)
@@ -1060,7 +1079,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   const keys = new Set<string>()
   const estimates = new Map<string, number | null>()
   for (const item of targets) {
-    if (!item.key || item.scriptId !== first.scriptId || !canOfferPreview(current, item)) return
+    if (!item.key || item.scriptId !== first.scriptId || item.projectDir !== first.projectDir || !canOfferPreview(current, item)) return
     keys.add(item.key)
     estimates.set(item.key, item.estimatedCents ?? null)
   }
@@ -1068,6 +1087,13 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   const stale = () => signal.aborted || pendingOperator(agent) || projection?.stateOf(agent.session).messageId !== current.messageId
   if (!questions || stale() || proposed?.get(agent.session) === current.messageId) return
   const label = '提交以上分镜生成视频（计费）'
+  const outside = !sameVideoProjectDirectory(cwd, first.projectDir)
+  if (outside) {
+    if (!ledgerRoot) return
+    await verifyChildProject(contextPath(ledgerRoot, agent.id, messageId), cwd, first, undefined, signal, true)
+    if (stale() || proposed?.get(agent.session) === messageId) return
+  }
+  const location = outside ? '项目目录：' + first.projectDir + '。' : ''
   const ask = async () => {
     const cost = (cents: number) => `¥${(cents / 100).toFixed(2)}`
     const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? `第${item.episode}集` : '集号未登记'}，`
@@ -1075,11 +1101,11 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
     const total = targets.reduce((sum, item) => sum + (item.estimatedCents ?? NaN), 0)
     const estimate = Number.isSafeInteger(total) ? `预估合计 ${cost(total)}` : '总费用待定'
     const answer = await questions.ask({ agent, signal, questions: [{ id: 'jubian-confirm-exact-previews',
-      question: `剧变项目 ${first.scriptId}，本次准备了 ${list}。${estimate}。现在提交这 ${targets.length} 张卡生成视频吗？`,
+      question: `剧变项目 ${first.scriptId}，${location}本次准备了 ${list}。${estimate}。现在提交这 ${targets.length} 张卡生成视频吗？`,
       options: [{ label: '仅保留预览' }, { label }] }] })
     return !stale() && answer.answers[0]?.selected.length === 1 && answer.answers[0].selected[0] === label
   }
-  const approval = { messageId, keys }
+  const approval = { messageId, keys, ...(outside ? { projectDir: first.projectDir, scriptId: first.scriptId } : {}) }
   const count = current.clarifyCount
   if (!count) {
     proposed?.set(agent.session, messageId)
