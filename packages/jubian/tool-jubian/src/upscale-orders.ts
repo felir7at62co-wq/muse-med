@@ -1,11 +1,12 @@
 /** Reconcile the project's cloud conversion orders with the exact source result before paying. */
 import { JubianError, type JubianClient, type UpscaleCharge } from '@deepseek-ai/dsh-jubian'
-import { FAILED_STATUSES, readSubtaskPage, readTaskList, readTaskPage, responseRecords, SUCCESS_STATUSES,
+import { FAILED_STATUSES, readEpisodes, readSubtaskPage, readTaskList, readTaskPage, responseRecords, SUCCESS_STATUSES,
   type VideoSubtask, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
+import { defaultProjectInventoryLimits, productionRows } from './project-inventory.ts'
 
 const totalSchema = z.object({ total: z.number().int().nonnegative() })
-type ResultIdentity = { firstResultId: number; parentResultId: number }
+type ResultIdentity = { firstResultId: number; parentResultId: number; episodeId?: number; episodeCount?: number }
 type UpscaleReuse = 'needs_verification' | 'terminal_failed' | 'spec_mismatch' | 'reusable' | 'pending'
 type ExistingUpscaleOrder = UpscaleCharge & {
   provider_status: VideoTask['status']
@@ -45,11 +46,40 @@ async function projectOrders(client: JubianClient, scriptId: number, signal?: Ab
   }
 }
 
-async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId: number, orders: VideoTask[], signal?: AbortSignal,
+/** Resolve a missing task episode ID only from one complete inventory per operation.
+ * @param client - Project transport.
+ * @param scriptId - Project verified on the source task.
+ * @param signal - Cancellation for inventory pages.
+ * @returns Lookup by provider episode number, rejecting absent or ambiguous records.
+ */
+export function sourceEpisodeLookup(client: JubianClient, scriptId: number, signal?: AbortSignal) {
+  const { pageSize, pageLimit } = defaultProjectInventoryLimits
+  let inventory: Promise<ReturnType<typeof readEpisodes>['rows']> | undefined
+  return async (episode: number) => {
+    inventory ??= productionRows(client, scriptId, 'episode', pageSize, pageLimit, signal)
+      .then(rows => readEpisodes({ rows }).rows)
+    const matches = (await inventory).filter(row => row.episode_count === episode)
+    const [match] = matches
+    if (!match || matches.length !== 1) {
+      throw new JubianError('CONTRACT_CHANGED', '项目分集列表无法唯一匹配原视频集数，未提交处理。请核对项目分集。')
+    }
+    return match.episode_id
+  }
+}
+
+async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId: number, orders: VideoTask[],
+  lookup: ReturnType<typeof sourceEpisodeLookup>, signal?: AbortSignal,
   selected?: ResultIdentity) {
   const options = signal === undefined ? {} : { signal }
   const source = readTaskPage((await client.request({ method: 'GET', ...options, path: `/admin/aigc/video/task/${sourceTaskId}` })).data)
-  if (source.task_id !== sourceTaskId || source.script_id !== scriptId || source.episode_id === null || source.task_type !== 1) incomplete()
+  if (source.task_id !== sourceTaskId || source.script_id !== scriptId || source.task_type !== 1) incomplete()
+  if (source.episode_count !== null && selected?.episodeCount !== undefined && source.episode_count !== selected.episodeCount) incomplete()
+  let episodeId = source.episode_id
+  if (episodeId === null) {
+    if (!source.episode_count) incomplete()
+    episodeId = selected?.episodeId ?? await lookup(source.episode_count)
+  }
+  if (selected?.episodeId !== undefined && selected.episodeId !== episodeId) incomplete()
   const raw = (await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?orderByColumn=createTime&orderBy=desc',
     body: { aigcVideoTaskId: sourceTaskId }, ...options })).data
   const { rows } = readSubtaskPage(raw)
@@ -57,7 +87,7 @@ async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId:
     || !rows.length || rows.some(row => row.parent_task_id !== sourceTaskId || row.first_result_id === null)) incomplete()
   const ids = new Set(rows.flatMap(row => [row.first_result_id, row.parent_result_id]))
   const matches = orders.filter(order => ids.has(order.parent_result_id))
-  if (matches.some(order => order.episode_id !== source.episode_id)
+  if (matches.some(order => order.episode_id !== episodeId)
     || rows.some(row => (row.last_task_type === 20 || (row.hd_count ?? 0) > 0)
       && !matches.some(order => order.parent_result_id === row.first_result_id
         || order.parent_result_id === row.parent_result_id))) incomplete()
@@ -70,10 +100,11 @@ async function boundOrders(client: JubianClient, scriptId: number, sourceTaskId:
 async function readConversionOrders(client: JubianClient, scriptId: number, sourceTaskIds: readonly number[], signal?: AbortSignal,
   selected?: ResultIdentity) {
   const orders = await projectOrders(client, scriptId, signal)
+  const lookup = sourceEpisodeLookup(client, scriptId, signal)
   const charges: { detail: VideoTask; charge: UpscaleCharge }[] = []
   const seen = new Set<number>()
   for (const source of sourceTaskIds) {
-    for (const order of await boundOrders(client, scriptId, source, orders, signal, selected)) {
+    for (const order of await boundOrders(client, scriptId, source, orders, lookup, signal, selected)) {
       if (seen.has(order.task_id)) incomplete()
       seen.add(order.task_id)
       const detail = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${order.task_id}`,

@@ -56,7 +56,7 @@ import type { AudioReferenceScanOptions } from './audio-asset-delete.ts'
 import { registerAudioAsset } from './audio-asset-register.ts'
 import { registerImageAsset, resolveAssetRegistrationScanOptions, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { readUpscaleQuote } from './upscale-price.ts'
-import { existingUpscaleOrders } from './upscale-orders.ts'
+import { existingUpscaleOrders, readUpscaleCharges, sourceEpisodeLookup } from './upscale-orders.ts'
 import { readSubtitleEraseQuote } from './subtitle-price.ts'
 import type { VoiceCoordinator } from './voice-coordination.ts'
 import type { SelectedVideoOption } from './native.ts'
@@ -414,7 +414,7 @@ async function taskAndSubtasks(client: JubianClient, taskId: number, order: 'pro
 
 /** Resolve the selected media version and provider identities for paid video processing. */
 async function taskMediaRequest(client: JubianClient, taskId: number, fallbackScriptId: number | undefined,
-  version: 'original' | 'current') {
+  version: 'original' | 'current', signal?: AbortSignal) {
   const { task, page } = await taskAndSubtasks(client, taskId, version === 'current' ? 'newest' : 'provider')
   const source = version === 'current'
     ? page.rows.find(row => row.video_url !== null && (row.status === null
@@ -423,9 +423,20 @@ async function taskMediaRequest(client: JubianClient, taskId: number, fallbackSc
   if (source === undefined) throw new JubianError('CONTRACT_CHANGED')
   const sourceUrl = version === 'current' ? source.video_url : source.base_video_url ?? source.video_url
   if (sourceUrl === null || source.duration_seconds === null) throw new JubianError('CONTRACT_CHANGED')
+  if (task.task_id !== taskId || (source.parent_task_id !== null && source.parent_task_id !== taskId)
+    || (task.script_id !== null && fallbackScriptId !== undefined && task.script_id !== fallbackScriptId)) {
+    throw new JubianError('CONTRACT_CHANGED', '原视频任务或项目与请求不一致，未提交处理。')
+  }
+  let episodeId = task.episode_id
+  if (episodeId === null) {
+    if (!task.script_id || !task.episode_count || source.parent_task_id !== taskId) {
+      throw new JubianError('CONTRACT_CHANGED', '原任务缺少可核对的项目、集数或来源关联。请核对原任务，勿换键重试。')
+    }
+    episodeId = await sourceEpisodeLookup(client, task.script_id, signal)(task.episode_count)
+  }
   return { task, media: {
     scriptId: need(task.script_id ?? fallbackScriptId, 'script_id'),
-    episodeId: need(task.episode_id ?? undefined),
+    episodeId,
     episodeCount: task.episode_count ?? 1,
     firstResultId: need(source.first_result_id ?? source.subtask_id),
     parentResultId: source.parent_result_id ?? source.first_result_id ?? source.subtask_id,
@@ -1452,17 +1463,23 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       const taskId = positiveInteger(args.task_id)
       return await withMediaPostprocessLock(ledger, key, async () => {
         let source: ReturnType<typeof taskMediaRequest> | undefined
-        const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'current')
         const resolution = args.resolution ?? '1080p'
         const direct = args.upscale_provider === 'jubian'
+        const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'current', deps.signal)
+          .then(async (result) => {
+            const { task, media } = result
+            if (!direct && task.episode_id === null) {
+              const orders = await readUpscaleCharges(client, media.scriptId, [taskId], deps.signal, media)
+              if (orders.length) throw new JubianError('INVALID_ARGUMENT',
+                '原片已有剧变高清订单，未重复提交。请用原任务查询或指定 upscale_provider=jubian 回读原单。')
+            }
+            return result
+          })
         const modelId = args.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId
         const platformId = args.platform_id ?? (args.model_id === undefined || (direct && modelId === MEDIAKIT_UPSCALE_MODEL.modelId)
           ? MEDIAKIT_UPSCALE_MODEL.platformId : undefined)
         if (direct) {
           const { media } = await readSource()
-          if (args.script_id !== undefined && args.script_id !== media.scriptId) {
-            throw new JubianError('CONTRACT_CHANGED', '原视频任务的项目与本次指定项目不一致，本次未发出高清申请。')
-          }
           const prior = await ledger.find(key)
           if (prior?.upscale_source_task_id !== undefined
             && (prior.upscale_source_task_id !== taskId || prior.script_id !== media.scriptId)) {
@@ -1876,7 +1893,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       const readCatalogue = async () => catalogueRows ??= (await client.request({ method: 'GET',
         path: '/model/charge/getSelectList?taskType=10' })).data
       let source: ReturnType<typeof taskMediaRequest> | undefined
-      const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
+      const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original', deps.signal)
       const chooseRoute = async (tried: ReadonlySet<string>) => {
         if (await ledger.find(key)) return 'recorded-jubian'
         if (await ledger.find(mediaPostprocessLedgerKey(key))) return 'volcengine-mediakit'
