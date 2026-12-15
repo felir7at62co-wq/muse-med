@@ -283,12 +283,9 @@ it('refuses a staged file replaced by a symlink even when it names the original 
   await expect(access.hash(originalPath)).rejects.toThrow('not canonical')
 })
 
-// Real entry: the staged reader's own `hash` (src/index.ts re-exports the factory). The Host
-// appends to the private copy while the reader is streaming it, so the reader sees a byte
-// beyond the captured length instead of hashing a longer file: the read loop stops at the
-// `size > file.bytes` guard. The warm-up hash proves the mapping is otherwise sound, and the
-// append starts on a timer well after `lstat`, so no earlier identity guard can answer first.
-it('refuses a staged file that grows while its bytes are being read', async () => {
+// Grow the real file after its open-handle stat is captured. The reader must stop when
+// it encounters bytes beyond the recorded length, regardless of filesystem timing.
+it('refuses a staged file that grows after its open handle is verified', async () => {
   const project = await realpath(await tempProject())
   projects.push(project)
   const stage = join(project, 'private-stage'), originalPath = join(project, 'growing-original.data')
@@ -300,11 +297,23 @@ it('refuses a staged file that grows while its bytes are being read', async () =
   const file = { originalPath, stagedPath, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length }
   const access = createSourceQaStagedAccess(project, stage, [file], new AbortController().signal)
   await expect(access.hash(originalPath)).resolves.toBe(file.sha256)
-  const appending = new Promise<void>((resolve, reject) => {
-    setTimeout(() => { appendFile(stagedPath, Buffer.alloc(2 * 1024 * 1024, 0x63)).then(() => { resolve() }, reject) }, 2)
+  const realOpen = Files.open
+  const appendOnOpenStat = vi.spyOn(Files, 'open').mockImplementation(async (path, flags, mode) => {
+    const handle = await realOpen(path, flags, mode)
+    if (path === stagedPath) {
+      const realStat = handle.stat.bind(handle)
+      vi.spyOn(handle, 'stat').mockImplementationOnce(async () => {
+        const snapshot = await realStat()
+        await appendFile(stagedPath, Buffer.from([0x63]))
+        return snapshot
+      })
+    }
+    return handle
   })
-  await expect(access.hash(originalPath)).rejects.toThrow('Source QA stage file changed')
-  await appending
+  try {
+    await expect(access.hash(originalPath)).rejects.toThrow('Source QA stage file changed')
+    expect((await stat(stagedPath)).size).toBe(file.bytes + 1)
+  } finally { appendOnOpenStat.mockRestore() }
 })
 
 // Real entry: the staged reader's own `hash`. The Host replaces the private copy with another
