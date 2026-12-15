@@ -199,6 +199,8 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 `jubian_asset generated_image` 对可用图片返回 `{image: {url, material_id}}`。多行记录无法根据显式提供的 `task_id` 唯一匹配时，返回 `image: null`、`requires_review: true` 及 `unverified_candidates`，逐行列出可用的身份、状态和 URL（可能为空）。此读取操作不会选择、绑定或确认候选；旧的 Active／已用材质不能证明本次生成成功。后续单独调用的 `confirm_casting` 不受 `requires_review` 硬性拦截，调用方须先人工核对身份。接口提供任务状态时，`generation` 保留原任务与结果 ID，区分生成中、成功、失败和未知状态。失败任务返回 `image: null`、分类后的 `error_code` 和已确认的参考图上限；供应商消息不会直接进入模型输入。KU_AI 最多接受五张参考图，单项与批量生成都会在付费写入前检查；批量会检查完所有项目再提交。生成失败不会抹掉账本中已受理的费用。
 
+记录有任务状态，但提供的非空任务或结果编号格式异常时，即使只有一条也仅供人工核对。没有任务状态的旧图仍可读取，但无效编号不能匹配指定的任务。
+
 `image_generate` 和 `image_generate_batch` 的 `image_aspect_ratio` 接受 `16:9`（默认）或 `9:16`。批量请求将顶层图片模型、平台、规格、分辨率及画幅字段用作默认值，各项可分别覆盖。单项切换到不同模型时清除继承的平台与规格选择，切换到不同平台时清除继承的规格；重复相同选择会保留规格。工具在任何计费请求前对照实时目录校验全部批次项。`imageStandardId` 仍锁定计价模型行，匹配的 `videoStandardId` 选择尺寸。`references` 的顺序原样进入 `materialList`。不支持的画幅或缺少规格会在计费前被拒绝。远端是否受理 9:16 图片仍须另行验证。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-jubian)是每个受支持字段及其 JSDoc 的穷尽式真源。这一行注入 `tools` 与 `credentials`，注册十二个核心工具及普通会话中的项目私有授权工具，并挂载三个 Remote 命名空间：账户凭证使用的 `jubianToken`、账户 `gpt-image-2` 行使用的 `jubianImage`，以及设置页读取和修改实际项目额度与账务使用的 `jubianBudget`；既没有按工具启用的开关，也没有单独的一行页面配置。
