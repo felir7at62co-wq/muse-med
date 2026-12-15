@@ -829,7 +829,8 @@ it('only proposes bound ungenerated cards within the stated project, model, rang
   const model = { modelId: 'doubao-seedance-2.5', resolution: '480p' }
   const target = { ...board, model, estimatedCents: 1000 }
   const first = { ...target, episode: 7, storyboardId: 122, key: 'p1' }
-  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ask = vi.fn(async (_input: { questions: readonly { question: string }[] }) =>
+    ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   const ui = new Context()
   ui.provide('userQuestions', { ask })
   const approve = (cards: VideoPaymentTarget[]) =>
@@ -843,9 +844,7 @@ it('only proposes bound ungenerated cards within the stated project, model, rang
   expect(ask).not.toHaveBeenCalled()
   const confirmed = await approve([first, target])
   expect(confirmed?.keys.size).toBe(2)
-  expect(ask).toHaveBeenCalledWith(expect.objectContaining({
-    questions: [expect.objectContaining({ question: expect.stringContaining('doubao-seedance-2.5/480p') })],
-  }))
+  expect(ask.mock.calls[0]?.[0].questions[0]?.question).toContain('doubao-seedance-2.5/480p')
   await expect(assertPaidVideoIntent(ctx, projection(current), operator, target, root, confirmed)).resolves.toBeUndefined()
   await expect(approve([first, { ...target, key: 'changed' }])).rejects.toThrow('原预览键')
   await expect(approve([target])).resolves.toBeDefined()

@@ -1176,7 +1176,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
       throw new JubianError('INVALID_ARGUMENT', '本批预估费用不全或超过用户给出的金额，保留预览，不要拆单。')
     }
     const note = filtered ? '仅提交下列候选，不包含同名的其他卡。请核实角色、场景、声线和卡片版本。模型：'
-      + [...new Set(targets.map(item => item.model?.modelId + '/' + item.model?.resolution))].join('、') + '。' : ''
+      + [...new Set(targets.map(item => `${item.model?.modelId}/${item.model?.resolution}`))].join('、') + '。' : ''
     const answer = await questions.ask({ agent, signal, questions: [{ id: 'jubian-confirm-exact-previews',
       question: `剧变项目 ${first.scriptId}，${location}${note}本次准备了 ${list}。${estimate}。现在提交这 ${targets.length} 张卡生成视频吗？`,
       options: [{ label: '仅保留预览' }, { label }] }] })

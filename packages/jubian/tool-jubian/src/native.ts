@@ -586,7 +586,7 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
     if (children.length === 0 && !statesStoryboard(record, storyboardId) && !statesStoryboard(task, storyboardId)) {
       if ((conflict || requireUnused) && !belongsToAnotherStoryboard(task, allChildren, taskId, scriptId, storyboardId)) {
         if (conflict) episodeConflict(taskId, storyboardId, scope, episode, 'unverified')
-        throw new JubianError('INVALID_ARGUMENT', '无法排除分镜卡 ' + storyboardId + ' 已有生成任务。请只读核对原任务 ' + taskId + '，不要重投。')
+        throw new JubianError('INVALID_ARGUMENT', `无法排除分镜卡 ${storyboardId} 已有生成任务。请只读核对原任务 ${taskId}，不要重投。`)
       }
       continue
     }
@@ -1752,12 +1752,12 @@ Promise<FrozenBatchItem[]> {
       const images = references.filter(row => row.materialType === 'image').length
       if (images < (review.filter.sceneAndCast ? 2 : 1)
         || review.filter.voice && !references.some(row => row.materialType === 'audio')) {
-        throw new JubianError('INVALID_ARGUMENT', '分镜卡 ' + preview.storyboardId + ' 未能核实用户指定的图像或声线绑定。保留预览，先核对素材。')
+        throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 未能核实用户指定的图像或声线绑定。保留预览，先核对素材。`)
       }
       const name = String(preview.payload.storyboardName)
       const { episode, pack } = namedVideoPack(name)
       const slot = pack === undefined ? name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
-        : 'EP' + episode + '-P' + pack
+        : `EP${episode}-P${pack}`
       if (slots.has(slot)) throw new JubianError('INVALID_ARGUMENT', '同一分镜包含多版候选：' + slot + '。请只保留已核实版本，不要按卡号猜测新旧。')
       slots.add(slot)
     }
@@ -1766,7 +1766,7 @@ Promise<FrozenBatchItem[]> {
     await Promise.all(items.map(({ preview }) => limitedRead(async () => {
       const related = await hydrateRelated(review.client, history, preview.scriptId, preview.storyboardId,
         nativeEpisodeScope(preview.payload), review.signal, undefined, true)
-      if (related.length) throw new JubianError('INVALID_ARGUMENT', '分镜卡 ' + preview.storyboardId + ' 已有任务，请查原单，勿重复生成。')
+      if (related.length) throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 已有任务，请查原单，勿重复生成。`)
     })))
   }
   return items
