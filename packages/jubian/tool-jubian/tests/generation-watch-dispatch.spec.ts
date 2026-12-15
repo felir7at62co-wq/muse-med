@@ -696,7 +696,7 @@ it.each(['choose', 'cancel'])('asks once about a parent workspace with two proje
 
 it('limits a replication trial before confirmation, then resumes only the new unattended order', async () => {
   const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
-    humanRequest: '1:1复刻第4-7集，先生成第4集看效果' })
+    humanRequest: '1:1复刻第4-7集，先生成第4集看下效果，后面先别动' })
   const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   fixture.ctx.provide('userQuestions', { ask })
   const [four, five, seven, eight] = await Promise.all([104, 105, 107, 108].map(id => freezeForSubmit(fixture, id)))
@@ -790,6 +790,49 @@ it('confirms the entire named episode once from the parent and never orders the 
   expect(fixture.paidWrites).toEqual([102])
 })
 
+it('reviews bound ungenerated cards once in the parent workspace and never pays for a second version', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, nestedProject: true, parentSession: true,
+    humanRequest: '授权提交：春山（script 2708），第9集所有已绑定且未生成的卡，按 doubao-seedance-2-0-260128 / 720p 提交生成，费用约 2 元。' })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey,
+    estimated_cost_cny: '1.00', estimate_basis: 'Fixture estimate' }
+  const submit = () => f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  const scope = await f.invoke({ method: 'check_video_scope', preview_path: item.preview_path, idempotency_key: item.idempotency_key })
+  expect(scope.value).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }] })
+  expect(JSON.stringify(scope.value)).toContain('收齐用户指定各集的候选原预览')
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.paidWrites).toEqual([])
+  const result = await submit()
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.paidWrites).toEqual([1])
+  await submit()
+  expect(ask).toHaveBeenCalledOnce()
+  expect(f.paidWrites).toEqual([1])
+})
+
+it('does not offer filtered cards with missing references, prior jobs or uncertain ownership', async () => {
+  const f = await host({ loopback: true, recorded: false, requireVideoIntent: true,
+    humanRequest: '请提交第9集已绑定人物、场景、声线且未生成的卡' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const submit = () => f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path,
+    idempotency_key: f.plan.idempotencyKey, estimated_cost_cny: '1.00', estimate_basis: 'Fixture estimate' })
+  expect(JSON.stringify((await submit()).content)).toContain('核对素材')
+  for (const text of ['第9集已绑定声线且未生成的卡提交生成', '请提交第9集已绑定且未生成的卡']) {
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await f.agent.whenIdle()
+    if (text.includes('声线')) expect(JSON.stringify((await submit()).content)).toContain('核对素材')
+  }
+  f.historicalTasks.push({ id: 42, scriptId: f.board.scriptId, episodeId: 9, episodeCount: 9, taskType: 1 })
+  expect(JSON.stringify((await submit()).content)).toContain('无法排除')
+  Object.assign(f.historicalTasks[0]!, { storyboardId: 1 })
+  expect(JSON.stringify((await submit()).content)).toContain('已有任务')
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.paidWrites).toEqual([])
+})
+
 it('offers one actual batch for an unverified translation and never repeats the question on refusal', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, humanRequest: 'Genera el episodio 9, por favor.' })
   const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
@@ -805,7 +848,7 @@ it('offers one actual batch for an unverified translation and never repeats the 
   expect((await submit()).isError).toBe(true)
   expect(ask).toHaveBeenCalledOnce()
   expect(f.paidWrites).toEqual([])
-  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧' }] }))
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧，后面先别动' }] }))
   await f.agent.whenIdle()
   ask.mockResolvedValueOnce({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] })
   expect((await submit()).isError).toBe(false)
@@ -818,7 +861,7 @@ it('offers one actual batch for an unverified translation and never repeats the 
 
 it('delivers real HTTP requests only for the user’s episode range and recovers submitted orders without resending', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
-    humanRequest: '先生成第11集看看效果' })
+    humanRequest: '先帮我生成第11集看下效果，后面的先别做' })
   const ask = vi.fn()
   f.ctx.provide('userQuestions', { ask })
   const planFor = async (storyboardId: number) => {

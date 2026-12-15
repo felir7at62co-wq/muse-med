@@ -569,7 +569,7 @@ function episodeConflict(taskId: string, storyboardId: number, actual: NativeEpi
  */
 async function hydrateRelated(client: JubianClient, records: Record<string, unknown>[],
   scriptId: number, storyboardId: number, episode: NativeEpisodeScope, signal?: AbortSignal,
-  warnings = new Set<string>()): Promise<HydratedTask[]> {
+  warnings = new Set<string>(), requireUnused = false): Promise<HydratedTask[]> {
   const related = records.filter(record => isRelatedTaskCandidate(record, scriptId, storyboardId)).flatMap((record) => {
     const scope = nativeEpisodeScope(record, warnings), conflict = conflictingEpisode(scope, episode)
     return statesStoryboard(record, storyboardId) || conflict || matchesNativeEpisode({ ...scope }, episode)
@@ -584,8 +584,9 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
     const task = await taskDetail(client, taskId, signal)
     const allChildren = await listSubtasks(client, taskId, signal), children = childrenOf(allChildren, storyboardId)
     if (children.length === 0 && !statesStoryboard(record, storyboardId) && !statesStoryboard(task, storyboardId)) {
-      if (conflict && !belongsToAnotherStoryboard(task, allChildren, taskId, scriptId, storyboardId)) {
-        episodeConflict(taskId, storyboardId, scope, episode, 'unverified')
+      if ((conflict || requireUnused) && !belongsToAnotherStoryboard(task, allChildren, taskId, scriptId, storyboardId)) {
+        if (conflict) episodeConflict(taskId, storyboardId, scope, episode, 'unverified')
+        throw new JubianError('INVALID_ARGUMENT', `无法排除分镜卡 ${storyboardId} 已有生成任务。请只读核对原任务 ${taskId}，不要重投。`)
       }
       continue
     }
@@ -1721,9 +1722,12 @@ export async function reconcileMixedVideoBatch(client: JubianClient, ledger: Jub
  * Verify the original batch shape and project before dispatching any independent subset.
  * @param raw - Caller-approved list of frozen previews.
  * @param maxItems - Deployment limit on total items.
+ * @param review - Additional read-only inventory and binding checks before proposing an ungenerated batch.
  * @returns Validated frozen previews in input order.
  */
-export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, maxItems: number): Promise<FrozenBatchItem[]> {
+export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, maxItems: number,
+  review?: { client: JubianClient; signal: AbortSignal; filter: { voice: boolean; sceneAndCast: boolean }; concurrency: number }):
+Promise<FrozenBatchItem[]> {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > maxItems) {
     throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
   }
@@ -1736,6 +1740,34 @@ export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, 
     || items.some(item => item.preview.scriptId !== first.preview.scriptId
       || projectRootOfPreview(item.preview_path) !== root)) {
     throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
+  }
+  if (review) {
+    const slots = new Set<string>()
+    for (const { preview } of items) {
+      const { materials } = storyboardMaterials(preview.payload)
+      const config = object(JSON.parse(String(preview.payload.modelConfig)))
+      const prompt = String(config.prompt)
+      const references = materials.filter(row => wireText(row.materialUrl)?.trim() && typeof row.materialKey === 'string'
+        && row.materialKey.length > 0 && prompt.includes('](' + row.materialKey + ')'))
+      const images = references.filter(row => row.materialType === 'image').length
+      if (images < (review.filter.sceneAndCast ? 2 : 1)
+        || review.filter.voice && !references.some(row => row.materialType === 'audio')) {
+        throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 未能核实用户指定的图像或声线绑定。保留预览，先核对素材。`)
+      }
+      const name = String(preview.payload.storyboardName)
+      const { episode, pack } = namedVideoPack(name)
+      const slot = pack === undefined ? name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
+        : `EP${episode}-P${pack}`
+      if (slots.has(slot)) throw new JubianError('INVALID_ARGUMENT', '同一分镜包含多版候选：' + slot + '。请只保留已核实版本，不要按卡号猜测新旧。')
+      slots.add(slot)
+    }
+    const history = await listAllVideoTasks(review.client, first.preview.scriptId, { signal: review.signal })
+    const limitedRead = readLimiter(review.concurrency)
+    await Promise.all(items.map(({ preview }) => limitedRead(async () => {
+      const related = await hydrateRelated(review.client, history, preview.scriptId, preview.storyboardId,
+        nativeEpisodeScope(preview.payload), review.signal, undefined, true)
+      if (related.length) throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 已有任务，请查原单，勿重复生成。`)
+    })))
   }
   return items
 }

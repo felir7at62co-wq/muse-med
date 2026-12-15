@@ -20,6 +20,8 @@ Compose this optional Host plugin with a routing-only preset. The Main Session s
 
 ## Use this package
 
+Only Main can dispatch unattended production. The operator must request it explicitly. A same-project continuation may retain that mode, but a preview, quote, spending prohibition or instruction to wait for approval keeps the revision attended. A worker instruction alone cannot opt in or authorize a charge.
+
 Mount the default export on the Host and `/worker` alongside ordinary tools. Compose `/main` only inside the configured Main preset. Muse offers `main-session` and retains `short-drama` as its default. The optional [Main Session navigation plugin](../../client/ui-session-coordinator/README.md) provides the retained Main entry and startup navigation. Worker Sessions keep their native sidebar rows; results return through Main chat messages. Removing the Host plugin retains ledger files and ordinary Session history.
 
 `mainPreset` and `workerPreset` select distinct roles; `searchLimit` bounds search rows and `readChars` bounds each raw history page, allowing one oversized event intact. `noteChars` bounds each routing note (`instructions`, `reason`) Main writes, and `summaryChars` bounds a worker report summary. `maxWorkers`, default 3, bounds coordinator assignments executing at once; beyond it, a dispatch that needs a fresh worker waits. Search and read are local profile-owner capabilities across working directories. They never open remote accounts or grant access to another user's profile. The Remote methods require global owner access; scoped guest grants do not authorize the task directory.

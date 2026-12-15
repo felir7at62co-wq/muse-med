@@ -23,6 +23,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
+只有主会话能按用户明确要求派发无人制作任务。同一项目的续做可以沿用该模式。仅预览、仅报价、禁止扣费或要求等确认再下单时，本次派工不启用无人制作。执行会话收到的任务说明本身不能开启无人制作或授权扣费。
+
 在 Host 加载默认导出，将 `/worker` 与普通工具共同加载；仅在指定主会话预设内组合 `/main`。Muse 提供 `main-session`，默认仍为 `short-drama`。可选[主会话导航插件](../../client/ui-session-coordinator/README.zh.md)提供固定主会话入口和启动导航。执行会话保留原生侧栏行，结果通过主会话聊天消息返回。移除 Host 插件仍保留账本文件与普通会话历史。
 
 `mainPreset` 与 `workerPreset` 指定不同角色；`searchLimit` 限制搜索条数，`readChars` 限制每页原始历史字符数，但单个超限事件完整返回。`noteChars` 限制主会话写的每条路由说明（`instructions`、`reason`），`summaryChars` 限制执行会话汇报摘要。`maxWorkers`（默认 3）限制同时执行的协调任务数，超出时需要新建执行会话的派发会等待。检索权限限于当前本地配置的所有者，可跨工作目录，不会打开其他远程账号或授权读取其他用户配置。Remote 方法要求全局所有者权限，访客的局部授权不能访问任务目录。

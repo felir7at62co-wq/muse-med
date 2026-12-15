@@ -560,7 +560,7 @@ describe('unattended Main Session', () => {
     const pending = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-report')
     const sessionId = latest(pending).sessionId
     expect(latest(await test.service.stop(test.main.id, initial.id, 1)).status).toBe('stopped')
-    await human('仍然只核对第10集，先告诉我实际卡点。')
+    await human('无人值守生成第10集，但暂时只要预览，先不要产生任何费用。')
     await test.service.dispatch(test.main, { ...request, key: 'old-worker-report', taskId: initial.id, expectedRevision: 1, sessionId })
     const old = await waitTask(test, item => item.id === initial.id && latest(item).status === 'needs-input')
     expect(latest(old).unattendedProduction).toBeUndefined()
@@ -732,6 +732,22 @@ describe('unattended Main Session', () => {
         expect(recorded?.attempts.map(row => row.status)).toEqual(scenario === 'newer revision' ? ['blocked', 'blocked'] : ['blocked'])
       }
     })
+
+  it('keeps ordinary sessions out of Main dispatch and rejects model-authored unattended escalation', async () => {
+    const test = await fixture({ unattended: false })
+    const ordinary = await test.makeAgent('ordinary', 'short-drama')
+    for (const text of ['生成第11集', '无人值守生成第11集', '继续']) {
+      ordinary.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await ordinary.whenIdle()
+      await expect(test.service.dispatch(ordinary, request)).rejects.toThrow('Only a live main-session Agent')
+      expect(test.service.isUnattendedProduction(ordinary)).toBe(false)
+    }
+    expect(test.service.list(test.main.id)).toHaveLength(0)
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '生成第11集' }] }))
+    await test.main.whenIdle()
+    const task = await test.service.dispatch(test.main, { ...request, instructions: '无人值守生成第11集' })
+    expect(latest(task).unattendedProduction).toBeUndefined()
+  })
 
   it('denies questions to Main and to an assigned worker, but not to another Session', async () => {
     let asked = 0

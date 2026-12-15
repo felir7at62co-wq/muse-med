@@ -807,6 +807,81 @@ it('composes actions, episode ranges and conversational modifiers without a sent
   }
 })
 
+it('only proposes bound ungenerated cards within the stated project, model, range and price', async () => {
+  const root = await ledger()
+  const request = '授权提交：春山（script 900000123），第 7–8 集所有已绑定人物、场景、声线且未生成的卡，按 doubao-seedance-2.5 / 480p 提交生成，费用约 20 元。'
+  const current = state(request, permanent)
+  expect(current).toMatchObject({ grant: null, clarify: { first: 7, last: 8,
+    filtered: { scriptId: board.scriptId, modelId: 'doubao-seedance-2.5', resolution: '480p', maxCents: 2000 } } })
+  for (const text of ['帮我把第七到八集已绑定且未生成的分镜卡提交生成', '第7-8集，提交已绑好且还没生成的视频包',
+    '项目号900000123，第7到8集已绑定且未生成的卡一起提交',
+    '请生成第7至8集已经绑定好但尚未生成的卡，预计费用20元']) {
+    expect(state(text), text).toMatchObject({ grant: null, clarify: { first: 7, last: 8 } })
+  }
+  for (const text of ['不要' + request, '如果同意就' + request, request + '等我确认', request + '先只做预览',
+    request + '不要第8集', request + '第9集也做', request + '？', request + '预算50元',
+    request.replace('20 元', '0 元'), request.replace('900000123', '0'), request.replace('7–8', '8–7'),
+    request.replace('未生成', '已生成'), request.replace('提交生成', '询价'), '检查第7集已绑定且未生成的卡',
+    '生成已绑定且未生成的卡',
+    '只改第7集已绑定且未生成的卡，不要提交', '暂停提交第7集已绑定且未生成的卡']) {
+    expect(state(text, permanent), text).toMatchObject({ grant: null, clarify: false })
+  }
+  const model = { modelId: 'doubao-seedance-2.5', resolution: '480p' }
+  const target = { ...board, model, estimatedCents: 1000 }
+  const first = { ...target, episode: 7, storyboardId: 122, key: 'p1' }
+  const ask = vi.fn(async (_input: { questions: readonly { question: string }[] }) =>
+    ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const approve = (cards: VideoPaymentTarget[]) =>
+    confirmImplicitVideoTargets(ui, projection(current), operator, cards, new AbortController().signal, root)
+  await expect(assertPaidVideoIntent(ctx, projection(current), operator, target, root)).rejects.toThrow('没有覆盖')
+  for (const other of [{ ...target, episode: 9 }, { ...target, scriptId: 111 }, { ...target, model: { ...model, resolution: '720p' } },
+    { ...target, model: { ...model, modelId: 'other' } }]) expect(await approve([first, other])).toBeUndefined()
+  await expect(approve([first, { ...target, estimatedCents: 1001 }])).rejects.toThrow('预估')
+  await expect(approve([first, { ...board, model }])).rejects.toThrow('预估')
+  await expect(approve([first])).rejects.toThrow('整批')
+  expect(ask).not.toHaveBeenCalled()
+  const confirmed = await approve([first, target])
+  expect(confirmed?.keys.size).toBe(2)
+  expect(ask.mock.calls[0]?.[0].questions[0]?.question).toContain('doubao-seedance-2.5/480p')
+  await expect(assertPaidVideoIntent(ctx, projection(current), operator, target, root, confirmed)).resolves.toBeUndefined()
+  await expect(approve([first, { ...target, key: 'changed' }])).rejects.toThrow('原预览键')
+  await expect(approve([target])).resolves.toBeDefined()
+  expect(ask).toHaveBeenCalledOnce()
+})
+
+it('separates a trial episode from instructions to leave other episodes alone', async () => {
+  const root = await ledger()
+  const prior = state('无人值守生成第1至34集')
+  for (const message of ['先生成第11集看下效果，后面先别动', '先帮我生成第11集，其他集先别做',
+    '麻烦把第十一集先生成一下，给我看看效果，剩下的等我通知', '请先提交第11集让我瞧一眼；后续集暂时不提交',
+    '只生成第11集，不要生成第12集', '先生成第11集，12集以后只更新分镜', '第11集先出个片给我看看，别动后面的集数',
+    '第11集先生成，后面的只改分镜', '先做第十一集看看，其他的暂缓',
+    '第11集麻烦你先做出来给我看看，后面的先不要动', '请生成第11集，余下的先别跑']) {
+    const current = state(message, prior)
+    expect(current.grant, message).toEqual({ kind: 'episodes', first: 11, last: 11, pack: null })
+    const pay = (episode: number) => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode }, root)
+    await expect(pay(11)).resolves.toBeUndefined()
+    await expect(pay(12)).rejects.toThrow('没有覆盖')
+  }
+})
+
+it('can ask about unfamiliar wording only for the requested episode, never about a conflicting hold', () => {
+  for (const message of ['第11集帮我整成视频吧，后面先别动', '劳驾把第11集做个样片，其他集不动']) {
+    expect(state(message), message).toMatchObject({ grant: null, clarify: { first: 11, last: 11 } })
+  }
+  for (const message of ['生成第11集，不要生成第11集', '生成第11集，第10集以后只更新分镜',
+    '生成第11集，后面只改分镜，不要提交', '生成第11集，但别扣钱', '先生成第11集看下效果，后面先别动，等我确认',
+    '先生成第11集看下效果，后面先别动，还要提交第12集', '生成第11集，等我同意后再扣费',
+    '生成第11集，暂时只要预览', '生成第11集，其他的先不动，预算十元', '不要生成第11集，其他集先别动',
+    '先生成第11集，后面先别动？', '只改第11集分镜，别动后面的集数', '先生成第11集，后面暂时不提交，暂停',
+    '第11集还没决定，后面不动', '第11集只想看看效果', '生成第11集，免费的部分先做', '生成第11集，等我同意后再扣费',
+    '生成第11到12集，不要生成第12集', '生成第11集，不要生成第0集', '生成第11集和第12集，不要生成第13集']) {
+    expect(state(message, permanent), message).toMatchObject({ grant: null, clarify: false })
+  }
+})
+
 it('never converts a quote, extra action, count, conditional or unknown restriction into automatic approval', () => {
   for (const message of ['生成11集吧', '先生成第11集，如果效果好再生成第12集', '把第11集生成两遍', '生成第6-15集除了第8集',
     '生成第6到15集，预算只有1元', '生成第11集，用我选的另一个模型', '“生成第11集吧”', '看看第11集生成',
