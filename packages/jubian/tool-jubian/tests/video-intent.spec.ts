@@ -807,6 +807,37 @@ it('composes actions, episode ranges and conversational modifiers without a sent
   }
 })
 
+it('separates a trial episode from instructions to leave other episodes alone', async () => {
+  const root = await ledger()
+  const prior = state('无人值守生成第1至34集')
+  for (const message of ['先生成第11集看下效果，后面先别动', '先帮我生成第11集，其他集先别做',
+    '麻烦把第十一集先生成一下，给我看看效果，剩下的等我通知', '请先提交第11集让我瞧一眼；后续集暂时不提交',
+    '只生成第11集，不要生成第12集', '先生成第11集，12集以后只更新分镜', '第11集先出个片给我看看，别动后面的集数',
+    '第11集先生成，后面的只改分镜', '先做第十一集看看，其他的暂缓',
+    '第11集麻烦你先做出来给我看看，后面的先不要动', '请生成第11集，余下的先别跑']) {
+    const current = state(message, prior)
+    expect(current.grant, message).toEqual({ kind: 'episodes', first: 11, last: 11, pack: null })
+    const pay = (episode: number) => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode }, root)
+    await expect(pay(11)).resolves.toBeUndefined()
+    await expect(pay(12)).rejects.toThrow('没有覆盖')
+  }
+})
+
+it('can ask about unfamiliar wording only for the requested episode, never about a conflicting hold', () => {
+  for (const message of ['第11集帮我整成视频吧，后面先别动', '劳驾把第11集做个样片，其他集不动']) {
+    expect(state(message), message).toMatchObject({ grant: null, clarify: { first: 11, last: 11 } })
+  }
+  for (const message of ['生成第11集，不要生成第11集', '生成第11集，第10集以后只更新分镜',
+    '生成第11集，后面只改分镜，不要提交', '生成第11集，但别扣钱', '先生成第11集看下效果，后面先别动，等我确认',
+    '先生成第11集看下效果，后面先别动，还要提交第12集', '生成第11集，等我同意后再扣费',
+    '生成第11集，暂时只要预览', '生成第11集，其他的先不动，预算十元', '不要生成第11集，其他集先别动',
+    '先生成第11集，后面先别动？', '只改第11集分镜，别动后面的集数', '先生成第11集，后面暂时不提交，暂停',
+    '第11集还没决定，后面不动', '第11集只想看看效果', '生成第11集，免费的部分先做', '生成第11集，等我同意后再扣费',
+    '生成第11到12集，不要生成第12集', '生成第11集，不要生成第0集', '生成第11集和第12集，不要生成第13集']) {
+    expect(state(message, permanent), message).toMatchObject({ grant: null, clarify: false })
+  }
+})
+
 it('never converts a quote, extra action, count, conditional or unknown restriction into automatic approval', () => {
   for (const message of ['生成11集吧', '先生成第11集，如果效果好再生成第12集', '把第11集生成两遍', '生成第6-15集除了第8集',
     '生成第6到15集，预算只有1元', '生成第11集，用我选的另一个模型', '“生成第11集吧”', '看看第11集生成',

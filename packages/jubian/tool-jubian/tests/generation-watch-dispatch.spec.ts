@@ -695,7 +695,7 @@ it.each(['choose', 'cancel'])('asks once about a parent workspace with two proje
 
 it('limits a replication trial before confirmation, then resumes only the new unattended order', async () => {
   const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
-    humanRequest: '1:1复刻第4-7集，先生成第4集看效果' })
+    humanRequest: '1:1复刻第4-7集，先生成第4集看下效果，后面先别动' })
   const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   fixture.ctx.provide('userQuestions', { ask })
   const [four, five, seven, eight] = await Promise.all([104, 105, 107, 108].map(id => freezeForSubmit(fixture, id)))
@@ -804,7 +804,7 @@ it('offers one actual batch for an unverified translation and never repeats the 
   expect((await submit()).isError).toBe(true)
   expect(ask).toHaveBeenCalledOnce()
   expect(f.paidWrites).toEqual([])
-  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧' }] }))
+  f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第9集给我整成视频吧，后面先别动' }] }))
   await f.agent.whenIdle()
   ask.mockResolvedValueOnce({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] })
   expect((await submit()).isError).toBe(false)
@@ -817,7 +817,7 @@ it('offers one actual batch for an unverified translation and never repeats the 
 
 it('delivers real HTTP requests only for the user’s episode range and recovers submitted orders without resending', async () => {
   const f = await host({ loopback: true, recorded: false, requireVideoIntent: true, numberedBoards: true,
-    humanRequest: '先生成第11集看看效果' })
+    humanRequest: '先帮我生成第11集看下效果，后面的先别做' })
   const ask = vi.fn()
   f.ctx.provide('userQuestions', { ask })
   const planFor = async (storyboardId: number) => {
