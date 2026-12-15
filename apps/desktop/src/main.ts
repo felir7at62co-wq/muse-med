@@ -12,6 +12,7 @@ import { access, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveMuseHome } from '@deepseek-ai/dsh-home-paths'
 import {
   app,
   BrowserWindow,
@@ -86,10 +87,21 @@ import { DesktopCompletionNotice } from './completion-notice.ts'
 import { DesktopNotificationHelp, notificationSettingsPage } from './notification-help.ts'
 import { DesktopSessionNotices, SESSION_NOTICE_SETTLE_MS, parseSessionNoticeRequest } from './session-notices.ts'
 import { prepareDesktopFanqieEnvironment } from './fanqie-runtime.ts'
-import { applyDesktopProductIdentity, DESKTOP_PRIMARY_ACCOUNT, desktopProductVersion } from './product-identity.ts'
+import { applyDesktopProductIdentity, DESKTOP_PRIMARY_ACCOUNT, DESKTOP_PRODUCT_NAME, desktopProductVersion } from './product-identity.ts'
 import { resolveDevelopmentProtocolRegistration } from './development-protocol.ts'
+import { DEVELOPMENT_MUSE_ORIGIN } from './development-muse-origin.ts'
+import { assertDevelopmentStorageSeparated } from './development-storage.ts'
 
-// Identity precedes the product home, every path read, and the single-instance lock below.
+if (!app.isPackaged) {
+  const browserData = app.commandLine.hasSwitch('user-data-dir') ? app.commandLine.getSwitchValue('user-data-dir')
+    : join(app.getPath('appData'), DESKTOP_PRODUCT_NAME)
+  if (!browserData) throw new Error('Muse Dev: choose a separate browser-data directory')
+  const museHome = resolveMuseHome()
+  const dshHome = process.env.DSH_HOME?.trim() ? resolveMuseHome(undefined, { MUSE_HOME: process.env.DSH_HOME }) : museHome
+  assertDevelopmentStorageSeparated([museHome, dshHome, browserData], process.env)
+  delete process.env.DSH_MUSE_DEV_TEST_ORIGIN
+}
+// Identity precedes product-data reads and the single-instance lock below.
 applyDesktopProductIdentity(app)
 
 // The independent product never imports a parent DSH installation's credentials or sessions.
@@ -535,10 +547,15 @@ async function main(): Promise<void> {
     hostEnvironment = {
       ...hostEnvironment, ...hongguo,
       MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
+      DSH_MUSE_DEVELOPMENT_CLIENT: app.isPackaged ? '0' : '1',
       ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),
       // An unpackaged build keeps off the account's computer list unless MUSE_DEV_REMOTE_ACCESS=1 (desktop.cordis.patch.yml).
-      ...(app.isPackaged ? {} : { MUSE_DESKTOP_DEVELOPMENT: '1' }),
+      ...(app.isPackaged ? {} : {
+        MUSE_DESKTOP_DEVELOPMENT: '1',
+        MUSE_BASE_URL: DEVELOPMENT_MUSE_ORIGIN,
+      }),
     }
+    if (!app.isPackaged) delete hostEnvironment.DSH_MUSE_DEV_TEST_ORIGIN
     // A packaged start sets MUSE_HOME to the product home; its `muse` launcher puts the command on the Host's PATH.
     const museHome = process.env.MUSE_HOME
     if (app.isPackaged && museHome !== undefined) hostEnvironment = await withMuseCommand(hostEnvironment, museHome)

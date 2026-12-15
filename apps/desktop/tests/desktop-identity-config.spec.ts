@@ -1,8 +1,30 @@
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { expect, it } from 'vitest'
 
 const patchPath = fileURLToPath(new URL('../../desktop-host/config/desktop.cordis.patch.yml', import.meta.url))
+
+it('uses one gateway for Dev services and does not fall back to production when it is missing', () => {
+  const entries = loadOverlayPatches('muse-med', patchPath).flatMap(patch => patch.insert ?? [])
+  const expression = (id: string, field: string): string => {
+    const config = entries.find(row => row.id === id)?.config as Record<string, { __jsExpr: string }>
+    return config[field]!.__jsExpr
+  }
+  const evaluate = (value: string, env: Record<string, string>) => runInNewContext(value, { process: { env }, URL })
+  const account = expression('muse-account', 'baseUrl')
+  const market = expression('muse-market-cloud', 'baseUrl')
+  const feedback = expression('ui-muse-account', 'feedbackUrl')
+  const dev = { DSH_MUSE_DEVELOPMENT_CLIENT: '1', MUSE_BASE_URL: 'https://dev.muse.aigc-pipeline.cn' }
+  expect(evaluate(account, dev)).toBe(dev.MUSE_BASE_URL)
+  expect(evaluate(market, dev)).toBe(dev.MUSE_BASE_URL)
+  expect(evaluate(feedback, dev)).toBe(dev.MUSE_BASE_URL + '/feedback')
+  expect(evaluate(account, { DSH_MUSE_DEVELOPMENT_CLIENT: '1' })).toBeUndefined()
+  expect(evaluate(market, { DSH_MUSE_DEVELOPMENT_CLIENT: '1' })).toBeUndefined()
+  expect(() => evaluate(feedback, { DSH_MUSE_DEVELOPMENT_CLIENT: '1' })).toThrow()
+  expect(evaluate(account, {})).toBe('https://muse.aigc-pipeline.cn')
+  expect(evaluate(market, {})).toBe('https://muse.aigc-pipeline.cn')
+})
 
 it('keeps the harness identity line out of every product agent prompt', () => {
   // The model repeats its own system prompt to the team, so the product must not

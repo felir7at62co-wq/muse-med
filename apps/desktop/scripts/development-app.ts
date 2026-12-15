@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveDevelopmentProtocolRegistration } from '../src/development-protocol.ts'
+import { DEVELOPMENT_MUSE_ORIGIN } from '../src/development-muse-origin.ts'
 
 /** Workspace and runtime settings captured for Launch Services cold starts. */
 export interface DevelopmentAppOptions {
@@ -22,25 +23,11 @@ export interface DevelopmentAppOptions {
   readonly rendererPort: number
   readonly hostPort: number
   readonly openDevtools: string
-  /** Muse service origin retained when Launch Services starts without the parent shell. */
-  readonly museBaseUrl?: string
   /** Development-only protocol registration retained across Launch Services cold starts. */
   readonly registerProtocol?: string
 }
 
 function quote(value: string): string { return `'${value.replaceAll("'", "'\\''")}'` }
-
-function museOrigin(value: string): string {
-  try {
-    const url = new URL(value)
-    if (value !== value.trim() || url.username || url.password || url.search || url.hash || url.pathname !== '/'
-      || !(url.protocol === 'https:' || url.protocol === 'http:'
-        && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('Invalid origin')
-    return url.origin
-  } catch {
-    throw new Error('desktop development: MUSE_BASE_URL must be an HTTPS or loopback HTTP origin without credentials, path, query, or fragment')
-  }
-}
 
 /**
  * Prepare and register a disposable .app without changing the installed Electron package.
@@ -110,7 +97,7 @@ export function developmentLauncher(options: DevelopmentAppOptions, bundle: stri
     DSH_DESKTOP_PRIMARY_RUNTIME_DIR: options.primaryRuntime,
     DSH_DESKTOP_BYTEVC2_RUNTIME_DIR: options.bytevc2Runtime ?? join(options.primaryRuntime, '..', 'bytevc2'),
     ELECTRON_ENABLE_LOGGING: '1',
-    ...(options.museBaseUrl === undefined ? {} : { MUSE_BASE_URL: museOrigin(options.museBaseUrl) }),
+    MUSE_BASE_URL: DEVELOPMENT_MUSE_ORIGIN,
   }
   const args = [
     join(bundle, 'Contents', 'MacOS', 'Electron'),
@@ -121,6 +108,7 @@ export function developmentLauncher(options: DevelopmentAppOptions, bundle: stri
   ]
   return [
     '#!/bin/sh',
+    'unset DSH_MUSE_DEV_TEST_ORIGIN',
     ...Object.entries(environment).map(([key, value]) => `export ${key}=${quote(value)}`),
     `cd ${quote(options.appRoot)}`,
     `exec ${args.map(quote).join(' ')} "$@"`,

@@ -5,6 +5,8 @@ import z from '@deepseek-ai/schemastery'
 export interface MuseAccountPageConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Whether the account page is the Muse Dev website sign-in. */
+  developmentLogin: boolean
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
   /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
@@ -28,6 +30,7 @@ export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccoun
     }
     return value
   }).required(),
+  developmentLogin: z.boolean().default(false),
   gatewayRetryMs: z.number().step(1).min(1_000).max(60_000).default(3_000),
   videoBatchPollMs: z.number().step(1).min(1_000).max(60_000).default(5_000),
   detailsTimeoutMs: z.number().step(1).min(1_000).max(120_000).default(20_000),

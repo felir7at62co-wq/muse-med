@@ -131,6 +131,21 @@ describe('MuseAccountSection', () => {
     expect(login).not.toHaveBeenCalled()
   })
 
+  it('opens the development website from a single button without collecting credentials', async () => {
+    const login = vi.fn<MuseAccountInjected['login']>()
+    const startBrowserLogin = vi.fn<MuseAccountInjected['startBrowserLogin']>()
+      .mockResolvedValue({ ok: true, value: { ...ATTEMPT, expiresAt: Date.now() + 60_000 } })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const page = render(<MuseAccountSection {...props({ developmentLogin: true, login, startBrowserLogin })} />)
+    const button = await screen.findByRole('button', { name: 'developmentSignIn' })
+    expect(screen.getAllByRole('button')).toEqual([button])
+    expect(page.container.querySelector('input, form')).toBeNull()
+    fireEvent.click(button)
+    await screen.findByText('developmentWaiting')
+    expect(open).toHaveBeenCalledExactlyOnceWith(ATTEMPT.authorizeUrl, '_blank', 'noopener,noreferrer')
+    expect(login).not.toHaveBeenCalled()
+  })
+
   it('keeps the signed-in UI when Host model refresh fails after browser authentication', async () => {
     vi.spyOn(window, 'open').mockReturnValue(null)
     const refreshModels = vi.fn(async () => { throw new Error('private model catalog detail') })

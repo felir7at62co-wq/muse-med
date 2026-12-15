@@ -27,7 +27,7 @@ export function MuseAccountOnboarding(props: PropsRuntime<'settings.onboarding'>
   return <Modal open title={t('onboardingTitle')} onClose={keepOpen} headless className={css.dialog as string}>
     <div ref={mounted} className={css.content}>
       <h2 className={css.title}>{t('onboardingTitle')}</h2>
-      <p className={css.description}>{t('onboardingDescription')}</p>
+      <p className={css.description}>{t(props.developmentLogin ? 'developmentOnboarding' : 'onboardingDescription')}</p>
       <MuseAccountSection {...props} close={keepOpen} onSignedIn={complete} />
       <div className={css.actions}>
         <Button onClick={complete}>{t('onboardingLater')}</Button>

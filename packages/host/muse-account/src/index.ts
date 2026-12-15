@@ -129,6 +129,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Open the gateway's own sign-in page instead of requesting its Feishu entry. */
+  readonly browserLoginViaWebsite: boolean
   /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
   readonly accountPinFile?: string
   /** Timeout for account gateway requests in milliseconds. */
@@ -422,6 +424,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
     modelId: Schema.string().min(1).max(200).required(),
   })).default([]),
   accountHome: Schema.string(),
+  browserLoginViaWebsite: Schema.boolean().default(false),
   accountPinFile: Schema.string(),
   requestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(15_000),
   webSearch: Schema.boolean().default(false),
@@ -744,6 +747,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
   const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
+    viaWebsite: config.browserLoginViaWebsite,
     ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }), ...computersPage })
   ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
   let data: MuseDataStationClient | undefined

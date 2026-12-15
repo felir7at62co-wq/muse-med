@@ -48,6 +48,7 @@ function registerSection(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
   const account: MuseAccountInjected = {
+    developmentLogin: config.developmentLogin,
     gatewayRetryMs: config.gatewayRetryMs,
     detailsTimeoutMs: config.detailsTimeoutMs,
     usageTimeoutMs: config.usageTimeoutMs,

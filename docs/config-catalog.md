@@ -822,6 +822,8 @@ export type HeaderPresentation = 'standard' | 'floating'
 export interface MuseAccountPageConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Whether the account page is the Muse Dev website sign-in. */
+  developmentLogin: boolean
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
   /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
@@ -3103,6 +3105,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Open the gateway's own sign-in page instead of requesting its Feishu entry. */
+  readonly browserLoginViaWebsite: boolean
   /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
   readonly accountPinFile?: string
   /** Timeout for account gateway requests in milliseconds. */

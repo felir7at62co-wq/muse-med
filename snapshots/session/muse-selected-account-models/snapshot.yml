@@ -10,3 +10,4 @@ header:
 writerOutput: true
 environment:
   DSH_SNAPSHOT_DEEPSEEK_PROMPT_UPDATE: "true"
+  DSH_SNAPSHOT_ACCOUNT_WEBSITE_LOGIN: "true"

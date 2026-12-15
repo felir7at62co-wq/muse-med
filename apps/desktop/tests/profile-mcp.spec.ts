@@ -111,8 +111,10 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-muse-account')).toEqual([
       { id: 'muse-account', name: '@deepseek-ai/dsh-muse-account', inject: ['tools', 'llm', 'sessions', 'sessionProjections', 'agentDefaultModel', 'museDesktopBridge', 'connection', 'webServer'], config: {
         remoteAccess: { __jsExpr: "process.env.MUSE_DESKTOP_DEVELOPMENT !== '1' || process.env.MUSE_DEV_REMOTE_ACCESS === '1'" },
+        browserLoginViaWebsite: { __jsExpr: "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'" },
         webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
         dataStation: true, generationTools: true, videoGeneration: true, connectors: true, knowledgeTool: true,
+        knowledgeSkills: { __jsExpr: "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '1' ? {} : undefined" },
         jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN', connectorTokenSave: 'own-session',
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
         textOnlyModels: [{ providerId: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' }],
@@ -124,14 +126,15 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         modelRetryPolicy: { mode: 'normal', maxRetries: 8, backoff: { initialDelayMs: 2000, maxDelayMs: 60000 },
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 },
           retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'PROMPT_USAGE_SHORTFALL'] },
-        baseUrl: { __jsExpr: "process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'" },
+        baseUrl: { __jsExpr: "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'" },
         accountPinFile: { __jsExpr: 'process.env.MUSE_ACCOUNT_PIN_FILE' },
         remoteDeviceName: { __jsExpr: 'process.env.MUSE_DESKTOP_DEVICE_NAME' },
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-client-ui-muse-account')).toEqual([
       { id: 'ui-muse-account', name: '@deepseek-ai/dsh-client-ui-muse-account', config: {
-        feedbackUrl: { __jsExpr: "new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
+        feedbackUrl: { __jsExpr: "new URL('/feedback', process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
+        developmentLogin: { __jsExpr: "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'" },
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-drama-settings')).toEqual([

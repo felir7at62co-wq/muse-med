@@ -16,6 +16,8 @@ import { preparePrimaryRuntime, smokePrimaryRuntime } from './prepare-primary-ru
 import { prepareDevelopmentRuntime } from './development-runtime.ts'
 import { prepareBytevc2Runtime, validateBytevc2RuntimeLock } from './prepare-bytevc2-runtime.ts'
 import { resolveDevelopmentProtocolRegistration } from '../src/development-protocol.ts'
+import { developmentLaunchEnvironment } from '../src/development-muse-origin.ts'
+import { developmentStorage } from '../src/development-storage.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -69,12 +71,11 @@ async function launchElectron(registerProtocol: '0' | '1'): Promise<void> {
   const mainPort = debugPort('DSH_DESKTOP_MAIN_INSPECT_PORT', 9229)
   const rendererPort = debugPort('DSH_DESKTOP_RENDERER_DEBUG_PORT', 9222)
   const hostPort = debugPort('DSH_DESKTOP_HOST_INSPECT_PORT', 9230)
-  const home = resolve(process.env.DSH_HOME ?? join(DEVELOPMENT_ROOT, 'home'))
-  const museHome = resolve(process.env.MUSE_HOME ?? home)
+  const { home, userData } = developmentStorage(DEVELOPMENT_ROOT, process.env)
+  const museHome = home
   const productVersion = resolveDesktopBuildVersion(process.env, readDesktopProductVersion(APP_ROOT))
-  const userData = resolve(process.env.DSH_DESKTOP_USER_DATA_DIR ?? join(DEVELOPMENT_ROOT, 'electron-user-data'))
   const environment: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...developmentLaunchEnvironment(process.env),
     DSH_HOME: home,
     MUSE_HOME: museHome,
     DSH_DESKTOP_DEV_REGISTER_PROTOCOL: registerProtocol,
@@ -91,8 +92,7 @@ async function launchElectron(registerProtocol: '0' | '1'): Promise<void> {
       home, museHome, userData, productVersion, registerProtocol,
       primaryRuntime: environment.DSH_DESKTOP_PRIMARY_RUNTIME_DIR!,
       bytevc2Runtime: environment.DSH_DESKTOP_BYTEVC2_RUNTIME_DIR!,
-      mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS!,
-      ...(environment.MUSE_BASE_URL === undefined ? {} : { museBaseUrl: environment.MUSE_BASE_URL }) })
+      mainPort, rendererPort, hostPort, openDevtools: environment.DSH_DESKTOP_OPEN_DEVTOOLS! })
     await run(executable, [], APP_ROOT, environment)
     return
   }

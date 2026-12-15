@@ -18,6 +18,24 @@ async function accountHome(): Promise<string> {
   return home
 }
 
+it('does not use a production session left in an existing development home', async () => {
+  const file = join(await accountHome(), 'session.json')
+  await writeMuseSession(file, { baseUrl: 'https://muse.aigc-pipeline.cn', cookie: '__Host-muse=old-fixture', username: 'writer' })
+  let identityCalls = 0
+  const gateway: MuseAccountGateway = {
+    details: async () => { throw new Error('unexpected details') },
+    usage: async () => { throw new Error('unexpected usage') },
+    signIn: async () => { throw new Error('unexpected sign-in') },
+    register: async () => { throw new Error('unexpected registration') },
+    identity: async () => { identityCalls += 1; throw new Error('production cookie must not be sent') },
+    signOut: async () => { throw new Error('unexpected sign-out') },
+  }
+  const account = new MuseAccountController({ baseUrl: 'https://dev.muse.aigc-pipeline.cn', sessionFile: file, gateway })
+  expect(await account.status({ verify: true })).toEqual({ state: 'signed-out' })
+  expect(identityCalls).toBe(0)
+  expect(await readMuseSession(file, 'https://muse.aigc-pipeline.cn')).toMatchObject({ cookie: '__Host-muse=old-fixture' })
+})
+
 it('keeps the password out of the stored session and login result', async () => {
   const home = await accountHome()
   const file = join(home, 'session.json')

@@ -96,7 +96,7 @@ Windows 更新确认说明 Muse 会暂时关闭，安装器显示进度窗口，
 
 [render-tray-icon.ts](scripts/render-tray-icon.ts) 为 `resources/muse-app-source.png` 添加圆角遮罩，生成 `renderer/icon.png` 与 Windows 可执行文件使用的 `renderer/icon.ico`，保留原图案。它还将高分辨率的[透明 Muse 蜘蛛](../web/public/muse-med-logo-white.webp)转为 `renderer/window-icon.png` 与 Windows 托盘 ICO，使用黑色轮廓且无底板。Windows 主窗口、插件窗口、欢迎窗口和策略登录窗口明确选用该透明 PNG 作为任务栏图标，独立于可执行文件和快捷方式图标。任一源图变化后运行 `pnpm run render:tray-icon`。[render-brand-assets.ps1](scripts/render-brand-assets.ps1) 从同一图标渲染安装页面的明暗主题图像，以及欢迎页的 `renderer/assets/welcome-mark*.png`；图标变化后重新运行它，使这些界面使用当前图案。卸载程序的欢迎和完成页共用 `installer/assets/uninstaller-sidebar.png`，准备阶段将其转换为 164×314 BMP。
 
-快捷键覆盖保存在 `app.getPath('userData')/keybindings.json`，与 `DSH_HOME` 分离。主进程校验并串行保存修改后才发布已接受键位。读取失败保留上次接受的键位并阻止编辑，包括全部恢复；不可读和未来版本的文件保持不变。开发时可通过 `DSH_DESKTOP_USER_DATA_DIR` 隔离这些偏好，启动器会输出解析后的路径。格式和冲突语义见[快捷键服务](../../packages/client/shortcuts/README.zh.md)。
+快捷键覆盖保存在 `app.getPath('userData')/keybindings.json`，与 `DSH_HOME` 分离。主进程校验并串行保存修改后才发布已接受键位。读取失败保留上次接受的键位并阻止编辑，包括全部恢复；不可读和未来版本的文件保持不变。开发时可通过 `DSH_DESKTOP_DEV_USER_DATA_DIR` 选择独立位置，启动器会输出解析后的路径。格式和冲突语义见[快捷键服务](../../packages/client/shortcuts/README.zh.md)。
 
 macOS“文件”菜单显示已接受的单键绑定（包括方向键），并通过 Client 页面 owner 路由“关闭页面或窗口”。Windows 和 macOS 在主文档、内嵌 frame 和浏览器 guest 输入之前拦截所有已接受的完整绑定，包括编辑和终端输入。录制和输入法组合状态仍受保护。更新蒙层从创建到最后一个蒙层关闭期间阻挡父窗口及其浏览器 guest 的产品快捷键和编辑按键递送。每次打开或关闭蒙层都会作废待完成的组合键状态。主进程通过显式的创建能力和输入状态读取能力，让更新对话框与快捷键输入共享同一个蒙层管理实例。双键组合会将首键的初次按下事件交给页面，且不拦截其松开事件；完整组合及其重复事件会被消费。渲染进程将可配置绑定的分发交给原生适配器。双键组合不注册原生菜单快捷键。已接受的命令通过可信 preload 转发一次。Linux 通过 DOM 分发主文档快捷键，并将已接受的内嵌 frame 绑定转发给 Client 解析器。关闭最后一个窗口后 macOS 保留应用生命周期；Windows 退出桌面实例并停止其任务。[关窗决策](../../.agents/notes/implemented/architecture/2026-09-21-desktop-page-close-shortcuts.zh.md)记录了这一生命周期选择。
 
@@ -243,7 +243,7 @@ macOS 和 Linux 从图形界面启动的程序只继承会话管理器提供的�
 
 ## 开发
 
-macOS 开发启动器会持久保存已准备的 primary runtime 路径和显式提供的 `MUSE_BASE_URL`，使 LaunchServices 冷启动仍使用所选服务。服务地址必须为 HTTPS 或本机回环 HTTP 源站，不得包含凭据、路径、查询或片段；启动器不持久保存任意继承的环境变量。
+Muse Dev 使用 `https://dev.muse.aigc-pipeline.cn` 作为账号网关，不受继承的网关、测试源站变量或登录 shell 值影响。LaunchServices 冷启动使用同一网关。隔离测试直接向测试 Host 注入回环源站；普通开发启动器不接受回环地址。打包的 Muse 保留原有网关选择方式。
 
 开发环境应用菜单提供“刷新页面”（macOS 为 Cmd+R，其他平台为 Ctrl+R）和“重启应用与 Host”。重启会等待 Host 关闭，再重新启动 Electron 和新的 Host；这两项操作都不会重新构建源码。
 
@@ -255,7 +255,7 @@ pnpm run dev:desktop
 
 社区插件之间的依赖必须匹配同批已校验 tarball 的版本。所有归档和依赖版本均在替换一次性项目之前检查。
 
-开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。`MUSE_HOME` 默认使用该 Harness home；显式 `DSH_HOME`、`MUSE_HOME` 或 `DSH_DESKTOP_USER_DATA_DIR` 分别选择对应位置。macOS 启动的 `Muse Dev.app` 使用隔离的 bundle 标识，并在应用元数据中记录 Muse 产品版本。Renderer DevTools 默认自动打开，Main、Renderer 和 dsh Host 调试端口依次为 9229、9222 和 9230。`DSH_DESKTOP_MAIN_INSPECT_PORT`、`DSH_DESKTOP_RENDERER_DEBUG_PORT` 与 `DSH_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`DSH_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
+开发 Harness 状态默认写入 `apps/desktop/.desktop-build/development/home`，一次性 npm 项目位于 `apps/desktop/.desktop-build/development/project`，Electron 浏览器数据则位于 `apps/desktop/.desktop-build/development/electron-user-data`。使用 `DSH_DESKTOP_DEV_HOME` 或 `DSH_DESKTOP_DEV_USER_DATA_DIR` 选择独立的开发目录；继承的 `MUSE_HOME`、`DSH_HOME` 和 `DSH_DESKTOP_USER_DATA_DIR` 不再选择这些位置。启动器和未打包主进程拒绝与已安装 Muse 数据重叠的目录，包括软链接别名。macOS 启动的 `Muse Dev.app` 使用隔离的 bundle 标识，并在应用元数据中记录 Muse 产品版本。Renderer DevTools 默认自动打开，Main、Renderer 和 dsh Host 调试端口依次为 9229、9222 和 9230。`DSH_DESKTOP_MAIN_INSPECT_PORT`、`DSH_DESKTOP_RENDERER_DEBUG_PORT` 与 `DSH_DESKTOP_HOST_INSPECT_PORT` 可以替换这些端口，`DSH_DESKTOP_OPEN_DEVTOOLS=0` 则保持 Renderer 调试窗口关闭。
 
 与另一个 Muse 实例并行测试时，使用 `DSH_DESKTOP_DEV_REGISTER_PROTOCOL=0 pnpm run start:desktop`。它禁止开发实例注册系统 `dsh://` 协议，并从生成的 macOS 开发应用中移除该 scheme；持久化启动脚本在冷启动时保留这一选择。该变量仅接受 `0` 或 `1`，默认为 `1`。打包应用忽略此变量，继续按原有方式注册协议。
 

@@ -5,7 +5,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
@@ -15,6 +15,11 @@ import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
+
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof import('node:os')>(),
+  homedir: () => join(harness.app.getAppPath(), 'synthetic-user'),
+}))
 
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
@@ -188,7 +193,7 @@ const harness = await vi.hoisted(async () => {
     name: 'Desktop test',
     setName: vi.fn(),
     setPath: vi.fn(),
-    commandLine: { hasSwitch: () => true },
+    commandLine: { hasSwitch: vi.fn<() => boolean>(), getSwitchValue: vi.fn<() => string>() },
     configureHostResolver: vi.fn(),
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
@@ -499,6 +504,8 @@ beforeEach(() => {
   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
+  harness.app.commandLine.hasSwitch.mockReturnValue(true)
+  harness.app.commandLine.getSwitchValue.mockReturnValue(userData)
   vi.mocked(writeCrashReport).mockResolvedValue(join(harness.app.getPath('logs'), 'crash-test.log'))
   harness.dialog.showMessageBox.mockImplementation((options: { title?: string }) => {
     if (options.title !== en.startupFailed && options.title !== zh.startupFailed) return Promise.resolve({ response: 1 })
@@ -514,6 +521,9 @@ beforeEach(() => {
   vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', resourcesPath: 'desktop-test-resources' })
   vi.stubEnv('DSH_DESKTOP_HOST_INSPECT_PORT', undefined)
   vi.stubEnv('DSH_DESKTOP_DEV_PROJECT_DIR', undefined)
+  vi.stubEnv('DSH_HOME', join(userData, 'dev-home'))
+  vi.stubEnv('MUSE_HOME', join(userData, 'dev-home'))
+  vi.stubEnv('MUSE_MED_HOME', undefined)
   vi.stubEnv('DSH_DESKTOP_DEV_APP', undefined)
   vi.stubEnv('DSH_DESKTOP_DEV_REGISTER_PROTOCOL', undefined)
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
@@ -542,6 +552,28 @@ afterEach(async () => {
 afterAll(() => { rmSync(harness.app.getAppPath(), { recursive: true, force: true }) })
 
 describe('desktop main startup', () => {
+  it.each(['home', 'dsh-home', 'browser', 'browser-symlink'] as const)(
+    'rejects a saved development %s that overlaps installed data before startup', async (location) => {
+      harness.app.isPackaged = false
+      const product = join(harness.app.getPath('userData'), 'installed-product')
+      mkdirSync(product, { recursive: true })
+      const sentinel = join(product, 'keep')
+      writeFileSync(sentinel, 'fixture')
+      vi.stubEnv('MUSE_MED_HOME', product)
+      if (location === 'home') vi.stubEnv('MUSE_HOME', product)
+      else if (location === 'dsh-home') vi.stubEnv('DSH_HOME', product)
+      else if (location === 'browser') harness.app.commandLine.getSwitchValue.mockReturnValue(product)
+      else {
+        const alias = join(harness.app.getPath('userData'), 'installed-alias')
+        symlinkSync(product, alias, 'junction')
+        harness.app.commandLine.getSwitchValue.mockReturnValue(alias)
+      }
+      await expect(import('../src/main.ts')).rejects.toThrow(/separate from installed Muse data/u)
+      expect(harness.app.setName).not.toHaveBeenCalled()
+      expect(harness.hosts).toHaveLength(0)
+      expect(readFileSync(sentinel, 'utf8')).toBe('fixture')
+    })
+
   it.each([false, true])('applies the saved system resolver opt-in at startup: %s', async (enabled) => {
     const directory = join(harness.app.getPath('userData'), 'desktop')
     mkdirSync(directory, { recursive: true })
@@ -3126,6 +3158,46 @@ describe('desktop main startup', () => {
     harness.hosts[0]!.ready.resolve()
     await harness.navigated.promise
     expect(harness.dialog.showErrorBox).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [undefined, undefined, 'https://dev.muse.aigc-pipeline.cn'],
+    ['https://dev.muse.aigc-pipeline.cn', undefined, 'https://dev.muse.aigc-pipeline.cn'],
+    ['https://muse.aigc-pipeline.cn', undefined, 'https://dev.muse.aigc-pipeline.cn'],
+    ['http://127.0.0.1:19324', undefined, 'https://dev.muse.aigc-pipeline.cn'],
+    ['https://muse.aigc-pipeline.cn', 'http://127.0.0.1:19324', 'https://dev.muse.aigc-pipeline.cn'],
+    ['http://127.0.0.1:19324', 'http://127.0.0.1:19324', 'https://dev.muse.aigc-pipeline.cn'],
+  ])('keeps Muse Dev on its selected origin despite the login shell (%s)', async (inherited, testOrigin, expected) => {
+    harness.app.isPackaged = false
+    vi.stubEnv('MUSE_BASE_URL', inherited)
+    vi.stubEnv('DSH_MUSE_DEV_TEST_ORIGIN', testOrigin)
+    harness.loginShell.mockImplementation(async base => ({
+      environment: { ...base, DSH_TEST_LOGIN_SHELL: 'login', MUSE_BASE_URL: 'https://muse.aigc-pipeline.cn' }, failures: [],
+    }))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]!.environment?.MUSE_BASE_URL).toBe(expected)
+    expect(harness.hosts[0]!.environment?.DSH_MUSE_DEV_TEST_ORIGIN).toBeUndefined()
+    expect(harness.hosts[0]!.environment?.DSH_MUSE_DEVELOPMENT_CLIENT).toBe('1')
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+  })
+
+  it('leaves the packaged Muse origin and login mode under the existing shell rules', async () => {
+    vi.stubEnv('MUSE_BASE_URL', 'https://before.example')
+    harness.loginShell.mockImplementation(async base => ({
+      environment: { ...base, DSH_TEST_LOGIN_SHELL: 'login', MUSE_BASE_URL: 'https://after.example' }, failures: [],
+    }))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    expect(harness.hosts[0]!.environment?.MUSE_BASE_URL).toBe('https://after.example')
+    expect(harness.hosts[0]!.environment?.DSH_MUSE_DEVELOPMENT_CLIENT).toBe('0')
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
   })
 
   it('fails an unpackaged launch that receives no primary runtime directory', async () => {

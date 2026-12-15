@@ -7,7 +7,7 @@ import type { MuseAccountIdentity } from '../src/gateway.ts'
 import { readMuseSession } from '../src/session.ts'
 import type { MuseBrowserLoginId } from '../src/types.ts'
 
-async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, pin?: string | null) {
+async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, pin?: string | null, viaWebsite = false) {
   const home = await mkdtemp(join(tmpdir(), 'muse-browser-host-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const sessionFile = join(home, 'session.json'), baseUrl = 'https://muse.test'
@@ -20,7 +20,7 @@ async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, p
     expect(init?.redirect).toBe('manual')
     if (url.pathname === '/api/desktop-login/start') {
       expect(init?.body).toBeInstanceOf(URLSearchParams)
-      expect((init?.body as URLSearchParams).toString()).toBe('provider=feishu')
+      expect((init?.body as URLSearchParams).toString()).toBe(viaWebsite ? '' : 'provider=feishu')
       return Response.json(attempt)
     }
     if (url.pathname === '/api/desktop-login/check') {
@@ -40,11 +40,21 @@ async function fixture(identity: MuseAccountIdentity = { username: 'writer' }, p
   const pinFile = join(home, 'pin')
   if (typeof pin === 'string') await writeFile(pinFile, pin)
   const login = new MuseBrowserLogin({
-    baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher, ...(pin === undefined ? {} : { accountPinFile: pinFile }),
+    baseUrl, sessionFile, requestTimeoutMs: 1000, fetcher, viaWebsite, ...(pin === undefined ? {} : { accountPinFile: pinFile }),
   })
   onTestFinished(() => login.dispose())
   return { login, id, secret, attempt, sessionFile, baseUrl, fetcher, approve: () => { approved = true } }
 }
+
+it('opens the gateway website without a provider hint and redeems a separate device session', async () => {
+  const f = await fixture({ username: 'writer' }, undefined, true)
+  const attempt = await f.login.start()
+  expect(attempt.authorizeUrl).toBe(f.attempt.authorizeUrl)
+  expect(await f.login.check(f.id)).toEqual({ state: 'pending' })
+  f.approve()
+  expect(await f.login.check(f.id)).toMatchObject({ state: 'signed-in', status: { username: 'writer', verified: true } })
+  expect(await readMuseSession(f.sessionFile, f.baseUrl)).toMatchObject({ username: 'writer' })
+})
 
 it('exposes only approval fields and saves a verified independent session before reporting success', async () => {
   const f = await fixture(), attempt = await f.login.start()

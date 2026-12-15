@@ -11,6 +11,11 @@ export const zh = {
   description: '使用飞书官方页面授权登录 MUSE',
   browserSignIn: '飞书登录',
   browserWaiting: '请在飞书完成授权，返回后核对设备码 {code} 并确认登录',
+  developmentDescription: '在开发站登录，确认设备后返回 MUSE',
+  developmentSignIn: '登录开发站',
+  developmentWaiting: '请在开发站登录，核对设备码 {code} 并确认',
+  developmentOnboarding: '登录开发站后使用开发环境的模型和语音服务。也可以在模型设置中添加自己的模型。',
+  developmentExpired: '登录已失效，请重新登录开发站',
   browserReopen: '重新打开登录网页',
   browserCheck: '检查登录结果',
   browserCancel: '取消网页登录',
@@ -268,6 +273,11 @@ export const en = {
   description: 'Sign in to MUSE on the official Feishu page.',
   browserSignIn: 'Sign in with Feishu',
   browserWaiting: 'Authorize with Feishu, then confirm the matching device code {code}.',
+  developmentDescription: 'Sign in on the development site, then confirm this device.',
+  developmentSignIn: 'Sign in to the development site',
+  developmentWaiting: 'Sign in on the development site and confirm device code {code}.',
+  developmentOnboarding: 'Sign in to the development site to use its models and speech services. You can also add your own models in Settings.',
+  developmentExpired: 'Your sign-in expired. Sign in to the development site again.',
   browserReopen: 'Reopen sign-in page',
   browserCheck: 'Check sign-in result',
   browserCancel: 'Cancel browser sign-in',
@@ -318,6 +328,11 @@ export const en = {
 /** Japanese interface copy. */
 export const ja = {
   ...detailsCopy,
+  developmentDescription: '開発サイトでログインし、このデバイスを確認してください。',
+  developmentSignIn: '開発サイトにログイン',
+  developmentWaiting: '開発サイトでログインし、デバイスコード {code} を確認してください。',
+  developmentOnboarding: '開発サイトにログインしてモデルと音声サービスを利用できます。設定で独自のモデルも追加できます。',
+  developmentExpired: 'ログインの期限が切れました。開発サイトに再度ログインしてください。',
   'accountNamed': '現在のアカウント：{username}',
   'adminManagement': 'ユーザー管理',
   'computers': 'マイコンピューター',
@@ -376,6 +391,11 @@ export const ja = {
 /** Spanish interface copy. */
 export const es = {
   ...detailsCopy,
+  developmentDescription: 'Inicia sesión en el sitio de desarrollo y confirma este dispositivo.',
+  developmentSignIn: 'Iniciar sesión en desarrollo',
+  developmentWaiting: 'Inicia sesión en desarrollo y confirma el código del dispositivo {code}.',
+  developmentOnboarding: 'Inicia sesión en desarrollo para usar sus modelos y servicios de voz. También puedes añadir tus modelos en Ajustes.',
+  developmentExpired: 'Tu sesión ha caducado. Vuelve a iniciar sesión en desarrollo.',
   'accountNamed': 'Cuenta actual: {username}',
   'adminManagement': 'Gestión de usuarios',
   'computers': 'Mis ordenadores',
@@ -434,6 +454,11 @@ export const es = {
 /** French interface copy. */
 export const fr = {
   ...detailsCopy,
+  developmentDescription: 'Connectez-vous au site de développement, puis confirmez cet appareil.',
+  developmentSignIn: 'Se connecter au site de développement',
+  developmentWaiting: 'Connectez-vous au site de développement et confirmez le code de l’appareil {code}.',
+  developmentOnboarding: 'Connectez-vous au site de développement pour utiliser ses modèles et services vocaux. Vous pouvez aussi ajouter vos modèles dans les réglages.',
+  developmentExpired: 'Votre connexion a expiré. Reconnectez-vous au site de développement.',
   'accountNamed': 'Compte actuel : {username}',
   'adminManagement': 'Gestion des utilisateurs',
   'computers': 'Mes ordinateurs',
@@ -492,6 +517,11 @@ export const fr = {
 /** German interface copy. */
 export const de = {
   ...detailsCopy,
+  developmentDescription: 'Melden Sie sich auf der Entwicklungsseite an und bestätigen Sie dieses Gerät.',
+  developmentSignIn: 'Auf der Entwicklungsseite anmelden',
+  developmentWaiting: 'Melden Sie sich auf der Entwicklungsseite an und bestätigen Sie den Gerätecode {code}.',
+  developmentOnboarding: 'Melden Sie sich für Modelle und Sprachdienste auf der Entwicklungsseite an. Eigene Modelle können Sie in den Einstellungen hinzufügen.',
+  developmentExpired: 'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut auf der Entwicklungsseite an.',
   'accountNamed': 'Aktuelles Konto: {username}',
   'adminManagement': 'Benutzerverwaltung',
   'computers': 'Meine Computer',
@@ -550,6 +580,11 @@ export const de = {
 /** Russian interface copy. */
 export const ru = {
   ...detailsCopy,
+  developmentDescription: 'Войдите на сайт разработки и подтвердите это устройство.',
+  developmentSignIn: 'Войти на сайт разработки',
+  developmentWaiting: 'Войдите на сайт разработки и подтвердите код устройства {code}.',
+  developmentOnboarding: 'Войдите на сайт разработки, чтобы использовать его модели и речевые сервисы. Свои модели можно добавить в настройках.',
+  developmentExpired: 'Срок действия входа истёк. Войдите на сайт разработки снова.',
   'accountNamed': 'Текущая учётная запись: {username}',
   'adminManagement': 'Управление пользователями',
   'computers': 'Мои компьютеры',
@@ -608,6 +643,11 @@ export const ru = {
 /** Portuguese interface copy. */
 export const pt = {
   ...detailsCopy,
+  developmentDescription: 'Inicie sessão no site de desenvolvimento e confirme este dispositivo.',
+  developmentSignIn: 'Iniciar sessão no desenvolvimento',
+  developmentWaiting: 'Inicie sessão no desenvolvimento e confirme o código do dispositivo {code}.',
+  developmentOnboarding: 'Inicie sessão no desenvolvimento para usar os modelos e serviços de voz. Também pode adicionar modelos nas definições.',
+  developmentExpired: 'A sessão expirou. Inicie sessão no desenvolvimento novamente.',
   'accountNamed': 'Conta atual: {username}',
   'adminManagement': 'Gestão de utilizadores',
   'computers': 'Os meus computadores',

@@ -68,6 +68,7 @@ function completion(message, cacheHitTokens = 0, cacheField = 'prompt_cache_hit_
  */
 export async function apply(ctx) {
   const promptUpdate = process.env.DSH_SNAPSHOT_DEEPSEEK_PROMPT_UPDATE === 'true'
+  const websiteLogin = process.env.DSH_SNAPSHOT_ACCOUNT_WEBSITE_LOGIN === 'true'
   const flashModelId = process.env.DSH_SNAPSHOT_DEEPSEEK_DATED_MODEL === 'true' ? 'deepseek-v4.1-flash-261017' : 'deepseek-flash'
   const promptGuidance = 'Keep the signed-in model catalog answer brief.'
   let guidance = ''
@@ -151,6 +152,7 @@ export async function apply(ctx) {
     request.once('end', () => {
       try {
         if (request.url === '/api/desktop-login/start') {
+          assert.equal(new URLSearchParams(body).get('provider'), websiteLogin ? null : 'feishu')
           response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({
             id: 'a'.repeat(43), secret: 's'.repeat(43), code: 'A1B2C3D4', expiresAt: Date.now() + 600000,
             pollIntervalMs: 2000, authorizeUrl: baseUrl + '/desktop-login?attempt=' + 'a'.repeat(43),
@@ -322,6 +324,7 @@ export async function apply(ctx) {
   }
   if (excludesStandaloneAa) ctx.effect(() => ctx.llm.registerAdapter(['personal'], new PersonalAdapter()))
   const mounted = ctx.plugin(account, { baseUrl: `http://127.0.0.1:${address.port}`, accountHome: home, remoteAccess: false,
+    ...(websiteLogin ? { browserLoginViaWebsite: true } : {}),
     ...(excludesStandaloneAa ? { excludedProviderIds: ['aa'] } : {}),
     ...(excludesAccountModels ? { excludedModels: excludedModelIds.map(modelId => ({ providerId: 'jubian', modelId })) } : {}),
     ...(onlyOneVisible ? { hiddenProviderIds: ['jubian'], visibleModels: [{ providerId: 'jubian', modelId: visibleModelId }] } : {}) })

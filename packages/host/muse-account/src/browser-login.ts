@@ -15,6 +15,8 @@ export interface MuseBrowserLoginOptions {
   readonly baseUrl: string
   readonly sessionFile: string
   readonly requestTimeoutMs: number
+  /** Omit the provider hint so the gateway displays its own sign-in choices. */
+  readonly viaWebsite?: boolean
   /** Absolute file holding the only account id this host accepts; omitted accepts any account. */
   readonly accountPinFile?: string
   /** Gateway computer-list page reported with the signed-in result; omitted on a Host that does not connect to it. */
@@ -63,7 +65,7 @@ export class MuseBrowserLogin {
     return this.serial(async () => {
       if (this.closed) throw new MuseGatewayError('gateway-unavailable')
       if (this.pending !== undefined && this.pending.attempt.expiresAt > Date.now()) return this.pending.attempt
-      const response = await this.post('start', { provider: 'feishu' })
+      const response = await this.post('start', this.options.viaWebsite ? {} : { provider: 'feishu' })
       let value: unknown
       try { value = await response.json() } catch { throw new MuseGatewayError('gateway-rejected') }
       if (typeof value !== 'object' || value === null || !('id' in value) || typeof value.id !== 'string'

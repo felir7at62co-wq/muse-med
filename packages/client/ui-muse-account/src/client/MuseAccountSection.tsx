@@ -14,6 +14,8 @@ export type MuseAccountOutcome<T> = { readonly ok: true; readonly value: T } | {
 
 /** Account operations injected by the Settings registration. */
 export interface MuseAccountInjected {
+  /** Use the development website's sign-in copy. */
+  readonly developmentLogin?: boolean
   /** Milliseconds between automatic account checks while the gateway cannot be reached. */
   readonly gatewayRetryMs: number
   /** Milliseconds to wait for an account-details read before offering a retry. */
@@ -64,7 +66,8 @@ const UNREACHABLE = 'muse-account/gateway-unavailable'
  * @returns the page element tree.
  */
 export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
-  const { t, status, details, logout, onSignedIn, startBrowserLogin, checkBrowserLogin, cancelBrowserLogin, gatewayRetryMs } = props
+  const { t, status, details, logout, onSignedIn, gatewayRetryMs, developmentLogin } = props
+  const { startBrowserLogin, checkBrowserLogin, cancelBrowserLogin } = props
   const [account, setAccount] = useState<MuseAccountStatus | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<MuseAccountLocaleKey | undefined>(undefined)
@@ -267,7 +270,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
   return (
     <div className={css.section}>
       <h3 className={css.title}>{t('title')}</h3>
-      <p className={css.description}>{t('description')}</p>
+      <p className={css.description}>{t(developmentLogin ? 'developmentDescription' : 'description')}</p>
       {account === undefined
         ? <div className={css.actions}>
           {notice === undefined ? <p className={css.status} aria-busy="true">{t('loading')}</p> : null}
@@ -295,10 +298,10 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
               : null}
             {browserAttempt === undefined
               ? <div className={css.actions}>
-                <Button variant="primary" disabled={busy} onClick={() => { void browserSignIn() }}>{t('browserSignIn')}</Button>
+                <Button variant="primary" disabled={busy} onClick={() => { void browserSignIn() }}>{t(developmentLogin ? 'developmentSignIn' : 'browserSignIn')}</Button>
               </div>
               : <div className={css.group}>
-                <p className={css.status} role="status">{t('browserWaiting', { code: browserAttempt.code })}</p>
+                <p className={css.status} role="status">{t(developmentLogin ? 'developmentWaiting' : 'browserWaiting', { code: browserAttempt.code })}</p>
                 <div className={css.actions}>
                   <Button variant="outline" onClick={() => { window.open(browserAttempt.authorizeUrl, '_blank', 'noopener,noreferrer') }}>{t('browserReopen')}</Button>
                   {notice === undefined ? null : <Button variant="outline" onClick={() => { setNotice(undefined); setBrowserAttempt({ ...browserAttempt }) }}>{t('browserCheck')}</Button>}
@@ -306,7 +309,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
                 </div>
               </div>}
           </div>}
-      {notice === undefined ? null : <p className={css.notice} role="status">{t(notice)}</p>}
+      {notice === undefined ? null : <p className={css.notice} role="status">{t(developmentLogin && notice === 'error.invalidCredentials' ? 'developmentExpired' : notice)}</p>}
       {account?.state === 'signed-in' && account.verified && onSignedIn === undefined
         ? <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
           usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />

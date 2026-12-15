@@ -222,7 +222,7 @@
     - id: muse-market-cloud
       name: '@deepseek-ai/dsh-muse-market/cloud'
       config:
-        baseUrl: !!js process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'
+        baseUrl: !!js "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'"
 
     - id: ui-muse-market
       name: '@deepseek-ai/dsh-client-ui-muse-market'
@@ -264,7 +264,8 @@
       name: '@deepseek-ai/dsh-muse-account'
       inject: [tools, llm, sessions, sessionProjections, agentDefaultModel, museDesktopBridge, connection, webServer]
       config:
-        baseUrl: !!js process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'
+        baseUrl: !!js "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'"
+        browserLoginViaWebsite: !!js process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'
         webSearch: true
         feedbackTools: true
         # The console's own ability list, and two-step changes the person confirms on a card.
@@ -334,7 +335,8 @@
     - id: ui-muse-account
       name: '@deepseek-ai/dsh-client-ui-muse-account'
       config:
-        feedbackUrl: !!js new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href
+        feedbackUrl: !!js "new URL('/feedback', process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href"
+        developmentLogin: !!js process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'
 
 - insert:
     - id: tool-discovery

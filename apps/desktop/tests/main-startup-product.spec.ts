@@ -11,6 +11,11 @@ import { DESKTOP_IPC } from '../src/ipc.ts'
 import { en } from '../src/locale.ts'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof import('node:os')>(),
+  homedir: () => join(harness.appRoot, 'synthetic-user'),
+}))
+
 const harness = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events')
   const { tmpdir } = await import('node:os')
@@ -161,7 +166,7 @@ const harness = await vi.hoisted(async () => {
     // so the double has to answer the calls that carries.
     setName: vi.fn(),
     setPath: vi.fn(),
-    commandLine: { hasSwitch: () => true },
+    commandLine: { hasSwitch: () => true, getSwitchValue: () => paths.join(appRoot, 'userData') },
     getPreferredSystemLanguages: () => ['en-US'],
     requestSingleInstanceLock: () => true,
     focus: vi.fn(),
@@ -1162,6 +1167,7 @@ describe('desktop main startup', () => {
 
   it('starts the unpackaged Host from the application development directory', async () => {
     harness.app.isPackaged = false
+    vi.stubEnv('MUSE_HOME', join(harness.appRoot, 'dev-home'))
     vi.stubEnv('DSH_DESKTOP_DSH_DIR', undefined)
     await import('../src/main.ts')
     await harness.preparing.promise
