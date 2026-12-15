@@ -303,7 +303,11 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
   let action = clauses.shift()?.replace(/^(?:请|麻烦)(?:你)?\s*/u, '') ?? ''
   const heading = /^(?:启动|开始|派发)无人值守制作任务$/u.test(action)
   if (heading) action = clauses.shift() ?? ''
-  if (action === '按默认交付标准') action = clauses.shift() ?? ''
+  const reference = /^(?:按|照)(?:参考片|原片)(?:的)?节奏\s*/u
+  const guided = reference.test(action)
+  action = action.replace(reference, '')
+  if (action === '按默认交付标准' || guided && !action) action = clauses.shift() ?? ''
+  action = action.replace(/的?候选成片(?:和|与|及)同版剪映草稿$/u, '')
   const modelPrefix = /^(?:使用|用)\s*HappyWan\s*480p\s*/iu
   const modelInAction = modelPrefix.exec(action)
   if (modelInAction) action = action.slice(modelInAction[0].length)
@@ -319,13 +323,15 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
   const first = Number(named?.[3] ?? fromScript?.[1] ?? range?.[1] ?? episodes?.first)
   const last = Number(range?.[2] ?? (named || fromScript ? first : episodes?.last))
   if (!Number.isSafeInteger(first) || first < 1 || !Number.isSafeInteger(last) || last < first
-    || (!heading && !model && !named && !fromScript && !range && clauses.length === 0)
+    || (!heading && !guided && !model && !named && !fromScript && !range && clauses.length === 0)
     || (episodes !== undefined && (episodes.pack !== null || episodes.only !== undefined))) return
   let serialDelivery: true | 'candidate' | undefined
   let episodeBudgetCents: number | undefined
   for (const clause of clauses) {
     if (clause === modelClause || /^(?:交付成片(?:(?:和|与|及|、)(?:同版)?(?:剪映)?草稿)?|(?:不|无需)转高清)$/u.test(clause)) continue
-    const budget = /^(?:每集|单集)(?:基础视频)?预算(?:上限(?:为)?|不超过|最多)?\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
+    if (clause === '人工终审后正式交付') continue
+    if (episodeBudgetCents !== undefined && /^(?:含(?:合理)?返工|(?:合理)?返工包含在内)$/u.test(clause)) continue
+    const budget = /^(?:每集|单集)(?:(?:基础)?视频)?预算(?:上限(?:为)?|不超过|最多)?\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
     if (budget && episodeBudgetCents === undefined) {
       const cents = Number(budget[1]) * 100 + Number((budget[2] ?? '').padEnd(2, '0'))
       if (!Number.isSafeInteger(cents) || cents < 1) return
@@ -352,7 +358,8 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
 
 // A count is not an ordinal. Keep the operator's two pieces of evidence until both are available,
 // then freeze the inclusive interval once. Replays never slide it relative to the pack being sent.
-function countInstruction(text: string, state: State): Pick<State, 'grant' | 'startEpisode' | 'episodeCount' | 'scopeSourceId'> | undefined {
+function countInstruction(text: string, state: State): Pick<State, 'grant' | 'startEpisode' | 'episodeCount' | 'scopeSourceId'>
+  | { limited: Grant } | undefined {
   const action = text.replace(/[。.!！]$/u, '').replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
   const count = /^(?:本次|这次|本轮)?(?:先(?:只|仅|连续)?|连续|只|仅|最多|至多)?(?:做|制作|生成)(前?)(\d+)集$/u
   const start = /^(?:本项目|当前项目)?从第?(\d+)集?(?:开始|起)/u.exec(action)
@@ -361,15 +368,21 @@ function countInstruction(text: string, state: State): Pick<State, 'grant' | 'st
   const requested = count.exec(rest) ?? (state.grant || state.startEpisode !== null || start
     ? /^(?:本次|这次|本轮)?(?:只要|最多|至多)(前?)(\d+)集$/u.exec(rest) : null)
   if ((!start || rest) && !requested) return
-  const plan = state.projectId !== null && state.grant?.kind === 'episodes' && state.grant.pack === null ? state.grant : undefined
+  const plan = state.grant?.kind === 'episodes' && state.grant.pack === null
+    && (state.projectId !== null || state.grant.boundProjectRequired) ? state.grant : undefined
   const namedFirst = requested?.[1] === '前'
   const first = start ? episodeNumber(String(start[1])) : state.startEpisode ?? plan?.first ?? (namedFirst ? 1 : null)
   const size = requested ? episodeNumber(String(requested[2])) : state.episodeCount
   if (first === undefined || size === undefined) return { grant: null, startEpisode: null, episodeCount: null, scopeSourceId: null }
   if (first === null || size === null) return { grant: null, startEpisode: first, episodeCount: size, scopeSourceId: null }
   const end = first + (size - 1)
-  const last = !start && plan ? Math.min(plan.last, end) : end
-  return { grant: Number.isSafeInteger(end) ? { kind: 'episodes', first, last, pack: null } : null,
+  if (plan && Number.isSafeInteger(end)) {
+    if (first < plan.first || first > plan.last || plan.serialDelivery && first !== plan.first) {
+      return { grant: null, startEpisode: null, episodeCount: null, scopeSourceId: null }
+    }
+    return { limited: { ...plan, first, last: Math.min(plan.last, end) } }
+  }
+  return { grant: Number.isSafeInteger(end) ? { kind: 'episodes', first, last: end, pack: null } : null,
     startEpisode: null, episodeCount: null,
     scopeSourceId: (!start && state.startEpisode !== null) || (!requested && state.episodeCount !== null) ? state.grantId : null }
 }
@@ -585,7 +598,7 @@ function preservesVideoIntent(text: string, active: boolean): boolean {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 15,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 16,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -629,6 +642,7 @@ export const paidVideoIntent = {
     if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
       human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
     const count = countInstruction(text, state)
+    if (count && 'limited' in count) return { ...state, grant: count.limited, messageId: event.data.id }
     if (count) return { ...state, ...count, human: true, messageId: event.data.id, interrupted: false,
       grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
     const brief = productionBrief(text) ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
@@ -853,9 +867,19 @@ async function assertSerialEpisode(ctx: Context, actor: Agent, state: State, tar
 }
 
 function operatorScopes(ctx: Context, agent: Agent): Agent[] {
-  if (agent.session.header.origin !== 'subagent') return [agent]
-  const parentId = agent.session.header.parentSession, parent = parentId && ctx.get('agents')?.get(parentId)
-  return parent ? [parent, agent] : []
+  const lineage = [agent]
+  const seen = new Set([agent.session.id])
+  let actor = agent
+  while (actor.session.header.origin === 'subagent') {
+    const parentId = actor.session.header.parentSession
+    if (!parentId || seen.has(parentId)) return []
+    const parent = ctx.get('agents')?.get(parentId)
+    if (!parent || parent.session.id !== parentId) return []
+    seen.add(parentId)
+    lineage.push(parent)
+    actor = parent
+  }
+  return lineage.reverse()
 }
 
 function receiptPath(root: string, session: string, round: string, target: VideoPaymentTarget): string {
@@ -1039,6 +1063,21 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   if (expectedModel && currentIntent.cwd && sameVideoProjectDirectory(currentIntent.cwd, target.projectDir)
     && (target.model?.modelId !== expectedModel.modelId || target.model.resolution !== expectedModel.resolution)) {
     throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个冻结预览的模型和画质。请按制作指令核对后保留原预览与原键。')
+  }
+  if (agent && projection) {
+    const lineage = operatorScopes(ctx, agent)
+    if (!lineage.length) {
+      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这次付费提交：无法核实原任务与当前子任务的关联。请回原制作任务核对进度和原单，保留预览，不要重新下单。')
+    }
+    if (lineage.some(pendingOperator)) {
+      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这次付费提交：还有未处理的用户消息。先处理新指令，再核对原范围，不要重复询问或提交。')
+    }
+    const restricted = lineage.map(actor => projection.stateOf(actor.session)).find(state =>
+      state.grant?.kind === 'episodes' && (!selectedEpisode(state.grant, target.episode)
+        || target.episode !== null && state.excluded.includes(target.episode)))
+    if (restricted) {
+      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的集数，或用户已排除该集。保留预览，仅继续原范围内的工作，不要扩大范围或切换为无人值守。')
+    }
   }
   const missingStart = currentIntent?.episodeCount
   if (missingStart != null) throw new JubianError('INVALID_ARGUMENT',
