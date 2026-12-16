@@ -100,6 +100,7 @@ def resolve_delivery(timeline: dict, project: Path | None = None) -> dict:
         raise ValueError('timeline.delivery must be an object')
     timeline_medium = _medium(snapshot, 'timeline.delivery')
     project_medium = None
+    reference_body_only = False
     project_delivery = {}
     if project is not None:
         config_path = Path(project) / 'project_config.json'
@@ -109,6 +110,10 @@ def resolve_delivery(timeline: dict, project: Path | None = None) -> dict:
                 raise ValueError(f'{config_path}: project_bible must be an object')
             bible = config.get('project_bible', {})
             project_medium = _medium(bible, 'project_bible')
+            script_id = config.get('jubian_script_id')
+            reference_body_only = (project_medium == 'photorealistic' and type(script_id) is int
+                                   and 0 < script_id <= 9007199254740991
+                                   and os.environ.get('MUSE_REFERENCE_BODY_ONLY_PROJECT_ID') == str(script_id))
             if 'delivery' in bible:
                 if not isinstance(bible['delivery'], dict):
                     raise ValueError('project_bible.delivery must be an object')
@@ -149,7 +154,7 @@ def resolve_delivery(timeline: dict, project: Path | None = None) -> dict:
     if default_visual and (force_product_visual or (not product_visual_enabled and not selected)):
         selected['subtitle_visual'] = _subtitle_visual(json.loads(default_visual), 'MUSE_DEFAULT_SUBTITLE_VISUAL')
     return {'visual_medium': medium, **dimensions, 'fps': fps, **selected,
-            'ending_duration_us': 0 if medium == 'animation_3d' else 2_000_000,
+            'ending_duration_us': 0 if medium == 'animation_3d' or reference_body_only else 2_000_000,
             'add_watermark': medium != 'animation_3d', 'warnings': warnings}
 
 

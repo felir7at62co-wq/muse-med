@@ -198,6 +198,7 @@ export function parseTimelineDelivery(
   const selectedSubtitle = Object.hasOwn(row, 'subtitle')
     ? subtitle(row.subtitle, `${path}.subtitle`, height, ignoreSubtitleStyles) : undefined
   const delivery: TimelineDelivery = {
+    ...(row.reference_body_only === true ? { reference_body_only: true } : {}),
     ...(Object.hasOwn(row, 'visual_medium') ? { visual_medium: medium(row.visual_medium, `${path}.visual_medium`) } : {}),
     width, height, fps,
     ...(typeof row.require_source_review === 'boolean' ? { require_source_review: row.require_source_review } : {}),
@@ -249,6 +250,10 @@ export async function readProjectDelivery(
   const visual = enforceSubtitleVisual && !enforced ? undefined : defaultVisual
   const delivery = parseTimelineDelivery({
     ...DEFAULT_DELIVERY,
+    ...(bible.visual_medium === 'photorealistic' && typeof config.jubian_script_id === 'number'
+      && Number.isSafeInteger(config.jubian_script_id) && config.jubian_script_id > 0
+      && process.env.MUSE_REFERENCE_BODY_ONLY_PROJECT_ID === String(config.jubian_script_id)
+      ? { reference_body_only: true } : {}),
     ...(Object.hasOwn(geometry, 'width') ? { width: geometry.width } : {}),
     ...(Object.hasOwn(geometry, 'height') ? { height: geometry.height } : {}),
     ...(Object.hasOwn(geometry, 'fps') ? { fps: geometry.fps } : {}),
@@ -274,7 +279,7 @@ export function deliveryPolicyFor(delivery: TimelineDelivery = DEFAULT_DELIVERY)
   return {
     delivery,
     addWatermark: !animation,
-    endingSeconds: animation ? 0 : ENDING_SECONDS,
+    endingSeconds: animation || delivery.visual_medium === 'photorealistic' && delivery.reference_body_only ? 0 : ENDING_SECONDS,
     warnings: delivery.visual_medium === undefined
       ? ['未设置 visual_medium，沿用旧版交付：保留「内容由AI生成」标记与 2 秒片尾；请在 project_bible 明确设置媒介后重跑 prepare。']
       : [],
@@ -308,8 +313,10 @@ export async function resolveDeliveryPolicy(
   const selectedDraftStyle = savedDraftStyle === undefined ? current.draft_style
     : Object.keys(savedDraftStyle).length > 0 && savedDraftStyle.watermark === undefined && current.draft_style?.watermark !== undefined
       ? { ...savedDraftStyle, watermark: current.draft_style.watermark } : savedDraftStyle
+  const { reference_body_only: _previous, ...savedGeometry } = snapshot ?? DEFAULT_DELIVERY
   const selected: TimelineDelivery = {
-    ...(snapshot ?? DEFAULT_DELIVERY),
+    ...savedGeometry,
+    ...(current.reference_body_only ? { reference_body_only: true } : {}),
     ...(visualMedium === undefined ? {} : { visual_medium: visualMedium }),
     ...(snapshot?.require_source_review !== undefined || current.require_source_review === undefined
       ? {} : { require_source_review: current.require_source_review }),

@@ -110,6 +110,7 @@ export interface DeliveryDraftStyle {
 
 /** Validated delivery snapshot stored in timeline JSON. */
 export interface TimelineDelivery {
+  readonly reference_body_only?: true
   /** Explicit medium, omitted for legacy projects that have not selected one. */
   readonly visual_medium?: VisualMedium
   /** Require current content and selected media evidence before publishing a candidate. */

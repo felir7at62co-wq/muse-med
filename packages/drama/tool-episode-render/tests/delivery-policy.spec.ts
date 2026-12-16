@@ -2,13 +2,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_DELIVERY, audioMixFilter, deliveryScaleFilter, subtitleBurnFilter } from '../src/delivery.ts'
 import { assertBodyOnlyAnimation, deliveryPolicyFor, findShortDramaProject, isShortDramaProject, parseTimelineDelivery, readProjectDelivery, resolveDeliveryPolicy } from '../src/delivery-policy.ts'
 import { buildAssDocument } from '../src/subtitles.ts'
 import { appendClips, formatTimelineDocument, parseTimelineDocument } from '../src/timeline.ts'
 
 const temporary: string[] = []
+afterEach(() => { vi.unstubAllEnvs() })
 afterEach(async () => { await Promise.all(temporary.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
 async function project(bible?: unknown): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), 'drama-delivery-policy-'))
@@ -16,6 +17,18 @@ async function project(bible?: unknown): Promise<string> {
   if (bible !== undefined) await writeFile(join(path, 'project_config.json'), JSON.stringify({ project_bible: bible }))
   return path
 }
+it('only omits the fixed ending for the configured live project and keeps the AI mark', async () => {
+  const path = await project()
+  const config = { jubian_script_id: 12345, project_bible: { visual_medium: 'photorealistic' } }
+  await writeFile(join(path, 'project_config.json'), JSON.stringify(config))
+  vi.stubEnv('MUSE_REFERENCE_BODY_ONLY_PROJECT_ID', '12345')
+  const snapshot = await readProjectDelivery(path)
+  expect(snapshot.reference_body_only).toBe(true)
+  await expect(resolveDeliveryPolicy(path, snapshot)).resolves.toMatchObject({ endingSeconds: 0, addWatermark: true })
+  vi.stubEnv('MUSE_REFERENCE_BODY_ONLY_PROJECT_ID', '12346')
+  await expect(resolveDeliveryPolicy(path, snapshot)).resolves.toMatchObject({ endingSeconds: 2, addWatermark: true })
+})
+
 const animation = { width: 1920, height: 1080, fps: 30, visual_medium: 'animation_3d' } as const
 const fonts = { subtitleFontFamily: 'SimHei', watermarkFontFamily: 'Microsoft YaHei' }
 

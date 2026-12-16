@@ -44,6 +44,23 @@ def windows_start_error(winerror, filename=None):
     return error
 
 
+class ReferenceEndingTests(unittest.TestCase):
+    def test_current_project_controls_ending_not_saved_timeline(self):
+        path = SCRIPT.parents[2] / 'tweet-drama-background-render/scripts/delivery_policy.py'
+        spec = importlib.util.spec_from_file_location('reference_policy', path)
+        policy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(policy)
+        with tempfile.TemporaryDirectory() as folder:
+            config = {'jubian_script_id': 12345, 'project_bible': {'visual_medium': 'photorealistic'}}
+            (Path(folder) / 'project_config.json').write_text(json.dumps(config), encoding='utf-8')
+            timeline = {'delivery': {'width': 1080, 'height': 1920, 'fps': 60, 'reference_body_only': True}}
+            for selected, expected in [('12345', 0), ('12346', 2_000_000), ('', 2_000_000)]:
+                with patch.dict(os.environ, {'MUSE_REFERENCE_BODY_ONLY_PROJECT_ID': selected}):
+                    resolved = policy.resolve_delivery(timeline, Path(folder))
+                    self.assertEqual(resolved['ending_duration_us'], expected)
+                    self.assertTrue(resolved['add_watermark'])
+
+
 class DraftDeliveryContractTests(unittest.TestCase):
     module = None
     media = None
