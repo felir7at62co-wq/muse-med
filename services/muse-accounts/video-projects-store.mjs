@@ -289,10 +289,15 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   created_at:row.created_at,updated_at:row.updated_at};
  const shotView=row=>row&&{id:row.id,project_id:row.project_id,episode_id:row.episode_id,seconds:row.seconds,prompt:row.prompt,line:row.line,assets:parse(row.assets_json,[]),
   params:parse(row.params_json,{}),chosen_clip:row.chosen_clip,rev:row.rev,created_at:row.created_at,updated_at:row.updated_at};
- const clipView=row=>row&&{id:row.id,project_id:row.project_id,episode_id:row.episode_id,shots:parse(row.shots_json,[]),replaces:row.replaces,entrance:row.entrance,
-  account:row.account,via:row.via,job_id:row.job_id,jubian:parse(row.jubian_json,null),model:parse(row.model_json,{}),prompt:row.prompt,prompt_sha256:row.prompt_sha256,
-  assets:parse(row.assets_json,[]),ask:row.ask,quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,state:row.state,reason:row.reason,
-  media:parse(row.media_json,null),seconds:row.seconds,created_at:row.created_at,updated_at:row.updated_at,finished_at:row.finished_at};
+ const clipView=row=>{
+  if(!row)return row;
+  const timing=parse(row.shot_seconds_json,null);
+  return {id:row.id,project_id:row.project_id,episode_id:row.episode_id,shots:parse(row.shots_json,[]),replaces:row.replaces,entrance:row.entrance,
+   account:row.account,via:row.via,job_id:row.job_id,jubian:parse(row.jubian_json,null),model:parse(row.model_json,{}),prompt:row.prompt,prompt_sha256:row.prompt_sha256,
+   assets:parse(row.assets_json,[]),ask:row.ask,quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,state:row.state,reason:row.reason,
+   media:parse(row.media_json,null),seconds:row.seconds,...timing===null?{}:{shot_seconds:timing},
+   created_at:row.created_at,updated_at:row.updated_at,finished_at:row.finished_at};
+ };
 
  const versionView=row=>({n:row.n,state:row.state,entrance:row.entrance,account:row.account,job_id:row.job_id,ref:row.ref,model:row.model,prompt:row.prompt,
   prompt_sha256:row.prompt_sha256,files:parse(row.files_json,[]),quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,reason:row.reason,

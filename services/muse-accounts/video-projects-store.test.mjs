@@ -337,3 +337,24 @@ test('uploaded and imported versions are finished pictures; an import keeps its 
  assert.equal(store.discardProvisionalAssetVersion(JOB2),false);
  assert.deepEqual(store.getAsset(asset.id).versions.map(version=>version.n),[3,4]);
 });
+
+test('clip list keeps saved shot allocations after replacement and leaves legacy timing absent',()=>{
+ const db=new DatabaseSync(':memory:');
+ const store=createVideoProjectStore(db);
+ try{
+  const {project,episode,shots}=episodeWithShots(store,2);
+  const old=store.insertClip({entrance:'ours',job_id:'gj_0000000000000aaa',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:shots.map(shot=>shot.id)});
+  store.updateClip(old.id,{state:'done',seconds:5,media:{tos_key:'muse-gen/out/2026-12/gj_0000000000000aaa/0.mp4'}});
+  const next=store.insertClip({entrance:'ours',job_id:'gj_0000000000000bbb',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id],replaces:old.id});
+  store.updateClip(next.id,{state:'done',seconds:4,media:{tos_key:'muse-gen/out/2026-12/gj_0000000000000bbb/0.mp4'}});
+  store.chooseClip(shots[0].id,next.id);
+  const view=store.getEpisode(episode.id);
+  assert.equal(view.shots[0].chosen.id,next.id);
+  assert.equal(view.shots[1].chosen.id,old.id);
+  assert.deepEqual(store.listClips({shot_id:shots[0].id}).find(clip=>clip.id===old.id).shot_seconds,[2,3]);
+  assert.deepEqual(store.getClip(old.id).shot_seconds,[2,3]);
+  db.prepare('UPDATE clips SET shot_seconds_json=NULL WHERE id=?').run(old.id);
+  assert.equal('shot_seconds' in store.getClip(old.id),false);
+  assert.equal('shot_seconds' in store.listClips({shot_id:shots[0].id}).find(clip=>clip.id===old.id),false);
+ }finally{store.close();}
+});
