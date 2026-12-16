@@ -1,0 +1,214 @@
+{
+  "configured": true,
+  "source": "ADX",
+  "board": "短剧热力榜",
+  "windowDays": 7,
+  "startDate": "2026-12-09",
+  "endDate": "2026-12-15",
+  "latestBoardDate": "2026-12-15",
+  "latestObservedAt": "2026-12-15T12:00:00+08:00",
+  "generatedAt": "2026-12-15T06:00:00.000Z",
+  "directionsAvailable": true,
+  "coverage": {
+    "expectedDays": 7,
+    "completeDays": 1,
+    "suspectDays": 1,
+    "missingDays": 5,
+    "days": [
+      {
+        "date": "2026-12-09",
+        "status": "missing",
+        "hasSuspect": false,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-10",
+        "status": "missing",
+        "hasSuspect": false,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-11",
+        "status": "missing",
+        "hasSuspect": false,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-12",
+        "status": "missing",
+        "hasSuspect": false,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-13",
+        "status": "missing",
+        "hasSuspect": false,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-14",
+        "status": "suspect",
+        "hasSuspect": true,
+        "observedAt": null,
+        "total": null,
+        "uniqueWorks": null,
+        "taggedWorks": null,
+        "untaggedWorks": null,
+        "unclassifiedTaggedWorks": null
+      },
+      {
+        "date": "2026-12-15",
+        "status": "complete",
+        "hasSuspect": false,
+        "observedAt": "2026-12-15T12:00:00+08:00",
+        "total": 2,
+        "uniqueWorks": 2,
+        "taggedWorks": 1,
+        "untaggedWorks": 1,
+        "unclassifiedTaggedWorks": 0
+      }
+    ]
+  },
+  "themes": [
+    {
+      "id": "family",
+      "label": "家庭伦理",
+      "group": "plot",
+      "kind": "dictionary",
+      "directionHits": null,
+      "distinctWorks": 1,
+      "consecutiveWorks": 0,
+      "series": [
+        {
+          "date": "2026-12-09",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-10",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-11",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-12",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-13",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-14",
+          "matchedWorks": null,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": null,
+            "value": null,
+            "unitTotals": null,
+            "missingSamples": null,
+            "unsupportedSamples": null
+          },
+          "leader": null
+        },
+        {
+          "date": "2026-12-15",
+          "matchedWorks": 1,
+          "heat": {
+            "metric": "consumeNum",
+            "validSamples": 1,
+            "value": "12000",
+            "unitTotals": [
+              {
+                "unit": "万",
+                "validSamples": 1,
+                "value": "1.2"
+              }
+            ],
+            "missingSamples": 0,
+            "unsupportedSamples": 0
+          },
+          "leader": {
+            "sourceId": "9007199254740995",
+            "title": "合成示例甲",
+            "rank": 1
+          }
+        }
+      ]
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 1
+}

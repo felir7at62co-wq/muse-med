@@ -8,6 +8,7 @@
 import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
 import {ADX_REASONS} from './adx-connector.mjs';
+import {adxTopicCells,adxTopicCoverage,adxTopicDetail,fanqieTopicDetail} from './adx-topics.mjs';
 
 /** Extra classes for these pages. */
 export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
@@ -421,32 +422,42 @@ function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
 // Whether a topic rose or fell over the window: a fraction of its first day with heat.
 const upDown=change=>change===null||change===undefined?'<span class="note">—</span>':Math.abs(change)<0.005?'<span class="note">—</span>':change>0?`<span class="up">▲ ${(100*change).toFixed(0)}%</span>`:`<span class="down">▼ ${(-100*change).toFixed(0)}%</span>`;
 // A heat line with the area under it; a day without a value breaks the line.
-function sparkArea(values,width=120,height=28){
+function sparkArea(values,width=120,height=28,gapSafe=false){
  const known=values.filter(value=>value!==null&&value!==undefined);
  if(known.length<2)return `<svg class="sp2" width="${width}" height="${height}" aria-hidden="true"></svg>`;
  const low=Math.min(...known),high=Math.max(...known),span=high-low||1,x=index=>2+index*(width-6)/(values.length-1),y=value=>3+(1-(value-low)/span)*(height-6);
  const runs=[];let run=[];
  values.forEach((value,index)=>{if(value===null||value===undefined){if(run.length)runs.push(run);run=[];return;}run.push(`${x(index).toFixed(1)},${y(value).toFixed(1)}`);});
  if(run.length)runs.push(run);
- return `<svg class="sp2" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${runs.filter(run=>run.length>1).map(run=>`<polygon points="2,${height} ${run.join(' ')} ${run.at(-1).split(',')[0]},${height}" fill="currentColor" opacity=".1"></polygon><polyline points="${run.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></polyline>`).join('')}</svg>`;
+ return `<svg class="sp2" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${runs.filter(run=>run.length>1).map(run=>`<polygon points="${gapSafe?run[0].split(',')[0]:'2'},${height} ${run.join(' ')} ${run.at(-1).split(',')[0]},${height}" fill="currentColor" opacity=".1"></polygon><polyline points="${run.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"></polyline>`).join('')}</svg>`;
 }
 // The opened topic's heat over the window, with the first, middle and last date under it.
-function heatChart(series,label){
+function heatChart(series,label,gapSafe=false){
  const values=series.map(day=>day.heat),known=values.filter(value=>value!==null);
  if(known.length<2)return '<p class="note">这段时间热度不够画</p>';
  const low=Math.min(...known),high=Math.max(...known),span=high-low||1,w=300,h=100,x=index=>series.length>1?index*w/(series.length-1):w/2,y=value=>4+(1-(value-low)/span)*(h-8);
  const runs=[];let run=[];
  values.forEach((value,index)=>{if(value===null){if(run.length)runs.push(run);run=[];return;}run.push(`${x(index).toFixed(1)},${y(value).toFixed(1)}`);});
  if(run.length)runs.push(run);
- return `<div class="ch"><span class="y0">${big(high)}</span><span class="y1">${big(low)}</span><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(label)}走势"><line x1="0" x2="${w}" y1="${h-0.5}" y2="${h-0.5}" stroke="var(--line2)" vector-effect="non-scaling-stroke"/>${runs.map(run=>run.length>1?`<polygon points="0,${h} ${run.join(' ')} ${w},${h}" fill="currentColor" opacity=".08"></polygon><polyline points="${run.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:`<circle cx="${run[0].split(',')[0]}" cy="${run[0].split(',')[1]}" r="2.5" fill="currentColor"/>`).join('')}</svg><span class="xs"><span>${md(series[0].date)}</span><span>${md(series[Math.floor(series.length/2)].date)}</span><span>${md(series.at(-1).date)}</span></span></div>`;
+ return `<div class="ch"><span class="y0">${big(high)}</span><span class="y1">${big(low)}</span><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(label)}走势"><line x1="0" x2="${w}" y1="${h-0.5}" y2="${h-0.5}" stroke="var(--line2)" vector-effect="non-scaling-stroke"/>${runs.map(run=>run.length>1?`<polygon points="${gapSafe?run[0].split(',')[0]:'0'},${h} ${run.join(' ')} ${gapSafe?run.at(-1).split(',')[0]:w},${h}" fill="currentColor" opacity=".08"></polygon><polyline points="${run.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:`<circle cx="${run[0].split(',')[0]}" cy="${run[0].split(',')[1]}" r="2.5" fill="currentColor"/>`).join('')}</svg><span class="xs"><span>${md(series[0].date)}</span><span>${md(series[Math.floor(series.length/2)].date)}</span><span>${md(series.at(-1).date)}</span></span></div>`;
 }
 // Heat against change: to the right is hotter, above the line is rising. Only the hottest and the biggest movers are named.
-function scatter(themes){
- const list=themes.filter(topic=>topic.heat>0&&topic.change!==null),width=640,height=220,pad={l:48,r:16,t:16,b:26};
- if(list.length<2)return '';
- const lows=Math.log10(Math.min(...list.map(topic=>topic.heat))*0.8),highs=Math.log10(Math.max(...list.map(topic=>topic.heat))*1.25);
- const reach=Math.max(0.1,...list.map(topic=>Math.abs(topic.change)))*1.15;
- const x=value=>pad.l+(Math.log10(value)-lows)/(highs-lows)*(width-pad.l-pad.r),y=value=>pad.t+(1-(value+reach)/(2*reach))*(height-pad.t-pad.b);
+function scatter(themes,options=null){
+ const usable=topic=>typeof topic.heat==='number'&&Number.isFinite(topic.heat)&&topic.heat>=0;
+ const list=themes.filter(topic=>usable(topic)&&(options||topic.heat>0)&&typeof topic.change==='number'&&Number.isFinite(topic.change));
+ const pending=options?themes.filter(topic=>usable(topic)&&(topic.change===null||topic.change===undefined||!Number.isFinite(topic.change))):[];
+ if(!options&&list.length<2)return '';
+ if(options&&!list.length&&!pending.length)return `<div class="card sc"><p class="note">${escape(options.scope)}</p><p class="note">暂无热度数据</p></div>`;
+ const width=640,height=options&&!list.length?14:220,pad={l:48,r:16,t:16,b:26},all=[...list,...pending],positive=all.filter(topic=>topic.heat>0),hasZero=all.some(topic=>topic.heat===0);
+ const lows=positive.length?Math.log10(Math.min(...positive.map(topic=>topic.heat))*0.8):0,highs=positive.length?Math.log10(Math.max(...positive.map(topic=>topic.heat))*1.25):1;
+ const start=pad.l+(hasZero?30:0),reach=Math.max(0.1,...list.map(topic=>Math.abs(topic.change)))*1.15;
+ const x=value=>value===0?pad.l:start+(Math.log10(value)-lows)/(highs-lows)*(width-pad.r-start),y=value=>pad.t+(1-(value+reach)/(2*reach))*(height-pad.t-pad.b);
+ const title=topic=>`${topic.label}：${topic.count===null||topic.count===undefined?'在榜未知':`在榜 ${number(topic.count)} 部`}，热度 ${big(topic.heat)}，${Number.isFinite(topic.change)?`${topic.since?md(topic.since)+' 起 ':''}${topic.change>0?'+':''}${(100*topic.change).toFixed(0)}%`:'涨跌待补'}`;
+ const mark=(topic,cx,cy)=>{
+  const dot=`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="currentColor" stroke="var(--card)" stroke-width="2"></circle>`;
+  if(!options)return `<g><title>${escape(title(topic))}</title>${dot}</g>`;
+  return `<a href="${escape(options.href(topic.id))}" aria-label="${escape(title(topic))}"><title>${escape(title(topic))}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10" fill="transparent"></circle>${dot}</a>`;
+ };
  const wanted=new Set([...list].sort((a,b)=>Math.abs(b.change)-Math.abs(a.change)).slice(0,6).concat([...list].sort((a,b)=>b.heat-a.heat).slice(0,5)).map(topic=>topic.id)),placed=[];
  const dots=[...list].sort((a,b)=>b.heat-a.heat).map(topic=>{
   const cx=x(topic.heat),cy=y(topic.change);let label='';
@@ -454,10 +465,46 @@ function scatter(themes){
    placed.push([cx,cy]);const left=cx>width-90;
    label=`<text x="${(cx+(left?-9:9)).toFixed(1)}" y="${(cy+4).toFixed(1)}" font-size="11" fill="var(--ink2)"${left?' text-anchor="end"':''}>${escape(topic.label)}</text>`;
   }
-  return `<g><title>${escape(topic.label)}：在榜 ${number(topic.count)} 部，热度 ${big(topic.heat)}，${topic.since?md(topic.since)+' 起 ':''}${topic.change>0?'+':''}${(100*topic.change).toFixed(0)}%</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="currentColor" stroke="var(--card)" stroke-width="2"></circle>${label}</g>`;
+  return `<g>${mark(topic,cx,cy)}${label}</g>`;
  }).join('');
+ const clusters=[];
+ if(options){
+  const remaining=new Set(list.map((_topic,index)=>index));
+  while(remaining.size){
+   const first=remaining.values().next().value,queue=[first],group=[];remaining.delete(first);
+   while(queue.length){
+    const index=queue.pop(),topic=list[index],cx=x(topic.heat),cy=y(topic.change);group.push({topic,cx,cy});
+    for(const other of remaining){const candidate=list[other];if(Math.abs(x(candidate.heat)-cx)<20&&Math.abs(y(candidate.change)-cy)<20){remaining.delete(other);queue.push(other);}}
+   }
+   if(group.length>1)clusters.push(group);
+  }
+ }
+ const overlays=clusters.map((group,index)=>{
+  const minX=Math.min(...group.map(item=>item.cx)),maxX=Math.max(...group.map(item=>item.cx)),minY=Math.min(...group.map(item=>item.cy)),maxY=Math.max(...group.map(item=>item.cy));
+  const description=`${number(group.length)} 个重叠题材：${group.map(item=>title(item.topic)).join('；')}`;
+  return `<a href="#scatter-overlap-${index}" aria-label="${escape(description)}"><title>${escape(description)}</title><rect x="${(minX-10).toFixed(1)}" y="${(minY-10).toFixed(1)}" width="${(maxX-minX+20).toFixed(1)}" height="${(maxY-minY+20).toFixed(1)}" fill="transparent"></rect><text x="${(maxX+7).toFixed(1)}" y="${(minY-5).toFixed(1)}" font-size="10" fill="currentColor">${number(group.length)}</text></a>`;
+ }).join('');
+ const overlapLinks=clusters.map((group,index)=>`<div class="scatter-overlap" id="scatter-overlap-${index}"><span class="note">重叠：</span>${group.map(item=>`<a href="${escape(options.href(item.topic.id))}">${escape(item.topic.label)}</a>`).join('')}</div>`).join('');
+ const occupied=[],waiting=[...pending].sort((a,b)=>b.heat-a.heat).map(topic=>{
+  const cx=x(topic.heat);let lane=occupied.findIndex(row=>row.every(previous=>Math.abs(previous-cx)>=20));
+  if(lane<0){lane=occupied.length;occupied.push([]);}occupied[lane].push(cx);
+  return {topic,cx,lane};
+ });
+ const totalHeight=height+(waiting.length?38+18*occupied.length:0),names=[];
+ const pendingNames=waiting.map(item=>{
+  if(names.length>=5)return '';
+  const label=Array.from(item.topic.label).slice(0,7).join('')+(Array.from(item.topic.label).length>7?'…':''),w=Array.from(label).reduce((sum,c)=>sum+(c.charCodeAt(0)>255?11:6),0);
+  const left=item.cx>width-110,from=left?item.cx-9-w:item.cx+9,to=left?item.cx-9:item.cx+9+w,cy=height+33+18*item.lane;
+  if(from<pad.l||to>width-pad.r||waiting.some(other=>other!==item&&Math.abs((height+33+18*other.lane)-cy)<12&&other.cx>from-8&&other.cx<to+8)
+    ||names.some(box=>Math.abs(box.cy-cy)<12&&from<box.to+5&&to>box.from-5))return '';
+  names.push({from,to,cy});const text=`<text x="${left?to:from}" y="${cy+4}" font-size="11" fill="var(--ink2)"${left?' text-anchor="end"':''}>${escape(label)}</text>`;
+  return `<a href="${escape(options.href(item.topic.id))}" aria-label="${escape(title(item.topic))}">${text}</a>`;
+ }).join('');
+ const missing=waiting.length?`<line x1="${pad.l}" x2="${width-pad.r}" y1="${height+4}" y2="${height+4}" stroke="var(--line2)"/><text x="${pad.l+4}" y="${height+19}" font-size="11" fill="var(--ink2)">涨跌待补</text>${waiting.map(item=>mark(item.topic,item.cx,height+33+18*item.lane)).join('')}${pendingNames}`:'';
  const pct=value=>(value>0?'+':'')+(100*value).toFixed(0)+'%';
- return `<div class="card sc" style="color:var(--accent)"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="每个题材的热度和涨跌"><line x1="${pad.l}" x2="${width-pad.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="var(--line2)"/><text x="${pad.l-6}" y="${(y(reach*0.87)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">${pct(reach*0.87)}</text><text x="${pad.l-6}" y="${(y(0)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">0</text><text x="${pad.l-6}" y="${(y(-reach*0.87)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">${pct(-reach*0.87)}</text><text x="${pad.l+4}" y="${pad.t+2}" font-size="10" fill="var(--ink2)">在涨</text><text x="${pad.l+4}" y="${height-pad.b-6}" font-size="10" fill="var(--ink2)">在跌</text><text x="${width-pad.r}" y="${height-8}" font-size="10" fill="var(--ink2)" text-anchor="end">热度</text>${dots}</svg></div>`;
+ const points=options?`<details class="scatter-links"><summary>查看题材</summary>${all.map(topic=>`<a href="${escape(options.href(topic.id))}">${escape(topic.label)}</a>`).join('')}</details>`:'';
+ const svg=`<svg viewBox="0 0 ${width} ${totalHeight}" role="${options?'group':'img'}" aria-label="每个题材的热度和涨跌">${list.length||!options?`<line x1="${pad.l}" x2="${width-pad.r}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="var(--line2)"/><text x="${pad.l-6}" y="${(y(reach*0.87)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">${pct(reach*0.87)}</text><text x="${pad.l-6}" y="${(y(0)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">0</text><text x="${pad.l-6}" y="${(y(-reach*0.87)+4).toFixed(1)}" font-size="10" fill="var(--ink2)" text-anchor="end">${pct(-reach*0.87)}</text><text x="${pad.l+4}" y="${pad.t+2}" font-size="10" fill="var(--ink2)">在涨</text><text x="${pad.l+4}" y="${height-pad.b-6}" font-size="10" fill="var(--ink2)">在跌</text>`:''}<text x="${width-pad.r}" y="${list.length||!options?height-8:height}" font-size="10" fill="var(--ink2)" text-anchor="end">热度</text>${hasZero?`<text x="${pad.l}" y="${list.length||!options?height-8:height}" font-size="10" fill="var(--ink2)">0</text>`:''}${dots}${overlays}${missing}</svg>`;
+ return `<div class="card sc" style="color:var(--accent)">${options?`<p class="note">${escape(options.scope)}</p><p class="swipehint" aria-hidden="true">左右滑动查看图表</p><div class="scatter-window" role="region" aria-label="题材散点图，可左右滚动" tabindex="0">${svg}</div>${overlapLinks}${points}`:svg}</div>`;
 }
 
 const TOPIC_SORTS=[['heat','按热度'],['change','按涨幅'],['count','按部数']];
@@ -489,4 +536,107 @@ ${scatter(themes)}
 <div class="bar">${seg(TOPIC_SORTS.map(([id,label])=>({label,on:sort===id,href:link({sort:id==='heat'?null:id})})),'排序')}</div>
 <div class="card cq"><div class="tw"><div class="row tp th" style="grid-template-columns:minmax(120px,1fr) minmax(130px,.9fr) 90px 132px 76px 64px"><span>题材</span><span>在榜</span><span style="text-align:right">热度</span><span>${win} 天走势</span><span>涨跌</span><span>我们</span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有题材</span></div>'}</div></div>
 ${board?`<p class="note">${board.untagged?`${number(board.untagged)} 部没有题材，没算进来 · `:''}数据更新于 ${escape(board.updatedAt?time(Date.parse(board.updatedAt)):'—')}</p>`:''}`;
+}
+
+// The collected catalog has its own population; only same-board samples supply the trend and heat.
+function catalogDays(topic,board){
+ const end=board.days.at(-1);
+ if(!end)return [];
+ const last=Date.parse(end+'T00:00:00Z'),byDate=new Map(topic.series.map(day=>[day.date,day]));
+ return Array.from({length:board.windowDays},(_,index)=>{
+  const date=new Date(last-(board.windowDays-1-index)*86_400_000).toISOString().slice(0,10);
+  return byDate.get(date)??{date,heat:null};
+ });
+}
+function catalogChange(change){
+ if(change===null)return '<span class="note">不可比较</span>';
+ if(change===0)return '<span class="note">0%</span>';
+ const magnitude=Math.abs(change)*100,shown=magnitude<0.1?'&lt;0.1':String(Number(magnitude.toFixed(1)));
+ return change>0?`<span class="up">▲ ${shown}%</span>`:`<span class="down">▼ ${shown}%</span>`;
+}
+
+/**
+ * 红果 collected-catalog topics, with separate catalog coverage and comparable board samples.
+ * @param {{base:string,admin:boolean,win:number,sort:string,open:string|null,board:object|null,detail:object|null,notice:string|null,adx?:object|null,adxDetail?:object|null,topicBooks?:object|null,trendBoard?:object|null,direction?:string|null,endDate?:string|null,basis?:string}} data Page state.
+ * @returns {string} Page body.
+ */
+export function catalogTopicsBody({base,admin,win,sort,open,board,detail,notice,adx=null,adxDetail=null,topicBooks=null,trendBoard=null,direction=null,endDate=null,basis='platform'}){
+ const link=changes=>base+'/data'+query({view:'topics',platform:'hongguo',win:win===7?null:win,direction,endDate,basis:basis==='platform'?null:basis,adxTopicsPage:adx?.partial&&adx.summaryPage>1?adx.summaryPage:null,
+  sort:sort==='heat'&&!('sort' in changes)?null:sort,open:null,topicPage:null,adxPage:null,bookPage:null,...changes});
+ const rawThemes=board?.themes??[],allThemes=rawThemes.map(topic=>{
+  if(basis==='all')return {...topic,mixedCount:topic.catalogCount,evidenceKnown:true};
+  const evidence=topic.evidence?.[basis==='text'?'textOnly':'platform'];
+  return evidence?{...topic,...evidence,mixedCount:topic.catalogCount,evidenceKnown:true,change:null,since:null}
+   :{...topic,mixedCount:topic.catalogCount,evidenceKnown:false,catalogCount:null,catalogHeatSampleCount:null,catalogHeatSources:[],onBoardCount:null,heatSampleCount:null,heat:null,change:null,since:null,series:[]};
+ }),adxById=new Map((adx?.themes??[]).filter(topic=>topic.kind==='dictionary').map(topic=>[topic.id,topic])),redIds=new Set(allThemes.map(topic=>topic.id));
+ const themes=direction==='hit'&&adx&&!adx.partial?allThemes.filter(topic=>adxById.has(topic.id)):allThemes,order={heat:(a,b)=>(b.heat??-1)-(a.heat??-1),
+  change:(a,b)=>(b.change??-Infinity)-(a.change??-Infinity),
+  count:(a,b)=>(b.catalogCount??-1)-(a.catalogCount??-1)||(b.heat??-1)-(a.heat??-1)}[sort]??((a,b)=>(b.heat??-1)-(a.heat??-1));
+ const lead=Math.max(1,...themes.map(topic=>topic.catalogCount??0));
+ const countOf=value=>value===null||value===undefined?'—':`${number(value)} 部`;
+ const tiles=[...themes].sort((a,b)=>(b.heat??-1)-(a.heat??-1)).slice(0,8).map(topic=>
+  `<a class="dt" href="${escape(link({open:topic.id}))}"${topic.id===open?' aria-current="page"':''}><span class="l1"><b>${escape(topic.label)}</b><span class="n">${countOf(topic.catalogCount)}</span></span><span class="l2"><span class="v">${big(topic.heat)}</span><span class="c">${catalogChange(topic.change)}</span>${sparkArea(catalogDays(topic,board).map(day=>day.heat),120,28,true)}</span></a>`).join('');
+ const stamp=value=>value?new Date(value).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}):'未知';
+ const sourceText=sources=>(sources??[]).map(source=>`${source.board??'未标榜'} ${number(source.sampleCount)} 部（${stamp(source.oldestObservedAt)} 至 ${stamp(source.latestObservedAt)}）`).join(' · ');
+ const workLine=work=>{
+  const name=work.title??'作品资料暂不可用',rank=work.inBoard===null?'在榜未知':work.inBoard?`综合榜第 ${work.rank===null?'—':number(work.rank)} 名`:'未在综合榜';
+  const boardHeat=work.inBoard===true?` · 综合榜热度 ${big(work.heat)}（${stamp(work.heatObservedAt)}）`:'';
+  const source=work.catalogHeatSourceBoard??'来源未确认';
+  const catalogHeat=work.catalogHeat===null?'目录热度未知':`目录热度 ${big(work.catalogHeat)}（${stamp(work.catalogHeatObservedAt)}，${source}）`;
+  const ours=work.script?oursCell({id:work.id,workId:work.id,title:name,category:null,script:work.script},{base,platform:'hongguo',reserve:null}):'<span class="note">剧本待核</span>';
+  const evidence=work.topicEvidence,hasEvidence=typeof evidence?.evidence==='string'&&!!evidence.evidence.trim();
+  const evidenceLabel=hasEvidence&&evidence.source==='platform'?'平台标签':hasEvidence&&evidence.source==='text'?'标题／简介线索':'题材依据未知';
+  const note=hasEvidence?' · '+evidence.evidence.slice(0,80):'';
+  return `<div><span><b>${escape(name)}</b>${ours}</span><div class="note" style="overflow-wrap:anywhere">${escape(rank+boardHeat+' · '+catalogHeat)}</div><div class="note">${escape(evidenceLabel+note)}</div></div>`;
+ };
+ const worksBlock=(topicId,expected)=>{
+  if(!detail)return '<p class="note">题材明细暂不可用</p>';
+  const mismatch=detail.total!==expected||detail.boardUpdatedAt!==board.boardUpdatedAt
+   ||detail.latestCatalogObservationAt!==undefined&&detail.latestCatalogObservationAt!==board.latestCatalogObservationAt;
+  const wanted=basis==='platform'?'platform':'text',shown=topicId==='unclassified'||basis==='all'?detail.items:detail.items.filter(work=>work.topicEvidence?.source===wanted&&typeof work.topicEvidence.evidence==='string'&&work.topicEvidence.evidence.trim());
+  const unknown=topicId!=='unclassified'&&basis!=='all'&&detail.items.some(work=>!work.topicEvidence||typeof work.topicEvidence.evidence!=='string'||!work.topicEvidence.evidence.trim());
+  return `<div class="wl2">${shown.map(workLine).join('')||'<span class="note">本页没有当前依据的作品</span>'}</div>${pager({page:detail.page,pages:Math.max(1,Math.ceil(detail.total/detail.limit)),href:page=>link({open:topicId,topicPage:page>1?page:null}),anchor:''})}${basis==='all'||topicId==='unclassified'?'':'<p class="note">分页按全部依据，空页不代表该题材没有此类作品。</p>'}${unknown?'<p class="note">部分作品未返回依据，不能归入当前统计。</p>':''}${mismatch?'<p class="note">汇总与明细查询时数据有变化，请刷新后核对</p>':''}`;
+ };
+ const adxBlock=topic=>`<details class="topic-detail"${(adxDetail?.page??1)>1?' open':''}><summary>ADX 线索</summary>${topic?`<div class="bar"><span class="note">ADX 窗口去重 / 日热力</span>${adxTopicCells(adx,topic)}</div>`:''}${adxTopicDetail({adx,topic,detail:adxDetail,open:topic?.id??open,link})}</details>`;
+ const booksBlock=topic=>`<details class="topic-detail"${(topicBooks?.page??1)>1?' open':''}><summary>番茄同题材候选${topicBooks?` · ${number(topicBooks.total)} 本`:''}</summary>${fanqieTopicDetail({books:topicBooks,open:topic.id,link,sourceTag:topic.kind==='source-tag'})}</details>`;
+ const lines=[...themes].sort(order).map(topic=>{
+  const opened=topic.id===open,days=catalogDays(topic,board),adxTopic=adxById.get(topic.id)??null;
+  const count=topic.catalogCount,bar=count===null||count===undefined?'<span class="note">—</span>':`<span class="rbody"><span class="track"><i style="width:${(100*count/lead).toFixed(1)}%"></i></span><span class="note">${countOf(count)}</span></span>`;
+  const sources=sourceText(topic.catalogHeatSources),topicInfo=`<p class="note">收录 ${countOf(count)} · 目录热度有值 ${countOf(topic.catalogHeatSampleCount)} · 综合榜在榜 ${countOf(topic.onBoardCount)} · 有热度样本 ${countOf(topic.heatSampleCount)}${topic.unsupportedHeatSamples?` · 不可比 ${number(topic.unsupportedHeatSamples)} 部`:''} · 精确榜单热度：${topic.heat==null?'未知':escape(String(topic.heat))}</p>`;
+  return `<div class="row tp hov catalog-row"><span class="two"><b><a class="open" href="${escape(link({open:opened?null:topic.id}))}" aria-expanded="${opened}">${escape(topic.label)}</a></b></span>
+${bar}<span class="num">${big(topic.heat)}</span>${sparkArea(days.map(day=>day.heat),120,28,true)}<span>${catalogChange(topic.change)}</span><span class="note">待核</span></div>
+${opened?`<div class="xpw"><div class="xp"><div>${heatChart(days,'综合热播榜样本热度',true)}${adxBlock(adxTopic)}</div><div>${topicInfo}${sources?`<p class="note">目录有值来源及读数时间：${escape(sources)}</p>`:''}${booksBlock(topic)}${worksBlock(topic.id,topic.mixedCount)}</div></div></div>`:''}`;
+ }).join('');
+ const adxOnly=(adx?.themes??[]).filter(topic=>topic.kind==='source-tag'||!redIds.has(topic.id)).map(topic=>{
+  const opened=topic.id===open,why=topic.kind==='source-tag'?'ADX 原始标签（未匹配字典）':board?'仅 ADX 有线索':'红果数据未知';
+  return `<div class="row tp hov catalog-row"><span title="${escape(why)}"><b><a class="open" href="${escape(link({open:opened?null:topic.id}))}" aria-expanded="${opened}">${escape(topic.label)}</a></b> <span class="note">ADX</span></span><span class="note">—</span><span class="num">—</span>${sparkArea([])}<span class="note">—</span><span class="note">待核</span></div>${opened?`<div class="xpw"><div class="xp"><div><p class="note">${escape(why)}</p>${adxBlock(topic)}</div><div>${booksBlock(topic)}</div></div></div>`:''}`;
+ }).join('');
+ const allowed=new Set(themes.map(topic=>topic.id));
+ const nativeRows=trendBoard?.themes.filter(topic=>direction!=='hit'||!adx||adx.partial||allowed.has(topic.id))??[];
+ const nativeTrend=nativeRows.some(topic=>typeof topic.heat==='number'&&Number.isFinite(topic.heat)&&topic.heat>=0)?trendBoard:null;
+ const visual=nativeTrend?nativeRows:themes.map(topic=>({...topic,count:topic.onBoardCount}));
+ const scatterScope=nativeTrend?`原榜 ${nativeTrend.board} · 更新 ${stamp(nativeTrend.updatedAt)} · 与下方依据筛选分开`
+  :'综合榜样本热度 · 按当前依据';
+ const allSources=basis==='all'?sourceText(board?.catalogHeatSources):'';
+ const evidenceMissing=basis!=='all'&&allThemes.some(topic=>!topic.evidenceKnown);
+ const basisLabel={platform:'平台标签',text:'标题／简介线索',all:'全部线索'}[basis]??'平台标签';
+ const filterLabel=[basisLabel,direction==='hit'?'有方向线索':null,endDate?`ADX ${endDate}`:null].filter(Boolean).join(' · ');
+ const scope=board?`<p class="note">本站红果全部收录 ${number(board.catalogCount)} 部 · 目录热度有值 ${number(board.catalogHeatSampleCount)} 部 · 未保证实时 · 不代表红果全网</p><p class="note">${basis==='all'?'热度、走势和涨跌只看综合热播榜样本':'红果热度、走势只看综合热播榜同批次样本'}；目录读数来源和时间不同，未相加。依据分组使用当前目录标签，不能倒推历史榜日标签。综合榜更新（北京时间）：${escape(stamp(board.boardUpdatedAt))} · 目录最近一条观测（不代表全库刷新）：${escape(stamp(board.latestCatalogObservationAt))} · <a href="${escape(link({open:open==='unclassified'?null:'unclassified'}))}" aria-expanded="${open==='unclassified'}">未分类 ${number(board.untagged)} 部</a>${board.evidenceCoverage?` · 平台标签缺失 ${number(board.evidenceCoverage.missingTagsWorks)} 部`:''}</p>${allSources?`<p class="note">目录有值来源及读数时间：${escape(allSources)}</p>`:''}${board.days.length<2?'<p class="note">榜单可用观察不足两天，趋势未知；7／30 天涨跌不可比较。</p>':''}`:'';
+ return `<style>${DATA_CSS}
+.topic-scope summary,.topic-options summary,.topic-detail summary{cursor:pointer;color:var(--ink2);font-size:12px}
+.topic-options[open]{flex-basis:100%}.topic-options .bar{margin-top:8px}.topic-detail{margin:8px 0}.topic-detail[open]>summary{margin-bottom:8px}
+.scatter-window{overflow-x:auto}.sc .scatter-window svg{width:100%;max-width:756px;max-height:none;margin:auto}.scatter-links,.scatter-overlap{font-size:12px;color:var(--ink2)}.scatter-links summary{cursor:pointer}.scatter-links a,.scatter-overlap a{display:inline-block;margin:5px 12px 2px 0;color:var(--ink2)}@media(max-width:760px){.sc .scatter-window svg{min-width:640px}}
+</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'topics',admin)}<span class="sp"></span>${seg([['7','7 天'],['30','30 天']].map(([id,label])=>({label,on:String(win)===id,href:link({win:id==='7'?null:30})})),'看多久')}</div>
+${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}
+<div class="bar">${seg(PLATFORMS.map(([id,label])=>({label,on:id==='hongguo',href:base+'/data'+query({view:'topics',platform:id,win:win===7?null:win})})),'平台')}${board?`<span class="note">本站红果收录 ${number(board.catalogCount)} 部 · 综合榜样本热度</span>`:''}<details class="topic-scope"><summary>数据范围${adx?'':' · ADX 暂不可用'}</summary>${scope}${adxTopicCoverage(adx,win,direction)}</details></div>
+${evidenceMissing?'<p class="notice" role="status">红果依据拆分尚未返回；当前依据的部数和热度显示未知，可选择全部线索查看原口径。</p>':''}
+${direction==='hit'&&!adx?'<p class="notice" role="status">ADX 方向筛选暂未生效，题材保持全部显示。</p>':''}
+${tiles?`<div class="dirs">${tiles}</div>`:''}${scatter(visual,{scope:scatterScope,href:id=>link({open:id})})}
+<div class="bar">${seg(TOPIC_SORTS.map(([id,label])=>({label,on:sort===id,href:link({sort:id==='heat'?null:id})})),'排序')}<details class="topic-options"><summary>筛选 · ${escape(filterLabel)}</summary><div class="bar">${seg([{label:'平台标签',on:basis==='platform',href:link({basis:null})},{label:'标题／简介线索',on:basis==='text',href:link({basis:'text'})},{label:'全部线索',on:basis==='all',href:link({basis:'all'})}],'红果依据')}${seg([{label:'全部题材',on:direction!=='hit',href:link({direction:null})},{label:'有方向线索',on:direction==='hit',href:link({direction:'hit'})}],'方向')}
+<form method="get" action="${escape(base+'/data')}" class="rkc"><input type="hidden" name="view" value="topics"><input type="hidden" name="platform" value="hongguo"><input type="hidden" name="win" value="${number(win)}">${direction?'<input type="hidden" name="direction" value="hit">':''}${basis!=='platform'?`<input type="hidden" name="basis" value="${escape(basis)}">`:''}${sort!=='heat'?`<input type="hidden" name="sort" value="${escape(sort)}">`:''}<label for="adx-end">ADX 截至</label><input id="adx-end" name="endDate" type="date" value="${escape(endDate??'')}"><button class="btn" type="submit">查看</button></form></div></details></div>
+${direction==='hit'&&adx?`<p class="note">${adx.partial?'ADX 仅显示当前页，红果保留全部题材；':'只显示有 ADX 原标签方向线索的题材；'}其他题材未显示不等于不适合。</p>`:''}
+<p class="swipehint">左右滑动表格可查看完整数字</p><div class="card cq"><div class="tw" role="region" aria-label="红果题材统计表，可左右滚动" tabindex="0"><div class="row tp th"><span>题材</span><span>收录</span><span style="text-align:right">热度</span><span>${win} 天走势</span><span>涨跌</span><span>我们</span></div>${lines}${adxOnly}${!lines&&!adxOnly?'<div class="row" style="grid-template-columns:1fr"><span class="note">暂无可核实的题材</span></div>':''}</div></div>
+${adx?.partial?`<p class="note">ADX 题材当前第 ${number(adx.summaryPage)} / ${number(adx.totalPages)} 页；红果题材在其他页可能仍有 ADX 线索，未匹配不代表没有。</p>${pager({page:adx.summaryPage,pages:adx.totalPages,href:page=>link({adxTopicsPage:page>1?page:null}),anchor:''})}`:''}
+${board&&open==='unclassified'?`<div class="card cq"><div class="xpw"><div class="xp" style="grid-template-columns:minmax(0,1fr)">${worksBlock('unclassified',board.untagged)}</div></div></div>`:''}
+${board?'<p class="note">“我们”总数待核；题材可重复归属，不同题材的收录数不能相加当作总数。</p>':''}`;
 }

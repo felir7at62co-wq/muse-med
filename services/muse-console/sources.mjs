@@ -73,6 +73,126 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
  */
 export const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value))throw new SourceError('signin');return name+'='+value;};
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const count=value=>Number.isSafeInteger(value)&&value>=0;
+const finiteOrNull=value=>value===null||typeof value==='number'&&Number.isFinite(value);
+const heatOrNull=value=>value===null||typeof value==='number'&&Number.isFinite(value)&&value>=0;
+const stampOrNull=value=>value===null||typeof value==='string'&&Number.isFinite(Date.parse(value));
+
+// The catalog and the board are different populations; reject old board answers rather than relabel them.
+function catalogThemesAnswer(body,windowDays){
+ const day=value=>typeof value==='string'&&DAY.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))
+  &&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+ const sources=value=>value===undefined||Array.isArray(value)&&value.every(source=>record(source)
+  &&(source.board===null||typeof source.board==='string'&&source.board.length>0)&&count(source.sampleCount)
+  &&stampOrNull(source.oldestObservedAt)&&stampOrNull(source.latestObservedAt));
+ const dayRow=value=>record(value)&&day(value.date)&&count(value.onBoardCount)&&count(value.heatSampleCount)
+  &&value.heatSampleCount<=value.onBoardCount&&(value.unsupportedHeatSamples===undefined||count(value.unsupportedHeatSamples)&&value.heatSampleCount+value.unsupportedHeatSamples<=value.onBoardCount)
+  &&heatOrNull(value.heat)&&(value.heatSampleCount===0)===(value.heat===null);
+ const evidenceGroup=value=>record(value)&&count(value.catalogCount)&&count(value.catalogHeatSampleCount)&&value.catalogHeatSampleCount<=value.catalogCount
+  &&sources(value.catalogHeatSources)&&(value.onBoardCount===null||count(value.onBoardCount))&&(value.heatSampleCount===null||count(value.heatSampleCount))
+  &&(value.unsupportedHeatSamples===undefined||value.unsupportedHeatSamples===null||count(value.unsupportedHeatSamples))
+  &&(value.onBoardCount===null||value.unsupportedHeatSamples===undefined||value.unsupportedHeatSamples===null||value.heatSampleCount+value.unsupportedHeatSamples<=value.onBoardCount)
+  &&heatOrNull(value.heat)&&(value.onBoardCount===null?value.heatSampleCount===null&&value.heat===null
+   :value.heatSampleCount!==null&&value.heatSampleCount<=value.onBoardCount&&(value.heatSampleCount===0)===(value.heat===null))
+  &&Array.isArray(value.series)&&value.series.every(dayRow);
+ const evidence=value=>value.evidence===undefined||record(value.evidence)&&evidenceGroup(value.evidence.platform)&&evidenceGroup(value.evidence.textOnly)
+  &&value.evidence.platform.catalogCount+value.evidence.textOnly.catalogCount===value.catalogCount;
+ const theme=value=>record(value)&&typeof value.id==='string'&&/^[a-z0-9-]{1,120}$/.test(value.id)
+  &&typeof value.label==='string'&&typeof value.group==='string'&&count(value.catalogCount)&&count(value.catalogHeatSampleCount)&&sources(value.catalogHeatSources)
+  &&value.catalogHeatSampleCount<=value.catalogCount&&(value.onBoardCount===null||count(value.onBoardCount))
+  &&(value.heatSampleCount===null||count(value.heatSampleCount))&&heatOrNull(value.heat)&&finiteOrNull(value.change)
+  &&(value.onBoardCount===null?value.heatSampleCount===null&&value.heat===null
+   :value.heatSampleCount!==null&&value.heatSampleCount<=value.onBoardCount&&(value.heatSampleCount===0)===(value.heat===null))
+  &&(value.since===null||day(value.since))&&Array.isArray(value.series)&&value.series.every(dayRow)&&evidence(value);
+ return record(body)&&body.platform==='hongguo'&&body.origin==='live'&&body.population==='collected'
+  &&body.board==='综合热播榜'&&body.windowDays===windowDays&&record(body.metric)&&body.metric.key==='heat'
+  &&body.metric.label==='热度'&&count(body.catalogCount)&&count(body.untagged)&&body.untagged<=body.catalogCount
+  &&count(body.catalogHeatSampleCount)&&body.catalogHeatSampleCount<=body.catalogCount&&sources(body.catalogHeatSources)
+  &&stampOrNull(body.latestCatalogObservationAt)&&stampOrNull(body.boardUpdatedAt)&&stampOrNull(body.generatedAt)
+  &&Array.isArray(body.days)&&body.days.every(day)&&body.days.every((date,index)=>!index||body.days[index-1]<date)
+  &&(body.evidenceCoverage===undefined||record(body.evidenceCoverage)&&count(body.evidenceCoverage.missingTagsWorks)&&count(body.evidenceCoverage.unclassifiedWorks)
+   &&body.evidenceCoverage.missingTagsWorks<=body.catalogCount&&body.evidenceCoverage.unclassifiedWorks<=body.catalogCount)
+  &&Array.isArray(body.themes)&&body.themes.every(theme)
+  &&new Set(body.themes.map(item=>item.id)).size===body.themes.length
+  &&body.themes.every(item=>item.catalogCount<=body.catalogCount&&item.series.every(point=>body.days.includes(point.date))
+   &&(item.evidence===undefined||['platform','textOnly'].every(key=>item.evidence[key].series.every(point=>body.days.includes(point.date)))));
+}
+
+// ADX topics use only complete daily snapshots; missing and suspect days never become zero.
+const adxDay=value=>typeof value==='string'&&DAY.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))
+ &&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+const adxId=value=>typeof value==='string'&&/^[a-z0-9-]{1,120}$/.test(value);
+const adxDirection=(value,withCount)=>value===null||value===undefined||Array.isArray(value)&&value.every(hit=>record(hit)
+ &&typeof hit.direction==='string'&&hit.direction.length>0&&hit.direction.length<=100
+ &&typeof hit.evidenceTag==='string'&&hit.evidenceTag.length>0&&hit.evidenceTag.length<=200&&(!withCount||count(hit.distinctWorks)));
+const adxCommon=(body,windowDays,endDate,page,limit)=>record(body)&&typeof body.configured==='boolean'&&typeof body.directionsAvailable==='boolean'&&body.source==='ADX'&&body.board==='短剧热力榜'
+ &&body.windowDays===windowDays&&adxDay(body.startDate)&&adxDay(body.endDate)&&(!endDate||body.endDate===endDate)
+ &&Date.parse(body.endDate+'T00:00:00Z')-Date.parse(body.startDate+'T00:00:00Z')===(windowDays-1)*86_400_000
+ &&(body.latestBoardDate===null||adxDay(body.latestBoardDate))&&stampOrNull(body.latestObservedAt)&&stampOrNull(body.generatedAt)
+ &&body.page===page&&body.limit===limit&&count(body.total);
+function adxThemesAnswer(body,windowDays,endDate,page,limit,direction){
+ if(!adxCommon(body,windowDays,endDate,page,limit)||!record(body.coverage)||body.coverage.expectedDays!==windowDays
+  ||![body.coverage.completeDays,body.coverage.suspectDays,body.coverage.missingDays].every(count)
+  ||body.coverage.completeDays+body.coverage.suspectDays+body.coverage.missingDays!==windowDays
+  ||!Array.isArray(body.coverage.days)||body.coverage.days.length!==windowDays||!Array.isArray(body.themes)||body.themes.length>limit||body.themes.length>body.total)return false;
+ const days=body.coverage.days;
+ if(!days.every((day,index)=>record(day)&&adxDay(day.date)&&day.date===new Date(Date.parse(body.startDate+'T00:00:00Z')+index*86_400_000).toISOString().slice(0,10)
+  &&['complete','suspect','missing'].includes(day.status)&&typeof day.hasSuspect==='boolean'&&stampOrNull(day.observedAt)
+  &&['total','uniqueWorks','taggedWorks','untaggedWorks','unclassifiedTaggedWorks'].every(key=>day[key]===null||count(day[key]))
+  &&(day.status==='complete'||day.observedAt===null&&['total','uniqueWorks','taggedWorks','untaggedWorks','unclassifiedTaggedWorks'].every(key=>day[key]===null))))return false;
+ if(['complete','suspect','missing'].some(status=>days.filter(day=>day.status===status).length!==body.coverage[status+'Days']))return false;
+ return body.themes.every(theme=>record(theme)&&adxId(theme.id)&&['dictionary','source-tag'].includes(theme.kind)
+  &&(theme.kind!=='source-tag'||/^adx-tag-[0-9a-f]{64}$/.test(theme.id))&&typeof theme.label==='string'&&theme.label.length>0&&theme.label.length<=200
+  &&typeof theme.group==='string'&&count(theme.distinctWorks)&&count(theme.consecutiveWorks)&&theme.consecutiveWorks<=theme.distinctWorks
+  &&adxDirection(theme.directionHits,true)&&(!direction||Array.isArray(theme.directionHits)&&theme.directionHits.length>0)
+  &&Array.isArray(theme.series)&&theme.series.length===windowDays&&theme.series.every((point,index)=>{
+   if(!record(point)||point.date!==days[index].date||!(point.matchedWorks===null||count(point.matchedWorks))||!record(point.heat)
+    ||point.heat.metric!=='consumeNum'||!(point.heat.validSamples===null||count(point.heat.validSamples))
+    ||!['missingSamples','unsupportedSamples'].every(key=>point.heat[key]===undefined||point.heat[key]===null||count(point.heat[key]))
+    ||!(point.heat.unitTotals===undefined||point.heat.unitTotals===null||Array.isArray(point.heat.unitTotals)&&point.heat.unitTotals.every(total=>record(total)
+     &&(total.unit===null||typeof total.unit==='string'&&total.unit.length>0&&total.unit.length<=20)&&count(total.validSamples)
+     &&typeof total.value==='string'&&/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(total.value)&&total.value.length<=100))
+    ||!(point.heat.value===null||typeof point.heat.value==='string'&&/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(point.heat.value)&&point.heat.value.length<=100))return false;
+   if(point.matchedWorks===null&&(point.heat.validSamples!==null||point.heat.value!==null||point.leader!==null)
+    ||point.heat.validSamples===0&&point.heat.value!==null
+    ||point.matchedWorks!==null&&point.heat.validSamples!==null&&point.heat.validSamples>point.matchedWorks)return false;
+   const totals=point.heat.unitTotals;
+   if(Array.isArray(totals)&&(new Set(totals.map(item=>item.unit)).size!==totals.length||point.heat.validSamples===null
+    ||totals.reduce((sum,item)=>sum+item.validSamples,0)!==point.heat.validSamples))return false;
+   if(days[index].status!=='complete'&&(point.matchedWorks!==null||point.heat.validSamples!==null||point.heat.value!==null||point.leader!==null
+    ||['unitTotals','missingSamples','unsupportedSamples'].some(key=>point.heat[key]!==undefined&&point.heat[key]!==null)))return false;
+   return point.leader===null||record(point.leader)&&typeof point.leader.sourceId==='string'&&/^\d{1,40}$/.test(point.leader.sourceId)
+    &&(point.leader.title===null||typeof point.leader.title==='string')&&Number.isSafeInteger(point.leader.rank)&&point.leader.rank>0;
+  }))&&new Set(body.themes.map(theme=>theme.id)).size===body.themes.length;
+}
+function adxThemeWorksAnswer(body,topicId,windowDays,endDate,page,limit){
+ return adxCommon(body,windowDays,endDate,page,limit)&&record(body.topic)&&body.topic.id===topicId&&['dictionary','source-tag'].includes(body.topic.kind)
+  &&(body.topic.kind!=='source-tag'||/^adx-tag-[0-9a-f]{64}$/.test(topicId))&&typeof body.topic.label==='string'
+  &&typeof body.topic.group==='string'&&Array.isArray(body.items)&&body.items.length<=limit&&body.items.length<=body.total
+  &&body.items.every(item=>record(item)&&typeof item.sourceId==='string'&&/^\d{1,40}$/.test(item.sourceId)
+   &&(item.title===null||typeof item.title==='string')&&Number.isSafeInteger(item.rank)&&item.rank>0&&adxDay(item.lastBoardDate)
+   &&stampOrNull(item.observedAt)&&Array.isArray(item.tags)&&item.tags.every(tag=>typeof tag==='string')
+   &&record(item.sourceMetrics)&&(item.sourceMetrics.consumeNum===null||typeof item.sourceMetrics.consumeNum==='string')
+   &&(item.sourceMetrics.totalConsumeNum===null||typeof item.sourceMetrics.totalConsumeNum==='string')
+   &&(item.materialCount===null||count(item.materialCount))&&typeof item.evidence==='string'&&adxDirection(item.directionHits,false)
+   &&Array.isArray(item.appearances)&&item.appearances.every(day=>record(day)&&adxDay(day.date)&&Number.isSafeInteger(day.rank)&&day.rank>0&&stampOrNull(day.observedAt)&&typeof day.evidence==='string'))
+  &&new Set(body.items.map(item=>item.sourceId)).size===body.items.length;
+}
+
+function catalogWorksAnswer(body,topicId,page,limit){
+ const work=value=>record(value)&&typeof value.sourceId==='string'&&value.id==='hongguo:'+value.sourceId
+  &&(value.title===null||typeof value.title==='string')&&stampOrNull(value.firstCollectedAt)&&stampOrNull(value.observedAt)
+  &&heatOrNull(value.catalogHeat)&&stampOrNull(value.catalogHeatObservedAt)
+  &&(value.catalogHeatSourceBoard===null||typeof value.catalogHeatSourceBoard==='string'&&value.catalogHeatSourceBoard.length>0)
+  &&(value.inBoard===null||typeof value.inBoard==='boolean')&&(value.rank===null||Number.isSafeInteger(value.rank)&&value.rank>0)
+  &&heatOrNull(value.heat)&&stampOrNull(value.heatObservedAt)
+  &&(value.topicEvidence===undefined||record(value.topicEvidence)&&['platform','text','unknown'].includes(value.topicEvidence.source)
+   &&(value.topicEvidence.evidence===null||typeof value.topicEvidence.evidence==='string'&&value.topicEvidence.evidence.length<=500))
+  &&(value.inBoard===true||value.rank===null&&value.heat===null&&value.heatObservedAt===null);
+ return record(body)&&body.topicId===topicId&&count(body.total)&&body.page===page&&body.limit===limit
+  &&stampOrNull(body.boardUpdatedAt)&&(body.latestCatalogObservationAt===undefined||stampOrNull(body.latestCatalogObservationAt))
+  &&Array.isArray(body.items)&&body.items.length<=limit&&body.items.every(work);
+}
 
 /**
  * The station's 短剧创作者中心 status object, checked field by field and cut down to the fields the console uses: no credential is in it.
@@ -212,7 +332,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,catalogThemes:Function,catalogThemeWorks:Function,adxThemes:Function,adxThemeWorks:Function,fanqieTopicWorks:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -393,18 +513,94 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
   /**
    * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
-   * @param {{platform:string,board?:string,windowDays:number}} query Platform, board (default the platform's preferred one) and the window's calendar days, 1–90.
+   * @param {{platform:string,board?:string,windowDays:number,fresh?:boolean}} query Platform, board (default the preferred one), calendar days 1–90, and whether to recheck this viewer without the shared cache.
    * @returns {Promise<object|null>} Station `ThemeBoard`, or null when that board has no collection (station 404).
    */
-  async themes(viewer,{platform,board,windowDays}){
+  async themes(viewer,{platform,board,windowDays,fresh=false}){
    if(!PLATFORMS.includes(platform)||!Number.isInteger(windowDays)||windowDays<1||windowDays>90||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
    const search=new URLSearchParams({platform,windowDays:String(windowDays)});if(board)search.set('board',board);
    try{
-    const body=await read(viewer,'/api/boards/themes?'+search);
+    const path='/api/boards/themes?'+search,body=fresh?await call('GET',path,{headers:who(viewer)}):await read(viewer,path);
     if(!record(body)||!Array.isArray(body.themes)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
     return body;
    }
    catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /** Read 红果's collected-catalog topics without falling back to the board-only endpoint.
+   * @param {{session:string,account:string,name:string,role:string}} viewer The resolved viewer.
+   * @param {{windowDays:number}} query Inclusive window of 1–90 Beijing calendar days.
+   * @returns {Promise<object|null>} Validated topic summary, or null when the endpoint is unavailable.
+   */
+  async catalogThemes(viewer,{windowDays}){
+   if(!Number.isInteger(windowDays)||windowDays<1||windowDays>90)throw new SourceError('invalid');
+   try{
+    const body=await call('GET','/api/catalog/hongguo/themes?'+new URLSearchParams({windowDays:String(windowDays)}),{headers:who(viewer)});
+    if(!catalogThemesAnswer(body,windowDays))throw new SourceError('bad_response',200);
+    return body;
+   }catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /** Read one page of a collected topic using the caller's station identity.
+   * @param {{session:string,account:string,name:string,role:string}} viewer The resolved viewer.
+   * @param {{topicId:string,page?:number,limit?:number}} query Topic ID and one-based page of up to 100 works.
+   * @returns {Promise<object|null>} Validated page, or null when the topic is absent.
+   */
+  async catalogThemeWorks(viewer,{topicId,page=1,limit=50}){
+   if(typeof topicId!=='string'||!/^[a-z0-9-]{1,120}$/.test(topicId)||!pageOK(page,limit))throw new SourceError('invalid');
+   const query=new URLSearchParams({page:String(page),limit:String(limit)});
+   try{
+    const body=await call('GET','/api/catalog/hongguo/themes/'+encodeURIComponent(topicId)+'/works?'+query,{headers:who(viewer)});
+    if(!catalogWorksAnswer(body,topicId,page,limit))throw new SourceError('bad_response',200);
+    return body;
+   }catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /** Read ADX topic summaries under the viewer's own identity, with no shared result cache.
+   * @param {{session:string,account:string,name:string,role:string}} viewer The resolved viewer.
+   * @param {{windowDays:number,endDate?:string,page?:number,limit?:number,direction?:string}} query Window and page.
+   * @returns {Promise<object|null>} Validated page, or null when the station has no endpoint.
+   */
+  async adxThemes(viewer,{windowDays,endDate,page=1,limit=50,direction}={}){
+   if(![7,30].includes(windowDays)||endDate!==undefined&&!adxDay(endDate)||!pageOK(page,limit)||limit>50||direction!==undefined&&direction!=='hit')throw new SourceError('invalid');
+   const query=new URLSearchParams({windowDays:String(windowDays),page:String(page),limit:String(limit)});
+   if(endDate)query.set('endDate',endDate);if(direction)query.set('direction',direction);
+   try{const body=await call('GET','/api/adx/themes?'+query,{headers:who(viewer),wait:1800});
+    if(!adxThemesAnswer(body,windowDays,endDate,page,limit,direction))throw new SourceError('bad_response',200);return body;
+   }catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /** Read one page of source-specific ADX works, without matching titles to other platforms.
+   * @param {{session:string,account:string,name:string,role:string}} viewer The resolved viewer.
+   * @param {{topicId:string,windowDays:number,endDate?:string,page?:number,limit?:number}} query Topic, window and page.
+   * @returns {Promise<object|null>} Validated page, or null when the endpoint or topic is unavailable.
+   */
+  async adxThemeWorks(viewer,{topicId,windowDays,endDate,page=1,limit=20}){
+   if(!adxId(topicId)||![7,30].includes(windowDays)||endDate!==undefined&&!adxDay(endDate)||!pageOK(page,limit)||limit>50)throw new SourceError('invalid');
+   const query=new URLSearchParams({windowDays:String(windowDays),page:String(page),limit:String(limit)});if(endDate)query.set('endDate',endDate);
+   try{const body=await call('GET','/api/adx/themes/'+encodeURIComponent(topicId)+'/works?'+query,{headers:who(viewer),wait:1800});
+    if(!adxThemeWorksAnswer(body,topicId,windowDays,endDate,page,limit))throw new SourceError('bad_response',200);return body;
+   }catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /** Read one page of Fanqie works carrying a topic; only source-verified book IDs become links.
+   * @param {{session:string,account:string,name:string,role:string}} viewer The resolved viewer.
+   * @param {{topicId:string,page?:number,limit?:number}} query Topic ID and one-based page of at most 50 works.
+   * @returns {Promise<object|null>} Candidates with their topic evidence, or null when the interface is unavailable.
+   */
+  async fanqieTopicWorks(viewer,{topicId,page=1,limit=20}){
+   if(typeof topicId!=='string'||!/^[a-z0-9-]{1,120}$/.test(topicId)||topicId==='unclassified'||!pageOK(page,limit)||limit>50)throw new SourceError('invalid');
+   const query=new URLSearchParams({platform:'fanqie',origin:'live',tag:topicId,sort:'recent',page:String(page),limit:String(limit)});
+   try{
+    const body=await call('GET','/api/works?'+query,{headers:who(viewer)});
+    if(!record(body)||!count(body.total)||body.page!==page||body.limit!==limit||!Array.isArray(body.items)||body.items.length>limit||body.items.length>body.total)throw new SourceError('bad_response',200);
+    const items=body.items.map(item=>{
+     if(!record(item)||item.platform!=='fanqie'||item.kind!=='novel'||item.origin!=='live'||!(item.title===null||typeof item.title==='string'&&item.title.length<=500))throw new SourceError('bad_response',200);
+     const matches=Array.isArray(item.topics)?item.topics.filter(topic=>record(topic)&&topic.id===topicId&&typeof topic.evidence==='string'&&topic.evidence.trim()):[];
+     const match=matches.find(topic=>topic.source==='platform')??matches.find(topic=>topic.source==='text');
+     const evidence=match?.source??null,evidenceText=match?.evidence.slice(0,200)??null;
+     const bookId=typeof item.sourceId==='string'&&/^\d{1,30}$/.test(item.sourceId)&&item.id==='fanqie:'+item.sourceId
+      &&item.sourceUrl==='https://fanqienovel.com/page/'+item.sourceId?item.sourceId:null;
+     const observedAt=typeof item.observedAt==='string'&&Number.isFinite(Date.parse(item.observedAt))?item.observedAt:null;
+     return {title:item.title,evidence,evidenceText,bookId,observedAt};
+    });
+    return {items,total:body.total,page,limit};
+   }catch(error){if(error.code==='not_found')return null;throw error;}
   },
   /**
    * The 数据榜 filter choices the station's web page, the desktop and this console all draw: 大类, the platforms in

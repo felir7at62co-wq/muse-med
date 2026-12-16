@@ -49,7 +49,8 @@ import {serviceStatusBody} from './pages/service-status.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
-import {dataBoardBody,adxBoardBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {dataBoardBody,adxBoardBody,dataSettingsBody,settingsNotice,topicsBody,catalogTopicsBody,stationDownBody} from './pages/data.mjs';
+import {readAdxTopics,optionalTopicRead} from './adx-topic-data.mjs';
 import {reserveSchema,mayPick,addPick,removePick,stationReserve,readReserve,workCategory,RESERVE_PLATFORMS,RESERVE_CATEGORY_PLATFORMS,RESERVE_STATES} from './reserve.mjs';
 import {reserveBody} from './pages/reserve.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
@@ -662,14 +663,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // The library's copy of each drama (剧壳 official first, then 剧变's, then a transcription; an adaptation made from a drama is
  // not that drama), by station work id and by the one written form of its title.
- function scriptsForData(){
+ function scriptsForData({titleFallback=true}={}){
   const byWork=new Map(),byTitle=new Map();
   for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','jubian','transcribe') ORDER BY kind='shell' DESC,kind='jubian' DESC,updated_at DESC").all()){
    const script={id:row.id,state:row.status==='final'?'final':'running',episodes:row.episodes,total:row.episodes_total,version:row.current_version};
    if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,script);
    const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
   }
-  return work=>byWork.get(work.id)??byTitle.get(dramaKey(work.title))??null;
+  return work=>byWork.get(work.id)??(titleFallback?byTitle.get(dramaKey(work.title)):null)??null;
  }
  // Who has started a reserve drama: the task row a 候选 start made for its station work, else the newest task row that
  // carries the drama's name, which the 转写主编 adds when it takes a drama.
@@ -2260,7 +2261,34 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(view==='topics'){
      const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
      const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
-     const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
+     const open=(params.get('open')??'').slice(0,platform==='hongguo'?120:100)||null;
+     if(platform==='hongguo'){
+      const viewer=dataViewer(ctx),endRaw=params.get('endDate')??'',direction=params.get('direction')==='hit'?'hit':null,
+       basis=['text','all'].includes(params.get('basis'))?params.get('basis'):'platform';
+      const endDate=/^20\d{2}-\d{2}-\d{2}$/.test(endRaw)&&Number.isFinite(Date.parse(endRaw+'T00:00:00Z'))
+       &&new Date(endRaw+'T00:00:00Z').toISOString().slice(0,10)===endRaw?endRaw:null;
+      if(endRaw&&!endDate)throw status('invalid',400);
+      const readPage=name=>{const raw=params.get(name)??'';return /^[1-9]\d{0,4}$/.test(raw)?Number(raw):1;};
+      const readTrend=async()=>{
+       if(typeof sources.data.themes!=='function')return null;
+       try{return await sources.data.themes(viewer,{platform,windowDays:win===7?8:31,fresh:true});}
+       catch(error){if(error?.name==='SourceError')return null;throw error;}
+      };
+      const [answer,adx,trendBoard]=await Promise.all([
+       typeof sources.data.catalogThemes==='function'?sources.data.catalogThemes(viewer,{windowDays:win===7?8:31}):null,
+       optionalTopicRead(()=>readAdxTopics(sources.data,viewer,{windowDays:win,endDate,direction,summaryPage:readPage('adxTopicsPage')})),readTrend()]);
+      const redTopic=answer?.themes.find(item=>item.id===open)??(answer&&open==='unclassified'?{id:'unclassified'}:null);
+      const adxTopic=adx?.themes.find(item=>item.id===open&&(!redTopic||item.kind==='dictionary'))??null,topic=redTopic??adxTopic;
+      const [detail,adxDetail,topicBooks]=await Promise.all([
+       redTopic&&typeof sources.data.catalogThemeWorks==='function'?sources.data.catalogThemeWorks(viewer,{topicId:redTopic.id,page:readPage('topicPage'),limit:50}):null,
+       adxTopic&&typeof sources.data.adxThemeWorks==='function'?optionalTopicRead(()=>sources.data.adxThemeWorks(viewer,{topicId:adxTopic.id,windowDays:win,...endDate?{endDate}:{},page:readPage('adxPage'),limit:20})):null,
+       topic&&topic.id!=='unclassified'&&(redTopic||adxTopic?.kind==='dictionary')&&typeof sources.data.fanqieTopicWorks==='function'?optionalTopicRead(()=>sources.data.fanqieTopicWorks(viewer,{topicId:topic.id,page:readPage('bookPage'),limit:20})):null]);
+      const exactScriptOf=scriptsForData({titleFallback:false});
+      const works=detail?{...detail,items:detail.items.map(work=>({...work,script:exactScriptOf(work)}))}:null;
+      const notice=!answer?'红果全部收录的题材数据暂不可用，请稍后再试':open&&!topic?'所选题材目前不在可用结果中':null;
+      page(res,ctx,{active:'data',title:'数据榜 · 题材',body:catalogTopicsBody({base,admin,win,sort,open,board:answer,detail:works,notice,adx,adxDetail,topicBooks,trendBoard,direction,endDate,basis})});return;
+     }
+     const scriptOf=scriptsForData();
      // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
      const answer=await sources.data.themes(dataViewer(ctx),{platform,windowDays:win===7?8:31});
      const board=answer?{...answer,themes:answer.themes.map(topic=>{

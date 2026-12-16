@@ -1,0 +1,48 @@
+{
+  "configured": true,
+  "source": "ADX",
+  "board": "短剧热力榜",
+  "windowDays": 7,
+  "startDate": "2026-12-09",
+  "endDate": "2026-12-15",
+  "latestBoardDate": "2026-12-15",
+  "latestObservedAt": "2026-12-15T12:00:00+08:00",
+  "generatedAt": "2026-12-15T06:00:00.000Z",
+  "directionsAvailable": true,
+  "topic": {
+    "id": "family",
+    "label": "家庭伦理",
+    "group": "plot",
+    "kind": "dictionary"
+  },
+  "page": 1,
+  "limit": 20,
+  "total": 1,
+  "items": [
+    {
+      "sourceId": "9007199254740995",
+      "title": "合成示例甲",
+      "rank": 1,
+      "lastBoardDate": "2026-12-15",
+      "observedAt": "2026-12-15T12:00:00+08:00",
+      "tags": [
+        "家庭"
+      ],
+      "sourceMetrics": {
+        "consumeNum": "1.2万",
+        "totalConsumeNum": null
+      },
+      "materialCount": 1,
+      "evidence": "家庭",
+      "directionHits": null,
+      "appearances": [
+        {
+          "date": "2026-12-15",
+          "rank": 1,
+          "observedAt": "2026-12-15T12:00:00+08:00",
+          "evidence": "家庭"
+        }
+      ]
+    }
+  ]
+}
