@@ -214,10 +214,11 @@ test('board reads: three read-only tools answered by the console ability, checke
  assert.deepEqual(await a.call('data_station_board',{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'}),
   {name:'data.boards',args:{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'},rows:[{rank:1,title:'合成剧'}]});
  assert.equal((await a.call('data_station_adx_board',{q:'都市',page:2,limit:50})).name,'data.adx');
- assert.equal((await a.call('data_station_shortdramas',{board:'douyin_hot',offset:25,limit:25})).name,'data.shortdramas');
+ assert.deepEqual(await a.call('data_station_shortdramas',{board:'douyin_hot',offset:25,limit:25,date:'2026-12-16'}),
+  {name:'data.shortdramas',args:{board:'douyin_hot',offset:25,limit:25,date:'2026-12-16'},rows:[{rank:1,title:'合成剧'}]});
  assert.deepEqual(asked.map(row=>[row.account,row.name,row.data]),[['alpha','data.boards','function'],['alpha','data.adx','function'],['alpha','data.shortdramas','function']]);
  for(const [name,args] of [['data_station_board',{platform:'adx'}],['data_station_board',{date:'2026-1-1'}],['data_station_adx_board',{limit:51}],
-  ['data_station_shortdramas',{board:'other'}],['data_station_shortdramas',{offset:100}],['data_station_board',{account:'beta'}]])
+  ['data_station_shortdramas',{board:'other'}],['data_station_shortdramas',{offset:100}],['data_station_shortdramas',{date:'2026-12-1'}],['data_station_board',{account:'beta'}]])
   assert.equal((await a.call(name,args)).code,'invalid_request',name+JSON.stringify(args));
  assert.equal(asked.length,3);
  during=()=>{actor=null;};

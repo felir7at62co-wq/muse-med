@@ -4,13 +4,13 @@
  *
  * It builds the ffmpeg command and does not run it; {@link runExport} does. A transition is centred on the seam between two
  * segments: the segment that ends goes on for half the transition and the one that starts begins half of it early, taken
- * from the source file, so the length of the episode does not change. Every segment comes out exactly as long as the cut
- * says: when its file does not reach that far, the first or the last frame is held and the sound is silent.
+ * from the source file, so the length of the episode does not change. Segment boundaries follow the delivery frame grid;
+ * when a file does not reach a segment's end, the first or last frame is held and the sound is silent.
  *
  * @module
  */
 import { writeFile } from 'node:fs/promises'
-import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
+import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import { runMedia } from './muse-cut-run.ts'
 import type { CutSound, CutState, CutTransition, Direction, EffectKind } from './muse-cut-state.ts'
 
@@ -32,6 +32,8 @@ export interface ExportOptions {
   readonly delivery?: Delivery
   /** How long each source file plays, by path, as ffprobe reads it; a segment that runs past the end of its file is named in the notes. */
   readonly sourceMs?: ReadonlyMap<string, number>
+  /** Sources known to have no audio; absent means every source has an audio stream. */
+  readonly silentSources?: ReadonlySet<string>
   /** Fonts for the subtitle lines and the watermark: families and the folder that holds them. */
   readonly fonts: { readonly subtitle: string; readonly watermark: string; readonly dir: string }
   /** False leaves the subtitle lines and the watermark out (an ffmpeg without libass cannot burn them). */
@@ -107,13 +109,15 @@ export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'del
   const texts = cut.texts
   const header = buildAssHeader(fonts, options.delivery ?? DEFAULT_DELIVERY, texts === undefined ? cut.watermark : texts.length > 0)
   const lines = cut.timelineCues.map(piece => `Dialogue: 0,${assTime(piece.startMs)},${assTime(piece.endMs)},Default,,0,0,0,,${assText(piece.text)}`)
+  const width = Number(/PlayResX: (\d+)/u.exec(header)?.[1] ?? 1080)
+  const height = Number(/PlayResY: (\d+)/u.exec(header)?.[1] ?? 1920)
   if (texts === undefined) {
-    const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${WATERMARK_POSITION}${WATERMARK_TEXT}`] : []
+    // Match the default card mark's relative position on either orientation of the ASS canvas.
+    const position = `{\\an3\\pos(${String(Math.round(width * 1025 / 1080))},${String(Math.round(height * 1810 / 1920))})}`
+    const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${position}${WATERMARK_TEXT}`] : []
     return `${header}${[...lines, ...mark].join('\n')}\n`
   }
   // Each text sits where the card placed it, on the script canvas the header declares; its size is given for a 1080-pixel short edge.
-  const width = Number(/PlayResX: (\d+)/u.exec(header)?.[1] ?? 1080)
-  const height = Number(/PlayResY: (\d+)/u.exec(header)?.[1] ?? 1920)
   const scale = Math.min(width, height) / 1080
   const marks = texts.flatMap((text) => {
     const end = Math.min(text.endMs ?? cut.totalMs, cut.totalMs)
@@ -129,7 +133,7 @@ export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'del
  * @param cut - The cut, as the card saves it.
  * @param options - The output file, fonts, delivery and the encoder.
  * @returns The arguments, the ASS text, the length to expect and the notes for the person.
- * @throws When a segment starts after the end of its file, which leaves nothing of it to show.
+ * @throws When a segment starts after its file ends, or a segment or transition has no frame on the delivery grid.
  */
 export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPlan {
   const delivery = options.delivery ?? DEFAULT_DELIVERY
@@ -155,6 +159,9 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     ...short,
   ]
   const scale = deliveryScaleFilter('yuv420p', delivery)
+  const frameAt = (ms: number): number => Math.round(ms * delivery.fps / 1000)
+  const frameSeconds = (frames: number): string => (frames / delivery.fps).toFixed(9)
+  let timelineMs = 0
   const parts: string[] = []
   const labels: { v: string; a: string }[] = []
   cut.segments.forEach((segment, index) => {
@@ -166,17 +173,27 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     const startMs = Math.max(0, wantedStart)
     const missingHead = (startMs - wantedStart) / rate
     const lengthMs = segment.ms + head / 2 + tail / 2
+    const frames = frameAt(timelineMs + segment.ms + tail / 2) - frameAt(timelineMs - head / 2)
+    if (frames < 1) throw new Error(`第 ${String(index + 1)} 段短于输出帧率可显示的长度，请延长这一段或提高帧率`)
+    timelineMs += segment.ms
     const endMs = segment.srcOutMs + tail / 2 * rate
     const input = sources.indexOf(segment.src)
     const video = `v${String(index)}`
     const audio = `a${String(index)}`
     const look = effectFilters(segment.effects ?? [], delivery)
     const freeze = (segment.effects ?? []).includes('freeze') ? freezeFilter(head / 2 + segment.ms, lengthMs) : ''
-    parts.push(`[${String(input)}:v]trim=start=${sec(startMs)}:end=${sec(endMs)},setpts=${rate === 1 ? 'PTS-STARTPTS' : `(PTS-STARTPTS)/${String(rate)}`},`
+    // Anchor the first picture to the source clock before filling any gap at the beginning.
+    const videoTime = `PTS-${sec(startMs)}/TB`
+    parts.push(`[${String(input)}:v]trim=start=${sec(startMs)}:end=${sec(endMs)},setpts=${rate === 1 ? videoTime : `(${videoTime})/${String(rate)}`},fps=${String(delivery.fps)}:start_time=0,`
       + `tpad=start_mode=clone:start_duration=${sec(missingHead)}:stop_mode=clone:stop_duration=${sec(lengthMs)},trim=duration=${sec(lengthMs)},setpts=PTS-STARTPTS,`
-      + `${scale},fps=${String(delivery.fps)}${look}${freeze}[${video}]`)
-    parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(endMs)},asetpts=PTS-STARTPTS,${tempoFilter(rate)}adelay=${String(Math.round(missingHead))}:all=1,`
-      + `apad=pad_dur=${sec(lengthMs)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))},aresample=48000[${audio}]`)
+      + `${scale},fps=${String(delivery.fps)}${look}${freeze},trim=end_frame=${String(frames)},setpts=PTS-STARTPTS[${video}]`)
+    if (options.silentSources?.has(segment.src) === true) {
+      parts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS[${audio}]`)
+    } else {
+      parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(endMs)},asetpts=PTS-${sec(startMs)}/TB,`
+        + `aresample=48000:async=1:first_pts=0,${tempoFilter(rate)}adelay=${String(Math.round(missingHead))}:all=1,`
+        + `apad=pad_dur=${sec(lengthMs)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))}[${audio}]`)
+    }
     labels.push({ v: video, a: audio })
   })
   let accV = labels[0]?.v ?? ''
@@ -194,10 +211,13 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     } else {
       // Both sides are given the same timebase first: a concat leaves its output on ffmpeg's default 1/1000000 while a clip is on
       // 1/fps, and xfade refuses two inputs whose timebases differ. It is the case as soon as a plain cut comes before a transition.
+      const firstFrame = frameAt(segment.startMs - join.ms / 2)
+      const lastFrame = frameAt(segment.startMs + join.ms / 2)
+      if (lastFrame <= firstFrame) throw new Error(`第 ${String(index + 1)} 段之前的转场短于一帧，请延长转场或提高帧率`)
       const tb = `settb=1/${String(delivery.fps)}`
       parts.push(`[${accV}]${tb}[x${String(index)}a]`)
       parts.push(`[${label.v}]${tb}[x${String(index)}b]`)
-      parts.push(`[x${String(index)}a][x${String(index)}b]xfade=transition=${join.xfade}:duration=${sec(join.ms)}:offset=${sec(segment.startMs - join.ms / 2)}[${outV}]`)
+      parts.push(`[x${String(index)}a][x${String(index)}b]xfade=transition=${join.xfade}:duration=${frameSeconds(lastFrame - firstFrame)}:offset=${frameSeconds(firstFrame)}[${outV}]`)
       parts.push(`[${accA}][${label.a}]acrossfade=d=${sec(join.ms)}:c1=tri:c2=tri[${outA}]`)
     }
     accV = outV
@@ -217,8 +237,10 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   }
   const burn = options.burn ?? true
   const assPath = options.assPath ?? `${options.output}.ass`
-  const finalV = burn ? `${accV}f` : accV
-  if (burn) parts.push(`[${accV}]${subtitleBurnFilter(assPath, options.fonts.dir, delivery)}[${finalV}]`)
+  const burnedV = burn ? `${accV}f` : accV
+  if (burn) parts.push(`[${accV}]${subtitleBurnFilter(assPath, options.fonts.dir, delivery)}[${burnedV}]`)
+  const finalV = `${accV}z`
+  parts.push(`[${burnedV}]trim=end_frame=${String(frameAt(timelineMs))},setpts=PTS-STARTPTS[${finalV}]`)
   const encoder = options.encoder ?? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
   const args = [
     // The sources are read as mp4 files from the disk only: no other format, and no network or other protocol.

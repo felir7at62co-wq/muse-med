@@ -95,9 +95,9 @@ test('the export renders speed, effects and freezes, and mixes the music and sou
   const cut = cutOf(2, stateOf(history), cues)
   const plan = buildExportPlan(cut, { output: '/s/cut.mp4', fonts, delivery: { width: 720, height: 1280, fps: 30 } })
   const graph = plan.args[plan.args.indexOf('-filter_complex') + 1]
-  assert.match(graph, /setpts=\(PTS-STARTPTS\)\/2,/u, 'the fast segment')
+  assert.match(graph, /setpts=\(PTS-0\.000\/TB\)\/2,fps=30:start_time=0,/u, 'the fast segment, timed from its source start')
   assert.match(graph, /atempo=2\.0000,/u)
-  assert.match(graph, /tpad=stop_mode=clone:stop_duration=1\.000,trim=duration=5\.000\[v1\]/u, 'the frozen end of the second segment')
+  assert.match(graph, /tpad=stop_mode=clone:stop_duration=1\.000,trim=duration=5\.000,trim=end_frame=150,setpts=PTS-STARTPTS\[v1\]/u, 'the frozen end of the second segment')
   assert.match(graph, /\[1:a\]atrim=start=0\.000:duration=4\.000/u, 'the music is the second input')
   assert.match(graph, /amix=inputs=2:duration=first:dropout_transition=0:normalize=0\[mix\]/u)
   assert.deepEqual(plan.args.slice(plan.args.indexOf('/p/media/sounds/m.mp3') - 3, plan.args.indexOf('/p/media/sounds/m.mp3')), ['-f', 'mp3', '-i'])

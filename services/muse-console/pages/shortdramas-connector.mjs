@@ -26,6 +26,9 @@ export function shortdramasNotice(params){
  return error?{text:FAILED[error]??(['unavailable','timeout','unreachable','bad_response','504'].includes(error)?'数据站太久没回，没有确认是否生效，过一会儿刷新看看':'没成功，稍后再试'),bad:true}:null;
 }
 
+/** What an expired login adds: the station stops reading until the Cookie is saved again. */
+const STOPPED='已停止读取。重新复制 Cookie，在下面更新凭证后恢复';
+
 /**
  * What the card says about the connection. A login that the last read found expired stays 已过期 until the Cookie is saved again; a Cookie
  * saved after the last read waits for the next one. When the Cookie says when it ends, that date counts too: past it 已过期, and within
@@ -45,13 +48,13 @@ export function shortdramasConnectorState({status,now=Date.now(),warnMs=0}){
    :`最近一次读取失败：${SHORTDRAMAS_REASONS[read.reason]??SHORTDRAMAS_REASONS.unknown}（${when}）`);
  }
  if(status.budget&&Number.isSafeInteger(status.budget.usedToday)&&Number.isSafeInteger(status.budget.limit))lines.push(`今天已读取 ${number(status.budget.usedToday)} 次，上限 ${number(status.budget.limit)} 次`);
- if(ends<=now)return {dot:'warn',label:'已过期',lines:[...lines,'重新复制 Cookie，在下面更新凭证']};
+ if(ends<=now)return {dot:'warn',label:'已过期',lines:[...lines,STOPPED]};
  if(status.paused)return {dot:'off',label:'已暂停',lines};
  if(!read)return {dot:'off',label:'已保存，还没读过',lines};
  // A Cookie saved after the last read, or a read that only found the pause (lifted since), has not been tried yet.
  if(Number.isFinite(saved)&&Number.isFinite(tried)&&saved>tried||read.status!=='ok'&&read.reason==='paused')return {dot:'off',label:'已更新，等下一次读取',lines};
  if(read.status==='ok')return warnMs>0&&ends-now<warnMs?{dot:'warn',label:'快到期',lines}:{dot:'ok',label:'已连接',lines};
- if(read.reason==='login-expired')return {dot:'warn',label:'已过期',lines:[...lines,'重新复制 Cookie，在下面更新凭证']};
+ if(read.reason==='login-expired')return {dot:'warn',label:'已过期',lines:[...lines,STOPPED]};
  return {dot:'bad',label:'读取失败',lines};
 }
 

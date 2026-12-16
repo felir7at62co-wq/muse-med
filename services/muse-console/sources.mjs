@@ -210,8 +210,11 @@ function shortdramasState(body){
   ...budget===undefined?{}:{budget:{usedToday:budget.usedToday,limit:budget.limit}}};
 }
 
+/** A Beijing day as the station names its stored creator-centre readings. */
+const SHORTDRAMAS_DAY=/^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+
 // A stored creator-centre snapshot is distinct from an older station's live ranking.
-function shortdramasSnapshotAnswer(body,board,offset,limit){
+function shortdramasSnapshotAnswer(body,board,offset,limit,date){
  const text=value=>value===null||typeof value==='string',integer=value=>value===null||Number.isSafeInteger(value);
  const person=value=>record(value)&&typeof value.name==='string'&&text(value.role);
  const row=(value,index)=>record(value)&&(value.id===null||typeof value.id==='string'&&/^\d{1,40}$/.test(value.id))
@@ -220,8 +223,12 @@ function shortdramasSnapshotAnswer(body,board,offset,limit){
   &&['directors','writers','actors'].every(key=>Array.isArray(value[key])&&value[key].every(person))
   &&Array.isArray(value.heatTrend)&&value.heatTrend.every(point=>record(point)&&typeof point.date==='string'&&/^\d{8}$/.test(point.date)
    &&typeof point.value==='number'&&Number.isFinite(point.value))
-  &&Array.isArray(value.companies)&&value.companies.every(item=>typeof item==='string')&&text(value.description);
- return record(body)&&body.source==='短剧创作者中心'&&body.sourceUrl==='https://www.shortdramas.com/'&&body.board===board
+  &&Array.isArray(value.companies)&&value.companies.every(item=>typeof item==='string')&&text(value.description)
+  &&(value.previousRank===undefined||value.previousRank===null||Number.isSafeInteger(value.previousRank)&&value.previousRank>0);
+ const day=value=>typeof value==='string'&&SHORTDRAMAS_DAY.test(value);
+ return record(body)&&(body.period===undefined?date===undefined:day(body.period)&&(date===undefined||body.period===date)
+   &&(body.previousPeriod===null||day(body.previousPeriod)&&body.previousPeriod<body.period))
+  &&body.source==='短剧创作者中心'&&body.sourceUrl==='https://www.shortdramas.com/'&&body.board===board
   &&typeof body.observedAt==='string'&&Number.isFinite(Date.parse(body.observedAt))&&body.cachedAt===body.observedAt
   &&body.fromCache===true&&typeof body.stale==='boolean'&&body.requested===100&&count(body.returned)&&body.returned<=100
   &&body.offset===offset&&Array.isArray(body.items)&&body.items.length===Math.min(limit,Math.max(0,body.returned-offset))
@@ -406,22 +413,39 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    return shortdramasState(body);
   },
   /** Read only the stored work-ranking snapshot as this viewer; an old station is incompatible. */
-  async shortdramasSnapshot(viewer,{board='hongguo_hot',offset=0,limit=25}={}){
-   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25)throw new SourceError('invalid');
-   const query=new URLSearchParams({board,offset:String(offset),limit:String(limit)});let body;
+  async shortdramasSnapshot(viewer,{board='hongguo_hot',offset=0,limit=25,date}={}){
+   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25
+    ||!(date===undefined||typeof date==='string'&&SHORTDRAMAS_DAY.test(date)))throw new SourceError('invalid');
+   const query=new URLSearchParams({board,offset:String(offset),limit:String(limit),...date===undefined?{}:{date}});let body;
    try{body=await call('GET','/api/shortdramas/snapshot?'+query,{headers:who(viewer),reasonCode:true});}
    catch(error){
-    if(error.upstream===404&&error.sourceReason==='not-synced')return {state:'not-synced',board,offset,limit};
+    if(error.upstream===404&&error.sourceReason==='not-synced')return {state:'not-synced',board,offset,limit,...date===undefined?{}:{date}};
     if(error.upstream===404)throw new SourceError('incompatible',404);
     throw error;
    }
-   if(!shortdramasSnapshotAnswer(body,board,offset,limit))throw new SourceError('incompatible',200);
-   return {state:'ok',source:body.source,sourceUrl:body.sourceUrl,board:body.board,observedAt:body.observedAt,cachedAt:body.cachedAt,
+   if(!shortdramasSnapshotAnswer(body,board,offset,limit,date))throw new SourceError('incompatible',200);
+   return {state:'ok',source:body.source,sourceUrl:body.sourceUrl,board:body.board,
+    ...body.period===undefined?{}:{period:body.period,previousPeriod:body.previousPeriod},observedAt:body.observedAt,cachedAt:body.cachedAt,
     fromCache:true,stale:body.stale,returned:body.returned,requested:body.requested,offset:body.offset,
     items:body.items.map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,metricType:item.metricType,metricValue:item.metricValue,
-     changeType:item.changeType,changeAmount:item.changeAmount,directors:item.directors.map(({name,role})=>({name,role})),
+     changeType:item.changeType,changeAmount:item.changeAmount,...item.previousRank===undefined?{}:{previousRank:item.previousRank},directors:item.directors.map(({name,role})=>({name,role})),
      writers:item.writers.map(({name,role})=>({name,role})),actors:item.actors.map(({name,role})=>({name,role})),
      heatTrend:item.heatTrend.map(({date,value})=>({date,value})),companies:[...item.companies],description:item.description}))};
+  },
+  /**
+   * The Beijing days with a stored reading of one creator-centre ranking, newest first, as this viewer.
+   * @returns {Promise<{board:string,periods:{period:string,observedAt:string,returned:number}[]}>} The days; an old station is incompatible.
+   */
+  async shortdramasPeriods(viewer,{board='hongguo_hot'}={}){
+   if(!isShortdramasBoard(board))throw new SourceError('invalid');
+   let body;
+   try{body=await call('GET','/api/shortdramas/periods?'+new URLSearchParams({board}),{headers:who(viewer),reasonCode:true});}
+   catch(error){if(error.upstream===404)throw new SourceError('incompatible',404);throw error;}
+   if(!record(body)||body.board!==board||!Array.isArray(body.periods)||body.periods.length>400||!body.periods.every((item,index)=>record(item)
+    &&typeof item.period==='string'&&SHORTDRAMAS_DAY.test(item.period)&&(index===0||item.period<body.periods[index-1].period)
+    &&typeof item.observedAt==='string'&&Number.isFinite(Date.parse(item.observedAt))&&count(item.returned)&&item.returned<=100))
+    throw new SourceError('incompatible',200);
+   return {board,periods:body.periods.map(({period,observedAt,returned})=>({period,observedAt,returned}))};
   },
   /** One explicit administrator synchronization of one work ranking. */
   async syncShortdramas(viewer,board,{origin:publicOrigin}){

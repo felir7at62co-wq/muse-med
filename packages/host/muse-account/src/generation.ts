@@ -11,7 +11,8 @@ import type {
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
   MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MusePortrait, MusePortraitId,
-  MuseVideoEstimate, MuseVideoEstimateItem, MuseVideoProjectId, MuseVideoEpisodeId, MuseVideoShotId,
+  MuseMediaCapacity, MuseMediaOptions,
+  MuseVideoEstimate, MuseVideoEstimateItem, MuseVideoProjectId, MuseVideoEpisodeId, MuseVideoShotId, MuseVideoClipId,
 } from './generation-types.ts'
 
 /** Gateway job IDs and storage references are short opaque tokens. */
@@ -85,6 +86,9 @@ export const generationProgressFields = {
   }).optional(),
 }
 
+const mediaCapacity = z.object({ limit: count, occupied: count, confirmed: count, available: count, waiting: count,
+  own_waiting: count, state: z.enum(['available', 'full', 'unconfirmed']), sampled_at: text(64) })
+const mediaQueue = z.object({ provider_accepted: z.boolean().nullable(), earlier_waiting: count.optional() })
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 // Optional target metadata from an older or damaged gateway stays unknown without hiding the original receipt.
@@ -94,15 +98,40 @@ const clipTarget = z.object({
   shot_ids: z.array(z.string().regex(/^sh_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoShotId>(value)))
     .min(1).max(30).refine(ids => new Set(ids).size === ids.length),
 }).optional().catch(undefined)
+/** Sanitized diagnostic facts published by a video gateway. */
+export const videoFailureDiagnosticSchema = z.object({
+  code: z.string().regex(/^VIDEO_[A-Z_]{2,40}$/u),
+  stage: z.enum(['host_upload', 'gateway_submit', 'supplier_submit', 'supplier_status', 'output_storage', 'unknown']),
+  admission: z.enum(['not_sent', 'refused', 'accepted', 'unknown']),
+  evidence: z.enum(['host', 'gateway_refusal', 'transport', 'supplier_http', 'supplier_status', 'gateway_storage', 'stored_job']),
+  http_status: z.number().int().min(100).max(599).nullable(),
+  provider_code: z.enum(['OutputVideoSensitiveContentDetected', 'content_policy_violation', 'insufficient_user_quota',
+    'upstream_text_reply', 'InvalidParameter', 'InvalidParameterValue', 'RateLimitExceeded']).nullable().catch(null),
+  parameter: z.enum(['duration', 'duration_sec', 'resolution', 'ratio', 'generate_audio', 'audio', 'prompt', 'content', 'refs', 'first_frame']).nullable(),
+  retryable: z.boolean().nullable(), retry_after_seconds: z.number().int().min(0).max(86400).nullable(),
+  supplier_usage_tokens: z.number().int().nonnegative().nullable().catch(null), supplier_charge: z.enum(['recorded', 'not_applicable', 'unknown']),
+})
+const inputSnapshot = z.object({
+  reference_ids: z.array(ref).max(9).nullable(), first_frame_known: z.boolean(), first_frame_id: ref.nullable(),
+  parameters: z.object({ duration_sec: z.number().int().min(1).max(60).nullable(),
+    resolution: z.enum(['480p', '720p', '1080p', '2k', '4k']).nullable(),
+    ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).nullable(), audio: z.boolean().nullable() }),
+  clip_id: z.string().regex(/^cl_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoClipId>(value)).nullable(),
+  prompt_sha256: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
+  asset_versions: z.array(z.object({ version: z.number().int().positive().nullable(), ref: ref.nullable() })).max(20).nullable(),
+}).optional().catch(undefined)
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
   ...generationProgressFields,
+  media_queue: mediaQueue.optional(),
   error: z.object({ kind: text(64), text: text(320), hint: text(200).optional(),
-    alternatives: z.array(alternative).max(32).optional() }).optional(),
+    alternatives: z.array(alternative).max(32).optional(),
+    diagnostic: videoFailureDiagnosticSchema.optional().catch(undefined) }).optional(),
   outputs: z.array(output).max(64).default([]),
   prompt: text(1000).nullish(), prompt_preview: text(240).nullish(), model: text(200).nullish(), project: text(200).nullish(),
   purpose: z.enum(['asset', 'shot', 'poster', 'other']).nullish(), episode: z.number().int().min(1).max(10_000).nullish(),
   clip_target: clipTarget,
+  input_snapshot: inputSnapshot,
   cost: z.object({ fen, yuan: yuan.nullable().optional(), state: z.enum(['exact', 'estimated', 'unpriced']), basis: text(1000).optional() }).optional(),
   attempts: z.array(z.object({ model: text(200), error_kind: text(64),
     possible_double_charge: z.boolean().optional() })).max(16).optional(),
@@ -112,9 +141,12 @@ const job = z.object({
   return { ...rest, ...(clip_target === undefined ? {} : { clip_target }),
     ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
 })
-const receipt = z.object({ job_id: jobId, request_id: requestId, state })
+const receipt = z.object({ job_id: jobId, request_id: requestId, state,
+  media_capacity: mediaCapacity.optional(), media_queue: mediaQueue.optional() })
 const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional(),
   cap_fen: fen.optional(), cap_yuan: yuan.nullable().optional(), source_seconds: z.number().positive().optional() })
+const mediaOptions = z.object({ muse: quote, jubian: z.object({ operation: z.enum(['erase_subtitle', 'upscale']),
+  requires_source_task: z.literal(true), quote: z.null() }) })
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
@@ -124,11 +156,23 @@ const choices = z.array(z.string().max(64)).max(64)
 const NOTE_MAX = 200
 // One size an image model offers; `status` says whether it can be made now and `reason` why not.
 const spec = z.object({ ratio: text(64), resolution: text(64), size: text(64).optional(), status: text(64), reason: text(400).optional() })
+// Optional for older gateways; malformed limits must not be presented as usable choices.
+const videoCapabilities = z.object({
+  prompt_max_chars: z.number().int().min(1).max(100_000),
+  reference_images: z.object({ max_count: z.number().int().min(0).max(9),
+    upload_mime_types: z.array(z.string().max(64).regex(/^[a-z]+\/[a-z0-9.+-]+$/u)).min(1).max(16),
+    upload_max_bytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
+  first_frame: z.boolean(), first_frame_excludes_refs: z.boolean(), last_frame: z.boolean(),
+  reference_video: z.boolean(), reference_audio: z.boolean(), output_count: z.number().int().min(1).max(16),
+  audio: z.object({ available: z.boolean(), can_disable: z.boolean(), default: z.boolean() }),
+  defaults: z.object({ duration_sec: z.number().int().positive().max(60), resolution: text(64), ratio: text(64) }),
+}).refine(value => value.audio.available || !value.audio.default).optional()
 const model = z.object({ id: text(200), price: price.optional(), status: text(64).optional(), reason: text(400).optional(),
   last_error_kind: text(64).optional(), last_at: text(64).optional(), ratios: choices.optional(),
   counts: z.array(z.number().int().positive()).max(16).optional(),
   durations: z.array(z.number().int().min(1).max(60)).max(60).optional(),
-  resolutions: choices.optional(), specs: z.array(spec).max(128).optional(), unavailable: z.object({ reason: text(200) }).optional(),
+  resolutions: choices.optional(), specs: z.array(spec).max(128).optional(), capabilities: videoCapabilities,
+  unavailable: z.object({ reason: text(200) }).optional(),
   note: z.string().max(4096).transform(value => Array.from(value.trim()).slice(0, NOTE_MAX).join('')).optional(),
   quality: quality.optional(), stats })
   .transform(({ status, reason, unavailable, note, quality: said, stats: counted, ...rest }) => {
@@ -172,6 +216,7 @@ const media = z.object({ items: z.array(z.union([
 ])).max(120) })
 const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional(),
   hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional(),
+  media_capacity: mediaCapacity.optional(), media_options: mediaOptions.optional(),
   limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional(),
   need_fen: z.number().int().nonnegative().optional() })
 const amount = z.number().int().nonnegative().nullish().transform(value => value ?? null)
@@ -187,6 +232,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
   model_unavailable: 'invalid-input', portrait_fallback_unconfirmed: 'portrait-fallback-unconfirmed',
   source_length_unknown: 'source-length-unknown',
+  mediakit_shared_capacity: 'mediakit-shared-capacity',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -199,10 +245,12 @@ export class MuseGenerationError extends Error {
    * @param alternatives - Other video models usable now, after a video model's supplier failed; the gateway never switches itself.
    * @param quota - What is left, with a `quota-exhausted` refusal that names it: the money ledger adds what the call
    *   needs, the console's stop list this month's quota.
+   * @param media - Capacity snapshot and route options for a definite shared-capacity refusal.
    */
   constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number, readonly hint?: string,
     readonly alternatives?: readonly MuseGenerationAlternative[],
-    readonly quota?: { readonly limit_fen?: number; readonly left_fen: number; readonly need_fen?: number }) {
+    readonly quota?: { readonly limit_fen?: number; readonly left_fen: number; readonly need_fen?: number },
+    readonly media?: { readonly media_capacity?: MuseMediaCapacity | undefined; readonly media_options?: MuseMediaOptions | undefined }) {
     super(`Muse generation: ${code}`)
   }
 }
@@ -244,7 +292,8 @@ export class MuseGenerationClient {
     let body: z.infer<typeof failure> = {}
     try { body = failure.parse(await bounded(response, maxBytes)) }
     catch (_error) { /* A body without the gateway's fields is an unknown refusal. */ }
-    const known = body.code === undefined ? undefined : REFUSALS[body.code]
+    const known = body.code === undefined || body.code === 'mediakit_shared_capacity' && response.status !== 409
+      ? undefined : REFUSALS[body.code]
     const reason = known === undefined || body.reason === undefined ? undefined : body.reason.slice(0, 160)
     if (response.status === 429) return { error: new MuseGenerationError('rate-limited', reason, retryAfter(response)), named: true }
     // A named model that failed comes with the logical model to use instead.
@@ -255,7 +304,11 @@ export class MuseGenerationClient {
       ...(body.limit_fen === undefined ? {} : { limit_fen: body.limit_fen }),
       ...(body.need_fen === undefined ? {} : { need_fen: body.need_fen }) } : undefined
     if (known !== undefined) {
-      return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota), named: true }
+      const media = known === 'mediakit-shared-capacity'
+        ? { ...(body.media_capacity === undefined ? {} : { media_capacity: body.media_capacity }),
+          ...(body.media_options === undefined ? {} : { media_options: body.media_options }) }
+        : undefined
+      return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota, media), named: true }
     }
     const unnamed = (code: MuseGenerationFailure, after?: number) =>
       ({ error: new MuseGenerationError(code, undefined, after), named: false })
@@ -384,19 +437,44 @@ export class MuseGenerationClient {
    * @param body - The submission content.
    * @param carded - The owner confirmed this spend on the money card.
    * @param signal - Caller cancellation.
-   * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
+   * @param labels - The Session, Bot and batch used by the ledger, and the optional pre-submission MediaKit capacity choice.
    * @returns The gateway receipt.
-   * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
+   * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; use `videoReceipt` for a video read-back.
    *   `portrait-fallback-unconfirmed` when a clip names a portrait whose enrolment failed without `confirm_portrait_fallback`.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
-    signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    signal?: AbortSignal, labels: MuseCallLabels & { readonly offerJubian?: boolean } = {}): Promise<MuseGenerationReceipt> {
+    const offer = labels.offerJubian === true && (operation === 'erase' || operation === 'upscale') ? '?capacity=offer' : ''
     // 剧变 enrols a portrait during the first video that names it, so the gateway may take longer to answer that submission.
     const video = operation === 'video' ? body as MuseGenerationRequests['video'] : undefined
     const named = [...(video?.refs ?? []), ...(video?.first_frame === undefined ? [] : [video.first_frame])]
     const portrait = named.some(each => each.startsWith('portrait:'))
-    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
+    return await this.request('POST', `/api/muse/gen/${operation}${offer}`, { request_id: key, ...body, carded }, receipt, signal, true,
       museCallLabelHeaders(labels), portrait ? this.options.portraitSubmitTimeoutMs : this.options.requestTimeoutMs)
+  }
+
+  /**
+   * Read an existing video receipt under its original key and inputs without admitting a missing job.
+   * @param key - Original request ID.
+   * @param body - Original generation inputs.
+   * @param carded - Whether the original request was confirmed.
+   * @param signal - Caller cancellation.
+   * @param labels - Original accounting labels.
+   * @returns The existing receipt; a missing receipt is a refusal.
+   */
+  async videoReceipt(key: MuseGenerationRequestId, body: MuseGenerationRequests['video'], carded: boolean,
+    signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    return await this.request('POST', '/api/muse/gen/video', { request_id: key, ...body, carded, receipt_only: true }, receipt, signal, false,
+      museCallLabelHeaders(labels))
+  }
+
+  /**
+   * Read shared MediaKit occupancy and the current caller's waiting count.
+   * @param signal - Caller cancellation.
+   * @returns A read-only capacity snapshot.
+   */
+  async mediaCapacity(signal?: AbortSignal): Promise<MuseMediaCapacity> {
+    return await this.request('GET', '/api/muse/gen/media-capacity', undefined, mediaCapacity, signal)
   }
 
   /**

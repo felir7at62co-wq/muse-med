@@ -52,14 +52,33 @@ export interface ShortdramasProbeResult {
   ok: boolean; reason: ShortdramasReason | null; finishedAt: string; returned: number; sample: { rank: number; title: string }[];
 }
 
+/** A ranked work with its rank in the board's previous stored day. */
+export interface ShortdramasRankedItem extends ShortdramasItem {
+  /**
+   * The work's rank on `previousPeriod`, matched by book id, or by title when the source gives no id;
+   * null when the work was not on that day's board or when there is no earlier day.
+   */
+  previousRank: number | null;
+}
+
 /** A page of one ranking with how old the reading is. */
 export interface ShortdramasRanking {
   source: typeof SHORTDRAMAS_SOURCE; sourceUrl: string; board: ShortdramasBoard;
+  /** The Beijing day (`YYYY-MM-DD`) of this reading; a day keeps its last successful reading. */
+  period: string;
+  /** The latest earlier Beijing day with a stored reading, or null when this is the board's first. */
+  previousPeriod: string | null;
   /** When the station read this ranking from the source. */
   observedAt: string;
   /** Equal to `observedAt`; saved-ranking reads always set `fromCache` to true. */
   cachedAt: string; fromCache: boolean;
   /** True when the freshness interval has elapsed or the current clock precedes the observation. */
   stale: boolean;
-  returned: number; requested: 100; offset: number; items: ShortdramasItem[];
+  returned: number; requested: 100; offset: number; items: ShortdramasRankedItem[];
+}
+
+/** The Beijing days with a stored reading of one board, newest first. */
+export interface ShortdramasPeriods {
+  board: ShortdramasBoard;
+  periods: { period: string; observedAt: string; returned: number }[];
 }

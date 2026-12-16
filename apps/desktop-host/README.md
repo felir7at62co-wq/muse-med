@@ -277,6 +277,8 @@ The card plays the cut in its own preview. The Host rebuilds the finished episod
 
 ffmpeg runs in the Host on files the Bot can change. It reads only mp4 and mov files from disk and never writes in a folder the Bot may write. It writes in a new folder under `stagingDirectory` (default: `muse-cut` in the harness cache folder), and the Host moves the finished file into the project, replacing any link at the destination instead of following it. A `stagingDirectory` inside the session workspace is refused. Frame strips and sound peaks come from ffmpeg's standard output. `exportTimeoutMs` (30 minutes), `joinTimeoutMs` (10 minutes) and `previewTimeoutMs` (2 minutes) bound each run. Unloading the plugin stops every run and returns after each process exits. Every exported segment keeps its planned length: a video shorter than its segment holds its last frame, and the export notes this. An ffmpeg without libass exports without burned subtitles and reports that.
 
+The export places segment and transition boundaries on the delivery frame grid across the full timeline, preserves source picture and audio offsets, and supplies silence for a source without audio. It probes the finished audio and video durations before replacing a previous export and reports the measured container duration. For an older cut without explicit text, the enabled default mark keeps the card’s relative position in portrait and landscape; a disabled mark stays off.
+
 <a id="episode-execution-supervision"></a>
 ## Episode execution supervision
 

@@ -80,6 +80,23 @@ it('maps named refusals and keeps the gateway sentence only for codes it owns', 
   await expect(proxy.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'server-not-configured' })
 })
 
+it('offers a choice only on the named capacity refusal and can submit under the same key after waiting is chosen', async () => {
+  const { client, seen } = await fixture(url => url.endsWith('?capacity=offer')
+    ? Response.json({ code: 'mediakit_shared_capacity', reason: '共享名额已满' }, { status: 409 })
+    : Response.json({ job_id: 'job-1', request_id: 'batch-1', state: 'queued' }))
+  const body = { source: ref('ref-source') }
+  const labels = { sessionId: 'editing-session', bot: { id: 'editor', name: '剪辑' } }
+  await expect(client.submit('erase', key, body, true, undefined, { ...labels, offerJubian: true }))
+    .rejects.toMatchObject({ code: 'mediakit-shared-capacity', reason: '共享名额已满' })
+  await expect(client.submit('erase', key, body, true, undefined, labels)).resolves.toMatchObject({ job_id: 'job-1' })
+  expect(seen[0]!.init.body).toBe(seen[1]!.init.body)
+  const headers = seen.map(item => new Headers(item.init.headers))
+  expect(headers.map(item => item.get('x-muse-bot-id'))).toEqual(['editor', 'editor'])
+  expect(headers.map(item => item.get('x-muse-session'))).toEqual(Array(2).fill(createHash('sha256').update('editing-session').digest('hex')))
+  const bad = await fixture(() => Response.json({ code: 'mediakit_shared_capacity' }, { status: 502 }))
+  await expect(bad.client.submit('erase', key, body, true, undefined, { offerJubian: true })).rejects.toMatchObject({ code: 'uncertain' })
+})
+
 it('keeps the default model hint after a named model failed, and reads quotes, costs and models with their basis', async () => {
   const named = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: '这个模型的供应商暂时不可用', hint: 'muse-image' }, { status: 503 }))
   await expect(named.client.submit('image', key, { prompt: 'p', model: 'gemini-3.1-flash-image' }, false))

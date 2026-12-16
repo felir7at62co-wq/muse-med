@@ -28,6 +28,7 @@ export function adxNotice(params){
  * expired (the last attempt failed with `login-expired` and the credentials have not been saved since) from one just replaced.
  * When the Cookie export said when the login ends, that date counts too: past it the card says 已过期, and within `warnMs` of it (never with
  * `warnMs` 0, as for the other connectors) 快到期 in place of 已连接.
+ * A collection stopped by the VPN (`vpn-auth`, `vpn-down`) reads 等 VPN.
  * @param {{credentials:{saved?:boolean,updatedAt?:string|null,cookieExpiresAt?:string|null,error?:string}|null,board:{configured?:boolean,latest?:object|null,lastAttempt?:{status:string,reason:string|null,finishedAt:string,detail?:{total:number,previousTotal:number}|null}|null,error?:string}|null,now?:number,warnMs?:number}} data Station answers; `{error}` or null when one could not be read.
  * @returns {{dot:'ok'|'warn'|'bad'|'off',label:string,lines:string[]}} The status pill, its word and the lines under it.
  */
@@ -59,6 +60,7 @@ export function adxConnectorState({credentials,board,now=Date.now(),warnMs=0}){
  lines.unshift(`最近一次采集失败：${why}（${time(tried)}）`);
  if(attempt.reason==='login-expired')lines.push('重新导出 Cookie，在下面更新凭证');
  if(attempt.reason==='vpn-auth')lines.push('核对 VPN 账号、密码和配置后，在下面更新凭证');
+ if(attempt.reason==='vpn-auth'||attempt.reason==='vpn-down')return {dot:'warn',label:'等 VPN',lines};
  return {dot:attempt.reason==='login-expired'?'warn':'bad',label:attempt.reason==='login-expired'?'已过期':'失败',lines};
 }
 

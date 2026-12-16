@@ -11,6 +11,7 @@ import { DSH_DE, HOST_ERRORS_DE, DE } from './locales/de.js'
 export const NAMESPACE = 'ds-bot'
 
 const ZH = {
+  'This question did not reach {platform}. Answer it here.': '这个问题没能发到 {platform}，请在这里回答。',
   // Shared
   'Main Bot': '主 Bot',
   Working: '进行中',

@@ -749,6 +749,18 @@ const NOTICES_WAKING = [
   { kind: 'tool-jobs', form: 'notice', summary: 'job 1 done' },
   { kind: 'jubian-generation-watch', form: 'notice', summary: '剧变视频生成结果已核对' },
 ]
+const emitOwnedContext = (s, id, source) => {
+  if (source.kind === 'tool-jobs') {
+    s.emitEvent(id, 'job/registered', { jobId: 'job1', owner: id })
+    s.emitEvent(id, 'user/message', { source, content: [{ type: 'text', text: 'background job job1 finished' }] })
+    return
+  }
+  if (source.kind === 'subagent-settled') {
+    s.emitEvent(id, 'subagent/catalog', { version: 3, mode: 'one-shot', childId: source.senderSessionId })
+  }
+  s.emitEvent(id, 'user/message', context(source))
+}
+
 const context = source => ({ source, content: [{ type: 'text', text: `context from ${source.kind}` }] })
 
 test('reply origin: an IM turn answers its own chat, and only that chat', async (t) => {
@@ -836,7 +848,7 @@ test('dsh-im Feishu keeps an existing Bot, deduplicates delivery, and replies on
   s.emitEvent('b', 'turn/start', { turn: s.prompts.length })
   for (const source of CONTEXT_BEFORE_IM) s.emitEvent('b', 'user/message', context(source))
   s.emitEvent('b', 'user/message', { source: { kind: 'user', rpcId: s.prompts.at(-1).requestId }, content: [{ type: 'text', text: 'Make a preview' }] })
-  for (const source of CONTEXT_AFTER_IM) s.emitEvent('b', 'user/message', context(source))
+  for (const source of CONTEXT_AFTER_IM) emitOwnedContext(s, 'b', source)
   s.emitEvent('b', 'assistant/message', { message: { content: [{ type: 'text', text: 'Preview done' }] } })
   await s.flush()
   assert.deepEqual(replies, [{ route: event('om_first', 'omt_a').reply, text: 'Preview done' }])
@@ -929,12 +941,13 @@ test('reply origin: model context before and after the IM message keeps the turn
   t.after(s.stop)
   await pairedConn(s)
   await dm(s, 'u1', 'hi')
-  s.emitEvent('a', 'turn/start', { turn: s.prompts.length })
-  for (const source of CONTEXT_BEFORE_IM) s.emitEvent('a', 'user/message', context(source))
-  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: s.prompts.at(-1).requestId }, content: [{ type: 'text', text: 'from the chat' }] })
-  for (const source of CONTEXT_AFTER_IM) s.emitEvent('a', 'user/message', context(source))
+  const id = s.prompts.at(-1).sessionId
+  s.emitEvent(id, 'turn/start', { turn: s.prompts.length })
+  for (const source of CONTEXT_BEFORE_IM) s.emitEvent(id, 'user/message', context(source))
+  s.emitEvent(id, 'user/message', { source: { kind: 'user', rpcId: s.prompts.at(-1).requestId }, content: [{ type: 'text', text: 'from the chat' }] })
+  for (const source of CONTEXT_AFTER_IM) emitOwnedContext(s, id, source)
   s.fake.sent.length = 0
-  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'the answer' }] } })
+  s.emitEvent(id, 'assistant/message', { message: { content: [{ type: 'text', text: 'the answer' }] } })
   await s.flush()
   assert.deepEqual(s.fake.sent.map(entry => entry.chat.key), ['dm-u1'])
 })
@@ -3064,7 +3077,7 @@ test('dsh-im: Settings → IM lists an account of any channel, a Bot picks it up
   s.emitEvent(prompt.sessionId, 'turn/start', { turn: s.prompts.length })
   for (const source of CONTEXT_BEFORE_IM) s.emitEvent(prompt.sessionId, 'user/message', context(source))
   s.emitEvent(prompt.sessionId, 'user/message', { source: { kind: 'user', rpcId: prompt.requestId }, content: [{ type: 'text', text: 'look at this' }] })
-  for (const source of CONTEXT_AFTER_IM) s.emitEvent(prompt.sessionId, 'user/message', context(source))
+  for (const source of CONTEXT_AFTER_IM) emitOwnedContext(s, prompt.sessionId, source)
   s.emitEvent(prompt.sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: '**Seen** it' }] } })
   await s.flush()
   assert.deepEqual(service.replies.at(-1), { route: dingtalkEvent(service, 'msg-2').reply, text: '**Seen** it', format: 'markdown' })

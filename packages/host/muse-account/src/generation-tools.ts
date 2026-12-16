@@ -113,6 +113,7 @@ const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string
   'sign-in-required': 'The Muse login is missing or expired. Ask the person to sign in again.',
   'invalid-response': 'Muse could not read the gateway\'s answer. Only a free request ends this way; a paid submission whose answer cannot be read is reported as uncertain instead. The gateway may be newer than this Muse: tell the person Muse may need an update, and do not guess the answer.',
   'rate-limited': 'The gateway asked to wait before the next request.',
+  'mediakit-shared-capacity': 'Muse has neither queued nor charged this item. The Muse quote is for waiting. Jubian requires a matching authorized source task and a current quote.',
   'not-ready': 'Only a done job can be saved. A queued or running job can be saved after get reports it done.',
   'read-only': 'The conversation\'s file policy is read-only, so nothing was saved. Saving needs permission to change files in the working folder.',
   'sandbox-unavailable': 'Putting sound back needs the file sandbox, which is unavailable here. Nothing was saved; save without audio_from keeps the video silent.',
@@ -220,6 +221,8 @@ export function generationFailure(error: unknown, models: 'image' | 'video' = 'i
   readonly alternatives?: readonly MuseGenerationAlternative[]
   readonly channels?: readonly ImageChannel[]
   readonly guidance: string
+  readonly media_capacity?: NonNullable<MuseGenerationError['media']>['media_capacity']
+  readonly media_options?: NonNullable<MuseGenerationError['media']>['media_options']
 } {
   const code = error instanceof MuseGenerationError || error instanceof SaveError ? error.code : 'unavailable'
   const gateway = error instanceof MuseGenerationError ? error : undefined
@@ -232,6 +235,7 @@ export function generationFailure(error: unknown, models: 'image' | 'video' = 'i
     ...(gateway?.quota?.limit_fen === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen }),
     ...(gateway?.quota === undefined ? {} : { quota_left_fen: gateway.quota.left_fen }),
     ...(gateway?.quota?.need_fen === undefined ? {} : { quota_need_fen: gateway.quota.need_fen }),
+    ...(gateway?.media ?? {}),
     guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice
       + (error instanceof ImageChoicesError ? CHANNELS : '') }
 }
@@ -669,7 +673,7 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
     : uncertain.length === 0 ? 'failed' : refused.length === 0 ? 'uncertain' : 'partial'
   const saving = dir !== undefined || [...finished?.values() ?? []].some(settled => settled.save !== undefined)
   const guidance = [SUBMITTED[state],
-    refused.length === 0 ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
+    refused.length === 0 || failures.has('mediakit-shared-capacity') ? '' : REFUSED + (accepted.length === 0 ? '.' : REFUSED_WITH_ACCEPTED),
     uncertain.length === 0 ? '' : UNCERTAIN_ITEMS, accepted.length === 0 ? '' : FOLLOW, saving ? SAVED_IN_CALL : '',
     unsaved.length === 0 ? '' : UNSAVED,
     images && accepted.length > 0 ? IMAGE_CHECK : '']
@@ -880,14 +884,18 @@ function compactJob(job: MuseGenerationJob) {
   const prompt = job.prompt === undefined ? '' : Array.from(job.prompt).slice(0, 40).join('')
   const present = <T>(value: T | null | undefined): value is T => value !== null && value !== undefined
   return { job_id: job.job_id, kind: job.kind, state: job.state, ...(present(job.model) ? { model: job.model } : {}),
+    ...(job.request_id === undefined ? {} : { request_id: job.request_id }),
     ...(job.progress === undefined ? {} : { progress: job.progress }),
     ...(job.submission === undefined ? {} : { submission: job.submission }),
     ...(job.provider_observation === undefined ? {} : { provider_observation: job.provider_observation }),
+    ...(job.media_queue === undefined ? {} : { media_queue: job.media_queue }),
     ...(present(job.project) ? { project: job.project } : {}), ...(present(job.episode) ? { episode: job.episode } : {}),
     ...(job.clip_target === undefined ? {} : { clip_target: job.clip_target }),
+    ...(job.input_snapshot === undefined ? {} : { input_snapshot: job.input_snapshot }),
     ...(prompt === '' ? {} : { prompt }), ...(job.outputs.length === 0 ? {} : { refs: job.outputs.map(output => output.ref) }),
     ...(job.cost === undefined ? {} : { cost_fen: job.cost.fen, ...(job.cost.state === 'exact' ? {} : { cost_state: job.cost.state }) }),
-    ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text } }),
+    ...(job.error === undefined ? {} : { error: { kind: job.error.kind, text: job.error.text,
+      ...(job.error.diagnostic === undefined ? {} : { diagnostic: job.error.diagnostic }) } }),
     ...(present(job.finished_at) ? { finished_at: job.finished_at } : {}) }
 }
 
@@ -937,7 +945,7 @@ function withNotes(rows: readonly object[], notes: ReadonlyArray<readonly string
  * @returns The save the video tools use for whole batches, guarded like the tools' own saves.
  */
 export function mountMuseGenerationTools(ctx: Context,
-  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models' | 'quota'>, uploads: MuseGenerationUploads,
+  client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models' | 'quota' | 'mediaCapacity'>, uploads: MuseGenerationUploads,
   options: MuseGenerationToolOptions): MuseGenerationTools {
   // Unload aborts active saves and waits until their downloads and child processes have settled.
   const stop = new AbortController()
@@ -1046,7 +1054,8 @@ export function mountMuseGenerationTools(ctx: Context,
    * @returns The spending rule's refusal, or each item's outcome with the quotes and whether the owner answered a card.
    */
   async function submitPlanned<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string,
-    requestId: string | undefined, planned: readonly Planned<K>[], approved?: { readonly carded: boolean }) {
+    requestId: string | undefined, planned: readonly Planned<K>[],
+    { approved, waitForMuse }: { approved?: { readonly carded: boolean } | undefined; waitForMuse?: boolean } = {}) {
     if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
     const base = requestKey(requestId)
     const bodies = await bodiesOf(exec, planned)
@@ -1061,10 +1070,11 @@ export function mountMuseGenerationTools(ctx: Context,
       // After a stop nothing more is sent; an item whose request was under way may have been accepted.
       if (stopped()) return { index: index + 1, request_id: key, ...generationFailure(new MuseGenerationError('unavailable', '停止后没有提交')) }
       try {
+        const offerJubian = !waitForMuse && (operation === 'erase' || operation === 'upscale')
         const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal,
-          { sessionId: exec.agent?.id, bot: callBotOf(ctx, exec.agent?.id) })
+          { sessionId: exec.agent?.id, bot: callBotOf(ctx, exec.agent?.id), ...(offerJubian ? { offerJubian } : {}) })
         const { index: _index, ...quoted } = priced[index] ?? { index }
-        return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
+        return { index: index + 1, ...receipt, quoted }
       } catch (error) {
         return { index: index + 1, request_id: key, ...generationFailure(stopped() ? new MuseGenerationError('uncertain') : error) }
       }
@@ -1078,7 +1088,12 @@ export function mountMuseGenerationTools(ctx: Context,
    * quote and the submission result how each item's model was chosen.
    */
   async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
-    planned: readonly Planned<K>[], quoteOnly: boolean, dir?: string, modelRule?: string): Promise<JsonValue> {
+    planned: readonly Planned<K>[], quoteOnly: boolean,
+    { dir, modelRule, waitForMuse = false }: {
+      dir?: string | undefined
+      modelRule?: string | undefined
+      waitForMuse?: boolean
+    }): Promise<JsonValue> {
     const rule = modelRule === undefined ? {} : { model_rule: modelRule }
     if (quoteOnly) {
       if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
@@ -1087,7 +1102,7 @@ export function mountMuseGenerationTools(ctx: Context,
         ...(total === null && most !== null ? { cap_fen: most } : {}), items: priced, ...rule,
         ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total ?? most), ...quotaAfter(await readQuota(exec.signal), total) })
     }
-    const submitted = await submitPlanned(exec, operation, label, requestId, planned)
+    const submitted = await submitPlanned(exec, operation, label, requestId, planned, { waitForMuse })
     if ('refused' in submitted) return generationResult({ state: 'not-confirmed', reason: submitted.refused, guidance: NOT_CONFIRMED })
     const { outcomes, priced, total, carded } = submitted
     const stopped = (): boolean => exec.signal.aborted
@@ -1108,7 +1123,7 @@ export function mountMuseGenerationTools(ctx: Context,
    * at the deadline is left for generation_job get. A failed read is tried again at the next interval.
    * @returns Finished results by item index: state, the model that made it, outputs, cost and notes.
    */
-  async function settle(exec: ToolRunContext, outcomes: ReadonlyArray<{ readonly job_id?: MuseGenerationJobId }>,
+  async function settle(exec: ToolRunContext, outcomes: ReadonlyArray<{ readonly index: number; readonly job_id?: MuseGenerationJobId }>,
     priced: ReadonlyArray<{ readonly fen: number | null }>): Promise<Map<number, Settled>> {
     const finished = new Map<number, Settled>()
     const open = new Map(outcomes.flatMap((item, index) => item.job_id === undefined ? [] : [[index, item.job_id] as const]))
@@ -1249,6 +1264,7 @@ export function mountMuseGenerationTools(ctx: Context,
   const videoSource = {
     source: { type: 'string', description: 'Result ref of the video.' },
     file: { type: 'string', description: 'Video file in the working folder.' },
+    wait_for_muse: { type: 'boolean', description: 'Queue in Muse even when its shared MediaKit slots are full.' },
   } as const
   const videoJobTags = {
     purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
@@ -1331,7 +1347,7 @@ export function mountMuseGenerationTools(ctx: Context,
     },
     submit: async (exec, request) => {
       const planned = await imagePlans(exec.signal, request)
-      const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned, request.approved)
+      const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned, { approved: request.approved })
       if ('refused' in submitted) return { state: 'not-confirmed', reason: submitted.refused }
       const items = submitted.outcomes.map(outcome => ({ index: outcome.index, request_id: outcome.request_id,
         fen: submitted.priced[outcome.index - 1]?.fen ?? null,
@@ -1383,8 +1399,8 @@ export function mountMuseGenerationTools(ctx: Context,
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
         const planned = await imagePlans(exec.signal, { items: args.items, model: args.model, project: args.project })
-        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true, args.dir,
-          args.model === undefined ? defaultModelRule(options.imageFamily) : undefined)
+        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true,
+          { dir: args.dir, modelRule: args.model === undefined ? defaultModelRule(options.imageFamily) : undefined })
       })
     },
   }))
@@ -1442,7 +1458,8 @@ export function mountMuseGenerationTools(ctx: Context,
         const input = source(args)
         const length = args.file === undefined ? {} : await sourceLength(exec, args.file, true)
         return run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...length, ...jobTags(args) } }], args.quote === true)
+          ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...length, ...jobTags(args) } }], args.quote === true,
+        { waitForMuse: args.wait_for_muse === true })
       })
     },
   }))
@@ -1466,16 +1483,17 @@ export function mountMuseGenerationTools(ctx: Context,
         }
         const length = args.file === undefined ? {} : await sourceLength(exec, args.file, false)
         return run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...length, ...jobTags(args) } }], args.quote === true)
+          ...(region === undefined ? {} : { region }), ...length, ...jobTags(args) } }], args.quote === true,
+        { waitForMuse: args.wait_for_muse === true })
       })
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'generation_job', deferLoading: true,
-    description: `Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, clip_target (checked project_id, episode_id and shot_ids when currently readable; absence means unknown, never infer these from the title or prompt), the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which ${options.imageFamily} model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
+    description: `Read generation jobs and models, check shared MediaKit slots with capacity, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, clip_target (checked project_id, episode_id and shot_ids when currently readable; absence means unknown, never infer these from the title or prompt), the original model, authorized input_snapshot (null fields mean unknown and asset versions may be incomplete), sanitized error.diagnostic, channels tried, and the gateway cost with its basis; diagnostic.supplier_usage_tokens is provider-reported usage when known and diagnostic.supplier_charge independently says whether the supplier charge is verified; with job_ids it reads up to ${options.maxItems} jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which ${options.imageFamily} model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to ${options.directory}) and never replaces an existing file; job_ids saves up to ${options.maxItems} jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.`,
     parameters: {
-      action: { type: 'string', enum: ['get', 'list', 'save', 'models'], required: true },
+      action: { type: 'string', enum: ['get', 'list', 'save', 'models', 'capacity'], required: true },
       job_id: { type: 'string', description: 'One job for get or save.' },
       job_ids: { type: 'array', items: { type: 'string' }, description: `Up to ${options.maxItems} jobs for get or save instead of job_id, such as every job of one image_generate call.` },
       wait_seconds: { type: 'number', description: `get: wait up to this many seconds (at most ${String(options.jobWaitMs / 1000)}) for the jobs to end, reading them every ${String(options.pollMs / 1000)} s, and return as soon as none is queued or running.` },
@@ -1505,6 +1523,7 @@ export function mountMuseGenerationTools(ctx: Context,
             ...(args.audio_from === undefined ? {} : { audio_from: args.audio_from }) }))
           return generationResult({ ...saved, guidance: SAVED })
         }
+        if (args.action === 'capacity') return generationResult({ state: 'ok', media_capacity: await client.mediaCapacity(exec.signal) })
         if (args.action === 'models') {
           const listed = await client.models(exec.signal), quota = await readQuota(exec.signal)
           // The gateway's logical image model changes channels without asking, so only exact models are shown; a note names the default.

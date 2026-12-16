@@ -23,6 +23,10 @@ export interface Probe {
   readonly width: number
   readonly height: number
   readonly hasAudio: boolean
+  /** Duration of the video stream when the container supplies it. */
+  readonly videoDurationMs?: number
+  /** Duration of the first audio stream when the container supplies it. */
+  readonly audioDurationMs?: number
 }
 
 /** How the frames of a strip are taken. */
@@ -115,19 +119,26 @@ export function peaksOf(samples: Int16Array, sampleRate: number, perSecond: numb
  * @throws When ffprobe cannot read the file or it has no length.
  */
 export async function probeVideo(file: string, ffprobe: string, limits: RunBounds): Promise<Probe> {
-  const entries = 'format=duration:stream=codec_type,width,height'
+  const entries = 'format=duration:stream=codec_type,width,height,duration'
   const args = ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-show_entries', entries, '-of', 'json', file]
   const parsed: unknown = JSON.parse((await runMedia(ffprobe, args, { ...limits, stdoutBytes: MAX_PROBE_BYTES })).toString())
   const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {})
   const document = record(parsed)
   const streams = Array.isArray(document['streams']) ? document['streams'].map(record) : []
   const video = streams.find(stream => stream['codec_type'] === 'video')
+  const audio = streams.find(stream => stream['codec_type'] === 'audio')
   const seconds = Number(record(document['format'])['duration'])
   if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('读不出这个视频的时长')
   const size = (value: unknown): number => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0)
+  const duration = (stream: Record<string, unknown> | undefined): number | undefined => {
+    const value = Number(stream?.['duration'])
+    return Number.isFinite(value) && value > 0 ? Math.round(value * 1000) : undefined
+  }
+  const videoDurationMs = duration(video)
+  const audioDurationMs = duration(audio)
   return {
-    durationMs: Math.round(seconds * 1000), width: size(video?.['width']), height: size(video?.['height']),
-    hasAudio: streams.some(stream => stream['codec_type'] === 'audio'),
+    durationMs: Math.round(seconds * 1000), width: size(video?.['width']), height: size(video?.['height']), hasAudio: audio !== undefined,
+    ...videoDurationMs === undefined ? {} : { videoDurationMs }, ...audioDurationMs === undefined ? {} : { audioDurationMs },
   }
 }
 

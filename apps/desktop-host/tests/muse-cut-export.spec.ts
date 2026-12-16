@@ -38,6 +38,22 @@ it('the ASS file has the renderer\'s styles, one line per subtitle piece and the
   expect(assOf({ ...cutWith([]), watermark: false }, { fonts, delivery })).not.toContain('Watermark,,')
 })
 
+it('places an older cut’s enabled mark on the canvas in portrait and landscape without changing explicit text', () => {
+  const portrait = { width: 432, height: 768, fps: 24 }
+  const landscape = { width: 854, height: 480, fps: 24 }
+  const oldCut = cutWith([])
+  expect(assOf(oldCut, { fonts, delivery: portrait })).toContain('{\\an3\\pos(1025,1810)}内容由AI生成')
+  const horizontal = assOf(oldCut, { fonts, delivery: landscape })
+  expect(horizontal).toContain('PlayResX: 1922\nPlayResY: 1080')
+  expect(horizontal).toContain('{\\an3\\pos(1824,1018)}内容由AI生成')
+  expect(assOf({ ...oldCut, watermark: false }, { fonts, delivery: landscape })).not.toContain('Watermark,,')
+  expect(assOf({ ...oldCut, texts: [] }, { fonts, delivery: landscape })).not.toContain('Watermark,,')
+  const moved = { id: 'my-mark', kind: 'watermark' as const, text: 'my mark', startMs: 1000, endMs: 3000, x: 0.25, y: 0.75, size: 44 }
+  const custom = assOf({ ...oldCut, watermark: false, texts: [moved] }, { fonts, delivery: landscape })
+  expect(custom).toContain('0:00:01.00,0:00:03.00,Watermark,,0,0,0,,{\\an3\\pos(481,810)\\fs44}my mark')
+  expect(custom).not.toContain('内容由AI生成')
+})
+
 it('a subtitle line can neither start a new line of the ASS file nor cut it short', () => {
   const tricky = { ...cutWith([]), timelineCues: [{ cue: 'c1', startMs: 0, endMs: 1000, text: 'a\rStyle: X\r\nb\u0000c\td\u001b' }] }
   const ass = assOf(tricky, { fonts, delivery })
@@ -78,7 +94,7 @@ it('a transition is centred on the seam: the clip before runs on by half, the cl
   const plan = buildExportPlan(cutWith([seam('cross-dissolve', 1000, 'seg:s1', 'seg:s3', 'fade')]), { output: '/out/e1.mp4', fonts, delivery, burn: false })
   expect(graphOf(plan.args)).toMatch(/\[0:v\]trim=start=0\.000:end=4\.500/u)
   expect(graphOf(plan.args)).toMatch(/\[0:v\]trim=start=3\.500:end=8\.600/u)
-  expect(graphOf(plan.args)).toMatch(/xfade=transition=fade:duration=1\.000:offset=3\.500/u)
+  expect(graphOf(plan.args)).toMatch(/xfade=transition=fade:duration=1\.0+:offset=3\.50+/u)
   expect(graphOf(plan.args)).toMatch(/acrossfade=d=1\.000/u)
   expect(plan.expectedMs).toBe(13900)
 })
@@ -86,9 +102,9 @@ it('a transition is centred on the seam: the clip before runs on by half, the cl
 it('every segment comes out exactly as long as the cut says, holding the last frame when its file ends early', () => {
   const graph = graphOf(buildExportPlan(cutWith([]), { output: '/out/e1.mp4', fonts, delivery, burn: false }).args)
   // The picture and the sound are padded by the whole length of the segment, then cut to it.
-  expect(graph).toContain('[0:v]trim=start=4.000:end=8.600,setpts=PTS-STARTPTS,'
+  expect(graph).toContain('[0:v]trim=start=4.000:end=8.600,setpts=PTS-4.000/TB,fps=30:start_time=0,'
     + 'tpad=start_mode=clone:start_duration=0.000:stop_mode=clone:stop_duration=4.600,trim=duration=4.600,')
-  expect(graph).toContain('[0:a]atrim=start=4.000:end=8.600,asetpts=PTS-STARTPTS,adelay=0:all=1,apad=pad_dur=4.600,atrim=duration=4.600,')
+  expect(graph).toContain('[0:a]atrim=start=4.000:end=8.600,asetpts=PTS-4.000/TB,aresample=48000:async=1:first_pts=0,adelay=0:all=1,apad=pad_dur=4.600,atrim=duration=4.600,')
 })
 
 it('names a segment whose file is shorter than the cut, and refuses one that starts after the end of its file', () => {

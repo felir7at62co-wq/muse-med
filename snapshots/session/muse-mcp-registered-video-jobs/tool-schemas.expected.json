@@ -253,7 +253,7 @@
     },
     {
       "name": "mcp__muse__gen_job",
-      "description": "查这个人自己的一条生成任务：状态、进度、提示词开头、模型、花费、出错原因和当时可换的模型、成品。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。",
+      "description": "查这个人自己的一条生成任务：原 job_id 和 request_id、状态、进度、提示词开头、模型、花费、脱敏失败诊断、可见镜头目标和成品。诊断的 supplier_usage_tokens 是供应商报告的用量，supplier_charge 是供应商扣费证据，cost 是网关记录；未知不作零。本人 input_snapshot 是原请求参数、引用编号及可核实的资产版本快照；null 是未知，资产版本列表不保证涵盖所有参考。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -348,7 +348,7 @@
     },
     {
       "name": "mcp__muse__gen_models",
-      "description": "查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。每个模型有价格（price：单位、单价、算法说明）、现在通不通（status）、能出的比例、分辨率、时长，和近期成功率（stats）。估价和选模型之前先查。",
+      "description": "查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。视频模型的 capabilities 是本渠道接受的参考素材、首帧、声音、数量和默认参数；durations 是可选整数秒。价格（price）、状态（status）和近期成功率（stats）会变化。估价和选模型之前先查。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,

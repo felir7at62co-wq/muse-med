@@ -573,21 +573,27 @@ export function abilitiesFor(reach){
   }});
 
  if(sources.data)add({name:'data.shortdramas',kind:'read',title:'短剧创作者中心作品榜',asker:'account',
-  summary:'只读数据站已保存的短剧创作者中心平台榜，不发起同步；not-synced 表示尚无快照，stale 表示快照已过期。与红果全量、ADX 和自营作品分开。',
-  args:{board:'hongguo_hot、hongguo_rating、hongguo_upcoming、douyin_hot，默认 hongguo_hot',offset:'从第几条开始，0–99，默认 0',limit:'每页 1–25，默认 10'},
+  summary:'只读数据站已保存的短剧创作者中心平台榜，不发起同步；not-synced 表示尚无快照（或那一天没有采集），stale 表示快照已过期。与红果全量、ADX 和自营作品分开。'
+   +'每天留当天最后一次读数：period 是这份榜的北京日期，previousPeriod 是更早一天有读数的日期（没有就是 null），用它当 date 可以往前翻。'
+   +'每部的 previousRank 是它在 previousPeriod 那天的名次，null 表示那天不在榜上；changeType、changeAmount 是来源自己给的变化。',
+  args:{board:'hongguo_hot、hongguo_rating、hongguo_upcoming、douyin_hot，默认 hongguo_hot',offset:'从第几条开始，0–99，默认 0',limit:'每页 1–25，默认 10',
+   date:'哪一天的榜，北京日期 YYYY-MM-DD；不填是最新一次'},
   run:async(ctx,args)=>{
-   const board=args.board??'hongguo_hot',offset=args.offset??0,limit=args.limit??10;
-   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25)throw fail('invalid');
+   const board=args.board??'hongguo_hot',offset=args.offset??0,limit=args.limit??10,date=args.date;
+   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25
+    ||!(date===undefined||typeof date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(date)))throw fail('invalid');
    if(typeof sources.data.shortdramasSnapshot!=='function')throw fail('unavailable','数据站版本不兼容');
    let answer;
-   try{answer=await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset,limit});}
+   try{answer=await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset,limit,...date===undefined?{}:{date}});}
    catch(error){if(error?.name==='SourceError'&&error.code==='incompatible')throw fail('unavailable','数据站版本不兼容');throw error;}
    if(answer.state!=='ok')return answer;
    const held=dramaHeldFor(ctx);
-   return {state:answer.state,source:answer.source,sourceUrl:answer.sourceUrl,board:answer.board,observedAt:answer.observedAt,cachedAt:answer.cachedAt,
+   return {state:answer.state,source:answer.source,sourceUrl:answer.sourceUrl,board:answer.board,
+    ...answer.period===undefined?{}:{period:answer.period,previousPeriod:answer.previousPeriod},observedAt:answer.observedAt,cachedAt:answer.cachedAt,
     fromCache:answer.fromCache,stale:answer.stale,returned:answer.returned,requested:answer.requested,offset:answer.offset,
     items:answer.items.filter(item=>!held({title:item.title})).map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,
-     metricType:item.metricType,metricValue:item.metricValue,changeType:item.changeType,changeAmount:item.changeAmount}))};
+     metricType:item.metricType,metricValue:item.metricValue,changeType:item.changeType,changeAmount:item.changeAmount,
+     ...item.previousRank===undefined?{}:{previousRank:item.previousRank}}))};
   }});
 
  if(sources.data)add({name:'data.adx',kind:'read',title:'ADX 短剧热力榜',asker:'account',
