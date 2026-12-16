@@ -18,6 +18,7 @@ import {createCompanyKnowledgeTools} from '../muse-accounts/company-knowledge-to
 import {createAgentAccessStore} from '../muse-accounts/agent-access.mjs';
 import {createGenMcp} from '../muse-accounts/gen-mcp.mjs';
 import {loadConfig} from './config.mjs';
+import {socketFetch} from './sources.mjs';
 
 const skip=process.platform==='win32'?'the private server uses a POSIX Unix socket':false;
 const RULE='这里是合成的公司方法示例。';
@@ -56,10 +57,11 @@ async function fixture(t,skillDirectories=[]){
  const app=createConsole({...deps,gateway,prices:createPrices({version:'offline',currency:'CNY',rows:[]}),secret:Buffer.alloc(32,9),segments:[],audit:{unauthorized(){}}});
  listener=await app.openCompanyKnowledge();
  const http=async(path,init)=>{
+  const address=join(root,'p');
   if(!server){
-   server=createServer(app);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+   server=createServer(app);await new Promise(resolve=>server.listen(address,resolve));
   }
-  return fetch('http://127.0.0.1:'+server.address().port+'/console/'+path,{redirect:'manual',...init});
+  return socketFetch(address)('http://fixture.invalid/console/'+path,init);
  };
  const accounts=new Map([['owner',person('owner')],['member',person('member')],['unknown',person('unknown')]]);
  access=createAgentAccessStore(new DatabaseSync(':memory:'));
@@ -340,7 +342,7 @@ test('MCP reads share the native per-Bot knowledge allowance',{skip},async t=>{
 
 test('socket permissions are private and an existing file cannot be replaced',{skip},async t=>{
  const f=await fixture(t);assert.equal((await stat(f.socket)).mode&0o777,0o660);
- const file=join(f.root,'existing');await writeFile(file,'KEEP_FIXTURE');
+ const file=join(f.root,'e');await writeFile(file,'KEEP_FIXTURE');
  await assert.rejects(listenCompanyKnowledge({socket:file,handler:()=>{}}),/already exists/);
  assert.equal(await readFile(file,'utf8'),'KEEP_FIXTURE');
  await assert.rejects(listenCompanyKnowledge({socket:'relative/s',handler:()=>{}}),/absolute/);
@@ -434,4 +436,23 @@ test('the MCP call window is shared by knowledge and generation reads of one con
  assert.equal((await limited()).value.result.structuredContent.code,'rate_limited');
  assert.equal(f.relayCalls(),119);
  assert.equal((await f.call(f.connect('member'),'company_knowledge_search')).value.result.isError,undefined);
+});
+
+test('company audience and MCP hide held matches and exclude non-company sources before listing',{skip},async t=>{
+ const f=await fixture(t),token=f.connect('member','knowledge.read');
+ const native=async(name,args)=>f.http('api/muse/abilities/knowledge.'+name+'?'+new URLSearchParams({...args,audience:'company'}),
+  {headers:{'x-muse-account-token':'offline','x-muse-bot-id':'fixture-reader'}});
+ const list=async args=>(await (await native('list',args)).json()).result;
+ const search=async args=>(await f.call(token,'company_knowledge_search',args)).value.result.structuredContent;
+ const directory=await list({});
+ assert.deepEqual(directory.sources.map(s=>s.id),['company']);
+ assert.deepEqual(directory.docs.map(d=>d.id),(await search({})).docs.map(d=>d.id));
+ for(const q of ['EXAM_BODY_FIXTURE','EXAM_SUMMARY_FIXTURE','NOT_A_COMPANY_SOURCE']){
+  assert.deepEqual((await list({q})).docs,[]);
+  assert.deepEqual((await search({q})).docs,[]);
+ }
+ assert.equal((await native('read',{page:docId('other','other.md')})).status,404);
+ const held=(await (await native('read',{page:f.id('held.md')})).json()).result;
+ assert.equal(held.body,null);assert.ok(held.exam);
+ assert.deepEqual(Object.keys(held).sort(),['audience','body','exam','id','readOnly']);
 });

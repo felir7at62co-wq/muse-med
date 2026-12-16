@@ -10,7 +10,8 @@ import {isAbsolute,dirname} from 'node:path';
 import {abilitiesFor} from './muse-abilities.mjs';
 import {allowKnowledgeRead} from './api.mjs';
 import {docTarget,DOCS_PAGE} from './knowledge-pages.mjs';
-import {listGraders,pageHeldFor} from './exams.mjs';
+import {companyPages} from './knowledge.mjs';
+import {listGraders} from './exams.mjs';
 
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/,CONNECTION=/^[0-9a-f]{12}$/;
 const MAX_BODY=16*1024;
@@ -64,22 +65,6 @@ function document(page){
  return {id,title,source,path,summary,updated,readers,...skill?{skill}:{},...sha256?{sha256}:{}};
 }
 
-// Narrow the existing reader before it hashes or pages through matches. The underlying collection still enforces
-// visibility and guards against copies of private pages across all sources. A text query must not match held text.
-function companyPages(ctx){
- const pages=ctx.knowledgePages;
- const sources=pages?.sources().filter(source=>source.default==='company')??[];
- if(!sources.length)throw fail('knowledge_unavailable',503);
- const ids=new Set(sources.map(source=>source.id));
- const status=()=>pages.status().filter(entry=>ids.has(entry.id));
- return {sources:()=>sources,status,
-  page:(viewer,source,path)=>ids.has(source)?pages.page(viewer,source,path):null,
-  pages(viewer){
-   const held=pageHeldFor(ctx);
-   return pages.pages(viewer).filter(page=>ids.has(page.source)&&held(page)===null);
-  }};
-}
-
 /**
  * Answer only the two private read routes; identity comes from the gateway, never from model arguments.
  * @param {{context:(account:object)=>object,members:()=>object|null}} options The console's own context and organization snapshot readers.
@@ -108,8 +93,9 @@ export function createCompanyKnowledgeHandler({context,members}){
    const ctx={...context({id:person.id,name:person.name}),bot:'mcp-'+input.connection,includeDocsVersion:operation==='search'};
    if(ctx.me.id!==input.account||listGraders(ctx.state).some(row=>row.bot===ctx.bot))throw fail('identity_unavailable',403);
    if(!allowKnowledgeRead({now:()=>ctx.now},person.id,ctx.bot))throw fail('rate_limited',429);
-   ctx.knowledgePages=companyPages(ctx);
-   const states=ctx.knowledgePages.status(),source=operation==='read'?docTarget(input.args.page).source:input.args.source;
+   const company=companyPages(ctx);
+   if(!company?.sources().length)throw fail('knowledge_unavailable',503);
+   const states=company.status(),source=operation==='read'?docTarget(input.args.page).source:input.args.source;
    if(source&&!states.some(entry=>entry.id===source))throw fail('not_found',404);
    if(!states.some(entry=>!entry.error)||states.some(entry=>entry.id===source&&entry.error))throw fail('knowledge_unavailable',503);
    const {expected_sha256:_sha,expected_skill:_skill,expected_docs_sha256:_docs,...args}=input.args;

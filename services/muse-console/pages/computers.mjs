@@ -45,14 +45,16 @@ const whenUsed=(at,now)=>{
 
 // Only describe a fully recognized grant. A missing scope says nothing about the tools available now.
 function grantedAccess(scope){
- const generation='查看模型与价格、我的生成任务与成品、余额与额度',knowledge='读取公司知识';
- switch(scope){
-  case 'gen.read':return '已授权'+generation;
-  case 'knowledge.read':return '已授权'+knowledge;
-  case 'gen.read knowledge.read':
-  case 'knowledge.read gen.read':return '已授权'+knowledge+'，'+generation;
-  default:return '授权范围未知';
- }
+ const names=new Map([
+  ['knowledge.read','读取公司知识'],
+  ['gen.read','查看模型与价格、我的生成任务与成品、余额与额度'],
+  ['novel.use','搜索授权小说、提交和管理本人的下载并领取 TXT'],
+  ['data.read','查询本人可见的数据站书目'],
+ ]);
+ if(typeof scope!=='string')return '授权范围未知';
+ const requested=scope.split(' '),unique=new Set(requested);
+ if(unique.size!==requested.length||requested.some(name=>!names.has(name)))return '授权范围未知';
+ return '已授权'+[...names].filter(([name])=>unique.has(name)).map(([,label])=>label).join('，');
 }
 
 /**

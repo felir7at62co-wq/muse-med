@@ -118,21 +118,20 @@ function station(extra={}){
  });
 }
 
-test('data source caches 10 minutes only for viewers the station accepted, never refusals',async()=>{
- let clock=0;const {fetch,calls}=station();
- const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>clock});
+test('data source asks the station for each viewer and does not cache refusals',async()=>{
+ const {fetch,calls}=station();
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
  const query={platform:'hongguo',period:'week',date:'2026-11-26'};
  const first=await source.boards(V('good'),query);
  assert.equal(first.board,'热榜');assert.equal(calls.length,2);
  assert.equal(calls[1].url.search,'?platform=hongguo&board=%E7%83%AD%E6%A6%9C&period=week&date=2026-11-26');
- await source.boards(V('good'),query);assert.equal(calls.length,2);
- await source.boards(V('other'),query);assert.equal(calls.length,3,'unknown viewer is verified by the station first, then served');
- await source.boards(V('other'),query);assert.equal(calls.length,3);
- clock=600_001;await source.boards(V('good'),query);assert.equal(calls.length,5,'expired');
+ await source.boards(V('good'),query);assert.equal(calls.length,4);
+ await source.boards(V('other'),query);assert.equal(calls.length,6);
+ await source.boards(V('other'),query);assert.equal(calls.length,8);
  await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
  const before=calls.length;
  await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
- assert.equal(calls.length,before+1,'refusal not cached');
+ assert.equal(calls.length,before+1);
  await assert.rejects(source.boards(V('good'),{platform:'nope'}),{code:'invalid'});
 });
 
@@ -229,13 +228,13 @@ test('a drama\'s Douyin clips are read for any member; a station that does not c
  for(const query of [{id:'a b'},{id:'x',readings:0},{id:'x',comments:201}])await assert.rejects(source.douyinClips(V('v'),query),{code:'invalid'});
 });
 
-test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
+test('a refused viewer must be accepted again; missing period becomes an empty view',async()=>{
  const flip={refuse:false};
  const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));
- const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>0});
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
  await source.boards(V('t'),{platform:'fanqie'});const n=calls.length;
  flip.refuse=true;await assert.rejects(source.boards(V('t'),{platform:'qimao'}),{code:'signin'});
- flip.refuse=false;await source.boards(V('t'),{platform:'fanqie'});assert.equal(calls.length,n+2,'access was dropped, so the cached answer needed re-verifying');
+ flip.refuse=false;await source.boards(V('t'),{platform:'fanqie'});assert.equal(calls.length,n+3,'the restored viewer reads both station endpoints again');
  const missing=createDataSource({origin:'http://s',cookieName:'c',...station({missing:true})});
  assert.equal((await missing.boards(V('t'),{platform:'qimao'})).view,null);
  const {fetch:f2}=fake(()=>json({boards:[],defaultBoard:null}));
@@ -249,6 +248,9 @@ test('hits reads the reserve board with the viewer cookie',async()=>{
  assert.equal(calls[0].url.search,'?filter=active&page=1&limit=200');
  assert.equal(calls[0].init.headers.cookie,'c=t');assert.equal(calls[0].init.headers['x-key'],'k');
  await assert.rejects(source.hits(V('t'),{filter:'x'}),{code:'invalid'});
+ await source.topic(V('t'),{workId:'hongguo:1',hashtagId:'2'},{origin:'https://muse.test'});
+ assert.equal(calls.at(-1).url.pathname,'/api/hits/hongguo%3A1/douyin-topic');
+ assert.equal(calls.at(-1).init.method,'POST');
 });
 
 test('on the station socket the console names the viewer and role, sends no cookie and no Origin, and a stopped station is unreachable',async t=>{
@@ -276,8 +278,8 @@ test('on the station socket the console names the viewer and role, sends no cook
   const first=seen[0];
   assert.equal(first.headers['x-muse-console-account'],'acc_1');assert.equal(decodeURIComponent(first.headers['x-muse-console-name']),'组长 乙');
   assert.equal(first.headers['x-muse-console-role'],'lead');assert.equal(decodeURIComponent(first.headers['x-muse-console-username']),'甲组成员','the Muse username, so the station keeps an old list id');assert.equal(first.headers.cookie,undefined,'no cookie on the socket');
-  await source.boards(viewer,{platform:'hongguo'});assert.equal(seen.length,1,'cached for a viewer the station accepted');
-  await source.boards({...viewer,account:'acc_2'},{platform:'hongguo'});assert.equal(seen.length,2,'another account is asked for once');
+  await source.boards(viewer,{platform:'hongguo'});assert.equal(seen.length,2,'each read asks the station as this viewer');
+  await source.boards({...viewer,account:'acc_2'},{platform:'hongguo'});assert.equal(seen.length,3,'another account is also read as itself');
   await assert.rejects(source.settings(viewer),{code:'forbidden'});
   const owner={...viewer,role:'owner'};
   assert.deepEqual(await source.saveSettings(owner,{intervalHours:3},{origin:'https://muse.test'}),{intervalHours:3});
@@ -487,4 +489,71 @@ test('短剧创作者中心 status, Cookie, pause and trial read go to the stati
  assert.equal(await noRoute.shortdramasStatus(V('viewer')),null,'a station without the route is not an error');
  const broken=createDataSource({origin:'http://s',cookieName:'c',fetch:fake(()=>json({ok:true,reason:null,finishedAt:'x',returned:1,sample:[1,2,3,4].map(rank=>({rank,title:'t'}))})).fetch});
  await assert.rejects(broken.probeShortdramas(V('viewer'),{origin:'https://muse.test'}),{code:'bad_response'});
+});
+
+function scopedStation(){
+ const scopes=new Map([
+  ['alice',{role:'member',allowed:true,items:['alice-private']}],
+  ['bob',{role:'member',allowed:true,items:['bob-private']}],
+  ['owner',{role:'owner',allowed:true,items:['owner-private']}],
+ ]);
+ const {fetch,calls}=fake(({init})=>{
+  const id=init.headers['x-muse-console-account'];
+  const scope=scopes.get(id);
+  if(!scope?.allowed||scope.role!==init.headers['x-muse-console-role'])return json({error:'forbidden'},403);
+  return json({total:scope.items.length,items:scope.items.map(id=>({id}))});
+ });
+ return {fetch,calls,scopes};
+}
+const viewer=(account,role='member')=>({session:'synthetic-'+account,account,name:account,role});
+const catalog={platform:'fanqie',sort:'recent',page:1,limit:20};
+const ids=async(source,who)=>(await source.collected(who,catalog)).items.map(item=>item.id);
+
+test('data station reads do not share answers across viewers of the same role',async()=>{
+ const station=scopedStation(),source=createDataSource({socketPath:'/synthetic',fetch:station.fetch});
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-private']);
+ assert.deepEqual(await ids(source,viewer('bob')),['bob-private']);
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-private']);
+ assert.deepEqual(station.calls.map(call=>call.init.headers['x-muse-console-account']),['alice','bob','alice']);
+});
+
+test('data station reads do not share answers across roles',async()=>{
+ const station=scopedStation(),source=createDataSource({socketPath:'/synthetic',fetch:station.fetch});
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-private']);
+ assert.deepEqual(await ids(source,viewer('owner','owner')),['owner-private']);
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-private']);
+});
+
+test('data station reads reflect scope changes, revocation and restoration for the same viewer',async()=>{
+ const station=scopedStation(),source=createDataSource({socketPath:'/synthetic',fetch:station.fetch,ttlMs:600_000});
+ const alice=station.scopes.get('alice');
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-private']);
+ alice.items=['alice-new-scope'];
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-new-scope']);
+ alice.allowed=false;
+ await assert.rejects(ids(source,viewer('alice')),{code:'forbidden'});
+ alice.allowed=true;alice.items=['alice-restored'];
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-restored']);
+ alice.role='lead';alice.items=['alice-lead'];
+ assert.deepEqual(await ids(source,viewer('alice','lead')),['alice-lead']);
+ alice.role='member';alice.items=['alice-demoted'];
+ assert.deepEqual(await ids(source,viewer('alice')),['alice-demoted']);
+ assert.equal(station.calls.length,6);
+});
+
+test('origin station denial and outage cannot reuse a prior answer for the same session',async()=>{
+ let status=200,answer='first';
+ const {fetch,calls}=fake(({init})=>{
+  assert.equal(init.headers.cookie,'c=synthetic-session');
+  if(status===0)throw Error('offline');
+  return status===200?json({total:1,items:[{id:answer}]}):json({error:'no'},status);
+ });
+ const source=createDataSource({origin:'http://synthetic',cookieName:'c',fetch});
+ const who=viewer('alice');who.session='synthetic-session';
+ assert.deepEqual(await ids(source,who),['first']);
+ status=403;await assert.rejects(ids(source,who),{code:'forbidden'});
+ status=401;await assert.rejects(ids(source,who),{code:'signin'});
+ status=0;await assert.rejects(ids(source,who),{code:'unreachable'});
+ status=200;answer='restored';assert.deepEqual(await ids(source,who),['restored']);
+ assert.equal(calls.length,5);
 });

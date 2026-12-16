@@ -7,7 +7,6 @@
  * logged or put into errors. Every failure becomes a `SourceError` (`status` 502 for transport and server faults);
  * `code` and `upstream` say what happened so the page can word it.
  */
-import {createHash} from 'node:crypto';
 import http from 'node:http';
 import {CATEGORIES} from './categories.mjs';
 
@@ -32,7 +31,6 @@ export class SourceError extends Error{
  constructor(code,upstream,detail){super(code);this.name='SourceError';this.code=code;this.upstream=upstream??null;this.detail=detail??null;this.status=code==='invalid'?400:502;}
 }
 const reasonOf=status=>status===401||status===303?'signin':status===403?'forbidden':status===404?'not_found':status===409?'conflict':status===429?'rate_limited':status>=500?'unavailable':'rejected';
-const sha=value=>createHash('sha256').update(String(value)).digest('hex');
 
 /**
  * Build one JSON caller over `fetch`; shared with the connector writer.
@@ -161,12 +159,6 @@ export function createFeedbackSource({origin,cookieName,fetch:request=globalThis
  };
 }
 
-/** Bounded Map insert: drops expired entries, then the oldest, past `max`. */
-function remember(map,key,value,now,max){
- map.set(key,value);
- if(map.size>max){for(const [entry,item] of map)if(item.expires<=now())map.delete(entry);while(map.size>max)map.delete(map.keys().next().value);}
-}
-
 /**
  * A `fetch` over one Unix socket with what `jsonCaller` uses: method, headers, a string body and `signal`; the answer
  * has `status`, `text()` and `json()`. An answer larger than `maxBytes` resolves with a `text()` and `json()` that throw.
@@ -207,16 +199,15 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * sends no cookie and no `Origin`; the station trusts these headers only on that socket. Otherwise it is `origin`
  * (the site's `/data`, or loopback) with the viewer's own session cookie, and the station checks the sign-in itself.
  *
- * Successful answers are cached `ttlMs` by query. A cached answer is served only to a viewer the station itself accepted
- * within `ttlMs` (remembered by a hash of the cookie, or of the account on the socket); anyone else, and anyone whose last
- * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
- * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
+ * Each read goes to the station as the current viewer; answers and authorizations are not cached because a viewer's
+ * permitted records can change without a role change. A refusal or a station that does not answer is returned as a
+ * `SourceError`. The older `ttlMs` and `now` options remain accepted but do not enable caching.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
  * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
-export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
+export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,headers}){
  const socket=!!socketPath;
- const call=jsonCaller({origin:socket?'http://localhost':origin,fetch:request??(socket?socketFetch(socketPath):globalThis.fetch),timeoutMs,headers}),answers=new Map(),viewers=new Map();
+ const call=jsonCaller({origin:socket?'http://localhost':origin,fetch:request??(socket?socketFetch(socketPath):globalThis.fetch),timeoutMs,headers});
  // Who asks: the console's own resolution on the socket, the viewer's cookie otherwise.
  const who=viewer=>{
   if(!socket)return {cookie:cookieHeader(cookieName,viewer?.session)};
@@ -227,14 +218,7 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
  };
  const writeHeaders=(viewer,publicOrigin)=>socket?who(viewer):{...who(viewer),origin:publicOrigin};
  async function read(viewer,path){
-  const value=who(viewer),key=sha(socket?'account:'+viewer.account:viewer.session),hit=answers.get(path);
-  if(hit&&hit.expires>now()&&(viewers.get(key)?.expires??0)>now())return hit.value;
-  let body;
-  try{body=await call('GET',path,{headers:value});}
-  catch(error){if(error.code==='signin'||error.code==='forbidden')viewers.delete(key);throw error;}
-  remember(viewers,key,{expires:now()+ttlMs},now,500);
-  remember(answers,path,{expires:now()+ttlMs,value:body},now,200);
-  return body;
+  return call('GET',path,{headers:who(viewer)});
  }
  return {
   socket,
@@ -528,7 +512,6 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    */
   async saveSettings(viewer,{intervalHours},{origin:publicOrigin}){
    if(!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>168||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
-   answers.clear();
    return call('PUT','/api/admin/settings',{body:{intervalHours},headers:writeHeaders(viewer,publicOrigin)});
   },
   /**
@@ -621,7 +604,6 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
   async topic(viewer,{workId,hashtagId},{origin:publicOrigin}){
    if(typeof workId!=='string'||!/^hongguo:\d{1,32}$/.test(workId)||typeof hashtagId!=='string'||!/^\d{1,32}$/.test(hashtagId)
     ||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
-   answers.clear();
    return call('POST','/api/hits/'+encodeURIComponent(workId)+'/douyin-topic',{body:{hashtagId},headers:writeHeaders(viewer,publicOrigin)});
   },
   /**
