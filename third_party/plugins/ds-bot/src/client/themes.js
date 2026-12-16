@@ -289,6 +289,15 @@ export function registerTheme(id, theme) {
   }
 }
 export const allThemes = () => ({ ...THEMES, ...customThemes })
+
+/**
+ * Resolve a saved theme before applying it in either window.
+ * @param {object} themes Built-in and available user themes.
+ * @param {string | undefined} id Saved theme name.
+ * @returns {string} The selected theme or the built-in default.
+ */
+export const selectedThemeId = (themes, id) => typeof id === 'string' && Object.hasOwn(themes, id) ? id : 'deepseek'
+
 // The team's own themes (`prefs.themes`, ids `my-…`) after the built-in and plugin ones. A
 // saved theme that no longer passes the rules is left out, so it falls back to the default.
 export function themesOf(prefs) {
