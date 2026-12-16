@@ -50,10 +50,13 @@ export async function fileVersion(attempt: Assignment): Promise<string | undefin
     const root = await realpath(attempt.cwd)
     const hash = createHash('sha256')
     for (const file of files) {
-      const path = resolve(root, file.path)
-      const part = relative(root, path)
-      if (!part || isAbsolute(part) || part === '..' || part.startsWith('..' + sep) || await realpath(path) !== path) return
-      const stat = await lstat(path, { bigint: true })
+      const path = resolve(attempt.cwd, file.path)
+      const canonical = await realpath(path)
+      const part = relative(root, canonical)
+      if (!part || isAbsolute(part) || part === '..' || part.startsWith('..' + sep)) return
+      // Permit only the project root's own alias (e.g. Windows short TEMP), never a redirected child.
+      if (path !== canonical && path !== resolve(attempt.cwd, part)) return
+      const stat = await lstat(canonical, { bigint: true })
       if (!stat.isFile() || stat.size === 0n) return
       hash.update(JSON.stringify([part, ...[stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].map(String)]))
     }

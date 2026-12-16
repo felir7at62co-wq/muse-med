@@ -1,5 +1,5 @@
 /** Stored task records keep their human-input anchors, and routing projections keep only declared report fields. */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
@@ -47,6 +47,29 @@ it('prioritizes only ready finishing work in the same request, eventually lettin
     planned('cloud', { watchPending: true }, { status: 'blocked' }),
     planned('modified', {}, { status: 'completed', changedInputSeq: 11 })]
   expect(stageProgress(rows, latest(planned('scope')))).toEqual({ queued: 0, active: 3, watching: 1, attention: 2, finished: 1, candidates: 1 })
+})
+
+it('reuses receipts through a project alias but not through redirected children', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'project-alias-')))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const project = join(root, 'project'), alias = join(root, 'short')
+  await mkdir(project)
+  await mkdir(join(project, 'real'))
+  await symlink(project, alias, 'junction')
+  await symlink(join(project, 'real'), join(project, 'redirect'), 'junction')
+  await symlink(root, join(project, 'outside'), 'junction')
+  const file = join('real', 'candidate.txt')
+  await writeFile(join(project, file), 'candidate')
+  await writeFile(join(root, 'foreign.txt'), 'not in project')
+  const version = (path: string) => fileVersion(latest(planned('check', {}, {
+    cwd: alias, status: 'completed', report: { files: [{ path }], outcome: 'completed', summary: 'candidate', throughSeq: 1 },
+  })))
+  const expected = await version(join(project, file))
+  expect(expected).toMatch(/^[a-f0-9]{64}$/u)
+  expect(await version(join(alias, file))).toBe(expected)
+  expect(await version(file)).toBe(expected)
+  expect(await version(join(alias, 'redirect', 'candidate.txt'))).toBeUndefined()
+  expect(await version(join(alias, 'outside', 'foreign.txt'))).toBeUndefined()
 })
 
 it('bounds file checks to nonempty regular files under the project and never trusts an unverified receipt', async () => {
