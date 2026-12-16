@@ -57,7 +57,9 @@ export interface ShortdramasRanking {
   source: typeof SHORTDRAMAS_SOURCE; sourceUrl: string; board: ShortdramasBoard;
   /** When the station read this ranking from the source. */
   observedAt: string;
-  /** When the reading entered the station's cache (equal to `observedAt`); `fromCache` says whether this answer came from it. */
+  /** Equal to `observedAt`; saved-ranking reads always set `fromCache` to true. */
   cachedAt: string; fromCache: boolean;
+  /** True when the freshness interval has elapsed or the current clock precedes the observation. */
+  stale: boolean;
   returned: number; requested: 100; offset: number; items: ShortdramasItem[];
 }

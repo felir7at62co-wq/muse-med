@@ -105,7 +105,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/adx\/(?:board|themes)$/ },
   { method: 'GET', path: /^\/api\/adx\/themes\/[a-z0-9-]{1,120}\/works$/ },
   // The 短剧创作者中心 ranking and the state of its connector.
-  { method: 'GET', path: /^\/api\/shortdramas\/(?:status|ranking)$/ },
+  { method: 'GET', path: /^\/api\/shortdramas\/(?:status|ranking|snapshot)$/ },
   { method: 'GET', path: /^\/api\/douyin-collection\/[^/]+\/days$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   // The daily Douyin topic curve of one drama, and every drama's newest reading.

@@ -1,16 +1,18 @@
 /** Routes of the 短剧创作者中心 connector: the administrator's login, switch and probe, and the members' status and ranking. */
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { SHORTDRAMAS_BOARDS, type ShortdramasReason } from '../../shared/shortdramas.ts';
 import type { UserIdentity } from '../../shared/types.ts';
 import { CookieFormatError } from './credentials.ts';
 import { ShortdramasReadError } from './parse.ts';
 import type { ShortdramasService } from './service.ts';
+import { ShortdramasSnapshotError } from './store.ts';
 
 const NOT_ADMIN = '只有管理员可以管理短剧创作者中心连接';
 const NOT_CONFIGURED = '短剧创作者中心凭证存储尚未配置';
 const credentialsInput = z.object({ cookie: z.string().max(16_384) }).strict();
 const settingsInput = z.object({ paused: z.boolean() }).strict();
+const syncInput = z.object({ board: z.enum(SHORTDRAMAS_BOARDS) }).strict();
 const rankingQuery = z.object({ board: z.enum(SHORTDRAMAS_BOARDS).default('hongguo_hot'),
   offset: z.coerce.number().int().min(0).max(99).default(0), limit: z.coerce.number().int().min(1).max(25).default(10) });
 
@@ -55,14 +57,30 @@ export function registerShortdramasRoutes(app: Hono, service: ShortdramasService
     if (!await admin(c.req.raw)) return c.json({ error: NOT_ADMIN }, 403);
     return c.json(await service.probe());
   });
-  app.get('/api/shortdramas/status', async c => c.json(await service.memberStatus()));
-  app.get('/api/shortdramas/ranking', async c => {
-    const query = rankingQuery.safeParse(c.req.query());
-    if (!query.success) return c.json({ error: '榜单参数不对' }, 400);
-    try { return c.json(await service.ranking(query.data.board, query.data.offset, query.data.limit)); } catch (error) {
-      if (!(error instanceof ShortdramasReadError)) throw error;
-      const failure = FAILURES[error.reason];
-      return c.json({ error: failure.text, reason: error.reason }, failure.status);
+  app.post('/api/admin/shortdramas/sync', async c => {
+    if (!await admin(c.req.raw)) return c.json({ error: NOT_ADMIN }, 403);
+    const input = syncInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: '榜单参数不对' }, 400);
+    try { return c.json(await service.sync(input.data.board)); } catch (error) {
+      if (error instanceof ShortdramasReadError) {
+        const failure = FAILURES[error.reason];
+        return c.json({ ok: false, error: failure.text, reason: error.reason }, failure.status);
+      }
+      return c.json({ ok: false, error: '数据站暂时无法完成同步', reason: 'snapshot-unavailable' }, 503);
     }
   });
+  app.get('/api/shortdramas/status', async c => c.json(await service.memberStatus()));
+  const savedRanking = async (c: Context) => {
+    const query = rankingQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: '榜单参数不对' }, 400);
+    try {
+      const ranking = await service.ranking(query.data.board, query.data.offset, query.data.limit);
+      return ranking ? c.json(ranking) : c.json({ error: '这张榜尚未同步', reason: 'not-synced' }, 404);
+    } catch (error) {
+      if (!(error instanceof ShortdramasSnapshotError)) throw error;
+      return c.json({ error: '已保存的榜单暂时不可用', reason: 'snapshot-unavailable' }, 503);
+    }
+  };
+  app.get('/api/shortdramas/snapshot', savedRanking);
+  app.get('/api/shortdramas/ranking', savedRanking);
 }
