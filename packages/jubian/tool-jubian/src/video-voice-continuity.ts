@@ -211,9 +211,11 @@ export function hasPromptSpeech(prompt: string): boolean {
 /** Identify speaker cues on the frozen card and verify audio against both saved material lists.
  * @param preview - Immutable paid preview, including saved prompt and material lists.
  * @param characters - Characters and adopted voice profiles in the same project.
+ * @param directCue - Optional local listener for direct dialogue in the frozen prompt, without inferring actual speech.
  * @returns Speakers with an explicit dialogue cue, including named offscreen roles awaiting an identity.
  */
-export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[]): SpeakingVoice[] {
+export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[],
+  directCue?: (slot: string, line: string) => void): SpeakingVoice[] {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
   const prompt = text(config.prompt)
   const cuePrompt = withoutWardrobeDescriptions(prompt)
@@ -320,11 +322,14 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const status: Status = ambiguous ? 'identify_period' : matches.length === 1 ? 'bound'
       : suppliedVoice ? 'bind_existing' : 'missing'
     const slot = identity + '/' + text(period?.voice_period_id)
-    const direct = spoken.some((match) => {
+    const direct = spoken.filter((match) => {
       const direction = match[1] ?? ''
       return !offscreenDirection.test(direction) && !unsuitableSample.test(direction)
     })
-    result.set(slot, { name, slot, status, clear_dialogue: direct || result.get(slot)?.clear_dialogue === true,
+    if (directCue && (!faceIds || assetId && faceIds.has(assetId))) {
+      for (const match of direct) directCue(slot, String(match[3]))
+    }
+    result.set(slot, { name, slot, status, clear_dialogue: direct.length > 0 || result.get(slot)?.clear_dialogue === true,
       ...(status === 'bind_existing' && existingKeys.length ? { existing_material_keys: existingKeys } : {}) })
   }
   return [...result.values()]

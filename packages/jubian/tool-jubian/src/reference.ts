@@ -26,6 +26,7 @@ import {
   readReferenceAudio, readReferenceImage, referenceMaterialItem, signTosObjectPut,
 } from '@deepseek-ai/dsh-jubian-api'
 import type { ReferenceFormat, ReferenceImage, TosUploadConfig } from '@deepseek-ai/dsh-jubian-api'
+import { hashEpisodeFile } from './episode-delivery.ts'
 
 /** The workbench origin whose bundle carries the upload destination. */
 const FRONTEND_URL = 'https://web.jubianai.net/'
@@ -290,17 +291,30 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
   return await transferVoice(client, bytes, deps)
 }
 
-interface SampleOrder { token: string; at: Date; replay: boolean; startMs: number; signal: AbortSignal }
+interface SampleOrder {
+  token: string
+  at: Date
+  replay: boolean
+  startMs: number
+  signal: AbortSignal
+  /** Multi-speaker samples require an approved digest and a live review of these exact files. */
+  review?: (videoPath: string, clipPath: string, digest: string) => Promise<void>
+}
 
-async function transferVoice(client: Pick<JubianClient, 'assertHistoryWritable'>, bytes: Buffer,
-  deps: ReferenceUploadDeps, seed?: SampleOrder) {
+function permittedVoiceDigest(bytes: Buffer, requireApproval: boolean): string {
   const digest = createHash('sha256').update(bytes).digest('hex')
   const held = process.env.MUSE_HELD_MEDIA_SHA256?.trim().toLowerCase().split(/[\s,]+/)
   const approved = process.env.MUSE_APPROVED_VOICE_SHA256?.trim().toLowerCase().split(/[\s,]+/)
-  if (held?.includes(digest) || approved && !approved.includes(digest)
+  if (held?.includes(digest) || requireApproval && !approved || approved && !approved.includes(digest)
     || [...held ?? [], ...approved ?? []].some(value => !/^[a-f0-9]{64}$/.test(value))) {
     throw new JubianError('INVALID_ARGUMENT', '本地声线来源未通过核验，未上传。请核实授权及文件摘要，不要改名重试。')
   }
+  return digest
+}
+
+async function transferVoice(client: Pick<JubianClient, 'assertHistoryWritable'>, bytes: Buffer,
+  deps: ReferenceUploadDeps, seed?: SampleOrder) {
+  const digest = permittedVoiceDigest(bytes, seed?.review !== undefined)
   const audio = readReferenceAudio(bytes)
   const transport = deps.fetch ?? fetch
   const now = deps.now?.() ?? new Date()
@@ -323,7 +337,7 @@ async function transferVoice(client: Pick<JubianClient, 'assertHistoryWritable'>
 /** Extract just two seconds of the original audio track, never a caller-supplied WAV.
  * @param client - History protection for object writes.
  * @param source - Verified original MP4 bytes.
- * @param seed - Stable order identity, sample offset and cancellation.
+ * @param seed - Stable order identity, sample offset, cancellation and the listening review required for multi-speaker orders.
  * @param deps - Local encoder and object transport.
  * @returns A stable object for replay, without re-uploading.
  */
@@ -345,6 +359,15 @@ export async function uploadGeneratedSample(client: Pick<JubianClient, 'assertHi
     })
     const bytes = await readFile(output, { signal: seed.signal })
     if (readReferenceAudio(bytes).duration_seconds !== 2) throw new JubianError('INVALID_ARGUMENT', '回片独白不足两秒。')
+    if (seed.review) {
+      const digest = permittedVoiceDigest(bytes, true)
+      await seed.review(input, output, digest)
+      seed.signal.throwIfAborted()
+      if ((await hashEpisodeFile(output, seed.signal)).sha256 !== digest
+        || (await hashEpisodeFile(input, seed.signal)).sha256 !== createHash('sha256').update(source).digest('hex')) {
+        throw new JubianError('INVALID_ARGUMENT', '听核期间原回片或样本发生变化，未上传。')
+      }
+    }
     return await transferVoice(client, bytes, deps, seed)
   } finally {
     await rm(directory, { recursive: true, force: true })

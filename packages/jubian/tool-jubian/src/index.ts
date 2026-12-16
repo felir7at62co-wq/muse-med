@@ -1300,7 +1300,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       if (input.method === 'register_generated_voice') {
         const verify = ctx.get('jubianHistoricalVideoSource')
         if (!verifiedVoices || !verify || !exec.agent) throw new Error('当前项目无可核验的新回片来源，未登记声线。')
-        const voice = await generatedVoice(input, { client, ledger, session: exec.agent.session, signal: exec.signal, verify })
+        const agent = exec.agent
+        const questions: UserQuestionService | undefined = ctx.get('userQuestions')
+        const review = questions && agent.session.header.origin !== 'subagent' && !client.isHistoryReadOnly()
+          && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+          ? { owner: async () => await projectPrivateOwnerIdentity(agent.session),
+            ask: async (items: Parameters<UserQuestionService['ask']>[0]['questions']) =>
+              await questions.ask({ questions: items, agent, signal: exec.signal }) } : undefined
+        const voice = await generatedVoice(input, { client, ledger, session: agent.session, signal: exec.signal, verify, review })
         return await registerAudioAsset(client, ledger, voice, audioReferenceScan, voiceCoordinator)
       }
       if (input.method === 'upload_character_reference') {

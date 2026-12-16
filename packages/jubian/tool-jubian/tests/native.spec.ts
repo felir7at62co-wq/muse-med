@@ -1,4 +1,6 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { transport } from './fixtures/reference-transport.ts'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -11,7 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { JubianClient, JubianError, JubianLedger, readProjectBudget, updateEpisodeVideoBudget } from '@deepseek-ai/dsh-jubian'
 import { storyboardMethod } from '../src/methods.ts'
-import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
+import { encodeVoiceSlot, stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -1997,6 +1999,35 @@ describe('submit_video', () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it('refuses a generated derivative of a held voice before sampling even if its output URL is new', async () => {
+    const audio = { materialType: 'audio', materialAssetId: 437397, materialKey: 'prior',
+      materialUrl: 'https://media.example/held.wav', fileName: '旧声线', sortOrder: 1, audioDuration: 2 }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      storyboardMaterialList: [...MATERIALS, audio],
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: PROMPT + '\n陆沉舟：「欢迎。」\n苏晚（平静）@[声音](prior)：「你好。」' }) } }
+    const { directory, previewPath, idempotencyKey } = await prepared(provider)
+    await writeFile(join(directory, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708, project_bible: {
+      characters: [{ name: '陆沉舟', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult' }] }],
+    } }))
+    const preview = JSON.parse(await readFile(previewPath, 'utf8')) as NativeVideoPreview
+    await ledger.begin({ idempotencyKey, scriptId: 2708, method: 'storyboard_native_submit', requestSha256: bodyHash(preview.payload),
+      videoPreviewPath: previewPath, beforeTaskIds: [], voiceSampleSlots: ['asset:81285/adult'] })
+    await ledger.settle(idempotencyKey, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+    const verify = vi.fn()
+    vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+    vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', createHash('sha256').update(audio.materialUrl).digest('hex'))
+    try {
+      await expect(generatedVoice({ method: 'register_generated_voice', project_dir: directory, script_id: 2708,
+        task_id: 335343, character_id: 'lead', voice_period_id: 'adult',
+        generated_voice: { episode_id: 123, storyboard_id: 916953, subtask_id: 972949, first_result_id: 1234,
+          source_path: join(directory, 'derivative.mp4'), original_key: idempotencyKey, start_ms: 0 } },
+      { client: clientFor(provider), ledger, signal: new AbortController().signal, session: Session.create(SessionId('held')), verify }))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(verify).not.toHaveBeenCalled()
+      expect(provider.calls).toHaveLength(0)
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('submits interleaved materials once and reconciles the original key after physical reorder', async () => {
     const audio = { materialType: 'audio', materialKey: 'voice-lead', materialUrl: 'https://media.example/voice.wav',
       fileName: '陆沉舟声线', sortOrder: 1, audioDuration: 2 }
@@ -2514,6 +2545,122 @@ describe('submit_video_batch', () => {
     await expect(readVideoBatchPreviews(grouped, 3, review)).rejects.toThrow('多版候选')
     expect(provider.calls.some(call => call.method === 'PUT')).toBe(false)
   })
+
+  it.runIf(spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0)(
+    'reviews only the chosen two seconds of an approved multi-speaker order before transfer', async () => {
+      const { provider, items, directory } = await batch(1, ['陆沉舟（平静）：「欢迎回家。」\n苏晚：「我回来了。」'], [123])
+      const client = clientFor(provider)
+      const item = items[0]!
+      const config = join(directory, 'project_config.json')
+      const characters = [{ name: '陆沉舟', character_id: 'lead', asset_id: 81285 },
+        { name: '苏晚', character_id: 'guest', asset_id: 83670 }].map(row => ({ ...row, voice_profiles: [{ voice_period_id: 'adult' }] }))
+      await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters } }))
+      const url = 'https://example.invalid/original.mp4'
+      provider.onPut = (payload) => {
+        provider.tasks = [{ id: 335343, scriptId: 2708, taskType: 1, taskStatus: 'succeeded', storyboardId: 916953, episodeId: 123 }]
+        provider.subtasks['335343'] = [childOf(payload, { taskStatus: 'succeeded', scriptId: 2708, resultVideoUrl: url })]
+      }
+      expect(await submitVideoMethod(client, ledger, item)).toMatchObject({
+        status: 'submitted', voice_sample_slots: ['asset:81285/adult', 'asset:83670/adult'],
+      })
+      const file = join(directory, 'original.mp4')
+      // Two tones stand in for the speakers, with simultaneous audio at 2.15–2.2s.
+      const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', ...args], { windowsHide: true })
+      ffmpeg('-f', 'lavfi', '-i', 'color=s=64x64:d=13', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.2',
+        '-f', 'lavfi', '-i', 'sine=frequency=880:duration=10.5', '-filter_complex', '[2:a]adelay=2150[b];[1:a][b]amix',
+        '-map', '0:v', file)
+      const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
+      const sha256 = hash(await readFile(file))
+      const review = join(directory, 'video_tasks', 'review')
+      await mkdir(review, { recursive: true })
+      const report = join(review, hash(item.idempotency_key) + '.json')
+      const evidence = JSON.stringify({ idempotency_key: item.idempotency_key, task_id: 335343, status: 'awaiting_review',
+        media_checks: [{ sha256: 'sha256:' + sha256, video: true, audio: true }] })
+      await writeFile(report, evidence)
+      const decide = async (action: string) => writeFile(report + '.decision.json', JSON.stringify({ action, digest: hash(evidence) }))
+      await decide('approve')
+      const clip = async (ms: number) => {
+        const output = join(directory, String(ms) + '.wav')
+        ffmpeg('-i', file, '-map', '0:a:0', '-map_metadata', '-1', '-ss', String(ms / 1000), '-t', '2',
+          '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', output)
+        return await readFile(output)
+      }
+      const clean = await clip(120), crossing = await clip(1300), overlap = await clip(180), late = await clip(10270)
+      const stub = transport()
+      const verify = vi.fn(async () => ({ path: file, sha256, receiptPath: 'fixture', urlSha256: hash(url) }))
+      const id = SessionId('voice-review')
+      const session = Session.create(id, [], { ...Session.create(id).header, cwd: directory })
+      const ask = vi.fn(async () => ({ answers: [
+        { id: 'speaker', selected: ['陆沉舟'] }, { id: 'interval', selected: [], custom: '0 2150 欢迎回家' },
+      ] }))
+      const owner = vi.fn(async () => 'owner')
+      const run = (start_ms = 120, character_id = 'lead', voice_period_id = 'adult', interactive = true) =>
+        generatedVoice({ method: 'register_generated_voice', project_dir: directory, script_id: 2708,
+          task_id: 335343, character_id, voice_period_id, generated_voice: { episode_id: 123, storyboard_id: 916953,
+            subtask_id: 972949, first_result_id: 1234, source_path: file, original_key: item.idempotency_key, start_ms } },
+        { client, ledger, session, verify, signal: new AbortController().signal, deps: { fetch: stub.fetch },
+          review: interactive ? { ask, owner } : undefined })
+      vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+      vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', [clean, crossing, overlap, late].map(hash).join(','))
+      try {
+        await expect(run(120, 'lead', 'adult', false)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        vi.stubEnv('MUSE_HELD_MEDIA_SHA256', hash(clean))
+        await expect(run()).rejects.toThrow('未上传')
+        vi.stubEnv('MUSE_HELD_MEDIA_SHA256', undefined)
+        const wrongResult = evidence.replace(sha256, hash('different generation'))
+        await writeFile(report, wrongResult)
+        await writeFile(report + '.decision.json', JSON.stringify({ action: 'approve', digest: hash(wrongResult) }))
+        await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        await writeFile(report, evidence)
+        await decide('approve')
+        const originalConfig = await readFile(config)
+        const swapped = characters.map((row, index) => ({ ...row, asset_id: characters[1 - index]!.asset_id }))
+        await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters: swapped } }))
+        await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        await writeFile(config, originalConfig)
+        expect(ask).not.toHaveBeenCalled()
+        verify.mockResolvedValueOnce({ path: file, receiptPath: 'fixture', sha256, urlSha256: hash(url) })
+          .mockResolvedValueOnce({ path: file, receiptPath: 'fixture', sha256: hash('changed'), urlSha256: hash(url) })
+        await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        expect(stub.bundleLoads).toBe(0)
+        const result = await run()
+        expect(result.asset_name).toBe('陆沉舟')
+        expect(hash(Buffer.from(stub.uploads[0]!.body))).toBe(hash(clean))
+        await ledger.begin({ idempotencyKey: result.idempotency_key, method: 'asset_register', scriptId: 2708,
+          requestSha256: bodyHash({ scriptId: 2708, assetName: '陆沉舟 ' + encodeVoiceSlot(2708, 'lead', 'adult'),
+            assetType: 4, isLocal: 1, url: result.asset_url }) })
+        expect(await run()).toEqual(result)
+        ask.mockClear()
+        await expect(run(1300)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        await expect(run(180)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        expect(ask).toHaveBeenCalledTimes(2)
+        await expect(run(120, 'guest')).rejects.toThrow()
+        await expect(run(120, 'lead', 'child')).rejects.toThrow()
+        ask.mockResolvedValueOnce({ answers: [
+          { id: 'speaker', selected: ['陆沉舟'] }, { id: 'interval', selected: [], custom: '0 2150 我回来了' },
+        ] })
+        await expect(run()).rejects.toThrow()
+        ask.mockResolvedValueOnce({ answers: [
+          { id: 'speaker', selected: ['拒绝'] }, { id: 'interval', selected: [], custom: '拒绝' },
+        ] })
+        await expect(run()).rejects.toThrow()
+        owner.mockResolvedValueOnce('changed')
+        await expect(run()).rejects.toThrow()
+        await decide('reject')
+        await expect(run()).rejects.toThrow()
+        await decide('approve')
+        vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', undefined)
+        await expect(run()).rejects.toThrow()
+        expect(stub.uploads).toHaveLength(1)
+        vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', hash(late))
+        ask.mockResolvedValueOnce({ answers: [
+          { id: 'speaker', selected: ['苏晚'] }, { id: 'interval', selected: [], custom: '2200 12500 我回来了' },
+        ] })
+        expect((await run(10270, 'guest')).asset_name).toBe('苏晚')
+        expect(stub.uploads).toHaveLength(2)
+        expect(putCalls(provider)).toHaveLength(1)
+      } finally { vi.unstubAllEnvs() }
+    }, 15_000)
 
   it.each(['valid', 'project', 'no-order', 'role', 'missing', 'vanished', 'stale', 'task', 'url', 'held', 'changed', 'mixed'])(
     'new voice proof: %s', async (mode) => {

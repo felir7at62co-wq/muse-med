@@ -293,6 +293,24 @@ it('delivers only a host-derived voice to the existing shared registration path'
     const response = await run(true)
     expect(response.isError, JSON.stringify(response.content)).toBe(false)
     expect(register.mock.calls[0]?.[2]).toEqual(derived)
+    expect(prepare.mock.calls[0]?.[1].review).toBeUndefined()
+    const ask = vi.fn(async (input: { agent: typeof agent; questions: unknown[] }) => {
+      expect(input.agent.id).toBe(agent.id)
+      expect(input.questions).toEqual([{ id: 'speaker', question: '听核' }])
+      return { answers: [] }
+    })
+    ctx.provide('userQuestions', { ask })
+    const mode = { unattended: false }
+    ctx.provide('sessionCoordinator', { mode })
+    await run(true)
+    const review = prepare.mock.calls[1]?.[1].review
+    expect(review).toBeDefined()
+    await review?.ask([{ id: 'speaker', question: '听核' }])
+    expect(ask).toHaveBeenCalledTimes(1)
+    await expect(review?.owner()).rejects.toThrow('signed-in')
+    mode.unattended = true
+    await run(true)
+    expect(prepare.mock.calls[2]?.[1].review).toBeUndefined()
   } finally {
     prepare.mockRestore()
     register.mockRestore()
