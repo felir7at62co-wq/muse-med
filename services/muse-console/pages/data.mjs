@@ -578,10 +578,12 @@ function catalogChange(change){
 
 /**
  * 红果 collected-catalog topics, with separate catalog coverage and comparable board samples.
- * @param {{base:string,admin:boolean,win:number,sort:string,open:string|null,board:object|null,detail:object|null,notice:string|null,adx?:object|null,adxDetail?:object|null,topicBooks?:object|null,trendBoard?:object|null,direction?:string|null,endDate?:string|null,basis?:string}} data Page state.
+ * @param {{base:string,admin:boolean,win:number,sort:string,open:string|null,board:object|null,detail:object|null,notice:string|null,adx?:object|null,adxDetail?:object|null,topicBooks?:object|null,trendBoard?:object|null,direction?:string|null,endDate?:string|null,basis?:string,ours?:Map<string,number>|null}} data Page state; `ours` counts each topic's board works with a finished script.
  * @returns {string} Page body.
  */
-export function catalogTopicsBody({base,admin,win,sort,open,board,detail,notice,adx=null,adxDetail=null,topicBooks=null,trendBoard=null,direction=null,endDate=null,basis='platform'}){
+export function catalogTopicsBody({base,admin,win,sort,open,board,detail,notice,adx=null,adxDetail=null,topicBooks=null,trendBoard=null,direction=null,endDate=null,basis='platform',ours=null}){
+ // 「我们」 per topic, counted on the board as the board page does (no board works in the window: —); 待核 when it cannot be counted.
+ const oursOf=topic=>{if(!ours)return '<span class="note">待核</span>';const have=ours.get(topic.id)??0;return have?`<span>${number(have)} 部</span>`:'<span class="note">—</span>';};
  const link=changes=>base+'/data'+query({view:'topics',platform:'hongguo',win:win===7?null:win,direction,endDate,basis:basis==='platform'?null:basis,adxTopicsPage:adx?.partial&&adx.summaryPage>1?adx.summaryPage:null,
   sort:sort==='heat'&&!('sort' in changes)?null:sort,open:null,topicPage:null,adxPage:null,bookPage:null,...changes});
  const rawThemes=board?.themes??[],allThemes=rawThemes.map(topic=>{
@@ -625,7 +627,7 @@ export function catalogTopicsBody({base,admin,win,sort,open,board,detail,notice,
   const count=topic.catalogCount,bar=count===null||count===undefined?'<span class="note">—</span>':`<span class="rbody"><span class="track"><i style="width:${(100*count/lead).toFixed(1)}%"></i></span><span class="note">${countOf(count)}</span></span>`;
   const sources=sourceText(topic.catalogHeatSources),topicInfo=`<p class="note">收录 ${countOf(count)} · 目录热度有值 ${countOf(topic.catalogHeatSampleCount)} · 综合榜在榜 ${countOf(topic.onBoardCount)} · 有热度样本 ${countOf(topic.heatSampleCount)}${topic.unsupportedHeatSamples?` · 不可比 ${number(topic.unsupportedHeatSamples)} 部`:''} · 精确榜单热度：${topic.heat==null?'未知':escape(String(topic.heat))}</p>`;
   return `<div class="row tp hov catalog-row"><span class="two"><b><a class="open" href="${escape(link({open:opened?null:topic.id}))}" aria-expanded="${opened}">${escape(topic.label)}</a></b></span>
-${bar}<span class="num">${big(topic.heat)}</span>${sparkArea(days.map(day=>day.heat),120,28,true)}<span>${catalogChange(topic.change)}</span><span class="note">待核</span></div>
+${bar}<span class="num">${big(topic.heat)}</span>${sparkArea(days.map(day=>day.heat),120,28,true)}<span>${catalogChange(topic.change)}</span>${oursOf(topic)}</div>
 ${opened?`<div class="xpw"><div class="xp"><div>${heatChart(days,'综合热播榜样本热度',true)}${adxBlock(adxTopic)}</div><div>${topicInfo}${sources?`<p class="note">目录有值来源及读数时间：${escape(sources)}</p>`:''}${booksBlock(topic)}${worksBlock(topic.id,topic.mixedCount)}</div></div></div>`:''}`;
  }).join('');
  const adxOnly=(adx?.themes??[]).filter(topic=>topic.kind==='source-tag'||!redIds.has(topic.id)).map(topic=>{

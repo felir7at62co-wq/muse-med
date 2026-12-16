@@ -2351,9 +2351,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
        adxTopic&&typeof sources.data.adxThemeWorks==='function'?optionalTopicRead(()=>sources.data.adxThemeWorks(viewer,{topicId:adxTopic.id,windowDays:win,...endDate?{endDate}:{},page:readPage('adxPage'),limit:20})):null,
        topic&&topic.id!=='unclassified'&&(redTopic||adxTopic?.kind==='dictionary')&&typeof sources.data.fanqieTopicWorks==='function'?optionalTopicRead(()=>sources.data.fanqieTopicWorks(viewer,{topicId:topic.id,page:readPage('bookPage'),limit:20})):null]);
       const exactScriptOf=scriptsForData({titleFallback:false});
+      // 「我们」 as the board page counts it: the topic's works on the 综合热播榜 in this window that have a finished script.
+      // Only when every board topic lists its works; otherwise the column stays 待核. The cached station answer is not changed.
+      const boardScriptOf=scriptsForData();
+      const ours=trendBoard&&Array.isArray(trendBoard.themes)&&trendBoard.themes.every(item=>Array.isArray(item.works))
+       ?new Map(trendBoard.themes.map(item=>[item.id,item.works.filter(work=>boardScriptOf({id:work.id,title:work.title})?.state==='final').length])):null;
       const works=detail?{...detail,items:detail.items.map(work=>({...work,script:exactScriptOf(work)}))}:null;
       const notice=!answer?'红果全部收录的题材数据暂不可用，请稍后再试':open&&!topic?'所选题材目前不在可用结果中':null;
-      page(res,ctx,{active:'data',title:'数据榜 · 题材',body:catalogTopicsBody({base,admin,win,sort,open,board:answer,detail:works,notice,adx,adxDetail,topicBooks,trendBoard,direction,endDate,basis})});return;
+      page(res,ctx,{active:'data',title:'数据榜 · 题材',body:catalogTopicsBody({base,admin,win,sort,open,board:answer,detail:works,notice,adx,adxDetail,topicBooks,trendBoard,direction,endDate,basis,ours})});return;
      }
      const scriptOf=scriptsForData();
      // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.

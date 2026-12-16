@@ -270,6 +270,32 @@ test('an unmatched ADX original tag never triggers a cross-platform book lookup'
 });
 
 
+test('「我们」 on the Hongguo topic page counts finished scripts among the board works as the board page does, and says 待核 only when it cannot',async()=>{
+ const catalog=windowDays=>{const value=catalogTopic(windowDays),urban=value.themes[0];
+  return {...value,themes:[urban,{...urban,id:'family',label:'合成家庭',catalogCount:7,catalogHeatSampleCount:0,onBoardCount:null,heatSampleCount:null,heat:null,series:[]}]};};
+ let mode='works';
+ const shared={board:'综合热播榜',updatedAt:observed,themes:[{id:'urban',label:'合成都市',heat:900,change:null,since:null,count:3,
+  works:[{id:'hongguo:1',title:'盛夏',rank:1},{id:'hongguo:2',title:'还在写',rank:2},{id:'hongguo:3',title:'没有剧本',rank:3}]}]};
+ const frozen=JSON.stringify(shared);
+ const data={catalogThemes:async(_viewer,query)=>catalog(query.windowDays),
+  themes:async()=>{if(mode==='denied')throw new SourceError('forbidden',403);
+   return mode==='works'?shared:{...shared,themes:shared.themes.map(({works,...topic})=>topic)};}};
+ const app=await serve({data});
+ const ours=(html,label)=>{const row=html.match(new RegExp(`aria-expanded="false">${label}</a></b></span>[^]*?</div>\n`));assert.ok(row,label);return row[0].match(/(<span[^>]*>[^<]*<\/span>)<\/div>\n$/)[1];};
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  addVersion(app.state,{scriptKey:'folder:还在写',meta:{title:'还在写',workId:'hongguo:2',status:'writing',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  let html=await (await app.get('c','/console/data?view=topics&platform=hongguo')).text();
+  assert.equal(ours(html,'合成都市'),'<span>1 部</span>','only the finished script on the board counts');
+  assert.equal(ours(html,'合成家庭'),'<span class="note">—</span>','no board works in the window: none of ours, as the board page shows it');
+  assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed');
+  mode='bare';html=await (await app.get('c','/console/data?view=topics&platform=hongguo')).text();
+  assert.equal(ours(html,'合成都市'),'<span class="note">待核</span>','a board answer without works cannot be counted');
+  mode='denied';html=await (await app.get('c','/console/data?view=topics&platform=hongguo')).text();
+  assert.equal(ours(html,'合成都市'),'<span class="note">待核</span>');assert.equal(ours(html,'合成家庭'),'<span class="note">待核</span>');
+ }finally{await app.close();}
+});
+
 test('the original board trend is read freshly and each point opens its topic with separate navigation',async()=>{
  let denied=false;const seen=[];
  const data={catalogThemes:async(_viewer,query)=>catalogTopic(query.windowDays),
