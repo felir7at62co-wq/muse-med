@@ -1872,7 +1872,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent)
     }
     case 'submit_video_batch':
-      return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },
+      return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews, signal: deps.signal },
         deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),

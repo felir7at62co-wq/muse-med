@@ -2852,6 +2852,38 @@ describe('submit_video_batch', () => {
     expect((await ledger.records()).map(record => [record.video_episode_id, record.quoted_amount])).toEqual([[401, '16.00']])
   })
 
+  it('stops a single paid send after the host fence without requiring a new user message', async () => {
+    const { provider, items } = await batch(1)
+    const controller = new AbortController()
+    await expect(submitVideoMethod(clientFor(provider), ledger, items[0]!, undefined, false, controller.signal,
+      async () => { controller.abort(new Error('paused')) })).rejects.toThrow('paused')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it('stops queued packs without resending an accepted pack on restart', async () => {
+    const { provider, items } = await batch(3)
+    const controller = new AbortController()
+    const fence = vi.fn(async (key: string) => {
+      if (key === items[1]!.idempotency_key) controller.abort()
+    })
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items, signal: controller.signal },
+      { concurrency: 1, maxItems: 3 }, undefined, fence)
+    expect(result.results.map(item => item.put_sent)).toEqual([true, false, false])
+    expect(fence).toHaveBeenCalledTimes(2)
+    await submitVideoBatchMethod(clientFor(provider), new JubianLedger({ root: join(root, 'ledger') }), { items })
+    expect(putCalls(provider)).toHaveLength(1)
+  })
+
+  it('does not reserve a batch cancelled during the last scope check', async () => {
+    const { provider, items } = await batch(1)
+    const controller = new AbortController()
+    const check = vi.fn(async () => { controller.abort(new Error('paused')) }).mockResolvedValueOnce(undefined)
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items, signal: controller.signal },
+      undefined, undefined, undefined, undefined, check)).rejects.toThrow('paused')
+    expect(await ledger.records()).toHaveLength(0)
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
   it.each(['single', 'batch'])('honors a stop while persisting the %s send fence', async (mode) => {
     const { provider, items } = await batch(1, [], [401])
     let stopped = false
