@@ -169,8 +169,10 @@ function addEpisodeForm(data,number,end){
 }
 
 /**
- * The pen's popover: the current episode's title only (its number cannot change), 删除本集 and, over it, the separate
- * 确认删除. An episode that has had a clip made cannot be deleted (the console checks again before deleting).
+ * The pen's popover: the current episode's title only (its number cannot change) and 删除本集, which asks again with a
+ * separate 确认删除. assets/workbench.js shows that question inside the popover and moves focus to 取消; without the script
+ * 删除本集 opens it as a popover of its own. An episode that has had a clip made cannot be deleted (the console checks again
+ * before deleting).
  */
 function episodeDialogs(data){
  const {episode,project,clips}=data;
@@ -179,8 +181,9 @@ function episodeDialogs(data){
  const made=(clips??[]).length>0||!!summary&&(summary.done>0||summary.making>0||summary.failed>0);
  const hidden=`<input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="episode" value="${escape(episode.id)}"><input type="hidden" name="rev" value="${episode.rev}">`;
  const del=made?'<button type="button" class="btn sm wepdel" disabled title="出过片的集不能删">删除本集</button>':'<button type="button" class="btn sm wepdel" popovertarget="wep-del">删除本集</button>';
+ const ask=`删除第 ${episode.number} 集${shots?`和 ${shots} 个镜头`:''}`;
  return `<form class="wconfirm wepform" id="wep-edit" popover method="post" action="${escape(data.base)}/workbench" aria-labelledby="wep-edit-t">${hidden}<input type="hidden" name="op" value="ep-rename"><h3 id="wep-edit-t">第 ${episode.number} 集</h3>
-<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="${escape(episode.title??'')}" autocomplete="off"><div class="acts">${del}<button type="button" class="btn sm" popovertarget="wep-edit" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>${made?'':`<form class="wconfirm wepform" id="wep-del" popover method="post" action="${escape(data.base)}/workbench" aria-labelledby="wep-del-t">${hidden}<input type="hidden" name="op" value="ep-delete"><p class="wwhy" id="wep-del-t" role="alert">删除第 ${episode.number} 集${shots?`和 ${shots} 个镜头`:''}</p><div class="acts"><button type="button" class="btn sm" popovertarget="wep-del" popovertargetaction="hide">取消</button><button class="btn sm wepgo">确认删除</button></div></form>`}`;
+<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="${escape(episode.title??'')}" autocomplete="off" autofocus>${made?'':`<p class="wwhy wepask" role="alert" hidden>${ask}<button form="wep-del" class="btn sm wepgo">确认删除</button></p>`}<div class="acts">${del}<button type="button" class="btn sm wepcancel" popovertarget="wep-edit" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>${made?'':`<form class="wconfirm wepform" id="wep-del" popover method="post" action="${escape(data.base)}/workbench" aria-labelledby="wep-del-t">${hidden}<input type="hidden" name="op" value="ep-delete"><p class="wwhy" id="wep-del-t" role="alert">${ask}</p><div class="acts"><button type="button" class="btn sm" popovertarget="wep-del" popovertargetaction="hide" autofocus>取消</button><button class="btn sm wepgo">确认删除</button></div></form>`}`;
 }
 
 function historyIncomplete(shot,versions){
@@ -560,6 +563,7 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wepform{color:var(--ink)}.wepform::backdrop{background:rgba(20,20,20,.28)}
 .wepform input[name=title]{display:block;width:100%;min-width:0;height:30px;padding:0 8px;margin:0 0 14px;border:.5px solid var(--line2);border-radius:8px;font:inherit;background:var(--main);color:var(--ink)}
 .wepform .acts .wepdel{margin-right:auto;color:var(--danger)}.wepform .acts .wepdel:disabled{color:var(--ink2);opacity:.5;cursor:not-allowed}.wepform .btn.wepgo{background:var(--danger);color:#fff}
+.wepform .wepask:not([hidden]){display:flex;align-items:center;gap:8px}.wepform .wepask .btn{margin-left:auto}
 .wcut{position:absolute;top:0;bottom:0;left:0;width:20px;transform:translateX(-50%);z-index:2;cursor:col-resize;touch-action:none}.wb:not([data-wcols]) .wcut{display:none}
 .wcut::before{content:'';position:absolute;top:0;bottom:0;left:9px;width:2px;pointer-events:none}.wcut:focus-visible{outline:none}
 .wcut:focus-visible::before,.wb[data-resizing="1"] .wcut[data-cut="1"]::before,.wb[data-resizing="2"] .wcut[data-cut="2"]::before,.wb[data-resizing="3"] .wcut[data-cut="3"]::before{background:var(--accent)}
@@ -582,6 +586,6 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wb .vhist:empty{display:none}.wb .vtakes{height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto}
 .wb .vr{grid-column:auto}.wb .vr .acts{height:auto;min-height:28px;flex-wrap:wrap}
 .wb .vr .wcost{flex-basis:100%;white-space:normal;overflow:visible;text-overflow:clip}.wb .vr .wcost:empty{display:none}
-.wb .wep,.wb .wgap{padding-right:0}.wb .wgap{width:28px}.wb .wep[aria-current]{width:76px;padding-right:28px}
+.wb .wep,.wb .wgap{padding-right:0}.wb .wgap{width:28px;height:34px}.wb .wep[aria-current]{width:76px;padding-right:28px}
 }
 @media (pointer:coarse){.wb .ved textarea,.wb .ved input{font-size:16px}}`;

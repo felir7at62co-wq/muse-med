@@ -439,18 +439,19 @@ test('the episode column has numbers only, a plus where a number is missing and 
  assert.match(body([1,2],'u3',2),/<form class="wconfirm wepform" id="wep-edit" popover[^>]*>[\s\S]*?name="episode" value="ep_0000000000000002"><input type="hidden" name="rev" value="5"><input type="hidden" name="op" value="ep-rename"><h3 id="wep-edit-t">第 2 集<\/h3>/);
 });
 
-test('the pen renames the current episode and deletes one that never had a clip, after a separate 确认删除',async()=>{
+test('the pen renames the current episode and deletes one that never had a clip, after a second 确认删除',async()=>{
  const shot1={id:S(1),seconds:5,prompt:'x',assets:[],params:{},rev:1,latest:null};
  const page=(clips,summary={})=>workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',
   project:{id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:1,done:0,making:0,failed:0,seconds:5,...summary}]},
   episode:{id:EP,number:1,title:'新婚夜',rev:9,shots:[shot1]},clips,assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,nameOf:id=>id,now:0});
  const fresh=page([]);
- assert.match(fresh,/<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="新婚夜" autocomplete="off">/);
+ assert.match(fresh,/<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="新婚夜" autocomplete="off" autofocus><p class="wwhy wepask" role="alert" hidden>删除第 1 集和 1 个镜头<button form="wep-del" class="btn sm wepgo">确认删除<\/button><\/p>/,
+  'the question waits inside the popover; its 确认删除 sends the delete form');
  assert.match(fresh,/<button type="button" class="btn sm wepdel" popovertarget="wep-del">删除本集<\/button>/);
  assert.match(fresh,/<form class="wconfirm wepform" id="wep-del" popover[\s\S]*?<input type="hidden" name="op" value="ep-delete"><p class="wwhy" id="wep-del-t" role="alert">删除第 1 集和 1 个镜头<\/p>[\s\S]*?<button class="btn sm wepgo">确认删除<\/button><\/div><\/form>/);
  for(const made of [page([clip(1)]),page([],{failed:1})]){
   assert.match(made,/<button type="button" class="btn sm wepdel" disabled title="出过片的集不能删">删除本集<\/button>/);
-  assert.doesNotMatch(made,/id="wep-del"|ep-delete/);
+  assert.doesNotMatch(made.replace(/<style>[\s\S]*?<\/style>/,''),/id="wep-del"|ep-delete|wepask/);
  }
  const app=await serve();
  try{

@@ -3,6 +3,8 @@
 // and in localStorage, so a live update, another episode or a reload keeps them; a double-click on a handle goes back to the
 // defaults. The handles carry `data-live-keep`, so live updates leave the values this script writes on them alone.
 // Without this script the handles stay hidden and the blocks keep their default widths.
+// It also makes the pen popover's 删除本集 ask in place: the first click shows 确认删除 inside the popover, turns 删除本集 off
+// and moves focus to 取消; closing the popover puts it back (without the script 删除本集 opens 确认删除 as its own popover).
 (()=>{
  'use strict';
  const wb=document.querySelector('.wb');
@@ -78,13 +80,27 @@
   event.preventDefault();
   drag={handle,x:event.clientX,from:{...W},total:cardWidth(handle),low:lows()};
   if(handle.setPointerCapture)try{handle.setPointerCapture(event.pointerId);}catch{/* the pointer already went: moves still reach the document */}
-  handle.focus();wb.setAttribute('data-resizing',handle.dataset.cut);
+  wb.setAttribute('data-resizing',handle.dataset.cut);
  });
  document.addEventListener('pointermove',event=>{if(drag)move(drag.handle.dataset.cut,event.clientX-drag.x,drag.from,drag.total,drag.low);});
  const stop=()=>{if(!drag)return;drag=null;wb.removeAttribute('data-resizing');save();};
  document.addEventListener('pointerup',stop);
  document.addEventListener('pointercancel',stop);
  document.addEventListener('dblclick',event=>{if(handleOf(event.target))reset();});
+ document.addEventListener('click',event=>{
+  const button=event.target&&event.target.closest?event.target.closest('.wepform .wepdel'):null,ask=button?button.form?.querySelector('.wepask'):null;
+  if(!button||button.disabled||!ask)return;
+  event.preventDefault();
+  ask.hidden=false;button.disabled=true;
+  const cancel=button.form.querySelector('.wepcancel');if(cancel)cancel.focus();
+ });
+ // Popover toggles do not bubble; the capture phase still passes the document.
+ document.addEventListener('toggle',event=>{
+  const form=event.target;
+  if(event.newState!=='closed'||!form.classList||!form.classList.contains('wepform'))return;
+  const ask=form.querySelector('.wepask'),button=form.querySelector('.wepdel');
+  if(ask&&!ask.hidden){ask.hidden=true;if(button)button.disabled=false;}
+ },true);
  document.addEventListener('keydown',event=>{
   const handle=handleOf(event.target);
   if(!handle||(event.key!=='ArrowLeft'&&event.key!=='ArrowRight'))return;

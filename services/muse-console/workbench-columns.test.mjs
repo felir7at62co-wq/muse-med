@@ -21,7 +21,7 @@ function page(stored={}){
  const localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,String(value)),removeItem:key=>storage.delete(key)};
  runInNewContext(script,{document,window:{MutationObserver},MutationObserver,localStorage,requestAnimationFrame:fn=>fn(),JSON,Math,Number});
  const fire=(name,event)=>listeners.get(name)({preventDefault(){},button:0,pointerId:1,...event});
- return {wb,vars,handles,storage,card,observers,
+ return {wb,vars,handles,storage,card,observers,fire,
   key:(n,key)=>fire('keydown',{target:handles[n-1],key}),
   drag:(n,from,to)=>{fire('pointerdown',{target:handles[n-1],clientX:from});fire('pointermove',{clientX:to});fire('pointerup',{});},
   dblclick:n=>fire('dblclick',{target:handles[n-1]}),
@@ -72,4 +72,18 @@ test('a double-click goes back to the defaults and forgets the kept widths; a da
  assert.equal(tab.storage.has(KEY),false);
  for(const damaged of ['{','{"a":"x"}','null'])assert.equal(page({[KEY]:damaged}).vars.size,0);
  assert.deepEqual(Object.fromEntries(page({[KEY]:JSON.stringify({a:1,v:9999,r:300})}).vars),{'--wa':'96px','--wv':'520px','--wr':'300px'},'a kept width outside its range is brought back into it');
+});
+
+test('删除本集 asks in place, turns itself off and moves focus to 取消; closing the popover puts it back',()=>{
+ const tab=page(),cancel={focused:false,focus(){this.focused=true;}},ask={hidden:true};
+ const form={classList:{contains:name=>name==='wepform'},querySelector:selector=>({'.wepask':ask,'.wepcancel':cancel,'.wepdel':button})[selector]};
+ const button={disabled:false,form,closest:selector=>selector==='.wepform .wepdel'?button:null};
+ let prevented=false;
+ tab.fire('click',{target:button,preventDefault(){prevented=true;}});
+ assert.deepEqual([prevented,ask.hidden,button.disabled,cancel.focused],[true,false,true,true],'the popover of its own does not open');
+ tab.fire('toggle',{target:form,newState:'closed'});
+ assert.deepEqual([ask.hidden,button.disabled],[true,false]);
+ const made={...button,disabled:true,closest:()=>made};let again=false;
+ tab.fire('click',{target:made,preventDefault(){again=true;}});
+ assert.equal(again,false,'an episode that has had a clip made has nothing to ask');
 });

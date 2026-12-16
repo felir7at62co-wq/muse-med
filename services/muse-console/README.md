@@ -220,7 +220,7 @@ The server and the export job load `generation-observation-reader.mjs` from the 
 
 Run `node --test` in this directory with Node 22.12 or later.
 
-`node fixtures/project-preview.mjs` starts the console on sample data on this machine (`127.0.0.1:47620` unless `PORT` says otherwise); open the address it prints to click through 项目, 资产, 视频生成 and 交付. A picture made on 资产 is answered by a stand-in a few seconds later; nothing reaches the gateway.
+`node fixtures/project-preview.mjs` starts the console on sample data on this machine (`127.0.0.1:47620` unless `PORT` says otherwise); open the address it prints to click through 项目, 资产, 视频生成 and 交付. A picture made on 资产 is answered by a stand-in a few seconds later, and episodes added, renamed or deleted on 视频生成 stay in memory; nothing reaches the gateway.
 
 
 ## Recorded generation status
