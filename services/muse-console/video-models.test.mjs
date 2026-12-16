@@ -18,7 +18,9 @@ test('the video models are the gateway list\'s, in its order, with whether each 
  ]);
  assert.deepEqual(videoModelsOf({}),[]);
  assert.equal(videoModelName(null),'—');
- assert.equal(videoModelName('doubao-seedance-2-5-flash-261115'),'doubao-seedance-2-5-flash-261115','a model with no official name shows its id');
+ assert.equal(videoModelName('doubao-seedance-2-5-flash-261115'),'Seedance 2.5 Flash','fast and flash take the word their id carries');
+ assert.equal(videoModelName('doubao-seedance-2-0-fast-260128'),'Seedance 2.0 Fast');
+ assert.equal(videoModelName('doubao-seedance-3-0-261231'),'doubao-seedance-3-0-261231','a model not in the table shows its id');
 });
 
 test('the list is asked with the viewer\'s own cookie',async()=>{
