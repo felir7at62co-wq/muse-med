@@ -944,7 +944,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,ours?back:base+'/reserve');
  }
 
- // The ADX card on 连接器: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
+ // The ADX section of 数据 → 设置: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
  async function adxConnector(ctx,params){
   const viewer=dataViewer(ctx),apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
   const [credentials,board]=await Promise.all([typeof sources.data.adxCredentials==='function'?apart(sources.data.adxCredentials(viewer)):null,
@@ -1494,10 +1494,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function stationAdminPost(req,res,ctx,path){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   // A cookie line is up to 16 KB and grows when form-encoded; the ADX form also carries a VPN profile and three PEM files (up to 80 KB).
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(path==='/connectors/adx'?8:4)*MAX_FORM_BYTES});
+  const adx=path==='/data/adx'||path==='/connectors/adx';
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(adx?8:4)*MAX_FORM_BYTES});
   const viewer=dataViewer(ctx),origin={origin:config.publicOrigin},back=(query,anchor)=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',...query})+'#'+anchor);
-  if(path==='/connectors/adx'){
-   const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'adx',...query})+'#adx');
+  // `/connectors/adx` is the address the form had on 连接器; a page opened before the move still posts there.
+  if(adx){
+   const here=query=>back({c:'adx',...query},'adx');
    try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??''),
     vpnConfig:String(form.get('vpnConfig')??''),vpnCa:String(form.get('vpnCa')??''),vpnCert:String(form.get('vpnCert')??''),vpnKey:String(form.get('vpnKey')??'')},origin);}
    catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.upstream||error.code)});return;}
@@ -1981,7 +1983,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
-  if((path==='/data/douyin'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/shortdramas'||path==='/data/shortdramas/settings'||path==='/data/shortdramas/probe'||path==='/data/shortdramas/sync'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
+  if((path==='/data/douyin'||path==='/data/adx'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/shortdramas'||path==='/data/shortdramas/settings'||path==='/data/shortdramas/probe'||path==='/data/shortdramas/sync'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
   if((path==='/reserve/add'||path==='/reserve/remove')&&sources.data){await reservePost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
@@ -2189,16 +2191,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(target){res.writeHead(303,{...HEADERS,'referrer-policy':'no-referrer',location:target});res.end();return;}
     send(res,404,messagePage({title:'无法打开成片',text:'文件可能已过期，或者当前账号没有查看权限。',href:base+'/service-status',label:'返回服务状态'}));return;
    }
-   if(path==='/connectors'&&params.get('c')==='shortdramas'&&sources.data){
+   // The ADX and 短剧创作者中心 cards moved from 连接器 to 数据 → 设置; their old links land there.
+   if(path==='/connectors'&&(params.get('c')==='shortdramas'||params.get('c')==='adx')&&sources.data){
     if(!manages(ctx.scope))throw status('administrator_required',403);
     const next=new URLSearchParams(params);next.set('view','settings');
-    redirect(res,base+'/data?'+next+'#shortdramas');return;
+    redirect(res,base+'/data?'+next+'#'+params.get('c'));return;
    }
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
-    // ADX is company-wide and administrators only: its credentials and last collections come from the station, each read on its own.
-    const station=sources.data&&manages(ctx.scope),adx=station?await adxConnector(ctx,params):null;
-    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adx,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
+    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,
+     error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){await tasksPage(res,ctx,params);return;}
    // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).
@@ -2374,10 +2376,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      if(!admin)throw status('administrator_required',403);
      // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
      const apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
-     const [settings,collectors,douyin,lvpaopao,shortdramas]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
-      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx))),shortdramasConnector(ctx,params)]);
-     const said=params.get('c')==='shortdramas'?null:settingsNotice(params);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,shortdramas,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
+     const [settings,collectors,douyin,lvpaopao,adx,shortdramas]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
+      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx))),adxConnector(ctx,params),shortdramasConnector(ctx,params)]);
+     // A form of the ADX or 短剧创作者中心 section says how it went on its own card, not again at the top.
+     const said=params.get('c')==='shortdramas'||params.get('c')==='adx'?null:settingsNotice(params);
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,adx:{...adx,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000},shortdramas,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
     const board=await dataBoardPage(ctx,params);
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...board,reserve:await reserveMarks(ctx,params)})});return;

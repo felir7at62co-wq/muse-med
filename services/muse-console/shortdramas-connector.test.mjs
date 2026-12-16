@@ -97,7 +97,7 @@ test('the card has the write-only Cookie form, the pause switch and the trial re
  assert.match(card(status({manageable:false})),/凭证存储未配置，请联系管理员/);
  assert.doesNotMatch(card(status({manageable:false})),/<textarea/);
  assert.match(card(null),/暂不可用/);assert.doesNotMatch(card(null),/<form/);
- assert.match(card(status(),{focused:true}),/class="card cc wide on"/);
+ assert.match(card(status(),{focused:true}),/<h2 class="st2" id="shortdramas">短剧创作者中心<\/h2><div class="card cc on">/,'a section like 抖音账号 and 绿泡泡采集 on 设置');
 });
 
 test('the trial read shows the count and the top three, and every value passes through escape',()=>{
