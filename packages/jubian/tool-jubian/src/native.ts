@@ -869,7 +869,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
 }, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
-  const key = requireKey(args.idempotency_key)
+  const explicitKey = args.idempotency_key === undefined ? undefined : requireKey(args.idempotency_key)
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const storyboard = await storyboardSnapshot(client, storyboardId)
   const scriptId = positiveInteger(storyboard.scriptId)
@@ -881,6 +881,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     parents.push(await parentAsset(client, assetId))
   }
   const plan = buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents })
+  const key = explicitKey ?? stableSha256({ operation: 'storyboard_select_assets', scriptId, storyboardId, payload: plan.payload })
   const rawConfig = plan.payload.modelConfig
   const config = object(typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig)
   const continuity = args.continuity_storyboard_id === undefined ? undefined

@@ -35,7 +35,8 @@ const batchFilter = z.object({ scriptId: z.number().int().positive().optional(),
   voice: z.boolean(), sceneAndCast: z.boolean(),
   resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
-  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional() })
+  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional(),
+  requestedModelId: z.string().optional() })
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
   grantId: z.string().nullable(), clarify: z.union([z.boolean(), proposalLimit]),
@@ -305,7 +306,7 @@ function command(text: string): Grant | null {
     const ids = listedIds(list.split(/(?:[、,]|\r?\n)\s*(?:提交(?:生成)?分镜卡)?/u), /^#?(\d+)$/u)
     return ids && { kind: 'storyboards', ids }
   }
-  const shot = /^(?:先)?(?:跑|生成)(?:ep)?(\d+)[- ]?p(\d+)$/iu.exec(action)
+  const shot = /^(?:先)?(?:只|仅)?(?:跑|提交生成|提交|生成)\s*(?:ep)?(\d+)[- ]?p(\d+)$/iu.exec(action)
   if (shot) return command(`生成第${shot[1]}集第${shot[2]}镜`)
   const ep = /^(?:无人值守|自动)?\s*(?:直接|只|仅)?(?:生成|提交|制作|做)\s*EP\s*(\d{1,4})(?:\s*[-~至到–—]\s*(?:EP\s*)?(\d{1,4}))?$/iu.exec(action)
   if (ep) {
@@ -624,9 +625,23 @@ function preservesVideoIntent(text: string, active: boolean): boolean {
     || active && (wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause)))
 }
 
+function episodeBatch(text: string) {
+  const order = text.replace(/[。.!！]$/u, '').replace(/^(?:请|帮我)\s*/u, '')
+    .replace(/^((?:EP\d+|第\d+集)\s*)只生成(?=\s*\d+个)/iu, '生成$1')
+  const prefix = /^(?:用\s*([a-z][a-z0-9_.-]{1,80})\s*)?(?:把|将)?(提交生成|提交|生成)?\s*/u
+  const episode = /(?:EP\s*(\d{1,4})(?!\d)|第\s*(\d{1,4})\s*集)\s*的?\s*(?:全部|只|仅)?\s*/u
+  const quantity = /(\d{1,4})\s*(?:张(?:分镜卡|卡片?)|个?(?:视频)?包)\s*(?:校验通过就|全部|都|1起)?(提交生成|提交|生成)?$/u
+  const match = new RegExp(prefix.source + episode.source + quantity.source, 'iu').exec(order)
+  if (!match || Boolean(match[2]) === Boolean(match[6])) return
+  const first = Number(match[3] ?? match[4]), count = Number(match[5])
+  if (!first || !count) return
+  return { count, limit: { kind: 'episodes' as const, first, last: first, pack: null,
+    ...(match[1] ? { requestedModelId: match[1].toLowerCase() } : {}) } }
+}
+
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 19,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 20,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -683,7 +698,9 @@ export const paidVideoIntent = {
     const order = text.replace(/^(?:(?:请|麻烦)你?\s*)?(?:(?:现在|直接|帮我)\s*)?(?:把|将)?(?:刚刚?|已经?)?/u, '')
     const counted = /^(?:(?:改|修改|修|准备|选|预览)好的[这那]?|[这那])\s*(\d+)\s*张(?:分镜卡|卡片?)(?:1起|都|全部)?(?:提交(?:生成)?(?:视频|成片)?|生成(?:视频|成片))吧?[。.!！]?$/u
       .exec(order)
-    const countToReview = counted && Number(counted[1]) > 0 && Number.isSafeInteger(Number(counted[1])) ? Number(counted[1]) : null
+    const batch = episodeBatch(text)
+    const quantity = Number(counted?.[1])
+    const countToReview = batch?.count ?? (quantity > 0 && Number.isSafeInteger(quantity) ? quantity : null)
     const scope = ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null
     return { ...state, human: true, grant: scope, interrupted: !scope && state.grant !== null,
       projectId: brief?.projectId ?? null, excluded: [], retainBoundGrant: false,
@@ -691,7 +708,7 @@ export const paidVideoIntent = {
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
       clarify: resume !== undefined && !scope
         ? { kind: 'episodes', first: resume, last: resume, pack: null, continuation: true }
-        : !scope && (filteredProposal(text) ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true))) }
+        : !scope && (batch?.limit ?? filteredProposal(text) ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true))) }
   },
 } satisfies ProjectionDefinition<'jubianPaidVideoIntent', State>
 
@@ -706,6 +723,8 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
  * @returns Whether project and any independently read episodes agree.
  */
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
+  if (typeof state.clarify === 'object' && state.clarify.requestedModelId
+    && target.model?.modelId !== state.clarify.requestedModelId) return false
   const filter = typeof state.clarify === 'object' && state.clarify.filtered
   if (filter && (!target.model || filter.scriptId !== undefined && filter.scriptId !== target.scriptId
     || filter.modelId !== undefined
@@ -1172,6 +1191,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   const ask = async () => {
     const cost = (cents: number) => `¥${(cents / 100).toFixed(2)}`
     const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? `第${item.episode}集` : '集号未登记'}，`
+      + (item.pack ? `P${item.pack}，` : '') + (item.model ? `${item.model.modelId}/${item.model.resolution}，` : '')
       + (item.estimatedCents === undefined ? '费用待定' : `预估 ${cost(item.estimatedCents)}`) + '）').join('、')
     const total = targets.reduce((sum, item) => sum + (item.estimatedCents ?? NaN), 0)
     const estimate = Number.isSafeInteger(total) ? `预估合计 ${cost(total)}` : '总费用待定'

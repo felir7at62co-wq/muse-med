@@ -116,7 +116,7 @@ export function canProposeVideoBatch(instruction: string): boolean {
   if (instruction.length > 4096) return false
   const order = instruction.trim().replace(/[。.!！]$/u, '')
   const text = trialRequest(order)
-  if (/\d+\s*张|\d+\s*-\s*\d+(?!\d)(?!\s*集)/u.test(text)) return false
+  if (/\d+\s*(?:张|个?\s*(?:视频)?包)|(?:^|[^a-z])p\s*\d+|\d+\s*-\s*\d+(?!\d)(?!\s*集)/iu.test(text)) return false
   if (!text || /[?？“”"'‘’「」<>《》￥¥$`]|示例|引用|假如|假设|如果|等我|预算|报价|费用|元|预览|暂停|取消|停止|等确认/u.test(text)) return false
   if (/不|别|勿|禁止|手动|自己|改卡|绑定|更新|只读|查单|分镜卡|第\d+\s*(?:镜|包)|[零〇一二两三四五六七八九十百千]+集/u.test(text)) return false
   if (/没决定|未决定|没确认|未确认|仅供|只想看|免费|(?:等|待).{0,6}(?:同意|批准)|下单前/u.test(text)) return false

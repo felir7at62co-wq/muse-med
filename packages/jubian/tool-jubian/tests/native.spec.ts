@@ -370,6 +370,16 @@ describe('selection-only save', () => {
     expect(putCalls(provider)).toHaveLength(1)
     expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
   })
+  it('derives a repeatable free selection key without authorizing generation', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
+      storyboard: { ...STORYBOARD, storyboardMaterialList: [MATERIALS[1]!, MATERIALS[0]!] } }
+    const input = { storyboard_id: 916953, selections }
+    expect(await selectAssetsMethod(clientFor(provider), ledger, input)).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(await selectAssetsMethod(clientFor(provider), ledger, input)).toMatchObject({ status: 'already_applied' })
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
+  })
+
   it('refuses an empty serialized selection before any PUT', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     await expect(selectAssetsMethod(clientFor(provider), ledger,
@@ -3417,10 +3427,10 @@ describe('select_assets', () => {
     expect(await ledger.find('select-3')).toBeUndefined()
   })
 
-  it('refuses a selection with no key before it reads anything', async () => {
+  it('refuses a selection with an explicitly blank key before it reads anything', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     await expect(selectAssetsMethod(clientFor(provider), ledger, { storyboard_id: 916953,
-      selections })).rejects.toThrow()
+      selections, idempotency_key: ' ' })).rejects.toThrow()
     expect(provider.calls).toHaveLength(0)
   })
 
