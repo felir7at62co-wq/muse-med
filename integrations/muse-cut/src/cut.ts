@@ -34,8 +34,14 @@ export interface Clip extends Span {
   readonly shot?: string
 }
 
-/** A clip to put into the list, with the version that shows it. */
-export interface NewClip { readonly id: string; readonly span: Span; readonly take: Take; readonly shot?: string }
+/**
+ * A clip to put into the list, with the version that shows it. A clip restored from a saved cut also brings the part of the
+ * media it was trimmed to and its level; they are held inside the stretch the version gives it.
+ */
+export interface NewClip {
+  readonly id: string; readonly span: Span; readonly take: Take; readonly shot?: string
+  readonly inMs?: number; readonly outMs?: number; readonly volume?: number
+}
 
 /** The shortest clip a trim or split leaves behind. */
 export const MIN_CLIP_MS = 100
@@ -70,9 +76,12 @@ export function covers(take: Span, span: Span): boolean {
   return take.video === span.video && take.from <= span.from + 1 && take.to >= span.to - 1
 }
 
-function rowOf({ id, span, take, shot }: NewClip): Row {
+function rowOf({ id, span, take, shot, inMs, outMs, volume }: NewClip): Row {
   const [lo, hi] = rangeOf(take, span)
-  const row: Row = { id, video: span.video, from: span.from, to: span.to, take: take.key, source: take.source, lo, hi, inMs: lo, outMs: hi, volume: 1, volumeBeforeMute: 1, trims: {} }
+  const start = inMs === undefined || !Number.isFinite(inMs) ? lo : Math.max(lo, Math.min(Math.round(inMs), hi - Math.min(MIN_CLIP_MS, hi - lo)))
+  const end = outMs === undefined || !Number.isFinite(outMs) ? hi : Math.max(start + Math.min(MIN_CLIP_MS, hi - start), Math.min(Math.round(outMs), hi))
+  const level = volume === undefined || !Number.isFinite(volume) || volume < 0 ? 1 : volume
+  const row: Row = { id, video: span.video, from: span.from, to: span.to, take: take.key, source: take.source, lo, hi, inMs: start, outMs: end, volume: level, volumeBeforeMute: level > 0 ? level : 1, trims: {} }
   return shot === undefined ? row : { ...row, shot }
 }
 
@@ -168,6 +177,39 @@ export class Cut {
     this.#past = this.#past.map(append)
     this.#future = this.#future.map(append)
     if (this.#base !== undefined) this.#base = append(this.#base)
+  }
+
+  /**
+   * Show the clips that use one version in another, without an undo step: a placeholder whose video has arrived, or a version
+   * chosen somewhere else. Each clip shows the whole stretch the new version gives it; undo and redo keep the change. The same
+   * version from another file (a version that played through a preview and is now a file of the project) keeps the trim, at the
+   * same place in the picture.
+   * @param key - The key of the version the clips use now.
+   * @param take - The version they use from now on; it has to show the stretch of each clip.
+   * @param only - Only these clips, when given.
+   * @returns The ids of the clips that changed.
+   */
+  retake(key: string, take: Take, only?: ReadonlySet<string>): string[] {
+    const changed = new Set<string>()
+    const swap = (rows: Rows): Rows => rows.map((row) => {
+      if (row.take !== key || (only !== undefined && !only.has(row.id)) || !covers(take, row)) return row
+      const [lo, hi] = rangeOf(take, row)
+      if (key === take.key) {
+        if (row.source === take.source && row.lo === lo && row.hi === hi) return row
+        changed.add(row.id)
+        const scale = (hi - lo) / Math.max(1, row.hi - row.lo)
+        const inMs = Math.min(hi - 1, Math.max(lo, Math.round(lo + (row.inMs - row.lo) * scale)))
+        const outMs = Math.max(inMs + 1, Math.min(hi, Math.round(lo + (row.outMs - row.lo) * scale)))
+        return { ...row, source: take.source, lo, hi, inMs, outMs }
+      }
+      changed.add(row.id)
+      return { ...row, take: take.key, source: take.source, lo, hi, inMs: lo, outMs: hi, trims: {} }
+    })
+    this.#present = swap(this.#present)
+    this.#past = this.#past.map(swap)
+    this.#future = this.#future.map(swap)
+    if (this.#base !== undefined) this.#base = swap(this.#base)
+    return [...changed]
   }
 
   /**
