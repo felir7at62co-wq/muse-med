@@ -1,5 +1,5 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -13,6 +13,7 @@ import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts
 import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
+import { workClock } from '../src/production-queue.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
 import type { CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { setup, textResponse } from './fixture.ts'
@@ -90,6 +91,125 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
+  it.each(['disabled', 'new instruction'])('holds queued stages on %s without starting work', async (scenario) => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const test = await fixture({ maxWorkers: 1 }, reporting('completed', 'ok'))
+    const worker = await test.makeAgent('queued-stage')
+    const held = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'export',
+      run: () => ({ done: held.promise, cancel() { held.resolve({ status: 'killed' }) } }) })
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请启动一次无人值守制作。' }] }))
+    await test.main.whenIdle()
+    const stage = { ...request, sessionId: worker.id, production: { episode: 1, stage: 'check' as const, unit: 'caption', after: [] } }
+    const task = await test.service.dispatch(test.main, stage)
+    expect(latest(task).status).toBe('dispatching')
+    if (scenario === 'disabled') vi.stubEnv('MUSE_UNATTENDED_QUEUE', '0')
+    else {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停制作' }] }))
+      await test.main.whenIdle()
+    }
+    held.resolve({ status: 'completed' })
+    await test.ctx.jobs.wait(job, 15000, worker.id)
+    const stopped = await waitTask(test, row => row.id === task.id && latest(row).status === 'blocked')
+    expect(latest(stopped).issue).toContain(scenario === 'disabled' ? '未启用' : '指令已变更')
+    expect(await forwarded(test, worker.id)).toHaveLength(0)
+  })
+
+  it('runs ready stages while another episode waits, reuses valid outputs and invalidates only affected descendants', async () => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const release = Promise.withResolvers<boolean>()
+    const started: string[] = []
+    const steps = new Map<string, number>()
+    const script: Script = Array.from({ length: 80 }, () => (options) => {
+      const source = options.messages.findLast(message => message.role === 'user'
+        && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')?.source
+      if (source?.kind !== 'muse-coordination') return textResponse('noted')
+      const step = steps.get(source.taskId) ?? 0
+      steps.set(source.taskId, step + 1)
+      if (!step) {
+        started.push(source.taskId)
+        return toolCallResponse('file-' + source.taskId, 'fixture_stage', { id: source.taskId })
+      }
+      if (step === 1) return toolCallResponse('report-' + source.taskId, 'coordinator_report', {
+        task_id: source.taskId, revision: source.revision, outcome: 'completed', summary: 'Ready for review',
+      })
+      return textResponse('done')
+    })
+    const test = await fixture({ maxWorkers: 2 }, script)
+    test.ctx.tools.register(defineTool({ name: 'fixture_stage', description: 'Write an isolated output',
+      parameters: { id: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+      async execute(args, { agent }) {
+        if (started[0] === args.id) await release.promise
+        const path = join(test.root, args.id + '.txt')
+        await writeFile(path, 'receipt')
+        agent?.session.append('deliverables/presented', { turn: 1, callId: ToolCallId('present-' + args.id), files: [{ path }] })
+        return 'done'
+      } }))
+    const job = { ...request, cwd: test.root, production: { episode: 10, stage: 'cloud' as const, unit: 'P1', after: [] } }
+    await expect(test.service.dispatch(test.main, job)).rejects.toThrow('普通任务')
+    test.main.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: '请从主会话派发一个无人值守制作任务，完成第10集到第12集。' }] }))
+    await test.main.whenIdle()
+    const { key, ...args } = job
+    const result = await executeToolFixture(test.ctx, { name: 'coordinator_dispatch', agent: test.main,
+      arguments: { ...args, request_key: key }, callId: ToolCallId('dispatch-stage'), signal: new AbortController().signal })
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+    const first = await test.service.dispatch(test.main, { ...job, key: 'same-stage' })
+    const after = [{ id: first.id, revision: 1 }]
+    const edit = { ...job, key: 'edit', production: { ...job.production, stage: 'edit' as const, after } }
+    const second = await test.service.dispatch(test.main, edit)
+    expect((await test.service.tasks(test.main)).tasks.find(row => row.id === second.id)?.waitingFor).toBe(first.id)
+    const ready = { ...job, key: 'ready', production: { ...job.production, episode: 11, stage: 'check' as const } }
+    const third = await test.service.dispatch(test.main, ready)
+    const settled = (id: string) => waitTask(test, row => row.id === id && latest(row).status === 'completed')
+    try {
+      const done = await settled(third.id)
+      expect(latest(done).production?.calls).toBe(2)
+      expect(latest(done).production?.evidence).toMatch(/^[a-f0-9]{64}$/u)
+      expect(latest(done).production?.ended).toBeGreaterThan(0)
+      const events = (await test.ctx.sessionQuery.readSession(latest(done).sessionId)).events
+      expect(workClock(events.filter(event => event.type === 'tool/result'))).toEqual({ calls: 0, modelStepMs: 0, toolMs: 0 })
+      expect(started).toEqual([first.id, third.id])
+    } finally { release.resolve(true) }
+    await settled(second.id)
+    expect((await test.service.dispatch(test.main, { ...edit, key: 'repeat' })).id).toBe(second.id)
+    await writeFile(join(test.root, first.id + '.txt'), 'changed caption')
+    await expect(test.service.dispatch(test.main, { ...edit, key: 'changed' })).rejects.toThrow('原成果')
+    const candidate = await test.service.dispatch(test.main, { ...job, key: 'candidate',
+      production: { ...job.production, stage: 'candidate', after: [{ id: second.id, revision: 1 }] } })
+    expect(latest(candidate).status).toBe('blocked')
+    expect(latest(candidate).issue).toContain(first.id)
+    expect(await receipts(test, first.id)).toContain('"progress"')
+    await expect(test.service.dispatch(test.main, { ...ready, taskId: candidate.id, key: 'replace',
+      expectedRevision: 1 })).rejects.toThrow('续办时')
+    expect((await test.service.dispatch(test.main, { ...ready, key: 'still-valid' })).id).toBe(third.id)
+    expect(started).toEqual([first.id, third.id, second.id])
+  })
+
+  it('isolates a failed voice stage without automatically reissuing a generation order', async () => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const test = await fixture({ maxWorkers: 1 }, reporting('failed', 'Voice not registered'))
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请启动一次无人值守制作。使用原预览，查原订单。' }] }))
+    await test.main.whenIdle()
+    const job = { ...request, cwd: test.root, production: { episode: 5, stage: 'voice' as const, unit: 'actor', after: [] } }
+    const first = await test.service.dispatch(test.main, job)
+    const failed = await waitTask(test, row => row.id === first.id && latest(row).attention !== undefined)
+    expect(failed.attempts).toHaveLength(1)
+    expect(latest(failed).attention?.reason).toContain('Voice not registered')
+    const dependent = await test.service.dispatch(test.main, { ...job, key: 'downstream',
+      production: { ...job.production, stage: 'cloud', after: [{ id: first.id, revision: 1 }] } })
+    expect(latest(dependent).status).toBe('blocked')
+    expect((await test.service.dispatch(test.main, { ...job, key: 'retry' })).id).toBe(first.id)
+    expect(test.service.list(test.main.id)).toHaveLength(2)
+    const revised = await test.service.dispatch(test.main, { ...job, taskId: first.id, key: 'follow-up', expectedRevision: 1 })
+    expect(latest(revised).revision).toBe(2)
+    await waitTask(test, row => row.id === first.id && latest(row).revision === 2 && latest(row).attention !== undefined)
+  })
+
   it('recognizes the exact trusted first-step inputs before the worker logs them', async () => {
     const test = await fixture({ unattended: false }, reporting('completed', '已处理'))
     const checked: boolean[][] = []
@@ -683,7 +803,12 @@ describe('unattended Main Session', () => {
         await test.main.whenIdle()
       }
       await human(scenario === 'manual task' ? '第10集手动制作，遇到问题问我。' : '请派发一个无人值守制作任务，只做第10集。')
-      const first = await test.service.dispatch(test.main, request)
+      if (scenario === 'owned run') {
+        vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+        onTestFinished(() => { vi.unstubAllEnvs() })
+      }
+      const first = await test.service.dispatch(test.main, scenario === 'owned run'
+        ? { ...request, production: { episode: 10, stage: 'cloud', unit: 'P1', after: [] } } : request)
       const blocked = await waitTask(test, row => row.id === first.id && latest(row).status === 'blocked')
       const sid = latest(blocked).sessionId
       if (scenario === 'newer revision') {
@@ -722,6 +847,7 @@ describe('unattended Main Session', () => {
         const done = await waitTask(test, row => row.id === first.id && latest(row).status === 'completed')
         expect(done.attempts).toHaveLength(1)
         expect(latest(done).sessionId).toBe(sid)
+        expect(latest(done).production?.cloudWaitMs).toBeGreaterThanOrEqual(0)
         expect(await receipts(test, first.id)).toContain('同一次制作完成')
       } else {
         expect(late.data.message.isError).toBe(true)

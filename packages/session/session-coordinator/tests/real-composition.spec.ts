@@ -13,19 +13,20 @@ const profilePackages = [
   '@deepseek-ai/dsh-agent-preset', '@deepseek-ai/dsh-session-coordinator',
 ] as const
 
-it('reconciles direct worker input without replaying its human message through the real profile', {
+it.each([false, true])('reconciles direct input without replay through the real profile (scheduled stage: %s)', {
   timeout: LOADER_SMOKE_TEST_TIMEOUT_MS,
-}, async () => {
+}, async (scheduled) => {
   const patch = fileURLToPath(new URL('./fixtures/reconciliation/reconciliation.patch.yml', import.meta.url))
   const result = await runLoaderSmoke({
     label: 'Muse task reconciliation',
     binScript: fileURLToPath(new URL('../../../../apps/cli/src/bin.ts', import.meta.url)),
     configPath: patch,
     sourceImport: 'tsx/esm',
-    binArgs: ['--profile', 'headless', '--patch', patch, '只改第二集，第三集不要动。保留 current 与 candidate，核对完成后汇报。'],
+    binArgs: ['--profile', 'headless', '--patch', patch,
+      (scheduled ? '请启动一次无人值守制作。' : '') + '只改第二集，第三集不要动。保留 current 与 candidate，核对完成后汇报。'],
     tsconfigPath: fileURLToPath(new URL('../../../../tsconfig.base.json', import.meta.url)),
     tempDirPrefix: 'muse-reconciliation-profile-',
-    env: { DSH_TELEMETRY_DISABLED: '1', DSH_PRIMARY_RUNTIME: '' },
+    env: { DSH_TELEMETRY_DISABLED: '1', DSH_PRIMARY_RUNTIME: '', MUSE_UNATTENDED_QUEUE: scheduled ? '1' : '0' },
     prepare: async (cwd) => {
       // Install the optional profile packages through their real exports in both launch modes.
       const resolve = createRequire(import.meta.url)
