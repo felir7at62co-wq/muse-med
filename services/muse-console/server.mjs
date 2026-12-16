@@ -2298,22 +2298,27 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(view==='shortdramas'){
      const board=params.get('board')??'hongguo_hot';
      if(!isShortdramasBoard(board))throw status('invalid_action',400);
-     const current=Math.min(pageOf(params),4);let snapshot;
+     // A 采集日 is the Beijing date of one stored read of the board; without one the newest read is shown.
+     const current=Math.min(pageOf(params),4),date=params.get('date')||null;let snapshot,periods=null;
+     if(date!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(date))throw status('invalid_action',400);
      try{
       snapshot=typeof sources.data.shortdramasSnapshot==='function'
-       ?await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset:(current-1)*25,limit:25}):{state:'incompatible'};
+       ?await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset:(current-1)*25,limit:25,...date?{date}:{}}):{state:'incompatible'};
      }catch(error){
       if(error?.name!=='SourceError'||error.code!=='incompatible')throw error;
       snapshot={state:'incompatible'};
      }
+     // The board's 采集日 to choose from; a station that keeps no history, or cannot list it now, leaves the choice out.
+     if(typeof sources.data.shortdramasPeriods==='function')try{periods=(await sources.data.shortdramasPeriods(dataViewer(ctx),{board})).periods;}
+     catch(error){if(error?.name!=='SourceError')throw error;}
      if(snapshot.state==='ok'){
       const last=pageAt(current,snapshot.returned,25).number;
       if(last!==current){
-       const next=new URLSearchParams({view:'shortdramas',...board==='hongguo_hot'?{}:{board},...last===1?{}:{page:String(last)}});
+       const next=new URLSearchParams({view:'shortdramas',...board==='hongguo_hot'?{}:{board},...date?{date}:{},...last===1?{}:{page:String(last)}});
        redirect(res,base+'/data?'+next+'#list');return;
       }
      }
-     page(res,ctx,{active:'data',title:'数据榜 · 创作者中心',body:shortdramasBoardBody({base,admin,board,page:current,snapshot})});return;
+     page(res,ctx,{active:'data',title:'数据榜 · 创作者中心',body:shortdramasBoardBody({base,admin,board,page:current,snapshot,periods,date})});return;
     }
     if(view==='adx'){
      const board=await sources.data.adxBoard(dataViewer(ctx)),q=(params.get('q')??'').slice(0,200).trim(),find=q.toLocaleLowerCase();

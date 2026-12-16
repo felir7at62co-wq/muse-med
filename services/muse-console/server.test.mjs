@@ -3874,6 +3874,10 @@ test('shortdramas stored board is member-readable and only an administrator can 
    if(readMode==='missing')delete answer.stale;
    return Response.json(answer);
   }
+  if(u.pathname==='/api/shortdramas/periods'){
+   if(readMode==='old')return Response.json({error:'not found'},{status:404});
+   return Response.json({board,periods:stored.has(board)?[{period:'2026-12-13',observedAt:at,returned:stored.get(board).length}]:[]});
+  }
   if(u.pathname==='/api/admin/shortdramas/sync'){
    const selected=JSON.parse(init.body).board;
    if(syncMode==='risk')return Response.json({reason:'risk-control',error:'private details'},{status:502});
@@ -3904,7 +3908,8 @@ test('shortdramas stored board is member-readable and only an administrator can 
   assert.match(first,/合成作品&lt;1&gt;/);assert.doesNotMatch(first,/合成作品<1>/);assert.match(first,/同步于 2026-12-13 14:00:00/);
   assert.doesNotMatch(first,/同步一次|填写凭证|name="cookie"/);
   const second=await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot&page=2')).text();
-  assert.match(second,/合成作品&lt;26&gt;/);assert.equal(calls.at(-1).offset,25);assert.equal(calls.at(-1).limit,25);
+  assert.match(second,/合成作品&lt;26&gt;/);
+  const read=calls.filter(call=>call.path==='/api/shortdramas/snapshot').at(-1);assert.equal(read.offset,25);assert.equal(read.limit,25);
   stale=true;assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/快照已过期/);
   syncMode='risk';const refused=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
   const failure=await (await app.get('own',refused.headers.get('location'))).text();
@@ -3921,6 +3926,44 @@ test('shortdramas stored board is member-readable and only an administrator can 
  }finally{await app.close();}
 });
 
+
+test('创作者中心 picks a 采集日 from the station\'s history and shows how each work moved since the one before',async()=>{
+ const asked=[],at='2026-12-17T04:00:00.000Z';let kept=true;
+ const row=(rank,previousRank)=>({id:String(rank),rank,title:'合成作品'+rank,genreType:1,metricType:'热度',metricValue:rank,changeType:2,changeAmount:'源站给的',
+  directors:[],writers:[],actors:[],heatTrend:[],companies:[],description:null,...kept?{previousRank}:{}});
+ const moves=[[1,3],[2,2],[3,1],[4,null]];
+ const data=createDataSource({socketPath:'/synthetic',cookieName:'test',fetch:async url=>{throw Error('unexpected route '+new URL(url).pathname);}});
+ Object.assign(data,{health:async()=>({ok:true}),
+  shortdramasSnapshot:async(viewer,query)=>{
+   asked.push(query);
+   if(query.date==='2026-12-01')return {state:'not-synced',board:query.board,offset:query.offset,limit:query.limit};
+   const first=query.date==='2026-12-15';
+   return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,observedAt:at,cachedAt:at,fromCache:true,stale:false,
+    returned:4,requested:100,offset:0,...kept?{period:query.date??'2026-12-17',previousPeriod:first?null:'2026-12-16'}:{},items:moves.map(([rank,before])=>row(rank,first?null:before))};
+  },
+  shortdramasPeriods:async(viewer,{board})=>({board,periods:['2026-12-17','2026-12-16','2026-12-15'].map(period=>({period,observedAt:at,returned:4}))})});
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ const work=(page,rank,cell)=>assert.match(page,new RegExp(`合成作品${rank}</b>(?:(?!合成作品)[^])*?${cell}`));
+ try{
+  const newest=await (await app.get('d','/console/data?view=shortdramas')).text();
+  assert.equal('date' in asked.at(-1),false,'the newest read is asked for without a date');
+  assert.match(newest,/<span class="note">采集日<\/span><select name="date" aria-label="采集日"><option value="" selected>12-17<\/option><option value="2026-12-16">12-16<\/option><option value="2026-12-15">12-15<\/option><\/select>/);
+  assert.match(newest,/<span>变化 <small class="note">比 12-16<\/small><\/span>/);
+  work(newest,1,'<span class="up">↑ 2</span>');work(newest,2,'<span class="note">—</span>');work(newest,3,'<span class="down">↓ 2</span>');work(newest,4,'<span class="fresh">新上榜</span>');
+  assert.doesNotMatch(newest,/源站给的/,'变化 is our own count, not the source\'s');
+  const first=await (await app.get('d','/console/data?view=shortdramas&date=2026-12-15')).text();
+  assert.equal(asked.at(-1).date,'2026-12-15');
+  assert.match(first,/<option value="2026-12-15" selected>12-15<\/option>/);
+  assert.doesNotMatch(first,/新上榜|比 12-|↑|↓/,'the first 采集日 has nothing to compare with');
+  assert.match(first,/href="\/console\/data\?view=shortdramas&amp;board=douyin_hot"/,'another board opens on its own newest read');
+  const missing=await (await app.get('d','/console/data?view=shortdramas&date=2026-12-01')).text();
+  assert.match(missing,/这个采集日没有这张榜/);assert.match(missing,/<select name="date" aria-label="采集日">/);
+  assert.equal((await app.get('d','/console/data?view=shortdramas&date=12-01')).status,400);
+  kept=false;delete data.shortdramasPeriods;
+  const old=await (await app.get('d','/console/data?view=shortdramas')).text();
+  assert.doesNotMatch(old,/采集日/);work(old,1,'<span>源站给的</span>');
+ }finally{await app.close();}
+});
 
 test('shortdramas concurrent clicks for the same board start only one sync',async()=>{
  let release,entered;const started=new Promise(resolve=>{entered=resolve;}),calls=[];
