@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
 import { tmpdir } from 'node:os'
@@ -142,7 +143,7 @@ describe('upload_reference', () => {
       .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
   })
 
-  it.each(['injected', 'default'])('uploads a measured short PCM voice file with %s transport and clock', async (mode) => {
+  it.each(['injected', 'default', 'approved'])('uploads a measured short PCM voice file with %s transport and clock', async (mode) => {
     const wave = Buffer.alloc(44 + 32000)
     wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8)
     wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22)
@@ -150,6 +151,26 @@ describe('upload_reference', () => {
     wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36)
     wave.writeUInt32LE(32000, 40)
     const stub = transport()
+    if (mode === 'approved') {
+      const digest = createHash('sha256').update(wave).digest('hex').toUpperCase()
+      const send = async (content: Buffer) => uploadAudioReferenceMethod(fixtureHistoryClient(),
+        { audio_path: await file('renamed.wav', content) }, { fetch: stub.fetch })
+      try {
+        vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', digest)
+        vi.stubEnv('MUSE_HELD_MEDIA_SHA256', digest)
+        await expect(send(wave)).rejects.toThrow('未上传')
+        vi.stubEnv('MUSE_HELD_MEDIA_SHA256', undefined)
+        await expect(send(Buffer.from(wave).fill(1, 44))).rejects.toThrow('未上传')
+        vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', digest + ',invalid')
+        await expect(send(wave)).rejects.toThrow('未上传')
+        expect(stub.bundleLoads).toBe(0)
+        expect(stub.uploads).toHaveLength(0)
+        vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', digest)
+        await expect(send(wave)).resolves.toMatchObject({ duration_verified: true })
+        expect(stub.uploads).toHaveLength(1)
+      } finally { vi.unstubAllEnvs() }
+      return
+    }
     const global = vi.spyOn(globalThis, 'fetch').mockImplementation(stub.fetch)
     const result = await uploadAudioReferenceMethod(fixtureHistoryClient(), { audio_path: await file('voice.wav', wave) },
       mode === 'injected' ? { fetch: stub.fetch, now: () => new Date('2026-09-20T10:11:12Z') } : {})
