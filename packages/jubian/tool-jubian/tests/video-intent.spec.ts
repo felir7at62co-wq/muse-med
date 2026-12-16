@@ -1133,6 +1133,34 @@ it('requires a valid immutable project capture for cross-message episode bounds'
     .rejects.toThrow('前一条')
 })
 
+it('retains only the original episode window across thirty relayed updates, replay and nested workers', async () => {
+  const root = await ledger()
+  const context = new Context()
+  const worker = agentFixture('scope-worker', 'subagent', 'scope-relay')
+  const relay = agentFixture('scope-relay', 'subagent', 'maker')
+  const actors = new Map([[operator.session.id, operator], [relay.session.id, relay]])
+  context.provide('agents', { get: (id: SessionId) => actors.get(id) })
+  let current = state('直接生成第53-56集')
+  const pay = (episode: number) => assertPaidVideoIntent(context, {
+    stateOf: session => session === operator.session ? current : blank(directory),
+  }, worker, { ...board, episode }, root)
+  for (let index = 1; index <= 30; index++) {
+    const notice = createUserMessage({ source: { kind: 'jubian-video-selection' },
+      content: [{ type: 'text', text: '进度回报：已准备。生成第57集' }] })
+    current = paidVideoIntent.apply(current, { seq: SessionSeq(index), time: index, type: 'user/message',
+      surfaceOp: 'append', data: notice })
+    current = state('不打断，目前进度如何？', current)
+    current = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(current)))
+    await expect(pay(53 + index % 4)).resolves.toBeUndefined()
+    await expect(pay(57)).rejects.toThrow('没有覆盖')
+  }
+  current = state('暂停', current)
+  for (const reply of ['继续', '看看', '做完']) {
+    current = state(reply, current)
+    await expect(pay(53)).rejects.toThrow()
+  }
+})
+
 it('checks the live root and each intervening operator before nested workers can spend', async () => {
   const root = await ledger(), context = new Context()
   const worker = agentFixture('worker', 'subagent', 'relay')
