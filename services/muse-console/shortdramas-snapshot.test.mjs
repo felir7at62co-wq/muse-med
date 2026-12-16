@@ -43,6 +43,46 @@ test('snapshot validates pagination and refuses incomplete or malformed rows',as
  }
 });
 
+test('a stored day carries its period and each work its previous rank, and a requested day must be answered by that day',async()=>{
+ let payload=snapshot({period:'2026-12-13',previousPeriod:'2026-12-12',items:[{...row(),previousRank:3}]});const urls=[];
+ const data=source(async url=>{urls.push(new URL(url));return Response.json(payload);});
+ const latest=await data.shortdramasSnapshot(viewer,{});
+ assert.equal(latest.period,'2026-12-13');assert.equal(latest.previousPeriod,'2026-12-12');assert.equal(latest.items[0].previousRank,3);
+ assert.equal(urls[0].searchParams.has('date'),false);
+ assert.equal((await data.shortdramasSnapshot(viewer,{date:'2026-12-13'})).period,'2026-12-13');assert.equal(urls[1].searchParams.get('date'),'2026-12-13');
+ for(const other of [snapshot(),snapshot({period:'2026-12-12',previousPeriod:null})]){
+  payload=other;await assert.rejects(data.shortdramasSnapshot(viewer,{date:'2026-12-13'}),{code:'incompatible'});
+ }
+ for(const invalid of [snapshot({period:'20261213',previousPeriod:null}),snapshot({period:'2026-12-13',previousPeriod:'2026-12-14'}),snapshot({period:'2026-12-13'}),
+  snapshot({period:'2026-12-13',previousPeriod:null,items:[{...row(),previousRank:0}]})]){
+  payload=invalid;await assert.rejects(data.shortdramasSnapshot(viewer,{}),{code:'incompatible'});
+ }
+ payload=snapshot();const old=await data.shortdramasSnapshot(viewer,{});
+ assert.equal('period' in old,false);assert.equal('previousRank' in old.items[0],false);
+ const before=urls.length;
+ for(const date of ['2026-13-01','20261213',1])await assert.rejects(data.shortdramasSnapshot(viewer,{date}),{code:'invalid'});
+ assert.equal(urls.length,before);
+});
+
+test('a missing day is not-synced and names the day',async()=>{
+ const data=source(async()=>Response.json({error:'这一天没有采集',reason:'not-synced'},{status:404}));
+ assert.deepEqual(await data.shortdramasSnapshot(viewer,{date:'2026-12-01'}),{state:'not-synced',board:'hongguo_hot',offset:0,limit:25,date:'2026-12-01'});
+});
+
+test('periods lists stored days newest first and refuses an old station or a malformed list',async()=>{
+ let mode='ok';const urls=[];const data=source(async url=>{urls.push(new URL(url));
+  if(mode==='old')return Response.json({error:'not found'},{status:404});
+  if(mode==='order')return Response.json({board:'douyin_hot',periods:[{period:'2026-12-12',observedAt:at,returned:1},{period:'2026-12-13',observedAt:at,returned:1}]});
+  if(mode==='board')return Response.json({board:'hongguo_hot',periods:[]});
+  return Response.json({board:'douyin_hot',periods:[{period:'2026-12-13',observedAt:at,returned:100,extra:'不输出'},{period:'2026-12-12',observedAt:at,returned:99}]});
+ });
+ assert.deepEqual(await data.shortdramasPeriods(viewer,{board:'douyin_hot'}),
+  {board:'douyin_hot',periods:[{period:'2026-12-13',observedAt:at,returned:100},{period:'2026-12-12',observedAt:at,returned:99}]});
+ assert.equal(urls[0].pathname,'/api/shortdramas/periods');assert.equal(urls[0].searchParams.get('board'),'douyin_hot');
+ for(mode of ['old','order','board'])await assert.rejects(data.shortdramasPeriods(viewer,{board:'douyin_hot'}),{code:'incompatible'});
+ const before=urls.length;await assert.rejects(data.shortdramasPeriods(viewer,{board:'other'}),{code:'invalid'});assert.equal(urls.length,before);
+});
+
 test('explicit sync sends exactly one supported board and preserves fixed failure reasons',async()=>{
  let mode='ok';const calls=[];const data=source(async(url,init)=>{calls.push({url:new URL(url),init});
   if(mode==='risk')return Response.json({error:'source detail must not appear',reason:'risk-control'},{status:502});

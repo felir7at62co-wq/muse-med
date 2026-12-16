@@ -1,10 +1,10 @@
 /** What the routes use: the stored login, the connector state and the paced read of a ranking, behind one object. */
 import { SHORTDRAMAS_ORIGIN, SHORTDRAMAS_SOURCE, type ShortdramasAdminStatus, type ShortdramasBoard, type ShortdramasItem, type ShortdramasLastRead,
-  type ShortdramasMemberStatus, type ShortdramasProbeResult, type ShortdramasRanking, type ShortdramasReason } from '../../shared/shortdramas.ts';
+  type ShortdramasMemberStatus, type ShortdramasPeriods, type ShortdramasProbeResult, type ShortdramasRanking, type ShortdramasReason } from '../../shared/shortdramas.ts';
 import type { ShortdramasClient, RequestGate } from './client.ts';
 import type { ShortdramasCredentials } from './credentials.ts';
 import { ShortdramasReadError } from './parse.ts';
-import type { ShortdramasSnapshot, ShortdramasStore } from './store.ts';
+import { beijingDay, type ShortdramasSnapshot, type ShortdramasStore, type ShortdramasStoredReading } from './store.ts';
 
 /** A ranking reading with the time it was taken. */
 type Reading = ShortdramasSnapshot;
@@ -65,14 +65,35 @@ export class ShortdramasService {
   }
 
   /**
-   * A page of the last saved ranking, without contacting the source, or null if it has never been synced.
+   * A page of a saved ranking, without contacting the source: the last one, or the reading of one Beijing day.
+   * Each work carries its rank on the latest earlier stored day.
+   * @param period - A Beijing day `YYYY-MM-DD`; omitted means the last saved ranking.
+   * @returns The page, or null when the board has never been synced or has no reading that day.
    */
-  async ranking(board: ShortdramasBoard, offset: number, limit: number): Promise<ShortdramasRanking | null> {
-    const reading = await this.store.snapshot(board);
+  async ranking(board: ShortdramasBoard, offset: number, limit: number, period?: string): Promise<ShortdramasRanking | null> {
+    let reading: ShortdramasStoredReading | null;
+    if (period === undefined) {
+      const latest = await this.store.snapshot(board);
+      reading = latest && { ...latest, period: beijingDay(Date.parse(latest.observedAt)) };
+    } else reading = await this.store.reading(board, period);
     if (!reading) return null;
+    const previous = await this.store.readingBefore(board, reading.period);
+    const byId = new Map<string, number>(), byTitle = new Map<string, number>();
+    for (const item of previous?.items ?? []) {
+      if (item.id !== null && !byId.has(item.id)) byId.set(item.id, item.rank);
+      if (!byTitle.has(item.title)) byTitle.set(item.title, item.rank);
+    }
     const age = this.now() - Date.parse(reading.observedAt);
-    return { source: SHORTDRAMAS_SOURCE, sourceUrl: `${SHORTDRAMAS_ORIGIN}/`, board, observedAt: reading.observedAt, cachedAt: reading.observedAt, fromCache: true,
-      stale: age < 0 || age >= this.cacheMs, returned: reading.items.length, requested: 100, offset, items: reading.items.slice(offset, offset + limit) };
+    return { source: SHORTDRAMAS_SOURCE, sourceUrl: `${SHORTDRAMAS_ORIGIN}/`, board, period: reading.period, previousPeriod: previous?.period ?? null,
+      observedAt: reading.observedAt, cachedAt: reading.observedAt, fromCache: true,
+      stale: age < 0 || age >= this.cacheMs, returned: reading.items.length, requested: 100, offset,
+      items: reading.items.slice(offset, offset + limit).map(item => ({ ...item,
+        previousRank: previous === null ? null : (item.id === null ? byTitle.get(item.title) : byId.get(item.id)) ?? null })) };
+  }
+
+  /** The Beijing days with a stored reading of one board, newest first. */
+  async periods(board: ShortdramasBoard): Promise<ShortdramasPeriods> {
+    return { board, periods: await this.store.periods(board) };
   }
 
   /** Fetches and stores one ranking for an administrator; a failed or paused read keeps the last success. */

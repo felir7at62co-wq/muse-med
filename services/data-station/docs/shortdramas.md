@@ -16,6 +16,7 @@
 - 一次只发一个请求（进程内串行），上一个请求结束到下一个开始至少隔 `MUSE_DATA_SHORTDRAMAS_GAP_MS`（默认并且不低于 2000 毫秒）。
 - 每个北京日最多 `MUSE_DATA_SHORTDRAMAS_DAILY_LIMIT` 次（默认 500），计数存在库里，重启不清零；试读也算。
 - 管理员每次显式同步一张榜，成功后按来源和榜保存完整结果，重启后仍可读取；同一张榜的并发同步共用一次请求。
+- 每次成功还按北京日期另存一份历史（表 `shortdramas_history`，按来源、榜、日期一行），同一天读了几次只留最后一次；失败和暂停不进历史。升级前已存的最后结果在启动时记为它那一天的历史。
 - `MUSE_DATA_SHORTDRAMAS_CACHE_MINUTES` 是新鲜度阈值（默认 30 分钟），不触发同步。超龄或当前时钟早于采集时间时仍返回最后成功结果并标记 `stale: true`。
 - 管理员暂停、凭据过期或同步失败时保留最后成功结果；暂停发生在请求进行中时也不会保存该请求的结果。成员查询始终不读取凭据或访问来源。
 - 来源的 64 位作品编号按字符串保留。
@@ -56,7 +57,8 @@
 | 路由 | 返回 |
 |---|---|
 | `GET /api/shortdramas/status` | `{configured, paused, lastRead, budget}` |
-| `GET /api/shortdramas/snapshot?board=&offset=&limit=` | `{source, sourceUrl, board, observedAt, cachedAt, fromCache: true, stale, returned, requested: 100, offset, items}`；`board` 为 `hongguo_hot`（默认）、`hongguo_rating`、`hongguo_upcoming`、`douyin_hot`；`offset` 0–99，`limit` 1–25（默认 10）。尚未成功同步返回 404 和 `reason: 'not-synced'`，已存数据不能安全读取返回 503 和 `reason: 'snapshot-unavailable'` |
+| `GET /api/shortdramas/snapshot?board=&offset=&limit=&date=` | `{source, sourceUrl, board, period, previousPeriod, observedAt, cachedAt, fromCache: true, stale, returned, requested: 100, offset, items}`；`board` 为 `hongguo_hot`（默认）、`hongguo_rating`、`hongguo_upcoming`、`douyin_hot`；`offset` 0–99，`limit` 1–25（默认 10）。尚未成功同步返回 404 和 `reason: 'not-synced'`，已存数据不能安全读取返回 503 和 `reason: 'snapshot-unavailable'` 带 `date`（北京日期 `YYYY-MM-DD`）读那一天存的历史，那天没有返回 404 和 `reason: 'not-synced'`；不带是最后一次成功结果。`period` 是这份榜的北京日期，`previousPeriod` 是更早一天有历史的日期（没有为 null）；每条多一个 `previousRank`：按作品编号（没有编号按剧名）对上的、`previousPeriod` 那天的名次，那天不在榜上或没有更早一天为 null。 |
+| `GET /api/shortdramas/periods?board=` | `{board, periods: [{period, observedAt, returned}]}`：这张榜有历史的北京日期，新的在前，最多 400 个；已存数据不能安全读取返回 503 和 `reason: 'snapshot-unavailable'` |
 | `GET /api/shortdramas/ranking?board=&offset=&limit=` | 兼容旧路径，只查与 `snapshot` 相同的已存结果，保留原成功字段并增加 `stale`；永不触发来源请求 |
 
 `observedAt` 是数据站从来源读到这张榜的时间，`cachedAt` 与它相同；`returned` 是整张榜条数，`items` 是 `offset` 开始的一页。`stale` 为真时仍是最后成功结果，不代表来源现在的内容。
@@ -75,6 +77,6 @@
 
 The station stores the last successful Short Drama Creator Center ranking separately for each of its four boards. An administrator explicitly syncs one board through `POST /api/admin/shortdramas/sync` with `{board}`. A supervised probe is separate and never saves a ranking. The desktop Muse proxy exposes neither administrator action nor credentials.
 
-Members read `GET /api/shortdramas/snapshot?board=&offset=&limit=` without accessing the source account. A success retains the ranking fields, sets `fromCache` to true and `cachedAt` to `observedAt`, and adds `stale`. A missing board returns 404 with `reason: 'not-synced'`; an invalid or unreadable snapshot returns 503 with `reason: 'snapshot-unavailable'`. Paused, expired or failed syncs preserve the last success. The legacy `ranking` route on this version reads the same saved data and never fetches the source.
+Members read `GET /api/shortdramas/snapshot?board=&offset=&limit=&date=` without accessing the source account. Each success is also kept as the reading of its Beijing day (`period`); a day keeps its last success, and `date` reads a stored day. `previousPeriod` names the latest earlier stored day, and each item's `previousRank` is its rank that day, matched by book id or, without one, by title. `GET /api/shortdramas/periods?board=` lists the stored days, newest first. A success retains the ranking fields, sets `fromCache` to true and `cachedAt` to `observedAt`, and adds `stale`. A missing board returns 404 with `reason: 'not-synced'`; an invalid or unreadable snapshot returns 503 with `reason: 'snapshot-unavailable'`. Paused, expired or failed syncs preserve the last success. The legacy `ranking` route on this version reads the same saved data and never fetches the source.
 
 Older stations may not implement `snapshot`, and their `ranking` route may still access the source account. Consumers must report the data unavailable when `snapshot` returns an old-station 404 or omits required fields, including `stale`; they must not fall back to `ranking`. In-memory rankings from the old process are not migrated, so an administrator must explicitly sync each required board after upgrade.

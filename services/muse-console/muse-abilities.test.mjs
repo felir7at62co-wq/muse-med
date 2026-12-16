@@ -1073,13 +1073,13 @@ test('shortdramas ability reads only the chosen stored snapshot and preserves ex
  const fixture=await readFixture();
  try{
   const calls=[],at='2026-12-13T06:00:00.000Z';let mode='ok';
-  const row=(rank,title)=>({id:String(rank),rank,title,genreType:1,metricType:'热度',metricValue:10,changeType:null,changeAmount:null,description:'不向模型输出'});
+  const row=(rank,title)=>({id:String(rank),rank,title,genreType:1,metricType:'热度',metricValue:10,changeType:null,changeAmount:null,previousRank:rank===1?null:1,description:'不向模型输出'});
   const data={shortdramasSnapshot:async(viewer,query)=>{
    calls.push({viewer,query});
    if(mode==='none')return {state:'not-synced',...query};
    if(mode==='old')throw new SourceError('incompatible',404);
-   return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,observedAt:at,cachedAt:at,fromCache:true,
-    stale:true,returned:2,requested:100,offset:query.offset,items:[row(1,'考题剧'),row(2,'其他合成剧')]};
+   return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,period:query.date??'2026-12-13',previousPeriod:'2026-12-11',
+    observedAt:at,cachedAt:at,fromCache:true,stale:true,returned:2,requested:100,offset:query.offset,items:[row(1,'考题剧'),row(2,'其他合成剧')]};
   }};
   const owner={...fixture.contextOfViewer('u0'),sources:{data}};
   addExam(owner,{category:'exam',hide:'script',names:'考题剧',works:''});
@@ -1089,6 +1089,9 @@ test('shortdramas ability reads only the chosen stored snapshot and preserves ex
   const first=await ability.run(member,{});
   assert.deepEqual(calls[0].query,{board:'hongguo_hot',offset:0,limit:10});assert.equal(calls[0].viewer.account,'u3');
   assert.equal(first.stale,true);assert.deepEqual(first.items.map(item=>item.title),['其他合成剧']);
+  assert.equal(first.period,'2026-12-13');assert.equal(first.previousPeriod,'2026-12-11');assert.equal(first.items[0].previousRank,1);
+  assert.equal((await ability.run(member,{date:'2026-12-11'})).period,'2026-12-11');assert.deepEqual(calls.at(-1).query,{board:'hongguo_hot',offset:0,limit:10,date:'2026-12-11'});
+  for(const date of ['2026-12-1','20261211',11]){const count=calls.length;await assert.rejects(()=>ability.run(member,{date}),error=>error.code==='invalid');assert.equal(calls.length,count);}
   assert.doesNotMatch(JSON.stringify(first),/不向模型输出/);
   await ability.run(member,{board:'douyin_hot',offset:25,limit:25});
   assert.deepEqual(calls.at(-1).query,{board:'douyin_hot',offset:25,limit:25});
@@ -1136,6 +1139,7 @@ test('data.adx reads the last complete ADX board, and an outside agent reading i
   assert.deepEqual(viaAgent.value.result,first);assert.equal(asked.at(-1),'u3');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'adx',args:{limit:51}})).value.code,'invalid_request');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'shortdramas',args:{board:'other'}})).value.code,'invalid_request');
+  assert.equal((await post('/v1/station/board',{...envelope,tool:'shortdramas',args:{date:'2026-12-1'}})).value.code,'invalid_request');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'reserve',args:{}})).status,404);
   assert.equal((await post('/v1/station/board',{...envelope,account:'u4',tool:'adx',args:{}})).status,503);
   latest=null;

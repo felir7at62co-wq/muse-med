@@ -302,7 +302,7 @@ The four `data.read` tools require separately requested and approved `data.read`
 | `data_station_search` | Search collected-work metadata by platform and query. |
 | `data_station_board` | One platform board by `platform`, optional `period`, `date` (`YYYY-MM-DD`) and `board`, as `data.boards` reads it. |
 | `data_station_adx_board` | The last complete ADX short-drama heat board: rank, title, tags and ADX's heat text, with board date, days old and the last collection result; `q`, `page`, `limit` (at most 50). |
-| `data_station_shortdramas` | The 短剧创作者中心 snapshot of one `board`, with `offset` and `limit` (at most 25). |
+| `data_station_shortdramas` | The 短剧创作者中心 snapshot of one `board`, with `offset` and `limit` (at most 25); `date` reads a stored Beijing day, and each work carries `previousRank` on `previousPeriod`. |
 | `company_knowledge_search` | Search company-wide documents. Use `skills:true` for methods, summaries and versions. Continue with the original filters, `doc_from` from `docsNext` and `expected_docs_sha256` from `docsSha256`. |
 | `company_knowledge_read` | Read a selected `page`. For a method pass `expected_skill` and `expected_sha256`. Continue at `from` from `more`, keeping the same digest. On `knowledge_changed` discard partial results and search again. |
 

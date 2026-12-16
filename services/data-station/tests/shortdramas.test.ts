@@ -520,6 +520,97 @@ describe('what leaves the station', () => {
   });
 });
 
+/** A source response from rows in board order: ranks are renumbered and every other field is kept. */
+function ranked(rows: Record<string, unknown>[]): { code: 0; data: { list: Record<string, unknown>[] } } {
+  return { code: 0, data: { list: rows.map((row, index) => ({ ...row, rank: String(index + 1) })) } };
+}
+
+describe('history by Beijing day', () => {
+  let s: Awaited<ReturnType<typeof station>>;
+  beforeEach(async () => { s = await station(); await s.save(); });
+  afterEach(async () => { await s.close(); });
+  const DAY = 24 * 3_600_000;
+  type Page = { period: string; previousPeriod: string | null; observedAt: string; returned: number; items: { rank: number; title: string; id: string | null; previousRank: number | null }[] };
+  const page = async (query: string) => {
+    const response = await s.call(`/api/shortdramas/snapshot?${query}`, { user: 'member' });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as Page;
+  };
+
+  it('keeps the last reading of each day and gives every work its rank on the previous stored day', async () => {
+    const first = board().data.list;
+    first[5] = { ...first[5], book_id: 0 };
+    s.control.respond = () => new Response(JSON.stringify(ranked(first)));
+    await s.sync();
+    s.advance(DAY);
+    const second = [first[1]!, first[0]!, ...first.slice(2, 5), ...first.slice(6, 99), first[5]!, { ...first[99]!, book_id: '9000000000000000001', title: '新上榜的剧' }];
+    s.control.respond = () => new Response(JSON.stringify(ranked(second)));
+    const morning = await (await s.sync()).json() as { observedAt: string };
+    s.advance(6 * 3_600_000);
+    const evening = await (await s.sync()).json() as { observedAt: string };
+    expect(evening.observedAt).not.toBe(morning.observedAt);
+
+    const latest = await page('board=hongguo_hot&limit=3');
+    expect(latest).toMatchObject({ period: '2026-12-09', previousPeriod: '2026-12-08', observedAt: evening.observedAt, returned: 100 });
+    expect(latest.items.map(item => [item.rank, item.previousRank])).toEqual([[1, 2], [2, 1], [3, 3]]);
+    const tail = await page('board=hongguo_hot&offset=98&limit=2');
+    expect(tail.items.map(item => [item.title, item.id, item.previousRank])).toEqual([['测试剧6', null, 6], ['新上榜的剧', '9000000000000000001', null]]);
+
+    const earlier = await page('board=hongguo_hot&date=2026-12-08&limit=2');
+    expect(earlier).toMatchObject({ period: '2026-12-08', previousPeriod: null, stale: true });
+    expect(earlier.items.map(item => item.previousRank)).toEqual([null, null]);
+
+    const days = await (await s.call('/api/shortdramas/periods?board=hongguo_hot', { user: 'member' })).json();
+    expect(days).toEqual({ board: 'hongguo_hot', periods: [
+      { period: '2026-12-09', observedAt: evening.observedAt, returned: 100 }, { period: '2026-12-08', observedAt: expect.any(String), returned: 100 }] });
+    expect(await (await s.call('/api/shortdramas/periods?board=douyin_hot', { user: 'member' })).json()).toEqual({ board: 'douyin_hot', periods: [] });
+    expect(s.calls).toHaveLength(3);
+  });
+
+  it('answers a day without a reading as not synced and refuses a malformed day or board', async () => {
+    await s.sync();
+    const missing = await s.call('/api/shortdramas/snapshot?date=2026-12-07', { user: 'member' });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ reason: 'not-synced' });
+    for (const query of ['date=2026-13-01', 'date=20261208', 'date=2026-12-08x']) {
+      expect((await s.call(`/api/shortdramas/snapshot?${query}`, { user: 'member' })).status).toBe(400);
+    }
+    expect((await s.call('/api/shortdramas/periods?board=other', { user: 'member' })).status).toBe(400);
+    expect((await s.call('/api/shortdramas/periods')).status).toBe(401);
+  });
+
+  it('keeps a failed or paused read out of the history', async () => {
+    await s.sync();
+    s.advance(DAY);
+    s.control.respond = () => new Response(JSON.stringify({ code: 429, msg: '操作过于频繁' }));
+    expect((await s.sync()).status).toBe(429);
+    await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: true } });
+    expect((await s.sync()).status).toBe(503);
+    const days = await (await s.call('/api/shortdramas/periods', { user: 'member' })).json() as { periods: { period: string }[] };
+    expect(days.periods.map(item => item.period)).toEqual(['2026-12-08']);
+  });
+
+  it('turns a snapshot saved before history existed into the reading of its day', async () => {
+    await s.sync('douyin_hot');
+    await s.database.exec('DROP TABLE shortdramas_history');
+    await s.store.initialize();
+    await s.store.initialize();
+    const days = await (await s.call('/api/shortdramas/periods?board=douyin_hot', { user: 'member' })).json() as { periods: { period: string; returned: number }[] };
+    expect(days.periods).toEqual([{ period: '2026-12-08', observedAt: expect.any(String), returned: 100 }]);
+    expect(await page('board=douyin_hot&limit=1')).toMatchObject({ period: '2026-12-08', previousPeriod: null });
+  });
+
+  it('fails closed on a malformed stored day, read directly or as the previous day, instead of reading the source', async () => {
+    await s.sync();
+    await s.database.query("UPDATE shortdramas_history SET items='[{\"rank\":\"x\"}]'::jsonb");
+    expect((await s.call('/api/shortdramas/snapshot?date=2026-12-08', { user: 'member' })).status).toBe(503);
+    s.advance(DAY);
+    await s.sync();
+    expect((await s.call('/api/shortdramas/snapshot', { user: 'member' })).status).toBe(503);
+    expect(s.calls).toHaveLength(2);
+  });
+});
+
 /** Waits (by yielding) until a condition holds. */
 async function vi_waitFor(condition: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200 && !condition(); attempt++) await new Promise(resolve => setTimeout(resolve, 5));

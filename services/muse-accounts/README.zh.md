@@ -302,7 +302,7 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 | `data_station_search` | 按平台和检索词查数据站的收录作品元信息。 |
 | `data_station_board` | 按 `platform` 读一个平台的榜单，可选 `period`、`date`（`YYYY-MM-DD`）和 `board`，同 `data.boards`。 |
 | `data_station_adx_board` | 最后一版完整的 ADX 短剧热力榜：名次、剧名、标签和 ADX 原文热力值，带榜单日期、距今天数和最近一次采集结果；`q`、`page`、`limit`（最多 50）。 |
-| `data_station_shortdramas` | 短剧创作者中心某张 `board` 的快照，`offset` 和 `limit`（最多 25）。 |
+| `data_station_shortdramas` | 短剧创作者中心某张 `board` 的快照，`offset` 和 `limit`（最多 25）；`date` 读存下的某个北京日期，每部带它在 `previousPeriod` 那天的名次 `previousRank`。 |
 | `company_knowledge_search` | 查全员可见文档。用 `skills:true` 查看方法、简介和版本。翻页时沿用原筛选，把 `docsNext` 填到 `doc_from`，把 `docsSha256` 填到 `expected_docs_sha256`。 |
 | `company_knowledge_read` | 按选中的 `page` 读正文。读专业方法时传 `expected_skill` 和 `expected_sha256`。续读时把 `more` 填到 `from`，保持相同摘要。遇 `knowledge_changed` 时丢弃已取部分，重新查找。 |
 
