@@ -21,6 +21,7 @@ import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { COVERAGE_TEST_TIMEOUT_ENV, parseCoverageTestTimeout } from '../../../../scripts/coverage-partitions.ts'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
@@ -500,6 +501,8 @@ it('submits a parallel episode list after a progress query without filling gaps 
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(2)
 })
 
+// Each submitted episode writes its own watch and budget records.
+const fullSeriesTimeout = Math.max(60_000, parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 0)
 it('submits each of the fifty explicitly requested source episodes once and leaves episode 51 untouched', async () => {
   const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, sourceEpisodes: 50,
     humanRequest: '按定稿剧本制作第 1 至 50 集并交付' })
@@ -518,7 +521,7 @@ it('submits each of the fifty explicitly requested source episodes once and leav
       expect(written()).toBe(50)
     }
   }
-}, 60_000)
+}, fullSeriesTimeout)
 
 async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
   const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
@@ -714,7 +717,8 @@ it('sends one paid write across simultaneous submissions and a later replay of t
 it('checks a managed project after a wording question and submits only the last episode once', async () => {
   const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
     loopback: true, numberedBoards: true, humanRequest: '生成第1集' })
-  for (const text of ['生成第2集', '我这样说可以吗？谢谢', '到哪一步了？', 'How is it going?']) {
+  for (const text of ['生成第2集', '我这样说可以吗？谢谢', '到哪一步了？', 'How is it going?',
+    '不打断你，问一下进度', '现在做到哪了', '还有几集没做完？', '第2集现在做得怎么样了？']) {
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
     await fixture.agent.whenIdle()
   }
@@ -728,6 +732,27 @@ it('checks a managed project after a wording question and submits only the last 
     await fixture.invoke({ method: 'submit_video', ...item })
   }
   expect(fixture.paidWrites).toEqual([102])
+})
+
+it.each([
+  ['只提交第2集第1包', [201]],
+  ['帮忙提交分镜卡201 和 204', [201, 204]],
+  ['按1:1复刻第1到3集，先生成第2集看看', [201, 202, 203]],
+] as const)('dispatches only the selected previews once for %s', async (humanRequest, expected) => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: 'managed', parentSession: true,
+    loopback: true, sharedCanvas: true, humanRequest,
+    canvasTitles: { 201: 'EP02-P1', 202: 'EP02-P2', 203: 'EP02-G1', 204: 'EP03-P1' } })
+  for (const id of [201, 202, 203, 204]) {
+    const reply = await fixture.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: fixture.project })
+    const plan = reply.value as typeof fixture.plan
+    const item = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    const status = expected.some(value => value === id) ? 'covered' : 'not_covered'
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item })).value)
+      .toMatchObject({ items: [{ status }], put_sent: false })
+    await fixture.invoke({ method: 'submit_video', ...item })
+    await fixture.invoke({ method: 'submit_video', ...item })
+  }
+  expect(fixture.paidWrites).toEqual(expected)
 })
 
 it('binds a fresh episode order to its only direct project without requiring a prompt', async () => {
