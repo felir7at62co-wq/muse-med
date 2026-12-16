@@ -1,6 +1,6 @@
 /** Export synthetic clips and check their decoded frame boundaries and audio against the edit. */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -36,7 +36,8 @@ describe.skipIf(!available || process.platform === 'win32')('the edit export fra
   let videoDelayed: string
 
   beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), 'muse-cut-sync-'))
+    // The card exports from the real project path (`projectIn`); macOS puts tmpdir() under the /var link.
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'muse-cut-sync-')))
     project = join(root, 'project')
     mkdirSync(join(project, 'media'), { recursive: true })
     mkdirSync(join(project, 'editing'), { recursive: true })
