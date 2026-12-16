@@ -291,7 +291,7 @@ If a connection is revoked while a state-changing contribution runs, the gateway
 
 The four `gen.read` tools use the account's existing reads (`read` in `gen-relay.mjs`, `me` in `credit-http.mjs`). To enable the two `knowledge.read` tools, point `MUSE_COMPANY_KNOWLEDGE_SOCKET` at the [console's private socket](../muse-console/README.md). The gateway supplies the authenticated account and connection, verifies the reply against both and checks the grant again before returning the result. A missing bridge returns `knowledge_unavailable` with no document.
 
-`data_station_search` requires separately requested and approved `data.read`; existing connections gain no scope. The gateway passes the verified Muse username and account through the same private socket. The console must have a verified data-station console socket. The tool is hidden without a valid username, organization membership, separate grant or available service. It follows the station’s existing catalog access and returns work IDs, titles, authors and observation times, without scripts, text, metrics or personal performance.
+The four `data.read` tools require separately requested and approved `data.read`; existing connections gain no scope. The gateway passes the verified Muse username and account through the same private socket. The console must have a verified data-station console socket. The tools are hidden without a valid username, organization membership, separate grant or available service. `data_station_search` follows the station’s existing catalog access and returns work IDs, titles, authors and observation times, without scripts, text, metrics or personal performance. The three board tools are listed only when the console's status reports `boards: true`; the console answers each with the Muse read ability of the same name (`data.boards`, `data.adx`, `data.shortdramas`) under the caller's own station identity, so an agent sees the same rows, exam visibility and failure reasons as Muse. They do not start collection and return no self-run spend.
 
 | Tool | Answers |
 | --- | --- |
@@ -300,6 +300,9 @@ The four `gen.read` tools use the account's existing reads (`read` in `gen-relay
 | `gen_job` | One of the account's own jobs by `job_id`; with `links: true` each output also carries a signed link. Someone else's job reads as `not_found`. |
 | `account_balance` | `{balance, quota}`: the wallet of `GET /api/muse/credit/me` and the generation quota of `GET /api/muse/gen/quota`. |
 | `data_station_search` | Search collected-work metadata by platform and query. |
+| `data_station_board` | One platform board by `platform`, optional `period`, `date` (`YYYY-MM-DD`) and `board`, as `data.boards` reads it. |
+| `data_station_adx_board` | The last complete ADX short-drama heat board: rank, title, tags and ADX's heat text, with board date, days old and the last collection result; `q`, `page`, `limit` (at most 50). |
+| `data_station_shortdramas` | The 短剧创作者中心 snapshot of one `board`, with `offset` and `limit` (at most 25). |
 | `company_knowledge_search` | Search company-wide documents. Use `skills:true` for methods, summaries and versions. Continue with the original filters, `doc_from` from `docsNext` and `expected_docs_sha256` from `docsSha256`. |
 | `company_knowledge_read` | Read a selected `page`. For a method pass `expected_skill` and `expected_sha256`. Continue at `from` from `more`, keeping the same digest. On `knowledge_changed` discard partial results and search again. |
 

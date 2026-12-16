@@ -108,7 +108,7 @@ export const ROUTES={
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/feedback/new':{never:'这是人在意见箱页底部写意见的输入框；Muse 提意见用桌面的 muse_feedback_submit，进的是同一个意见箱。'},
- '/data':{abilities:['data.boards','data.shortdramas']},
+ '/data':{abilities:['data.boards','data.shortdramas','data.adx']},
  '/data/settings':{ability:'data.settings'},
  '/reserve':{abilities:['data.reserve','data.reserve.add','data.reserve.remove']},
  '/reserve/add':{ability:'data.reserve.add'},
@@ -198,6 +198,13 @@ export const VIA_HEADER='x-muse-via';
 
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
 export const MONEY_UNIT='fen';
+
+/** Longest `q` and largest page of `data.adx`, the same as the desktop `data_station_adx_board`. */
+const ADX_QUERY_MAX=100,ADX_PAGE_MAX=50;
+/** What a failed ADX collection means, by the station's reason code (the desktop tool's wording). */
+const ADX_FAILURES={'login-expired':'ADX 登录已过期，要管理员在管理台「连接器」里重新保存 ADX 的 Cookie',network:'服务器连不上 ADX','vpn-down':'ADX 的 VPN 没连上',
+ 'vpn-auth':'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「连接器」里核对','access-denied':'ADX 拒绝了这次访问','risk-control':'ADX 要求检查账号安全，要管理员处理',
+ 'rate-limited':'ADX 限制了访问频率','site-changed':'ADX 页面变了，采集读不出榜单，要开发处理',incomplete:'这次榜单没有读完整'};
 
 /** What Muse is told with a page fewer people than everyone may read (owner 12-04: 主人的页也上服务器，防转给别人). */
 const narrowNotice=readers=>'这一页'+readers+'：内容不要转述、引用或抄给看不了它的人，也不要写进全员能看的笔记、群消息或交稿。';
@@ -580,6 +587,37 @@ export function abilitiesFor(reach){
     fromCache:answer.fromCache,stale:answer.stale,returned:answer.returned,requested:answer.requested,offset:answer.offset,
     items:answer.items.filter(item=>!held({title:item.title})).map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,
      metricType:item.metricType,metricValue:item.metricValue,changeType:item.changeType,changeAmount:item.changeAmount}))};
+  }});
+
+ if(sources.data)add({name:'data.adx',kind:'read',title:'ADX 短剧热力榜',asker:'account',
+  summary:'读数据站最后一版完整的 ADX 短剧热力日榜（市场数据，不含自营消耗），不发起采集。每部有名次 rank、剧名 title、标签 tags、热力值 heat、累计热力值 totalHeat；'
+   +'热力值是 ADX 给的原文（如 2w），不是播放量也不是金额，不和别的平台的数换算。带榜单日期 date、采集时间 collectedAt、距今天数 daysOld、整张榜部数 covered；'
+   +'lastCollection 是最近一次采集的结果，失败时仍给最后一版完整的榜。',
+  args:{q:'在剧名和标签里找，最多 100 字；不填从第 1 名往下',page:'第几页，从 1 开始，默认 1',limit:'每页几部，1–50，默认 20'},
+  run:async(ctx,args)=>{
+   const q=typeof args.q==='string'?args.q.trim():'',page=args.page??1,limit=args.limit??20;
+   if(args.q!==undefined&&typeof args.q!=='string'||q.length>ADX_QUERY_MAX||!Number.isSafeInteger(page)||page<1||page>100000
+     ||!Number.isSafeInteger(limit)||limit<1||limit>ADX_PAGE_MAX)throw fail('invalid');
+   if(typeof sources.data.adxBoard!=='function')throw fail('unavailable','数据站版本不兼容');
+   let board;
+   try{board=await sources.data.adxBoard(dataViewer(ctx));}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   const attempt=board.lastAttempt,latest=board.latest;
+   const lastCollection=attempt===null?undefined:attempt.status==='complete'?{state:'ok',at:attempt.finishedAt}
+    :attempt.status==='suspect'?{state:'suspect',at:attempt.finishedAt,read:attempt.detail?.total??null,previousBoard:attempt.detail?.previousTotal??null}
+    :{state:'failed',at:attempt.finishedAt,reason:ADX_FAILURES[attempt.reason??'']??'这次采集没有完成'};
+   const collected=lastCollection===undefined?{}:{lastCollection};
+   if(latest===null)return {board:'ADX 短剧热力榜',configured:board.configured,total:0,works:[],...collected};
+   const held=dramaHeldFor(ctx),words=q.toLowerCase();
+   const found=latest.entries.filter(entry=>!held({title:entry.title})&&(words===''||entry.title.toLowerCase().includes(words)
+    ||(entry.tags??[]).some(tag=>tag.toLowerCase().includes(words))));
+   const today=Date.parse(new Date(ctx.now+8*3_600_000).toISOString().slice(0,10)+'T00:00:00Z'),made=Date.parse(latest.boardDate+'T00:00:00Z');
+   return {board:'ADX 短剧热力榜',configured:board.configured,date:latest.boardDate,collectedAt:latest.observedAt,
+    ...Number.isFinite(today)&&Number.isFinite(made)?{daysOld:Math.max(0,Math.round((today-made)/86_400_000))}:{},
+    covered:latest.coverage.total,total:found.length,page,pages:Math.max(1,Math.ceil(found.length/limit)),
+    works:found.slice((page-1)*limit,page*limit).map(entry=>({rank:entry.rank,title:entry.title,
+     ...entry.tags?.length?{tags:entry.tags.slice(0,8)}:{},
+     ...entry.sourceMetrics.consumeNum===null?{}:{heat:entry.sourceMetrics.consumeNum},
+     ...entry.sourceMetrics.totalConsumeNum===null?{}:{totalHeat:entry.sourceMetrics.totalConsumeNum}})),...collected};
   }});
 
  if(sources.data)add({name:'data.reserve',kind:'read',title:'储备栏',asker:'account',
