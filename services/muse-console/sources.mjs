@@ -10,6 +10,7 @@
 import {createHash} from 'node:crypto';
 import http from 'node:http';
 import {CATEGORIES} from './categories.mjs';
+import {SHORTDRAMAS_FAILURES,isShortdramasBoard} from './shortdramas.mjs';
 
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
@@ -25,7 +26,7 @@ const VIEWS=['all','active','archived'];
 /** Typed failure of a source call. `status` is 502 unless the caller's arguments were wrong (400); a 429 may carry a validated `retryAfter` delay in seconds. */
 export class SourceError extends Error{
  /**
-  * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid.
+  * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid, incompatible.
   * @param {number} [upstream] HTTP status the service answered, when it answered.
   * @param {string|null} [detail] The service's own error code (`code` of a JSON error answer, lower-case letters and underscores), when it gave one.
   */
@@ -42,7 +43,7 @@ const sha=value=>createHash('sha256').update(String(value)).digest('hex');
 export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
  // `wait` overrides the timeout for one slow call; `bytes` returns the answer's bytes instead of parsing JSON; `reason`
  // keeps the service's own refusal text (`error`, or `reason` for the gateway's `{code, reason}` answers) as `SourceError.reason`, for a service whose wording people should read.
- return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false,reason=false}={})=>{
+ return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false,reason=false,reasonCode=false}={})=>{
   const init={method,headers:{accept:bytes?'*/*':'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(wait),redirect:'manual'};
   if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
   let response;
@@ -50,16 +51,17 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
   catch(error){throw new SourceError(error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'unreachable');}
   if(!accept.includes(response.status)){
    // Keep the service's own error code; its text only when the caller asked for it, cleaned and short.
-   let detail=null,said=null;
+   let detail=null,said=null,sourceReason=null;
    try{
     const text=await response.text(),answer=text.length<=4096?JSON.parse(text):null,code=answer?.code;
     detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;
+    sourceReason=reasonCode&&typeof answer?.reason==='string'&&/^[a-z][a-z0-9-]{0,39}$/.test(answer.reason)?answer.reason:null;
     const words=reason?[answer?.error,answer?.reason].find(item=>typeof item==='string'):undefined;
     if(words!==undefined)said=words.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
    }catch{/* not a JSON error answer: the status says enough */}
    const delay=response.status===429?response.headers.get('retry-after'):null;
    const retryAfter=delay!==null&&/^\d+$/.test(delay)&&Number.isSafeInteger(Number(delay))?Number(delay):undefined;
-   throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{},retryAfter===undefined?{}:{retryAfter});
+   throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{},sourceReason?{sourceReason}:{},retryAfter===undefined?{}:{retryAfter});
   }
   try{return bytes?Buffer.from(await response.arrayBuffer()):await response.json();}
   catch{throw new SourceError('bad_response',200);}
@@ -208,6 +210,24 @@ function shortdramasState(body){
  return {manageable:body.manageable,saved:body.saved,updatedAt:body.updatedAt,cookieExpiresAt:body.cookieExpiresAt??null,paused:body.paused,
   lastRead:read===null?null:{status:read.status,reason:read.reason,finishedAt:read.finishedAt,...Number.isSafeInteger(read.returned)?{returned:read.returned}:{}},
   ...budget===undefined?{}:{budget:{usedToday:budget.usedToday,limit:budget.limit}}};
+}
+
+// A stored creator-centre snapshot is distinct from an older station's live ranking.
+function shortdramasSnapshotAnswer(body,board,offset,limit){
+ const text=value=>value===null||typeof value==='string',integer=value=>value===null||Number.isSafeInteger(value);
+ const person=value=>record(value)&&typeof value.name==='string'&&text(value.role);
+ const row=(value,index)=>record(value)&&(value.id===null||typeof value.id==='string'&&/^\d{1,40}$/.test(value.id))
+  &&value.rank===offset+index+1&&typeof value.title==='string'&&integer(value.genreType)&&text(value.metricType)
+  &&typeof value.metricValue==='number'&&Number.isFinite(value.metricValue)&&integer(value.changeType)&&text(value.changeAmount)
+  &&['directors','writers','actors'].every(key=>Array.isArray(value[key])&&value[key].every(person))
+  &&Array.isArray(value.heatTrend)&&value.heatTrend.every(point=>record(point)&&typeof point.date==='string'&&/^\d{8}$/.test(point.date)
+   &&typeof point.value==='number'&&Number.isFinite(point.value))
+  &&Array.isArray(value.companies)&&value.companies.every(item=>typeof item==='string')&&text(value.description);
+ return record(body)&&body.source==='短剧创作者中心'&&body.sourceUrl==='https://www.shortdramas.com/'&&body.board===board
+  &&typeof body.observedAt==='string'&&Number.isFinite(Date.parse(body.observedAt))&&body.cachedAt===body.observedAt
+  &&body.fromCache===true&&typeof body.stale==='boolean'&&body.requested===100&&count(body.returned)&&body.returned<=100
+  &&body.offset===offset&&Array.isArray(body.items)&&body.items.length===Math.min(limit,Math.max(0,body.returned-offset))
+  &&body.items.every(row);
 }
 
 /**
@@ -400,6 +420,35 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    try{body=await call('GET','/api/admin/shortdramas/credentials',{headers:who(viewer)});}
    catch(error){if(error.code==='not_found')return null;throw error;}
    return shortdramasState(body);
+  },
+  /** Read only the stored work-ranking snapshot as this viewer; an old station is incompatible. */
+  async shortdramasSnapshot(viewer,{board='hongguo_hot',offset=0,limit=25}={}){
+   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25)throw new SourceError('invalid');
+   const query=new URLSearchParams({board,offset:String(offset),limit:String(limit)});let body;
+   try{body=await call('GET','/api/shortdramas/snapshot?'+query,{headers:who(viewer),reasonCode:true});}
+   catch(error){
+    if(error.upstream===404&&error.sourceReason==='not-synced')return {state:'not-synced',board,offset,limit};
+    if(error.upstream===404)throw new SourceError('incompatible',404);
+    throw error;
+   }
+   if(!shortdramasSnapshotAnswer(body,board,offset,limit))throw new SourceError('incompatible',200);
+   return {state:'ok',source:body.source,sourceUrl:body.sourceUrl,board:body.board,observedAt:body.observedAt,cachedAt:body.cachedAt,
+    fromCache:true,stale:body.stale,returned:body.returned,requested:body.requested,offset:body.offset,
+    items:body.items.map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,metricType:item.metricType,metricValue:item.metricValue,
+     changeType:item.changeType,changeAmount:item.changeAmount,directors:item.directors.map(({name,role})=>({name,role})),
+     writers:item.writers.map(({name,role})=>({name,role})),actors:item.actors.map(({name,role})=>({name,role})),
+     heatTrend:item.heatTrend.map(({date,value})=>({date,value})),companies:[...item.companies],description:item.description}))};
+  },
+  /** One explicit administrator synchronization of one work ranking. */
+  async syncShortdramas(viewer,board,{origin:publicOrigin}){
+   if(!isShortdramasBoard(board)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   let body;
+   try{body=await call('POST','/api/admin/shortdramas/sync',{body:{board},headers:writeHeaders(viewer,publicOrigin),reasonCode:true,wait:120_000});}
+   catch(error){if(error.upstream===404)throw new SourceError('incompatible',404);throw error;}
+   if(record(body)&&body.ok===false&&SHORTDRAMAS_FAILURES.includes(body.reason))throw Object.assign(new SourceError('rejected',200),{sourceReason:body.reason});
+   if(!record(body)||body.ok!==true||body.board!==board||typeof body.observedAt!=='string'||!Number.isFinite(Date.parse(body.observedAt))
+    ||!count(body.returned)||body.returned>100)throw new SourceError('incompatible',200);
+   return {ok:true,board,observedAt:body.observedAt,returned:body.returned};
   },
   /** Forward a write-only 短剧创作者中心 Cookie (a request-header line or a Cookie-Editor export) to the station as the signed-in administrator. */
   async saveShortdramasCredentials(viewer,{cookie},{origin:publicOrigin}){

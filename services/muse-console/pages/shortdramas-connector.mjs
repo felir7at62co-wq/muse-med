@@ -1,5 +1,6 @@
-/** The 短剧创作者中心 card on 连接器: company-wide, administrators only. It states what the station's last reads did and holds the write-only Cookie form, the pause switch and the trial read. No script; every dynamic value passes through `escape`. */
+/** The 短剧创作者中心 source settings: company-wide, administrators only. It states what the station's last reads did and holds the write-only Cookie form, the pause switch and the trial read. No script; every dynamic value passes through `escape`. */
 import {escape,number,time,pill} from '../html.mjs';
+import {SHORTDRAMAS_BOARDS} from '../shortdramas.mjs';
 
 /** Why the station says a read failed, in the words this card shows. */
 export const SHORTDRAMAS_REASONS=Object.freeze({'login-expired':'短剧创作者中心登录已过期','access-denied':'创作者中心拒绝访问','risk-control':'创作者中心要求检查账号安全',
@@ -13,7 +14,7 @@ export const SHORTDRAMAS_WHY=Object.freeze(['Cookie 是空的','Cookie 太长','
 const FAILED={400:BAD_COOKIE,invalid:BAD_COOKIE,403:'只有管理员可以改短剧创作者中心的设置',503:'短剧创作者中心凭证存储尚未配置'};
 
 /**
- * The notice the card shows after one of its forms: `n=<what was done>`, or `e=<status or code>` when the station refused, with `w=<its category sentence>` for a 400.
+ * The notice the source settings show after one of their forms.
  * @param {URLSearchParams} params Query of the 连接器 page.
  * @returns {{text:string,bad:boolean}|null} Notice, or null.
  */
@@ -54,10 +55,10 @@ export function shortdramasConnectorState({status,now=Date.now(),warnMs=0}){
  return {dot:'bad',label:'读取失败',lines};
 }
 
-/** Extra classes for the card; `connectorsBody` adds them to its style element. */
-export const SHORTDRAMAS_CSS=`.cc details.sdform>summary{display:inline-flex;cursor:pointer;list-style:none}.cc details.sdform>summary::-webkit-details-marker{display:none}
+/** Extra classes for the source settings. */
+export const SHORTDRAMAS_CSS=`.cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}.cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .bad{color:var(--danger);font-size:12px}.cc details.sdform>summary{display:inline-flex;cursor:pointer;list-style:none}.cc details.sdform>summary::-webkit-details-marker{display:none}
 .cc form.sdcred{display:grid;gap:12px;margin:12px 0 0}.sdcred label{display:grid;gap:6px;font-size:13px}.sdcred textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--main);color:var(--ink);font:inherit}
-.sdcred .btn{justify-self:start}.sdacts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}.sdacts form{margin:0}`;
+.sdcred .btn{justify-self:start}.sdacts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}.sdacts form{margin:0}.sdsync{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.sdsync select{max-width:100%;height:32px}`;
 
 function probeLine(probe){
  if(!probe)return '';
@@ -72,21 +73,24 @@ function probeLine(probe){
  * @param {{base:string,csrf:string,status:object|null,probe?:{ok:boolean,reason:string|null,finishedAt:string,returned:number,sample:{rank:number,title:string}[]}|null,notice?:{text:string,bad:boolean}|null,focused?:boolean,now?:number,warnMs?:number}} data Base path, form token, the station's status object, the last trial read, the notice after a form, whether the page was opened on this card, the time and the warning lead time.
  * @returns {string} Card markup.
  */
-export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=null,focused=false,now=Date.now(),warnMs=0}){
+export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=null,syncNotice=null,focused=false,now=Date.now(),warnMs=0}){
  const {dot,label,lines}=shortdramasConnectorState({status,now,warnMs}),usable=!!status&&!status.error,saved=usable&&status.saved;
  const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value)}">`;
  const form=usable&&status.manageable?`<details class="sdform"${saved&&!notice?.bad?'':' open'}><summary class="btn">${saved?'更新凭证':'填写凭证'}</summary>
-<form class="sdcred" method="post" action="${escape(base+'/connectors/shortdramas')}">${hidden('csrf',csrf)}
+<form class="sdcred" method="post" action="${escape(base+'/data/shortdramas')}">${hidden('csrf',csrf)}
 <label>Cookie<textarea name="cookie" autocomplete="off" spellcheck="false" maxlength="16384"${saved?'':' required'} placeholder="粘贴浏览器里复制的整行 Cookie，或 Cookie-Editor 导出的 JSON"></textarea></label>
 <p class="note">提交后加密保存，不再显示。整行 Cookie 每段写成 名字=值，用分号隔开，值里不能有空白或分号。已保存后要更新，必须重新粘贴整段；留空表示不更新。</p><button class="btn" type="submit">保存凭证</button></form></details>`
   :usable?'<span class="note">凭证存储未配置，请联系管理员</span>':'';
- const acts=saved?`<div class="sdacts"><form method="post" action="${escape(base+'/connectors/shortdramas/settings')}">${hidden('csrf',csrf)}${hidden('paused',status.paused?'0':'1')}<button class="btn" type="submit">${status.paused?'恢复读取':'暂停读取'}</button></form>
-<form method="post" action="${escape(base+'/connectors/shortdramas/probe')}">${hidden('csrf',csrf)}<button class="btn" type="submit">试读一次</button></form></div>`:'';
+ const acts=saved?`<div class="sdacts"><form method="post" action="${escape(base+'/data/shortdramas/settings')}">${hidden('csrf',csrf)}${hidden('paused',status.paused?'0':'1')}<button class="btn" type="submit">${status.paused?'恢复读取':'暂停读取'}</button></form>
+<form method="post" action="${escape(base+'/data/shortdramas/probe')}">${hidden('csrf',csrf)}<button class="btn" type="submit">试读一次</button></form></div>`:'';
+ const sync=saved?`<form class="sdsync" method="post" action="${escape(base+'/data/shortdramas/sync')}">${hidden('csrf',csrf)}
+<label for="shortdramas-board">同步榜单</label><select id="shortdramas-board" name="board">${SHORTDRAMAS_BOARDS.map(item=>`<option value="${item.id}">${escape(item.label)}</option>`).join('')}</select>
+<button class="btn sm" type="submit"${status.paused?' disabled':''}>同步一次</button></form>`:'';
  const savedAt=saved&&status.updatedAt&&Number.isFinite(Date.parse(status.updatedAt))?`<span class="note">凭证保存于 ${escape(time(Date.parse(status.updatedAt)))}</span>`:'';
- return `<div class="card cc wide${focused?' on':''}" id="shortdramas"><h2 class="c-gray"><i aria-hidden="true"></i>短剧创作者中心</h2>
+ return `<div class="card cc wide${focused?' on':''}" id="shortdramas"><h2>短剧创作者中心</h2>
 <span class="st2">${pill(dot,label)}${savedAt}</span>
 ${lines.map(line=>`<span class="note">${escape(line)}</span>`).join('')}
-<span class="note">公司数据，一份凭证全员共用，只有管理员看得到这张卡。数据站按需读取，凭证加密保存，Agent 读的是数据站。</span>
-${notice?`<span class="${notice.bad?'bad':'good'}" role="status">${escape(notice.text)}</span>`:''}${probeLine(probe)}
-${acts}${form}</div>`;
+<span class="note">公司数据，凭证由管理员维护。同步只更新所选榜单。</span>
+${notice?`<span class="${notice.bad?'bad':'good'}" role="status">${escape(notice.text)}</span>`:''}${syncNotice?`<span class="${syncNotice.bad?'bad':'good'}" role="status">${escape(syncNotice.text)}</span>`:''}${probeLine(probe)}
+${sync}${acts}${form}</div>`;
 }

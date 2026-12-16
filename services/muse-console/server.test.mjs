@@ -24,7 +24,7 @@ import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
-import {SourceError,createAgentConnectionsSource} from './sources.mjs';
+import {SourceError,createAgentConnectionsSource,createDataSource} from './sources.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
 import {handIn,addVersion,claimOfScript,getScript,getEpisodes,lineageReader} from './scripts.mjs';
 import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
@@ -3763,37 +3763,37 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
  }finally{await app.close();}
 });
 
-test('the 短剧创作者中心 card on 连接器 is for administrators, sends the Cookie to the station once and never shows it back',async()=>{
+test('the 短剧创作者中心 card in 数据设置 is for administrators, sends the Cookie to the station once and never shows it back',async()=>{
  const calls=[];let state={manageable:true,saved:false,updatedAt:null,cookieExpiresAt:null,paused:false,lastRead:null,budget:{usedToday:0,limit:500}};
- const data={health:async()=>({ok:true}),shortdramasStatus:async()=>state,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,shortdramasStatus:async()=>state,
   saveShortdramasCredentials:async(viewer,value,origin)=>{calls.push({what:'save',viewer,value,origin});state={...state,saved:true,updatedAt:'2026-12-08T10:00:00Z'};return state;},
   setShortdramasPaused:async(viewer,paused)=>{calls.push({what:'pause',paused});state={...state,paused};return state;},
   probeShortdramas:async()=>{calls.push({what:'probe'});return {ok:true,reason:null,finishedAt:'2026-12-08T11:00:00Z',returned:100,sample:[{rank:1,title:'试读剧<一>'},{rank:2,title:'试读剧二'},{rank:3,title:'试读剧三'}]};}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  const secret='synthetic-shortdramas-cookie';
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/id="shortdramas"/);assert.match(owner,/<textarea name="cookie"/);assert.match(owner,/没填/);
   assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/短剧创作者中心/,'a member does not see the card');
   assert.equal((await app.post('d','/console/connectors/shortdramas',{cookie:secret})).status,403);
   for(const path of ['/settings','/probe'])assert.equal((await app.post('d','/console/connectors/shortdramas'+path,{paused:'1'})).status,403);
   assert.equal(calls.length,0);
   const blank=await app.post('own','/console/connectors/shortdramas',{cookie:'  '});
-  assert.equal(blank.status,303);assert.match(blank.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-nochange#shortdramas/);assert.equal(calls.length,0,'a blank Cookie is no update');
+  assert.equal(blank.status,303);assert.match(blank.headers.get('location'),/\/data\?view=settings&c=shortdramas&n=shortdramas-nochange#shortdramas/);assert.equal(calls.length,0,'a blank Cookie is no update');
   const saved=await app.post('own','/console/connectors/shortdramas',{cookie:secret});
-  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-saved#shortdramas/);
+  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/data\?view=settings&c=shortdramas&n=shortdramas-saved#shortdramas/);
   assert.doesNotMatch(saved.headers.get('location'),/synthetic/);
   assert.equal(calls.length,1);assert.equal(calls[0].value.cookie,secret);assert.equal(calls[0].viewer.role,'owner');
-  const after=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-saved')).text();
+  const after=await (await app.get('own','/console/data?view=settings&c=shortdramas&n=shortdramas-saved')).text();
   assert.doesNotMatch(after,/synthetic/);assert.match(after,/短剧创作者中心凭证已加密保存/);assert.match(after,/已保存，还没读过/);assert.match(after,/更新凭证/);
   const pause=await app.post('own','/console/connectors/shortdramas/settings',{paused:'1'});
   assert.match(pause.headers.get('location'),/n=shortdramas-paused#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:true});
-  assert.match(await (await app.get('own','/console/connectors')).text(),/已暂停[^]*恢复读取/);
+  assert.match(await (await app.get('own','/console/data?view=settings')).text(),/已暂停[^]*恢复读取/);
   const resume=await app.post('own','/console/connectors/shortdramas/settings',{paused:'0'});
   assert.match(resume.headers.get('location'),/n=shortdramas-resumed#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:false});
   const probe=await app.post('own','/console/connectors/shortdramas/probe',{});
   assert.match(probe.headers.get('location'),/n=shortdramas-probed#shortdramas/);
-  const shown=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-probed')).text();
+  const shown=await (await app.get('own','/console/data?view=settings&c=shortdramas&n=shortdramas-probed')).text();
   assert.match(shown,/试读成功：读到 100 条/);assert.match(shown,/第 1 名 试读剧&lt;一&gt;/);assert.doesNotMatch(shown,/试读剧<一>/);
   const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));
   assert.match(audit,/shortdramas/);assert.match(audit,/"action":"save"/);assert.match(audit,/"action":"probe"/);assert.doesNotMatch(audit,/synthetic/);
@@ -3806,29 +3806,110 @@ test('the 短剧创作者中心 card says what the last read did, and a refused 
  const status={manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z',cookieExpiresAt:null,paused:false,
   lastRead:{status:'failed',reason:'login-expired',finishedAt:'2026-12-08T03:00:00Z'},budget:{usedToday:12,limit:500}};
  let mode='status';
- const data={health:async()=>({ok:true}),shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
   saveShortdramasCredentials:async()=>{
    if(mode==='station-400')throw Object.assign(new Error('rejected'),{name:'SourceError',code:'rejected',status:502,upstream:400,reason:'Cookie 太长'});
    if(mode==='station-503')throw Object.assign(new Error('unavailable'),{name:'SourceError',code:'unavailable',status:502,upstream:503});
    throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:400});}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/已过期/);assert.match(owner,/短剧创作者中心登录已过期/);assert.match(owner,/重新复制 Cookie/);assert.match(owner,/今天已读取 12 次，上限 500 次/);
   const refused=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
   assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=shortdramas&e=invalid#shortdramas/,'a Cookie the console itself refuses never reaches the station');
-  const shown=await (await app.get('own','/console/connectors?c=shortdramas&e=400')).text();
+  const shown=await (await app.get('own','/console/data?view=settings&c=shortdramas&e=400')).text();
   assert.match(shown,/Cookie 格式不对/);assert.match(shown,/<details class="sdform" open>/);
   mode='station-400';
   const station=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
   assert.match(station.headers.get('location'),/c=shortdramas&e=400&w=Cookie\+%E5%A4%AA%E9%95%BF#shortdramas/);
-  assert.match(await (await app.get('own','/console/connectors?c=shortdramas&e=400&w=Cookie+%E5%A4%AA%E9%95%BF')).text(),/Cookie 没有保存：Cookie 太长/);
+  assert.match(await (await app.get('own','/console/data?view=settings&c=shortdramas&e=400&w=Cookie+%E5%A4%AA%E9%95%BF')).text(),/Cookie 没有保存：Cookie 太长/);
   mode='station-503';
   assert.match((await app.post('own','/console/connectors/shortdramas',{cookie:'x'})).headers.get('location'),/c=shortdramas&e=503#shortdramas/);
   mode='down';
-  const down=await (await app.get('own','/console/connectors')).text();
+  const down=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(down,/暂不可用/);assert.match(down,/id="shortdramas"/,'a station that does not answer leaves the rest of the page');
  }finally{await app.close();}
+});
+
+
+test('shortdramas stored board is member-readable and only an administrator can explicitly sync one board',async()=>{
+ const calls=[],stored=new Map(),at='2026-12-13T06:00:00.000Z';let readMode='ok',syncMode='ok',stale=false;
+ const row=rank=>({id:String(rank),rank,title:'合成作品<'+rank+'>',genreType:1,metricType:'热度',metricValue:rank,
+  changeType:null,changeAmount:null,directors:[],writers:[],actors:[],heatTrend:[],companies:[],description:null});
+ const data=createDataSource({socketPath:'/synthetic',cookieName:'test',fetch:async(url,init)=>{
+  const u=new URL(url),board=u.searchParams.get('board'),offset=Number(u.searchParams.get('offset')),limit=Number(u.searchParams.get('limit'));
+  calls.push({path:u.pathname,method:init.method,role:init.headers['x-muse-console-role'],body:init.body?JSON.parse(init.body):null,board,offset,limit});
+  if(u.pathname==='/api/shortdramas/snapshot'){
+   if(readMode==='old')return Response.json({error:'not found'},{status:404});
+   if(!stored.has(board))return Response.json({reason:'not-synced'},{status:404});
+   const items=stored.get(board),answer={source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board,observedAt:at,cachedAt:at,
+    fromCache:true,stale,returned:items.length,requested:100,offset,items:items.slice(offset,offset+limit)};
+   if(readMode==='missing')delete answer.stale;
+   return Response.json(answer);
+  }
+  if(u.pathname==='/api/admin/shortdramas/sync'){
+   const selected=JSON.parse(init.body).board;
+   if(syncMode==='risk')return Response.json({reason:'risk-control',error:'private details'},{status:502});
+   if(syncMode==='uncertain')return Response.json({ok:true,board:'wrong',observedAt:at,returned:26});
+   stored.set(selected,Array.from({length:26},(_,i)=>row(i+1)));
+   return Response.json({ok:true,board:selected,observedAt:at,returned:26});
+  }
+  throw Error('unexpected route '+u.pathname);
+ }});
+ Object.assign(data,{health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  shortdramasStatus:async()=>({manageable:true,saved:true,updatedAt:at,cookieExpiresAt:null,paused:false,lastRead:null,budget:{usedToday:0,limit:500}})});
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ try{
+  const empty=await app.get('d','/console/data?view=shortdramas&board=douyin_hot');
+  assert.equal(empty.status,200);assert.match(await empty.text(),/该榜尚未同步/);
+  assert.equal((await app.get('d','/console/data?view=settings')).status,403);
+  assert.equal((await app.post('d','/console/data/shortdramas/sync',{board:'douyin_hot'})).status,403);
+  assert.equal((await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'},{token:''})).status,403);
+  assert.equal((await app.post('own','/console/data/shortdramas/sync',{board:'other'})).status,400);
+  assert.equal(calls.filter(call=>call.method==='POST').length,0);
+  const synced=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  assert.equal(synced.status,303);
+  const result=await (await app.get('own',synced.headers.get('location'))).text();
+  assert.match(result,/抖音热榜同步完成 · 26 条/);
+  const forwarded=calls.filter(call=>call.method==='POST');
+  assert.deepEqual(forwarded.map(call=>({path:call.path,body:call.body,role:call.role})),[{path:'/api/admin/shortdramas/sync',body:{board:'douyin_hot'},role:'owner'}]);
+  const first=await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text();
+  assert.match(first,/合成作品&lt;1&gt;/);assert.doesNotMatch(first,/合成作品<1>/);assert.match(first,/同步于 2026-12-13 14:00:00/);
+  assert.doesNotMatch(first,/同步一次|填写凭证|name="cookie"/);
+  const second=await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot&page=2')).text();
+  assert.match(second,/合成作品&lt;26&gt;/);assert.equal(calls.at(-1).offset,25);assert.equal(calls.at(-1).limit,25);
+  stale=true;assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/快照已过期/);
+  syncMode='risk';const refused=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  const failure=await (await app.get('own',refused.headers.get('location'))).text();
+  assert.match(failure,/创作者中心要求检查账号安全/);assert.doesNotMatch(failure,/private details/);
+  assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/合成作品&lt;1&gt;/,'failure keeps the last success');
+  syncMode='uncertain';const unknown=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  assert.match(await (await app.get('own',unknown.headers.get('location'))).text(),/同步结果未确认/);
+  assert.equal(changes(app.state,{kinds:['data-shortdramas']}).length,1,'only confirmed successes are recorded');
+  readMode='old';assert.match(await (await app.get('d','/console/data?view=shortdramas')).text(),/数据站版本不兼容/);
+  readMode='missing';assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/数据站版本不兼容/);
+  assert(calls.every(call=>!call.path.endsWith('/ranking')));
+  const legacy=await app.get('own','/console/connectors?c=shortdramas');
+  assert.equal(legacy.status,303);assert.match(legacy.headers.get('location'),/\/data\?c=shortdramas&view=settings#shortdramas/);
+ }finally{await app.close();}
+});
+
+
+test('shortdramas concurrent clicks for the same board start only one sync',async()=>{
+ let release,entered;const started=new Promise(resolve=>{entered=resolve;}),calls=[];
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  shortdramasStatus:async()=>({manageable:true,saved:true,updatedAt:'2026-12-13T06:00:00.000Z',cookieExpiresAt:null,paused:false,lastRead:null}),
+  syncShortdramas:async(_viewer,board)=>{calls.push(board);entered();await new Promise(resolve=>{release=resolve;});
+   return {ok:true,board,observedAt:'2026-12-13T06:00:00.000Z',returned:1};}};
+ const app=await serve({data});
+ try{
+  const first=app.post('own','/console/data/shortdramas/sync',{board:'hongguo_hot'});await started;
+  const second=await app.post('adm','/console/data/shortdramas/sync',{board:'hongguo_hot'});
+  assert.equal(second.status,303);assert.deepEqual(calls,['hongguo_hot']);
+  assert.match(await (await app.get('adm',second.headers.get('location'))).text(),/该榜正在同步/);
+  release();const completed=await first;
+  assert.match(await (await app.get('own',completed.headers.get('location'))).text(),/红果热榜同步完成 · 1 条/);
+ }finally{if(release)release();await app.close();}
 });
 
 const pageText=async(app,who,path)=>(await app.get(who,path)).text();

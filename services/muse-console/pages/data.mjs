@@ -9,6 +9,8 @@ import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
 import {ADX_REASONS} from './adx-connector.mjs';
 import {adxTopicCells,adxTopicCoverage,adxTopicDetail,fanqieTopicDetail} from './adx-topics.mjs';
+import {SHORTDRAMAS_BOARDS} from '../shortdramas.mjs';
+import {SHORTDRAMAS_CSS,shortdramasConnectorCard} from './shortdramas-connector.mjs';
 
 /** Extra classes for these pages. */
 export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
@@ -76,7 +78,25 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 const md=date=>date?Number(date.slice(5,7))+'-'+date.slice(8,10):'';
 
 /** The views of the data board; 设置 only for administrators. */
-const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['adx','ADX 热力'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['shortdramas','创作者中心'],['adx','ADX 热力'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
+
+/** The creator centre's stored platform ranking, without contacting its source. */
+export function shortdramasBoardBody({base,admin,board,page,snapshot}){
+ const link=changes=>base+'/data'+query({view:'shortdramas',board:board==='hongguo_hot'?null:board,page:page===1?null:page,...changes});
+ const tabs=seg(SHORTDRAMAS_BOARDS.map(item=>({label:item.label,on:item.id===board,href:link({board:item.id==='hongguo_hot'?null:item.id,page:null})})),'作品榜');
+ const heading=`<div class="head"><h1>数据榜</h1>${viewsSeg(base,'shortdramas',admin)}</div><div class="bar">${tabs}</div>`;
+ if(snapshot.state!=='ok'){
+  const text=snapshot.state==='not-synced'?'该榜尚未同步':'数据站版本不兼容，暂时无法查看';
+  return `<style>${DATA_CSS}</style>${heading}<div class="card">${noRow(text)}</div>`;
+ }
+ const observed=new Date(snapshot.observedAt).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+ const rows=snapshot.items.map(item=>`<div class="row sdrow"><span>${number(item.rank)}</span><span><b>${escape(item.title)}</b></span><span class="two"><span>${escape(String(item.metricValue))}</span><span class="note">${escape(item.metricType??'指标未标注')}</span></span><span>${escape(item.changeAmount??'—')}</span></div>`).join('');
+ const pages=Math.max(1,Math.ceil(snapshot.returned/25));
+ return `<style>${DATA_CSS}.sdrow{grid-template-columns:64px minmax(180px,1fr) 140px 120px;min-width:560px}</style>${heading}
+<div class="bar"><span class="note">短剧创作者中心 · 平台榜 · 同步于 ${escape(observed)}（北京时间）</span>${snapshot.stale?'<span class="notice" role="status">快照已过期</span>':''}</div>
+<p class="swipehint">左右滑动查看完整榜单</p><div class="card" id="list"><div class="tw" role="region" aria-label="创作者中心榜单，可左右滚动" tabindex="0"><div class="row sdrow th"><span>排名</span><span>作品</span><span>指标</span><span>变化</span></div>${rows||noRow('这次同步没有作品')}</div>
+${pager({page,pages,href:n=>link({page:n===1?null:n})})}</div>`;
+}
 
 /** ADX daily board, preserving its source, date and the two heat values as displayed by ADX. */
 export function adxBoardBody({base,admin,board,rows,paging,q}){
@@ -320,19 +340,20 @@ const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:[
  * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin account status, 绿泡泡 status, login request and notice.
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,loginRequested=false}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,shortdramas=null,loginRequested=false}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
 <span class="tm">${number(item.count)} 部</span><span class="tm">${escape(item.lastSuccessAt?time(Date.parse(item.lastSuccessAt)):'—')}</span>
 <span style="text-align:right"><form method="post" action="${escape(base+'/data/collect')}">${hidden}<input type="hidden" name="platform" value="${escape(item.platform)}"><button class="btn ghost sm" type="submit">立刻采一次</button></form></span></div>`;}).join('');
  const hours=[1,2,6,12,24];
- return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'settings',true)}</div>
+ return `<style>${DATA_CSS}${SHORTDRAMAS_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'settings',true)}</div>
 ${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`:''}
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
 <div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
 ${douyinCard({base,hidden,douyin})}
-${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}`;
+${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}
+${shortdramas?shortdramasConnectorCard({base,csrf,...shortdramas}):''}`;
 }
 
 const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resumed:'已解除暂停',removed:'已删除',repaired:'记录已修复，请重新登记',
