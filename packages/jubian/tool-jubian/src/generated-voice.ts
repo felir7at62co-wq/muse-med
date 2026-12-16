@@ -105,14 +105,16 @@ export async function generatedVoice(input: unknown, options: {
   const speakers = speakingVoices(preview, characters, (slot, line) => cues.push({ slot, line }))
   const role = roles[0]
   const assetId = role?.asset_id
-  const actor = typeof assetId === 'string' || typeof assetId === 'number' ? 'asset:' + String(assetId) : 'character:' + character_id
+  if (assetId != null && typeof assetId !== 'string' && typeof assetId !== 'number') return unavailable()
+  const actor = assetId != null ? 'asset:' + String(assetId) : 'character:' + character_id
   const slot = actor + '/' + voice_period_id
   const speaker = speakers.find(row => row.slot === slot)
   const slots = order.voice_sample_slots
   const episode = nativeEpisodeScope(preview.payload).episodeId
   // A generated track conditioned on another audio file cannot clear the original or derived voice holds.
   if (roles.length !== 1 || !role || !speaker?.clear_dialogue || speaker.status !== 'missing'
-    || characters.some(row => row !== role && assetId != null && String(row.asset_id) === String(assetId))
+    || characters.some(row => row !== role && assetId != null
+      && (typeof row.asset_id === 'number' || typeof row.asset_id === 'string') && String(row.asset_id) === String(assetId))
     || storyboardMaterials(preview.payload).materials.some(row => row.materialType === 'audio')
     || episode !== null && episode !== sample.episode_id
     || slots.length !== speakers.length || new Set(slots).size !== slots.length

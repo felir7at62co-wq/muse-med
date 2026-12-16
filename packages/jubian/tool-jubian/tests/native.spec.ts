@@ -2603,6 +2603,13 @@ describe('submit_video_batch', () => {
       vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
       vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', [clean, crossing, overlap, late].map(hash).join(','))
       try {
+        for (const invalid of [[{ ...characters[0], asset_id: {} }, characters[1]],
+          [characters[0], { ...characters[1], asset_id: '81285' }]]) {
+          await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters: invalid } }))
+          await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+          expect(ask).not.toHaveBeenCalled()
+        }
+        await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters } }))
         await expect(run(120, 'lead', 'adult', false)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
         vi.stubEnv('MUSE_HELD_MEDIA_SHA256', hash(clean))
         await expect(run()).rejects.toThrow('未上传')
