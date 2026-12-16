@@ -12,7 +12,7 @@ const priority = { candidate: 0, check: 1, subtitles: 2, edit: 3, music: 3, voic
  * @param events - One assignment's own session events.
  * @returns Model-step wall time through the response and cumulative completed tool durations.
  */
-export function workClock(events: readonly SessionEvent[]) {
+export function workClock(events: readonly SessionEvent[]): { modelStepMs: number; toolMs: number; calls: number } {
   const starts = new Map<string, number>(), tools = new Map<string, number>()
   let modelStepMs = 0, toolMs = 0, calls = 0
   for (const event of events) {
@@ -87,7 +87,7 @@ function dependencyState(attempt: Assignment, tasks: ReadonlyMap<string, Coordin
  * @param tasks - Current task index for this Main session.
  * @returns The first invalid input, if any.
  */
-export async function invalidInput(attempt: Assignment, tasks: ReadonlyMap<string, CoordinationTask>) {
+export async function invalidInput(attempt: Assignment, tasks: ReadonlyMap<string, CoordinationTask>): Promise<string | null> {
   const state = dependencyState(attempt, tasks)
   if (!state.ready) return state.id
   for (const [id, upstream] of state.ready) {
@@ -101,7 +101,7 @@ export async function invalidInput(attempt: Assignment, tasks: ReadonlyMap<strin
  * @param tasks - Current owner-scoped task index.
  * @returns A pending or stale task reference, or null.
  */
-export function waitingFor(attempt: Assignment, tasks: ReadonlyMap<string, CoordinationTask>) {
+export function waitingFor(attempt: Assignment, tasks: ReadonlyMap<string, CoordinationTask>): { id: string; waiting: boolean } | null {
   const state = dependencyState(attempt, tasks)
   return state.ready ? null : state
 }
@@ -111,7 +111,7 @@ export function waitingFor(attempt: Assignment, tasks: ReadonlyMap<string, Coord
  * @param proposed - Freshly scoped production assignment.
  * @returns Existing work, or undefined if the step is new.
  */
-export async function equivalentStep(tasks: CoordinationTask[], proposed: Assignment) {
+export async function equivalentStep(tasks: CoordinationTask[], proposed: Assignment): Promise<CoordinationTask | undefined> {
   const step = proposed.production
   if (!step) return
   for (const link of step.after) {
@@ -170,7 +170,14 @@ export function productionOrder(queue: CoordinationTask[], now: number): Coordin
  * @param source - Stage being reported.
  * @returns Bounded counts so Main need not re-read every worker after each receipt.
  */
-export function stageProgress(tasks: CoordinationTask[], source: Assignment) {
+export function stageProgress(tasks: CoordinationTask[], source: Assignment): {
+  queued: number
+  active: number
+  watching: number
+  attention: number
+  finished: number
+  candidates: number
+} {
   const counts = { queued: 0, active: 0, watching: 0, attention: 0, finished: 0, candidates: 0 }
   const index = new Map(tasks.map(task => [task.id, task]))
   for (const task of tasks) {
