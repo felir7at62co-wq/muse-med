@@ -7,7 +7,7 @@
  */
 import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
-import {ADX_REASONS} from './adx-connector.mjs';
+import {ADX_CSS,ADX_REASONS,adxConnectorCard} from './adx-connector.mjs';
 import {adxTopicCells,adxTopicCoverage,adxTopicDetail,fanqieTopicDetail} from './adx-topics.mjs';
 import {SHORTDRAMAS_BOARDS} from '../shortdramas.mjs';
 import {SHORTDRAMAS_CSS,shortdramasConnectorCard} from './shortdramas-connector.mjs';
@@ -335,24 +335,25 @@ ${body}
 
 const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:['ok','正常'],failed:['bad','失败'],not_configured:['off','没配']};
 /**
- * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
- * 绿泡泡 collector on the Mac.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin account status, 绿泡泡 status, login request and notice.
+ * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts, the
+ * 绿泡泡 collector on the Mac, and the company ADX and 短剧创作者中心 credentials when the station is read for them.
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,adx?:object|null,shortdramas?:object|null,loginRequested?:boolean}} data Station settings, collectors, Douyin account status, 绿泡泡 status, the ADX and 短剧创作者中心 section data (`adxConnectorCard` and `shortdramasConnectorCard` arguments without the form token), login request and notice.
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,shortdramas=null,loginRequested=false}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,adx=null,shortdramas=null,loginRequested=false}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
 <span class="tm">${number(item.count)} 部</span><span class="tm">${escape(item.lastSuccessAt?time(Date.parse(item.lastSuccessAt)):'—')}</span>
 <span style="text-align:right"><form method="post" action="${escape(base+'/data/collect')}">${hidden}<input type="hidden" name="platform" value="${escape(item.platform)}"><button class="btn ghost sm" type="submit">立刻采一次</button></form></span></div>`;}).join('');
  const hours=[1,2,6,12,24];
- return `<style>${DATA_CSS}${SHORTDRAMAS_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'settings',true)}</div>
+ return `<style>${DATA_CSS}${SHORTDRAMAS_CSS}${ADX_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'settings',true)}</div>
 ${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`:''}
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
 <div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
 ${douyinCard({base,hidden,douyin})}
 ${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}
+${adx?adxConnectorCard({base,csrf,...adx}):''}
 ${shortdramas?shortdramasConnectorCard({base,csrf,...shortdramas}):''}`;
 }
 

@@ -56,7 +56,7 @@ export function shortdramasConnectorState({status,now=Date.now(),warnMs=0}){
 }
 
 /** Extra classes for the source settings. */
-export const SHORTDRAMAS_CSS=`.cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}.cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .bad{color:var(--danger);font-size:12px}.cc details.sdform>summary{display:inline-flex;cursor:pointer;list-style:none}.cc details.sdform>summary::-webkit-details-marker{display:none}
+export const SHORTDRAMAS_CSS=`.cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}.cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px;margin:0}.cc .bad{color:var(--danger);font-size:12px}.cc details.sdform>summary{display:inline-flex;cursor:pointer;list-style:none}.cc details.sdform>summary::-webkit-details-marker{display:none}
 .cc form.sdcred{display:grid;gap:12px;margin:12px 0 0}.sdcred label{display:grid;gap:6px;font-size:13px}.sdcred textarea{box-sizing:border-box;width:100%;min-height:110px;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--main);color:var(--ink);font:inherit}
 .sdcred .btn{justify-self:start}.sdacts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}.sdacts form{margin:0}.sdsync{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.sdsync select{max-width:100%;height:32px}`;
 
@@ -69,9 +69,9 @@ function probeLine(probe){
 }
 
 /**
- * The 短剧创作者中心 card: connection status, what the last read did, the credential form (administrators; never filled back in), the pause switch and the trial read.
+ * The 短剧创作者中心 section: its heading over a card with the connection status, what the last read did, the credential form (administrators; never filled back in), the pause switch and the trial read.
  * @param {{base:string,csrf:string,status:object|null,probe?:{ok:boolean,reason:string|null,finishedAt:string,returned:number,sample:{rank:number,title:string}[]}|null,notice?:{text:string,bad:boolean}|null,focused?:boolean,now?:number,warnMs?:number}} data Base path, form token, the station's status object, the last trial read, the notice after a form, whether the page was opened on this card, the time and the warning lead time.
- * @returns {string} Card markup.
+ * @returns {string} Section markup.
  */
 export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=null,syncNotice=null,focused=false,now=Date.now(),warnMs=0}){
  const {dot,label,lines}=shortdramasConnectorState({status,now,warnMs}),usable=!!status&&!status.error,saved=usable&&status.saved;
@@ -87,7 +87,7 @@ export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=nul
 <label for="shortdramas-board">同步榜单</label><select id="shortdramas-board" name="board">${SHORTDRAMAS_BOARDS.map(item=>`<option value="${item.id}">${escape(item.label)}</option>`).join('')}</select>
 <button class="btn sm" type="submit"${status.paused?' disabled':''}>同步一次</button></form>`:'';
  const savedAt=saved&&status.updatedAt&&Number.isFinite(Date.parse(status.updatedAt))?`<span class="note">凭证保存于 ${escape(time(Date.parse(status.updatedAt)))}</span>`:'';
- return `<div class="card cc wide${focused?' on':''}" id="shortdramas"><h2>短剧创作者中心</h2>
+ return `<h2 class="st2" id="shortdramas">短剧创作者中心</h2><div class="card cc${focused?' on':''}">
 <span class="st2">${pill(dot,label)}${savedAt}</span>
 ${lines.map(line=>`<span class="note">${escape(line)}</span>`).join('')}
 <span class="note">公司数据，凭证由管理员维护。同步只更新所选榜单。</span>

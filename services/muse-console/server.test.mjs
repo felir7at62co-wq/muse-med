@@ -136,7 +136,7 @@ test('ADX board is readable by members with search and pagination',async()=>{
  }finally{await app.close();}
 });
 
-test('ADX credential form lives on 连接器, is admin-only and never reflects submitted values',async()=>{
+test('ADX credential form lives on 数据 → 设置 beside 抖音 and 绿泡泡, is admin-only and never reflects submitted values',async()=>{
  const calls=[];let configured=false;
  const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,
   lvpaopao:async()=>null,adxCredentials:async()=>({manageable:true,saved:configured,updatedAt:null}),adxBoard:async()=>({configured:true,latest:null,lastAttempt:null}),
@@ -144,48 +144,71 @@ test('ADX credential form lives on 连接器, is admin-only and never reflects s
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  const secret='synthetic-vpn-password',cookie='synthetic-cookie-json';
  try{
-  const owner=await app.get('own','/console/connectors');assert.equal(owner.status,200);
-  const form=await owner.text();assert.match(form,/ADX 短剧热力榜/);assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
+  const owner=await app.get('own','/console/data?view=settings');assert.equal(owner.status,200);
+  const form=await owner.text();assert.match(form,/<h2 class="st2" id="adx">ADX 短剧热力榜<\/h2>/);assert.match(form,/<form class="adxcred" method="post" action="\/console\/data\/adx">/);
+  assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
   for(const name of ['vpnConfig','vpnCa','vpnCert','vpnKey'])assert.match(form,new RegExp('<textarea name="'+name+'"[^>]*required'));
-  // The data board's settings page no longer carries a second copy of the form, and the old route is gone.
-  const settings=await (await app.get('own','/console/data?view=settings')).text();assert.doesNotMatch(settings,/name="cookieJson"/);assert.doesNotMatch(settings,/ADX 连接/);
-  assert.equal((await app.get('d','/console/connectors').then(response=>response.text())).includes('name="cookieJson"'),false);
-  assert.notEqual((await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,303);
+  assert.ok(form.indexOf('id="lvpaopao"')<form.indexOf('id="adx"')&&form.indexOf('id="adx"')<form.indexOf('id="shortdramas"'),'ADX follows 绿泡泡 and comes before 短剧创作者中心');
+  // 连接器 keeps no copy of the form: administrators get a card that links to 设置, everyone else nothing.
+  const connectors=await (await app.get('own','/console/connectors')).text();
+  assert.doesNotMatch(connectors,/name="cookieJson"/);assert.doesNotMatch(connectors,/ADX 短剧热力榜/);
+  assert.match(connectors,/<div class="card cc" id="data-settings">[^]*?ADX、短剧创作者中心[^]*?<a class="btn" href="\/console\/data\?view=settings#adx">去数据设置<\/a><\/div>/);
+  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/data-settings|cookieJson/);
+  assert.equal((await app.get('d','/console/data?view=settings')).status,403);
+  assert.equal((await app.post('d','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal((await app.post('d','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal(calls.length,0);
-  const saved=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret});
-  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=adx&n=adx-saved#adx/);
+  const saved=await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret});
+  assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),'/console/data?view=settings&c=adx&n=adx-saved#adx');
   assert.doesNotMatch(saved.headers.get('location'),/synthetic/);assert.equal(calls.length,1);
   assert.equal(calls[0].value.vpnPassword,secret);assert.equal(calls[0].value.cookieJson,cookie);
+  const done=await (await app.get('own','/console/data?view=settings&c=adx&n=adx-saved')).text();
+  assert.match(done,/<div class="card cc on">[^]*?ADX 凭证已加密保存/);assert.doesNotMatch(done,/<p class="notice/,'the ADX card says it, not the top of the page');
   const profile={vpnConfig:'synthetic-config',vpnCa:'synthetic-ca',vpnCert:'synthetic-cert',vpnKey:'synthetic-private-key'};
-  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile})).status,303);
+  // A page opened before the move still posts to the old address; it saves the same way and lands on 设置.
+  const old=await app.post('own','/console/connectors/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
+  assert.equal(old.status,303);assert.equal(old.headers.get('location'),'/console/data?view=settings&c=adx&n=adx-saved#adx');
   assert.deepEqual(calls[1].value,{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
   const keyLeak=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.match(keyLeak,/adx/);assert.doesNotMatch(keyLeak,/synthetic/);
-  const bigForm=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
+  const bigForm=await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
   assert.notEqual(bigForm.status,303);assert.equal(calls.length,2);
   const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.doesNotMatch(audit,/synthetic/);
-  const update=await (await app.get('own','/console/connectors')).text();
+  const update=await (await app.get('own','/console/data?view=settings')).text();
   assert.doesNotMatch(update,/synthetic/);assert.match(update,/只更新 Cookie 时可留空 VPN/);assert.match(update,/配置、CA、客户端证书、私钥四项一起填/);
   assert.doesNotMatch(update,/name="vpnPassword"[^>]*required/);assert.doesNotMatch(update,/<textarea name="vpnKey"[^>]*required/);
-  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:cookie})).status,303);
+  assert.equal((await app.post('own','/console/data/adx',{cookieJson:cookie})).status,303);
   assert.deepEqual(calls[2].value,{cookieJson:cookie,vpnUsername:'',vpnPassword:'',vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
  }finally{await app.close();}
 });
 
-test('the ADX card on 连接器 says what the last collections did, and a refused save says why',async()=>{
+test('the ADX card on 数据 → 设置 says what the last collections did, a refused save says why, and the old 连接器 link lands on it',async()=>{
  const board={configured:true,latest:{boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:99,pagesRead:2},entries:[]},
   lastAttempt:{status:'failed',reason:'login-expired',finishedAt:'2026-12-07T03:00:00Z',detail:null}};
- const data={health:async()=>({ok:true}),adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
   saveAdxCredentials:async()=>{throw new SourceError('rejected',422);}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/已过期/);assert.match(owner,/ADX 登录已过期/);assert.match(owner,/共 99 部/);assert.match(owner,/重新导出 Cookie/);
-  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/ADX 短剧热力榜/);
-  const refused=await app.post('own','/console/connectors/adx',{cookieJson:'x'});
-  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=adx&e=422#adx/);
-  const shown=await (await app.get('own','/console/connectors?c=adx&e=422')).text();
+  const refused=await app.post('own','/console/data/adx',{cookieJson:'x'});
+  assert.equal(refused.status,303);assert.equal(refused.headers.get('location'),'/console/data?view=settings&c=adx&e=422#adx');
+  const shown=await (await app.get('own','/console/data?view=settings&c=adx&e=422')).text();
   assert.match(shown,/VPN 配置或证书没有通过检查/);assert.match(shown,/<details class="adxform" open>/);
+  assert.doesNotMatch(shown,/<p class="notice/,'the station\'s refusal is not read again as a 设置 notice');
+  const legacy=await app.get('own','/console/connectors?c=adx&e=422');
+  assert.equal(legacy.status,303);assert.equal(legacy.headers.get('location'),'/console/data?c=adx&e=422&view=settings#adx');
+  assert.equal((await app.get('d','/console/connectors?c=adx')).status,403);
+ }finally{await app.close();}
+});
+
+test('the ADX card on 数据 → 设置: a station that cannot answer for ADX leaves the rest of the page',async()=>{
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  adxCredentials:async()=>{throw new SourceError('unavailable',503);},adxBoard:async()=>{throw new SourceError('unavailable',503);}};
+ const app=await serve({data});
+ try{
+  const page=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(page,/id="adx"/);assert.match(page,/数据站没给出 ADX 连接状态，稍后刷新/);assert.match(page,/采集间隔/);assert.doesNotMatch(page,/name="cookieJson"/);
  }finally{await app.close();}
 });
 
