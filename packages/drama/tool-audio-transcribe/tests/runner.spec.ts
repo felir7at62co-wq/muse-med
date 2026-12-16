@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -1407,6 +1407,61 @@ async function episodes(count: number) {
   return { project, inputs, media, account, calls, accepted, jobs,
     refuse: (next: typeof refuse) => { refuse = next }, respond: (next: typeof respond) => { respond = next } }
 }
+
+it('holds source or staged data before submission, allowing inspection and unchanged recovery outside the hold', async () => {
+  const fixture = await setup(), other = await setup()
+  const receipt = join(fixture.project, 'transcript', 'jobs', 'clip-v1.json')
+  const resume = () => finishAudioTranscription(fixture.project, receipt, fixture.account)
+  fixture.account.audioStatus = async () => { throw new MuseAsrError('job-not-found') }
+  try {
+    vi.stubEnv('MUSE_REFERENCE_MEDIA_EGRESS_ROOT', join(fixture.project, 'source'))
+    await expect(startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, shortMedia)).rejects.toThrow('local media policy')
+    await finishAudioTranscription(fixture.project, receipt, fixture.account, undefined, false)
+    for (const root of ['relative', join(other.project, 'absent'), join(fixture.project, 'transcript')]) {
+      vi.stubEnv('MUSE_REFERENCE_MEDIA_EGRESS_ROOT', root)
+      await expect(resume()).rejects.toThrow('local media policy')
+    }
+    vi.stubEnv('MUSE_REFERENCE_MEDIA_EGRESS_ROOT', other.project)
+    const original = await readFile(receipt, 'utf8')
+    const staged = JSON.parse(original) as { mp3: string; sourceSha256?: string; source: string }
+    const alias = join(fixture.project, 'alias')
+    await import('node:fs/promises').then(fs => fs.symlink(other.project, alias, 'junction'))
+    for (const source of ['relative', join(fixture.project, 'absent'), join(alias, 'source', 'clip.mp4')]) {
+      await writeFile(receipt, JSON.stringify({ ...staged, source }))
+      await expect(resume()).rejects.toThrow('local media policy')
+    }
+    await writeFile(receipt, original)
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex').toUpperCase()
+    for (const digest of ['invalid', hash('video fixture'), hash('audio')]) {
+      vi.stubEnv('MUSE_HELD_MEDIA_SHA256', digest)
+      await expect(resume()).rejects.toThrow('local media policy')
+    }
+    vi.stubEnv('MUSE_HELD_MEDIA_SHA256', hash('other'))
+    await writeFile(receipt, JSON.stringify({ ...staged, sourceSha256: undefined }))
+    await expect(resume()).rejects.toThrow('local media policy')
+    await writeFile(receipt, original)
+    await writeFile(staged.mp3, 'changed')
+    await expect(resume()).rejects.toThrow('local media policy')
+    expect(fixture.counts().submits).toBe(0)
+    await writeFile(staged.mp3, 'audio')
+    vi.stubEnv('MUSE_HELD_MEDIA_SHA256', undefined)
+    expect((await resume()).status).toBe('processing')
+    expect(fixture.counts().submits).toBe(1)
+  } finally { vi.unstubAllEnvs() }
+})
+
+it('checks a new source hold before retrying a busy upload', async () => {
+  const fixture = await setup()
+  const submit = vi.fn(async () => {
+    vi.stubEnv('MUSE_HELD_MEDIA_SHA256', createHash('sha256').update('audio').digest('hex'))
+    throw new MuseAsrError('upload_busy', 1)
+  })
+  try {
+    await expect(startAudioTranscription(fixture.project, fixture.input, 'zh', { ...fixture.account, submitAudio: submit },
+      config, shortMedia, undefined, undefined, { retryBudgetMs: 1000 })).rejects.toThrow('local media policy')
+    expect(submit).toHaveBeenCalledTimes(1)
+  } finally { vi.unstubAllEnvs() }
+})
 
 it('waits out one upload_busy refusal and offers the same staged upload again under the original ID', async () => {
   const f = await episodes(1)

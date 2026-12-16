@@ -39,7 +39,7 @@ function isOrder(prefix: string, suffix: string): boolean {
   return actions === 1
 }
 
-const trialResult = /(?:[,;。]\s*)?(?:给我|让我|我先?)?(?:看看|瞧瞧|[看瞧]1?[下眼]|看(?=效果))(?:实际|最终)?(?:效果|成片|成效)?(?:吧|哈)?$/u
+const trialResult = /(?:[,;。]\s*)?(?:给我|让我|我先?)?(?:看看|瞧瞧|[看瞧]1?[下眼]|看(?=效果))(?:实际|最终)?(?:效果|成片|成效)?(?:吧|哈|再说)?$/u
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
 const namedHold = /^(?:(?:先|暂时)?(?:别|不要|不用)(?:做|生成|提交|制作)第(\d+)集|第?(\d+)集(?:以后|之后)(.+))$/u
@@ -72,6 +72,9 @@ function trialRequest(order: string): string {
 export function episodeOrder(text: string, purpose: 'authorize' | 'limit' = 'authorize'): Selection | undefined {
   if (text.length > 4096) return
   const order = trialRequest(text.trim().replace(/[。.!！]$/u, '')).replace(/\s+/gu, ' ')
+    .replace(/^(先)出(?=第\d+集(?:看看|看效果))/u, '$1出片')
+    .replace(/^(第\d+集(?:先)?(?:帮我|给我)?)出1下$/u, '$1出片')
+    .replace(/^按1:1复刻/u, '1:1复刻')
     .replace(/^([^\d第]*)(?:第\s*)?(\d+)\s*集\s*这1?集(?!.*\d+\s*集)/u, '$1第$2集')
     .replace(/,\s*(?:别1集1集问我|不用逐集确认)$/u, '')
     .replace(/,?\s*并行处理$/u, '')
