@@ -27,6 +27,10 @@ import {PEOPLE_FIELDS} from '../people.mjs';
 
 /** Extra classes for this page. */
 export const ACCOUNTS_CSS=`.acc{grid-template-columns:16px minmax(170px,1.4fr) 72px minmax(90px,.8fr) minmax(80px,.7fr) 104px 104px 76px;min-width:790px}
+.acc:has(.novel){grid-template-columns:16px minmax(170px,1.4fr) 72px minmax(90px,.8fr) minmax(80px,.7fr) 104px 104px 76px 124px;min-width:996px}
+.tw:has(>.acc.th .novel)>.gb{min-width:996px}
+.acc .novel{font-variant-numeric:tabular-nums;font-size:12px}.acc .novel>summary{cursor:pointer;white-space:nowrap}
+.acc .novel small{display:block;line-height:1.5;color:var(--ink2);font-size:12px;overflow-wrap:anywhere}
 .who .av{width:26px;height:26px;font-size:11px}
 .pill{display:inline-flex;align-items:center;font-size:12px;line-height:16px;padding:1px 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap}
 .pill.owner{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)}
@@ -59,6 +63,7 @@ details[open]>summary>.car::before{transform:rotate(45deg)}
 .pickbar .pc{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}.pickbar .pc::before{content:'已选 ' counter(pick) ' 人'}
 .pickbar select{height:30px;max-width:170px;border-radius:999px;padding:0 10px}.pickbar .sep{width:1px;height:20px;background:var(--line2)}
 .pickbar .pa{display:inline-flex;gap:4px;align-items:center}
+.pickbar:has([value=novel_off]){gap:6px}.pickbar:has([value=novel_off]) select{max-width:142px}
 .accd{width:min(100% - 24px,460px);margin:auto;padding:0;border:.5px solid var(--line2);color:var(--ink);background:var(--card);border-radius:14px;box-shadow:0 14px 36px rgb(0 0 0 / .16)}
 .accd[open]:not(:modal){position:fixed;inset:0;z-index:10;box-shadow:0 0 0 100vmax rgb(0 0 0 / .34)}
 .accd form{display:grid;gap:10px;padding:16px}.accd h2{margin:0;font-size:16px;line-height:24px;font-weight:600}.accd p{margin:0;font-size:13px;line-height:20px}
@@ -74,12 +79,22 @@ const ROLE_TONES={owner:'owner',admin:'admin',lead:'lead',member:''};
 const money=fen=>fen===null||fen===undefined?'—':'¥'+number((fen/100).toFixed(2));
 const initials=name=>[...String(name??'')].slice(-2).join('');
 const hue=value=>{let sum=0;for(const char of String(value??''))sum=(sum*31+char.codePointAt(0))%360;return sum;};
-const HEAD='<div class="row acc th"><span></span><span>人</span><span>角色</span><span>职位</span><span>上级</span><span style="text-align:right">剩</span><span style="text-align:right">本月已花</span><span>状态</span></div>';
+const header=novels=>`<div class="row acc th"><span></span><span>人</span><span>角色</span><span>职位</span><span>上级</span><span style="text-align:right">剩</span><span style="text-align:right">本月已花</span><span>状态</span>${novels?'<span class="novel">小说 · 今日</span>':''}</div>`;
 const count=n=>`<span class="n">${number(n)} 人</span>`;
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${escape(value)}">`;
 /** The quick filters: people still to place first, then the disabled. */
 const STATES=[['nogroup','未分组'],['nodept','未分部门'],['unallocated','没收到钱'],['disabled','停用']];
 const ARROW='<i class="ar2" aria-hidden="true">→</i>';
+
+function novelCell(account,novels){
+ if(!novels)return '';
+ if(novels.unavailable)return '<span class="novel off">未能读取</span>';
+ const stats=novels.today.get(account);
+ const badge=novels.denied.has(account)?'<span class="pill admin">已收回</span>':novels.network?'已开放':'未联网';
+ if(!stats)return '<span class="novel">'+badge+'</span>';
+ const {calls,requested,chapters,bytes,refusals}=stats;
+ return '<details class="novel"><summary>'+badge+' · '+number(chapters)+' 章</summary><small>调用 '+number(calls)+' 次<br>请求 '+number(requested)+' 章<br>交付 '+number(bytes)+' 字节<br>拒绝 '+number(refusals)+' 次</small></details>';
+}
 
 function personRow(person,picked,ledger,base){
  // 剩, 本月已花 and the 额度 state are the wallet figures and words the 额度 and 用量 pages print; an unreachable ledger shows —, never ¥0.00.
@@ -87,7 +102,7 @@ function personRow(person,picked,ledger,base){
  const box=person.fixed?'<span></span>':`<input class="ck" type="checkbox" name="pick" value="${escape(person.account)}" aria-label="选 ${escape(person.name)}"${picked.has(person.account)?' checked':''}>`;
  return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two" title="${escape(person.username||'')}"><a class="nl" href="${escape(base+'/usage/person?id='+encodeURIComponent(person.account))}"><b class="nm">${escape(person.name)}</b></a><span>${escape(person.place||'')}</span></span></span>
 <span><span class="pill ${ROLE_TONES[person.role]??''}">${ROLE_LABELS[person.role]??ROLE_LABELS.member}</span></span><span class="${person.jobTitle?'':'off'}">${escape(person.jobTitle||'—')}</span><span class="${person.manager?'':'off'}">${escape(person.manager||'—')}</span>
-<span class="num ${!wallet||wallet.left===null?'off':''}">${wallet?money(wallet.left):money(null)}</span><span class="num ${wallet?.spent?'':'off'}">${wallet?money(wallet.spent):money(null)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.state?pill(...walletWords(person.state,ledger?.mode)):'<span class="off">—</span>'}</span></div>`;
+<span class="num ${!wallet||wallet.left===null?'off':''}">${wallet?money(wallet.left):money(null)}</span><span class="num ${wallet?.spent?'':'off'}">${wallet?money(wallet.spent):money(null)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.state?pill(...walletWords(person.state,ledger?.mode)):'<span class="off">—</span>'}</span>${novelCell(person.account,ledger?.novels)}</div>`;
 }
 
 /** One change of a batch as the record shows it. */
@@ -111,6 +126,8 @@ function logEntry(entry,ctx){
 const ACCESS_OPS=['signout','disable','enable'];
 /** Each access change's button word and what follows for the people it reaches. */
 const ACCESS_WORDS={
+ novel_off:{verb:'收回小说下载',then:'停止这些成员的小说任务。已发的链接在权限收回期间也不能取件。'},
+ novel_on:{verb:'恢复小说下载',then:'成员可以重新授权 Agent 使用小说工具。之前停下的任务不会自动重启。'},
  signout:{verb:'退出所有设备',then:'他们在每台设备上的登录都会失效，各设备都要重新登录；账号照常能用。'},
  disable:{verb:'停用',then:'停用后他们登不上 Muse 和管理台，已经登着的设备也会马上掉线；要再用，得有人点「启用」。'},
  enable:{verb:'启用',then:'启用后他们又能登录了，要自己重新登录一次。'},
@@ -150,7 +167,7 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
  const groupBlock=(department,g)=>g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">${g.items.map(person=>personRow(person,picked,ledger,base)).join('')}</div>`
   :`<details class="gb" data-key="g:${escape((department.id??'')+'|'+(g.id??''))}"${expand?' open':''}><summary class="gh">${caret}${open(g.items)?groupBox(department,g):''}<b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</summary>${g.items.map(person=>personRow(person,picked,ledger,base)).join('')}</details>`;
  const sections=tree.map(department=>`<details class="card dep" data-key="d:${escape(department.id??'')}" open><summary class="dh">${caret}${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<b>${escape(department.name)}</b>${count(department.total)}</summary>
-<div class="tw">${HEAD}${department.groups.map(g=>groupBlock(department,g)).join('')}</div></details>`).join('');
+<div class="tw">${header(ledger?.novels)}${department.groups.map(g=>groupBlock(department,g)).join('')}</div></details>`).join('');
  const choose=(name,placeholder,options)=>`<select name="${name}" aria-label="${placeholder}"><option value="" selected disabled>${placeholder}</option>${options.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select>`;
  // Every change button is disabled while nobody is ticked; assets/accounts.js keeps that in step with the boxes.
  const off=picked.size?'':' disabled',act=(op,label,style='')=>`<button class="btn sm${style}" type="submit" name="op" value="${op}"${off}>${label}</button>`;
@@ -158,7 +175,7 @@ export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='
 <span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}${act('group','移过去',' dark')}</span><span class="sep"></span>
 ${act('lead_on','设为组长')}${act('lead_off','设为组员')}<span class="sep"></span>
 <span class="pa">${choose('manager','上级…',[...people,{id:'none',name:'无上级'}])}${act('manager','改上级')}</span>
-${access?`<span class="sep"></span>${ACCESS_OPS.map(op=>act(op,ACCESS_WORDS[op].verb)).join('')}`:''}
+${access?`<span class="sep"></span>${(ledger?.novels&&!ledger.novels.unavailable?[...ACCESS_OPS,'novel_off','novel_on']:ACCESS_OPS).map(op=>act(op,ACCESS_WORDS[op].verb)).join('')}`:''}
 <button class="btn ghost sm" type="reset">取消</button></div>`;
  const chips=[{label:'全部',on:state==='all',href:href({state:null})},...STATES.map(([id,label])=>({label:`${label}${counts[id]?`<span class="n${id==='disabled'?'':' warn'}">${number(counts[id])}</span>`:''}`,on:state===id,href:href({state:id})}))];
  const first=done?.rows[0],doneText=!first?'':first.field==='head'?`${first.after.subject??''}的组长改成「${first.after.label}」`:`${number(done.rows.length)} 人的${PEOPLE_FIELDS[first.field]}改成「${first.after.label}」`;

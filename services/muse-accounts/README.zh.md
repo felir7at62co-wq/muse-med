@@ -264,7 +264,7 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 ## MCP 的门和智能体怎么登录
 
-外部智能体使用 `POST /api/muse/mcp`。网关请本人用飞书登录，核对智能体和权限，决定允许或拒绝。无需复制令牌。入口需要 `MUSE_MCP_DOOR=on` 和至少一项读取服务。只配生成中转时保留原来四个工具。入口关闭时，MCP 返回 503 `mcp_not_configured`，登录路由也不开。
+外部智能体使用 `POST /api/muse/mcp`。网关请本人用飞书登录，核对智能体和权限，决定允许或拒绝。无需复制令牌。入口需要 `MUSE_MCP_DOOR=on` 和至少一项启用的服务。只配生成中转时保留原来四个工具。入口关闭时，MCP 返回 503 `mcp_not_configured`，登录路由也不开。
 
 **登录**（`agent-oauth.mjs`）走 MCP 的授权流程，即带 PKCE 的 OAuth 2.1，网关自己当授权服务器，issuer 是公开地址。智能体都是公开客户端：不发密钥，也不收密钥，所以只有门读 `Authorization` 头。
 
@@ -277,11 +277,27 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 **连接**（`agent-access.mjs`）：一条连接只保留本人同意的权限。未指定或只指定不认识的权限时，默认请求 `gen.read`，该项不可用时拒绝。读取公司文档须明确请求 `knowledge.read` 并经本人同意。要同时申请两项，用空格分开。续期不会增加权限。通行凭据（`maa_…`）一小时有效；续期凭据（`mar_…`）用来换下一对，每换一次自己也换掉。被换掉的续期凭据在一分钟内还能再换一次，照顾同一个智能体的两个进程同时续期；过后再拿出来用，整条连接就结束。网关只存 SHA-256 摘要，放在账号文件旁边的 `agent-access/agent-access.sqlite`（`MUSE_AGENT_ACCESS_DB` 可以另指地方；目录 0700，文件 0600）；凭据不进日志，也不进报错。连接绑着允许时账号的 revision，所以账号被停用、退出所有设备、改密码或重置密码都会让它结束。智能体自己退出，或者 30 天没有续期，连接也结束。每个账号最多 50 条，满了以后最久没用的那条让位。等人回答的请求和没用掉的授权码只在内存里，网关重启只会让登录到一半的智能体重来一次。在管理台「我的电脑」里可断开智能体。对方可能保留已经读到的文字。
 
+小说下载须单独请求并由本人同意 `novel.use`；既有连接不会自动增加此权限。贡献工具在调用 `refuse` 前校验可公开的错误字段；整数数组按工具声明的元素范围和 `uniqueItems` 校验。
+
+当[小说服务](../muse-download/README.zh.md#novel-downloads)声明支持章节范围和成员核查时，网关提供 `novel_search`、`novel_info`、`novel_download`、`novel_job`、`novel_links`、`novel_stop`。搜索、目录与下载可指定 `source` 为 `fanqie` 或 `qimao`。用 `query` 或字符串 `hongguo_series_id` 搜索。只有核对通过的剧书关联才会返回候选书。若本地书目缺失或按书名无结果，只有另获 `data.read` 授权并核对过数据站身份的调用方才能查已收录书目。此搜索不读原文，来源拒绝后也不换源。
+
+显式设置 `search_in: "platform"` 才会把公开书名关键词发给所选平台。这是单独一次查询，不会自动换来源。`match: platform` 只表示候选。翻页时保留原查询、来源、筛选和模式，带回原游标。默认的书名查询只查已有书目。
+
+下载时提供 `book_id` 或 `url` 和固定的 `request_id`。用 `from_chapter` 和 `to_chapter` 指定含两端的章节范围，默认取上限内的前 20 条。只有任务完成并通过核验后才签发短时 TXT 链接。失败任务作为工具错误返回安全详情。网关不采用调用方自报的账号。管理接口 `POST /api/admin/accounts/access` 核对当前登录管理员和目标成员后执行 `novel_off` 或 `novel_on`。`novel_summary` 返回当天成员统计和收回名单。这些操作不向 MCP 提供。
+
+设置 `MUSE_DOWNLOAD_SOCKET` 时，`MUSE_NOVEL_MCP_TIMEOUT_MS` 是 100 到 120000 的整数毫秒，默认 60000，用于小说客户端。数值无效时关闭小说发现，在日志写设置名和允许范围，不写设置值。socket 配置无效时同样关闭小说发现，日志写明设置名。
+
+`gen_job` 签发成品链接之前，以及返回 `gen.read` 结果之前，网关都会复查原凭据、账号、连接和授权范围。权限已失效时返回 401 `unauthorized`，不返回结果。已经开始的签发可能完成，但不会交付结果；此检查不会收回已经交付的链接。 `createGenMcp` 的其他 HTTP 载体必须在写回前同步调用可选的 `beforeReply`，并发送它返回的响应。
+
+执行会修改状态的工具期间若连接被撤销，网关不返回工具结果，而以 401 的 OAuth challenge 给出 `operation_outcome_unknown`。重新连接后先查看本人原任务，再决定下一步；各操作原有的幂等规则仍然适用。
+
 **看连接、断开连接**（`agent-connections.mjs`）。管理台用本人的登录 Cookie 调用 `GET /api/muse/agent-connections`，返回 `{items, mcp_url}`。每条有效连接有 `{id, agent, connected_at, last_used_at, scope}`，最近用过的排在前面。`scope` 取自本人对这条连接的授权，工具可用性发生变化时授权范围不变。`agent` 是客户端登记的名称。`last_used_at` 在第一次使用前为 null，最多每分钟更新一次。`POST /api/muse/agent-connections/<id>/disconnect` 断开本人的一条连接，返回 `{id, agent}`，重复断开返回相同结果。这条连接的凭据从下一次请求起失效。编号不存在或属于他人时都返回 404 `not_found`。POST 要求提供公开地址的 `Origin`，每人每分钟最多请求 30 次（429 `rate_limited`）。请求带 `Authorization` 头时，登录无效返回 401，登录有效返回 403 `browser_only`。MCP 未启用时两个接口都返回 503 `mcp_not_configured`。响应均不含凭据或摘要。
 
 **门**（`gen-mcp.mjs`）：MCP 的 Streamable HTTP，在登录检查之前用普通 JSON 回答：不认 Cookie，没有 SSE，`GET` 和 `DELETE` 回 405，通知回 202，批量回 400。只认 `Authorization: Bearer <通行凭据>`；别的一律 401 `{code: "unauthorized", reason}`，带 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/muse/mcp", scope="<first enabled scope>"`，送了凭据的再加 `error="invalid_token"`，从不说原因。连接没有工具要的范围时回 403，带 `error="insufficient_scope"`。`Origin` 不是公开地址的回 403。两代协议都接：握手的几版 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize`；不发也不要会话号），和不握手的 `2026-07-28`（`server/discover`；`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 这几个头要和正文对得上，错误 `-32020`、`-32022`）。发现时只返回已启用且本人同意的工具和对应的 `instructions`。启用公司知识时，发现结果仅供当前连接使用，缓存有效期为零。
 
 四个 `gen.read` 工具按连接所属账号调用原有读取接口（`gen-relay.mjs` 的 `read`、`credit-http.mjs` 的 `me`）。要开启两个 `knowledge.read` 工具，把 `MUSE_COMPANY_KNOWLEDGE_SOCKET` 指向[管理台私有套接字](../muse-console/README.zh.md)。网关传入已核实的账号和连接，收到答复时核对两者，交付前再查授权。私有连接不可用时返回 `knowledge_unavailable`，不返回文档。
+
+数据站的 `data_station_search` 要单独请求并同意 `data.read`，不会扩展旧连接。网关以已核实的 Muse 用户名和账号，经同一私有套接字查询管理台；管理台须配置并验证数据站管理台专用套接字。缺少有效用户名、组织成员资格、独立授权或可用服务时，不列出此工具。工具沿用数据站的收录目录权限，只给作品编号、标题、作者和采集时间，不给剧本、正文、指标或个人业绩。
 
 | 工具 | 回什么 |
 | --- | --- |
@@ -289,6 +305,7 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 | `gen_jobs` | 这个账号自己的任务，筛选条件同 `GET /api/muse/gen/jobs`（`state`、`kind`、`project`、`q`、`from`、`to`、`limit`、`cursor`），或已登记视频的批量形式（`kind:video`、`project_id`、逗号分隔的 `ids`）；没有 `who`。 |
 | `gen_job` | 按 `job_id` 查这个账号自己的一条任务；带 `links: true` 时每个成品多一个签名链接。别人的任务读出来是 `not_found`。 |
 | `account_balance` | `{balance, quota}`：`GET /api/muse/credit/me` 的余额，和 `GET /api/muse/gen/quota` 的生成额度。 |
+| `data_station_search` | 按平台和检索词查数据站的收录作品元信息。 |
 | `company_knowledge_search` | 查全员可见文档。用 `skills:true` 查看方法、简介和版本。翻页时沿用原筛选，把 `docsNext` 填到 `doc_from`，把 `docsSha256` 填到 `expected_docs_sha256`。 |
 | `company_knowledge_read` | 按选中的 `page` 读正文。读专业方法时传 `expected_skill` 和 `expected_sha256`。续读时把 `more` 填到 `from`，保持相同摘要。遇 `knowledge_changed` 时丢弃已取部分，重新查找。 |
 

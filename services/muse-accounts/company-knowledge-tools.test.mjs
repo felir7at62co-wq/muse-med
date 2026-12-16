@@ -32,7 +32,8 @@ function door(t,socket){
  const knowledge=createCompanyKnowledgeTools({socket});
  const handler=createGenMcp({access,accounts:{get:id=>id===account.id?account:undefined},contributions:[knowledge],publicOrigin:'https://fixture.invalid'});
  const call=async(name,args={})=>{
-  const result=await handler({method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+  const prepared=await handler({method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+  const result=prepared.beforeReply?.()??prepared;
   return JSON.parse(result.body).result;
  };
  return {handler,token,call,revoke:()=>access.revokeCredential(token)};

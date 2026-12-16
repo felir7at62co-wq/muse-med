@@ -1,0 +1,9 @@
+# Drop-in for muse-dev-gateway.service only. The gateway discovers the socket once, during startup.
+[Unit]
+Wants=muse-dev-novels.service
+After=muse-dev-novels.service
+
+[Service]
+SupplementaryGroups=muse-dev-novels
+Environment=MUSE_DOWNLOAD_SOCKET=/run/muse-dev-novels/download.sock
+Environment=MUSE_NOVEL_MCP_TIMEOUT_MS=60000

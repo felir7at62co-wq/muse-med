@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write services/muse-download/README.md
 /:
-  en: 23b5e273d9a454f5
-  zh: edda8069e06eeac6
+  en: 3860bdff18c5a2d1
+  zh: af00349084cd4ab1
 /muse-download:
   en: 99c2e93b9a3ce80e
   zh: 98be45e9b2d196c1
 /muse-download/summary:
-  en: e385c1094230ed86
-  zh: 42071192ea40f3a2
+  en: 4886ab4d4007d6ce
+  zh: a1d15eb5b10058d0
 /muse-download/interface:
   en: 1cbb787690d029a4
   zh: f8c248d73ce7a873
@@ -33,14 +33,26 @@
   en: afdb69edcfafff19
   zh: 482f16847e793b94
 /muse-download/settings:
-  en: 1776584a228926d4
-  zh: 2bf67e47318301f6
+  en: 855f359826966e24
+  zh: 9b019c8f5e0f689c
 /muse-download/running:
-  en: 71dc63829aa47d77
-  zh: ad46a6ab66e718d2
+  en: c4d9022a2a501c11
+  zh: f693bfcf4bb49cf0
 /muse-download/updating-the-engine:
   en: 32ef6d0275a6ce0c
   zh: 770e6360d20b01a5
 /muse-download/tests:
   en: bbbb30523d5ba6d1
   zh: 04733cb703894712
+/muse-download/novel-downloads:
+  en: 51883116cc46ad71
+  zh: 81b612b4eea783f3
+/muse-download/novel-downloads/finding-the-original:
+  en: 9d7480bc3df96700
+  zh: 77a8781ddd603ea5
+/muse-download/novel-downloads/private-operations:
+  en: d0f5cdd044256e15
+  zh: e2e6374a31fd10ba
+/muse-download/novel-downloads/combined-deployment:
+  en: 9f40a5ae541f77d8
+  zh: 06c2da307257b2a7

@@ -1,5 +1,5 @@
 ---
-description: "服务器上的红果下载服务：按剧名找到剧，同一部剧全服务器只下一遍，交回限时链接。"
+description: "按账号交付番茄和七猫指定章节，或合并运行红果分集和离线小说服务。"
 kind: "package-reference"
 ---
 
@@ -9,9 +9,9 @@ kind: "package-reference"
 
 ## Summary
 
-Muse 下载服务在服务器上下载红果短剧。调用方给一个剧名、红果剧集编号或剧集页链接；服务找到这部剧，让所有下载走全服务器同一道闸门，每一集只存一份，然后交回限时链接。它是单独的进程，有自己的 SQLite 文件。它不负责登录：网关的 MCP 门和控制台通过 Unix socket 找它，并告诉它这次请求是哪个账号的。
+独立小说服务按目录范围交付番茄和七猫章节的短时 TXT 链接。合并服务提供共享的红果分集和可选的离线番茄书目。网关通过受保护的 Unix socket 传递已认证账号，小说任务和文件归各自账号。
 
-下载引擎就是 `muse-hongguo-download` 插件，从一个目录原样加载。服务不登录红果，不用任何人的账号或 Cookie，不绕过解锁和付费，被红果拒绝时不换地址、不挂代理。
+两种部署都拒绝付费、VIP 和受限章节。平台拒绝时停止，不换来源、账号或网络线路。
 
 ## Interface
 
@@ -69,6 +69,8 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 
 ## Settings
 
+以下引擎和媒体设置适用于默认合并部署。独立部署的配置见[小说下载](#novel-downloads)。
+
 | 变量 | 含义 | 默认 |
 |---|---|---|
 | `MUSE_DL_DATA_DIR` | 放数据库、链接密钥、本机片子和工作文件的目录 | 必填 |
@@ -93,7 +95,7 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 
 ## Running
 
-`node server.mjs` 启动服务。它需要 Node 22.19 或更新的版本，一份构建好的检出（提供 `@deepseek-ai/dsh-subprocess-local` 和插件要导入的包），还有 ffmpeg 和 ffprobe。请用它自己的用户运行：看别的下载时会忽略本服务用户的进程。谁能打开 socket 文件，谁就能替任何账号操作，所以 socket 的组只给网关和控制台。重启会把没结束的任务标成 `interrupted`，不会为它们向红果发请求。
+`node server.mjs` 启动服务。合并模式需要 Node 22.19 或更新的版本，一份构建好的检出（提供 `@deepseek-ai/dsh-subprocess-local` 和插件要导入的包），还有 ffmpeg 和 ffprobe。请用它自己的用户运行：看别的下载时会忽略本服务用户的进程。谁能打开 socket 文件，谁就能替任何账号操作，所以 socket 的组只给网关和控制台。重启会把没结束的任务标成 `interrupted`，不会为它们向红果发请求。
 
 ## Updating the engine
 
@@ -106,3 +108,70 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 ## Tests
 
 在这个目录里跑 `node --test`，整个服务跑在一个不联网的替身引擎上：`testing.mjs` 导出 `startTestService`，别的服务的测试可以启动它，再通过 socket 访问。测试里的剧名匹配和试看判断用的是插件的真函数。
+
+## Novel downloads
+
+番茄和七猫独立部署设置 `MUSE_DL_MODE=novels`、`MUSE_DL_NOVEL_MODE=web`、`MUSE_DL_STORAGE=local`。需要 Node 22.19 及以上、Python 3.9 及以上及其标准库、可信 CA 证书包。无需红果插件、Cordis、媒体程序或设备客户端。socket、文件监听、私有目录和解释器见[开发环境模板](../../deploy/dev/novels/novels.env.example)。只给网关连接 socket 的权限。启动网关前，通过 `GET /v1/status` 核对模式为 `novels` 且 `capabilities.novels` 支持目录翻页、章节范围和成员管理。
+
+官网访问默认关闭。仅在获准使用且部署负责人确认该出口可以发起首次真实请求后开启。隔离的 Python 子进程每次只从 `fanqienovel.com`、`novel.snssdk.com`（只用于番茄关键词检索） 或 `www.qimao.com` 读取一项 HTTPS 资源，不跟随跳转，不接收账号、浏览器状态、任意地址或凭据。只接受能核对完整性的免费章节。另行确认所选作品的使用和分发许可。
+
+番茄阅读器按同一章的可见段落核对网页声明的内容和字数，嵌套段落只计一次。仅供已核对且免费开放的网页章节使用[字符表](novel-engine/python/display/fanqie.json)，页面声明的字体必须完全匹配。分发数据时保留 [MIT 声明、署名及 CC BY-SA 4.0 许可](novel-engine/python/display/LICENSE.txt)。字体未知且正文无法识读时停止交付。七猫以页面的章节记录核对可见段落。服务只核对当前网页版本，不能据此判断与 App 或其他版本一致。
+
+### Finding the original
+
+显式设置 `search_in: "platform"` 才会把公开书名关键词发给所选平台。这是单独一次查询，不会自动换来源。`match: platform` 只表示候选。翻页时保留原查询、来源、筛选和模式，带回原游标。默认的书名查询只查已有书目。
+
+可选的 `MUSE_DL_NOVEL_INDEX` 指向经审核的 UTF-8 JSON 文件，启动时读取，最大 16 MiB。文件须为普通文件，组和其他人不能写。填写 `version: 1` 和 `books` 数组。每本提供 `source`、字符串 `bookId`、`title` 和 `author`，可附 `originalTitle` 和 `chapterCount`。`hongguo` 存放获准使用的短剧与原著关联。所有编号都保留为字符串。
+
+```json
+{
+  "version": 1,
+  "books": [{"source":"fanqie","bookId":"7555555555555555551","title":"纸桥","author":"测试笔名"}],
+  "hongguo": [{
+    "series": {"id":"9223372036854775818","title":"改编名","related_novel_book_id":"7555555555555555551","novel":{"book_id":"7555555555555555551","title":"纸桥"}},
+    "verified": {"source":"fanqie","bookId":"7555555555555555551"}
+  }]
+}
+```
+
+上例为虚构数据。只保留所示字段。扁平记录可用 `series_id_str`、`series_title` 代替 `series.id`、`series.title`，关联书籍字段与它们同级。至少提供 `related_novel_book_id`、`novel` 其中一项。人工核对的 `verified` 必须指向书目中的书，与已给出的书号、原著书名一致。只有核对通过才返回候选书籍。无记录、待核对和冲突分别返回 `not_found`、`pending`、`conflict`。只凭同名无法确定改编关系。这里不运行红果客户端，也不请求视频。
+
+可选的 `MUSE_DL_NOVEL_APPROVED_CATALOG` 指向已有的只读番茄授权原文文件，格式版本为 1。维护者核对完整性、授权依据和公司 TXT 分发权。加载器只接受 `perpetual-company-txt-redistribution-v1` 及相应的依据引用。启动时将这些书号固定到授权版本，关网时也能读取。结果注明 `edition: approved`，`info` 标为 `scope: approved-edition`。正文变化会改变目录摘要。授权无效或作品身份变化即停止。官网拒绝后不会自动切换到本地版本。
+
+### Private operations
+
+以下 POST 请求由网关注入 `account: {id, name?}`。不接收模型指定的身份、文件路径或运行参数。网页模式的搜索、目录和提交接受 `source`，默认 `fanqie`，七猫指定 `qimao`。书号和官方 HTTPS 书页二选一。番茄为 `/page/<bookId>`，书号 10–24 位数字。七猫为 `/shuku/<bookId>/`，书号 1–24 位数字，可带 `_0` 后缀。
+
+| `/v1/novels/` 下的路由 | 其他输入 | 结果 |
+|---|---|---|
+| `search` | `query` 或 `hongguo_series_id`，可选 `author`、`passback` | 按书号核对、在索引按书名或作者查候选，或按剧号查明确的原著关联 |
+| `info` | `bookId` 或 `url`，可选 `offset`、`limit`、`catalog_sha256` | 有序目录、章节开放情况、总数和 SHA-256 |
+| `submit` | `bookId` 或 `url`、`request_id`，可选 `expected_catalog_sha256` 及成对的 `from_chapter`、`to_chapter` | 立即返回本人任务 |
+| `job` | `job_id` | 当前状态、范围、核验字节数或失败详情 |
+| `links` | `job_id`，可选 `ttl_sec` | 一条私有短时 TXT 链接、字节数和 SHA-256 |
+| `stop` | `job_id` | 等停止和清理完成，已完成任务保留 |
+
+提交前先选准一本。目录翻页须带首个 SHA-256。目录序号从 1 起，含起止两端。省略范围时默认前 20 条，目录较短或配置上限较低时按较小值取。同一次请求断线后沿用相同 `request_id`（1–128 个英文字母、数字、下划线或连字符）及参数。改变参数会返回 `idempotency_conflict`。新编号只有在账号、来源、书号、范围和摘要都吻合时才可复用文件，复用时不刷新来源。只有 `done` 且 `complete` 和 `downloadVerified` 都为真才表示指定范围完整。`bookFinished: null` 表示作品是否完结未知。
+
+即使 HTTP 200，任务也可能失败或遭拒。检查 `state`、`code`、`reason` 和可公开的 `details`，可见来源代码、HTTP 状态、阶段、章节及冷却时间。服务在取件前后核对目录，发布前逐章核验并校验 TXT 摘要。锁章、正文不可读、截断、身份不符、限流或拒绝都会停止任务，不发半截文件。来源拒绝或限流会暂停该平台各账号排队中和新发起的工作，重启后仍有效。来源要求等待更久时按更长的有效时间执行。冷却结束或重启后均不自动重试。
+
+仅网关可调用 `POST /v1/novels/access`，使用 `action` 为 `check`、`grant` 或 `deny` 并给出 `account.id`，或用 `summary` 查询汇总且不带账号。成员默认可用。收回权限会停止该成员在途任务，收回期间已发链接也无法取件。有效链接可转交，切勿记录或分享。独立服务只在内存保留签名材料，重启后需重新取链接。过期文件定期清理。`POST /v1/usage` 的 `novels` 按账号、来源和北京时间自然日统计工具调用、提交任务、请求和交付章数、TXT 字节及拒绝次数，不计费。私有 SQLite 版本 2 保留版本 1 任务，新增拒绝名单和每日计数。升级前停服备份该私有库。
+
+| `MUSE_DL_NOVEL_` 后缀 | 默认 | 含义 |
+|---|---|---|
+| `NETWORK`、`CA_FILE` | `off`、系统信任库 | 获批出站后才可设为 `on`，可指定 CA 绝对路径 |
+| `MAX_RANGE`、`INTERVAL_MS` | 30、1000 | 单次章节数上限和官网请求最小间隔 |
+| `USER_DAILY_CHAPTERS`、`TOTAL_DAILY_CHAPTERS` | 60、300 | 每人及全服务跨来源累计的章节请求上限 |
+| `MAX_ACTIVE`、`MAX_PENDING`、`MAX_PER_ACCOUNT` | 1、64、8 | 网页模式串行处理并限制排队数量 |
+| `MAX_JOBS`、`MAX_STORED_MIB`、`MAX_BOOK_MIB`、`MAX_CHAPTER_MIB` | 1000、1024、128、2 | 留存任务数和存储限额 |
+| `MAX_CATALOG_CHAPTERS`、`CATALOG_PAGE_SIZE` | 20000、200 | 目录和单页上限 |
+| `MIN_FREE_MIB` | 256 | 扣除在途任务预留后还须留出的磁盘空间 |
+| `TIMEOUT_SEC`、`SEARCH_TIMEOUT_SEC`、`REQUEST_TIMEOUT_SEC` | 1800、45、30 | 操作、搜索与子进程时限 |
+| `REFUSAL_MINUTES` | 30 | 来源拒绝的持久冷却时间 |
+| `RETAIN_DAYS`、`LINK_TTL_SEC`、`MAX_LINK_TTL_SEC` | 7、300、3600 | 文件和链接保留期，链接不晚于文件过期 |
+
+### Combined deployment
+
+默认的 `MUSE_DL_MODE=combined` 保留红果功能。可选的离线小说读取器需设置 `MUSE_DL_NOVEL_ENGINE_DIR` 指向随服务提供的 `novel-engine`，并提供 `MUSE_DL_NOVEL_PYTHON` 和 `MUSE_DL_NOVEL_APPROVED_CATALOG`。不设置则关闭小说。只读取获授权的整本番茄小说，不接收网页参数，不提供成员控制或官网访问。红果使用 TOS 时，另设 `MUSE_DL_NOVEL_FILES_PORT` 和 `MUSE_DL_NOVEL_PUBLIC_BASE` 供 TXT 监听使用。
+
+在本目录运行 `node --test` 检查 socket、任务和交付，运行 `python3 -I -B novel-engine/python/test_public_reader.py` 检查模拟网页。[开发环境测试](../../deploy/dev/tests/novel-service.test.mjs)在本机检查发现、授权取件、撤权和关网，所用书籍均为自编样本。

@@ -1,5 +1,5 @@
 ---
-description: "Server-side Hongguo download service: find a drama by name, download it once for everyone, and hand out time-limited links."
+description: "Serve verified Fanqie and Qimao chapter ranges privately or run the combined Hongguo and offline service."
 kind: "package-reference"
 ---
 
@@ -9,9 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Muse download service downloads Hongguo short dramas on the server. A caller gives a drama name, a Hongguo series ID or a series page link; the service finds the drama, downloads the episodes through one gate for the whole server, stores each episode once, and answers with time-limited links. It is its own process with its own SQLite file. It does not sign anyone in: the gateway's MCP door and the console reach it over a Unix socket and say which account a request is for.
+Use the novel-only deployment to issue short-lived TXT links for selected Fanqie and Qimao chapters. The combined deployment serves shared Hongguo episodes and optional offline Fanqie books. The authenticated gateway supplies the account over a protected Unix socket. Novel jobs and files belong to that account.
 
-The download engine is the `muse-hongguo-download` plugin, loaded unchanged from a directory. The service does not log in to Hongguo, uses nobody's account or cookie, does not bypass unlocking or payment, and does not change address or use a proxy when Hongguo refuses.
+Both deployments refuse paid, VIP and restricted chapters. A platform refusal stops the work without switching sources, accounts or network routes.
 
 ## Interface
 
@@ -69,6 +69,8 @@ Nothing is charged. `POST /v1/usage` adds up, per person, jobs, dramas, episodes
 
 ## Settings
 
+The following engine and media settings apply to the default combined deployment. See [Novel downloads](#novel-downloads) for the standalone settings.
+
 | Variable | Meaning | Default |
 |---|---|---|
 | `MUSE_DL_DATA_DIR` | Directory for the database, the link secret, local episodes and work files | required |
@@ -93,7 +95,7 @@ A missing or malformed value stops the start with a message that names the varia
 
 ## Running
 
-`node server.mjs` starts the service. It needs Node 22.19 or later, a built checkout that provides `@deepseek-ai/dsh-subprocess-local` and the packages the plugin imports, and ffmpeg with ffprobe. Run it as its own user: the watch for other downloads ignores processes of the service's user. Whoever can open the socket file can act for any account, so give the socket's group only to the gateway and the console. A restart marks open jobs `interrupted` and requests nothing from Hongguo for them.
+`node server.mjs` starts the service. For combined mode, the runtime needs Node 22.19 or later, a built checkout that provides `@deepseek-ai/dsh-subprocess-local` and the packages the plugin imports, and ffmpeg with ffprobe. Run it as its own user: the watch for other downloads ignores processes of the service's user. Whoever can open the socket file can act for any account, so give the socket's group only to the gateway and the console. A restart marks open jobs `interrupted` and requests nothing from Hongguo for them.
 
 ## Updating the engine
 
@@ -106,3 +108,70 @@ A missing or malformed value stops the start with a message that names the varia
 ## Tests
 
 `node --test` in this directory runs the whole service on a stand-in engine with no network: `testing.mjs` exports `startTestService`, which other services' tests can start and reach over a socket. Name matching and preview verdicts in the tests are the plugin's real functions.
+
+## Novel downloads
+
+Set `MUSE_DL_MODE=novels`, `MUSE_DL_NOVEL_MODE=web` and `MUSE_DL_STORAGE=local` for Fanqie and Qimao. This deployment needs Node 22.19 or later, Python 3.9 or later with its standard library and a trusted CA bundle. It does not load a Hongguo plugin, Cordis, media binaries or a device client. Use the [development templates](../../deploy/dev/novels/novels.env.example) for the socket, file listener, private directory and interpreter. Only the gateway may connect to the socket. Confirm `GET /v1/status` reports mode `novels` and `capabilities.novels` supports paging, chapter ranges and member access before starting the gateway.
+
+Website access defaults to off. Enable it only for authorized use, after the deployment owner has approved the first real request on that network. The isolated Python child reads one HTTPS resource on `fanqienovel.com`, `novel.snssdk.com` (Fanqie keyword search only) or `www.qimao.com` at a time. It follows no redirects and receives no account, browser state, arbitrary URL or credentials. It accepts complete, identifiable free chapters only. Confirm rights to use and distribute the selected work separately.
+
+The Fanqie reader matches the visible paragraphs against the same chapter's declared content and length. It counts nested paragraphs once. Only a confirmed, free web chapter with the exact declared display face can use the [character table](novel-engine/python/display/fanqie.json). Keep its [MIT notice, attribution and CC BY-SA 4.0 terms](novel-engine/python/display/LICENSE.txt) with that data. An unknown face with unreadable characters stops delivery. Qimao checks the visible paragraphs against the page's chapter record. The service does not claim equivalence to an app or another edition.
+
+### Finding the original
+
+Set `search_in: "platform"` to send a public title keyword to the selected source. This is a separate lookup with no automatic fallback. A result with `match: platform` is a candidate only. Use the same query, source, filter and mode with the returned cursor. Without this option title searches stay in the catalog.
+
+`MUSE_DL_NOVEL_INDEX` optionally names a reviewed UTF-8 JSON file up to 16 MiB, read at startup. Use a regular file without group or public write permission. Supply `version: 1`, an array of `books` with `source`, string `bookId`, `title` and `author`, and optionally `originalTitle` and `chapterCount`. Use `hongguo` for approved metadata linking a drama to a novel. Keep all IDs as strings.
+
+```json
+{
+  "version": 1,
+  "books": [{"source":"fanqie","bookId":"7555555555555555551","title":"纸桥","author":"测试笔名"}],
+  "hongguo": [{
+    "series": {"id":"9223372036854775818","title":"改编名","related_novel_book_id":"7555555555555555551","novel":{"book_id":"7555555555555555551","title":"纸桥"}},
+    "verified": {"source":"fanqie","bookId":"7555555555555555551"}
+  }]
+}
+```
+
+This example is invented. Supply only the indicated fields. A flat record can use `series_id_str` and `series_title` in place of `series.id` and `series.title`, with the related book fields beside them. At least one of `related_novel_book_id` and `novel` is required. A reviewed `verified` link must name an indexed book and agree with the reported IDs and novel title. Only a verified match can return a book. Missing, pending and contradictory links return `not_found`, `pending` and `conflict` respectively. Matching titles alone establish no relationship. There is no Hongguo client or video request here.
+
+`MUSE_DL_NOVEL_APPROVED_CATALOG` optionally names the existing read-only version-one Fanqie edition file. The operator checks completeness, evidence and company TXT redistribution rights. The loader accepts only `perpetual-company-txt-redistribution-v1` with an evidence reference. These IDs are bound at startup to the licensed copy, even when the network is off. The result marks `edition: approved` and `info` reports `scope: approved-edition`. A change of body changes the directory digest. An invalid grant or changed identity fails closed. A website refusal never triggers a switch to a local edition.
+
+### Private operations
+
+The gateway supplies `account: {id, name?}` in each of these POST bodies. Never pass model-selected identity, paths or runtime settings. For search, info and submit in web mode, `source` defaults to `fanqie`. Specify `qimao` to use Qimao. Use one book ID or its official HTTPS book page. Fanqie uses `/page/<bookId>` with 10–24 digits. Qimao uses `/shuku/<bookId>/` with 1–24 digits and an optional `_0` suffix.
+
+| Route under `/v1/novels/` | Other inputs | Result |
+|---|---|---|
+| `search` | `query` or `hongguo_series_id`, optional `author` and `passback` | Book ID lookup, title or author candidates from the index, or an explicit series link |
+| `info` | `bookId` or `url`, optional `offset`, `limit`, `catalog_sha256` | Ordered directory, chapter accessibility, count and SHA-256 |
+| `submit` | `bookId` or `url`, `request_id`, optional `expected_catalog_sha256` and paired `from_chapter`, `to_chapter` | Immediate account-owned job |
+| `job` | `job_id` | Current state, range, verified bytes or failure details |
+| `links` | `job_id`, optional `ttl_sec` | One temporary private TXT link, byte count and SHA-256 |
+| `stop` | `job_id` | Waits for cancellation and cleanup, preserving completed jobs |
+
+Select a specific book before submitting. Later directory pages require the first SHA-256. Sequence numbers start at 1 and include both ends. Without a range, select the first 20 entries or fewer if the directory or configured maximum is smaller. Reuse the same `request_id` (1–128 ASCII letters, digits, underscores or hyphens) and parameters after a disconnect. A changed request returns `idempotency_conflict`. A new key with a matching digest can reuse only the same account, source, book and exact range, without refreshing the source. Only `done` with `complete` and `downloadVerified` true covers the requested range. `bookFinished: null` leaves completion of the work unknown.
+
+A failed or refused job can arrive in HTTP 200. Check `state`, `code`, `reason` and any safe `details` for the source code, HTTP status, stage, chapter and cooldown. The service checks the directory before and after downloading and validates every chapter and TXT digest before publication. A locked chapter, unreadable body, truncation, mismatch, limit or refusal stops the job. No partial file is issued. A source refusal or throttle pauses queued and new work on that platform across accounts and restarts. A longer valid retry delay takes precedence. No automatic retry runs after cooldown or restart.
+
+Only the gateway uses `POST /v1/novels/access` with `action` set to `check`, `grant` or `deny` and `account.id`, or `summary` without an account. Members start eligible. Denial stops their active jobs and blocks issued links while denied. All links are transferable while valid. Never log or share them. Standalone signing material lives in memory, so a restart requires fresh links. Sweeps remove expired files. `POST /v1/usage` returns `novels` rows by account, source and Beijing calendar day, counting tool calls, submitted jobs, chapters requested and delivered, TXT bytes and refusals. No credit is charged. The private SQLite version 2 adds denials and daily counters while retaining version 1 jobs. Back up the stopped store before upgrading.
+
+| Suffix after `MUSE_DL_NOVEL_` | Default | Meaning |
+|---|---|---|
+| `NETWORK`, `CA_FILE` | `off`, system trust | Set `on` only with outbound approval, optionally use an absolute CA path |
+| `MAX_RANGE`, `INTERVAL_MS` | 30, 1000 | Inclusive chapter cap and minimum gap between website requests |
+| `USER_DAILY_CHAPTERS`, `TOTAL_DAILY_CHAPTERS` | 60, 300 | Chapter attempts per account and service, across sources |
+| `MAX_ACTIVE`, `MAX_PENDING`, `MAX_PER_ACCOUNT` | 1, 64, 8 | Web mode serializes requests and bounds the queue |
+| `MAX_JOBS`, `MAX_STORED_MIB`, `MAX_BOOK_MIB`, `MAX_CHAPTER_MIB` | 1000, 1024, 128, 2 | Retained jobs and storage budgets |
+| `MAX_CATALOG_CHAPTERS`, `CATALOG_PAGE_SIZE` | 20000, 200 | Directory and page maxima |
+| `MIN_FREE_MIB` | 256 | Free disk reserve in addition to pending work |
+| `TIMEOUT_SEC`, `SEARCH_TIMEOUT_SEC`, `REQUEST_TIMEOUT_SEC` | 1800, 45, 30 | Operation, search and subprocess deadlines |
+| `REFUSAL_MINUTES` | 30 | Persistent refusal cooldown |
+| `RETAIN_DAYS`, `LINK_TTL_SEC`, `MAX_LINK_TTL_SEC` | 7, 300, 3600 | File and link lifetimes, capped by file expiry |
+
+### Combined deployment
+
+The default `MUSE_DL_MODE=combined` keeps Hongguo enabled. Its optional offline novel reader uses `MUSE_DL_NOVEL_ENGINE_DIR` pointing to the bundled `novel-engine`, `MUSE_DL_NOVEL_PYTHON` and `MUSE_DL_NOVEL_APPROVED_CATALOG`. Leave them unset to disable novels. This reader accepts whole licensed Fanqie editions only, without web parameters, member controls or website access. With Hongguo TOS storage, configure `MUSE_DL_NOVEL_FILES_PORT` and `MUSE_DL_NOVEL_PUBLIC_BASE` for the separate TXT listener.
+
+Run `node --test` in this directory for socket, job and delivery tests and `python3 -I -B novel-engine/python/test_public_reader.py` for website fixtures. The [dev test](../../deploy/dev/tests/novel-service.test.mjs) checks discovery, authorized reading, revocation and a disabled network locally. These tests use invented books.

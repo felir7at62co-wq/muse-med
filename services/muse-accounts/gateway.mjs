@@ -43,6 +43,9 @@ import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {DEFAULT_SCOPE,openAgentAccessStore} from './agent-access.mjs';
 import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+import {openLibraryTools} from './library-tools.mjs';
+import {openStationSearch} from './station-mcp-client.mjs';
+import {resolveNovelMcpOptions} from './novel-download-tools.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
 import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
@@ -116,13 +119,38 @@ export function applyFeishuOrganizationSync(config,value){
 
 /**
  * Resolve the optional private console transport before opening the connection store.
- * @param {{accountServer:object,env:object}} options Gateway and its startup environment.
- * @returns {Function} Open the enabled reads with the existing connection store.
+ * @param {{accountServer:object,env:object,library?:object}} options Gateway, environment and verified optional contributions.
+ * @returns {Function} Open enabled services with the existing connection store.
  */
-export function configureAgentDoor({accountServer,env}){
+export function configureAgentDoor({accountServer,env,library}){
  const socket=env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim();
  const knowledge=socket?createCompanyKnowledgeTools({socket}):undefined;
- return access=>accountServer.openAgentDoor({access,knowledge});
+ return access=>accountServer.openAgentDoor({access,knowledge,library});
+}
+
+/**
+ * Discover the shared download service and the console's station reader before advertising scopes.
+ * The station reader receives only the identity verified for the current connection.
+ * @param {{accountServer:object,env:object,stationSearch?:Function}} options Server-owned dependencies.
+ * @returns {Promise<Function>} Opener for the existing connection store.
+ */
+export async function prepareAgentDoor({accountServer,env,stationSearch}){
+ stationSearch??=await openStationSearch({socket:env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim()});
+ let download,novelDownload=null,library;
+ if(env.MUSE_DOWNLOAD_SOCKET){
+  try{download=resolveNovelMcpOptions({MUSE_DOWNLOAD_SOCKET:env.MUSE_DOWNLOAD_SOCKET});}
+  catch{console.error('[muse-mcp] download discovery unavailable: invalid MUSE_DOWNLOAD_SOCKET');}
+  try{
+   const {timeoutMs}=resolveNovelMcpOptions({MUSE_NOVEL_MCP_TIMEOUT_MS:env.MUSE_NOVEL_MCP_TIMEOUT_MS});
+   if(download)novelDownload={socket:download.socket,timeoutMs};
+  }catch{console.error('[muse-mcp] novel discovery unavailable: MUSE_NOVEL_MCP_TIMEOUT_MS must be 100 to 120000');}
+ }
+ try{library=await openLibraryTools({download,novelDownload,stationSearch});}
+ catch{
+  console.error('[muse-mcp] novel discovery unavailable');
+  library=await openLibraryTools({stationSearch});
+ }
+ return configureAgentDoor({accountServer,env,library});
 }
 
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -175,7 +203,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   function authorizeKbToken(token){const grant=kbAccessTokens.get(token);if(!grant)return null;const active=sessionStore.get(grant.sessionToken),account=active&&store.get(active.id);if(!active||active.trialOnly||!account||account.disabled||account.revision!==active.revision||active.id!==grant.accountId||active.expiry<=now()||grant.expiry<=now()){kbAccessTokens.delete(token);return null;}return {account,mode:'account'};}
   const kbEndpoint=kb?.vaultRoot&&typeof kb.secret==='string'&&kb.secret.length>=32?createKbMcp({vaultRoot:kb.vaultRoot,personalRoot:kb.personalRoot,accounts:store,secret:kb.secret,documentGrants:kb.documentGrants,portfolioReaders:kb.portfolioReaders,authorize:authorizeKbToken,embedder:kb.embedder,vectors:kb.vectors,semanticWeight:kb.semanticWeight,semanticFloor:kb.semanticFloor,onWarn:message=>console.error('[muse-kb]',message)}):null;
  // The MCP door (gen-mcp.mjs) and the sign-in an agent reaches it by (agent-oauth.mjs): closed until `openAgentDoor` is given the connection store.
- let genMcp=null,agentOAuth=null;
+ let genMcp=null,agentOAuth=null,novelControls=null;
  // What a signed-in person asks about their own connected agents (agent-connections.mjs): there only while the door is.
  let agentConnections=null;
  async function maintenance(){if(!maintenanceFile)return false;try{await access(maintenanceFile);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
@@ -267,8 +295,28 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(req.method!=='POST'){json(405,{error:{code:'method_not_allowed'}});return;}
   if(!s.account.admin){json(403,{error:{code:'forbidden'}});return;}
   const f=await form(req),id=f.get('id'),action=f.get('action');
-  if(!validId(id)||!store.get(id)||!['disable','enable','signout'].includes(action)||(action!=='signout'&&id===s.id)){json(400,{error:{code:'invalid_request'}});return;}
-  try{await changeAccess(s.id,id,action);}
+  const novel=action==='novel_off'||action==='novel_on';
+  if(novel||action==='novel_summary'){
+   if(!novelControls){json(404,{error:{code:'novels_disabled'}});return;}
+   if(!originOK(req,true)||session(req)?.token!==s.token){json(403,{error:{code:'forbidden'}});return;}
+   if(action==='novel_summary'){
+    let data;
+    try{data=await novelControls.summary();}
+    catch(error){void error;json(503,{error:{code:'novel_unavailable'}});return;}
+    if(session(req)?.token!==s.token){json(403,{error:{code:'forbidden'}});return;}
+    json(200,{version:1,...data});return;
+   }
+  }
+  if(!validId(id)||!store.get(id)||(!novel&&!['disable','enable','signout'].includes(action))||(action!=='signout'&&id===s.id)){json(400,{error:{code:'invalid_request'}});return;}
+  try{
+   if(novel){
+    store.checkManagedAccess(s.id,id);
+    try{await novelControls.set(id,action==='novel_on');}
+    catch(error){void error;json(503,{error:{code:'novel_unavailable'}});return;}
+    json(200,{version:1,id,action,allowed:action==='novel_on'});return;
+   }
+   await changeAccess(s.id,id,action);
+  }
   catch(error){const code={ADMINISTRATOR_REQUIRED:'forbidden',ADMINISTRATOR_PROTECTED:'administrator_protected',ACCOUNT_PROTECTED:'account_protected',LAST_ADMINISTRATOR:'last_administrator'}[error?.code];
    if(!code)console.error('[muse-accounts] Account access change failed');json(code?403:500,{error:{code:code??'failed'}});return;}
   json(200,{version:1,id,action,disabled:store.get(id)?.disabled===true});
@@ -362,7 +410,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!rate(req,'mcp',300)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
    const chunks=[];let size=0,tooLarge=false;
    for await(const chunk of req){size+=chunk.length;if(size>MCP_MAX_BODY){tooLarge=true;break;}chunks.push(chunk);}
-   const result=await genMcp({method:req.method,headers:req.headers,body:tooLarge?null:Buffer.concat(chunks).toString('utf8')});
+   const prepared=await genMcp({method:req.method,headers:req.headers,body:tooLarge?null:Buffer.concat(chunks).toString('utf8')});
+   const result=prepared.beforeReply?.()??prepared;
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
@@ -690,16 +739,18 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);});
  /**
   * Open the site sign-in and MCP together for the enabled services. Each contribution requires its own permission.
-  * @param {{access:object,knowledge?:object}} options Connection store and optional console reads.
-  * @returns {{door:boolean}} Whether any read service is available.
+  * @param {{access:object,knowledge?:object,library?:object}} options Connection store and enabled services.
+  * @returns {{door:boolean}} Whether any service is available.
   */
- server.openAgentDoor=({access,knowledge})=>{
+ server.openAgentDoor=({access,knowledge,library})=>{
   if(genMcp)throw Error('MCP is already open');
   const contributions=knowledge?[knowledge]:[];
+  if(library)contributions.push(...library.contributions);
   const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
   if(!scopes.length)return {door:false};
   const mcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,contributions,now,onWarn:message=>console.error('[muse-mcp]',message)});
   agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  novelControls=library?.novelControls??null;
   genMcp=mcp;
   agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};
@@ -983,11 +1034,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
  if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');
  if(process.env.MUSE_MCP_DOOR==='on'){
-  const openAgentDoor=configureAgentDoor({accountServer,env:process.env});
+  const openAgentDoor=await prepareAgentDoor({accountServer,env:process.env});
   try{
    const agentAccess=await openAgentAccessStore(process.env.MUSE_AGENT_ACCESS_DB||join(dirname(accountFile),'agent-access','agent-access.sqlite'));
    process.once('exit',()=>{try{agentAccess.close();}catch{/* the process is ending */}});
-   console.log('[muse-mcp] agent connections ready; the MCP door is '+(openAgentDoor(agentAccess).door?'open':'closed: no read service is enabled'));
+   console.log('[muse-mcp] agent connections ready; the MCP door is '+(openAgentDoor(agentAccess).door?'open':'closed: no service is enabled'));
   }catch(error){console.error('[muse-mcp] agent connection store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});

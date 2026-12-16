@@ -1331,7 +1331,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   for(const row of page.rows)reconcileFinishedClip(row);
   answer(200,{items:await Promise.all(page.rows.map(row=>jobView(row,{list:true,viewer:session.id}))),next,window:{from:iso(from),to:iso(to)}});
  }
- async function media(req,session,answer){
+ async function media(req,session,answer,beforeLink){
   rate('media',session.id,120);
   const body=await readJson(req);only(body,['refs','size']);
   if(!Array.isArray(body.refs)||!body.refs.length||body.refs.length>120)throw invalid('refs 要有 1–120 个');
@@ -1356,6 +1356,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    }
    if(!tos){miss('unavailable','签名链接暂时出不来，请稍后再试');continue;}
    const process=size==='thumb'&&thumbs?object.kind==='image'?'image/resize,w_480':'video/snapshot,t_1000,f_jpg,w_480':undefined;
+   beforeLink?.();
    let url;try{url=tos.presignGet(object.key,{expiresSec:3600,...process?{process}:{}});}catch(error){void error;miss('unavailable','签名链接暂时出不来，请稍后再试');continue;}
    items.push({ref,ok:true,url,expires_at:expires,kind:object.kind,mime:object.mime,bytes:object.bytes,...Number.isFinite(object.w)?{width:object.w}:{},...Number.isFinite(object.h)?{height:object.h}:{},
     ...Number.isFinite(object.sec)?{duration_sec:object.sec}:{},...size==='thumb'?{thumb:!!process}:{}});
@@ -1445,9 +1446,10 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    * @param {string} what The read.
    * @param {{id?:string, search?:URLSearchParams, refs?:string[]}} input Its input.
    * @param {{id:string}} session The account that reads.
+   * @param {{beforeLink?:()=>void}} [options] Called before each output signature; a throw aborts the read.
    * @returns {Promise<{status:number, value:object}>} The route's status and JSON answer; a refusal is `{code, reason}` under its status.
    */
-  async read(what,{id,search=new URLSearchParams(),refs}={},session){
+  async read(what,{id,search=new URLSearchParams(),refs}={},session,{beforeLink}={}){
    let outcome;const answer=(status,value)=>{outcome={status,value};};
    try{
     if(what==='models')await modelList(session,answer);
@@ -1459,7 +1461,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
      await getJob(id,session,answer);
     }
     // `media` reads its JSON from the request, so the refs travel as a request body.
-    else if(what==='links')await media({headers:{'content-type':'application/json'},async*[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({refs}));}},session,answer);
+    else if(what==='links')await media({headers:{'content-type':'application/json'},async*[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({refs}));}},session,answer,beforeLink);
     else throw new HttpError(404,'not_found','接口不存在');
    }catch(error){
     if(!(error instanceof HttpError))throw error;

@@ -162,6 +162,8 @@ export async function openStore(file,{ownerId}={}){
  /** Save informational group assignments without changing sign-in authority or revoking sessions. */
  setGroups:(id,groups,{validateAssignment,actorId}={})=>transaction(rows=>{if(validateAssignment!==undefined&&!validateAssignment())reject('ACCOUNT_REVISION_CHANGED','Group assignment authorization changed');const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});a.groups=accountGroups(groups);return publicRecord(a);}),
  ownerId,
+ /** Run the same target and actor checks before a separate service changes an account entitlement. */
+ checkManagedAccess(actorId,id){checkManaged(accounts,find,{actorId,target:find(accounts,id),ownerId});},
  setDisabled:async(id,disabled,{actorId}={})=>{const a=await transaction(rows=>{const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});
   if(disabled&&!a.disabled){if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account cannot be disabled');if(a.admin&&!rows.some(other=>other.id!==a.id&&other.admin&&!other.disabled))reject('LAST_ADMINISTRATOR','At least one enabled administrator must remain');}
   a.disabled=!!disabled;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},

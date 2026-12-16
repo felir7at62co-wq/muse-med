@@ -5,6 +5,7 @@
  * The table in README.md lists every variable with its default.
  */
 import {isAbsolute, join} from 'node:path';
+import {novelConfig} from './novel-config.mjs';
 
 const QUALITIES = ['auto', '720p', '1080p'];
 
@@ -34,7 +35,11 @@ export function loadConfig(env) {
   };
 
   const dataDir = path('MUSE_DL_DATA_DIR');
+  const novelsOnly = choice('MUSE_DL_MODE', 'combined', ['combined', 'novels']) === 'novels';
   const kind = choice('MUSE_DL_STORAGE', 'local', ['local', 'tos']);
+  const novels = novelConfig(env, dataDir, {ownFileListener: kind === 'tos'});
+  if (novelsOnly && (kind !== 'local' || !novels)) throw new TypeError('小说独立服务需要本地存储和小说引擎。');
+  if (novels?.web && !novelsOnly) throw new TypeError('网页小说只允许在 MUSE_DL_MODE=novels 中运行。');
   const port = integer('MUSE_DL_FILES_PORT', 0, 1, 65535);
   const publicBase = read('MUSE_DL_PUBLIC_BASE').replace(/\/+$/u, '');
   if (kind === 'local') {
@@ -54,10 +59,11 @@ export function loadConfig(env) {
     .map(([key, name]) => [key, path(name, {required: false})]).filter(([, value]) => value));
 
   return {
+    novelsOnly, novels,
     paths: {dataDir, database: join(dataDir, 'download.sqlite'), workRoot: join(dataDir, 'work'), objects: join(dataDir, 'objects'), linkSecret: join(dataDir, 'link-secret')},
     socket: {path: path('MUSE_DL_SOCKET'), mode: Number.parseInt(mode, 8)},
     files: {host: '127.0.0.1', port},
-    engine: {directory: path('MUSE_DL_ENGINE_DIR'), subprocessModule: path('MUSE_DL_SUBPROCESS_MODULE'), cordisModule: path('MUSE_DL_CORDIS_MODULE', {required: false}),
+    engine: {directory: path('MUSE_DL_ENGINE_DIR', {required: !novelsOnly}), subprocessModule: path('MUSE_DL_SUBPROCESS_MODULE', {required: !novels?.web}), cordisModule: path('MUSE_DL_CORDIS_MODULE', {required: false}),
       plugin: executables},
     gate: {maxActive: integer('MUSE_DL_MAX_ACTIVE', 1, 1, 4), perMinute: integer('MUSE_DL_PER_MINUTE', 60, 1, 600), pauseMs,
       quietMs: integer('MUSE_DL_QUIET_SECONDS', 60, 0, 3600) * 1000,

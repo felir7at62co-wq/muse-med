@@ -35,7 +35,7 @@ const ORG={administrator:true,organization:{status:'ready',departments:[]},membe
  {id:'u6',name:'己',username:'f',departmentPaths:path({id:'d2',name:'二组'}),managerAccountId:'u5',managerName:'戊'}]};
 const WHO={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({gatewayAdmins=[],access,audit}={}){
+async function serve({gatewayAdmins=[],access,audit,novelSummary}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-people-'));
  const exportPath=join(dir,'export.sqlite');openExport(exportPath).close();
  const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
@@ -43,7 +43,7 @@ async function serve({gatewayAdmins=[],access,audit}={}){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',signIn:'feishu',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments:null,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
- const gateway={credit:createFakeLedger().credit,access,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:gatewayAdmins.includes(id),session:'s-'+id}:{state:'anonymous'};}};
+ const gateway={credit:createFakeLedger().credit,access,novelSummary,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:gatewayAdmins.includes(id),session:'s-'+id}:{state:'anonymous'};}};
  const secret=formSecret(state),prices=createPrices({version:'t',currency:'CNY',rows:[]});
  const deps={config,prices,gateway,records:()=>records,state,org,secret,sources:{},now:()=>now};
  const server=createServer(createConsole({...deps,...audit?{audit}:{}}));
@@ -470,4 +470,27 @@ test('a department named after its lead makes that person its 组长; quota-page
   const explicit=effectivePeople(org,state);
   assert.equal(explicit.leads.has('z1'),false);assert.deepEqual([...explicit.leads.get('z2').keys()].sort(),['z1','z3']);
  }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('administrator-only novel counts and access changes reuse the named selection and confirmation',async()=>{
+ const calls=[],denied=new Set(),today=new Map([['u3',{calls:10,requested:4,chapters:3,bytes:1023,refusals:1}]]);
+ const app=await serve({gatewayAdmins:['u0'],novelSummary:async()=>({denied,today,network:true}),
+  async access(session,{action,id}){calls.push({action,id});if(action==='novel_off')denied.add(id);else denied.delete(id);return {status:200,body:{}};}});
+ try{
+  const page=()=>app.get('own','/console/admin?pick=u3').then(res=>res.text());
+  const first=await page();
+  assert.match(first,/小说 · 今日/);assert.match(first,/已开放 · 3 章/);assert.match(first,/请求 4 章/);assert.match(first,/拒绝 1 次/);
+  assert.doesNotMatch(await (await app.get('adm','/console/admin')).text(),/name="op" value="novel_/);
+  for(const op of ['novel_off','novel_on']){
+   const fields={pick:['u3'],op};
+   const n=calls.length;
+   const prompt=await (await app.post('own','/console/admin/people',fields)).text();
+   const roster=/name="roster" value="([0-9a-f]{16})"/.exec(prompt)?.[1];
+   assert.ok(roster);assert.equal(calls.length,n);
+   assert.match(prompt,op==='novel_off'?/确认收回小说下载/:/确认恢复小说下载/);
+   assert.equal((await app.post('own','/console/admin/people',{...fields,roster})).status,303);
+   assert.equal((await page()).includes('已收回</span>'),op==='novel_off');
+  }
+  assert.deepEqual(calls,[{action:'novel_off',id:'u3'},{action:'novel_on',id:'u3'}]);
+ }finally{await app.close();}
 });

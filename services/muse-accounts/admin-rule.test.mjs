@@ -1,5 +1,9 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {DatabaseSync} from 'node:sqlite';
+import {createAgentAccessStore} from './agent-access.mjs';
+import {openLibraryTools} from './library-tools.mjs';
+import {webFixture} from '../muse-download/novel-web-testing.mjs';
 import {openStore} from './store.mjs';import {createAccountServer} from './gateway.mjs';
 
 const origin='https://muse.test';
@@ -17,7 +21,7 @@ async function fixture(t,{owner=true}={}){
  const page=cookie=>(path,body)=>fetch(base+path,{method:'POST',headers:{cookie,origin},body:new URLSearchParams(body),redirect:'manual'});
  const signedIn=async cookie=>(await fetch(base+'/api/muse/identity',{headers:{cookie},redirect:'manual'})).status===200;
  const access=cookie=>async body=>{const response=await fetch(base+'/api/admin/accounts/access',{method:'POST',headers:{cookie,origin},body:new URLSearchParams(body),redirect:'manual'});return {status:response.status,body:await response.json()};};
- return {store,ylk,li,xu,qiu,login,page,signedIn,access,base};
+ return {server,store,ylk,li,xu,qiu,login,page,signedIn,access,base};
 }
 
 test('on the account page an administrator manages members, and only the owner disables, resets or regroups an administrator',async t=>{
@@ -99,4 +103,25 @@ test('a refused change on the account page says who may make it',async t=>{
  assert.equal(owner.status,403);assert.match(await owner.text(),/只有主人能改/);
  const groups=await li('/admin/groups',{id:f.xu.id,groupName:'别组',groupDescription:''});
  assert.equal(groups.status,403);assert.match(await groups.text(),/只有主人能改管理员的账号/);
+});
+
+test('the gateway enforces account administration rules before changing novel access on the private socket',async t=>{
+ const f=await fixture(t),s=await webFixture(t);
+ const agentAccess=createAgentAccessStore(new DatabaseSync(':memory:'));
+ t.after(()=>agentAccess.close());
+ const library=await openLibraryTools({download:{socket:s.socket}});
+ f.server.openAgentDoor({access:agentAccess,library});
+ const own=f.access(await f.login('ylk')),admin=f.access(await f.login('li')),member=f.access(await f.login('qiu'));
+ const change={id:f.qiu.id,action:'novel_off'},summary={action:'novel_summary'};
+ assert.equal((await member(summary)).status,403);
+ assert.equal((await member(change)).status,403);
+ assert.equal((await admin({...change,id:f.xu.id})).status,403);
+ assert.equal((await admin({...change,id:f.ylk.id})).status,403);
+ assert.equal((await own({...change,id:f.ylk.id})).status,400);
+ assert.equal((await admin(change)).body.allowed,false);
+ assert.deepEqual((await admin(summary)).body.denied,[f.qiu.id]);
+ assert.equal(f.store.get(f.qiu.id).disabled,false);
+ assert.equal((await f.signedIn(await f.login('qiu'))),true);
+ assert.equal((await own({...change,action:'novel_on'})).body.allowed,true);
+ assert.deepEqual((await own(summary)).body.denied,[]);
 });

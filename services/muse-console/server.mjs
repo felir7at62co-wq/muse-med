@@ -68,6 +68,7 @@ import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
 import {createCompanyKnowledgeHandler,listenCompanyKnowledge} from './company-knowledge.mjs';
+import {createStationMcpHandler} from './station-mcp-handler.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -188,10 +189,10 @@ function allowSameOriginFrame(res){
  res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
 }
 /** The 账号 bar's buttons the gateway carries out (停用, 启用, 退出所有设备). */
-const ACCESS_ACTIONS=['disable','enable','signout'];
+const ACCESS_ACTIONS=['disable','enable','signout','novel_on','novel_off'];
 /** Why the gateway left a ticked person as they were, by its refusal code. */
-const ACCESS_REFUSALS={forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
-const accessNotice=(action,count)=>({disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
+const ACCESS_REFUSALS={novels_disabled:'小说服务未开启',novel_unavailable:'小说权限变更未确认，请刷新查看',forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
+const accessNotice=(action,count)=>({novel_on:'已恢复 '+count+' 人的小说下载权限。',novel_off:'已收回 '+count+' 人的小说下载权限。',disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema,projectTableSchema];
 
@@ -725,14 +726,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // them unknown (`people` null), never 0.
  async function accountMoney(ctx){
   const read=path=>gateway.credit(ctx.viewer.session,path),span=spanOf('month',ctx.now),quiet=promise=>promise.catch(()=>null);
-  const [wallets,spent,total]=await Promise.all([
+  const [novels,wallets,spent,total]=await Promise.all([
+   ctx.viewer.gatewayAdmin===true&&gateway.novelSummary?gateway.novelSummary(ctx.viewer.session).catch(()=>({unavailable:true})):null,
    walletsOf(ctx),quiet(spentByAccount(read,span)),quiet(spentQuery(read,{who:'all',...span})),
   ]);
   const people=wallets?new Map((wallets.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
    const money=spent?.get(item.id.slice(2));
    return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,received:item.received_fen??0,spent:spent?money??0:null}];
   })):null;
-  return {people,mode:wallets?.mode??null,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
+  return {people,novels,mode:wallets?.mode??null,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced??0),0):null};
  }
  function accountsBodyOf(ctx,params,{notice=null,picked=null,figures=null,confirm=null}={}){
   const view=accountsView(ctx,params,figures),{people}=view;
@@ -776,6 +778,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
   const op=form.get('op'),to=form.get('to'),manager=form.get('manager');
   if(ACCESS_ACTIONS.includes(op)){
+   if(op.startsWith('novel_')&&(ctx.viewer.gatewayAdmin!==true||!gateway.novelSummary))throw status('administrator_required',403);
    // The first press only shows whom the change reaches; the confirmation sends the list it showed as `roster`, and a list
    // that changed in between (someone joined or left a ticked group) is shown again instead of sent.
    const roster=createHash('sha256').update([...picks].sort().join(',')).digest('hex').slice(0,16);
@@ -2333,8 +2336,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
  // Only the local socket owns these reads. The public HTTP router never receives a caller-supplied identity.
- handle.openCompanyKnowledge=()=>config.companyKnowledgeSocket?listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
-  handler:createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()})}):null;
+ handle.openCompanyKnowledge=async()=>{
+  if(!config.companyKnowledgeSocket)return null;
+  const knowledge=createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()});
+  const station=await createStationMcpHandler({socketPath:config.dataSocket,resolveAuthorizedContext:async(id,username)=>{
+   const matches=org.current()?.members?.filter(member=>member.id===id);
+   if(matches?.length!==1||matches[0].disabled)return null;
+   return contextOf({state:'signed-in',account:{id,name:username},session:null},deps);
+  }});
+  return listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
+   handler:(req,res)=>req.url?.startsWith('/v1/station/')?station(req,res):knowledge(req,res)});
+ };
  return handle;
 }
 

@@ -35,7 +35,7 @@ export function cookieValue(header,name){
  * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
  * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
  * @param {{origin:string,cookieName:string,publicOrigin?:string|null,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, the public origin a write names as its `origin` header, organization sink and test seams.
- * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>,access(session:string,change:{id:string,action:'disable'|'enable'|'signout'}):Promise<{status:number,body:any}>}} Viewer resolver, the money-ledger call and the account-access change.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>,novelSummary(session:string):Promise<object|null>,access(session:string,change:{id?:string,action:'disable'|'enable'|'signout'|'novel_off'|'novel_on'|'novel_summary'}):Promise<{status:number,body:any}>}} Viewer, ledger, account access and the administrator-only daily novel summary.
  */
 export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
@@ -122,19 +122,35 @@ export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrgan
   * revoked and its connections closed. After a change it accepts, every cached identity is dropped, so the changed account's
   * next console request asks the gateway again instead of riding the cache for up to `cacheMs`.
   * @param {string} session The viewer's session cookie value.
-  * @param {{id:string,action:'disable'|'enable'|'signout'}} change The account and what to do to it.
-  * @returns {Promise<{status:number,body:any}>} The gateway's status and parsed body: `{version, id, action, disabled}` on 200, `{error:{code}}` on a refusal.
+  * @param {{id?:string,action:'disable'|'enable'|'signout'|'novel_off'|'novel_on'|'novel_summary'}} change The account and what to do to it.
+  * @returns {Promise<{status:number,body:any}>} The gateway's status and account change, novel summary or refusal.
   */
  async function access(session,{id,action}){
   const headers={cookie:cookieName+'='+session,accept:'application/json','content-type':'application/x-www-form-urlencoded'};
   if(publicOrigin)headers.origin=publicOrigin;
   let response;
-  try{response=await request(origin+'/api/admin/accounts/access',{method:'POST',headers,body:new URLSearchParams({id,action}).toString(),signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
+  try{response=await request(origin+'/api/admin/accounts/access',{method:'POST',headers,body:new URLSearchParams(id===undefined?{action}:{id,action}).toString(),signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
   catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
   let parsed=null;
   try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
-  if(response.status===200)cache.clear();
+  if(response.status===200&&action!=='novel_summary')cache.clear();
   return {status:response.status,body:parsed};
  }
- return {viewer,credit,access};
+ async function novelSummary(session){
+  const answer=await access(session,{action:'novel_summary'});
+  if(answer.status===404)return null;
+  const body=answer.body;
+  if(answer.status!==200||body?.version!==1||typeof body.network!=='boolean'||!Array.isArray(body.denied)||!Array.isArray(body.today))throw Error('novel_unavailable');
+  const denied=new Set(body.denied),today=new Map();
+  for(const row of body.today){
+   const item=today.get(row.account)??{calls:0,requested:0,chapters:0,bytes:0,refusals:0};
+   for(const key of Object.keys(item)){
+    if(!Number.isSafeInteger(row[key])||row[key]<0)throw Error('novel_unavailable');
+    item[key]+=row[key];
+   }
+   today.set(row.account,item);
+  }
+  return {network:body.network,denied,today};
+ }
+ return {viewer,credit,access,novelSummary};
 }

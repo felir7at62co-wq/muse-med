@@ -20,6 +20,8 @@ const SCHEMA_VERSION=1;
 export const KNOWLEDGE_SCOPE='knowledge.read';
 /** Consent text for each permission. The site advertises only the services it enabled. */
 export const AGENT_SCOPES=Object.freeze({
+ 'novel.use':'查询书目和目录，按需向小说平台发送书名，提交、查看或停止你的小说下载，领取 TXT。有效期内持链接者均可取件。',
+ 'data.read':'查询你能看到的数据站收录作品的公开书目信息，不含剧本、正文或下载权限。',
  'gen.read':'查看模型和价格、你自己的生成任务和成品、余额和额度（只能看，不能生成，不花钱）',
  [KNOWLEDGE_SCOPE]:'查找、阅读公司全员可见的专业方法和参考文档。不能改写，不能读取个人、部门或考试限制的内容。',
 });

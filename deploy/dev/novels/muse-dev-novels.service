@@ -1,0 +1,43 @@
+# Optional dev unit. Install separately after the deployment owner approves the private store and file route.
+[Unit]
+Description=Muse development novel service
+After=network.target
+
+[Service]
+Type=exec
+Slice=muse-dev.slice
+User=muse-dev-novels
+Group=muse-dev-novels
+UMask=0077
+RuntimeDirectory=muse-dev-novels
+RuntimeDirectoryMode=0750
+StateDirectory=muse-dev-novels
+StateDirectoryMode=0700
+WorkingDirectory=/opt/muse/dev/novels/current/services/muse-download
+EnvironmentFile=/etc/muse-dev/novels.env
+ExecStart=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node server.mjs
+ExecStartPost=/usr/bin/python3 -I -B /opt/muse/dev/novels/current/deploy/dev/novels/ready.py
+TimeoutStartSec=45s
+TimeoutStopSec=45s
+Restart=on-failure
+RestartSec=10
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/var/lib/muse -/var/lib/muse-dev -/var/lib/muse-console -/var/lib/muse-cloud -/var/lib/muse-shell-import -/etc/muse -/etc/muse-dev -/etc/muse-console -/var/backups/muse-credit -/opt/muse/platform/operations -/run/muse-runtime -/run/muse-data -/run/muse-cloud-patrol -/srv -/root
+CPUQuota=100%
+MemoryHigh=512M
+MemoryMax=768M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

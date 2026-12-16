@@ -1,0 +1,299 @@
+[
+  {
+    "method": "tools/list",
+    "tools": [
+      "novel_search",
+      "novel_info",
+      "novel_download",
+      "novel_job",
+      "novel_links",
+      "novel_stop"
+    ]
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "hongguo_series_id": "9223372036854775818"
+    },
+    "answer": {
+      "ok": true,
+      "source": "fanqie",
+      "match": "series_index",
+      "relation": {
+        "seriesId": "9223372036854775818",
+        "status": "verified",
+        "relatedId": "7555555555555555551",
+        "detailId": "7555555555555555551",
+        "title": "纸桥",
+        "bookId": "7555555555555555551",
+        "source": "fanqie"
+      },
+      "items": [
+        {
+          "source": "fanqie",
+          "bookId": "7555555555555555551",
+          "title": "纸桥",
+          "originalTitle": null,
+          "author": "测试笔名",
+          "chapterCount": 3,
+          "url": "https://fanqienovel.com/page/7555555555555555551"
+        }
+      ],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "hongguo_series_id": "21"
+    },
+    "answer": {
+      "ok": true,
+      "source": "fanqie",
+      "match": "series_index",
+      "relation": {
+        "seriesId": "21",
+        "status": "pending",
+        "relatedId": "7555555555555555551"
+      },
+      "items": [],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "hongguo_series_id": "22"
+    },
+    "answer": {
+      "ok": true,
+      "source": "fanqie",
+      "match": "series_index",
+      "relation": {
+        "seriesId": "22",
+        "status": "conflict",
+        "relatedId": "7555555555555555551",
+        "detailId": "7555555555555555552",
+        "title": "纸桥"
+      },
+      "items": [],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "hongguo_series_id": "23"
+    },
+    "answer": {
+      "ok": true,
+      "source": "fanqie",
+      "match": "series_index",
+      "relation": {
+        "seriesId": "23",
+        "status": "not_found"
+      },
+      "items": [],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "source": "qimao",
+      "hongguo_series_id": "24"
+    },
+    "answer": {
+      "ok": true,
+      "source": "qimao",
+      "match": "series_index",
+      "relation": {
+        "seriesId": "24",
+        "status": "verified",
+        "detailId": "7555555555555555551",
+        "seriesTitle": "改编名",
+        "title": "纸桥",
+        "bookId": "7555555555555555551",
+        "source": "qimao"
+      },
+      "items": [
+        {
+          "source": "qimao",
+          "bookId": "7555555555555555551",
+          "title": "纸桥",
+          "originalTitle": null,
+          "author": "测试笔名",
+          "chapterCount": 3,
+          "url": "https://www.qimao.com/shuku/7555555555555555551/"
+        }
+      ],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "query": "纸桥",
+      "author": "测试笔名",
+      "source": "qimao"
+    },
+    "answer": {
+      "ok": true,
+      "source": "qimao",
+      "match": "title_index",
+      "items": [
+        {
+          "source": "qimao",
+          "bookId": "7555555555555555551",
+          "title": "纸桥",
+          "originalTitle": null,
+          "author": "测试笔名",
+          "chapterCount": 3,
+          "url": "https://www.qimao.com/shuku/7555555555555555551/"
+        }
+      ],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_search",
+    "arguments": {
+      "search_in": "platform",
+      "query": "纸桥",
+      "source": "qimao"
+    },
+    "answer": {
+      "ok": true,
+      "source": "qimao",
+      "match": "platform",
+      "items": [
+        {
+          "source": "qimao",
+          "bookId": "7555555555555555551",
+          "title": "纸桥",
+          "originalTitle": null,
+          "author": "测试笔名",
+          "chapterCount": null,
+          "url": "https://www.qimao.com/shuku/7555555555555555551/"
+        }
+      ],
+      "hasMore": false,
+      "nextPassback": null
+    }
+  },
+  {
+    "name": "novel_info",
+    "arguments": {
+      "source": "qimao",
+      "book_id": "7555555555555555551",
+      "limit": 2
+    },
+    "answer": {
+      "ok": true,
+      "book": {
+        "source": "qimao",
+        "bookId": "7555555555555555551",
+        "title": "纸桥",
+        "originalTitle": null,
+        "author": "测试笔名",
+        "chapterCount": 3,
+        "url": "https://www.qimao.com/shuku/7555555555555555551/"
+      },
+      "catalog": {
+        "chapterCount": 3,
+        "sha256": "8aa499a3242fa48d1120effdfabf3bb83b17154d65df6725475da05309cf044a"
+      },
+      "chapters": [
+        {
+          "index": 1,
+          "itemId": "900000000001",
+          "title": "第1章",
+          "free": true,
+          "words": 4
+        },
+        {
+          "index": 2,
+          "itemId": "900000000002",
+          "title": "第2章",
+          "free": true,
+          "words": 4
+        }
+      ],
+      "page": {
+        "offset": 0,
+        "limit": 2,
+        "nextOffset": 2
+      },
+      "scope": "current-published-directory",
+      "bookFinished": null,
+      "complete": false,
+      "downloadVerified": false
+    }
+  },
+  {
+    "name": "novel_info",
+    "arguments": {
+      "source": "qimao",
+      "book_id": "7555555555555555551",
+      "limit": 2,
+      "catalog_sha256": "8aa499a3242fa48d1120effdfabf3bb83b17154d65df6725475da05309cf044a",
+      "offset": 2
+    },
+    "answer": {
+      "ok": true,
+      "book": {
+        "source": "qimao",
+        "bookId": "7555555555555555551",
+        "title": "纸桥",
+        "originalTitle": null,
+        "author": "测试笔名",
+        "chapterCount": 3,
+        "url": "https://www.qimao.com/shuku/7555555555555555551/"
+      },
+      "catalog": {
+        "chapterCount": 3,
+        "sha256": "8aa499a3242fa48d1120effdfabf3bb83b17154d65df6725475da05309cf044a"
+      },
+      "chapters": [
+        {
+          "index": 3,
+          "itemId": "900000000003",
+          "title": "第3章",
+          "free": true,
+          "words": 4
+        }
+      ],
+      "page": {
+        "offset": 2,
+        "limit": 2,
+        "nextOffset": null
+      },
+      "scope": "current-published-directory",
+      "bookFinished": null,
+      "complete": false,
+      "downloadVerified": false
+    }
+  },
+  {
+    "method": "tools/list",
+    "tools": []
+  },
+  {
+    "name": "novel_info",
+    "arguments": {
+      "source": "qimao",
+      "book_id": "7555555555555555551",
+      "limit": 2
+    },
+    "answer": {
+      "code": "novel_denied",
+      "reason": "管理员已收回此账号的小说下载权限。"
+    }
+  }
+]

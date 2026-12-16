@@ -86,6 +86,15 @@
 
 `dev.sh` 在放着这个仓库的电脑上跑，只通过已经开着的主连接连服务器（`~/.ssh/muse-server-control`，可用 `MUSE_RELEASE_MASTER` 改）。会改东西的步骤在服务器上用 `systemd-run` 跑，连接断了也不会停在半路。`MUSE_DEV_REPO` 让 git 用同一个仓库的另一个工作区；每天跑的那份复制把它设成主工作区。`build`、`deploy`、`follow` 用 `pnpm` 构建下载页，`PATH` 里找不到 `pnpm` 时，还没连服务器就停下；请在登录 shell（`zsh -l`）里跑，每天跑的那份复制也是这样。
 
+## 可选小说服务
+
+常规 `dev.sh` 发布不含下载服务。部署负责人可单独准备[私有小说服务](../../services/muse-download/README.zh.md#novel-downloads)。开发与正式环境共用出口。服务器首次访问官网前须取得明确同意。不要在本次准备中安装新包或改正式环境。
+
+1. 从同一版本提取 `services/muse-download` 和 `deploy/dev/novels` 放到 `/opt/muse/dev/novels/current` 下。使用开发环境现有的 Node、带系统 CA 的 Python 3.9 及以上版本、独立的 `muse-dev-novels` 系统用户和同名组。检查本机回环端口 29864 空闲。[服务单元](novels/muse-dev-novels.service)创建私有数据目录和同组可进入的 socket 目录。[环境文件](novels/novels.env.example)放在 `/etc/muse-dev/novels.env`，仅系统管理器可读，不引入网关凭据。
+2. 保持 `MUSE_DL_NOVEL_NETWORK=off` 和仅回环的单元限制，先启动小说服务。本地就绪检查核对仅启用小说下载。给 `muse-dev-gateway.service` 安装[网关补充配置](novels/gateway.conf.example)，确认网关环境文件没有覆盖目标 socket。网关需要 `MUSE_MCP_DOOR=on`，启动时发现服务。网关和管理台使用配套改动，不把管理台加入 socket 组。
+3. 只在开发站 TLS 主机内加入[取件路由](novels/files.nginx.example)。核对域名、路径前缀和端口与私有服务一致。每一层都不记录、监测、跳转或缓存完整地址。重新生成 nginx 时在开发站模板保留此路由。先用自编授权书样本验证成员同意、收回、过期和短剧接口未开放。
+4. 取得同意后，按批准的出站策略仅允许 DNS 解析和到 `fanqienovel.com`、`novel.snssdk.com`（只用于番茄关键词检索）、`www.qimao.com` 的 HTTPS。读取器要求直接 TLS，不使用代理环境变量。若只允许代理，继续关闭联网。按批准的策略同步调整单元的回环限制和服务联网开关。每个获准的来源只试小范围，拒绝即停。回退时移除开发站路由和网关补充配置，重载相应服务后停止小说服务，保留私有库。
+
 ## 测试
 
 `python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单、每天的定时、复制模型 key、花费记录和注册送额度程序。
