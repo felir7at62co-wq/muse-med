@@ -60,7 +60,7 @@ async function extractRetainedPayload(stage: string, cache: string, target: keyo
     await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o644 })
   }
   await rm(extractor)
-  const lock = JSON.parse(await readFile(join(stage, 'resources.lock.json'), 'utf8')) as unknown
+  const lock = validateBytevc2RuntimeLock(JSON.parse(await readFile(join(stage, 'resources.lock.json'), 'utf8')))
   const lockHash = createHash('sha256').update(JSON.stringify(lock)).digest('hex')
   const record = JSON.stringify({ version: 1, target, lockHash, files: await inventory(stage) }, null, 2) + '\n'
   const expected = mac ? '6b17552161ef91019be6369daacfcb8ca0a5bed415a9d15832b2f291e7516170'
