@@ -32,8 +32,7 @@ const archiveProof = z.object({ project: z.string().min(1), draft: z.string().mi
   sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const stageRequest = z.object({ method: z.literal('stage_delivery'), project: z.string().min(1), episode: z.number().int().positive() })
 const batchFilter = z.object({ scriptId: z.number().int().positive().optional(), modelId: z.string().optional(),
-  voice: z.boolean(), sceneAndCast: z.boolean(),
-  resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
+  voice: z.boolean(), sceneAndCast: z.boolean(), resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
   pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional(),
   requestedModelId: z.string().optional() })
