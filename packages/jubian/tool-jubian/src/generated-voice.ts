@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { isAbsolute, relative } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { MEDIA_LIMITS, nativeEpisodeScope, storyboardMaterials, terminalOutcome, validateNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
@@ -123,7 +124,8 @@ export async function generatedVoice(input: unknown, options: {
     || bodyHash(preview.payload) !== order.request_sha256 || preview.idempotencyKey !== sample.original_key) return unavailable()
   const multi = speakers.length > 1
   const review = multi ? options.review : undefined
-  if (multi && (!review || !options.session.header.cwd || relative(options.session.header.cwd, project.directory) !== ''
+  const cwd = options.session.header.cwd
+  if (multi && (!review || !cwd || await realpath(cwd) !== project.directory
     || !process.env.MUSE_APPROVED_VOICE_SHA256?.trim() || episode === null
     || role.name !== speaker.name && !(Array.isArray(role.aliases) && role.aliases.includes(speaker.name))
     || speakers.some(row => row.status !== 'missing' || !row.clear_dialogue || row.name === '拒绝')

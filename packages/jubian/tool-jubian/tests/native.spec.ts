@@ -2589,16 +2589,18 @@ describe('submit_video_batch', () => {
       const stub = transport()
       const verify = vi.fn(async () => ({ path: file, sha256, receiptPath: 'fixture', urlSha256: hash(url) }))
       const id = SessionId('voice-review')
-      const session = Session.create(id, [], { ...Session.create(id).header, cwd: directory })
+      const alias = join(root, 'voice-session')
+      await symlink(await realpath(directory), alias, 'junction')
+      const session = Session.create(id, [], { ...Session.create(id).header, cwd: alias })
       const ask = vi.fn(async () => ({ answers: [
         { id: 'speaker', selected: ['陆沉舟'] }, { id: 'interval', selected: [], custom: '0 2150 欢迎回家' },
       ] }))
       const owner = vi.fn(async () => 'owner')
-      const run = (start_ms = 120, character_id = 'lead', voice_period_id = 'adult', interactive = true) =>
+      const run = (start_ms = 120, character_id = 'lead', voice_period_id = 'adult', interactive = true, active = session) =>
         generatedVoice({ method: 'register_generated_voice', project_dir: directory, script_id: 2708,
           task_id: 335343, character_id, voice_period_id, generated_voice: { episode_id: 123, storyboard_id: 916953,
             subtask_id: 972949, first_result_id: 1234, source_path: file, original_key: item.idempotency_key, start_ms } },
-        { client, ledger, session, verify, signal: new AbortController().signal, deps: { fetch: stub.fetch },
+        { client, ledger, session: active, verify, signal: new AbortController().signal, deps: { fetch: stub.fetch },
           review: interactive ? { ask, owner } : undefined })
       vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
       vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', [clean, crossing, overlap, late].map(hash).join(','))
@@ -2610,6 +2612,11 @@ describe('submit_video_batch', () => {
           expect(ask).not.toHaveBeenCalled()
         }
         await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters } }))
+        const original = await ledger.find(item.idempotency_key)
+        const lookup = vi.spyOn(ledger, 'find').mockResolvedValueOnce({ ...original!, video_episode_id: 124 })
+        try { await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' }) } finally { lookup.mockRestore() }
+        const other = Session.create(id, [], { ...session.header, cwd: root })
+        await expect(run(120, 'lead', 'adult', true, other)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
         await expect(run(120, 'lead', 'adult', false)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
         vi.stubEnv('MUSE_HELD_MEDIA_SHA256', hash(clean))
         await expect(run()).rejects.toThrow('未上传')
@@ -2630,6 +2637,9 @@ describe('submit_video_batch', () => {
           .mockResolvedValueOnce({ path: file, receiptPath: 'fixture', sha256: hash('changed'), urlSha256: hash(url) })
         await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
         expect(stub.bundleLoads).toBe(0)
+        ask.mockResolvedValueOnce({ answers: [{ id: 'speaker', selected: ['陆沉舟'] }] })
+        await expect(run()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+        expect(stub.uploads).toHaveLength(0)
         const result = await run()
         expect(result.asset_name).toBe('陆沉舟')
         expect(hash(Buffer.from(stub.uploads[0]!.body))).toBe(hash(clean))
@@ -2659,6 +2669,8 @@ describe('submit_video_batch', () => {
         vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', undefined)
         await expect(run()).rejects.toThrow()
         expect(stub.uploads).toHaveLength(1)
+        const guest = { ...characters[1], name: '苏晚成年', aliases: ['苏晚'] }
+        await writeFile(config, JSON.stringify({ jubian_script_id: 2708, project_bible: { characters: [characters[0], guest] } }))
         vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', hash(late))
         ask.mockResolvedValueOnce({ answers: [
           { id: 'speaker', selected: ['苏晚'] }, { id: 'interval', selected: [], custom: '2200 12500 我回来了' },
