@@ -247,7 +247,7 @@ it('keeps giving the last complete ADX board when the latest collection failed o
 it('explains an ADX board that does not exist yet and refuses arguments the station would not accept', async () => {
   const f = await fixture()
   f.adxBoard.mockResolvedValueOnce(adxData({ configured: false, latest: null, lastAttempt: null }))
-  expect(await f.adx({})).toEqual({ state: 'ok', board: 'ADX 短剧热力榜', total: 0, works: [], guidance: 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「连接器」里配置 ADX。' })
+  expect(await f.adx({})).toEqual({ state: 'ok', board: 'ADX 短剧热力榜', total: 0, works: [], guidance: 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「数据 → 设置」里配置 ADX。' })
   f.adxBoard.mockResolvedValueOnce(adxData({ latest: null, lastAttempt: { status: 'failed', reason: 'vpn-down', finishedAt: '2026-12-04T03:00:00.000Z' } }))
   expect(await f.adx({})).toMatchObject({ total: 0, works: [], lastCollection: { state: 'failed', reason: 'ADX 的 VPN 没连上' },
     guidance: 'ADX 还没有采到完整的一版榜单；lastCollection 是最近一次采集的结果。稍后再试。' })
