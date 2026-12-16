@@ -35,9 +35,10 @@ test('manual reads preserve full Beijing dates, seconds and epoch zero',()=>{
 test('an invalid manual read timestamp retains the existing error instead of inventing a date',()=>{
  for(const at of [undefined,NaN]){const data=view(0);data.manual={at,facts:null,place:null};assert.throws(()=>workbenchBody(data),{name:'RangeError',message:'Invalid time value'});}
 });
-test('video trace drawers keep their independent default time reader',()=>{
+test('溯源 and its time are on 生成任务; the video cards carry no trace drawers',()=>{
  const data=view(NOW);data.tab='video';data.episode={id:'ep_0000000000000001',number:1,shots:[]};data.clips=data.jobs.clips;
- assert.equal(traceTime(workbenchBody(data)),'23:59');
+ assert.equal(traceTime(workbenchBody(data)),undefined);
+ assert.equal(traceTime(workbenchBody(view(NOW))),'23:59');
 });
 test('workbench timestamps avoid per-row native Date locale formatting',()=>{
  const methods=['toLocaleTimeString','toLocaleDateString','toLocaleString'],original=new Map(),calls=[];

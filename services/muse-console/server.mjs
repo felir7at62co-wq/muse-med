@@ -148,6 +148,9 @@ const TASK_TABLE=readFileSync(new URL('./assets/task-table.js',import.meta.url))
 const PROJECT_SCRIPT=readFileSync(new URL('./assets/project.js',import.meta.url)),PROJECT_SCRIPT_VERSION=createHash('sha256').update(PROJECT_SCRIPT).digest('hex').slice(0,10);
 const ASSET_LIBRARY_SCRIPT=readFileSync(new URL('./assets/asset-library.js',import.meta.url)),ASSET_LIBRARY_VERSION=createHash('sha256').update(ASSET_LIBRARY_SCRIPT).digest('hex').slice(0,10);
 const PROJECT_ASSETS_SCRIPT=readFileSync(new URL('./assets/project-assets.js',import.meta.url)),PROJECT_ASSETS_VERSION=createHash('sha256').update(PROJECT_ASSETS_SCRIPT).digest('hex').slice(0,10);
+// The episode column's actions on 视频生成; they go to workbenchEpisodePost.
+const EPISODE_OPS=Object.freeze(['ep-add','ep-rename','ep-delete']);
+const WORKBENCH_SCRIPT=readFileSync(new URL('./assets/workbench.js',import.meta.url)),WORKBENCH_VERSION=createHash('sha256').update(WORKBENCH_SCRIPT).digest('hex').slice(0,10);
 const ASSET_RECORDS_PER_PAGE=60;
 const FEISHU_TASK_PATH='/tasks/feishu';
 const JUBIAN_PROJECT_ID=/^\d{1,15}$/;
@@ -1081,7 +1084,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const projectVisible=!data.error&&!!(data.project||row||cards.length);
   const body=()=>workbenchBody({...data,base,projectVisible,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   if(partial){ownParts(res,ctx,url,body,{'content-security-policy':MEDIA_CSP});return;}
-  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:projectVisible?(row?.label??name)+' · 视频生成':'视频生成',body:liveBody(body(),ctx),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:projectVisible?(row?.label??name)+' · 视频生成':'视频生成',body:liveBody(body(),ctx)+(tab==='video'?`<script defer src="${escape(base)}/assets/workbench.js?v=${WORKBENCH_VERSION}"></script>`:''),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
  // A clip without a playback URL falls back to the 剧变 project read with the same viewer's cookie.
@@ -1106,6 +1109,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function workbenchPost(req,res,ctx){
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
   const source=sources.videoProjects,op=form.get('op'),name=(form.get('p')??'').trim().slice(0,100),ep=/^\d{1,4}$/.test(form.get('ep')??'')?Number(form.get('ep')):undefined,shot=form.get('shot')??'';
+  if(EPISODE_OPS.includes(op)){await workbenchEpisodePost(form,res,ctx,{op,name,ep});return;}
   if(!source||!name||!/^sh_[0-9a-f]{16}$/.test(shot)||!['choose','edit','generate'].includes(op))throw status('invalid_workbench',400);
   const back=(view={})=>workbenchHref(base,name,{ep,...view});
   if(op==='generate'&&form.get('requote')==='1'){
@@ -1118,9 +1122,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   try{
    if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
    else if(op==='edit'){
-    const seconds=Number(form.get('seconds')),line=(form.get('line')??'').trim();
+    const seconds=Number(form.get('seconds'));
     if(!Number.isFinite(seconds)||seconds<=0||seconds>600)throw status('invalid_seconds',400);
-    await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',line:line||null,seconds},origin);
+    // The editor no longer shows the line (owner 12-16 21:36); a form without one leaves the shot's line as it is.
+    const line=form.has('line')?{line:(form.get('line')??'').trim()||null}:{};
+    await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',...line,seconds},origin);
    }else{
     const requestId=form.get('request_id')??'';
     if(!/^wb-[0-9a-f]{24}$/.test(requestId))throw status('invalid_request',400);
@@ -1187,6 +1193,39 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    redirect(res,back(op==='generate'?{confirm:shot,seconds:checking?.saved.seconds,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;
   }
   redirect(res,back()+'#'+shot);
+ }
+
+ // The episode column's plus, and the pen's rename and delete (owner 12-16 21:36). Each goes to the gateway as the viewer
+ // with the episode's rev as read; an episode that has had a clip made is not deleted.
+ async function workbenchEpisodePost(form,res,ctx,{op,name,ep}){
+  const source=sources.videoProjects,cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
+  if(!source||!name||ep===undefined||ep<1)throw status('invalid_workbench',400);
+  const back=(view={})=>workbenchHref(base,name,view);
+  const said=text=>redirect(res,back({ep,note:keepNote(ctx,text)}));
+  try{
+   const found=pickProject(await source.projects(cookie),{name,viewer:ctx.me.id});
+   if(!found){said('当前没有可读取的视频项目');return;}
+   const project=await source.project(cookie,found.id);
+   if(project.owner!==ctx.me.id&&!(project.members??[]).includes(ctx.me.id)){said('当前不能修改这个项目，请核对权限');return;}
+   if(op==='ep-add'){await source.createEpisode(cookie,{project_id:project.id,number:ep},origin);redirect(res,back({ep}));return;}
+   const id=form.get('episode')??'',rev=Number(form.get('rev'));
+   const episode=(project.episodes??[]).find(item=>item.id===id&&item.number===ep);
+   if(!episode){redirect(res,back({note:keepNote(ctx,'这一集已经不在了，这是现在的样子')}));return;}
+   if(op==='ep-rename'){
+    const title=(form.get('title')??'').trim();
+    await source.updateEpisode(cookie,id,rev,{title:title||null},origin);
+    redirect(res,back({ep}));return;
+   }
+   const made=episode.done>0||episode.making>0||episode.failed>0||(await source.clips(cookie,{episode:id})).length>0;
+   if(made){said('出过片的集不能删');return;}
+   await source.deleteEpisode(cookie,id,rev,origin);
+   const rest=(project.episodes??[]).filter(item=>item.id!==id).sort((a,b)=>a.number-b.number);
+   const next=rest.find(item=>item.number>ep)??rest.at(-1);
+   redirect(res,back(next?{ep:next.number}:{}));
+  }catch(error){
+   if(error?.name!=='SourceError')throw error;
+   said(error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':'没能改，请稍后再试'));
+  }
  }
 
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,audit,
@@ -2083,6 +2122,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/asset-library.js'&&req.method==='GET'){send(res,200,ASSET_LIBRARY_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===ASSET_LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname===base+'/assets/project-assets.js'&&req.method==='GET'){send(res,200,PROJECT_ASSETS_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===PROJECT_ASSETS_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
+   if(url.pathname===base+'/assets/workbench.js'&&req.method==='GET'){send(res,200,WORKBENCH_SCRIPT,'text/javascript; charset=utf-8',{'cache-control':url.searchParams.get('v')===WORKBENCH_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';

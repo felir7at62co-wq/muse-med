@@ -1,13 +1,15 @@
 /**
  * A drama's 视频生成 tab (video workbench, mockup `.artifacts/video-workbench/管理台工作台.html`): two views, 视频 · 生成任务.
- * 视频 lists one episode's shots as video cards of one fixed height, each in three fixed parts: the prompt with its assets
- * and line (left), the video with its versions (middle; every state, a failure's reason included, shows inside the video
- * box) and the parameters, asset previews and actions (right). 溯源 and the prompt editor open over the page, so nothing
- * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's. The confirmation warns about an unbound
- * asset without a picture; an unavailable explicitly named version blocks confirmation.
+ * 视频 lists one episode's shots as video cards of one fixed height, each in four blocks (owner 12-16 21:36): the prompt, the
+ * asset pictures the shot uses, the video with its versions (every state, a failure's reason included, shows inside the video
+ * box) and the parameters with the actions. The episode column carries numbers only, a plus where a number is missing and at
+ * its end, and a pen beside the current episode that renames or deletes it. The prompt editor opens over the page, so nothing
+ * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's, with 溯源. The confirmation warns about an
+ * unbound asset without a picture; an unavailable explicitly named version blocks confirmation.
  *
- * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open by their
- * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
+ * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open as popovers
+ * or by their address fragment (`:target`). `assets/live.js` re-reads the region while the page is open; `assets/workbench.js`
+ * lets the four blocks be dragged wider or narrower.
  */
 import {createHash} from 'node:crypto';
 import {generationStatusText,generationObservationText,generationProgressFacts} from '../generation-status.mjs';
@@ -43,6 +45,15 @@ function timesOf(now){
 }
 const waited=ms=>{const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
 const upper=value=>typeof value==='string'?value.toUpperCase():'—';
+const PEN='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5-7.6 7.6-3.1.6.6-3.1z"/><path d="M9.2 4.3l2.5 2.5"/></svg>';
+const PLUS='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+const NO_PICTURE='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3.5 14l4-4.5 3 3 2-2 4 3.5"/><circle cx="13" cy="7.6" r="1.2"/></svg>';
+/** A run of missing episode numbers longer than this shows one plus, for its first number. */
+const GAP_PLUSES=3;
+// The three drag handles between the four blocks. assets/workbench.js moves them and keeps their values current; live updates
+// leave them as they are (`data-live-keep`), so a re-read neither resets nor flashes them.
+const CUTS=Object.freeze({1:['调整提示词和资产的宽度',168],2:['调整资产和预览的宽度',236],3:['调整预览和参数的宽度',340]});
+const cut=n=>`<div class="wcut" data-key="wcut" data-live-keep data-cut="${n}" role="separator" aria-orientation="vertical" tabindex="0" aria-label="${CUTS[n][0]}" aria-valuenow="${CUTS[n][1]}"></div>`;
 
 /**
  * Address of a workbench view.
@@ -91,7 +102,7 @@ export function workbenchBody(data){
  const unavailable=!visible||data.error||!data.project||tab==='video'&&!(data.project.episodes??[]).length;
  const making=!unavailable&&(tab==='jobs'?data.jobs.clips.some(clip=>MAKING.includes(clip.state)):(data.episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state)));
  const reset=unavailable?'unavailable':tab==='jobs'&&data.originals?.error?'originals-unavailable':null;
- const dialogs=!manual&&!unavailable&&tab==='video'?confirmVeil(data)+receiptVeil(data):'';
+ const dialogs=!manual&&!unavailable&&tab==='video'?confirmVeil(data)+receiptVeil(data)+episodeDialogs(data):'';
  return `<style>${WORKBENCH_CSS}</style><div class="wb"><div data-live-part="wb"${manual?'':` data-live="video" data-live-every="${making?4:30}"`} data-workbench-visible="${visible}" data-workbench-title="${escape(title)}"${reset?` data-live-reset="${reset}"`:''}><div data-key="workbench-head" data-live-keep>${head}</div>${content}</div>${dialogs}</div>`;
 }
 
@@ -111,9 +122,9 @@ function manualResult(data){
 // ---- 视频 ----
 
 function videoTab(data){
- const {base,name,project,episode,clips,now}=data;
- const episodes=project.episodes??[];
- if(!episodes.length)return `<div class="wbar"><!--tabs--></div><p class="wnote">还没有分集</p>`;
+ const {project,episode,clips}=data;
+ const episodes=project.episodes??[],may=mayWrite(project,data.viewer);
+ if(!episodes.length)return `<div class="wbar"><!--tabs--></div>${may?`<div class="wbody"><nav class="weps" aria-label="分集">${episodeRail(data,{episodes,may})}</nav><div class="wpane"><p class="wnote">还没有分集</p></div></div>`:'<p class="wnote">还没有分集</p>'}`;
  const summary=episodes.find(item=>item.id===episode?.id);
  const ourClips=clips.filter(clip=>clip.entrance==='ours');
  const spent=ourClips.reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
@@ -121,20 +132,56 @@ function videoTab(data){
  const versions=versionsByShot(clips),incomplete=new Set((episode?.shots??[]).filter(shot=>historyIncomplete(shot,versions.get(shot.id)??[])).map(shot=>shot.id));
  for(const id of incomplete)versions.set(id,(versions.get(id)??[]).map(clip=>({...clip,n:null})));
  const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>${incomplete.size?'近期记录':data.originals?.items.length||data.originals?.error||data.originals?.incomplete?'已登记片段':'本集'} <b>${escape(spentText)}</b></span></span>`:'';
- const eps=episodes.map(item=>{
-  const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
-  return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
- }).join('');
- const may=mayWrite(project,data.viewer),numbered=new Map();
- for(const list of versions.values())for(const clip of list)if(!numbered.has(clip.id))numbered.set(clip.id,clip);
- for(const id of incomplete)for(const clip of versions.get(id)??[])numbered.set(clip.id,clip);
+ const eps=episodeRail(data,{episodes,current:episode,may});
  const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
- const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
  return `<div class="wbar"><!--tabs--><span class="sp"></span>${incomplete.size?'<span class="wcost" role="status">部分版本记录未读全</span>':''}${sum}</div>
-<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?`<p class="wnote bad" role="status">${data.originals.items.some(job=>!job.clip_target)?'失败原单与本集镜头的对应关系未核实，请在生成任务核对':'有失败原单尚未登记片段，请在生成任务核对'}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}`;
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.originals?.error?`<p class="wnote bad" role="status">${escape(data.originals.error)}</p>`:data.originals?.incomplete?'<p class="wnote bad" role="status">原单记录未读全，尚不能核实本集镜头的原单</p>':data.originals?.items.length?`<p class="wnote bad" role="status">${data.originals.items.some(job=>!job.clip_target)?'失败原单与本集镜头的对应关系未核实，请在生成任务核对':'有失败原单尚未登记片段，请在生成任务核对'}</p>`:''}${data.why&&!data.confirm&&!data.receipt?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>`;
 }
 
 const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
+
+/**
+ * The episode column: numbers only (owner 12-16 21:36: no words there), the episode's title in its spoken label. Someone who
+ * may change the project also gets a plus where a number is missing (a longer run shows one, for its first number), a plus
+ * after the last episode, and a pen beside the current episode.
+ */
+function episodeRail(data,{episodes,current=null,may}){
+ const {base,name}=data,byNumber=new Map(episodes.map(item=>[item.number,item]));
+ const last=episodes.reduce((max,item)=>Math.max(max,item.number),0),items=[];
+ for(let n=1;n<=last;n++){
+  const item=byNumber.get(n);
+  if(!item){
+   let end=n;while(end<last&&!byNumber.has(end+1))end++;
+   if(may)for(let gap=n;gap<=(end-n+1>GAP_PLUSES?n:end);gap++)items.push(addEpisodeForm(data,gap,false));
+   n=end;continue;
+  }
+  const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'',on=item.id===current?.id;
+  const label=`第 ${item.number} 集${item.title?' '+item.title:''}`;
+  items.push(`<div class="wepw"><a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${on?' aria-current="page"':''} aria-label="${escape(label)}">${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>${on&&may?`<button type="button" class="weped" popovertarget="wep-edit" aria-label="改第 ${item.number} 集" title="改第 ${item.number} 集">${PEN}</button>`:''}</div>`);
+ }
+ if(may&&last<9999)items.push(addEpisodeForm(data,last+1,true));
+ return items.join('');
+}
+
+function addEpisodeForm(data,number,end){
+ const label=`${end?'加':'补'}第 ${number} 集`;
+ return `<form class="wgapf" method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="ep-add"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${number}"><button class="wgap${end?' wend':''}" aria-label="${label}" title="${label}">${PLUS}</button></form>`;
+}
+
+/**
+ * The pen's popover: the current episode's title only (its number cannot change), 删除本集 and, over it, the separate
+ * 确认删除. An episode that has had a clip made cannot be deleted (the console checks again before deleting).
+ */
+function episodeDialogs(data){
+ const {episode,project,clips}=data;
+ if(!episode||!project||!mayWrite(project,data.viewer))return '';
+ const summary=(project.episodes??[]).find(item=>item.id===episode.id),shots=episode.shots?.length??0;
+ const made=(clips??[]).length>0||!!summary&&(summary.done>0||summary.making>0||summary.failed>0);
+ const hidden=`<input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="episode" value="${escape(episode.id)}"><input type="hidden" name="rev" value="${episode.rev}">`;
+ const del=made?'<button type="button" class="btn sm wepdel" disabled title="出过片的集不能删">删除本集</button>':'<button type="button" class="btn sm wepdel" popovertarget="wep-del">删除本集</button>';
+ return `<form class="wconfirm wepform" id="wep-edit" popover method="post" action="${escape(data.base)}/workbench" aria-labelledby="wep-edit-t">${hidden}<input type="hidden" name="op" value="ep-rename"><h3 id="wep-edit-t">第 ${episode.number} 集</h3>
+<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="${escape(episode.title??'')}" autocomplete="off"><div class="acts">${del}<button type="button" class="btn sm" popovertarget="wep-edit" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>${made?'':`<form class="wconfirm wepform" id="wep-del" popover method="post" action="${escape(data.base)}/workbench" aria-labelledby="wep-del-t">${hidden}<input type="hidden" name="op" value="ep-delete"><p class="wwhy" id="wep-del-t" role="alert">删除第 ${episode.number} 集${shots?`和 ${shots} 个镜头`:''}</p><div class="acts"><button type="button" class="btn sm" popovertarget="wep-del" popovertargetaction="hide">取消</button><button class="btn sm wepgo">确认删除</button></div></form>`}`;
+}
 
 function historyIncomplete(shot,versions){
  const known=new Set(versions.map(clip=>clip.id));
@@ -178,21 +225,24 @@ function videoCard(data,{shot,index,versions,may}){
   ?data.originals?.error?'unreadable':data.originals?.incomplete?'incomplete':originals.some(job=>!job.clip_target)?'unmapped':originals.length?'targeted':null:null;
  const unknown=!shown&&!!(shot.chosen_clip||shot.latest||shot.clips||originalIssue);
  const params={...project.defaults??{},...shot.params??{}};
+ // The prompt starts at the top of its block (owner 12-17): its text sits in one inner span the block lays out from the top.
+ const prompt=`<span>${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</span>`;
  const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>${index+1}</h2><span>${sec(shot.seconds)}</span></div>
-${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</button>`:`<div class="vp">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</div>`}
-<div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
- const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
- // Four parts side by side: the prompt, the video, the versions made before it from top to bottom, and the settings.
- const middle=`<div class="vm vv">${videoBox(base,shown,now,unknown,originalIssue)}</div><div class="vm vhist">${vers}</div>`;
- const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['生成时长',params.seconds==null?'未选择':sec(params.seconds)],
-  ['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
+${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${prompt}</button>`:`<div class="vp">${prompt}</div>`}${may?editor(data,shot,index):''}</div>`;
  const mats=(shown?shown.assets??[]:shot.assets??[]).map(item=>{
   const version=shown?recordedVersion(item):assetVersion(items.get(item.asset),item.version),link=version?.ref?thumbs.get(version.ref):null;
   const label=shown?recordedLabel(item):version?`第 ${version.n} 版`:'没在资产卡';
   return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${escape(label)}</div>`;
  }).join('');
- const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats||(shown?'<div class="mat"><b>未记录资产图片</b></div>':'')}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
- return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}" data-quote-inputs="${quoteInputs(data,shot)}">${left}${middle}${right}</article>`;
+ // A made clip that recorded no asset picture shows an empty tile of a picture's size; the words stay for screen readers and on hover.
+ const assets=`<div class="vm va">${cut(1)}<div class="mats">${mats||(shown?`<div class="mat wnone" role="img" aria-label="未记录资产图片" title="未记录资产图片"><i>${NO_PICTURE}</i></div>`:'')}</div></div>`;
+ const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
+ const middle=`<div class="vm vv">${cut(2)}${videoBox(base,shown,now,unknown,originalIssue)}</div><div class="vm vhist">${vers}</div>`;
+ const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['生成时长',params.seconds==null?'未选择':sec(params.seconds)]]
+  .map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
+ const right=`<div class="vm vr">${cut(3)}<div class="pg">${grid}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may,unknown,originalIssue})}</div></div>`;
+ // Four blocks side by side: the prompt, the asset pictures, the video with the versions made before it, and the settings.
+ return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}" data-quote-inputs="${quoteInputs(data,shot)}">${left}${assets}${middle}${right}</article>`;
 }
 
 // Display invalidation only: exclude signed preview URLs and generation progress from the comparison.
@@ -263,14 +313,15 @@ function actions(data,{shot,shown,chosen,versions,may,unknown=false,originalIssu
   cost=shown.entrance==='jubian'?`${label} · ${jubianCost(shown)}`:`${label} · ${recordedCost(shown)}`;
   go=confirm('再出一版');
  }
- const trace=shown&&!shown.summaryOnly?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:originalIssue==='targeted'?`<a class="btn sm" href="${escape(workbenchHref(data.base,data.name,{w:'jobs'}))}">核对原单</a>`:'';
- return `<span class="wcost">${escape(cost)}</span>${trace}${go}`;
+ // 溯源 lives on 生成任务 only (owner 12-16 21:36: the card's 溯源 is not used).
+ const check=originalIssue==='targeted'?`<a class="btn sm" href="${escape(workbenchHref(data.base,data.name,{w:'jobs'}))}">核对原单</a>`:'';
+ return `<span class="wcost">${escape(cost)}</span>${check}${go}`;
 }
 
 // The editor opens in the top layer, over the card's prompt part where the browser can anchor it, else in the middle of the window.
 function editor(data,shot,index){
  return `<form class="ved" id="ed-${shot.id}" popover style="position-anchor:--vl${index}" method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="edit"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}">
-<textarea name="prompt" maxlength="8000" required aria-label="提示词">${escape(shot.prompt??'')}</textarea><div class="vedrow"><input name="line" maxlength="2000" value="${escape(shot.line??'')}" placeholder="台词" aria-label="台词"><input name="seconds" type="number" min="0.1" max="600" step="0.1" value="${escape(String(shot.seconds??''))}" aria-label="时长（秒）"><button type="button" class="btn sm" popovertarget="ed-${shot.id}" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>`;
+<textarea name="prompt" maxlength="8000" required aria-label="提示词">${escape(shot.prompt??'')}</textarea><div class="vedrow"><input name="seconds" type="number" min="0.1" max="600" step="0.1" value="${escape(String(shot.seconds??''))}" aria-label="时长（秒）"><button type="button" class="btn sm" popovertarget="ed-${shot.id}" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>`;
 }
 
 function confirmVeil(data){
@@ -419,6 +470,14 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wep{position:relative;display:flex;align-items:center;justify-content:center;height:34px;flex:none;border-radius:10px;color:var(--ink2);text-decoration:none;font-variant-numeric:tabular-nums;font-weight:500}
 .wep:hover{background:var(--hover)}.wep[aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
 .wep .wdot{position:absolute;right:4px;top:6px;width:5px;height:5px;margin:0}
+@media (min-width:761px){.weps{width:76px}.wep .wdot{right:32px}}
+.wep{padding-right:28px}.wep[aria-current] .wdot{display:none}
+.wepw{position:relative;flex:none;display:flex;flex-direction:column}
+.weped{position:absolute;right:2px;top:3px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:8px;background:none;color:var(--accent);cursor:pointer}.weped:hover{background:var(--card)}
+.wgapf{display:contents}
+.wgap{flex:none;height:22px;display:flex;align-items:center;justify-content:center;padding:0 28px 0 0;border:0;border-radius:8px;background:none;color:var(--ink3);cursor:pointer}.wgap:hover{background:var(--hover);color:var(--accent)}.wgap.wend{height:34px;border-radius:10px}
+.weped svg,.wgap svg{width:13px;height:13px}
+:is(.wep,.wgap,.weped):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .wpane{flex:1;min-width:0}
 .wnote{color:var(--ink2);margin:24px 0}.wnote.bad{color:var(--danger);margin:0 0 12px}
 .wnote.wpending{color:var(--amber);margin:0 0 12px}.wpending a{color:var(--accent)}
@@ -426,21 +485,20 @@ export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:
 .wcheck-place{display:block;color:var(--ink2);font-size:11px;margin-top:5px}.wcheck-place .wnext{font-size:11px}
 .wread{margin:16px 0;padding:20px;max-width:760px;border:.5px solid var(--rim);border-radius:14px;background:var(--card)}
 .wread h2{margin:0 0 8px;font-size:16px;font-weight:500}.wread p{margin:12px 0 0;overflow-wrap:anywhere}.wread .wread-meta{color:var(--ink2);font-size:12px}.wread .wread-state{font-size:16px;font-weight:500}.wread .wread-id{font-size:12px}.wread .wread-facts{color:var(--ink2);line-height:1.7;white-space:pre-line}
-.vc{display:grid;grid-template-columns:minmax(0,1fr) 236px 72px 340px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.vc{display:grid;grid-template-columns:minmax(0,1fr) var(--wa,168px) var(--wv,236px) 72px var(--wr,340px);height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
 .vc.bad{border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
-.vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}
+.vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}.vm+.vm.vhist{border-left:0}
 .vh{display:flex;align-items:baseline;gap:10px;height:26px;flex:none}.vh h2{margin:0;font-size:20px;line-height:24px;font-weight:650;font-variant-numeric:tabular-nums}.vh span{color:var(--ink2);font-size:12px}
-.vp{display:block;flex:1;min-height:0;overflow:auto;margin:8px -8px 0;padding:4px 8px;border:0;border-radius:9px;background:none;font:inherit;font-size:13px;line-height:24px;color:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+.vp{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;margin:8px -8px 0;padding:4px 8px;border:0;border-radius:9px;background:none;font:inherit;font-size:13px;line-height:24px;color:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
 button.vp{cursor:text}button.vp:hover{background:var(--hover)}
 .wref{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 2px;margin:0 2px;border-radius:6px;background:var(--soft);color:var(--accent);font-weight:550;vertical-align:1px;line-height:22px;white-space:nowrap}
 .wref img,.wref i{width:18px;height:18px;border-radius:4px;display:block;object-fit:cover;background:var(--hover)}
-.vline{flex:none;height:36px;margin-top:8px;padding:0 0 0 10px;border-left:2px solid var(--line2);color:var(--ink2);font-size:12px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.vline.none{color:var(--ink3)}
 .ved{margin:auto;width:min(620px,calc(100vw - 32px));height:320px;display:none;flex-direction:column;gap:8px;padding:14px 16px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 20px 60px -10px rgba(0,0,0,.35)}
 .ved:popover-open{display:flex}.ved::backdrop{background:rgba(20,20,20,.12)}
 @supports (anchor-name:--a){.ved{margin:0;inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height);border-radius:14px 0 0 14px}}
 .ved textarea{flex:1;min-height:0;resize:none;border:.5px solid var(--line2);border-radius:9px;padding:8px;font:inherit;line-height:22px;background:var(--main);color:var(--ink)}
 .vedrow{display:flex;gap:8px;align-items:center}.vedrow input{height:30px;border:.5px solid var(--line2);border-radius:8px;padding:0 8px;font:inherit;background:var(--main);color:var(--ink);min-width:0}
-.vedrow input[name=line]{flex:1}.vedrow input[name=seconds]{width:72px}
+.vedrow input[name=seconds]{width:72px;margin-right:auto}
 .vv{flex-direction:row;align-items:center;justify-content:center;padding:14px 10px}.vhist{align-items:center;padding:14px 6px}
 .vbox{position:relative;width:164px;height:292px;border-radius:12px;overflow:hidden;background:#0d0d0f;flex:none}
 .vbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0d0d0f}
@@ -463,15 +521,16 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .vtake span{position:absolute;left:3px;bottom:2px;color:#fff;font-size:10px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.8)}
 .vmark{position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%}.vmark.s-run{background:var(--accent)}.vmark.s-bad{background:var(--danger)}.vmark.s-warn{background:var(--warn)}
 .vr{gap:12px}
-.pg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;flex:none}
+.pg{display:grid;grid-template-columns:1fr 1fr;gap:6px;flex:none}
 .par{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 10px;border-radius:9px;background:var(--hover);min-width:0}
 .par span{font-size:11px;line-height:14px;color:var(--ink2)}.par b{font-weight:550;font-size:12px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.mats{flex:1;min-height:0;display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;align-items:flex-start}
+.mats{flex:1;min-height:0;display:flex;flex-wrap:wrap;gap:10px;overflow-x:hidden;overflow-y:auto;align-items:flex-start;align-content:flex-start}
 .mat{display:flex;flex-direction:column;gap:3px;width:62px;flex:none;font-size:11px;line-height:14px;color:var(--ink2)}
 .mat i{position:relative;display:block;width:62px;height:82px;border-radius:9px;overflow:hidden;background:var(--hover)}.mat i img{width:100%;height:100%;object-fit:cover;display:block}
 .mat i em{position:absolute;right:4px;top:4px;padding:0 4px;border-radius:4px;background:rgba(122,77,216,.88);color:#fff;font-size:9px;line-height:14px;font-style:normal}
 .mat b{color:var(--ink);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vr .acts{flex:none;display:flex;gap:8px;align-items:center;height:30px}
+.mat.wnone i{display:flex;align-items:center;justify-content:center;background:none;border:1px dashed var(--line2);color:var(--ink3)}.mat.wnone svg{width:20px;height:20px}
+.vr .acts{flex:none;display:flex;gap:8px;align-items:center;height:30px;margin-top:auto}
 .wb .btn.sm{height:28px;padding:0 11px;font-size:12px;text-decoration:none}.wb .btn.go{background:var(--accent);color:#fff}.wb .btn.go:hover{filter:brightness(1.06)}
 .wcost{color:var(--ink2);font-size:12px;margin-right:auto;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .wtag{font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap;font-weight:500}.wtag.jb{background:var(--jbsoft);color:var(--jb)}.wtag.us{background:var(--soft);color:var(--accent)}
@@ -498,21 +557,31 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
 .wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
 .wconfirm .acts button.go:disabled{background:var(--hover);color:var(--ink2);cursor:not-allowed}
+.wepform{color:var(--ink)}.wepform::backdrop{background:rgba(20,20,20,.28)}
+.wepform input[name=title]{display:block;width:100%;min-width:0;height:30px;padding:0 8px;margin:0 0 14px;border:.5px solid var(--line2);border-radius:8px;font:inherit;background:var(--main);color:var(--ink)}
+.wepform .acts .wepdel{margin-right:auto;color:var(--danger)}.wepform .acts .wepdel:disabled{color:var(--ink2);opacity:.5;cursor:not-allowed}.wepform .btn.wepgo{background:var(--danger);color:#fff}
+.wcut{position:absolute;top:0;bottom:0;left:0;width:20px;transform:translateX(-50%);z-index:2;cursor:col-resize;touch-action:none}.wb:not([data-wcols]) .wcut{display:none}
+.wcut::before{content:'';position:absolute;top:0;bottom:0;left:9px;width:2px;pointer-events:none}.wcut:focus-visible{outline:none}
+.wcut:focus-visible::before,.wb[data-resizing="1"] .wcut[data-cut="1"]::before,.wb[data-resizing="2"] .wcut[data-cut="2"]::before,.wb[data-resizing="3"] .wcut[data-cut="3"]::before{background:var(--accent)}
+@media (hover:hover){.wcut:hover::before{background:var(--accent)}}
+@media (pointer:coarse){.wcut{width:44px}.wcut::before{left:21px}}
 .wconfirm .wquote-pending{font-size:13px;line-height:20px;font-weight:500;color:var(--ink2)}
 .wduration{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.wduration select{min-width:0;max-width:100%;padding:5px;border:.5px solid var(--line2);border-radius:8px;background:var(--main);color:var(--ink);font:inherit}
 @media(pointer:coarse){.wduration select{font-size:16px}}
 .wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
 .wbare{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn);font-size:12px;line-height:18px}
 @media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
-@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px 64px;height:auto}.vhist .vtake{width:40px;height:70px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}
+@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px 64px;height:auto}.vhist .vtake{width:40px;height:70px}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}
+.va{order:1;grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.va{border-left:0}.vr{order:2}.wcut{display:none}}
 @media (max-width:760px){
 .wb .wbody{flex-direction:column;gap:12px}.wb .wpane{width:100%}
 .wb .weps{position:static;width:100%;max-height:none;flex-direction:row;overflow-x:auto;overflow-y:hidden}.wb .wep{flex:none;width:48px}
 .wb .vc{grid-template-columns:minmax(0,1fr);height:auto}
 .wb .vm+.vm{border-left:0;border-top:.5px solid var(--line)}
-.wb .vp{flex:none;overflow:visible}.wb .vline{height:auto;display:block;overflow:visible;-webkit-line-clamp:unset}
+.wb .vp{flex:none;overflow:visible}
 .wb .vhist:empty{display:none}.wb .vtakes{height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto}
 .wb .vr{grid-column:auto}.wb .vr .acts{height:auto;min-height:28px;flex-wrap:wrap}
 .wb .vr .wcost{flex-basis:100%;white-space:normal;overflow:visible;text-overflow:clip}.wb .vr .wcost:empty{display:none}
+.wb .wep,.wb .wgap{padding-right:0}.wb .wgap{width:28px}.wb .wep[aria-current]{width:76px;padding-right:28px}
 }
 @media (pointer:coarse){.wb .ved textarea,.wb .ved input{font-size:16px}}`;
