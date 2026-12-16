@@ -647,6 +647,11 @@ export function createCredit({store,trialAuthority,trialWalletPolicy,pricing,pri
   asrSettle(id,job){
    if(mode()==='off'||!Number.isFinite(job?.duration))return;
    const rate=prices.asrPerHour?.[job.serviceVersion];
+   if(job.serviceVersion==='flash'&&job.flashSettlement===1){
+    // Never overwrite an existing task (including another account's or a correction).
+    if(!['complete','silent'].includes(job.status)||job.duration<=0||!Number.isFinite(rate)||rate<=0||
+       !Number.isSafeInteger(asrMicros(job.duration,rate))||store.charge('asr:'+job.id))return;
+   }
    store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?asrMicros(job.duration,rate):0,state:'estimated',
     units:{seconds:Math.round(job.duration*10)/10},labels:{...placeLabels(id),model_requested:job.serviceVersion,basis:typeof rate==='number'?'list':'unpriced'}});
    remind(id);
