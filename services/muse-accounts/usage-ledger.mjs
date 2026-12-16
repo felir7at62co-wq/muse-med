@@ -104,7 +104,10 @@ export async function openUsageLedger(root,{now=Date.now,maxQueryDays=366,onErro
    const {rows,summaryFailed}=await reader.list({root,from:q.from,to:q.to,accountId:q.accountId,before:today()});signal.throwIfAborted();if(summaryFailed)summariesFailed();
    for(const row of rows){
     const place=accountDay(row.day,row.accountId),cached=settledDays.get(place);
-    if(cached?.stamp===row.stamp)row.known=cached.summary;
+    // A packed day's saved totals are final: neither totals remembered from a read that the packing overtook, nor a reservation this
+    // gateway still holds for that day, replace them (its records are gone, so reading them would count the day as zero).
+    if(row.archived)row.known=row.saved;
+    else if(cached?.stamp===row.stamp)row.known=cached.summary;
     else if(row.saved!==null&&!unsettled.has(place)){row.known=row.saved;remember(place,{stamp:row.stamp,summary:row.saved});}
     else row.known=null;
    }

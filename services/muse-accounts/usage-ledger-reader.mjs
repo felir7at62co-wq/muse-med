@@ -144,7 +144,8 @@ export function archivedDay(root,day){
 function summaryDays(root){try{return readdirSync(join(root,SUMMARIES),{withFileTypes:true});}catch(error){if(error.code==='ENOENT'||error.code==='ENOTDIR')return [];throw error;}}
 
 /** List the account days of a range, newest day first, without opening a record; days before `before` carry their saved totals when the record set is unchanged.
- * An archived day (no record directory, a marker under SUMMARIES) lists the accounts its marker names with the totals saved before packing; a missing or mismatched total fails the listing as `usage_corrupt`.
+ * An archived day (no record directory, a marker under SUMMARIES) lists the accounts its marker names with the totals saved before packing, marked
+ * `archived`; a missing or mismatched total fails the listing as `usage_corrupt`.
  */
 function listAccountDays({root,from,to,accountId,before},pacer){
  const rows=[],problems={failed:false},inRange=name=>DAY.test(name)&&name>=from&&name<=to;
@@ -157,7 +158,7 @@ function listAccountDays({root,from,to,accountId,before},pacer){
     if(accountId&&id!==accountId)continue;
     // The records are gone, so totals that cannot be read would otherwise count as zero.
     const saved=savedSummary(root,day,id,stamp,pacer,problems);if(saved===null)throw corrupt();
-    rows.push({day,accountId:id,stamp,records,saved});
+    rows.push({day,accountId:id,stamp,records,saved,archived:true});
    }
    continue;
   }
