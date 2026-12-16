@@ -54,6 +54,14 @@ it('groups shots by the clip they show: one being made wins, then the chosen fin
   expect(packagesOfShots([{ ...shots[3]!, chosen: null }])[0]?.cover?.state).toBe('failed')
 })
 
+it('keeps the chosen completed clip while a new version of that shot is being made', () => {
+  const chosen = clip(cl('d1'), [sh(4)], 'done')
+  const pending = clip(cl('d2'), [sh(4)], 'running')
+  const row = { id: sh(4), seconds: 4, chosen, latest: pending }
+  expect(packagesOfShots([row])[0]?.cover?.id).toBe(chosen.id)
+  expect(packagesOfShots([{ ...row, chosen: null }])[0]?.cover?.id).toBe(pending.id)
+})
+
 it('lists the episodes in order shot by shot, copies a finished clip in once, and lists an unreadable episode with why', async () => {
   const root = await project()
   const source = reader()
@@ -71,6 +79,7 @@ it('lists the episodes in order shot by shot, copies a finished clip in once, an
   ])
   const copied = join(root, 'exports', 'cut', 'ep01', 'clips', `${cl('b1')}.mp4`)
   expect(first.packages?.[1]?.video).toBe(copied)
+  expect(first.packages?.[1]?.clipId).toBe(cl('b1'))
   expect(await readFile(copied, 'utf8')).toBe(`https://tos.example/${cl('b1')}.mp4?sig=1`)
   expect(first.shots.map(shot => shot.package)).toEqual([1, 1, 2, 3, 4])
   await linkedEpisodes(root, P, { reader: source, download })

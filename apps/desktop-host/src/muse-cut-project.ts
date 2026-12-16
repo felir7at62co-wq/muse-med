@@ -54,6 +54,8 @@ export interface EpisodePackage {
   readonly reason?: string
   /** Absolute path of the video, when ready. */
   readonly video?: string
+  /** The linked video project’s clip ID when it identifies this file. */
+  readonly clipId?: string
   /** Length of the video when it could be measured. */
   readonly ms?: number
   /**
