@@ -33,7 +33,7 @@ test('a failed read says why in words, and an expired login asks for a new Cooki
  assert.match(state(status({lastRead:failed('something-new')})).lines[0],/读取未完成/);
  const expired=state(status({lastRead:failed('login-expired')}));
  assert.deepEqual([expired.dot,expired.label],['warn','已过期']);
- assert.match(expired.lines.join(' '),/重新复制 Cookie，在下面更新凭证/);
+ assert.match(expired.lines.join(' '),/已停止读取。重新复制 Cookie，在下面更新凭证后恢复/);
 });
 
 test('a Cookie saved after the last read, or a pause lifted since, waits for the next read; a pause shows as 已暂停',()=>{
@@ -54,7 +54,7 @@ test('the Cookie end date shows, ends the connection past it and warns ahead of 
  assert.equal(state(status({lastRead:failed('risk-control'),cookieExpiresAt:'2026-12-09T12:00:00Z'}),{warnMs:3*86_400_000}).label,'读取失败','a failure is never hidden behind the warning');
  const past=state(status({lastRead:ok,cookieExpiresAt:'2026-12-07T12:00:00Z'}));
  assert.deepEqual([past.dot,past.label],['warn','已过期']);
- assert.match(past.lines[0],/Cookie 已在 .* 到期/);assert.match(past.lines.join(' '),/重新复制 Cookie/);
+ assert.match(past.lines[0],/Cookie 已在 .* 到期/);assert.match(past.lines.join(' '),/已停止读取。重新复制 Cookie/,'the station refuses an expired Cookie before reading, so the card does not wait for a read');
  assert.equal(state(status({lastRead:ok,cookieExpiresAt:'not a date'})).label,'已连接');
 });
 

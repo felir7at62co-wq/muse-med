@@ -80,21 +80,33 @@ const md=date=>date?Number(date.slice(5,7))+'-'+date.slice(8,10):'';
 /** The views of the data board; 设置 only for administrators. */
 const viewsSeg=(base,view,admin)=>seg([['board','榜单'],['topics','题材'],['shortdramas','创作者中心'],['adx','ADX 热力'],...admin?[['settings','设置']]:[]].map(([id,label])=>({label,on:view===id,href:base+'/data'+query({view:id==='board'?null:id})})),'看法');
 
-/** The creator centre's stored platform ranking, without contacting its source. */
-export function shortdramasBoardBody({base,admin,board,page,snapshot}){
- const link=changes=>base+'/data'+query({view:'shortdramas',board:board==='hongguo_hot'?null:board,page:page===1?null:page,...changes});
- const tabs=seg(SHORTDRAMAS_BOARDS.map(item=>({label:item.label,on:item.id===board,href:link({board:item.id==='hongguo_hot'?null:item.id,page:null})})),'作品榜');
+/**
+ * The creator centre's stored platform ranking, without contacting its source. When the station keeps the board's history,
+ * a 采集日 can be chosen (`periods`, newest first; the newest needs no `date`), and 变化 is each work's move since the
+ * previous 采集日 (`previousRank`, null for a work new to the board). A station without history keeps the source's own `changeAmount`.
+ * @param {{base:string,admin:boolean,board:string,page:number,snapshot:object,periods?:{period:string}[]|null,date?:string|null}} data The
+ * board, its page, the station's answer for it, the board's 采集日 and the one asked for.
+ * @returns {string} The page body.
+ */
+export function shortdramasBoardBody({base,admin,board,page,snapshot,periods=null,date=null}){
+ const link=changes=>base+'/data'+query({view:'shortdramas',board:board==='hongguo_hot'?null:board,date,page:page===1?null:page,...changes});
+ const tabs=seg(SHORTDRAMAS_BOARDS.map(item=>({label:item.label,on:item.id===board,href:link({board:item.id==='hongguo_hot'?null:item.id,date:null,page:null})})),'作品榜');
  const heading=`<div class="head"><h1>数据榜</h1>${viewsSeg(base,'shortdramas',admin)}</div><div class="bar">${tabs}</div>`;
+ const shown=snapshot.state==='ok'&&typeof snapshot.period==='string'?snapshot.period:date;
+ const days=periods&&periods.length>1?`<form class="rks sdd" method="get" action="${escape(base+'/data')}"><input type="hidden" name="view" value="shortdramas">${board==='hongguo_hot'?'':`<input type="hidden" name="board" value="${escape(board)}">`}<span class="note">采集日</span><select name="date" aria-label="采集日">${periods.map((item,index)=>`<option value="${index===0?'':escape(item.period)}"${item.period===shown||!shown&&index===0?' selected':''}>${escape(md(item.period))}</option>`).join('')}</select><button class="btn dark sm" type="submit">看</button></form>`:'';
  if(snapshot.state!=='ok'){
-  const text=snapshot.state==='not-synced'?'该榜尚未同步':'数据站版本不兼容，暂时无法查看';
-  return `<style>${DATA_CSS}</style>${heading}<div class="card">${noRow(text)}</div>`;
+  const text=snapshot.state!=='not-synced'?'数据站版本不兼容，暂时无法查看':date?'这个采集日没有这张榜':'该榜尚未同步';
+  return `<style>${DATA_CSS}.sdd{flex:none}</style>${heading}${days?`<div class="bar">${days}</div>`:''}<div class="card">${noRow(text)}</div>`;
  }
  const observed=new Date(snapshot.observedAt).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
- const rows=snapshot.items.map(item=>`<div class="row sdrow"><span>${number(item.rank)}</span><span><b>${escape(item.title)}</b></span><span class="two"><span>${escape(String(item.metricValue))}</span><span class="note">${escape(item.metricType??'指标未标注')}</span></span><span>${escape(item.changeAmount??'—')}</span></div>`).join('');
+ const kept=typeof snapshot.period==='string',before=snapshot.previousPeriod??null;
+ const change=item=>!kept?escape(item.changeAmount??'—'):before===null?'<span class="note">—</span>'
+  :move({isNew:item.previousRank===null,change:item.previousRank===null?0:item.previousRank-item.rank});
+ const rows=snapshot.items.map(item=>`<div class="row sdrow"><span>${number(item.rank)}</span><span><b>${escape(item.title)}</b></span><span class="two"><span>${escape(String(item.metricValue))}</span><span class="note">${escape(item.metricType??'指标未标注')}</span></span><span>${change(item)}</span></div>`).join('');
  const pages=Math.max(1,Math.ceil(snapshot.returned/25));
- return `<style>${DATA_CSS}.sdrow{grid-template-columns:64px minmax(180px,1fr) 140px 120px;min-width:560px}</style>${heading}
-<div class="bar"><span class="note">短剧创作者中心 · 平台榜 · 同步于 ${escape(observed)}（北京时间）</span>${snapshot.stale?'<span class="notice" role="status">快照已过期</span>':''}</div>
-<p class="swipehint">左右滑动查看完整榜单</p><div class="card" id="list"><div class="tw" role="region" aria-label="创作者中心榜单，可左右滚动" tabindex="0"><div class="row sdrow th"><span>排名</span><span>作品</span><span>指标</span><span>变化</span></div>${rows||noRow('这次同步没有作品')}</div>
+ return `<style>${DATA_CSS}.sdrow{grid-template-columns:64px minmax(180px,1fr) 140px 120px;min-width:560px}.sdd{flex:none}</style>${heading}
+<div class="bar">${days}<span class="note">短剧创作者中心 · 平台榜 · 同步于 ${escape(observed)}（北京时间）</span>${snapshot.stale?'<span class="notice" role="status">快照已过期</span>':''}</div>
+<p class="swipehint">左右滑动查看完整榜单</p><div class="card" id="list"><div class="tw" role="region" aria-label="创作者中心榜单，可左右滚动" tabindex="0"><div class="row sdrow th"><span>排名</span><span>作品</span><span>指标</span><span>变化${kept&&before?` <small class="note">比 ${escape(md(before))}</small>`:''}</span></div>${rows||noRow('这次同步没有作品')}</div>
 ${pager({page,pages,href:n=>link({page:n===1?null:n})})}</div>`;
 }
 
