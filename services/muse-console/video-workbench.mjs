@@ -707,9 +707,11 @@ export async function workbenchData({source,cookie,viewer,name,tab,projectId=nul
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
  if(shot&&(full.owner===viewer||(full.members??[]).includes(viewer))){
   const params={...full.defaults??{},...shot.params??{}};
-  out.confirm={shot:shot.id,requestedSeconds:seconds===undefined?params.seconds:seconds,seconds:null,job:params};
+  out.confirm={shot:shot.id,requestedSeconds:seconds===undefined?params.seconds:seconds,seconds:null,job:params,
+   selectedAssets:(shot.assets??[]).length,referenceCount:shotRefs(shot,out.assets).length};
   try{
    const selection=shotSelection(shot,out.assets);
+   out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const models=await source.models(cookie);
    const options=durationOptions(models,params.model);
    Object.assign(out.confirm,{durationLimit:options.limit,durations:options.durations});
@@ -717,7 +719,6 @@ export async function workbenchData({source,cookie,viewer,name,tab,projectId=nul
    if(max!==undefined)out.confirm.referenceLimit=max;
    const job=videoJob({project:full,episode:out.episode,shot,models,seconds,selection,refs:selection.map(item=>item.ref).filter(Boolean),replaces:shot.chosen_clip??shot.latest?.id??null});
    Object.assign(out.confirm,{seconds:job.duration_sec,job});
-   out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;
    out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,latestClip:shot.latest?.id??null,
