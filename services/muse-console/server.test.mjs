@@ -2027,7 +2027,7 @@ test('a collector status timeout still leaves the data board settings available'
 test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
  const {SourceError}=await import('./sources.mjs');
  const down=async()=>{throw new SourceError('unreachable');};
- const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
+ const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,catalogThemes:down,catalogThemeWorks:down,adxThemes:down,adxThemeWorks:down,fanqieTopicWorks:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
  const app=await serve({data});
  try{
   const kept=await app.get('c','/console/reserve');
@@ -2106,8 +2106,8 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  const app=await serve({data});
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  const page=await (await app.get('c','/console/data?view=topics')).text();
-  assert.deepEqual(asked,[['c','hongguo',8]],'7 天 asks the station for eight calendar days');
+  const page=await (await app.get('c','/console/data?view=topics&platform=douyin')).text();
+  assert.deepEqual(asked,[['c','douyin',8]],'7 天 asks the station for eight calendar days');
   assert.match(page,/<a href="\/console\/data\?view=topics" aria-current="page">题材<\/a>/,'题材 is one of the views');
   assert.match(page,/<span class="l1"><b>复仇<\/b><span class="n">2 部<\/span>/,'the hottest topic first');
   assert.match(page,/▲ 20%/);assert.match(page,/▼ 10%/);
@@ -2116,14 +2116,14 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
   assert.match(page,/1 部<\/span><\/div>/,'one of the topic\'s works has a finished script');
   assert.match(page,/6 部没有题材/,'works without a topic are said apart');
   assert.match(page,/热度是每部剧的.*?热度加总/);
-  const opened=await (await app.get('c','/console/data?view=topics&open=revenge')).text();
+  const opened=await (await app.get('c','/console/data?view=topics&platform=douyin&open=revenge')).text();
   assert.match(opened,/aria-expanded="true">复仇<\/a>/);assert.match(opened,/aria-label="热度走势"/);
   assert.match(opened,/<i>1<\/i><b>&lt;盛夏芬德拉&gt;<\/b><a class="t" href="\/console\/scripts\/\d+">/,'the opened topic lists its works with our script');
-  const byChange=await (await app.get('c','/console/data?view=topics&sort=change')).text();
+  const byChange=await (await app.get('c','/console/data?view=topics&platform=douyin&sort=change')).text();
   assert.ok(byChange.indexOf('<b>复仇</b>')<byChange.indexOf('<b>重生</b>')&&byChange.indexOf('<b>重生</b>')<byChange.indexOf('<b>现代都市</b>'));
-  const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
+  const month=await (await app.get('c','/console/data?view=topics&platform=douyin&win=30')).text();
   assert.match(month,/数据榜 · 题材|30 天走势/);
-  assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+  assert.ok(asked.some(([,platform,days])=>platform==='douyin'&&days===31),'30 天 asks for thirty-one days');
  }finally{await app.close();}
 });
 
@@ -2490,9 +2490,9 @@ test('the data board links 「我们」 to the library for everyone, and never c
   const inside=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text(),outside=await (await app.get('d','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text();
   assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
   assert.match(outside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'the library is open to everyone (owner 11-29)');
-  const topicInside=await (await app.get('c','/console/data?view=topics')).text();
+  const topicInside=await (await app.get('c','/console/data?view=topics&platform=douyin')).text();
   assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
-  await app.get('d','/console/data?view=topics');
+  await app.get('d','/console/data?view=topics&platform=douyin');
   assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed by a viewer\'s page');
  }finally{await app.close();}
 });
