@@ -131,6 +131,7 @@ function convertHostErrors(pairs) {
 
 // src/client/locales/ja.js
 var JA = {
+  "This question did not reach {platform}. Answer it here.": "この質問は {platform} に送信されませんでした。ここで回答してください。",
   "A new reply is waiting": "新しい返信があります",
   "Opening…": "開いています…",
   "Still opening…": "まだ開いています…",
@@ -3201,6 +3202,7 @@ var DSH_JA = {
 
 // src/client/locales/ko.js
 var KO = {
+  "This question did not reach {platform}. Answer it here.": "이 질문은 {platform}(으)로 전송되지 않았습니다. 여기에서 답변하세요.",
   "A new reply is waiting": "새 답변이 도착했습니다",
   "Opening…": "여는 중…",
   "Still opening…": "아직 여는 중…",
@@ -6312,6 +6314,7 @@ var DSH_KO = {
 
 // src/client/locales/es.js
 var ES = {
+  "This question did not reach {platform}. Answer it here.": "Esta pregunta no se envió a {platform}. Respóndela aquí.",
   "A new reply is waiting": "Tienes una nueva respuesta",
   "Opening…": "Abriendo…",
   "Still opening…": "Sigue abriendo…",
@@ -9423,6 +9426,7 @@ var DSH_ES = {
 
 // src/client/locales/fr.js
 var FR = {
+  "This question did not reach {platform}. Answer it here.": "Cette question n’a pas été envoyée sur {platform}. Répondez-y ici.",
   "A new reply is waiting": "Une nouvelle réponse vous attend",
   "Opening…": "Ouverture…",
   "Still opening…": "Toujours en cours d’ouverture…",
@@ -12493,6 +12497,7 @@ var DSH_FR = {
 
 // src/client/locales/de.js
 var DE = {
+  "This question did not reach {platform}. Answer it here.": "Diese Frage wurde nicht an {platform} gesendet. Beantworte sie hier.",
   "A new reply is waiting": "Eine neue Antwort wartet auf dich",
   "Opening…": "Wird geöffnet…",
   "Still opening…": "Wird noch geöffnet…",
@@ -15605,6 +15610,7 @@ var DSH_DE = {
 // src/client/i18n.js
 var NAMESPACE = "ds-bot";
 var ZH = {
+  "This question did not reach {platform}. Answer it here.": "这个问题没能发到 {platform}，请在这里回答。",
   // Shared
   "Main Bot": "主 Bot",
   Working: "进行中",
@@ -32710,6 +32716,99 @@ body:is([data-bt-effects=reduced],[data-bt-effects=off]) .bt-island::before{disp
 @media (prefers-reduced-motion:reduce){.bt-island,.bt-pill-swap>*,.bt-goal-segs i,.bt-goal-chev svg{transition:none!important}.bt-goal-panel,.bt-apv-panel{animation:none}}
 `;
 
+// src/shared/im-platforms.js
+var IM_PLATFORMS = [
+  {
+    id: "telegram",
+    name: "Telegram",
+    fields: [{ key: "token", label: "Bot token", secret: true }],
+    buttons: true,
+    groups: true,
+    help: "https://t.me/BotFather"
+  },
+  {
+    id: "weixin",
+    name: "WeChat",
+    fields: [],
+    buttons: false,
+    groups: false,
+    login: "qr"
+  },
+  {
+    id: "feishu",
+    name: "Feishu / Lark",
+    fields: [
+      { key: "domain", label: "Edition", options: [["feishu", "Feishu"], ["lark", "Lark"]] },
+      { key: "appId", label: "App ID" },
+      { key: "appSecret", label: "App Secret", secret: true }
+    ],
+    buttons: true,
+    groups: true
+  },
+  {
+    id: "dingtalk",
+    name: "DingTalk",
+    fields: [
+      { key: "clientId", label: "Client ID" },
+      { key: "clientSecret", label: "Client Secret", secret: true }
+    ],
+    buttons: false,
+    groups: true
+  },
+  {
+    id: "wecom",
+    name: "WeCom",
+    fields: [
+      { key: "botId", label: "Bot ID" },
+      { key: "secret", label: "Secret", secret: true }
+    ],
+    buttons: true,
+    groups: true
+  },
+  {
+    id: "qq",
+    name: "QQ",
+    fields: [
+      { key: "appId", label: "App ID" },
+      { key: "appSecret", label: "App Secret", secret: true }
+    ],
+    buttons: false,
+    groups: true
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    fields: [{ key: "token", label: "Bot token", secret: true }],
+    buttons: true,
+    groups: true
+  },
+  {
+    id: "slack",
+    name: "Slack",
+    fields: [
+      { key: "appToken", label: "App-Level Token", secret: true, hint: "xapp-" },
+      { key: "botToken", label: "Bot Token", secret: true, hint: "xoxb-" }
+    ],
+    buttons: true,
+    groups: true
+  }
+];
+var DSH_IM_CHANNELS = [
+  { id: "wecom-app", name: "WeCom app", fields: [], buttons: false, groups: false },
+  { id: "whatsapp", name: "WhatsApp", fields: [], buttons: false, groups: true },
+  { id: "matrix", name: "Matrix", fields: [], buttons: false, groups: true },
+  { id: "imessage", name: "iMessage", fields: [], buttons: false, groups: true },
+  { id: "email", name: "Email", fields: [], buttons: false, groups: false }
+];
+var imPlatform = (id) => IM_PLATFORMS.find((platform) => platform.id === id) ?? DSH_IM_CHANNELS.find((platform) => platform.id === id);
+var viaOf = (source) => {
+  const rpcId = typeof source?.rpcId === "string" ? source.rpcId : "";
+  if (rpcId.startsWith("im:")) return rpcId.split(":")[1];
+  if (rpcId.startsWith("api:")) return "api";
+  return void 0;
+};
+var viaIsIm = (via) => typeof via === "string" && imPlatform(via) !== void 0;
+
 // src/client/storage.js
 var STORAGE = {
   unread: "ds-bot:unread",
@@ -33487,6 +33586,8 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, onOwnChange, 
   const ownRef = (0, import_react24.useRef)(null);
   const titleId = (0, import_react24.useId)();
   const options = optionsOf2(question);
+  const withheld = question.imWithheld;
+  const platform = withheld && imPlatform(withheld.platform)?.name;
   const multi = question.multiSelect === true;
   const custom = own2.trim();
   const canSubmit = multi ? picked.length > 0 || custom !== "" : custom !== "";
@@ -33594,6 +33695,8 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, onOwnChange, 
         { className: "bt-q-text" },
         (0, import_react24.createElement)("p", { className: "bt-q-title", id: titleId }, question.header ? `${question.header} · ` : "", question.question),
         question.detail ? (0, import_react24.createElement)("div", { className: "bt-q-detail" }, question.detail) : null,
+        // No space between two Chinese characters: "发到飞书", but "发到 Telegram".
+        withheld ? (0, import_react24.createElement)("div", { className: "bt-q-detail" }, t("This question did not reach {platform}. Answer it here.", { platform: platform ? t(platform) : "IM" }).replace(/([\u4e00-\u9fff]) (?=[\u4e00-\u9fff])/, "$1")) : null,
         raised && multi ? (0, import_react24.createElement)("div", { className: "bt-q-detail" }, t("Choose all that apply")) : null
       ),
       (0, import_react24.createElement)("button", { type: "button", className: "bt-q-x", "aria-label": t("Dismiss question"), title: t("Dismiss"), onClick: onDismiss, disabled: busy }, (0, import_react24.createElement)(CloseIcon))
@@ -37407,99 +37510,6 @@ async function* fileChunks(call2, target) {
     version = part.version;
   }
 }
-
-// src/shared/im-platforms.js
-var IM_PLATFORMS = [
-  {
-    id: "telegram",
-    name: "Telegram",
-    fields: [{ key: "token", label: "Bot token", secret: true }],
-    buttons: true,
-    groups: true,
-    help: "https://t.me/BotFather"
-  },
-  {
-    id: "weixin",
-    name: "WeChat",
-    fields: [],
-    buttons: false,
-    groups: false,
-    login: "qr"
-  },
-  {
-    id: "feishu",
-    name: "Feishu / Lark",
-    fields: [
-      { key: "domain", label: "Edition", options: [["feishu", "Feishu"], ["lark", "Lark"]] },
-      { key: "appId", label: "App ID" },
-      { key: "appSecret", label: "App Secret", secret: true }
-    ],
-    buttons: true,
-    groups: true
-  },
-  {
-    id: "dingtalk",
-    name: "DingTalk",
-    fields: [
-      { key: "clientId", label: "Client ID" },
-      { key: "clientSecret", label: "Client Secret", secret: true }
-    ],
-    buttons: false,
-    groups: true
-  },
-  {
-    id: "wecom",
-    name: "WeCom",
-    fields: [
-      { key: "botId", label: "Bot ID" },
-      { key: "secret", label: "Secret", secret: true }
-    ],
-    buttons: true,
-    groups: true
-  },
-  {
-    id: "qq",
-    name: "QQ",
-    fields: [
-      { key: "appId", label: "App ID" },
-      { key: "appSecret", label: "App Secret", secret: true }
-    ],
-    buttons: false,
-    groups: true
-  },
-  {
-    id: "discord",
-    name: "Discord",
-    fields: [{ key: "token", label: "Bot token", secret: true }],
-    buttons: true,
-    groups: true
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    fields: [
-      { key: "appToken", label: "App-Level Token", secret: true, hint: "xapp-" },
-      { key: "botToken", label: "Bot Token", secret: true, hint: "xoxb-" }
-    ],
-    buttons: true,
-    groups: true
-  }
-];
-var DSH_IM_CHANNELS = [
-  { id: "wecom-app", name: "WeCom app", fields: [], buttons: false, groups: false },
-  { id: "whatsapp", name: "WhatsApp", fields: [], buttons: false, groups: true },
-  { id: "matrix", name: "Matrix", fields: [], buttons: false, groups: true },
-  { id: "imessage", name: "iMessage", fields: [], buttons: false, groups: true },
-  { id: "email", name: "Email", fields: [], buttons: false, groups: false }
-];
-var imPlatform = (id) => IM_PLATFORMS.find((platform) => platform.id === id) ?? DSH_IM_CHANNELS.find((platform) => platform.id === id);
-var viaOf = (source) => {
-  const rpcId = typeof source?.rpcId === "string" ? source.rpcId : "";
-  if (rpcId.startsWith("im:")) return rpcId.split(":")[1];
-  if (rpcId.startsWith("api:")) return "api";
-  return void 0;
-};
-var viaIsIm = (via) => typeof via === "string" && imPlatform(via) !== void 0;
 
 // src/shared/secret-mask.js
 var VISIBLE_PREFIX_CHARS = 8;

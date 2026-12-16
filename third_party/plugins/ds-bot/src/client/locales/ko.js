@@ -1,6 +1,7 @@
 // Korean (ko) localization for DS Bot client and DSH settings namespaces.
 
 export const KO = {
+  'This question did not reach {platform}. Answer it here.': '이 질문은 {platform}(으)로 전송되지 않았습니다. 여기에서 답변하세요.',
   'A new reply is waiting': "새 답변이 도착했습니다",
   'Opening…': '여는 중…',
   'Still opening…': '아직 여는 중…',
